@@ -332,6 +332,8 @@ pub const SIDEBAR_W: f32 = 236.0;
 
 /// The least the player bar's title gets before the thumbs-down makes way for it.
 const MIN_TITLE_W: f32 = 80.0;
+/// The least of an album name the player bar's byline shows after the artists.
+const ALBUM_MIN_W: f32 = 48.0;
 
 /// The expanded sidebar's width in this theme.
 pub fn sidebar_w(app: &App) -> f32 {
@@ -1615,7 +1617,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // How wide the longer of the title and byline really is, buttons excluded.
     let song_text = track.as_ref().map_or(0.0, |t| {
         let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
-        width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(width(t.artist_line(), theme::regular(chrome.bar_byline_px)))
+        // The byline with the album that follows the artists (see below).
+        let byline = match t.album.as_ref().filter(|a| !a.name.trim().is_empty()) {
+            Some(a) if t.artists.is_empty() => a.name.clone(),
+            Some(a) => format!("{} \u{2022} {}", t.artist_line(), a.name),
+            None => t.artist_line(),
+        };
+        width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(width(byline, theme::regular(chrome.bar_byline_px)))
     });
     let art_x = if song_middle {
         // The song centred in the bar, never under the transport to its left.
@@ -1759,10 +1767,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             ax = x + w;
         } else {
             let full_artists = t.artist_line();
+            let mut cut = false;
             for (i, a) in t.artists.iter().enumerate() {
                 let s = if i + 1 < t.artists.len() { format!("{}, ", a.name) } else { a.name.clone() };
-                let (r, elided) = widgets::text_at_elided(ui, pos2(ax, cy + 2.0), &s, theme::regular(chrome.bar_byline_px), theme::with_alpha(theme::text_dim(), chrome.bar_byline_alpha), (x + w - ax).max(10.0));
+                let (r, elided) = widgets::text_at_elided(ui, pos2(ax, cy + 2.0), &s, byline_font.clone(), byline_color, (x + w - ax).max(10.0));
                 let clipped = elided || (i + 1 < t.artists.len() && r.right() > x + w);
+                cut |= clipped;
                 if let Some(id) = &a.id {
                     let resp = ui.interact(r, ui.scope_id().with(("artist", i)), Sense::click());
                     let resp = named(resp, &a.name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1780,6 +1790,32 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 ax = r.right();
                 if ax > x + w {
                     break;
+                }
+            }
+            // Then the album, as on the website, when the artists leave room for some of it;
+            // it opens the album (#491). Videos and episodes have none.
+            if let Some(album) = t.album.as_ref().filter(|a| !cut && !a.name.trim().is_empty()) {
+                let sep = if t.artists.is_empty() { "" } else { " \u{2022} " };
+                let sep_w = ui.painter().layout_no_wrap(sep.to_owned(), byline_font.clone(), byline_color).size().x;
+                let room = x + w - ax - sep_w;
+                if room >= ALBUM_MIN_W {
+                    ui.painter().text(pos2(ax, cy + 2.0), Align2::LEFT_TOP, sep, byline_font.clone(), byline_color);
+                    let (r, elided) = widgets::text_at_elided(ui, pos2(ax + sep_w, cy + 2.0), &album.name, byline_font.clone(), byline_color, room);
+                    if let Some(id) = &album.id {
+                        let resp = ui.interact(r, ui.scope_id().with("album"), Sense::click());
+                        let resp = named(resp, &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let resp = if elided { resp.on_hover_text(&album.name) } else { resp };
+                        menu_on.push(resp.clone());
+                        if resp.hovered() {
+                            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text_dim()));
+                        }
+                        if resp.clicked() {
+                            app.actions.push(Action::Open(Target::Album(id.clone())));
+                        }
+                    } else if elided {
+                        ui.interact(r, ui.scope_id().with("album-tip"), Sense::hover()).on_hover_text(&album.name);
+                    }
+                    ax = r.right();
                 }
             }
         }

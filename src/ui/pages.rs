@@ -1344,6 +1344,11 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 acts.push(Action::Radio(first.clone()));
             }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
+        // Its own line when it wouldn't fit: inside the scope it wouldn't wrap, and would
+        // widen the whole page past a phone's screen.
+        if a.channel_id.is_some() && ui.available_width() < 190.0 {
+            ui.end_row();
+        }
         if a.channel_id.is_some()
             && ui.add_enabled_ui(!subscribing, |ui| pill(ui, if a.subscribed { crate::tr!("ui-subscribed") } else { crate::tr!("ui-subscribe") }, None, false)).inner.clicked()
         {
@@ -1842,6 +1847,13 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
         // The app shows through, dimmed, and a click on it closes Settings.
         let scrim = ui.allocate_rect(region, Sense::click());
         ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
+        // The status bar over the page is dimmed with it.
+        #[cfg(target_os = "android")]
+        {
+            let viewport = ctx.viewport_rect();
+            let above = Rect::from_min_max(viewport.min, pos2(viewport.right(), region.top()));
+            ui.painter().with_clip_rect(viewport).rect_filled(above, 0.0, theme::shade(0.45 * e));
+        }
         super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();

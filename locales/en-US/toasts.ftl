@@ -20,6 +20,9 @@ airplay-clock-ports-linux = its clock comes on UDP ports 319 and 320, which Linu
 airplay-failed = something went wrong
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = Lost the AirPlay speaker
+cast-refused = it won't start playing (if it's in a stereo pair or group, pick that instead)
+cast-unreachable = it couldn't reach this computer (a firewall may be blocking it)
+cast-lost = Lost the Chromecast speaker
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

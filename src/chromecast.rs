@@ -72,19 +72,29 @@ pub struct Speaker {
 }
 
 static SPEAKERS: LazyLock<Mutex<HashMap<String, Speaker>>> = LazyLock::new(Default::default);
+/// Speakers asked whether they'd play, and when: one announcing itself again (its status
+/// in the announcement changes as it plays) isn't asked again straight away.
+static CHECKED: LazyLock<Mutex<HashMap<String, (Speaker, Instant)>>> = LazyLock::new(Default::default);
+const RECHECK: Duration = Duration::from_secs(60);
 static BROWSING: AtomicBool = AtomicBool::new(false);
 /// Settings › Find speakers on your network, as for AirPlay.
 static ALLOWED: AtomicBool = AtomicBool::new(false);
 static DAEMON: Mutex<Option<mdns_sd::ServiceDaemon>> = Mutex::new(None);
 
+/// A lock that a thread which panicked holding it doesn't make unusable.
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Allows looking for speakers, or stops looking and forgets the ones found.
 pub fn set_allowed(on: bool) {
     ALLOWED.store(on, Ordering::Relaxed);
     if !on {
-        if let Some(d) = DAEMON.lock().unwrap().take() {
+        if let Some(d) = lock(&DAEMON).take() {
             let _ = d.shutdown();
         }
-        SPEAKERS.lock().unwrap().clear();
+        lock(&SPEAKERS).clear();
+        lock(&CHECKED).clear();
         BROWSING.store(false, Ordering::Relaxed);
     }
 }
@@ -103,7 +113,7 @@ pub fn discover() {
                 return;
             }
         };
-        *DAEMON.lock().unwrap() = Some(daemon.clone());
+        *lock(&DAEMON) = Some(daemon.clone());
         let events = match daemon.browse(SERVICE) {
             Ok(r) => r,
             Err(e) => {
@@ -121,11 +131,22 @@ pub fn discover() {
                     let name = txt("fn").unwrap_or("Chromecast").to_owned();
                     let sp = Speaker { id, name, addr: SocketAddr::new(IpAddr::V4(ip), s.port) };
                     let fullname = s.fullname.clone();
+                    if lock(&SPEAKERS).get(&fullname) == Some(&sp) {
+                        continue;
+                    }
+                    {
+                        let mut checked = lock(&CHECKED);
+                        if checked.get(&fullname).is_some_and(|(c, at)| *c == sp && at.elapsed() < RECHECK) {
+                            continue;
+                        }
+                        checked.insert(fullname.clone(), (sp.clone(), Instant::now()));
+                    }
                     // Asked aside: a speaker slow to answer doesn't hold up the others.
                     let _ = std::thread::Builder::new().name("cast-check".into()).spawn(move || admit(fullname, sp));
                 }
                 mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => {
-                    SPEAKERS.lock().unwrap().remove(&fullname);
+                    lock(&SPEAKERS).remove(&fullname);
+                    lock(&CHECKED).remove(&fullname);
                 }
                 _ => {}
             }
@@ -141,14 +162,12 @@ pub fn discover() {
 /// Lists `sp` if it would play: a speaker in a stereo pair (or one that can't play audio
 /// it's sent) says the media player isn't available, and only its pair can be played on.
 fn admit(fullname: String, sp: Speaker) {
-    let known = SPEAKERS.lock().unwrap().get(&fullname) == Some(&sp);
-    if known {
-        return;
-    }
     match plays_media(sp.addr) {
         Ok(true) => {
-            let mut all = SPEAKERS.lock().unwrap();
-            if ALLOWED.load(Ordering::Relaxed) {
+            let mut all = lock(&SPEAKERS);
+            // Not if it went (or looking was turned off) while it was asked.
+            let current = lock(&CHECKED).get(&fullname).is_some_and(|(c, _)| *c == sp);
+            if ALLOWED.load(Ordering::Relaxed) && current {
                 log::info!("cast: found {:?} at {}", sp.name, sp.addr);
                 all.insert(fullname, sp);
             }
@@ -167,7 +186,7 @@ fn plays_media(addr: SocketAddr) -> anyhow::Result<bool> {
 
 /// The speakers on the network, by name.
 pub fn speakers() -> Vec<Speaker> {
-    let mut all: Vec<Speaker> = SPEAKERS.lock().unwrap().values().cloned().collect();
+    let mut all: Vec<Speaker> = lock(&SPEAKERS).values().cloned().collect();
     all.sort_by_key(|s| s.name.to_lowercase());
     all.dedup_by(|a, b| a.id == b.id);
     all
@@ -358,9 +377,10 @@ fn decode(body: &[u8]) -> anyhow::Result<(String, String)> {
                 varint(body, &mut at)?;
             }
             2 => {
-                let len = varint(body, &mut at)? as usize;
-                let bytes = body.get(at..at + len).ok_or_else(|| anyhow!("a message cut short"))?;
-                at += len;
+                let len = usize::try_from(varint(body, &mut at)?)?;
+                let end = at.checked_add(len).filter(|&e| e <= body.len()).ok_or_else(|| anyhow!("a message cut short"))?;
+                let bytes = &body[at..end];
+                at = end;
                 match key >> 3 {
                     4 => namespace = String::from_utf8_lossy(bytes).into_owned(),
                     6 => payload = String::from_utf8_lossy(bytes).into_owned(),
@@ -423,9 +443,9 @@ impl Session {
         ch.connect(&transport)?;
 
         let local = ch.tls.get_ref().local_addr()?.ip();
-        let server = Server::start(local)?;
+        let server = Server::start(local, speaker.addr.ip())?;
         let mut session = Self { ch, app_session, transport, server, client: None, load_request: 0, volume };
-        session.client = Some(session.load(0)?);
+        session.client = Some(session.load(0, &AtomicBool::new(false))?);
         Ok(session)
     }
 
@@ -434,8 +454,8 @@ impl Session {
     }
 
     /// Tells the speaker to play stream number `n` (each flush has its own URL, so it drops
-    /// what it had) and waits for it to fetch it.
-    fn load(&mut self, n: u64) -> anyhow::Result<TcpStream> {
+    /// what it had) and waits for it to fetch it, or for `stop`.
+    fn load(&mut self, n: u64, stop: &AtomicBool) -> anyhow::Result<TcpStream> {
         let url = self.server.url(n);
         let mut load = json!({
             "type": "LOAD",
@@ -449,7 +469,7 @@ impl Session {
         });
         let transport = self.transport.clone();
         self.load_request = self.ch.request_to(&transport, NS_MEDIA, &mut load)?;
-        self.server.accept(n, FETCH_WAIT)
+        self.server.accept(n, FETCH_WAIT, stop)
     }
 
     pub fn play<S>(self, source: S, has_track: bool, lost: impl Fn() + Send + 'static) -> anyhow::Result<Stream>
@@ -497,8 +517,9 @@ impl Session {
                 // The old fetch ends first, so the speaker isn't left reading it.
                 drop(client.take());
                 self.ch.set_read_timeout(TIMEOUT);
-                match self.load(n) {
+                match self.load(n, stop) {
                     Ok(c) => client = Some(c),
+                    Err(_) if stop.load(Ordering::Relaxed) => break false,
                     Err(e) => {
                         log::warn!("cast: restarting the stream: {e:#}");
                         break true;
@@ -581,6 +602,11 @@ impl Session {
             }
             std::thread::sleep(Duration::from_millis(5));
         };
+        // Hands the mixer back (its bridge is in `pcm`) and ends the fetch before the
+        // goodbye, which the engine doesn't wait for.
+        drop(pcm);
+        drop(client);
+        drop(self.server);
         // Lets the speaker go back to idle, rather than play on what it has.
         let stop_app = json!({ "type": "STOP", "sessionId": self.app_session });
         let _ = self.ch.request(NS_RECEIVER, stop_app);
@@ -603,35 +629,42 @@ fn pcm<S: rodio::Source>(source: S) -> impl Iterator<Item = [u8; 4]> {
     })
 }
 
-/// Serves the stream to the speaker: under a random path, so nothing else on the network
-/// can listen in.
+/// Serves the stream to the speaker, and nothing else on the network: only to its address,
+/// and under a random path. It listens while the speaker plays, and stops with it.
 struct Server {
     listener: TcpListener,
+    speaker: IpAddr,
     base: String,
 }
 
 impl Server {
-    fn start(local: IpAddr) -> anyhow::Result<Self> {
+    fn start(local: IpAddr, speaker: IpAddr) -> anyhow::Result<Self> {
         let listener = TcpListener::bind((local, STREAM_PORT)).or_else(|_| TcpListener::bind((local, 0))).context("serving the stream")?;
         let port = listener.local_addr()?.port();
         let mut token = [0u8; 12];
         getrandom::fill(&mut token).map_err(|e| anyhow!("{e}"))?;
         let token: String = token.iter().map(|b| format!("{b:02x}")).collect();
         log::info!("cast: serving the stream on port {port}");
-        Ok(Self { listener, base: format!("http://{}/{token}/", SocketAddr::new(local, port)) })
+        Ok(Self { listener, speaker, base: format!("http://{}/{token}/", SocketAddr::new(local, port)) })
     }
 
     fn url(&self, n: u64) -> String {
         format!("{}{n}.wav", self.base)
     }
 
-    /// Waits for the speaker to ask for stream `n`, and answers with its header.
-    fn accept(&self, n: u64, wait: Duration) -> anyhow::Result<TcpStream> {
+    /// Waits for the speaker to ask for stream `n` (until `stop`), and answers with its
+    /// header.
+    fn accept(&self, n: u64, wait: Duration, stop: &AtomicBool) -> anyhow::Result<TcpStream> {
         let path = self.url(n).split_once("//").and_then(|(_, rest)| rest.split_once('/')).map(|(_, p)| format!("/{p}")).unwrap_or_default();
         self.listener.set_nonblocking(true)?;
         let until = Instant::now() + wait;
         while Instant::now() < until {
+            if stop.load(Ordering::Relaxed) {
+                bail!("stopped");
+            }
             match self.listener.accept() {
+                // Anyone else is hung up on before a byte is read.
+                Ok((_, from)) if from.ip() != self.speaker => log::info!("cast: turned away {from}, not the speaker ({})", self.speaker),
                 Ok((mut s, from)) => {
                     s.set_nonblocking(false)?;
                     s.set_read_timeout(Some(TIMEOUT))?;
@@ -783,6 +816,30 @@ mod tests {
         let long = "x".repeat(300);
         let frame = encode(SENDER, RECEIVER, NS_MEDIA, &long);
         assert_eq!(decode(&frame[4..]).unwrap().1, long);
+    }
+
+    #[test]
+    fn a_field_longer_than_the_message_is_an_error() {
+        let mut body = vec![0x32];
+        put_varint(&mut body, u64::MAX);
+        assert!(decode(&body).is_err());
+    }
+
+    #[test]
+    fn the_stream_goes_only_to_the_speaker() {
+        let local = IpAddr::from([127, 0, 0, 1]);
+        let fetch = |server: &Server| {
+            let path = server.url(0).split_once("127.0.0.1").unwrap().1.split_once('/').unwrap().1.to_owned();
+            let mut s = TcpStream::connect(server.listener.local_addr().unwrap()).unwrap();
+            s.write_all(format!("GET /{path} HTTP/1.1\r\n\r\n").as_bytes()).unwrap();
+            server.accept(0, Duration::from_millis(500), &AtomicBool::new(false))
+        };
+        let elsewhere = Server::start(local, IpAddr::from([192, 0, 2, 1])).unwrap();
+        assert!(matches!(fetch(&elsewhere).unwrap_err().downcast_ref(), Some(Failure::Unreachable)));
+        drop(elsewhere);
+        assert!(fetch(&Server::start(local, local).unwrap()).is_ok());
+        let stopped = Server::start(local, local).unwrap();
+        assert!(stopped.accept(0, Duration::from_secs(5), &AtomicBool::new(true)).is_err());
     }
 
     #[test]

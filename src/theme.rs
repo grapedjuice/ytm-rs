@@ -1286,7 +1286,13 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "android")]
+const CANDIDATES: &[(&str, u32)] = &[
+    ("/system/fonts/NotoSansHebrew-Regular.ttf", 0),
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
+];
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "android"))))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1334,16 +1340,20 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     load_choice(ui_font, others);
     let ui_key = font_key(ui_font);
     // Installing rebuilds the font atlas; most themes share a UI font, so skip repeats.
-    static INSTALLED: std::sync::Mutex<Option<(&'static str, String, Vec<String>)>> = std::sync::Mutex::new(None);
+    type Installed = (&'static str, String, Vec<String>);
     let loaded = CHOICE.read().unwrap().as_ref().map(|c| c.name.clone()).unwrap_or_default();
     let extras = EXTRAS.read().unwrap().iter().map(|c| c.name.clone()).collect();
-    let state = Some((ui_key, loaded, extras));
-    {
-        let mut installed = INSTALLED.lock().unwrap();
-        if *installed == state {
-            return;
+    let state: Installed = (ui_key, loaded, extras);
+    let id = egui::Id::unique("ytm-installed-fonts");
+    let changed = ctx.data_mut(|data| {
+        if data.get_temp::<Installed>(id).as_ref() == Some(&state) {
+            return false;
         }
-        *installed = state;
+        data.insert_temp(id, state);
+        true
+    });
+    if !changed {
+        return;
     }
     FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let mut defs = FontDefinitions::default();
@@ -1359,14 +1369,24 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
     static SYSTEM: std::sync::OnceLock<Fallbacks> = std::sync::OnceLock::new();
     let system = SYSTEM.get_or_init(|| {
         std::array::from_fn(|w| {
-            CANDIDATES
+            let system = CANDIDATES
                 .iter()
                 .filter_map(|&(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));
                     heavy.and_then(mapped).or_else(|| mapped((path, index)))
                 })
-                .collect()
+                .collect::<Vec<_>>();
+            #[cfg(target_os = "android")]
+            let system = {
+                let mut system = system;
+                let bytes = include_bytes!("../assets/fonts/NotoSansArabic.ttf");
+                system.insert(0, ("noto-arabic".into(), Face {
+                    bytes, index: 0, wght: Some([400.0, 600.0, 700.0][w]), opsz: None,
+                }));
+                system
+            };
+            system
         })
     });
     // Primary fonts: Inter, each lyric font, and the installed fonts in use, these with
@@ -1494,11 +1514,18 @@ pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset) {
 
 pub fn install_style(ctx: &egui::Context) {
     ctx.set_theme(egui::Theme::Dark);
+    #[cfg(target_os = "android")]
+    ctx.options_mut(|options| options.input_options.max_click_dist = 4.0);
     ctx.global_style_mut(|s| {
         s.spacing.item_spacing = egui::vec2(8.0, 6.0);
         s.spacing.button_padding = egui::vec2(14.0, 7.0);
         s.spacing.menu_margin = egui::Margin::same(MENU_INSET);
         s.spacing.scroll = egui::style::ScrollStyle::floating();
+        #[cfg(target_os = "android")]
+        {
+            s.spacing.scroll.kinetic.decay_time = 0.32;
+            s.spacing.scroll.kinetic.rubber_band = false;
+        }
         if crate::preset::active().app.hide_scrollbars {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);

@@ -468,7 +468,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
         }
         let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
-        egui::ScrollArea::vertical().id_salt("sidebar-pl").auto_shrink(false).scroll_bar_visibility(bars).show(ui, |ui| {
+        super::vertical_scroll().id_salt("sidebar-pl").auto_shrink(false).scroll_bar_visibility(bars).show(ui, |ui| {
             // Last launch's list until the library arrives.
             let Some(playlists) = app.library.as_ref().map(|l| &l.playlists).or(app.sidebar_cache.as_ref()) else {
                 // The spinner animates every frame: give up on a request that never answered.
@@ -1758,7 +1758,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     });
     ui.add_space(6.0);
     // A new current song (or a new queue) brings it back to the top of the list.
-    let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);
+    let mut area = super::vertical_scroll().id_salt(("queue", salt)).auto_shrink(false);
     let shown = egui::Id::unique(("queue-at", salt));
     let at = (app.queue.index, app.queue.current().map(|t| t.id.clone()));
     if ui.data(|d| d.get_temp::<(Option<usize>, Option<String>)>(shown)).as_ref() != Some(&at) {

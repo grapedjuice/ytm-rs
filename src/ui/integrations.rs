@@ -1,5 +1,6 @@
 //! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
 
+#[cfg(not(target_os = "android"))]
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -286,7 +287,22 @@ impl App {
         }
     }
 
-    /// Switch the window, tray and shortcuts to another icon.
+    /// Apply the icon to the launcher or desktop shortcuts.
+    #[cfg(target_os = "android")]
+    pub(crate) fn set_app_icon(&mut self, _ctx: &egui::Context, id: &'static str) {
+        match crate::android::set_launcher_icon(id) {
+            Ok(()) => {
+                self.app_icon = id;
+                crate::appicon::save(self.backend.data_dir(), id);
+            }
+            Err(error) => {
+                log::warn!("Couldn't change the Android launcher icon: {error:#}");
+                self.toast("Couldn't change the launcher icon. Tap an icon to try again.");
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "android"))]
     pub(crate) fn set_app_icon(&mut self, ctx: &egui::Context, id: &'static str) {
         if id == self.app_icon {
             return;

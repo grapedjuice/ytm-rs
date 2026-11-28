@@ -275,7 +275,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
                         // stretch the page.
                         let row = 64.0 + ui.spacing().item_spacing.y;
                         let h = row * library.len().min(5) as f32 - ui.spacing().item_spacing.y;
-                        egui::ScrollArea::vertical()
+                        super::vertical_scroll()
                             .id_salt("xfer-library")
                             .auto_shrink([false, true])
                             .min_scrolled_height(h)
@@ -953,7 +953,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                     const ROW: f32 = 46.0;
                     let list_h = ui.available_height();
                     let n = if app.xfer.show_matched { matched.len() } else { total };
-                    let mut area = egui::ScrollArea::vertical().id_salt(("xfer-queue", app.xfer.show_matched)).auto_shrink([false, false]).max_height(list_h);
+                    let mut area = super::vertical_scroll().id_salt(("xfer-queue", app.xfer.show_matched)).auto_shrink([false, false]).max_height(list_h);
                     // Keep the song on screen in view when it changes.
                     if !app.xfer.show_matched && app.xfer.scrolled_to != Some(at) {
                         app.xfer.scrolled_to = Some(at);
@@ -1036,7 +1036,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                 // A fixed height, the same for every song, so the buttons under the list stay
                 // put; longer lists scroll inside it.
                 let room = (ui.ctx().content_rect().height() - 560.0).clamp(52.0 * 3.5, 52.0 * 8.0);
-                egui::ScrollArea::vertical()
+                super::vertical_scroll()
                     .id_salt(("xfer-cands", at))
                     .auto_shrink([false, false])
                     .min_scrolled_height(room)

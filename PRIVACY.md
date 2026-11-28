@@ -11,6 +11,6 @@ ytm-rs has no accounts of its own and collects nothing about you. It only talks 
 - **Spotify** (`spotify.com`), only when you use **Transfer from Spotify**, to read the playlists you pick. Your Spotify sign-in stays on your PC. The transfer also downloads a public file from `code.thetadev.de` that it needs to read from Spotify.
 - **Listen together** relay (`ytm-rs-jam.grapedjuice.workers.dev`, run on Cloudflare), only while you're in a room, receives the room code, the name you show in the room, the queue and the play state. No audio and no account details go through it. Room data is deleted when the room ends. The relay counts rooms and how many people are in each, with no names.
 - **GitHub** (`github.com`, `api.github.com`) to check for and download app updates (you can turn this off in **Settings › About › Updates**), and to download `yt-dlp` when an age-restricted song is played on an account without Premium.
-- **Discord**, through the Discord app on your PC, when **Show what I'm playing on Discord** is on.
+- **Discord**, through the Discord app on your computer or phone, receives song details and playback timing when you enable Discord listening activity in Settings.
 
 The app itself sends no analytics, telemetry or crash reports.

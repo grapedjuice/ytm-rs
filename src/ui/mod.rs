@@ -11,7 +11,10 @@ mod comments;
 mod dev;
 mod dialogs;
 mod find;
+#[cfg_attr(target_os = "android", path = "../android/ui_hotkeys.rs")]
 mod hotkeys;
+#[cfg(target_os = "android")]
+mod mobile;
 mod integrations;
 mod jam;
 mod karaoke;
@@ -29,6 +32,8 @@ mod row_drag;
 mod shell;
 mod titlebar;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, set_hwnd as set_titlebar_hwnd};
+#[cfg(any(target_os = "android", test))]
+mod touch_scroll;
 mod transfer;
 mod vector;
 mod wheel;
@@ -51,6 +56,11 @@ use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
 use crate::ytm::Scope;
+
+#[cfg(target_os = "android")]
+const DISCORD_ENABLED_KEY: &str = "discord_android_enabled";
+#[cfg(not(target_os = "android"))]
+const DISCORD_ENABLED_KEY: &str = "discord_enabled";
 use lists::{LIKED_MUSIC, Lists};
 use queue::Queue;
 use dev::{dev_screenshot, dev_var};
@@ -529,7 +539,7 @@ pub struct App {
     tempo_on: bool,
     speed: f32,
     /// The next song starts because this one is ending: crossfade into it.
-    handoff: bool,
+    handoff: Option<crate::audio::Transition>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: f64,
@@ -681,11 +691,16 @@ impl App {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
         theme::set_font_choice(&dev_var("YTM_FONT").map(str::to_owned).or_else(|| get("font")).unwrap_or_default());
-        let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
+        let discord_enabled = get(DISCORD_ENABLED_KEY).map_or(!cfg!(target_os = "android"), |v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
+        #[cfg(target_os = "android")]
+        if let Err(error) = crate::android::set_launcher_icon(app_icon) {
+            log::warn!("Couldn't restore the Android launcher icon: {error:#}");
+        }
         // Updates reinstall the shortcuts with the classic icon.
+        #[cfg(not(target_os = "android"))]
         if app_icon != crate::appicon::CLASSIC {
             crate::appicon::sync_shortcuts(app_icon, backend.data_dir());
         }
@@ -842,7 +857,7 @@ impl App {
             exiting: false,
             window_hidden: false,
             good_window: get("window"),
-            sidebar_collapsed: get("sidebar_collapsed").is_some_and(|v| v == "1"),
+            sidebar_collapsed: get("sidebar_collapsed").map_or(cfg!(target_os = "android"), |v| v == "1"),
             update_checked: None,
             update_announced: false,
             update_seen: get("update_seen"),
@@ -884,8 +899,13 @@ impl App {
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
+            // Older Android builds persisted their disabled default. Give the
+            // enabled-by-default transition its own setting on upgrade.
+            #[cfg(target_os = "android")]
+            crossfade: get("android_crossfade").is_none_or(|v| v == "1"),
+            #[cfg(not(target_os = "android"))]
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
-            handoff: false,
+            handoff: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             eq_on: get("eq").is_some_and(|v| v == "1"),
@@ -1269,6 +1289,18 @@ impl App {
 
 
 
+/// Android has a touchscreen before its first touch event arrives.
+fn vertical_scroll() -> egui::ScrollArea {
+    let area = egui::ScrollArea::vertical();
+    #[cfg(target_os = "android")]
+    let area = area.scroll_source(egui::scroll_area::ScrollSource::ALL);
+    area
+}
+
+fn phone_portrait(screen: egui::Rect) -> bool {
+    cfg!(target_os = "android") && screen.width() < 670.0 && screen.height() >= 390.0
+}
+
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1286,6 +1318,8 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         self.sync_look();
         self.pump(ctx, now);
+        #[cfg(target_os = "android")]
+        mobile::take_search(self);
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
@@ -1330,6 +1364,10 @@ impl eframe::App for App {
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
+        }
+        #[cfg(target_os = "android")]
+        for _ in 0..crate::android::take_back_requests() {
+            mobile::system_back(self, ctx);
         }
         jam::tick(self);
         jam::dev_script(self, ctx, now);
@@ -1436,6 +1474,18 @@ impl eframe::App for App {
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         let screen = ctx.content_rect();
+        let phone = phone_portrait(screen);
+        #[cfg(target_os = "android")]
+        let mut safe_ui;
+        #[cfg(target_os = "android")]
+        let ui = {
+            if screen != ctx.viewport_rect() {
+                ui.painter().rect_filled(ctx.viewport_rect(), 0.0, shell::base_color(self));
+            }
+            safe_ui = ui.new_child(egui::UiBuilder::new().max_rect(screen));
+            safe_ui.set_clip_rect(screen);
+            &mut safe_ui
+        };
 
         self.sync_look();
         let look = self.look();
@@ -1512,6 +1562,16 @@ impl eframe::App for App {
             shell::background_clock(self, now);
         } else {
             shell::background(self, ui, screen, now, covered.then_some(bar_strip));
+            #[cfg(target_os = "android")]
+            if phone && self.page == Page::Home && !light && !covered && !self.fullscreen {
+                let viewport = ctx.viewport_rect();
+                let band = egui::Rect::from_min_max(viewport.min, egui::pos2(viewport.right(), screen.top() + 174.0));
+                let mut painter = ui.painter().clone();
+                painter.set_clip_rect(viewport);
+                let alpha = 0.8 * (1.0 - self.page_scrolled / 150.0).clamp(0.0, 1.0);
+                let tint = theme::with_alpha(Color32::from_rgb(26, 54, 61), alpha);
+                shell::vgradient(&painter, band, tint, Color32::TRANSPARENT);
+            }
         }
         if !self.fullscreen && np >= 0.5 {
             // What shows around and through the player bar carries on from now playing above it,
@@ -1524,10 +1584,17 @@ impl eframe::App for App {
             // The top of the window, down to the search box's row: what's on it comes after.
             titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
+        #[cfg(target_os = "android")]
+        if phone && !self.fullscreen && !self.np_open {
+            egui::Panel::bottom("phone-navigation").exact_size(55.0).resizable(false)
+                .frame(egui::Frame::new().fill(theme::panel(1.0)))
+                .show_separator_line(false)
+                .show(ui, |ui| mobile::nav(self, ui));
+        }
         let mut floating_slot = None;
-        if !self.fullscreen {
+        if !(self.fullscreen || phone && self.np_open) {
             let pages = theme::set_mode(&ctx, bar_light);
-            let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
+            let floating = !phone && look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
             let frame = if floating {
                 let [x, y] = look.chrome.bar_margin;
@@ -1544,7 +1611,7 @@ impl eframe::App for App {
                 f
             };
             egui::Panel::bottom("player").resizable(false)
-                .exact_size(self.bar_height())
+                .exact_size(if phone && self.current().is_none() { 0.0 } else { self.bar_height() })
                 .frame(frame)
                 .show_separator_line(false)
                 .show(ui, |ui| {
@@ -1554,6 +1621,11 @@ impl eframe::App for App {
                     if floating {
                         // Drawn over the page once that's down, for it to frost.
                         floating_slot = Some(ui.max_rect());
+                        return;
+                    }
+                    #[cfg(target_os = "android")]
+                    if phone {
+                        mobile::player(self, ui);
                         return;
                     }
                     shell::player_bar(self, ui, now)
@@ -1579,6 +1651,7 @@ impl eframe::App for App {
                     .outer_margin(egui::Margin { left: 10, right: 4, top: 10, bottom: 10 })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
+            if !phone {
             egui::Panel::left("nav").resizable(false)
                 .exact_size(shell::sidebar_w(self) - (shell::sidebar_w(self) - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx))
                 .frame(side_frame)
@@ -1594,10 +1667,12 @@ impl eframe::App for App {
                     }
                     shell::sidebar(self, ui)
                 });
+            }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead.
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - 340.0 * q, screen.top()), egui::vec2(340.0, screen.height() - self.bar_height()));
+                let width = 340.0_f32.min(screen.width());
+                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - width * q, screen.top()), egui::vec2(width, screen.height() - self.bar_height() - if phone { 55.0 } else { 0.0 }));
                 egui::Area::new(egui::Id::unique("queue-float")).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
@@ -1616,8 +1691,18 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone { 12 } else { 28 }, right: 0, top: if phone && self.page == Page::Home { 3 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
                 .show(ui, |ui| {
+                    #[cfg(target_os = "android")]
+                    if phone || self.page == Page::Settings {
+                        self.page_insets = [0.0, 0.0];
+                        if self.page != Page::Home {
+                            mobile::top_bar(self, ui);
+                            ui.add_space(6.0);
+                        }
+                        ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("main-page")), |ui| pages::page(self, ui, now));
+                        return;
+                    }
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
                     let under_bar = glass && app_style.glass.bar.is_some() && floating_slot.is_some();
@@ -1674,7 +1759,12 @@ impl eframe::App for App {
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
-        if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
+        if let Some(url) = self.share_pending.take() {
+            #[cfg(target_os = "android")]
+            crate::android::share_text(&url);
+            #[cfg(not(target_os = "android"))]
+            ctx.copy_text(url);
+        }
         shell::suggestions(self, &ctx);
         shell::toast(self, &ctx, now);
 
@@ -1697,6 +1787,22 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
+        #[cfg(target_os = "android")]
+        {
+            crate::android::apply_safe_area(ctx, raw);
+            raw.events.retain(|event| {
+                if let egui::Event::Key { key: egui::Key::BrowserBack, pressed, .. } = event {
+                    // NativeActivity can deliver a physical Back key via the native input queue.
+                    if !pressed {
+                        crate::android::back_request();
+                    }
+                    false
+                } else {
+                    true
+                }
+            });
+            touch_scroll::input(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
+        }
         // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
         if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
             let (a, n) = v.split_once(',')?;
@@ -1727,6 +1833,7 @@ impl eframe::App for App {
         if self.wheel.filter(&mut raw.events, raw.time.unwrap_or(0.0), raw.predicted_dt, viewport_h) {
             ctx.request_repaint();
         }
+        #[cfg(not(target_os = "android"))]
         frame_pace(raw);
         if let Some((x, y)) = dev_var("YTM_FAKE_POINTER").and_then(|v| {
             let (x, y) = v.split_once(',')?;
@@ -1813,7 +1920,7 @@ impl eframe::App for App {
         if let Some(v) = &self.update_seen {
             storage.set_string("update_seen", v.clone());
         }
-        storage.set_string("discord_enabled", b(self.discord_enabled));
+        storage.set_string(DISCORD_ENABLED_KEY, b(self.discord_enabled));
         storage.set_string("remote_enabled", b(self.remote_enabled));
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
@@ -1831,6 +1938,9 @@ impl eframe::App for App {
         storage.set_string("glass_on", b(self.glass_on));
         storage.set_string("reactive_bg", b(self.reactive_bg));
         storage.set_string("sponsorblock", b(self.sponsorblock));
+        #[cfg(target_os = "android")]
+        storage.set_string("android_crossfade", b(self.crossfade));
+        #[cfg(not(target_os = "android"))]
         storage.set_string("crossfade", b(self.crossfade));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
@@ -1880,6 +1990,7 @@ const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
 /// asks for more: frames wait for 60 fps unless the listener is doing something that wants
 /// every frame (clicking, typing, scrolling).
+#[cfg(not(target_os = "android"))]
 fn frame_pace(raw: &egui::RawInput) {
     use egui::Event as E;
     static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
@@ -2034,6 +2145,7 @@ pub fn shuffle<T>(v: &mut [T]) {
 /// (which only say a new version is out): updates only apply there. It
 /// can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
+    if cfg!(target_os = "android") { return false; }
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
 }

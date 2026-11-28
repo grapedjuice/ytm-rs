@@ -13,17 +13,24 @@ mod backend;
 mod bidi;
 mod canvas;
 mod deeplink;
+#[cfg_attr(target_os = "android", path = "android/discord.rs")]
 mod discord;
 mod downloads;
+#[cfg(not(target_os = "android"))]
 mod hotkeys;
 mod images;
 mod jam;
 mod innertube;
 mod jsc;
 mod lastfm;
+#[cfg_attr(target_os = "android", path = "android/login.rs")]
 mod login;
 mod listenbrainz;
 mod lyrics;
+#[cfg(any(target_os = "android", windows))]
+mod transcription;
+#[cfg(target_os = "android")]
+mod lyric_alignment;
 mod media;
 mod model;
 mod notify;
@@ -36,7 +43,9 @@ mod stream;
 mod theme;
 mod transfer;
 mod translate;
+#[cfg_attr(target_os = "android", path = "android/tray.rs")]
 mod tray;
+#[cfg_attr(target_os = "android", path = "android/turnstile.rs")]
 mod turnstile;
 mod ui;
 mod update;
@@ -52,64 +61,88 @@ use std::sync::{Arc, OnceLock};
 use crossbeam_channel::unbounded;
 
 /// Window size on first launch, and the smallest it may be (points).
+#[cfg(target_os = "android")]
+mod android;
+
 pub const DEFAULT_SIZE: [f32; 2] = [1200.0, 780.0];
 pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
 
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: winit::platform::android::activity::AndroidApp) {
+    android::initialize(&app);
+    if let Err(error) = run(Some(app)) {
+        android::startup_failed(&format!("{error}"));
+    }
+    android::done();
+}
+
+#[cfg(not(target_os = "android"))]
 fn main() -> eframe::Result {
-    // glibc gives each thread that allocates its own heap (up to 8 per core), and what a
-    // song frees in one isn't reused by the next song's threads: on Linux the app grew a
-    // few MB with every song. Two heaps keep the freed memory in use. And big blocks (a
-    // song's buffer, its pictures) go back to the system as soon as they're freed: glibc
-    // otherwise raises that limit past them after the first one and keeps them in its
-    // heaps. Before any thread starts; MALLOC_ARENA_MAX and MALLOC_MMAP_THRESHOLD_ still
-    // set them.
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    run()
+}
+
+fn run(
+    #[cfg(target_os = "android")] android_app: Option<winit::platform::android::activity::AndroidApp>,
+) -> eframe::Result {
+    #[cfg(not(target_os = "android"))]
     {
-        // SAFETY: only changes allocator settings, while the process is single-threaded.
-        if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-            unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
+        // glibc gives each thread that allocates its own heap (up to 8 per core), and what a
+        // song frees in one isn't reused by the next song's threads: on Linux the app grew a
+        // few MB with every song. Two heaps keep the freed memory in use. And big blocks (a
+        // song's buffer, its pictures) go back to the system as soon as they're freed: glibc
+        // otherwise raises that limit past them after the first one and keeps them in its
+        // heaps. Before any thread starts; MALLOC_ARENA_MAX and MALLOC_MMAP_THRESHOLD_ still
+        // set them.
+        #[cfg(all(target_os = "linux", target_env = "gnu"))]
+        {
+            // SAFETY: only changes allocator settings, while the process is single-threaded.
+            if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+                unsafe { libc::mallopt(libc::M_ARENA_MAX, 2) };
+            }
+            if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
+                unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
+            }
         }
-        if std::env::var_os("MALLOC_MMAP_THRESHOLD_").is_none() {
-            unsafe { libc::mallopt(libc::M_MMAP_THRESHOLD, 128 * 1024) };
-        }
-    }
-    // The updater's helper, run from its copy in the updates folder.
-    if update::apply_main() {
-        return Ok(());
-    }
-    // A relaunch: let the copy that started this one finish exiting.
-    update::wait_for_predecessor();
-    // Child-process modes for the webview windows (see login.rs / turnstile.rs).
-    let mut args = std::env::args_os().skip(1);
-    if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-        // The parent hands its proxy setting down through the environment.
-        proxy::init(std::path::Path::new(""));
-        if flag == login::FLAG {
-            login::child_main(login::Site::Google, dir.into());
+        // The updater's helper, run from its copy in the updates folder.
+        if update::apply_main() {
             return Ok(());
         }
-        if flag == login::SPOTIFY_FLAG {
-            login::child_main(login::Site::Spotify, dir.into());
+        // A relaunch: let the copy that started this one finish exiting.
+        update::wait_for_predecessor();
+        // Child-process modes for the webview windows (see login.rs / turnstile.rs).
+        let mut args = std::env::args_os().skip(1);
+        if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
+            // The parent hands its proxy setting down through the environment.
+            proxy::init(std::path::Path::new(""));
+            if flag == login::FLAG {
+                login::child_main(login::Site::Google, dir.into());
+                return Ok(());
+            }
+            if flag == login::SPOTIFY_FLAG {
+                login::child_main(login::Site::Spotify, dir.into());
+                return Ok(());
+            }
+            if flag == turnstile::FLAG {
+                turnstile::child_main(dir.into());
+                return Ok(());
+            }
+        }
+        // A jam link (`ytm-rs://jam/CODE` or the https share link): hand it to the running
+        // instance if there is one, else join once this one is up. Before `init_logging`,
+        // which would truncate the running instance's log file.
+        if let Some(code) = deeplink::from_args() {
+            if deeplink::forward_to_running(&code) {
+                return Ok(());
+            }
+            deeplink::push(code);
+        } else if deeplink::forward_show() {
             return Ok(());
         }
-        if flag == turnstile::FLAG {
-            turnstile::child_main(dir.into());
-            return Ok(());
-        }
-    }
-    // A jam link (`ytm-rs://jam/CODE` or the https share link): hand it to the running
-    // instance if there is one, else join once this one is up. Before `init_logging`,
-    // which would truncate the running instance's log file.
-    if let Some(code) = deeplink::from_args() {
-        if deeplink::forward_to_running(&code) {
-            return Ok(());
-        }
-        deeplink::push(code);
-    } else if deeplink::forward_show() {
-        return Ok(());
     }
     init_logging();
     settle_window_system();
+    #[cfg(not(target_os = "android"))]
     update::clean_portable();
     stream::init_dev_hooks();
     proxy::init(&data_dir());
@@ -141,6 +174,8 @@ fn main() -> eframe::Result {
             renderer::Renderer::OpenGl => eframe::Renderer::Glow,
             renderer::Renderer::Wgpu => eframe::Renderer::Wgpu,
         },
+        #[cfg(target_os = "android")]
+        android_app,
         persist_window: !background,
         // Settings live with the rest of the data: beside the portable exe, or a
         // YTM_DATA_DIR profile (e.g. a clean signed-out one for screenshots).
@@ -168,12 +203,20 @@ fn main() -> eframe::Result {
             theme::install_fonts(&ctx, "inter", &[]);
             theme::warm_fonts(&ctx);
 
-            // Background threads wake the UI through this; set once the context exists.
-            static CTX: OnceLock<egui::Context> = OnceLock::new();
-            let _ = CTX.set(ctx.clone());
-            let wake = || {
-                if let Some(c) = CTX.get() {
-                    c.request_repaint();
+            // Android workers need to wake player logic even while the surface is suspended.
+            #[cfg(target_os = "android")]
+            let wake = {
+                android::set_event_loop_wake(cc.android_wake.clone());
+                android::wake
+            };
+            #[cfg(not(target_os = "android"))]
+            let wake = {
+                static CTX: OnceLock<egui::Context> = OnceLock::new();
+                let _ = CTX.set(ctx.clone());
+                || {
+                    if let Some(c) = CTX.get() {
+                        c.request_repaint();
+                    }
                 }
             };
 
@@ -204,10 +247,15 @@ fn main() -> eframe::Result {
 
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
+            #[cfg(target_os = "android")]
+            android::media::set_focus_audio(audio.clone());
 
             let data_dir = data_dir();
             let (resp_tx, resp_rx) = unbounded();
             let backend = backend::Backend::new(data_dir, resp_tx, audio.clone(), Arc::new(wake))?;
+
+            #[cfg(target_os = "android")]
+            android::set_search_backend(backend.clone());
 
             egui_extras::install_image_loaders(&ctx);
             ctx.add_bytes_loader(Arc::new(images::HttpImages::new(backend.clone())));
@@ -305,7 +353,7 @@ fn init_logging() {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
-    builder.init();
+    let _ = builder.try_init();
 }
 
 /// Settings, caches and the sign-in: `data` beside the portable build's exe, else the
@@ -363,6 +411,12 @@ fn settle_window_system() {
     let _ = WAYLAND.set((wayland, wayland && !x11));
 }
 
+#[cfg(target_os = "android")]
+fn data_dir() -> std::path::PathBuf {
+    android::data_dir().to_owned()
+}
+
+#[cfg(not(target_os = "android"))]
 fn data_dir() -> std::path::PathBuf {
     if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
         return d.into();

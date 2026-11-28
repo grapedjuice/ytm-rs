@@ -31,7 +31,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         return;
     }
     let screen = ctx.content_rect();
-    let full = if app.fullscreen { screen } else { Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - app.bar_height())) };
+    let phone = super::phone_portrait(screen);
+    let full = if app.fullscreen || phone { screen } else { Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - app.bar_height())) };
     let rect = full.translate(vec2(0.0, full.height() * (1.0 - t)));
     let look = app.look();
     egui::Area::new(egui::Id::unique("now-playing"))
@@ -59,10 +60,177 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             // Laid out as if it ran under the player bar, which shows the rest of it.
             let under_bar = Rect::from_min_max(rect.min, rect.max + vec2(0.0, screen.bottom() - full.bottom()));
             backdrop(app, ui, under_bar, rect, now, true);
+            #[cfg(target_os = "android")]
+            if phone {
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(14.0, 10.0))));
+                phone_body(app, &mut child, now);
+                return;
+            }
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(pad_x, pad_y))));
             body(app, &mut child, now);
         });
+}
+
+#[cfg(target_os = "android")]
+fn phone_body(app: &mut App, ui: &mut Ui, now: f64) {
+    use egui::Align2;
+    use super::Repeat;
+
+    let Some(track) = app.current().cloned() else { return };
+    let rect = ui.max_rect();
+    let cx = rect.center().x;
+    let heading = Rect::from_min_size(rect.min, vec2(rect.width(), 46.0));
+    let header_button = |right: bool| {
+        let x = if right { heading.right() - 24.0 } else { heading.left() + 24.0 };
+        Rect::from_center_size(pos2(x, heading.center().y), Vec2::splat(48.0))
+    };
+    if phone_icon(ui, header_button(false), icon::CHEVRON_DOWN, "Close now playing", false, None) {
+        app.np_open = false;
+        if app.fullscreen { app.set_fullscreen(ui.ctx(), false); }
+    }
+    let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
+    let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(header_button(true))
+        .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
+    options_menu(app, &mut menu, &heard, app.np_tab == NpTab::Lyrics);
+
+    let show_switch = !app.jam.active() && !(app.play_songs && !app.show_video)
+        && (track.has_video() || app.playing_as().is_some() || app.song_video().is_some());
+    if show_switch {
+        song_video_switch(app, ui, heading);
+    } else {
+        ui.painter().text(heading.center(), Align2::CENTER_CENTER, "Now playing", theme::semibold(14.0), theme::text());
+    }
+
+    let body_top = heading.bottom() + 6.0;
+    let video = app.shown_video().cloned();
+    let mut tab = app.np_tab;
+    if tab == NpTab::Comments && !app.show_comments {
+        tab = NpTab::Art;
+    }
+
+    let compact = rect.height() < 600.0;
+    let controls_h = if compact { 185.0 } else { 210.0 };
+    let stage_bottom = (rect.bottom() - controls_h).max(body_top + 40.0);
+    let stage = Rect::from_min_max(pos2(rect.left(), body_top), pos2(rect.right(), stage_bottom));
+    let mut title_y = stage.bottom() + 8.0;
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(stage));
+    child.set_clip_rect(stage.intersect(ui.clip_rect()));
+    match tab {
+        NpTab::Art if video.is_some() => {
+            video_stage(app, &mut child, stage, video.as_ref().unwrap());
+        }
+        NpTab::Art => {
+            if app.video.take().is_some() {
+                app.video_frame = None;
+                app.glow = None;
+                app.restore_art();
+            }
+            let side = (stage.width() - 12.0).min(stage.height() - 6.0).min(460.0).max(1.0);
+            let padding = ((stage.height() - side) * 0.42).clamp(0.0, 76.0);
+            let art = Rect::from_min_size(pos2(cx - side / 2.0, stage.top() + padding), Vec2::splat(side));
+            let cover = &app.look().cover;
+            let radius = cover.radius_pct.map_or(cover.radius, |p| p * side).clamp(8.0, 24.0);
+            ui.painter().rect_filled(art.expand(1.0), radius, theme::glass(0.14));
+            widgets::paint_cover(ui, art, &track.thumbs, radius, 1.0);
+            let pixels = (side * ui.ctx().pixels_per_point()) as u32;
+            if let Some((texture, shown)) = cover_clip(app, ui.ctx(), &track, pixels, now) {
+                egui::Image::from_texture(&texture).corner_radius(radius as u8)
+                    .tint(Color32::WHITE.gamma_multiply(shown)).paint_at(ui, art);
+            }
+            title_y = art.bottom() + if compact { 10.0 } else { 17.0 };
+        }
+        NpTab::Lyrics if video.is_some() => {
+            child.add_space(stage.height() * 0.30);
+            child.vertical_centered(|ui| {
+                ui.label(egui::RichText::new("Lyrics are timed to the song version.").color(theme::text_dim()));
+                if show_switch && widgets::pill(ui, "Switch to Song", None, true).clicked() {
+                    app.actions.push(if track.has_video() { Action::ToggleVideo } else { Action::SongVideo(false) });
+                }
+            });
+        }
+        NpTab::Lyrics => lyrics_panel(app, &mut child, stage, now, false),
+        NpTab::UpNext => super::shell::queue_list(app, &mut child, "phone-now-playing"),
+        NpTab::Comments => super::comments::panel(app, &mut child),
+    }
+
+    let center_text = |ui: &Ui, text: &str, font: egui::FontId, color, y| {
+        let line = widgets::galley(ui, text, font, color, rect.width() - 12.0);
+        ui.painter().galley(pos2(cx - line.size().x / 2.0, y), line, color);
+    };
+    let title = if track.explicit { format!("{}  ·  E", track.title) } else { track.title.clone() };
+    center_text(ui, &title, theme::bold(if compact { 20.0 } else { 23.0 }), theme::text(), title_y);
+    center_text(ui, &track.artist_line(), theme::regular(14.0), theme::text_dim(), title_y + 30.0);
+
+    let status = app.audio.status.clone();
+    let duration = status.duration().map(|d| d.as_secs_f32()).or(track.duration.map(|s| s as f32)).unwrap_or_default();
+    let position = status.position_smooth().as_secs_f32();
+    let seek_y = title_y + if compact { 54.0 } else { 61.0 };
+    let seek = Rect::from_center_size(pos2(cx, seek_y), vec2(rect.width() - 18.0, 26.0));
+    let response = ui.interact(seek, ui.scope_id().with("phone-seek"), Sense::click_and_drag());
+    let touch = response.interact_pointer_pos().map(|p| ((p.x - seek.left()) / seek.width()).clamp(0.0, 1.0));
+    let shown = if response.dragged() { touch.map_or(position, |f| f * duration) } else { position };
+    let progress_x = egui::lerp(seek.x_range(), if duration > 0.0 { (shown / duration).clamp(0.0, 1.0) } else { 0.0 });
+    ui.painter().hline(seek.x_range(), seek_y, egui::Stroke::new(3.0, theme::glass(0.22)));
+    ui.painter().hline(seek.left()..=progress_x, seek_y, egui::Stroke::new(3.0, app.accent_color()));
+    ui.painter().circle_filled(pos2(progress_x, seek_y), 4.0, app.accent_color());
+    if duration > 0.0 && (response.clicked() || response.drag_stopped()) && let Some(f) = touch {
+        app.actions.push(Action::Seek(f * duration));
+    }
+    let time_text = |x, align, seconds| {
+        ui.painter().text(pos2(x, seek_y + 9.0), align, super::fmt_time(seconds),
+            theme::regular(11.0), theme::text_dim());
+    };
+    time_text(seek.left(), Align2::LEFT_TOP, shown as u32);
+    time_text(seek.right(), Align2::RIGHT_TOP, duration as u32);
+
+    let y = seek_y + if compact { 47.0 } else { 54.0 };
+    let gap = (rect.width() * 0.18).clamp(42.0, 76.0);
+    let control = |i: f32, size: f32| Rect::from_center_size(pos2(cx + i * gap, y), Vec2::splat(size));
+    let accent = app.accent_color();
+    if phone_icon(ui, control(-2.0, 48.0), icon::SHUFFLE, "Shuffle up next", false, None) {
+        app.shuffle_upcoming();
+    }
+    if phone_icon(ui, control(-1.0, 48.0), icon::SKIP_BACK, "Previous", false, None) { app.prev(); }
+    let (play, label) = if app.shows_pause_control() { (icon::PAUSE, "Pause") } else { (icon::PLAY, "Play") };
+    if phone_icon(ui, control(0.0, if compact { 53.0 } else { 61.0 }), play, label, true, Some(accent)) {
+        app.actions.push(Action::TogglePlay);
+    }
+    if phone_icon(ui, control(1.0, 48.0), icon::SKIP_FORWARD, "Next", false, None) { app.next(); }
+    let repeat = app.queue.repeat;
+    if phone_icon(ui, control(2.0, 48.0), if repeat == Repeat::One { icon::REPEAT_1 } else { icon::REPEAT },
+        "Repeat", repeat != Repeat::Off, None)
+    {
+        app.queue.repeat = match repeat { Repeat::Off => Repeat::All, Repeat::All => Repeat::One, Repeat::One => Repeat::Off };
+    }
+
+    let mut tabs = vec![(NpTab::Art, "Track"), (NpTab::Lyrics, "Lyrics"), (NpTab::UpNext, "Up next")];
+    if app.show_comments { tabs.push((NpTab::Comments, "Comments")); }
+    let tab_y = y + if compact { 47.0 } else { 54.0 };
+    let tab_w = (rect.width() - 10.0) / tabs.len() as f32;
+    let left = cx - tab_w * tabs.len() as f32 * 0.5;
+    for (index, (item, name)) in tabs.into_iter().enumerate() {
+        let hit = Rect::from_center_size(pos2(left + tab_w * (index as f32 + 0.5), tab_y), vec2(tab_w, 42.0));
+        let response = ui.interact(hit, ui.scope_id().with(("now-playing-tab", name)), Sense::click());
+        if tab == item { ui.painter().rect_filled(hit.shrink2(vec2(2.0, 5.0)), 14.0, theme::glass(0.12)); }
+        let color = if tab == item { theme::text() } else { theme::text_dim() };
+        ui.painter().text(hit.center(), Align2::CENTER_CENTER, name, theme::semibold(13.0), color);
+        if response.clicked() { app.np_tab = item; }
+    }
+}
+
+#[cfg(target_os = "android")]
+fn phone_icon(ui: &mut Ui, hit: Rect, glyph: char, label: &str, active: bool, fill: Option<Color32>) -> bool {
+    let response = named(ui.interact(hit, ui.scope_id().with(("phone-control", label)), Sense::click()), label);
+    let mut color = if active { theme::text() } else { theme::text_dim() };
+    if let Some(fill) = fill {
+        ui.painter().circle_filled(hit.center(), hit.width() * if response.is_pointer_button_down_on() { 0.46 } else { 0.5 }, fill);
+        color = if fill.to_array()[..3].iter().map(|&c| u16::from(c)).sum::<u16>() > 450 { Color32::BLACK } else { Color32::WHITE };
+    } else if active {
+        ui.painter().circle_filled(hit.center_bottom() - vec2(0.0, 4.0), 2.0, theme::text());
+    }
+    widgets::icon_at(ui, hit.center(), glyph, if fill.is_some() { 29.0 } else { 22.0 }, color);
+    response.clicked()
 }
 
 /// Now playing's background laid out over `rect`, drawn only inside `clip`. `step_glow`:
@@ -1226,8 +1394,42 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
         return;
     };
     let hide_break_only = app.look().lyrics.hide_instrumental_only;
-    if let Some(lyrics) = app.lyric_prefs.choose(&id, &set).and_then(|p| set.get(p)).filter(|l| !hide_break_only || !l.lines.iter().all(|x| x.instrumental)) {
-        let panel = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 4.0));
+    let shown = app.lyric_prefs.choose(&id, &set).and_then(|p| set.get(p))
+        .filter(|lyrics| !hide_break_only || !lyrics.lines.iter().all(|line| line.instrumental));
+    #[cfg(target_os = "android")]
+    let rect = if app.lyric_prefs.order.iter().any(|(p, on)| *p == crate::lyrics::Provider::AutoAligned && *on)
+        && !set.sources.iter().any(|l| l.sync == Sync::Word)
+        && let Some(source) = shown
+        && app.backend.auto_sync(&id, source)
+    {
+        let header = Rect::from_min_size(rect.min, vec2(rect.width(), 28.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| { ui.centered_and_justified(|ui| ui.weak("Matching words to the audio…")); });
+        Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max)
+    } else { rect };
+    #[cfg(target_os = "android")]
+    let rect = if app.backend.lyrics_need_verification()
+        && !shown.is_some_and(|lyrics| lyrics.sync == Sync::Word)
+        && let Some(track) = app.playing_track().filter(|track| track.id == id)
+    {
+        let header = Rect::from_min_size(rect.min, vec2(rect.width(), 42.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(header).layout(egui::Layout::top_down(egui::Align::Center)), |ui| {
+            if widgets::compact_pill(ui, "Enable karaoke lyrics", None, false).clicked() {
+                app.backend.request(crate::backend::Req::VerifyLyrics(track.clone()));
+            }
+        });
+        Rect::from_min_max(pos2(rect.left(), header.bottom()), rect.max)
+    } else {
+        rect
+    };
+    if let Some(lyrics) = shown {
+        let mut panel = Rect::from_min_max(rect.min, pos2(rect.right(), rect.bottom() - 4.0));
+        if lyrics.provider == crate::lyrics::Provider::OnDeviceTranscript {
+            let header = Rect::from_min_size(panel.min, vec2(panel.width(), 28.0));
+            ui.scope_builder(egui::UiBuilder::new().max_rect(header), |ui| {
+                ui.centered_and_justified(|ui| ui.weak("On-device transcript · May contain errors"));
+            });
+            panel.min.y = header.bottom();
+        }
         if lyrics.sync == Sync::None {
             plain_lyrics(app, ui, panel, lyrics);
         } else {
@@ -1235,9 +1437,28 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
         }
     } else {
         ui.add_space(rect.height() * 0.4);
-        ui.vertical_centered(|ui| {
-            ui.label(egui::RichText::new("No lyrics found for this song").font(theme::semibold(20.0)).color(theme::text_dim()));
-        });
+        #[cfg(any(windows, target_os = "android"))]
+        let transcribing = app.can_transcribe()
+            && set.sources.iter().all(|source| !super::lyric_prefs::usable(source))
+            && app.backend.transcribe_lyrics(&id);
+        #[cfg(not(any(windows, target_os = "android")))]
+        let transcribing = false;
+        let retry = ui.vertical_centered(|ui| {
+            let message = if transcribing { "Listening for words on this device…" } else { "No lyrics found for this song" };
+            ui.label(egui::RichText::new(message).font(theme::semibold(20.0)).color(theme::text_dim()));
+            if transcribing {
+                widgets::loader(ui);
+                false
+            } else {
+                widgets::pill(ui, "Retry", None, false).clicked()
+            }
+        }).inner;
+        if retry && let Some(track) = app.playing_track().filter(|track| track.id == id).cloned() {
+            #[cfg(any(windows, target_os = "android"))]
+            app.backend.retry_transcript(&id);
+            app.backend.request(crate::backend::Req::Lyrics(track));
+            return;
+        }
     }
     app.lyrics = Some((id, set));
 }
@@ -1379,7 +1600,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
-    egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
+    super::vertical_scroll().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
         ui.label(egui::RichText::new("These lyrics aren't synced").font(theme::regular(13.0)).color(theme::text_faint()));
         ui.add_space(14.0);
         let style = &app.look().lyrics;

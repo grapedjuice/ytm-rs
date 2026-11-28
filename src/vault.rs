@@ -92,7 +92,7 @@ mod store {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 mod file {
     use std::path::{Path, PathBuf};
 
@@ -127,7 +127,7 @@ mod file {
 
 /// The store everywhere but Windows: the Keychain on macOS or the Secret Service on
 /// Linux when one answers, otherwise the file in `dir`.
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 mod either {
     use std::path::Path;
 
@@ -160,10 +160,27 @@ mod either {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "android")))]
 use either as backend;
 
 /// Windows has only the Credential Manager; the data folder is just part of the key.
+#[cfg(target_os = "android")]
+mod backend {
+    use std::path::Path;
+
+    pub fn get(key: &str, _: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        crate::android::vault_get(key)
+    }
+
+    pub fn set(key: &str, _: &Path, secret: &[u8]) -> anyhow::Result<()> {
+        crate::android::vault_set(key, secret)
+    }
+
+    pub fn delete(key: &str, _: &Path) -> anyhow::Result<()> {
+        crate::android::vault_delete(key)
+    }
+}
+
 #[cfg(windows)]
 mod backend {
     use std::path::Path;

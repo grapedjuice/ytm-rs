@@ -924,6 +924,24 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
 /// Songs to play after `video_id` (its radio), at least `limit` when there are enough.
 /// A music video's radio is music videos only (a song's is songs): then those, rather
 /// than nothing. Its song's radio is the one to ask for.
+/// Follow the Lyrics tab for this exact video ID using the same music API as the queue.
+pub async fn lyrics(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Option<crate::lyrics::Lyrics>> {
+    let watch = api.call("next", json!({ "videoId": video_id }), auth).await?;
+    let tabs = &watch["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]
+        ["watchNextTabbedResultsRenderer"]["tabs"];
+    let Some(endpoint) = arr(tabs).iter().map(|tab| &tab["tabRenderer"]["endpoint"]["browseEndpoint"])
+        .find(|endpoint| endpoint["browseId"].as_str().is_some_and(|id| id.starts_with("MPLYt")))
+    else {
+        return Ok(None);
+    };
+    let mut body = json!({ "browseId": endpoint["browseId"] });
+    if let Some(params) = endpoint["params"].as_str() {
+        body["params"] = json!(params);
+    }
+    let page = api.call("browse", body, auth).await?;
+    Ok(crate::lyrics::from_youtube_music(&page))
+}
+
 /// A song's first page of comments: its Comments tab (Up next, Lyrics, Comments, Related)
 /// holds the token for it. `None`: the song has comments turned off (the tab is then just
 /// a message) or has no such tab.

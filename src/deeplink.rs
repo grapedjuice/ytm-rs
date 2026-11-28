@@ -107,10 +107,13 @@ fn pipe_name() -> String {
     format!(r"\\.\pipe\ytm-rs-jam-{user}{}", profile_suffix())
 }
 
-/// Empty, or `-HASH` of a dev profile's `YTM_DATA_DIR`.
+/// Use the profile directory to give each portable Windows copy its own pipe.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 fn profile_suffix() -> String {
-    match std::env::var_os("YTM_DATA_DIR") {
+    let profile = std::env::var_os("YTM_DATA_DIR");
+    #[cfg(windows)]
+    let profile = profile.or_else(|| crate::update::portable_dir().map(|dir| dir.join("data").into_os_string()));
+    match profile {
         Some(dir) => {
             use std::hash::{Hash, Hasher};
             let mut h = std::collections::hash_map::DefaultHasher::new();

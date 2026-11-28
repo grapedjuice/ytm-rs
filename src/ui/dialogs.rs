@@ -51,7 +51,7 @@ impl App {
                         pages::divider(ui);
                         ui.add_space(6.0);
                         let cards = self.library.as_ref().map(|l| l.playlists.clone()).unwrap_or_default();
-                        egui::ScrollArea::vertical().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
+                        super::vertical_scroll().max_height(340.0).auto_shrink([false, true]).show(ui, |ui| {
                             for card in cards {
                                 if let Target::Playlist(id) = card.target {
                                     if !id.starts_with("PL") { continue; }

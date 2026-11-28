@@ -24,8 +24,26 @@ impl App {
         set.get(self.lyric_prefs.choose(id, set)?)
     }
 
-    /// Lyrics have loaded, and no enabled source has any.
+    #[cfg(any(windows, target_os = "android"))]
+    pub(super) fn can_transcribe(&self) -> bool {
+        #[cfg(all(windows, target_arch = "x86_64"))]
+        if !(std::is_x86_feature_detected!("avx2") && std::is_x86_feature_detected!("fma")
+            && std::is_x86_feature_detected!("f16c"))
+        {
+            return false;
+        }
+        self.lyric_prefs.order.iter().any(|(p, on)| *on && *p == crate::lyrics::Provider::OnDeviceTranscript)
+            && self.playing_track().is_some_and(|track| {
+                track.duration.is_none_or(|sec| u64::from(sec) <= crate::transcription::MAX_SECONDS)
+            })
+    }
+
+    /// Lyrics have loaded, and there is nothing for the lyrics panel to show.
     pub(super) fn no_lyrics(&self) -> bool {
+        #[cfg(windows)]
+        if self.can_transcribe() {
+            return false;
+        }
         self.lyrics.is_some() && self.lyric_choice().is_none()
     }
 
@@ -120,6 +138,14 @@ impl App {
 
     pub(super) fn playing(&self) -> bool {
         self.audio.status.playing.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn shows_pause_control(&self) -> bool {
+        #[cfg(target_os = "android")]
+        if self.audio.status.resume_on_focus.load(Ordering::Relaxed) {
+            return true;
+        }
+        self.playing()
     }
 
     /// Fetch the current song's art for the background and accent.
@@ -362,7 +388,10 @@ impl App {
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over.
-        self.audio.send(if self.handoff && at.is_zero() { AudioCmd::Handoff } else { AudioCmd::Stop });
+        self.audio.send(match self.handoff.filter(|_| at.is_zero()) {
+            Some(transition) => AudioCmd::Handoff(transition),
+            None => AudioCmd::Stop,
+        });
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
         self.seek_drag = None;
@@ -385,8 +414,9 @@ impl App {
     pub(super) fn show_in_media(&mut self, shown: &Track) {
         let Some(track) = self.current().cloned() else { return };
         let Some(m) = &mut self.media else { return };
-        // Windows fetches a cover URL on its own, through its own proxy setting only.
-        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
+        // Android publishes a bitmap from the downloaded cover file.
+        let by_url = !cfg!(target_os = "android")
+            && matches!(crate::proxy::active(), crate::proxy::Setting::System);
         let art = backend::art_url(&track);
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {
@@ -535,7 +565,9 @@ impl App {
             return;
         }
         let ending = self.handoff;
-        self.handoff = ending || self.crossfade_skips;
+        if self.crossfade_skips && self.handoff.is_none() {
+            self.handoff = Some(crate::audio::Transition::Skip);
+        }
         self.play_current();
         self.handoff = ending;
     }
@@ -577,9 +609,13 @@ impl App {
             self.play_current_at(at, report);
             return;
         }
-        let playing = self.playing();
+        let playing = self.shows_pause_control();
         // The media controls catch up in `logic` once the player has switched.
         self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+        #[cfg(target_os = "android")]
+        if playing {
+            crate::android::media::cancel_automatic_resume();
+        }
     }
 
     pub(super) fn shuffle_upcoming(&mut self) {

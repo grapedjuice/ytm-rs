@@ -422,10 +422,18 @@ pub fn contrast(bg: Color32) -> Color32 {
 
 /// Rounded pill button. `primary` = white with dark text (YouTube Music's Play button).
 pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
+    pill_with_padding(ui, label, glyph, primary, 18.0)
+}
+
+pub fn compact_pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Response {
+    pill_with_padding(ui, label, glyph, primary, 10.0)
+}
+
+fn pill_with_padding(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, pad: f32) -> Response {
     // Laid out once; the colour is given when it's painted.
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::PLACEHOLDER);
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(text.size().x + icon_w + 36.0, 38.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(text.size().x + icon_w + 2.0 * pad, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let c = &crate::preset::active().app.controls;
@@ -450,7 +458,7 @@ pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Res
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
-    let mut x = r.left() + 18.0;
+    let mut x = r.left() + pad;
     if let Some(g) = glyph {
         icon_at(ui, pos2(x + 8.0, r.center().y), g, 17.0, fg);
         x += icon_w;
@@ -1003,7 +1011,8 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
     }
     match crate::downloads::path(&t.id) {
         Some(path) => {
-            if menu_action(ui, Some(icon::FOLDER_OPEN), "Show in folder") {
+            let label = if cfg!(target_os = "android") { "Export to Files" } else { "Show in folder" };
+            if menu_action(ui, Some(icon::FOLDER_OPEN), label) {
                 crate::downloads::show_file(&path);
             }
         }
@@ -1498,6 +1507,18 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         ui.ctx().data_mut(|d| d.insert_temp(target_id, t));
     }
     let mut area = egui::ScrollArea::horizontal().id_salt(sid).scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden);
+    #[cfg(target_os = "android")]
+    let touch = super::touch_scroll::take_delta(ui.ctx(), state_id);
+    #[cfg(target_os = "android")]
+    {
+        use egui::scroll_area::ScrollSource;
+        // Leave Android's primary drag available to the vertically scrolling parent.
+        area = area.scroll_source(ScrollSource::SCROLL_BAR | ScrollSource::MOUSE_WHEEL);
+        if touch.is_some() {
+            target = None;
+            ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
+        }
+    }
     if let Some(t) = target {
         let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::SPEED);
         area = area.horizontal_scroll_offset(v);
@@ -1505,12 +1526,32 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
             ui.ctx().data_mut(|d| d.remove::<f32>(target_id));
         }
     }
-    // Give the last page enough trailing room to land exactly on its first item.
-    let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
+    let cards_width = (count as f32 * step - gap).max(0.0);
+    // Desktop arrows align whole pages. Android swipes stop at the last card.
+    let content_width = if cfg!(target_os = "android") {
+        cards_width
+    } else {
+        (last_start as f32 * step + viewport).max(cards_width)
+    };
+    #[cfg(target_os = "android")]
+    if let Some(dx) = touch {
+        let maximum = (content_width - viewport).max(0.0);
+        let next = (current - dx).clamp(0.0, maximum);
+        if (dx > 0.0 && next == 0.0) || (dx < 0.0 && next == maximum) {
+            super::touch_scroll::stop_coast(ui.ctx(), state_id);
+        }
+        reached_end |= dx < 0.0 && maximum > 0.5 && next >= maximum - 0.5;
+        area = area.horizontal_scroll_offset(next);
+    }
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
+    #[cfg(target_os = "android")]
+    if content_width > out.inner_rect.width() + 0.5 {
+        let shelf = out.inner_rect.with_max_y(out.inner_rect.top() + out.content_size.y.min(out.inner_rect.height()));
+        super::touch_scroll::register(ui, state_id, shelf);
+    }
     ui.ctx().data_mut(|d| d.insert_temp(viewport_id, out.inner_rect.width()));
     (out.inner, reached_end)
 }

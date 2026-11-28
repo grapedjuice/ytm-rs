@@ -53,6 +53,12 @@ static STATE: LazyLock<RwLock<State>> =
     LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), gone: HashSet::new(), saved: Vec::new() }));
 
 /// Music\ytm-rs.
+#[cfg(target_os = "android")]
+pub fn default_folder() -> PathBuf {
+    crate::data_dir().join("Downloads")
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn default_folder() -> PathBuf {
     let base = directories::UserDirs::new()
         .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
@@ -126,6 +132,7 @@ pub fn set_folder(folder: PathBuf) {
 }
 
 /// Ask for a new folder (the system picker, on its own thread).
+#[cfg(not(target_os = "android"))]
 pub fn pick_folder(ctx: &egui::Context) {
     let ctx = ctx.clone();
     std::thread::spawn(move || {
@@ -136,6 +143,7 @@ pub fn pick_folder(ctx: &egui::Context) {
     });
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn open_folder() {
     let dir = folder();
     let _ = std::fs::create_dir_all(&dir);
@@ -148,6 +156,12 @@ pub fn open_folder() {
 }
 
 /// Open the song's folder in Explorer with the file selected.
+#[cfg(target_os = "android")]
+pub fn show_file(path: &Path) {
+    crate::android::export_audio(path);
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn show_file(path: &Path) {
     #[cfg(windows)]
     {

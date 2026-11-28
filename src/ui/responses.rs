@@ -44,10 +44,12 @@ impl App {
                 }
                 AudioEvent::Finished { .. } => {}
                 // Crossfade into the next song; repeat-one and the end of the queue wait for the end.
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && !self.repeats_one() => {
-                    self.handoff = true;
+                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest()
+                    && !self.repeats_one() && self.queue.upcoming().is_some() =>
+                {
+                    self.handoff = Some(crate::audio::Transition::Natural);
                     self.next();
-                    self.handoff = false;
+                    self.handoff = None;
                 }
                 AudioEvent::Ending { .. } => {}
                 AudioEvent::Interrupted { generation, at, reason } if generation == self.generation => self.recover(at, &reason),
@@ -87,7 +89,10 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
-        if self.buffering && self.audio.status.started(self.generation) {
+        let started = self.audio.status.started(self.generation);
+        #[cfg(target_os = "android")]
+        let started = started || self.audio.status.prepared(self.generation);
+        if self.buffering && started {
             self.buffering = false;
             self.skip_streak = 0;
             self.prefetch_next();
@@ -317,6 +322,13 @@ impl App {
             }
             Resp::Lyrics { video_id, lyrics } => {
                 if self.playing_id() == Some(video_id.as_str()) {
+                    #[cfg(any(target_os = "android", windows))]
+                    let lyrics = if let Some((_, mut previous)) = self.lyrics.take().filter(|(id, _)| id == &video_id) {
+                        previous.merge(lyrics);
+                        previous
+                    } else {
+                        lyrics
+                    };
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();

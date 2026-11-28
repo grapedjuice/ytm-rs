@@ -17,7 +17,15 @@ use crate::stream::{self, Shared};
 pub use crate::stream::TrackDecoder;
 
 pub mod eq;
+#[cfg(any(target_os = "android", test))]
+pub(crate) mod focus;
 pub mod tempo;
+
+#[derive(Clone, Copy)]
+pub enum Transition {
+    Natural,
+    Skip,
+}
 
 pub enum AudioCmd {
     /// A decoder is ready for playback generation `generation`; stale generations are dropped.
@@ -27,10 +35,12 @@ pub enum AudioCmd {
     Replace { generation: u64, seek: u64, decoder: TrackDecoder, at: Duration, seekable: bool },
     Pause,
     Resume,
+    #[cfg(target_os = "android")]
+    AudioFocus(focus::Change),
     Stop,
     /// Another song is on its way: with crossfade on, fade this one out instead of
     /// stopping it, and fade the next one in when it starts.
-    Handoff,
+    Handoff(Transition),
     Seek(Duration),
     /// A song was asked for: open the device now, while its stream is still on the way.
     Warm,
@@ -69,6 +79,8 @@ pub struct AudioStatus {
     sampled_at: AtomicU64,
     pub duration_ms: AtomicU64,
     pub playing: AtomicBool,
+    #[cfg(target_os = "android")]
+    pub resume_on_focus: AtomicBool,
     /// Generation the UI most recently asked for; the engine ignores older decoders.
     pub wanted_gen: AtomicU64,
     /// Generation the engine last started, set once its length is in.
@@ -124,6 +136,12 @@ impl AudioStatus {
         self.started_gen.load(Ordering::Acquire) == generation && self.playing.load(Ordering::Relaxed)
     }
 
+    /// The decoder can be loaded before Android grants audio focus.
+    #[cfg(target_os = "android")]
+    pub fn prepared(&self, generation: u64) -> bool {
+        generation != 0 && self.started_gen.load(Ordering::Acquire) == generation
+    }
+
     /// The length the song asked for as `generation` has by its stream, once started.
     pub fn stream_duration(&self, generation: u64) -> Option<Duration> {
         // Read after `started`, so the length is that song's, not the one before.
@@ -150,9 +168,8 @@ impl AudioStatus {
     }
 }
 
-/// A crossfade ramp in progress, in samples. Linear, like Strawberry's and
-/// Liquidsoap's crossfades: the outgoing song gets steadily quieter as the next one
-/// comes up (an equal-power curve kept it near full volume for half the fade).
+/// A crossfade ramp in progress, in samples. The gains add to one during
+/// overlap, so even identical signals stay within the normal peak level.
 #[derive(Clone, Copy)]
 enum Ramp {
     In { at: u32, len: u32 },
@@ -162,9 +179,18 @@ enum Ramp {
 
 impl Ramp {
     fn gain(self) -> f32 {
+        let glide = |at: u32, len: u32| {
+            let t = (at as f32 / len as f32).min(1.0);
+            if cfg!(target_os = "android") {
+                // Ease in and out so the first and last beats of a fade change gently.
+                t * t * (3.0 - 2.0 * t)
+            } else {
+                t
+            }
+        };
         match self {
-            Ramp::In { at, len } => at as f32 / len as f32,
-            Ramp::Out { from, at, len } => from * (1.0 - at as f32 / len as f32),
+            Ramp::In { at, len } => glide(at, len),
+            Ramp::Out { from, at, len } => from * (1.0 - glide(at, len)),
         }
     }
 }
@@ -375,15 +401,34 @@ struct Fading {
     player: Player,
     shared: Option<Arc<Shared>>,
     out: Arc<AtomicU32>,
-    /// Still at full volume, waiting for the next song to start (as Morphe does): when
-    /// that was asked for, and how much of this song was left then.
-    waiting: Option<(Instant, Option<Duration>)>,
+    /// The outgoing song keeps playing while the next decoder is prepared.
+    waiting: Option<FadeWait>,
+}
+
+struct FadeWait {
+    transition: Transition,
+    since: Duration,
+    position: Arc<AtomicU64>,
+    length: Option<Duration>,
+}
+
+impl FadeWait {
+    fn position(&self) -> Duration {
+        Duration::from_millis(self.position.load(Ordering::Relaxed))
+    }
+
+    fn skip_timed_out(&self, speed: f32) -> bool {
+        matches!(self.transition, Transition::Skip)
+            && self.position().saturating_sub(self.since).div_f32(speed) >= HANDOFF_WAIT
+    }
 }
 
 impl Fading {
     /// Start the fade-out, over what's left of the song if that's shorter. Returns its length.
-    fn start(&mut self, crossfade: u32) -> u32 {
-        let left = self.waiting.take().and_then(|(at, left)| Some(left?.saturating_sub(at.elapsed())));
+    fn start(&mut self, crossfade: u32, speed: f32) -> u32 {
+        let left = self.waiting.take().and_then(|wait| {
+            Some(wait.length?.saturating_sub(wait.position()).div_f32(speed))
+        });
         let len = crossfade.min(left.map_or(u32::MAX, |l| l.as_millis() as u32)).max(QUICK_FADE_MS);
         self.out.store(len, Ordering::Relaxed);
         len
@@ -687,6 +732,8 @@ fn run(
     let mut dev_lost = std::env::var("YTM_DEVICE_LOST").ok().and_then(|v| v.parse::<f32>().ok()).map(Duration::from_secs_f32);
     // Since when nothing has played, to let go of the device after `IDLE_CLOSE`.
     let mut idle_since: Option<Instant> = Some(Instant::now());
+    #[cfg(target_os = "android")]
+    let mut focus = focus::Focus::default();
     loop {
         // Poll while playing so the position stays fresh and the end is noticed; idle otherwise,
         // waking to let go of the device.
@@ -695,7 +742,31 @@ fn run(
             Some(since) if output.sink.is_some() => IDLE_CLOSE.saturating_sub(since.elapsed()).max(Duration::from_millis(10)),
             Some(_) => Duration::from_secs(3600),
         };
-        match rx.recv_timeout(timeout) {
+        let command = rx.recv_timeout(timeout);
+        #[cfg(target_os = "android")]
+        let command = {
+            let wanted = status.wanted_gen.load(Ordering::Relaxed);
+            let command = match command {
+                Ok(AudioCmd::AudioFocus(change)) => match focus.change(change, status.playing.load(Ordering::Relaxed), wanted) {
+                    Some(focus::Effect::Pause) => Ok(AudioCmd::Pause),
+                    Some(focus::Effect::Resume) => Ok(AudioCmd::Resume),
+                    None => Err(crossbeam_channel::RecvTimeoutError::Timeout),
+                },
+                Ok(AudioCmd::Pause) => {
+                    focus.pause(wanted);
+                    Ok(AudioCmd::Pause)
+                }
+                Ok(AudioCmd::Stop) => {
+                    focus.stop();
+                    Ok(AudioCmd::Stop)
+                }
+                Ok(AudioCmd::Resume) => if focus.user_play() { Ok(AudioCmd::Resume) } else { Err(crossbeam_channel::RecvTimeoutError::Timeout) },
+                other => other,
+            };
+            status.resume_on_focus.store(focus.will_resume(), Ordering::Relaxed);
+            command
+        };
+        match command {
             Ok(AudioCmd::Start { generation, decoder, shared: s, at }) => {
                 if generation != status.wanted_gen.load(Ordering::Relaxed) {
                     log::debug!("audio: dropping stale generation {generation}");
@@ -715,13 +786,21 @@ fn run(
                 let crossfade = status.crossfade_ms.load(Ordering::Relaxed);
                 let mut fade_in = 0;
                 for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
-                    fade_in = f.start(crossfade);
+                    fade_in = f.start(crossfade, status.speed());
                     log::debug!("audio: crossfade into generation {generation} over {fade_in} ms");
                 }
                 fade_out = Arc::new(AtomicU32::new(0));
                 song_ms = Arc::new(AtomicU64::new(0));
                 player.append(Meter::new(tempo(decoder, at, &song_ms), status.clone(), fade_in, fade_out.clone()));
-                player.play();
+                #[cfg(target_os = "android")]
+                let play = {
+                    let play = focus.start(generation);
+                    status.resume_on_focus.store(focus.will_resume(), Ordering::Relaxed);
+                    play
+                };
+                #[cfg(not(target_os = "android"))]
+                let play = true;
+                if play { player.play(); } else { player.pause(); }
                 // 0 means the stream didn't say; keep the length the UI already knows.
                 if s.duration_ms > 0 {
                     status.duration_ms.store(s.duration_ms, Ordering::Relaxed);
@@ -748,7 +827,8 @@ fn run(
                 ending_sent = false;
                 status.stream_ms.store(s.duration_ms, Ordering::Relaxed);
                 status.started_gen.store(generation, Ordering::Release);
-                status.playing.store(true, Ordering::Relaxed);
+                status.playing.store(play, Ordering::Relaxed);
+                if !play { wake(); }
             }
             Ok(AudioCmd::Replace { generation, seek, decoder, at, seekable: s }) => {
                 if generation != current || seek != seek_seq {
@@ -778,7 +858,7 @@ fn run(
             }
             Ok(AudioCmd::Resume) => {
                 log::debug!("audio: resume (generation {current})");
-                if current != 0 {
+                if current != 0 || fading.iter().any(|f| !f.player.empty()) {
                     // Headphones may have come back (or gone) while paused.
                     if output.sink.is_none() || output.default_changed() {
                         output.open(tx.clone(), &status);
@@ -789,28 +869,29 @@ fn run(
                     wake();
                 }
             }
+            #[cfg(target_os = "android")]
+            Ok(AudioCmd::AudioFocus(_)) => unreachable!("focus commands are resolved before playback"),
             // One crossfade at a time: skipping again mid-fade cuts over (below) instead
             // of piling a third song on.
-            Ok(AudioCmd::Handoff)
+            Ok(AudioCmd::Handoff(transition))
                 if status.crossfade_ms.load(Ordering::Relaxed) > 0
+                    && shared.as_ref().is_some_and(|stream| !stream.feed && stream.error().is_none())
                     && current != 0
                     && !player.is_paused()
                     && !player.empty()
                     && fading.iter().all(|f| f.player.empty()) =>
             {
                 // Keeps playing at full volume until the next song starts (see `Start`).
-                // In real time, at the speed it's playing.
-                let left = length.map(|d| d.saturating_sub(song_pos(&song_ms)).div_f32(status.speed()));
-                log::debug!("audio: handing off from generation {current}, {left:?} left");
+                let wait = FadeWait { transition, since: song_pos(&song_ms), position: song_ms.clone(), length };
+                log::debug!("audio: handing off from generation {current}");
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
-                fading.push(Fading { player: old, shared: shared.take(), out: fade_out.clone(), waiting: Some((Instant::now(), left)) });
+                fading.push(Fading { player: old, shared: shared.take(), out: fade_out.clone(), waiting: Some(wait) });
                 current = 0;
                 prepared_seek = Prepared::default();
-                status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
             }
-            Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
-                if matches!(cmd, AudioCmd::Handoff) {
+            Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff(_))) => {
+                if matches!(cmd, AudioCmd::Handoff(_)) {
                     // Skipping again mid-crossfade: everything playing goes, quickly enough
                     // to sound like a cut but without a click, and the next song comes in
                     // at full volume.
@@ -910,6 +991,11 @@ fn run(
                 // unplugging headphones does, rather than carry on out of the speakers.
                 if output.device != was && !player.is_paused() && (current != 0 || !fading.is_empty()) {
                     log::info!("audio: output device gone, pausing");
+                    #[cfg(target_os = "android")]
+                    {
+                        focus.pause(status.wanted_gen.load(Ordering::Relaxed));
+                        status.resume_on_focus.store(false, Ordering::Relaxed);
+                    }
                     player.pause();
                     fading.iter().for_each(|f| f.player.pause());
                     status.playing.store(false, Ordering::Relaxed);
@@ -962,13 +1048,19 @@ fn run(
             output.device = None;
         }
         if !fading.is_empty() {
-            // The next song is taking too long: don't hold this one up any longer.
-            for f in fading.iter_mut().filter(|f| f.waiting.is_some_and(|(at, _)| at.elapsed() > HANDOFF_WAIT)) {
-                log::debug!("audio: next song not ready, fading out over {} ms", f.start(status.crossfade_ms.load(Ordering::Relaxed)));
+            let speed = status.speed();
+            // A slow load can shorten a natural transition. Keep the whole tail
+            // audible while waiting, and only time out an explicit skip.
+            for f in fading.iter_mut().filter(|f| f.waiting.as_ref().is_some_and(|wait| wait.skip_timed_out(speed))) {
+                log::debug!("audio: skip still loading, fading out over {} ms", f.start(status.crossfade_ms.load(Ordering::Relaxed), speed));
             }
             fading.retain(|f| !f.player.empty());
             if fading.is_empty() {
                 log::debug!("audio: crossfade done");
+                if current == 0 {
+                    status.playing.store(false, Ordering::Relaxed);
+                    wake();
+                }
             }
         }
         if current != 0 {
@@ -978,6 +1070,7 @@ fn run(
             // longer than the fade. (The fade's in real time: more of the song when faster.)
             let crossfade = Duration::from_millis(status.crossfade_ms.load(Ordering::Relaxed) as u64).mul_f32(status.speed());
             if !ending_sent
+                && !player.is_paused()
                 && !crossfade.is_zero()
                 && let Some(d) = length
                 && d > crossfade * 2
@@ -1061,6 +1154,21 @@ mod tests {
         assert!((b[50] - 0.5).abs() < 1e-4);
         assert_eq!(incoming.next(), Some(1.0));
         assert_eq!(outgoing.next(), None);
+    }
+
+    #[test]
+    fn a_natural_transition_waits_for_the_incoming_song() {
+        let position = Arc::new(AtomicU64::new(58_000));
+        let mut wait = FadeWait {
+            transition: Transition::Natural,
+            since: Duration::from_secs(53),
+            position,
+            length: Some(Duration::from_secs(60)),
+        };
+        assert!(!wait.skip_timed_out(1.0));
+        wait.transition = Transition::Skip;
+        assert!(wait.skip_timed_out(1.0));
+        assert!(!wait.skip_timed_out(2.0));
     }
 
     #[test]

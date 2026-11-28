@@ -18,6 +18,10 @@ use crate::model::{self, Card, Target, Thumb, Track, sized};
 use crate::stream::{self, Shared};
 use crate::{innertube, jsc, webmusic, ytdlp, ytm, ytmapi};
 
+#[cfg(any(target_os = "android", windows))]
+#[path = "backend_alignment.rs"]
+mod alignment;
+
 pub enum Req {
     /// Home feed, optionally filtered by a mood chip's params.
     Home(Option<String>),
@@ -63,6 +67,7 @@ pub enum Req {
     /// unless `confirmed`.
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool },
     Lyrics(Track),
+    VerifyLyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
     /// Romanization and translation for the lyric lines of one source.
@@ -145,6 +150,7 @@ impl Req {
             Req::Upload(_) => "Upload",
             Req::Download { .. } | Req::DownloadMany { .. } => "Download",
             Req::Lyrics(_) => "Lyrics",
+            Req::VerifyLyrics(_) => "Verify lyrics access",
             Req::Segments { .. } => "SponsorBlock",
             Req::LyricsExtras { .. } => "Translation",
             Req::Art { .. } => "Art",
@@ -808,6 +814,8 @@ pub struct Backend {
     /// The stream most recently started, kept so a replay of a fully downloaded song
     /// (repeat one, restart) doesn't download it again.
     current: StreamSlot,
+    #[cfg(any(target_os = "android", windows))]
+    alignment: Arc<std::sync::Mutex<alignment::Job>>,
     jsc: Arc<jsc::Solver>,
     /// Whether the signed-in account has Premium; checked once per sign-in. A failed
     /// check is retried no sooner than `PREMIUM_RETRY` later.
@@ -853,7 +861,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
+        let backend = Self { #[cfg(any(target_os = "android", windows))] alignment: Default::default(), rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -956,6 +964,11 @@ impl Backend {
 
     pub fn wake(&self) {
         (self.wake)()
+    }
+
+    #[cfg(target_os = "android")]
+    pub fn lyrics_need_verification(&self) -> bool {
+        self.lyrics.needs_verification()
     }
 
     pub fn request(&self, req: Req) {
@@ -1074,6 +1087,11 @@ impl Backend {
                     None => return Ok(None),
                 },
                 Req::Upload(files) => self.upload(&files).await?,
+                Req::VerifyLyrics(track) => {
+                    self.lyrics.verify().await?;
+                    let video_id = track.id.clone();
+                    Resp::Lyrics { lyrics: self.fetch_lyrics(&track).await, video_id }
+                }
                 Req::Lyrics(track) => {
                     let video_id = track.id.clone();
                     Resp::Lyrics { lyrics: self.lyrics_for(&track).await, video_id }
@@ -1487,7 +1505,7 @@ impl Backend {
             let _ = tokio::task::spawn_blocking(move || crate::downloads::save_lyrics(&t.id, &keep)).await;
             set
         });
-        match saved {
+        match saved.filter(|set| !set.sources.is_empty()) {
             Some(saved) => saved,
             None => fresh.await.unwrap_or_default(),
         }
@@ -1509,6 +1527,17 @@ impl Backend {
             log::warn!("lyrics failed: {e:#}");
             LyricsSet::default()
         });
+        if !set.sources.iter().flat_map(|lyrics| &lyrics.lines)
+            .any(|line| !line.instrumental && !line.text.trim().is_empty())
+        {
+            let fallback = ytm::lyrics(&self.api, &t.id, self.is_logged_in());
+            match tokio::time::timeout(std::time::Duration::from_secs(10), fallback).await {
+                Ok(Ok(Some(lyrics))) => set.merge(LyricsSet { sources: vec![lyrics] }),
+                Ok(Ok(None)) => {}
+                Ok(Err(error)) => log::info!("YouTube Music lyrics: {error:#}"),
+                Err(_) => log::info!("YouTube Music lyrics lookup timed out"),
+            }
+        }
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
             set.sources.retain(|l| !fail.split(',').any(|k| k.trim() == l.provider.key()));

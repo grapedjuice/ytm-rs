@@ -1409,6 +1409,15 @@ impl View {
         // Reader scrolling.
         let hovered = ui.rect_contains_pointer(rect);
         let wheel = if hovered { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        #[cfg(target_os = "android")]
+        let wheel = wheel + {
+            let drag = ui.interact(rect, ui.scope_id().with(("lyric-touch-scroll", f.key)), egui::Sense::drag());
+            if drag.dragged() && ui.input(|i| i.any_touches() && i.pointer.is_decidedly_dragging()) {
+                drag.drag_delta().y
+            } else {
+                0.0
+            }
+        };
         if wheel != 0.0 {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
             self.user_until = f.now + USER_SCROLL_RESUME;

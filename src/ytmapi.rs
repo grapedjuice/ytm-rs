@@ -605,6 +605,9 @@ pub fn between<'a>(s: &'a str, start: &str, end: &str) -> Option<&'a str> {
 /// The system's IANA time zone and current UTC offset, sent with every request the
 /// way the web client does (YouTube Music uses them for "Today", history and charts).
 fn local_tz() -> (String, i32) {
+    #[cfg(target_os = "android")]
+    let name = crate::android::time_zone();
+    #[cfg(not(target_os = "android"))]
     let name = localzone::get_local_zone().unwrap_or_else(|| "UTC".into());
     (name, utc_offset_minutes())
 }

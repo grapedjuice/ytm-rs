@@ -14,7 +14,7 @@ use crate::model::{Card, Track};
 use crate::theme::{self, icon};
 
 /// Lists shorter than this are easy enough to look through: no box.
-const MIN_SONGS: usize = 12;
+pub(super) const MIN_SONGS: usize = 12;
 pub const BOX_W: f32 = 260.0;
 const BOX_H: f32 = 38.0;
 /// How many lists' sorts are remembered; the ones sorted longest ago are forgotten first.

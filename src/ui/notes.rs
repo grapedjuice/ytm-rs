@@ -223,7 +223,7 @@ pub fn dialog(app: &mut App, ctx: &egui::Context) {
         });
         hline(ui);
         let max_h = (ctx.content_rect().height() - 330.0).clamp(160.0, 460.0);
-        egui::ScrollArea::vertical().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
+        super::vertical_scroll().max_height(max_h).auto_shrink([false, true]).show(ui, |ui| {
             egui::Frame::new().inner_margin(Margin { left: 28, right: 28, top: 18, bottom: 18 }).show(ui, |ui| {
                 match &body {
                     Some(md) => show(ui, &parse(md), 14.0),

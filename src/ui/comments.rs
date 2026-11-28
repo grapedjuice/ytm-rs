@@ -460,7 +460,7 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
         }
     });
     ui.add_space(10.0);
-    egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
+    super::vertical_scroll().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
         composer(ui, st, signed_in, app.account_avatar.as_deref(), &row, acts);
         if st.sorting.is_some() {
             text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), "Loading comments…", theme::regular(13.0), theme::text_dim(), 240.0);

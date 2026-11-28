@@ -35,20 +35,21 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
     }
     // Each page (each album, each search) keeps its own scroll position.
-    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page)).auto_shrink(false);
+    let mut area = super::vertical_scroll().id_salt(("page", &page)).auto_shrink(false);
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
-    // Its list of categories stays put while one scrolls.
+    // Settings chooses its scroll layout based on the available width.
     if page == Page::Settings {
         settings(app, ui);
         return;
     }
     let out = area.show(ui, |ui| {
-        ui.set_max_width((ui.available_width() - 20.0).max(0.0));
+        let right = if super::phone_portrait(ui.ctx().content_rect()) { 12.0 } else { 20.0 };
+        ui.set_max_width((ui.available_width() - right).max(0.0));
         ui.add_space(18.0 * (1.0 - t) + insets[0]);
         match &page {
             Page::Home => home(app, ui, now),
@@ -190,10 +191,32 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
 /// song starts its radio. Returns whether the arrows reached the end.
 #[allow(clippy::too_many_arguments)]
 fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize) -> bool {
-    let (l, r) = shelf_header(ui, title, strap, None, true);
-    let nudge = r as i32 - l as i32;
-    let col_w = (ui.available_width() / 2.6).clamp(300.0, 420.0);
     let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
+    let phone_picks = title == "Quick picks" && super::phone_portrait(ui.ctx().content_rect());
+    let (l, r) = if phone_picks {
+        ui.add_space(22.0);
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).font(theme::bold(20.0)).color(theme::text()));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if !tracks.is_empty() {
+                    let play = egui::Button::new(RichText::new("Play all").font(theme::semibold(12.0)).color(theme::text()))
+                        .fill(Color32::TRANSPARENT)
+                        .stroke(egui::Stroke::new(1.0, theme::glass(0.20)))
+                        .corner_radius(14).min_size(vec2(54.0, 26.0));
+                    if ui.add(play).clicked() {
+                        acts.push(Action::Play(tracks.iter().map(|t| Track::clone(t)).collect(), 0));
+                    }
+                }
+            });
+        });
+        ui.add_space(8.0);
+        (false, false)
+    } else {
+        shelf_header(ui, title, strap, None, true)
+    };
+    let nudge = r as i32 - l as i32;
+    let col_w = if phone_picks { (ui.available_width() - 24.0).max(180.0) }
+        else { (ui.available_width() / 2.6).clamp(300.0, 420.0) };
     let mut picked = None;
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
@@ -397,8 +420,12 @@ fn saved_sort_pill(ui: &mut Ui, find: &mut ListFind, page: &Page, id: &str, save
 
 /// A list page's "Select" button: turns select mode on and off.
 fn select_pill(ui: &mut Ui, sel: &mut Selection, page: &Page) {
+    select_pill_with(ui, sel, page, pill);
+}
+
+fn select_pill_with(ui: &mut Ui, sel: &mut Selection, page: &Page, draw: fn(&mut Ui, &str, Option<char>, bool) -> egui::Response) {
     let on = sel.on(page);
-    if pill(ui, if on { "Done" } else { "Select" }, Some(icon::LIST_CHECKS), false).clicked() {
+    if draw(ui, if on { "Done" } else { "Select" }, Some(icon::LIST_CHECKS), false).clicked() {
         if on { sel.clear() } else { sel.start(page) }
     }
 }
@@ -496,19 +523,29 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
 // ------------------------------------------------------------------ home
 
 fn home(app: &mut App, ui: &mut Ui, now: f64) {
+    let phone = super::phone_portrait(ui.ctx().content_rect());
+    #[cfg(target_os = "android")]
+    if phone {
+        super::mobile::home_header(app, ui);
+    }
     if let Some(h) = &app.home
         && !h.chips.is_empty()
     {
         ui.add_space(6.0);
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
-            for c in &h.chips {
-                if chip(ui, &c.title, c.selected).clicked() {
-                    let params = if c.selected { None } else { c.params.clone() };
-                    app.actions.push(Action::HomeChip(params));
+        if phone {
+            #[cfg(target_os = "android")]
+            super::mobile::home_chips(ui, &h.chips, &mut app.actions);
+        } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                for c in &h.chips {
+                    if chip(ui, &c.title, c.selected).clicked() {
+                        let params = if c.selected { None } else { c.params.clone() };
+                        app.actions.push(Action::HomeChip(params));
+                    }
                 }
-            }
-        });
+            });
+        }
     }
     // A refresh keeps showing the current feed; the skeleton is only for an empty one.
     if app.home.as_ref().is_none_or(|h| app.home_loading && h.shelves.is_empty()) {
@@ -701,7 +738,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     }
     ui.add_space(8.0);
     // Top result: the first artist when the query names one, otherwise the first song.
-    ui.horizontal_top(|ui| {
+    let phone = super::phone_portrait(ui.ctx().content_rect());
+    let layout = if phone { egui::Layout::top_down(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
+    ui.with_layout(layout, |ui| {
         if let Some(top) = r.artists.first().filter(|a| a.title.eq_ignore_ascii_case(q.trim())) {
             top_result(ui, top, false, acts);
         } else if let Some(t) = tracks.first().copied() {
@@ -715,7 +754,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             };
             top_result(ui, &c, pick, acts);
         }
-        ui.add_space(24.0);
+        ui.add_space(if phone { 16.0 } else { 24.0 });
         ui.vertical(|ui| {
             ui.label(RichText::new("Songs").font(theme::bold(24.0)));
             ui.add_space(8.0);
@@ -829,7 +868,8 @@ fn top_result(ui: &mut Ui, c: &Card, pick: bool, acts: &mut Vec<Action>) {
     ui.vertical(|ui| {
         ui.label(RichText::new("Top result").font(theme::bold(24.0)));
         ui.add_space(8.0);
-        let (rect, resp) = ui.allocate_exact_size(vec2(420.0, 236.0), Sense::click());
+        let width = if super::phone_portrait(ui.ctx().content_rect()) { ui.available_width() } else { 420.0 };
+        let (rect, resp) = ui.allocate_exact_size(vec2(width, 236.0), Sense::click());
         let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer(), 0.2);
         ui.painter().rect_filled(rect, 14.0, theme::glass(0.07 + 0.05 * h));
@@ -884,6 +924,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
+    let single_track = match tracks.as_slice() {
+        [track] if cfg!(target_os = "android") && is_album && o.complete => Some(track),
+        _ => None,
+    };
     let look = &crate::preset::active();
     // Under the art, fading out down the header: one more picture, already loaded for the cover.
     if let Some(a) = look.app.immersive_header {
@@ -897,25 +941,43 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             None => super::shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, look.solid()),
         }
     }
-    ui.add_space(18.0);
-    ui.horizontal_top(|ui| {
-        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), Sense::hover());
+    let portrait = super::phone_portrait(ui.ctx().content_rect());
+    ui.add_space(if portrait { 22.0 } else { 18.0 });
+    let header = |ui: &mut Ui| {
+        let side = if portrait { (ui.available_width() * 0.60).min(232.0) } else { 232.0 };
+        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
         paint_cover(ui, img, &c.thumbs, theme::card_radius() + 2.0, 1.0);
         widgets::download_veil(ui, img, theme::card_radius() + 2.0, id);
-        ui.add_space(26.0);
+        ui.add_space(if portrait { 12.0 } else { 26.0 });
         ui.vertical(|ui| {
             let full = ui.available_width();
-            ui.add_space(24.0);
-            ui.vertical(|ui| {
+            if !portrait {
+                ui.add_space(24.0);
+            }
+            let metadata = if portrait { egui::Layout::top_down(egui::Align::Center) } else { egui::Layout::top_down(egui::Align::Min) };
+            ui.with_layout(metadata, |ui| {
                 ui.set_max_width(full.min(760.0));
                 ui.label(RichText::new(if is_album { "ALBUM" } else if c.is_show() { "PODCAST" } else { "PLAYLIST" }).font(theme::semibold(12.0)).color(theme::text_dim()));
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                let title_px = if portrait { look.app.header_title_px.clamp(32.0, 42.0) } else { look.app.header_title_px };
+                let title_font = theme::weighted(look.app.header_title_weight, title_px);
+                if portrait {
+                    let title = widgets::galley_wrapped(ui, &c.title, title_font, theme::text(), ui.available_width(), 3);
+                    ui.label(title);
+                } else {
+                    ui.label(RichText::new(&c.title).font(title_font).color(theme::text()));
+                }
                 ui.add_space(2.0);
+                let byline = c.byline();
+                let byline_font = theme::regular(15.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
+                let x = if portrait {
+                    let width = widgets::galley(ui, &byline, byline_font.clone(), theme::text_dim(), r.width()).size().x;
+                    r.left() + (r.width() - width).max(0.0) * 0.5
+                } else { r.left() };
+                widgets::linked_text(ui, pos2(x, r.top()), &byline, &c.artists, byline_font, theme::text_dim(), r.width(), acts);
                 let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
                 if total > 0 {
                     ui.label(
@@ -928,19 +990,29 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     ui.label(g);
                 }
             });
-            ui.add_space(16.0);
+            ui.add_space(if portrait { 14.0 } else { 16.0 });
             // The most these buttons take (Save to library's the widest); below that, the
             // find box takes a line of its own.
             const BUTTONS_W: f32 = 820.0;
             let tools_w = super::find::BOX_W + if is_album { 0.0 } else { SORT_W };
-            let beside = full >= BUTTONS_W + tools_w;
+            let beside = !portrait && full >= BUTTONS_W + tools_w;
             let page = &app.page;
             let (selection, find) = (&mut app.selection, &mut app.find);
             ui.horizontal(|ui| {
                 let width = if beside { full - tools_w - 16.0 } else { full };
                 ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
-                    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                    ui.spacing_mut().item_spacing = if portrait { vec2(7.0, 7.0) } else { vec2(10.0, 10.0) };
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
+                    if portrait {
+                        let lead = if widgets::active_state(ui, &target) == Some(true) { "Pause" } else { "Play" };
+                        let labels = if tracks.is_empty() { &[lead, "Shuffle"][..] } else { &[lead, "Shuffle", "Radio"][..] };
+                        let width = labels.iter().map(|&label| {
+                            ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::PLACEHOLDER).size().x + 60.0
+                        }).sum::<f32>() + ui.spacing().item_spacing.x * (labels.len() - 1) as f32;
+                        if width + 16.0 <= full {
+                            ui.add_space(((full - width) / 2.0 - ui.spacing().item_spacing.x).max(0.0));
+                        }
+                    }
                     play_pill(ui, acts, &target, tracks, find, page);
                     if pill(ui, "Shuffle", Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         let mut t = tracks.clone();
@@ -952,8 +1024,25 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         && pill(ui, "Radio", Some(icon::RADIO), false).clicked() {
                             acts.push(Action::Radio(first.clone()));
                         }
-                    if !tracks.is_empty() {
-                        select_pill(ui, selection, page);
+                    if portrait {
+                        ui.end_row();
+                    }
+                    let secondary: fn(&mut Ui, &str, Option<char>, bool) -> egui::Response =
+                        if portrait { widgets::compact_pill } else { pill };
+                    if let Some(track) = single_track {
+                        let selecting = selection.on(page);
+                        if rows.shows(track)
+                            && secondary(ui, if selecting { "Done" } else { "Select" }, Some(icon::LIST_CHECKS), false).clicked()
+                        {
+                            if selecting {
+                                selection.clear();
+                            } else {
+                                selection.start(page);
+                                selection.pick(page, 0, false, None);
+                            }
+                        }
+                    } else if !tracks.is_empty() {
+                        select_pill_with(ui, selection, page, secondary);
                     }
                     // Liked Music and Episodes for later are the account's own lists: they can't be
                     // saved, removed, edited or deleted.
@@ -966,20 +1055,20 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         // Saving only applies to someone else's playlist or an album.
                         let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
                         if let Some(save_id) = save_id
-                            && pill(ui, if saved { "Remove from library" } else { "Save to library" }, None, false).clicked() {
+                            && secondary(ui, if saved { "Remove from library" } else { "Save to library" }, None, false).clicked() {
                                 acts.push(Action::SaveCollection(save_id, !saved));
                             }
                     }
                     if let Some((.., true)) = run {
                         // Cancelled: the songs on their way finish first.
-                        pill(ui, "Stopping\u{2026}", None, false);
+                        secondary(ui, "Stopping\u{2026}", None, false);
                     } else if let Some((done, total, _)) = run {
-                        if pill(ui, &format!("Downloading {done} of {total}"), Some(icon::X), false).on_hover_text("Cancel download").clicked() {
+                        if secondary(ui, &format!("Downloading {done} of {total}"), Some(icon::X), false).on_hover_text("Cancel download").clicked() {
                             acts.push(Action::CancelDownload(id.to_owned()));
                         }
                     } else if downloaded {
-                        pill(ui, "Downloaded", Some(icon::CHECK), false).on_hover_text(format!("All {} are on this computer", c.things()));
-                    } else if !tracks.is_empty() && pill(ui, "Download", Some(icon::DOWNLOAD), false).clicked() {
+                        secondary(ui, "Downloaded", Some(icon::CHECK), false).on_hover_text(format!("All {} are on this computer", c.things()));
+                    } else if !tracks.is_empty() && secondary(ui, "Download", Some(icon::DOWNLOAD), false).clicked() {
                         // A whole list goes as it is; a partial one is fetched in full by the backend.
                         acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone())));
                     }
@@ -987,9 +1076,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     let own = app.logged_in && !auto && !is_album && c.owned;
                     let more = widgets::more_pill(ui, "More options");
                     widgets::menu_popup(&more).show(|ui| {
-                        widgets::menu_body(ui, 190.0);
-                        if widgets::menu_action(ui, Some(icon::LINK), "Share") {
+                        let song = single_track.filter(|track| rows.shows(track));
+                        let menu_width = if song.is_some() { look.app.menu_look.min_px } else { 190.0 };
+                        widgets::menu_body(ui, menu_width);
+                        let share = if song.is_some() { "Share release" } else { "Share" };
+                        if widgets::menu_action(ui, Some(icon::LINK), share) {
                             acts.push(Action::Share(target.clone()));
+                        }
+                        if let Some(track) = song {
+                            widgets::menu_divider(ui);
+                            widgets::song_actions(ui, track, app.liked.contains(&track.id), None, acts);
                         }
                         if own {
                             if widgets::menu_action(ui, Some(icon::SETTINGS), "Edit") { acts.push(Action::EditPlaylist); }
@@ -1002,13 +1098,24 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, true);
                 }
             });
-            if !beside {
-                ui.add_space(10.0);
+            // Short, unsorted album lists have no visible find or sort controls.
+            let has_tools = !portrait || !is_album || tracks.len() >= super::find::MIN_SONGS
+                || find.searching(page);
+            if !beside && has_tools {
+                ui.add_space(if portrait { 3.0 } else { 10.0 });
                 find_tools(ui, find, selection, page, tracks, &c.sorts, busy, sorting, acts, false);
             }
         });
-    });
-    ui.add_space(26.0);
+    };
+    if portrait {
+        ui.vertical_centered(header);
+    } else {
+        ui.horizontal_top(header);
+    }
+    if single_track.is_some() {
+        return;
+    }
+    ui.add_space(if portrait { 12.0 } else { 26.0 });
     let number = |i: usize, t: &Track| is_album.then(|| t.track_nr.map_or(i + 1, |n| n as usize));
     let own = app.logged_in && c.owned && !is_album;
     // Only with all of it here and no load that would bring the old order back.
@@ -1304,6 +1411,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Play(t, 0));
                     }
                 }
+                #[cfg(not(target_os = "android"))]
                 if pill(ui, "Open folder", Some(icon::FOLDER_OPEN), false).clicked() {
                     crate::downloads::open_folder();
                 }
@@ -1500,10 +1608,10 @@ fn settings(app: &mut App, ui: &mut Ui) {
     let words: Vec<String> = app.settings_query.to_lowercase().split_whitespace().map(str::to_owned).collect();
     FILTER.set(SettingsFilter { words, ..Default::default() });
     let full = ui.available_rect_before_wrap();
-    // Its rail and heading don't scroll: clear of a frosted top bar and floating player
-    // bar, which pages otherwise run under.
+    // Keep Settings inside the frosted top bar and floating player bar.
     let full = full.with_min_y(full.top() + app.page_insets[0]).with_max_y(full.bottom() - app.page_insets[1]);
     let side_by_side = full.width() >= SETTINGS_SIDE_BY_SIDE;
+    let scroll_header = cfg!(target_os = "android") && !side_by_side;
     let used = SETTINGS_RAIL + SETTINGS_GAP + SETTINGS_COLUMN;
     let left = full.left() + ((full.width() - used) / 2.0).max(0.0);
     let top_down = egui::Layout::top_down(egui::Align::Min);
@@ -1511,30 +1619,29 @@ fn settings(app: &mut App, ui: &mut Ui) {
         let rail = Rect::from_min_max(pos2(left, full.top()), pos2(left + SETTINGS_RAIL, full.bottom()));
         settings_rail(app, &mut ui.new_child(egui::UiBuilder::new().max_rect(rail).layout(top_down)));
         Rect::from_min_max(pos2(rail.right() + SETTINGS_GAP, full.top()), full.max)
+    } else if scroll_header {
+        full.shrink2(vec2(16.0, 0.0))
     } else {
         let mut head = ui.new_child(egui::UiBuilder::new().max_rect(full.shrink2(vec2(16.0, 0.0))).layout(top_down));
         settings_head(app, &mut head);
-        head.horizontal_wrapped(|ui| {
-            let mut pick = None;
-            for t in SettingsTab::ALL {
-                if chip(ui, t.label(), !filtering() && t == app.settings_tab).clicked() {
-                    pick = Some(t);
-                }
-            }
-            if let Some(t) = pick {
-                settings_open(app, t);
-            }
-        });
+        settings_tabs(app, &mut head);
         Rect::from_min_max(pos2(full.left() + 16.0, head.min_rect().bottom()), full.max)
     };
-    let mut area = egui::ScrollArea::vertical().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
+    // Keep the mobile header's widget IDs stable while typing or changing tabs.
+    let section = (!scroll_header && !filtering()).then(|| app.settings_tab.label());
+    let mut area = super::vertical_scroll().id_salt(("settings", section)).auto_shrink(false);
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
     let mut column = ui.new_child(egui::UiBuilder::new().max_rect(body).layout(top_down));
     area.show(&mut column, |ui| {
-        ui.set_max_width((ui.available_width() - 20.0).clamp(0.0, SETTINGS_COLUMN));
+        let gutter = if scroll_header { 0.0 } else { 20.0 };
+        ui.set_max_width((ui.available_width() - gutter).clamp(0.0, SETTINGS_COLUMN));
+        if scroll_header {
+            settings_head(app, ui);
+            settings_tabs(app, ui);
+        }
         if filtering() {
             for tab in SettingsTab::ALL {
                 FILTER.with_borrow_mut(|f| f.tab = tab.label());
@@ -1551,6 +1658,20 @@ fn settings(app: &mut App, ui: &mut Ui) {
     });
     ui.advance_cursor_after_rect(full);
     FILTER.take();
+}
+
+fn settings_tabs(app: &mut App, ui: &mut Ui) {
+    let mut pick = None;
+    ui.horizontal_wrapped(|ui| {
+        for tab in SettingsTab::ALL {
+            if chip(ui, tab.label(), !filtering() && tab == app.settings_tab).clicked() {
+                pick = Some(tab);
+            }
+        }
+    });
+    if let Some(tab) = pick {
+        settings_open(app, tab);
+    }
 }
 
 /// Picking a category ends a search: it's where you were looking to go.
@@ -1881,7 +2002,11 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
 /// Settings › Downloads.
 fn settings_downloads(ui: &mut Ui) {
     settings_section(ui, "Downloads", None, Some("Download songs from their menu, or whole albums and playlists from their page. They're saved at the best quality your account gets, tagged with their cover art, and play from the file, even offline."), |ui| {
+        #[cfg(target_os = "android")]
+        ui.label("To save a copy outside the app, open a downloaded song's menu and tap Export to Files.");
+        #[cfg(not(target_os = "android"))]
         let folder = crate::downloads::folder().display().to_string();
+        #[cfg(not(target_os = "android"))]
         setting_row(ui, "Download folder", Some(&folder), |ui| {
             if pill(ui, "Change", None, false).clicked() {
                 crate::downloads::pick_folder(ui.ctx());
@@ -2374,7 +2499,9 @@ fn settings_backdrop(app: &mut App, ui: &mut Ui) {
 /// Settings › App icon.
 fn settings_app_icon(app: &mut App, ui: &mut Ui) {
     // Linux desktops take the icon from the app's menu entry.
-    let (what, more) = if cfg!(target_os = "linux") {
+    let (what, more) = if cfg!(target_os = "android") {
+        ("Changes the icon in your Android launcher", " Your launcher can take a moment to refresh.")
+    } else if cfg!(target_os = "linux") {
         ("Changes the icon in the app menu, on the window and in the tray", "")
     } else {
         ("Changes the icon on the window, taskbar, tray and Start menu", " A pinned taskbar icon can take a moment to catch up.")
@@ -2385,10 +2512,12 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
             app_icons(app, ui);
             ui.add_space(14.0);
         }
-        divider(ui);
-        setting_row(ui, "Preview", Some("How it looks on the taskbar and in the tray."), |ui| {
-            icon_preview(ui, crate::appicon::get(app.app_icon));
-        });
+        if !cfg!(target_os = "android") {
+            divider(ui);
+            setting_row(ui, "Preview", Some("How it looks on the taskbar and in the tray."), |ui| {
+                icon_preview(ui, crate::appicon::get(app.app_icon));
+            });
+        }
     });
 }
 
@@ -2397,9 +2526,22 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
     let mut discord_enabled = app.discord_enabled;
     let mut remote_enabled = app.remote_enabled;
     settings_section(ui, "Connections", None, None, |ui| {
-        setting_row(ui, "Discord", Some("Show what you're playing on your Discord profile."), |ui| {
-            toggle(ui, &mut discord_enabled, "Discord");
-        });
+        #[cfg(target_os = "android")]
+        let discord_available = crate::discord::available();
+        #[cfg(not(target_os = "android"))]
+        let discord_available = true;
+        if !discord_available {
+            setting_row(ui, "Discord", Some("Rich Presence is unavailable in this Android build."), |_| {});
+        } else {
+            let description = if cfg!(target_os = "android") {
+                "Show songs on your profile when the Discord app is installed and signed in."
+            } else {
+                "Show what you're playing on your Discord profile."
+            };
+            setting_row(ui, "Discord", Some(description), |ui| {
+                toggle(ui, &mut discord_enabled, "Discord");
+            });
+        }
         divider(ui);
         setting_row(ui, "Stream Deck", Some("Let a Stream Deck plugin on this computer control playback."), |ui| {
             toggle(ui, &mut remote_enabled, "Stream Deck");
@@ -3094,7 +3236,7 @@ fn dropdown_list(ui: &mut Ui, max_height: f32, add: impl FnOnce(&mut Ui)) {
     let scroll = &mut ui.spacing_mut().scroll;
     scroll.bar_width = 6.0;
     let gutter = scroll.bar_width + scroll.bar_outer_margin + 2.0;
-    let out = egui::ScrollArea::vertical().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
+    let out = super::vertical_scroll().max_height(max_height).auto_shrink([false, true]).show(ui, |ui| {
         if overflows {
             ui.set_max_width(ui.available_width() - gutter);
         }

@@ -2140,7 +2140,7 @@ impl eframe::App for App {
                     shell::sidebar(self, ui)
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && np == 0.0 {
+            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);

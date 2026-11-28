@@ -373,7 +373,9 @@ pub fn sidebar_w(app: &App, ctx: &egui::Context) -> f32 {
     // A dragged width leaves the page its room in this window, beside Up next's least
     // width while that's docked (the same room a dragged Up next leaves it).
     let window = ctx.content_rect().width();
-    let queue = if app.queue_open && !app.np_open && window >= 1000.0 { QUEUE_W.0 } else { 0.0 };
+    // As far as it's slid out, so the sidebar gives back its room as Up next goes.
+    let q = theme::anim_bool(ctx, "queue-drawer", app.queue_open && !app.np_open, 0.25).min(1.0);
+    let queue = if window >= 1000.0 { QUEUE_W.0 * q } else { 0.0 };
     let theme = app.look().app.nav_item.width.unwrap_or(SIDEBAR_W);
     fitted_sidebar_w(dragged_w(app), theme, window - QUEUE_PAGE_MIN - queue)
 }
@@ -769,6 +771,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     }
 }
 
+fn sidebar_grab_id() -> egui::Id {
+    egui::Id::unique("sidebar-resize-grab")
+}
+
+/// Its edge is held, so it stays draggable till let go, under Now Playing too.
+pub fn sidebar_resizing(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp::<(f32, bool)>(sidebar_grab_id()).is_some())
+}
+
 /// The open sidebar's right edge drags to any width in [`SIDEBAR_RANGE`]; a double click
 /// puts back the theme's. `drawn` is the sidebar as painted, inside the panel's outer
 /// margin (a floating sidebar's gap), and the sidebar is on the left in every language.
@@ -780,31 +791,37 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
     egui::Area::new(egui::Id::unique("sidebar-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let resp = named(resp, crate::tr!("nav-resize-sidebar"));
-        // How far right of the edge it was grabbed, so the edge stays under the pointer,
-        // past either end and back too. From the press: what it moved before it counted
-        // as a drag counts too.
-        let grab = egui::Id::unique("sidebar-resize-grab");
+        // How far right of the edge it was grabbed (within the strip, should the window have
+        // changed since), so the edge stays under the pointer, past either end and back too;
+        // and whether it's moved. From the press: what it moved before it counted as a drag
+        // counts too.
+        let grab = sidebar_grab_id();
         if resp.drag_started()
             && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
-            ctx.data_mut(|d| d.insert_temp(grab, p.x - x));
+            ctx.data_mut(|d| d.insert_temp(grab, ((p.x - x).clamp(-6.0, 0.0), false)));
         }
-        // The release frame's move counts too.
+        // The release frame's move counts too, up to where it was let go.
+        let released = resp.drag_stopped().then(|| ctx.input(|i| i.events.iter().rev().find_map(|e| match e {
+            egui::Event::PointerButton { pos, pressed: false, .. } => Some(*pos),
+            _ => None,
+        })));
         if (resp.dragged() || resp.drag_stopped())
-            && let (Some(p), Some(off)) = (resp.interact_pointer_pos(), ctx.data(|d| d.get_temp::<f32>(grab)))
+            && let (Some(p), Some((off, _))) = (released.flatten().or(resp.interact_pointer_pos()), ctx.data(|d| d.get_temp::<(f32, bool)>(grab)))
         {
             let now = sidebar_w(app, ctx);
             let w = now + (p.x - off - x);
-            // Only a real move: holding the edge still doesn't pin the theme's width.
+            // Only a real move: holding the edge still doesn't pin the width it has now.
             if (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
                 set_sidebar_w(w);
+                ctx.data_mut(|d| d.insert_temp(grab, (off, true)));
             }
         }
-        if resp.drag_stopped() {
+        if !resp.dragged()
+            && ctx.data_mut(|d| d.remove_temp::<(f32, bool)>(grab)).is_some_and(|(_, moved)| moved)
+        {
             // As wide as it ended up, not as far as the pointer went past the window's room.
-            if dragged_w(app).is_some() {
-                set_sidebar_w(sidebar_w(app, ctx));
-            }
+            set_sidebar_w(sidebar_w(app, ctx));
             save_sidebar_w(app);
         }
         if resp.double_clicked() {

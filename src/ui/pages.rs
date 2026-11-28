@@ -3945,14 +3945,17 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             widgets::menu_divider(ui);
             super::nowplaying::menu_caption(ui, tr!("settings-on-your-network"));
             // Speakers need the network looked over, which Windows' firewall asks about:
-            // only once it's asked for. The menu stays open for them to turn up.
-            if !app.local_network {
-                if hint_row(ui, theme::icon::AIRPLAY, tr!("settings-local-network"), tr!("settings-local-network-hint")).clicked() {
-                    app.local_network = true;
-                    app.set_local_network();
+            // only once it's asked for. The menu stays open for them to turn up. It's the
+            // setting in Settings › Playback, so it stays on: its switch turns it off here too.
+            let hint = (!app.local_network).then(|| tr!("settings-local-network-hint"));
+            if switch_row(ui, theme::icon::AIRPLAY, &mut app.local_network, tr!("settings-local-network"), hint).changed() {
+                app.set_local_network();
+                if app.local_network {
                     let now = ui.input(|i| i.time);
                     ui.data_mut(|d| d.insert_temp(since, now));
                 }
+            }
+            if !app.local_network {
                 return;
             }
             let found = destination::receivers();
@@ -4037,18 +4040,38 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     resp
 }
 
-/// An option with an icon, and a line under it saying what it does.
-fn hint_row(ui: &mut Ui, mark: char, label: &str, hint: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
-    let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+/// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
+/// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
+fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
+    // The label and hint wrap: in some languages they don't fit on one line beside the switch.
+    let w = ui.available_width();
+    let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
+    let hint_g = hint.map(|h| ui.painter().layout(h.to_owned(), theme::regular(12.0), theme::text_faint(), w - 50.0));
+    let height = 16.0 + label_g.size().y + hint_g.as_ref().map_or(0.0, |g| 1.0 + g.size().y);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, height.max(34.0)), Sense::click());
+    let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, label));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
+    let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
+    let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
+    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
-    widgets::text_at(ui, pos2(x, rect.top() + 8.0), label, theme::regular(14.0), theme::text(), rect.right() - 12.0 - x);
-    widgets::text_at(ui, pos2(x, rect.top() + 27.0), hint, theme::regular(12.0), theme::text_faint(), rect.right() - 12.0 - x);
+    let label_h = label_g.size().y;
+    ui.painter().galley(pos2(x, rect.top() + 8.0), label_g, theme::text());
+    if let Some(g) = hint_g {
+        ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
+    }
     resp
 }
 

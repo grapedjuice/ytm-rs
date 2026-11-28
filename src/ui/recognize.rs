@@ -272,7 +272,7 @@ fn view(app: &App) -> Option<View> {
     Some(View {
         failed: matches!(phase, Phase::Failed(_) | Phase::NoMatch),
         busy: matches!(phase, Phase::Listening { .. } | Phase::Identifying),
-        played: track.as_ref().is_some_and(|t| app.current_id() == Some(t.id.as_str())),
+        played: track.as_ref().is_some_and(|t| app.playing_song().is(&t.id)),
         playable: track.as_ref().is_some_and(|t| !(app.hide_explicit && t.explicit)),
         bars: app.recognizing.bars,
         track,

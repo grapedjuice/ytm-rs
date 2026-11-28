@@ -765,11 +765,11 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let rows = Rows::new(app, now);
     // A song played from here starts its radio, as in YouTube Music, rather than the other
     // results queued after it; the one playing pauses or resumes.
-    let current = app.current_id().map(str::to_owned);
+    let current = app.playing_song();
     let play = |t: &Track| {
         if pick {
             Action::TransferPick(t.clone())
-        } else if current.as_deref() == Some(t.id.as_str()) {
+        } else if current.is(&t.id) {
             Action::TogglePlay
         } else {
             Action::Radio(t.clone())

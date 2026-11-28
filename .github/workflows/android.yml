@@ -1,0 +1,124 @@
+name: Android APK
+
+# Builds the signed Android APK (arm64-v8a + x86_64) from the same Rust code as the desktop app.
+# - Every push to main and every pull request: build, upload the APK as a workflow artifact.
+# - A tag `android-v*` (or a manual run with "publish"): also publish a GitHub release with the APK.
+#
+# Signing uses the repository secrets ANDROID_KEYSTORE_B64 (base64 of a PKCS12 keystore),
+# ANDROID_KEYSTORE_PASS and ANDROID_KEY_ALIAS. The same key must sign every release, or
+# Android refuses to install an update over an existing install.
+on:
+  push:
+    branches: [main]
+    tags: ["android-v*"]
+    paths-ignore: ["**.md", "docs/**", "site/**"]
+  pull_request:
+    paths-ignore: ["**.md", "docs/**", "site/**"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release with the APK"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  YTM_APP_ID: com.ytmrs.music
+  NDK_VERSION: 28.2.13676358
+  BUILD_TOOLS: 35.0.1
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Android SDK packages
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install \
+            "platforms;android-35" "build-tools;${BUILD_TOOLS}" "ndk;${NDK_VERSION}" > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+          cache-targets: true
+
+      - name: Cache lyric-alignment downloads and native libraries
+        uses: actions/cache@v4
+        with:
+          path: target/lyric-alignment
+          key: lyric-alignment-${{ hashFiles('android/alignment/**') }}
+
+      - name: Version
+        id: version
+        run: |
+          base=$(sed -n 's/.*android:versionName="\([^"]*\)".*/\1/p' android/AndroidManifest.xml)
+          if [[ "$GITHUB_REF" == refs/tags/android-v* ]]; then
+            name="${GITHUB_REF#refs/tags/android-v}"
+          else
+            name="${base}-build.${GITHUB_RUN_NUMBER}"
+          fi
+          # Above the imported port's own versionCode (30319) so updates always install.
+          code=$((40000 + GITHUB_RUN_NUMBER))
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "YTM_VERSION_NAME=$name" >> "$GITHUB_ENV"
+          echo "YTM_VERSION_CODE=$code" >> "$GITHUB_ENV"
+          echo "Version $name ($code)"
+
+      - name: Signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [[ -z "$KEYSTORE_B64" ]]; then
+            echo "::error::Secret ANDROID_KEYSTORE_B64 is missing"; exit 1
+          fi
+          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+          echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
+
+      - name: Build APK
+        env:
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEYSTORE_PASS: env:KS_PASS
+        run: |
+          chmod +x android/build-apk.sh
+          android/build-apk.sh "dist/ytm-rs-${{ steps.version.outputs.name }}.apk"
+          ls -lh dist/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ytm-rs-android-${{ steps.version.outputs.name }}
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/android-v') || inputs.publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF" != refs/tags/* ]]; then
+            tag="android-build-${GITHUB_RUN_NUMBER}"
+          fi
+          gh release create "$tag" dist/*.apk --target "$GITHUB_SHA" \
+            --title "ytm-rs Android ${{ steps.version.outputs.name }}" \
+            --notes "APK do ytm-rs para Android (arm64 e x86_64, Android 8+). Mesmo código Rust da versão de PC. Baixe o .apk abaixo, abra no celular e permita instalar de fontes desconhecidas."

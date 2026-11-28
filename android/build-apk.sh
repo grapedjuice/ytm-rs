@@ -51,8 +51,14 @@ if [[ -n "${DISCORD_ANDROID_AAR:-}" ]]; then
     done
 fi
 "$tools/aapt2" compile --dir "$work/android/res" -o "$scratch/resources.zip"
+link_args=()
+# Our own application ID and version, without touching the Java package (org.ytmrs.android),
+# so the JNI symbols in src/android stay valid.
+if [[ -n "${YTM_APP_ID:-}" ]]; then link_args+=(--rename-manifest-package "$YTM_APP_ID" --custom-package org.ytmrs.android); fi
+if [[ -n "${YTM_VERSION_CODE:-}" ]]; then link_args+=(--version-code "$YTM_VERSION_CODE" --replace-version); fi
+if [[ -n "${YTM_VERSION_NAME:-}" ]]; then link_args+=(--version-name "$YTM_VERSION_NAME" --replace-version); fi
 "$tools/aapt2" link -I "$platform" --manifest "$work/android/AndroidManifest.xml" \
-    --java "$scratch" -o "$scratch/base.apk" "$scratch/resources.zip"
+    ${link_args[@]+"${link_args[@]}"} --java "$scratch" -o "$scratch/base.apk" "$scratch/resources.zip"
 mapfile -t java_sources < <(find "$work/android/src" "$scratch/org" -name '*.java' | sort)
 if [[ -n "${ANDROID_ECJ_JAR:-}" ]]; then
     java -jar "$ANDROID_ECJ_JAR" -8 -proc:none -warn:none -classpath "$platform" -d "$scratch/classes" "${java_sources[@]}"

@@ -211,7 +211,8 @@ public final class PlayerActivity extends NativeActivity {
 
     public boolean setLauncherIcon(String id) {
         String packageName = getPackageName();
-        String prefix = packageName + ".Icon_";
+        // Alias class names stay in the Java package even when the application ID is renamed.
+        String prefix = PlayerActivity.class.getPackage().getName() + ".Icon_";
         ComponentName selected = new ComponentName(packageName, prefix + id);
         PackageManager packages = getPackageManager();
         try {

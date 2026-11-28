@@ -9,7 +9,7 @@ name: Android APK
 # Android refuses to install an update over an existing install.
 on:
   push:
-    branches: [main]
+    branches: [main, android]
     tags: ["android-v*"]
     paths-ignore: ["**.md", "docs/**", "site/**"]
   pull_request:
@@ -89,15 +89,22 @@ jobs:
           KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
         run: |
           if [[ -z "$KEYSTORE_B64" ]]; then
-            echo "::error::Secret ANDROID_KEYSTORE_B64 is missing"; exit 1
+            # Without the release key the APK is signed with a throwaway key: it installs,
+            # but a later release-signed APK cannot update it. Never published.
+            echo "::warning::Secret ANDROID_KEYSTORE_B64 is missing: signing with a throwaway test key"
+            keytool -genkeypair -storetype PKCS12 -keystore "$RUNNER_TEMP/release.p12" -alias test               -keyalg RSA -keysize 2048 -validity 365 -storepass testtest -keypass testtest -dname "CN=test"
+            echo "ANDROID_KEY_ALIAS=test" >> "$GITHUB_ENV"
+            echo "KS_PASS=testtest" >> "$GITHUB_ENV"
+            echo "TEST_KEY=1" >> "$GITHUB_ENV"
+          else
+            echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
+            echo "ANDROID_KEY_ALIAS=${{ secrets.ANDROID_KEY_ALIAS }}" >> "$GITHUB_ENV"
+            echo "KS_PASS=${{ secrets.ANDROID_KEYSTORE_PASS }}" >> "$GITHUB_ENV"
           fi
-          echo "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/release.p12"
           echo "ANDROID_KEYSTORE=$RUNNER_TEMP/release.p12" >> "$GITHUB_ENV"
 
       - name: Build APK
         env:
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
           ANDROID_KEYSTORE_PASS: env:KS_PASS
         run: |
           chmod +x android/build-apk.sh
@@ -111,7 +118,7 @@ jobs:
           retention-days: 30
 
       - name: Publish release
-        if: startsWith(github.ref, 'refs/tags/android-v') || inputs.publish
+        if: (startsWith(github.ref, 'refs/tags/android-v') || inputs.publish) && env.TEST_KEY != '1'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

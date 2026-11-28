@@ -1,11 +1,13 @@
 """Fetch pinned Android runtime and English acoustic model for the APK packager."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from urllib.request import urlopen
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
 from zipfile import ZipFile
 import hashlib
 import shutil
 import tarfile
+import time
 
 WHISPER_VERSION = "1.8.3"
 
@@ -18,8 +20,18 @@ def fetch(item):
     name, url, algorithm, expected = item
     path = ROOT / name
     if not path.exists():
-        with urlopen(url, timeout=120) as response, path.with_suffix(".part").open("wb") as out:
-            shutil.copyfileobj(response, out)
+        # Hosts such as Hugging Face answer 429 to bursts from shared CI runners: back off and retry.
+        for attempt in range(6):
+            try:
+                request = Request(url, headers={"User-Agent": "ytm-rs-android-build"})
+                with urlopen(request, timeout=120) as response, path.with_suffix(".part").open("wb") as out:
+                    shutil.copyfileobj(response, out)
+                break
+            except (HTTPError, URLError, TimeoutError) as error:
+                retryable = not isinstance(error, HTTPError) or error.code == 429 or error.code >= 500
+                if attempt == 5 or not retryable:
+                    raise
+                time.sleep(15 * 2 ** attempt)
         path.with_suffix(".part").replace(path)
     with path.open("rb") as fd:
         if hashlib.file_digest(fd, algorithm).hexdigest() != expected:

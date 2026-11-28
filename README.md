@@ -1,3 +1,7 @@
+> **📱 Android:** [baixar o APK mais recente](https://github.com/chrisdacostta/ytm-rs-android/releases/latest/download/ytm-rs-android.apk) · Android 8+ · [guia de instalação](docs/MOBILE.md)
+>
+> Este fork é o ytm-rs de PC ([grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs)) compilado para Android, com o mesmo login Google. GPL-3.0.
+
 <div align="center">
   <img src="assets/icon/icon.png" alt="ytm-rs app icon" width="96">
   <h1>ytm-rs</h1>

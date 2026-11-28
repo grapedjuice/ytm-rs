@@ -15,10 +15,23 @@ use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
 use crate::innertube::Stream;
+use crate::locale::ENGLISH;
 use crate::jsc::Solver;
 
 pub const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 const VERSION: &str = "1.20260707.12.00";
+
+/// `resp` if it succeeded; otherwise its status with the start of what the server said,
+/// which says why (a bare status doesn't).
+async fn checked(resp: reqwest::Response) -> anyhow::Result<reqwest::Response> {
+    let status = resp.status();
+    if status.is_success() {
+        return Ok(resp);
+    }
+    let body = resp.text().await.unwrap_or_default();
+    let said: String = body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
+    anyhow::bail!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+}
 
 /// The signed-in Google session: the youtube.com cookies the sign-in window captured,
 /// plus which signed-in account and channel they are for.
@@ -151,8 +164,7 @@ impl Session {
             .filter_map(|(scheme, cookie)| {
                 let sid = self.get(cookie)?;
                 let hash = Sha1::digest(format!("{ts} {sid} {origin}"));
-                let hex: String = hash.iter().map(|b| format!("{b:02x}")).collect();
-                Some(format!("{scheme} {ts}_{hex}"))
+                Some(format!("{scheme} {ts}_{hash:x}"))
             })
             .collect();
         anyhow::ensure!(!parts.is_empty(), "signed-in session has no SAPISID cookie");
@@ -177,7 +189,7 @@ impl Session {
     /// change anything. Only youtube.com-wide cookies count, and deletions are left out:
     /// a revoked session is noticed by the signed-out answers instead.
     pub fn updated<'a>(&self, set_cookies: impl IntoIterator<Item = &'a str>) -> Option<Self> {
-        let year = 1970 + SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() / 31_556_952);
+        let year = 1970 + crate::unix_secs() / 31_556_952;
         let mut jar: Vec<(String, String)> = self
             .cookie
             .split(';')
@@ -271,53 +283,66 @@ impl Session {
     }
 
     /// Upload an audio file to the account's library, like "Upload music" on
-    /// music.youtube.com: a resumable upload, started and then sent in one go.
+    /// music.youtube.com.
     pub async fn upload(&self, http: &reqwest::Client, path: &Path) -> anyhow::Result<()> {
-        const ORIGIN: &str = "https://music.youtube.com";
         let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let p = path.to_owned();
         let bytes = tokio::task::spawn_blocking(move || std::fs::read(p)).await??;
         anyhow::ensure!(bytes.len() <= 300 * 1024 * 1024, "{name} is larger than 300 MB");
+        let start = format!("https://upload.youtube.com/upload/usermusic/http?authuser={}", self.session_index);
+        self.resumable(http, &start, "https://music.youtube.com/", format!("filename={name}"), bytes, 600).await?;
+        Ok(())
+    }
+
+    /// Upload a picture as a playlist's cover, as the pencil on its artwork does on
+    /// music.youtube.com: the id of the uploaded image, for `ytm::set_playlist_cover`.
+    pub async fn upload_playlist_cover(&self, http: &reqwest::Client, playlist_id: &str, jpeg: Vec<u8>) -> anyhow::Result<String> {
+        let referer = format!("https://music.youtube.com/playlist?list={playlist_id}");
+        let done = self.resumable(http, "https://music.youtube.com/playlist_image_upload/playlist_custom_thumbnail", &referer, String::new(), jpeg, 60).await?;
+        let answer: Value = done.json().await?;
+        answer["encryptedBlobId"].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't take the picture"))
+    }
+
+    /// A resumable upload, started at `start` and then sent in one go, with the web
+    /// client's headers and the visitor ID on both requests. The finishing response.
+    async fn resumable(&self, http: &reqwest::Client, start: &str, referer: &str, start_body: String, bytes: Vec<u8>, send_secs: u64) -> anyhow::Result<reqwest::Response> {
+        const ORIGIN: &str = "https://music.youtube.com";
         let req = |url: &str| -> anyhow::Result<reqwest::RequestBuilder> {
-            let req = http
+            let mut req = http
                 .post(url)
                 .header("User-Agent", UA)
                 .header("Origin", ORIGIN)
                 .header("X-Origin", ORIGIN)
-                .header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8");
+                .header("Referer", referer)
+                .header("X-YouTube-Client-Name", "67")
+                .header("X-YouTube-Client-Version", VERSION)
+                .header("Content-Type", "application/x-www-form-urlencoded;charset=utf-8")
+                .header("X-Goog-Upload-Protocol", "resumable")
+                .header("X-Goog-Upload-Header-Content-Length", bytes.len().to_string());
+            if let Some(v) = &self.visitor_data {
+                req = req.header("X-Goog-Visitor-Id", v);
+            }
             self.sign(req, ORIGIN)
         };
-        let start = req(&format!("https://upload.youtube.com/upload/usermusic/http?authuser={}", self.session_index))?
-            .header("X-Goog-Upload-Command", "start")
-            .header("X-Goog-Upload-Header-Content-Length", bytes.len().to_string())
-            .header("X-Goog-Upload-Protocol", "resumable")
-            .body(format!("filename={name}"))
-            .timeout(std::time::Duration::from_secs(20))
-            .send()
-            .await?
-            .error_for_status()?;
-        let url = start
+        // Said outright: an empty body goes without a length, which Google refuses (411).
+        let start = req(start)?.header("X-Goog-Upload-Command", "start").header(reqwest::header::CONTENT_LENGTH, start_body.len());
+        let started = checked(start.body(start_body).timeout(std::time::Duration::from_secs(20)).send().await?).await?;
+        let url = started
             .headers()
             .get("X-Goog-Upload-URL")
             .and_then(|v| v.to_str().ok())
             .ok_or_else(|| anyhow::anyhow!("YouTube Music didn't accept the upload"))?
             .to_owned();
-        req(&url)?
-            .header("X-Goog-Upload-Command", "upload, finalize")
-            .header("X-Goog-Upload-Offset", "0")
-            .body(bytes)
-            .timeout(std::time::Duration::from_secs(600))
-            .send()
-            .await?
-            .error_for_status()?;
-        Ok(())
+        let send = req(&url)?.header("X-Goog-Upload-Command", "upload, finalize").header("X-Goog-Upload-Offset", "0").body(bytes);
+        checked(send.timeout(std::time::Duration::from_secs(send_secs)).send().await?).await
     }
 
     /// Whether the account has YouTube Premium, read from the YouTube top bar logo
     /// the way yt-dlp does.
     pub async fn is_premium(&self, http: &reqwest::Client) -> anyhow::Result<bool> {
         const WEB: &str = "2.20260708.00.00";
-        let body = json!({"context": {"client": {"clientName": "WEB", "clientVersion": WEB, "hl": "en", "gl": "US"}}, "browseId": "FEwhat_to_watch"});
+        // English: the logo's tooltip is matched as English text below.
+        let body = json!({"context": {"client": {"clientName": "WEB", "clientVersion": WEB, "hl": ENGLISH.hl, "gl": ENGLISH.gl}}, "browseId": "FEwhat_to_watch"});
         let resp = self.post(http, "https://www.youtube.com", "browse", ("1", WEB, UA), body).await?;
         let logo = &resp["topbar"]["desktopTopbarRenderer"]["logo"]["topbarLogoRenderer"];
         Ok(logo["iconImage"]["iconType"] == "YOUTUBE_PREMIUM_LOGO"
@@ -330,7 +355,11 @@ impl Session {
         let resp = self.post(http, "https://music.youtube.com", "player", ("67", VERSION, UA), player_body(video_id, sts)).await?;
         let status = &resp["playabilityStatus"];
         if status["status"] != "OK" {
-            anyhow::bail!("{}: {}", status["status"].as_str().unwrap_or("UNPLAYABLE"), status["reason"].as_str().unwrap_or("no reason given"));
+            return Err(crate::innertube::Refused {
+                status: status["status"].as_str().unwrap_or("UNPLAYABLE").to_owned(),
+                reason: status["reason"].as_str().unwrap_or("no reason given").to_owned(),
+            }
+            .into());
         }
         Ok(resp)
     }
@@ -405,7 +434,8 @@ pub struct Feed {
 /// episode of a podcast added by RSS too.
 fn player_body(video_id: &str, sts: u32) -> Value {
     json!({
-        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": "en", "gl": "US"}},
+        // English: why it can't play is matched as English text (`ui::responses`).
+        "context": {"client": {"clientName": "WEB_REMIX", "clientVersion": VERSION, "hl": ENGLISH.hl, "gl": ENGLISH.gl}},
         "videoId": video_id,
         "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": sts}},
         "contentCheckOk": true,

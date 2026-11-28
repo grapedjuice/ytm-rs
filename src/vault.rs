@@ -25,13 +25,22 @@ fn key(name: &str, data_dir: &Path) -> String {
 
 #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 mod store {
-    /// Credential Manager's limit on one secret.
+    /// Credential Manager's limit on one secret. Secrets written in parts are read back
+    /// by this size everywhere, so those saved in parts by earlier versions still load.
     const CHUNK: usize = 2560;
+    /// How much of a secret one entry holds when written. The Keychain and the Secret
+    /// Service have no such limit, and on macOS every entry asks for access on its own
+    /// (after each update, since the app is signed ad hoc), so there the whole secret
+    /// goes in one entry: one prompt instead of one per part.
+    #[cfg(windows)]
+    const WRITE_CHUNK: usize = CHUNK;
+    #[cfg(not(windows))]
+    const WRITE_CHUNK: usize = usize::MAX;
     /// One store operation at a time: writes and deletes from several threads at once
     /// can be lost (stale parts were left behind in testing).
     static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-    #[cfg(all(test, windows))]
+    #[cfg(test)]
     pub fn tests_entry(key: &str, part: usize) -> keyring::Entry {
         entry(key, part).unwrap()
     }
@@ -63,9 +72,12 @@ mod store {
 
     pub fn set(key: &str, secret: &[u8]) -> anyhow::Result<()> {
         let _one = LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        // A secret of an exact multiple of CHUNK ends with an empty part, so reading knows where it stops.
-        let mut parts: Vec<&[u8]> = secret.chunks(CHUNK).collect();
-        if secret.len().is_multiple_of(CHUNK) {
+        // A secret of an exact multiple of CHUNK ends with an empty part, so reading knows
+        // where it stops. Written whole (WRITE_CHUNK), one of exactly CHUNK bytes makes the
+        // reader look for a second part, which isn't there: `delete_from` below removes
+        // any an earlier version left.
+        let mut parts: Vec<&[u8]> = secret.chunks(WRITE_CHUNK).collect();
+        if (WRITE_CHUNK == CHUNK && secret.len().is_multiple_of(CHUNK)) || secret.is_empty() {
             parts.push(&[]);
         }
         for (i, part) in parts.iter().enumerate() {
@@ -113,15 +125,46 @@ mod file {
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
         use std::io::Write;
         use std::os::unix::fs::OpenOptionsExt;
-        let mut f = std::fs::OpenOptions::new().write(true).create(true).truncate(true).mode(0o600).open(path(key, dir))?;
-        Ok(f.write_all(secret)?)
+        // Beside it and renamed over it: the sign-in is saved again with every cookie
+        // Google sends, and a crash in the middle of writing it in place left an empty
+        // or half file, which loads as signed out.
+        let path = path(key, dir);
+        let tmp = path.with_extension("secret.tmp");
+        let _one = one_at_a_time();
+        let saved = std::fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .mode(0o600)
+            .open(&tmp)
+            .and_then(|mut f| {
+                f.write_all(secret)?;
+                f.sync_all()
+            })
+            .and_then(|()| std::fs::rename(&tmp, &path));
+        if saved.is_err() {
+            let _ = std::fs::remove_file(&tmp);
+        }
+        Ok(saved?)
     }
 
     pub fn delete(key: &str, dir: &Path) -> anyhow::Result<()> {
-        match std::fs::remove_file(path(key, dir)) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+        let _one = one_at_a_time();
+        // And one a crash left half saved beside it. Both go, whichever fails.
+        let gone = |p: PathBuf| match std::fs::remove_file(p) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
             _ => Ok(()),
-        }
+        };
+        let file = gone(path(key, dir));
+        let half = gone(path(key, dir).with_extension("secret.tmp"));
+        Ok(file.and(half)?)
+    }
+
+    /// One save or delete at a time: two saves would write the same file beside it,
+    /// and a delete could take it from under a save.
+    fn one_at_a_time() -> std::sync::MutexGuard<'static, ()> {
+        static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -131,29 +174,42 @@ mod file {
 mod either {
     use std::path::Path;
 
+    /// Tests leave the desktop's keyring alone unless asked (`YTM_TEST_KEYRING=1`): a
+    /// locked one doesn't refuse, it waits on its unlock prompt, and the test run with it.
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    pub fn use_store() -> bool {
+        !cfg!(test) || std::env::var_os("YTM_TEST_KEYRING").is_some()
+    }
+
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        match super::store::get(key) {
-            Ok(Some(s)) => return Ok(Some(s)),
-            Ok(None) => {}
-            Err(e) => log::debug!("credential store unavailable: {e:#}"),
+        if use_store() {
+            match super::store::get(key) {
+                Ok(Some(s)) => return Ok(Some(s)),
+                Ok(None) => {}
+                Err(e) => log::debug!("credential store unavailable: {e:#}"),
+            }
         }
         super::file::get(key, dir)
     }
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        match super::store::set(key, secret) {
-            // Saved in the keyring: drop any copy an earlier run left in a file.
-            Ok(()) => return super::file::delete(key, dir),
-            Err(e) => log::info!("no credential store, keeping {key:?} in a file: {e:#}"),
+        if use_store() {
+            match super::store::set(key, secret) {
+                // Saved in the keyring: drop any copy an earlier run left in a file.
+                Ok(()) => return super::file::delete(key, dir),
+                Err(e) => log::info!("no credential store, keeping {key:?} in a file: {e:#}"),
+            }
         }
         super::file::set(key, dir, secret)
     }
 
     pub fn delete(key: &str, dir: &Path) -> anyhow::Result<()> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
-        if let Err(e) = super::store::delete(key) {
+        if use_store()
+            && let Err(e) = super::store::delete(key)
+        {
             log::debug!("credential store unavailable: {e:#}");
         }
         super::file::delete(key, dir)
@@ -268,7 +324,7 @@ mod unix_tests {
             super::set("test", &dir, &secret).unwrap();
             assert_eq!(super::get("test", &dir).unwrap(), secret, "{len} bytes");
         }
-        let in_keyring = super::store::get(&super::key("test", &dir)).ok().flatten().is_some();
+        let in_keyring = super::either::use_store() && super::store::get(&super::key("test", &dir)).ok().flatten().is_some();
         let files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).collect();
         // Exactly one copy: in the keyring, or in an owner-only file.
         if in_keyring {
@@ -282,5 +338,55 @@ mod unix_tests {
         super::delete("test", &dir);
         assert!(super::get("test", &dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Saving over a secret in a file replaces the file whole: what's there stays as it
+    /// was until the new one is complete, so a crash mid-save can't leave half of it.
+    #[test]
+    fn a_file_secret_is_replaced_whole() {
+        use std::io::Read;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-file-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        super::file::set("test", &dir, b"old session").unwrap();
+        let file = std::fs::read_dir(&dir).unwrap().next().unwrap().unwrap().path();
+        // Open as a load would be when the save comes in.
+        let mut before = std::fs::File::open(&file).unwrap();
+        super::file::set("test", &dir, b"new session, longer").unwrap();
+        let mut seen = String::new();
+        before.read_to_string(&mut seen).unwrap();
+        assert_eq!(seen, "old session", "the file was rewritten in place");
+        assert_eq!(super::file::get("test", &dir).unwrap().unwrap(), b"new session, longer");
+        let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        assert_eq!(files, std::slice::from_ref(&file), "only the secret's file is left");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A secret an earlier version saved in parts still loads, and the next save puts it
+    /// in one entry and removes the old parts. In the desktop's keyring, so only when asked:
+    /// `YTM_TEST_KEYRING=1 cargo test vault`
+    #[test]
+    fn parts_from_earlier_versions() {
+        if !super::either::use_store() {
+            eprintln!("YTM_TEST_KEYRING not set: skipped");
+            return;
+        }
+        let key = &format!("ytm-rs vault parts test {}", std::process::id());
+        let old: Vec<u8> = (0..2660).map(|i| (i % 251) as u8).collect();
+        let (first, second) = old.split_at(2560);
+        let part = |i| super::store::tests_entry(key, i);
+        if part(0).set_secret(first).is_err() {
+            eprintln!("no credential store here, skipped");
+            return;
+        }
+        part(1).set_secret(second).unwrap();
+        assert_eq!(super::store::get(key).unwrap().unwrap(), old);
+        let new = vec![7u8; 3000];
+        super::store::set(key, &new).unwrap();
+        assert_eq!(super::store::get(key).unwrap().unwrap(), new);
+        assert!(matches!(part(1).get_secret(), Err(keyring::Error::NoEntry)), "old second part left");
+        super::store::delete(key).unwrap();
+        assert!(super::store::get(key).unwrap().is_none());
     }
 }

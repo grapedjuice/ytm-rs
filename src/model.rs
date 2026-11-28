@@ -56,6 +56,10 @@ pub struct Track {
     /// Marked explicit (the "E" badge), which can be hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
+    /// The video this song stands in for: a video liked on YouTube shows in Liked Music
+    /// as the song YouTube Music matched it to, and the like is the video's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stands_for: Option<String>,
 }
 
 impl Track {
@@ -77,6 +81,25 @@ impl Track {
 /// Smallest thumbnail at least `min_px` wide (falls back to the largest).
 pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
     thumbs.iter().filter(|t| t.width >= min_px).min_by_key(|t| t.width).or_else(|| thumbs.iter().max_by_key(|t| t.width))
+}
+
+/// The square region of a `w × h` image that [`Thumb::square_uv`] shows, as
+/// `(x, y, side)` in pixels: `None` when the image already is that square (or close
+/// enough that nothing shows). Image work that doesn't run through a texture's UV —
+/// the backdrop's colours — crops with this first, so what it reads matches the
+/// sleeve the sleeve crops in flight.
+pub fn square_crop_px(w: u32, h: u32) -> Option<(u32, u32, u32)> {
+    let ratio = if h > 0 { w as f32 / h as f32 } else { 1.0 };
+    let side = if ratio > 1.6 {
+        // A 16:9 picture: its middle square, the sides off.
+        h
+    } else if ratio > 1.2 {
+        // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
+        (h as f32 * 0.75) as u32
+    } else {
+        return None;
+    };
+    Some(((w - side) / 2, (h - side) / 2, side.max(1)))
 }
 
 pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<&str> {
@@ -172,7 +195,40 @@ pub struct Shelf {
     /// Small line above the title ("GRAPE JUICE" on Listen again).
     pub strapline: Option<String>,
     pub strap_thumb: Option<String>,
+    /// Listen again: its thumbnail is the account's own channel. Told by that, not the
+    /// title, which comes in the language asked for.
+    #[serde(default)]
+    pub own: bool,
     pub kind: ShelfKind,
+}
+
+/// Which of Home's shelves is Quick picks: by its title in English (`hl`, Settings › Song
+/// info), and in another language ("Schnellauswahl", "曲のミックス") as the first shelf of song rows.
+pub fn quick_picks(shelves: &[Shelf], hl: &str) -> Option<usize> {
+    let rows = |s: &Shelf| matches!(s.kind, ShelfKind::Songs { .. });
+    if hl == crate::locale::ENGLISH.hl {
+        return shelves.iter().position(|s| s.title == "Quick picks");
+    }
+    shelves.iter().position(rows)
+}
+
+#[cfg(test)]
+mod quick_picks_tests {
+    use super::{quick_picks, Shelf, ShelfKind};
+
+    fn shelf(title: &str, songs: bool) -> Shelf {
+        let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4 } } else { ShelfKind::Cards(vec![]) };
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, kind }
+    }
+
+    #[test]
+    fn quick_picks_by_title_or_else_the_first_song_rows() {
+        assert_eq!(quick_picks(&[shelf("Listen again", false), shelf("Covers", true), shelf("Quick picks", true)], "en"), Some(2));
+        // In English, song rows by another name aren't it.
+        assert_eq!(quick_picks(&[shelf("Listen again", false), shelf("Covers", true)], "en"), None);
+        assert_eq!(quick_picks(&[shelf("もう一度聴く", false), shelf("曲のミックス", true), shelf("カバー", true)], "ja"), Some(1));
+        assert_eq!(quick_picks(&[shelf("Mixed for you", false)], "ja"), None);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

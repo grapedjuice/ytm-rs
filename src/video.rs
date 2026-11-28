@@ -5,6 +5,7 @@
 //! where the song is, decodes it, and keeps a few frames ready. The UI takes whichever frame
 //! is due. Nothing runs unless the listener turned video on.
 
+use std::cell::RefCell;
 use std::collections::{BinaryHeap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -26,16 +27,16 @@ const SEEK_BACK: f64 = 0.5;
 
 // ---------------------------------------------------------------------------- MP4
 
-fn be32(b: &[u8], at: usize) -> Option<u32> {
+pub(crate) fn be32(b: &[u8], at: usize) -> Option<u32> {
     Some(u32::from_be_bytes(b.get(at..at + 4)?.try_into().ok()?))
 }
 
-fn be64(b: &[u8], at: usize) -> Option<u64> {
+pub(crate) fn be64(b: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(b.get(at..at + 8)?.try_into().ok()?))
 }
 
 /// The complete boxes in `b`: type, contents.
-fn boxes(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+pub(crate) fn boxes(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
     let mut at = 0;
     std::iter::from_fn(move || {
         let size = be32(b, at)? as usize;
@@ -47,7 +48,7 @@ fn boxes(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
 }
 
 /// The first box along `path`.
-fn find<'a>(b: &'a [u8], path: &[&str]) -> Option<&'a [u8]> {
+pub(crate) fn find<'a>(b: &'a [u8], path: &[&str]) -> Option<&'a [u8]> {
     let (head, rest) = path.split_first()?;
     let body = boxes(b).find(|(kind, _)| *kind == head.as_bytes())?.1;
     if rest.is_empty() { Some(body) } else { find(body, rest) }
@@ -443,6 +444,39 @@ pub fn glow_colors(frame: &egui::ColorImage) -> Vec<[f32; 3]> {
     out
 }
 
+/// The part of a frame inside black bars that came with the video (a 4:3 video sent as 16:9,
+/// a film letterboxed in it), as a fraction of the frame. `None` when the frame is too dark
+/// at its edges to tell. Bars count only as wide on both sides, so a dark scene at one edge
+/// doesn't crop the picture.
+pub fn content_uv(frame: &egui::ColorImage) -> Option<egui::Rect> {
+    let [w, h] = frame.size;
+    if w < 32 || h < 32 || frame.pixels.len() < w * h {
+        return None;
+    }
+    let dark = |c: egui::Color32| c.r().max(c.g()).max(c.b()) < 28;
+    let col = |x: usize| (0..h).step_by((h / 48).max(1)).all(|y| dark(frame.pixels[y * w + x]));
+    let row = |y: usize| (0..w).step_by((w / 64).max(1)).all(|x| dark(frame.pixels[y * w + x]));
+    let (cap_x, cap_y) = (w / 4, h / 4);
+    let left = (0..cap_x).take_while(|&x| col(x)).count();
+    let right = (0..cap_x).take_while(|&x| col(w - 1 - x)).count();
+    let top = (0..cap_y).take_while(|&y| row(y)).count();
+    let bottom = (0..cap_y).take_while(|&y| row(h - 1 - y)).count();
+    // Dark right across: a dark scene, not bars.
+    if (left == cap_x && right == cap_x) || (top == cap_y && bottom == cap_y) {
+        return None;
+    }
+    // A bar under 1% is the encoder's edge, not a bar. Past one, 2 px more for its soft edge.
+    let bar = |a: usize, b: usize, size: usize| match a.min(b) {
+        n if n * 100 < size => 0,
+        n => (n + 2).min(size / 4),
+    };
+    let (x, y) = (bar(left, right, w), bar(top, bottom, h));
+    Some(egui::Rect::from_min_max(
+        egui::pos2(x as f32 / w as f32, y as f32 / h as f32),
+        egui::pos2(1.0 - x as f32 / w as f32, 1.0 - y as f32 / h as f32),
+    ))
+}
+
 #[derive(Default)]
 struct Shared {
     frames: Mutex<VecDeque<Frame>>,
@@ -454,10 +488,12 @@ struct Shared {
 pub struct Player {
     shared: Arc<Shared>,
     status: Arc<AudioStatus>,
+    height: u32,
 }
 
 impl Player {
     pub fn start(stream: VideoStream, http: reqwest::Client, status: Arc<AudioStatus>) -> Self {
+        let height = stream.height;
         let shared = Arc::new(Shared::default());
         let (s, clock) = (shared.clone(), status.clone());
         std::thread::Builder::new()
@@ -469,7 +505,12 @@ impl Player {
                 }
             })
             .expect("a thread for the video");
-        Self { shared, status }
+        Self { shared, status, height }
+    }
+
+    /// How tall the stream it plays is: the quality it plays at.
+    pub fn height(&self) -> u32 {
+        self.height
     }
 
     /// The frame to show now, if a newer one than the last is due.
@@ -539,7 +580,9 @@ fn to_image(yuv: &openh264::decoder::DecodedYUV, colors: Colors) -> egui::ColorI
 
 fn run(stream: &VideoStream, http: &reqwest::Client, status: &AudioStatus, shared: &Shared) -> anyhow::Result<()> {
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
-    let download = |from: u64, to: u64| Download { rt: &rt, http, url: &stream.url, from, to, resp: None, tries: 0 };
+    // One for all of the video's requests: once on the second host, each goes there.
+    let url = RefCell::new(stream.url.clone());
+    let download = |from: u64, to: u64| Download { rt: &rt, http, url: &url, from, to, resp: None, tries: 0 };
     // The header and the index after it, in one request.
     let start = download(0, stream.index.1).all()?;
     let head = start.get(..=stream.init_end as usize).ok_or_else(|| anyhow::anyhow!("short header"))?;
@@ -660,11 +703,12 @@ fn disposable(sample: &[u8], nal_len: usize) -> bool {
 }
 
 /// A range of the video, read as it arrives. One that breaks off goes on from where it got
-/// to, three times.
+/// to, three times. A host that can't be reached or answers nothing passes it to the
+/// second host the URL names, as the audio does (#372).
 struct Download<'a> {
     rt: &'a tokio::runtime::Runtime,
     http: &'a reqwest::Client,
-    url: &'a str,
+    url: &'a RefCell<String>,
     from: u64,
     to: u64,
     resp: Option<reqwest::Response>,
@@ -681,7 +725,7 @@ impl Download<'_> {
             }
             let got = self.rt.block_on(async {
                 if self.resp.is_none() {
-                    let url = format!("{}&range={at}-{}", self.url, self.to);
+                    let url = format!("{}&range={at}-{}", self.url.borrow(), self.to);
                     self.resp = Some(self.http.get(&url).header("User-Agent", crate::innertube::UA).timeout(Duration::from_secs(30)).send().await?.error_for_status()?);
                 }
                 anyhow::Ok(self.resp.as_mut().expect("just set").chunk().await?)
@@ -695,6 +739,13 @@ impl Download<'_> {
                 Ok(None) => self.resp = None,
                 Err(e) => {
                     self.resp = None;
+                    // Not a try lost: the first host was never going to answer.
+                    let next = unresponsive(&e).then(|| crate::stream::second_host(&self.url.borrow())).flatten();
+                    if let Some(next) = next {
+                        log::warn!("video host unreachable or not answering, trying the other one YouTube named");
+                        *self.url.borrow_mut() = next;
+                        continue;
+                    }
                     self.tries += 1;
                     if self.tries >= 3 {
                         return Err(e);
@@ -709,6 +760,12 @@ impl Download<'_> {
         while self.more(&mut buf)? {}
         Ok(buf)
     }
+}
+
+/// Refused, or nothing in the request's 30 s: worth the second host. A status (a 403 for
+/// an expired URL) isn't the host's doing.
+fn unresponsive(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_connect() || e.is_timeout())
 }
 
 // ---------------------------------------------------------------------------- looping clips
@@ -792,6 +849,7 @@ impl Loop {
     pub fn failed(&self) -> bool {
         self.shared.failed.load(Ordering::Relaxed)
     }
+
 }
 
 impl Drop for Loop {
@@ -888,6 +946,35 @@ mod tests {
 
     fn u32s(values: &[u32]) -> Vec<u8> {
         values.iter().flat_map(|v| v.to_be_bytes()).collect()
+    }
+
+    /// A video host that refuses the connection: the range comes from the URL's second
+    /// host (#372), and so do the requests after it. Retried on the first, it never would.
+    #[test]
+    fn an_unreachable_host_falls_back_to_the_second_one() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            for socket in listener.incoming() {
+                let Ok(mut socket) = socket else { return };
+                let _ = socket.read(&mut [0; 4096]);
+                let _ = socket.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabc");
+            }
+        });
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // The first host's address listens on nothing; the second's is the server.
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .resolve("rr4---sn-first.googlevideo.com", "[::1]:0".parse().unwrap())
+            .resolve("rr2---sn-second.googlevideo.com", "127.0.0.1:0".parse().unwrap())
+            .build()
+            .unwrap();
+        let url = RefCell::new(format!("http://rr4---sn-first.googlevideo.com:{port}/videoplayback?mn=sn-first,sn-second&fvip=2"));
+        let download = || Download { rt: &rt, http: &http, url: &url, from: 0, to: 2, resp: None, tries: 0 };
+        assert_eq!(download().all().unwrap(), b"abc");
+        assert!(url.borrow().contains("//rr2---sn-second.googlevideo.com:"));
+        assert_eq!(download().all().unwrap(), b"abc");
     }
 
     fn track() -> Track {
@@ -1164,5 +1251,29 @@ mod tests {
             heap.push(Pts(p));
         }
         assert_eq!([heap.pop().unwrap().0, heap.pop().unwrap().0, heap.pop().unwrap().0], [0.0, 0.1, 0.2]);
+    }
+
+    /// A 160×90 frame, grey inside `inner` (in pixels) and black around it.
+    fn framed(inner: egui::Rect) -> egui::ColorImage {
+        let (w, h) = (160, 90);
+        let pixels = (0..w * h).map(|i| if inner.contains(egui::pos2((i % w) as f32 + 0.5, (i / w) as f32 + 0.5)) { egui::Color32::from_gray(120) } else { egui::Color32::BLACK }).collect();
+        egui::ColorImage { size: [w, h], source_size: egui::vec2(w as f32, h as f32), pixels }
+    }
+
+    #[test]
+    fn a_4_3_video_sent_as_16_9_has_its_side_bars_found() {
+        // 120 of 160 wide: 20 px bars each side, plus 2 for their edge.
+        let uv = content_uv(&framed(egui::Rect::from_min_max(egui::pos2(20.0, 0.0), egui::pos2(140.0, 90.0)))).unwrap();
+        assert!((uv.left() - 22.0 / 160.0).abs() < 1e-4 && (uv.right() - 138.0 / 160.0).abs() < 1e-4, "{uv:?}");
+        assert_eq!((uv.top(), uv.bottom()), (0.0, 1.0));
+    }
+
+    #[test]
+    fn darkness_at_one_edge_or_all_over_isnt_bars() {
+        // Dark down the left only: a dark scene, so nothing is cut.
+        let uv = content_uv(&framed(egui::Rect::from_min_max(egui::pos2(30.0, 0.0), egui::pos2(160.0, 90.0)))).unwrap();
+        assert_eq!(uv, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)));
+        // All black: can't tell.
+        assert_eq!(content_uv(&framed(egui::Rect::NOTHING)), None);
     }
 }

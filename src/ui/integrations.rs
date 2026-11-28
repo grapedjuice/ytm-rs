@@ -24,36 +24,76 @@ impl App {
         }
     }
 
-    /// Mirror playback into Discord. Cheap enough to run every frame: it only sends on a
-    /// new song, play/pause, a seek, or a newly learned duration.
-    pub(super) fn sync_discord(&mut self) {
-        let Some(d) = &self.discord else { return };
-        let track = self.playing_track().filter(|_| self.playing() && !self.buffering);
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as i64;
+    /// What's playing, as Discord would get it, paused or not.
+    pub(super) fn discord_presence(&self) -> Option<crate::discord::Presence> {
+        let t = self.playing_track()?;
+        let now = crate::unix_ms() as i64;
         // In real time: a song at 2x is over in half its length.
         let speed = self.audio.status.speed() as f64;
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
         let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
-        // Position ticks every 100 ms; only a jump of 2 s or more is a real seek.
-        let same = match (track, &self.discord_sent) {
-            (Some(t), Some(b)) => b.video_id == t.id && (start_ms - b.start_ms).abs() < 2000 && b.end_ms.map_or(dur <= 0, |e| (e - (start_ms + dur)).abs() < 2000),
-            (None, None) => true,
-            _ => false,
-        };
-        if same {
-            return;
-        }
-        let want = track.map(|t| crate::discord::Presence {
+        Some(crate::discord::Presence {
             video_id: t.id.clone(),
             title: t.title.clone(),
             artist: t.artist_line(),
+            // Not an uploaded song's artist or album: only its uploader can open those.
+            artist_id: t.first_artist_id().filter(|id| !crate::ytm::uploaded(id)).map(str::to_owned),
             album: t.album.as_ref().map(|a| a.name.clone()),
+            album_id: t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !crate::ytm::uploaded(id)),
             art: backend::art_url(t),
+            artist_pic: t.first_artist_id().and_then(|id| self.artist_pics.get(id).cloned().flatten()),
+            app_icon: self.app_icon,
             start_ms,
             end_ms: (dur > 0).then_some(start_ms + dur),
-        });
-        d.set(want.clone());
-        self.discord_sent = want;
+            paused: !self.playing() || self.buffering,
+            jam: self.jam.code().map(crate::jam::share_link),
+        })
+    }
+
+    /// Mirror playback into Discord. Cheap enough to run every frame: it only sends when
+    /// the card would look different, as on a new song, play/pause, a seek or new settings.
+    pub(super) fn sync_discord(&mut self, ctx: &egui::Context) {
+        if self.discord.is_none() {
+            return;
+        }
+        self.want_artist_pic();
+        let Some(d) = &self.discord else { return };
+        // A name is sent once it's typed, not a letter at a time: Discord limits how often
+        // the card may change.
+        let typing = ctx.memory(|m| m.has_focus(super::presence::name_id()));
+        let prefs = &self.discord_prefs;
+        let typed;
+        let prefs = if typing {
+            let name = self.discord_sent.as_ref().and_then(|c| c.name.clone()).unwrap_or_default();
+            typed = crate::discord::Prefs { app_name: name, ..prefs.clone() };
+            &typed
+        } else {
+            prefs
+        };
+        let want = self.discord_presence().filter(|p| !p.paused || prefs.when_paused).map(|p| crate::discord::Card::new(&p, prefs));
+        let same = match (&want, &self.discord_sent) {
+            (Some(a), Some(b)) => a.same(b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if !same {
+            d.set(want.clone());
+            self.discord_sent = want;
+        }
+    }
+
+    /// Look up the playing artist's picture once, when the card's badge shows it.
+    fn want_artist_pic(&mut self) {
+        let p = &self.discord_prefs;
+        if p.badge != crate::discord::BadgeShows::Artist || !p.art || p.hide_details {
+            return;
+        }
+        let Some(a) = self.playing_track().and_then(|t| t.artists.iter().find(|a| a.id.is_some())) else { return };
+        let id = a.id.clone().unwrap_or_default();
+        if !self.artist_pics.contains_key(&id) {
+            let name = a.name.clone();
+            self.artist_pics.insert(id.clone(), None);
+            self.backend.request(backend::Req::ArtistPicture { id, name });
+        }
     }
 
     /// The window's title, which the taskbar and Alt+Tab show: the current song, or the
@@ -62,7 +102,7 @@ impl App {
     /// rule for that title (and the app, ytm-rs) can.
     pub(super) fn sync_title(&mut self, ctx: &egui::Context) {
         let want = if self.mini.active() && super::mini::video_active() {
-            "Picture in picture".to_owned()
+            crate::tr!("player-pip").to_owned()
         } else {
             window_title(self.current().map(|t| (t.title.as_str(), t.artist_line())))
         };
@@ -110,7 +150,7 @@ impl App {
                     // A new name per song: Windows keeps showing an older picture by its path.
                     let _ = std::fs::remove_dir_all(&dir);
                     std::fs::create_dir_all(&dir)?;
-                    let path = dir.join(format!("{id}.jpg"));
+                    let path = dir.join(format!("{}.jpg", file_safe(&id)));
                     std::fs::write(&path, &bytes)?;
                     anyhow::Ok(path)
                 }
@@ -149,6 +189,7 @@ impl App {
                 super::Repeat::All => crate::remote::RepeatMode::All,
                 super::Repeat::One => crate::remote::RepeatMode::One,
             },
+            shuffle: self.queue.shuffled(),
             volume: (self.audio.volume() * 100.0).round() / 100.0,
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
@@ -167,28 +208,28 @@ impl App {
         if let Some(r) = result {
             match r {
                 Ok(name) => {
-                    self.toast(format!("Scrobbling to Last.fm as {name}"));
+                    self.toast(crate::tr!("settings-lastfm-connected", name = name.as_str()));
                     // Only when nothing was listening already, so this play isn't sent twice.
                     if self.listenbrainz_user.is_none() {
                         self.scrobble = None;
                     }
                     self.lastfm_user = Some(name);
                 }
-                Err(e) => self.toast(format!("Last.fm sign-in failed: {e}")),
+                Err(e) => self.toast(crate::tr!("backend-error", operation = "Last.fm", error = e.to_string())),
             }
         }
         let result = self.listenbrainz_result.lock().unwrap().take();
         if let Some(r) = result {
             match r {
                 Ok(name) => {
-                    self.toast(format!("Sending listens to ListenBrainz as {name}"));
+                    self.toast(crate::tr!("settings-listenbrainz-connected", name = name.as_str()));
                     if self.lastfm_user.is_none() {
                         self.scrobble = None;
                     }
                     self.listenbrainz_user = Some(name);
                     self.listenbrainz_token.clear();
                 }
-                Err(e) => self.toast(format!("Couldn't connect ListenBrainz: {e}")),
+                Err(e) => self.toast(crate::tr!("backend-error", operation = "ListenBrainz", error = e.to_string())),
             }
         }
         let (lastfm, listenbrainz) = (self.lastfm_user.is_some(), self.listenbrainz_user.is_some());
@@ -199,7 +240,7 @@ impl App {
         let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
-        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_secs() as i64;
+        let now = crate::unix_secs() as i64;
         let play = crate::lastfm::Scrobble {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
             track: t.title.clone(),
@@ -223,22 +264,20 @@ impl App {
         if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
             self.scrobble = Some((self.generation, false));
             if lastfm {
-                let (http, p) = (http.clone(), play.clone());
-                self.backend.spawn(async move { crate::lastfm::now_playing(&http, &p).await });
+                self.backend.spawn(crate::lastfm::now_playing(&http, &play));
             }
             if listenbrainz {
-                self.backend.spawn(async move { crate::listenbrainz::now_playing(&http, &listen).await });
+                self.backend.spawn(crate::listenbrainz::now_playing(&http, &listen));
             }
             return;
         }
         if dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240)) && self.scrobble.is_some_and(|(_, done)| !done) {
             self.scrobble = Some((self.generation, true));
             if lastfm {
-                let http = http.clone();
-                self.backend.spawn(async move { crate::lastfm::scrobble(&http, play).await });
+                self.backend.spawn(crate::lastfm::scrobble(&http, play));
             }
             if listenbrainz {
-                self.backend.spawn(async move { crate::listenbrainz::listen(&http, listen).await });
+                self.backend.spawn(crate::listenbrainz::listen(&http, listen));
             }
         }
     }
@@ -329,17 +368,18 @@ impl App {
             self.updater = Some(Updater::new(self.backend.data_dir(), self.update_nightly, move || c.request_repaint()));
         }
         let Some(u) = self.updater.clone() else { return };
-        let due = match self.update_checked {
-            None => now > 8.0,
-            Some(t) => now - t > 6.0 * 3600.0 && !matches!(u.state(), State::Ready { .. }),
+        // After a check GitHub turned down for its rate limit (a manual one too), again when the limit ends.
+        let next = match u.state() {
+            State::RateLimited { until } => now + until.saturating_duration_since(std::time::Instant::now()).as_secs_f64(),
+            _ => self.update_checked.map_or(8.0, |t| t + 6.0 * 3600.0),
         };
+        let due = now >= next && !matches!(u.state(), State::Ready { .. });
         let enabled = self.auto_update && updatable() && dev_var("YTM_BACKGROUND").is_none_or(|_| dev_var("YTM_UPDATE_FORCE").is_some() || dev_var("YTM_UPDATE_FEED").is_some());
         if enabled && due {
             self.update_checked = Some(now);
             u.check();
         } else if enabled && !matches!(u.state(), State::Ready { .. }) {
             // An idle app doesn't repaint on its own: wake up when the next check is due.
-            let next = self.update_checked.map_or(8.0, |t| t + 6.0 * 3600.0);
             ctx.request_repaint_after(Duration::from_secs_f64((next - now).max(0.5) + 0.1));
         }
         match u.state() {
@@ -347,7 +387,7 @@ impl App {
                 self.update_announced = true;
                 self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
-            // The .deb: once per version, not every launch (the sidebar keeps saying so).
+            // A packaged copy (.deb, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
             State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
                 self.update_announced = true;
                 self.update_seen = Some(version.clone());
@@ -404,12 +444,19 @@ impl App {
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
         if want && self.tray.is_none() {
             let c = ctx.clone();
+            self.tray_error = None;
             match crate::tray::Tray::new(crate::appicon::get(self.app_icon), move || c.request_repaint()) {
                 Ok(t) => self.tray = Some(t),
                 // Without an icon there'd be no way back: × just closes.
                 Err(e) => {
                     log::warn!("tray icon unavailable: {e:#}");
-                    self.tray_failed = true;
+                    if let Some(u) = e.downcast_ref::<crate::tray::Unsupported>() {
+                        // It can't work here: off, with the reason under the setting.
+                        self.close_to_tray = false;
+                        self.tray_error = Some(u.0.clone());
+                    } else {
+                        self.tray_failed = true;
+                    }
                 }
             }
         } else if !want && self.tray.is_some() {
@@ -430,13 +477,7 @@ impl App {
             app.in_tray = true;
             app.tray_left_focus = false;
         };
-        let show = |app: &mut Self| {
-            if wayland {
-                ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
-            } else {
-                app.show_window(ctx);
-            }
-        };
+        let show = |app: &mut Self| app.bring_back(ctx, wayland);
         if ctx.input(|i| i.viewport().close_requested()) && !self.exiting {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
             hide(self);
@@ -445,14 +486,29 @@ impl App {
         let shown = |app: &Self| !app.in_tray && ctx.input(|i| i.viewport().minimized) != Some(true);
         for cmd in crate::tray::take() {
             match cmd {
-                crate::tray::Cmd::Show => show(self),
+                crate::tray::Cmd::Click if !self.tray_click_plays => show(self),
+                // Playing or pausing waits to see it isn't a double-click, which shows the window.
+                crate::tray::Cmd::Click if self.tray_click.take().is_some() => show(self),
+                crate::tray::Cmd::Click => {
+                    self.tray_click = Some(std::time::Instant::now());
+                    ctx.request_repaint_after(crate::tray::double_click_time());
+                }
                 crate::tray::Cmd::Toggle if shown(self) => hide(self),
                 crate::tray::Cmd::Toggle => show(self),
                 // As the media keys do.
                 crate::tray::Cmd::PlayPause => self.toggle(),
                 crate::tray::Cmd::Next => self.next(),
                 crate::tray::Cmd::Prev => self.prev(),
+                crate::tray::Cmd::Recognize => super::recognize::toggle(self),
                 crate::tray::Cmd::Quit => self.quit(ctx),
+            }
+        }
+        if self.tray_click.is_some_and(|at| at.elapsed() >= crate::tray::double_click_time()) {
+            self.tray_click = None;
+            if self.queue.index.is_some() {
+                self.toggle();
+            } else {
+                show(self);
             }
         }
         let shown = shown(self);
@@ -462,6 +518,16 @@ impl App {
         if let Some(t) = &mut self.tray {
             t.set_shown(shown);
             t.set_now(song.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str())), playing);
+        }
+    }
+
+    /// The window back for the tray's Show or a later launch. Wayland ignores Visible,
+    /// un-minimizing and Focus, so there it can only ask for attention (see `tray_window`).
+    pub(super) fn bring_back(&mut self, ctx: &egui::Context, wayland: bool) {
+        if wayland {
+            ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
+        } else {
+            self.show_window(ctx);
         }
     }
 
@@ -483,7 +549,7 @@ impl App {
                 // A new name per song, so Windows doesn't show a cached older cover.
                 let _ = std::fs::remove_dir_all(&dir);
                 std::fs::create_dir_all(&dir)?;
-                let path = dir.join(format!("{video_id}.jpg"));
+                let path = dir.join(format!("{}.jpg", file_safe(&video_id)));
                 std::fs::write(&path, &bytes)?;
                 anyhow::Ok(path)
             }
@@ -527,6 +593,12 @@ fn back_from_tray(focused: bool, left_focus: &mut bool) -> bool {
         return false;
     }
     std::mem::take(left_focus)
+}
+
+/// A song's ID as a file name: only letters, digits, `-` and `_`, so one that isn't a
+/// YouTube ID can't point outside the folder.
+fn file_safe(id: &str) -> String {
+    id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
 }
 
 #[cfg(test)]

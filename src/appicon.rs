@@ -10,37 +10,57 @@ use std::path::{Path, PathBuf};
 
 pub struct Variant {
     pub id: &'static str,
-    pub name: &'static str,
+    /// Its name in the app's language; looked up when shown, once the language is picked.
+    label: fn() -> &'static str,
     /// An ICO whose entries are PNGs, from 16 to 256 px.
     ico: &'static [u8],
+    /// A 128 px square of it filled to the edges, for a badge cut to a circle (Discord's
+    /// card): the website serves the same file, at [`Variant::badge_url`].
+    pub badge: &'static [u8],
 }
 
 macro_rules! variant {
-    ($id:literal, $name:literal) => {
-        Variant { id: $id, name: $name, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")) }
+    ($id:literal, $label:expr) => {
+        Variant { id: $id, label: $label, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: include_bytes!(concat!("../site/badge/", $id, ".png")) }
     };
 }
 
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    Variant { id: CLASSIC, name: "Classic", ico: include_bytes!("../assets/icon/icon.ico") },
-    variant!("official", "YT Music"),
-    variant!("smilering", "Smile ring"),
-    variant!("gear", "Rust gear"),
-    variant!("wave", "Waveform"),
-    variant!("vinyl", "Record"),
-    variant!("lyrics", "Lit line"),
-    variant!("duet", "Duet"),
-    variant!("kawarp", "Warp"),
-    variant!("fluent", "Fluent"),
+    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png") },
+    variant!("official", || "YT Music"),
+    variant!("smilering", || crate::tr!("settings-app-icon-smile-ring")),
+    variant!("gear", || crate::tr!("settings-app-icon-rust-gear")),
+    variant!("wave", || crate::tr!("settings-app-icon-waveform")),
+    variant!("vinyl", || crate::tr!("settings-app-icon-record")),
+    variant!("lyrics", || crate::tr!("settings-app-icon-lit-line")),
+    variant!("duet", || crate::tr!("settings-app-icon-duet")),
+    variant!("kawarp", || crate::tr!("settings-app-icon-warp")),
+    variant!("fluent", || "Fluent"),
 ];
+
+/// Where the website serves the icons' badges (`site/badge`).
+const BADGE_BASE: &str = "https://grapedjuice.github.io/ytm-rs/badge/";
 
 pub fn get(id: &str) -> &'static Variant {
     ALL.iter().find(|v| v.id == id).unwrap_or(&ALL[0])
 }
 
 impl Variant {
+    pub fn name(&self) -> &'static str {
+        (self.label)()
+    }
+
+    pub fn badge_url(&self) -> String {
+        format!("{BADGE_BASE}{}.png", self.id)
+    }
+
+    /// The icon whose badge is at `url`.
+    pub fn by_badge_url(url: &str) -> Option<&'static Self> {
+        ALL.iter().find(|v| url.strip_prefix(BADGE_BASE).and_then(|f| f.strip_suffix(".png")) == Some(v.id))
+    }
+
     /// The PNG of the smallest entry at least `size` px wide (else the largest).
     pub fn png(&self, size: u32) -> &'static [u8] {
         let entries = ico_entries(self.ico);
@@ -480,7 +500,14 @@ mod desktop {
         let dirs = std::env::var("XDG_DATA_DIRS").ok().filter(|d| !d.is_empty()).unwrap_or_else(|| "/usr/local/share:/usr/share".into());
         let system: Vec<PathBuf> = dirs.split(':').filter(|d| !d.is_empty()).map(|d| Path::new(d).join("applications")).collect();
         let icon = if v.id == super::CLASSIC { None } else { Some(icon_png(v, data_dir)?) };
-        Ok(sync_at(icon.as_deref(), &data_home.join("applications"), &system, &std::env::current_exe()?)? as usize)
+        let apps = data_home.join("applications");
+        let changed = sync_at(icon.as_deref(), &apps, &system, &std::env::current_exe()?)?;
+        if changed {
+            // GLib finds the `ytm-rs://` handler in the MIME cache of the entry's own
+            // folder, and a copy here hides the system's entry along with its cache line.
+            let _ = std::process::Command::new("update-desktop-database").arg("-q").arg(&apps).status();
+        }
+        Ok(changed as usize)
     }
 
     /// The icon as a PNG next to the settings, a file per icon so the desktop doesn't
@@ -597,7 +624,7 @@ mod desktop {
     mod tests {
         use super::*;
 
-        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\n\n[Desktop Action x]\nIcon=other\n";
+        const ENTRY: &str = "[Desktop Entry]\nType=Application\nName=YT Music\nExec=EXE\nIcon=ytm-rs\nStartupWMClass=ytm-rs\nMimeType=x-scheme-handler/ytm-rs;\n\n[Desktop Action x]\nIcon=other\n";
 
         fn scratch(name: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("ytm-desktop-{name}-{}", std::process::id()));
@@ -607,7 +634,7 @@ mod desktop {
         }
 
         fn entry(exe: &Path) -> String {
-            ENTRY.replace("EXE", &format!("\"{}\" %U", exe.display()))
+            ENTRY.replace("EXE", &format!("\"{}\" %u", exe.display()))
         }
 
         fn icon_line(f: &str) -> String {

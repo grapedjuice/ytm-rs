@@ -148,6 +148,20 @@ pub struct Jam {
 }
 
 impl Jam {
+    /// Channel-backed connection for checking the UI's outbound commands without a relay.
+    #[cfg(test)]
+    pub(crate) fn test_connection() -> (Jam, impl FnMut() -> Vec<serde_json::Value>) {
+        let (out, mut commands) = mpsc::unbounded_channel();
+        let (_, events) = unbounded();
+        let conn = Jam { code: "ABC234".into(), out, events };
+        let read = move || {
+            std::iter::from_fn(|| commands.try_recv().ok())
+                .map(|m| match m { Out::Text(t) => serde_json::from_str(&t).unwrap(), Out::Leave => serde_json::json!({ "t": "bye" }) })
+                .collect()
+        };
+        (conn, read)
+    }
+
     /// Connect to room `code`: `create` starts it (we're the host), otherwise join.
     pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String) -> Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
@@ -231,6 +245,60 @@ enum In {
     Ended,
 }
 
+impl In {
+    /// The message with every song in it checked (see `peer_track`): `None` when one
+    /// fails, since a queue missing a song would no longer match its index.
+    fn checked(self) -> Option<Self> {
+        Some(match self {
+            In::Welcome { you, host, control, queue, members, state, tick, now } => {
+                let state = match state {
+                    Some(s) => Some(Stamped { v: s.v.checked()?, ts: s.ts }),
+                    None => None,
+                };
+                In::Welcome { you, host, control, queue, members, state, tick, now }
+            }
+            In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts }),
+            In::Req { from, name, cmd: Cmd::Add { track } } => In::Req { from, name, cmd: Cmd::Add { track: peer_track(track)? } },
+            In::Req { from, name, cmd: Cmd::Next { track } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)? } },
+            m => m,
+        })
+    }
+}
+
+impl RoomState {
+    fn checked(mut self) -> Option<Self> {
+        if !self.vid.is_empty() && !is_video_id(&self.vid) {
+            return None;
+        }
+        self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
+        Some(self)
+    }
+}
+
+/// A song from another member of the room, who could send anything: only a YouTube
+/// video ID, which ends up in file names, and only pictures from YouTube's own image
+/// hosts over https, which are fetched and handed to the system's media controls.
+fn peer_track(mut t: Track) -> Option<Track> {
+    if !is_video_id(&t.id) || t.stands_for.as_deref().is_some_and(|v| !is_video_id(v)) {
+        return None;
+    }
+    t.thumbs.retain(|th| youtube_image(&th.url));
+    Some(t)
+}
+
+/// 11 letters, digits, `-` or `_`.
+pub fn is_video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// An https link to one of the hosts YouTube's pictures come from.
+fn youtube_image(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let ours = |domain: &str| host == domain || host.strip_suffix(domain).is_some_and(|sub| sub.ends_with('.'));
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'.' || b == b'-') && (ours("ytimg.com") || ours("googleusercontent.com") || ours("ggpht.com"))
+}
+
 #[derive(Deserialize)]
 struct Stamped<T> {
     #[serde(flatten)]
@@ -240,10 +308,6 @@ struct Stamped<T> {
 
 fn yes() -> bool {
     true
-}
-
-fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
 }
 
 /// Why a connection ended.
@@ -274,7 +338,7 @@ impl Conn {
 
     /// When (locally) the server time `ts` was.
     fn local_instant(&self, ts: i64) -> Instant {
-        let age = (now_ms() + self.offset.load(Ordering::Relaxed) - ts).clamp(0, 60_000);
+        let age = ((crate::unix_ms() as i64) + self.offset.load(Ordering::Relaxed) - ts).clamp(0, 60_000);
         Instant::now() - Duration::from_millis(age as u64)
     }
 
@@ -304,7 +368,7 @@ impl Conn {
                     self.create = false;
                     retries += 1;
                     if retries > 6 {
-                        self.emit(Event::Closed("Lost the connection to the jam".into()));
+                        self.emit(Event::Closed(crate::tr!("jam-connection-lost").to_owned()));
                         return;
                     }
                     self.emit(Event::Reconnecting);
@@ -320,15 +384,15 @@ impl Conn {
 
     async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
         let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
-        let name: String = url_encode(&self.name);
-        let url = format!("{}/jam/{}?create={}&name={name}&v=1", base.trim_end_matches('/'), self.code, self.create as u8);
+        let create = if self.create { "1" } else { "0" };
+        let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1")]);
         // Through the proxy setting, like everything else.
         let connect = async {
-            let u = url::Url::parse(&url)?;
+            let u = url?;
             let host = u.host_str().unwrap_or_default().to_owned();
             let port = u.port_or_known_default().unwrap_or(443);
             let tcp = crate::proxy::connect(&host, port).await?;
-            anyhow::Ok(tokio_tungstenite::client_async_tls(url, tcp).await?)
+            anyhow::Ok(tokio_tungstenite::client_async_tls(u.as_str(), tcp).await?)
         };
         let ws = match tokio::time::timeout(Duration::from_secs(10), connect).await {
             Ok(Ok((ws, _))) => ws,
@@ -368,7 +432,7 @@ impl Conn {
                 }
                 _ = sync.tick(), if pings_left > 0 => {
                     pings_left -= 1;
-                    let _ = tx.send(Message::text(format!(r#"{{"t":"ping","c":{}}}"#, now_ms()))).await;
+                    let _ = tx.send(Message::text(format!(r#"{{"t":"ping","c":{}}}"#, crate::unix_ms()))).await;
                 }
                 msg = rx.next() => {
                     last_rx = Instant::now();
@@ -385,10 +449,15 @@ impl Conn {
                         log::warn!("jam: unreadable message {text}");
                         continue;
                     };
+                    // What other members sent is checked before anything uses it.
+                    let Some(m) = m.checked() else {
+                        log::warn!("jam: dropped a message with a song that isn't a YouTube video");
+                        continue;
+                    };
                     match m {
                         In::Welcome { you, host, control, queue, members, state, tick, now } => {
                             // A first guess until the pings answer.
-                            self.offset.store(now - now_ms(), Ordering::Relaxed);
+                            self.offset.store(now - (crate::unix_ms() as i64), Ordering::Relaxed);
                             pings_left = 5;
                             self.create = false;
                             self.emit(Event::Welcome { you, host, control, queue, members });
@@ -413,7 +482,7 @@ impl Conn {
                         }
                         In::Req { from, name, cmd } => self.emit(Event::Req { from, name, cmd }),
                         In::Pong { c, s } => {
-                            let rtt = now_ms() - c;
+                            let rtt = (crate::unix_ms() as i64) - c;
                             if rtt >= 0 && rtt < best_rtt {
                                 best_rtt = rtt;
                                 self.offset.store(s - (c + rtt / 2), Ordering::Relaxed);
@@ -421,11 +490,17 @@ impl Conn {
                         }
                         In::Error { code, msg } => {
                             let text = match code.as_str() {
-                                "not_found" => "No jam with that code. Check it and try again".to_owned(),
-                                "taken" => "That jam code is taken, try again".to_owned(),
-                                "full" => "That jam is full".to_owned(),
-                                "denied" => msg.clone().unwrap_or_else(|| "Only the host can do that".to_owned()),
-                                "rate" => "Slow down a little".to_owned(),
+                                "not_found" => crate::tr!("jam-not-found").to_owned(),
+                                "taken" => crate::tr!("jam-code-taken").to_owned(),
+                                "full" => crate::tr!("jam-full").to_owned(),
+                                // The relay says why in English: the reasons it gives, in the app's language.
+                                "denied" => match msg.as_deref() {
+                                    Some("Only the host can control playback") => crate::tr!("jam-host-only-playback").to_owned(),
+                                    Some("The host turned off adding songs") => crate::tr!("jam-adding-off").to_owned(),
+                                    Some(m) if !m.eq_ignore_ascii_case("only the host can do that") => m.to_owned(),
+                                    _ => crate::tr!("jam-host-only").to_owned(),
+                                },
+                                "rate" => crate::tr!("jam-slow-down").to_owned(),
                                 _ => msg.unwrap_or(code.clone()),
                             };
                             if matches!(code.as_str(), "denied" | "rate") {
@@ -434,21 +509,12 @@ impl Conn {
                                 return End::Refused(text);
                             }
                         }
-                        In::Ended => return End::Done(Some("The host ended the jam".into())),
+                        In::Ended => return End::Done(Some(crate::tr!("jam-host-ended").to_owned())),
                     }
                 }
             }
         }
     }
-}
-
-fn url_encode(s: &str) -> String {
-    s.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => (b as char).to_string(),
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
 }
 
 #[cfg(test)]
@@ -464,6 +530,40 @@ mod tests {
         assert_eq!(normalize_code(" abc-234 ").as_deref(), Some("ABC234"));
         assert_eq!(normalize_code("ABC23O"), None);
         assert_eq!(normalize_code("ABC2345"), None);
+    }
+
+    #[test]
+    fn songs_from_the_room_are_checked() {
+        let song = |id: &str, thumb: &str| Track { id: id.into(), thumbs: vec![crate::model::Thumb { url: thumb.into(), width: 60, height: 60 }], ..Default::default() };
+        let ok = "https://i.ytimg.com/vi/dQw4w9WgXcQ/hqdefault.jpg";
+        assert!(peer_track(song("dQw4w9WgXcQ", ok)).is_some_and(|t| t.thumbs.len() == 1));
+        // An ID that would be a path, or anything that isn't a video ID.
+        for id in ["../../../../x", r"C:\Windows\x", r"\\host\share\x", "/tmp/ytmrs-poc", "dQw4w9WgXcQ/", "short", ""] {
+            assert!(peer_track(song(id, ok)).is_none(), "{id}");
+        }
+        // Pictures from anywhere else are dropped; the song stays.
+        for url in [
+            r"file://\\host\share\a.jpg",
+            "http://i.ytimg.com/vi/x/a.jpg",
+            "https://evil.example/a.jpg",
+            "https://ytimg.com.evil.example/a.jpg",
+            "https://evilytimg.com/a.jpg",
+            "https://user@i.ytimg.com/a.jpg",
+            "https://i.ytimg.com:8080/a.jpg",
+            "https://127.0.0.1/a.jpg",
+        ] {
+            assert!(peer_track(song("dQw4w9WgXcQ", url)).is_some_and(|t| t.thumbs.is_empty()), "{url}");
+        }
+        assert!(youtube_image("https://lh3.googleusercontent.com/abc=w120"));
+        assert!(youtube_image("https://yt3.ggpht.com/abc"));
+        // One bad song drops the whole state, whose index counts its queue.
+        let state = |q: Vec<Track>| RoomState { queue: q, vid: "dQw4w9WgXcQ".into(), ..Default::default() };
+        assert!(state(vec![song("dQw4w9WgXcQ", ok)]).checked().is_some());
+        assert!(state(vec![song("dQw4w9WgXcQ", ok), song("../x", ok)]).checked().is_none());
+        assert!(RoomState { vid: "../x".into(), ..Default::default() }.checked().is_none());
+        let req = |track| In::Req { from: "a".into(), name: "Sam".into(), cmd: Cmd::Add { track } };
+        assert!(req(song("../../x", ok)).checked().is_none());
+        assert!(req(song("dQw4w9WgXcQ", ok)).checked().is_some());
     }
 
     #[test]

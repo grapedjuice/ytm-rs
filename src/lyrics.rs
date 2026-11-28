@@ -6,6 +6,8 @@
 //!   (Apple-style TTML), BiniLyrics (TTML), Musixmatch (word-by-word and line LRC), LRCLib
 //!   (LRC and plain), Legato (KuGou LRC) and Portato (QQ QRC).
 //! - Unison, the community lyrics service, answers a plain GET.
+//! - YouTube Music's own Lyrics tab, plain text (see `ytm::lyrics`).
+//! - LRCLib directly, by the song's bare title, when the stream brought nothing from it.
 //!
 //! The API needs a JWT, obtained by exchanging a Cloudflare Turnstile token (see
 //! turnstile.rs). JWTs last 24 h and are cached on disk.
@@ -19,10 +21,11 @@ use serde_json::Value;
 
 const API: &str = "https://lyrics.api.dacubeking.com/";
 const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
-const LRCLIB_API: &str = "https://lrclib.net/api/get-cached";
+const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 
 /// One source of lyrics, in the extension's default priority order (its
-/// `PROVIDER_CONFIGS`), with YouTube Music as a final fallback.
+/// `PROVIDER_CONFIGS`, with YouTube Music's own plain lyrics last instead of its two
+/// YouTube sources).
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Serialize, Deserialize)]
 pub enum Provider {
     BLyricsRich,
@@ -31,7 +34,6 @@ pub enum Provider {
     UnisonWord,
     PortatoRich,
     MusixmatchRich,
-    AutoAligned,
     BLyricsSynced,
     UnisonSynced,
     BinimumSynced,
@@ -40,9 +42,7 @@ pub enum Provider {
     MusixmatchSynced,
     UnisonPlain,
     LrclibPlain,
-    YouTubeMusicSynced,
-    YouTubeMusicPlain,
-    OnDeviceTranscript,
+    YoutubePlain,
 }
 
 /// How finely a provider's lyrics are timed.
@@ -55,14 +55,13 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 18] = [
+    pub const ALL: [Provider; 15] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
         Provider::UnisonWord,
         Provider::PortatoRich,
         Provider::MusixmatchRich,
-        Provider::AutoAligned,
         Provider::BLyricsSynced,
         Provider::UnisonSynced,
         Provider::BinimumSynced,
@@ -71,9 +70,7 @@ impl Provider {
         Provider::MusixmatchSynced,
         Provider::UnisonPlain,
         Provider::LrclibPlain,
-        Provider::YouTubeMusicSynced,
-        Provider::YouTubeMusicPlain,
-        Provider::OnDeviceTranscript,
+        Provider::YoutubePlain,
     ];
 
     /// The extension's key for it (also how the order is stored).
@@ -85,7 +82,6 @@ impl Provider {
             Provider::UnisonWord => "unison-wordsynced",
             Provider::PortatoRich => "portato-richsynced",
             Provider::MusixmatchRich => "musixmatch-richsync",
-            Provider::AutoAligned => "auto-aligned-en",
             Provider::BLyricsSynced => "bLyrics-synced",
             Provider::UnisonSynced => "unison-synced",
             Provider::BinimumSynced => "binimum-synced",
@@ -94,9 +90,7 @@ impl Provider {
             Provider::MusixmatchSynced => "musixmatch-synced",
             Provider::UnisonPlain => "unison-plain",
             Provider::LrclibPlain => "lrclib-plain",
-            Provider::YouTubeMusicSynced => "youtube-music-synced",
-            Provider::YouTubeMusicPlain => "youtube-music-plain",
-            Provider::OnDeviceTranscript => "on-device-transcript",
+            Provider::YoutubePlain => "yt-lyrics",
         }
     }
 
@@ -106,8 +100,6 @@ impl Provider {
 
     pub fn name(self) -> &'static str {
         match self {
-            Provider::AutoAligned => "Auto-synced on device",
-            Provider::OnDeviceTranscript => "On-device transcript",
             Provider::BLyricsRich | Provider::BLyricsSynced => "Better Lyrics",
             Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain => "Unison",
             Provider::BinimumRich | Provider::BinimumSynced => "BiniLyrics",
@@ -115,22 +107,25 @@ impl Provider {
             Provider::MusixmatchRich | Provider::MusixmatchSynced => "Musixmatch",
             Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
             Provider::LegatoSynced => "Better Lyrics Legato",
-            Provider::YouTubeMusicSynced | Provider::YouTubeMusicPlain => "YouTube Music",
+            Provider::YoutubePlain => "YouTube Music",
         }
+    }
+
+    pub fn is_unison(self) -> bool {
+        matches!(self, Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain)
     }
 
     pub fn sync(self) -> SyncKind {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
-            Provider::AutoAligned | Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich => SyncKind::Word,
+            Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich => SyncKind::Word,
             Provider::BLyricsSynced
             | Provider::UnisonSynced
             | Provider::BinimumSynced
             | Provider::LrclibSynced
             | Provider::LegatoSynced
-            | Provider::MusixmatchSynced
-            | Provider::YouTubeMusicSynced | Provider::OnDeviceTranscript => SyncKind::Line,
-            Provider::UnisonPlain | Provider::LrclibPlain | Provider::YouTubeMusicPlain => SyncKind::Unsynced,
+            | Provider::MusixmatchSynced => SyncKind::Line,
+            Provider::UnisonPlain | Provider::LrclibPlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }
 }
@@ -153,7 +148,7 @@ pub struct Part {
     pub bg: bool,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Line {
     pub start: i32,
     pub dur: i32,
@@ -185,6 +180,27 @@ pub struct Lyrics {
     /// Language the source says the lyrics are in.
     pub language: Option<String>,
     pub songwriters: Vec<String>,
+    /// Unison's credit: its song page and who submitted the lyrics.
+    #[serde(default)]
+    pub unison: Option<UnisonCredit>,
+}
+
+/// Unison asks every app to credit it and the lyrics' submitter, both linked.
+#[derive(Clone, Debug, PartialEq, Hash, Serialize, Deserialize)]
+pub struct UnisonCredit {
+    pub video_id: String,
+    /// `submitter.displayName` and `submitter.keyId`.
+    pub submitter: Option<(String, String)>,
+}
+
+impl UnisonCredit {
+    pub fn song_url(&self) -> String {
+        format!("https://unison.betterlyrics.org/song/{}", self.video_id)
+    }
+
+    pub fn submitter_url(key_id: &str) -> String {
+        format!("https://unison.betterlyrics.org/curator/{key_id}")
+    }
 }
 
 impl Lyrics {
@@ -193,7 +209,7 @@ impl Lyrics {
             return None;
         }
         let sync = derive_sync(&lines);
-        Some(Self { lines, sync, provider, language, songwriters })
+        Some(Self { lines, sync, provider, language, songwriters, unison: None })
     }
 }
 
@@ -219,106 +235,70 @@ impl LyricsSet {
         self.sources.iter().find(|l| l.provider == p)
     }
 
-    /// Keep sources already found and prefer the better timing for duplicates.
-    pub fn merge(&mut self, other: LyricsSet) {
-        for lyrics in other.sources {
-            if let Some(existing) = self.sources.iter_mut().find(|source| source.provider == lyrics.provider) {
-                if lyrics.sync > existing.sync {
-                    *existing = lyrics;
-                }
-            } else {
-                self.sources.push(lyrics);
-            }
-        }
-        self.sources.sort_by_key(|lyrics| Provider::ALL.iter().position(|provider| *provider == lyrics.provider));
-    }
-}
-
-fn from_lrclib_cache(data: &Value, duration: u32) -> Vec<Lyrics> {
-    if data["instrumental"] == true
-        || !data["duration"].as_f64().is_some_and(|seconds| (seconds - f64::from(duration)).abs() <= 3.0)
-    {
-        return Vec::new();
-    }
-    let duration_ms = i32::try_from(duration).unwrap_or(i32::MAX).saturating_mul(1000);
-    let synced = data["syncedLyrics"].as_str().and_then(|text| {
-        Lyrics::new(Provider::LrclibSynced, parse_lrc(text, duration_ms), None, lrc_songwriters(text))
-            .filter(|lyrics| lyrics.sync != Sync::None)
-    });
-    let plain = data["plainLyrics"].as_str().and_then(|text| {
-        Lyrics::new(Provider::LrclibPlain, parse_plain(text), None, Vec::new())
-    });
-    synced.into_iter().chain(plain).collect()
-}
-
-/// The lyrics page returned by YouTube Music for the current recording.
-pub fn from_youtube_music(page: &Value) -> Option<Lyrics> {
-    let contents = &page["contents"];
-    let timed = &contents["elementRenderer"]["newElement"]["type"]["componentType"]["model"]
-        ["timedLyricsModel"]["lyricsData"]["timedLyricsData"];
-    if let Some(rows) = timed.as_array() {
-        let sung = || rows.iter().filter_map(|row| {
-            let text = row["lyricLine"].as_str()?.trim();
-            (!text.is_empty()).then_some((row, text))
-        });
-        let millis = |value: &Value| {
-            value.as_i64().or_else(|| value.as_str()?.parse().ok())
-                .and_then(|n| i32::try_from(n).ok()).filter(|&n| n >= 0)
-        };
-        let parsed: Option<Vec<Line>> = sung().map(|(row, text)| {
-            let range = &row["cueRange"];
-            let start = millis(&range["startTimeMilliseconds"])?;
-            let end = millis(&range["endTimeMilliseconds"])?;
-            (end > start).then(|| Line { start, dur: end - start, text: text.to_owned(), ..Default::default() })
-        }).collect();
-        if let Some(mut lines) = parsed {
-            lines.sort_by_key(|line| line.start);
-            if let Some(lyrics) = Lyrics::new(Provider::YouTubeMusicSynced, lines, None, vec![])
-                .filter(|lyrics| lyrics.sync == Sync::Line)
-            {
-                return Some(lyrics);
-            }
-        }
-        let lines = sung().map(|(_, text)| Line { text: text.to_owned(), ..Default::default() }).collect();
-        if let Some(lyrics) = Lyrics::new(Provider::YouTubeMusicPlain, lines, None, vec![]) {
-            return Some(lyrics);
+    /// Unison lyrics saved before they carried its credit get one crediting Unison alone,
+    /// linked to `video_id`'s page there: who submitted them comes with the next fresh look.
+    pub fn credit_unison(&mut self, video_id: &str) {
+        for l in self.sources.iter_mut().filter(|l| l.provider.is_unison() && l.unison.is_none()) {
+            l.unison = Some(UnisonCredit { video_id: video_id.to_owned(), submitter: None });
         }
     }
+}
 
-    let shelves = contents["sectionListRenderer"]["contents"].as_array()?;
-    let text: String = shelves.iter().filter_map(|item| {
-        item["musicDescriptionShelfRenderer"]["description"]["runs"].as_array()
-    }).flatten().filter_map(|run| run["text"].as_str()).collect();
-    if text.trim().is_empty() {
-        return None;
+/// Lyrics worth showing: some line is sung (the extension's `hideInstrumentalOnly`).
+pub fn usable(l: &Lyrics) -> bool {
+    l.lines.iter().any(|x| !x.instrumental && !x.text.trim().is_empty())
+}
+
+/// Sources that have lyrics for a song, in the listener's `order` (switched-off ones
+/// left out).
+pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
+    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).collect()
+}
+
+/// The source a song's lyrics come from: its pick when that has lyrics, else the first
+/// in the listener's order that does (`orderByPin`, then fall through on failure).
+pub fn choose(order: &[(Provider, bool)], pins: &HashMap<String, Provider>, video_id: &str, set: &LyricsSet) -> Option<Provider> {
+    let available = available(order, set);
+    pins.get(video_id).filter(|p| available.contains(p)).copied().or_else(|| available.first().copied())
+}
+
+/// Lyrics as LRC, a `[mm:ss.xx]` line each, for players that read timed lyrics from a
+/// file's lyrics tag. A break nobody sings over is an empty timed line, so the last
+/// line sung doesn't stay up through it. Lyrics without timing are just their words.
+/// `shift_ms` is added to every stamp: the song's own timing, as set in the app.
+pub fn to_lrc(l: &Lyrics, shift_ms: i32) -> String {
+    if l.sync == Sync::None {
+        return plain_words(l);
     }
-    Lyrics::new(Provider::YouTubeMusicPlain, parse_plain(text.trim()), None, vec![])
+    let stamp = |ms: i32| {
+        let cs = (ms + shift_ms).max(0) / 10;
+        format!("[{:02}:{:02}.{:02}]", cs / 6000, cs / 100 % 60, cs % 100)
+    };
+    let mut out = Vec::with_capacity(l.lines.len());
+    for (i, line) in l.lines.iter().enumerate() {
+        if line.instrumental {
+            out.push(stamp(line.start));
+            continue;
+        }
+        let text = line.text.trim();
+        if text.is_empty() {
+            out.push(stamp(line.start));
+            continue;
+        }
+        out.push(format!("{}{text}", stamp(line.start)));
+        // A long quiet after this line that the lyrics don't mark: clear it at its end.
+        let next = l.lines.get(i + 1);
+        let quiet = next.map_or(line.dur > 0, |n| !n.instrumental && line.dur > 0 && n.start - line.end() > 5000);
+        if quiet {
+            out.push(stamp(line.end()));
+        }
+    }
+    out.join("\n")
 }
 
-fn lyric_title(title: &str) -> String {
-    let lower = title.to_ascii_lowercase();
-    let end = [" (feat.", " (ft.", " [feat.", " [ft."].into_iter()
-        .filter_map(|suffix| lower.find(suffix)).min().unwrap_or(title.len());
-    title[..end].trim().to_owned()
-}
-
-fn lyric_key(text: &str) -> String {
-    text.chars().flat_map(char::to_lowercase).filter(|c| c.is_alphanumeric()).collect()
-}
-
-fn select_lrclib<'a>(results: &'a [Value], q: &Query<'_>) -> Option<&'a Value> {
-    let duration = f64::from(q.duration?);
-    results.iter().filter(|record| {
-        record["instrumental"] != true
-            && record["trackName"].as_str().is_some_and(|name| lyric_key(&lyric_title(name)) == lyric_key(&lyric_title(q.song)))
-            && record["artistName"].as_str().is_some_and(|name| lyric_key(name) == lyric_key(q.artist))
-            && record["duration"].as_f64().is_some_and(|seconds| (seconds - duration).abs() <= 3.0)
-            && ["syncedLyrics", "plainLyrics"].iter().any(|key| record[key].as_str().is_some_and(|s| !s.trim().is_empty()))
-    }).min_by_key(|record| (
-        ((record["duration"].as_f64().unwrap() - duration).abs() * 1000.0) as u64,
-        !record["syncedLyrics"].as_str().is_some_and(|s| !s.trim().is_empty()),
-        !q.album.is_some_and(|album| record["albumName"].as_str().is_some_and(|a| lyric_key(a) == lyric_key(album))),
-    ))
+/// The words, a sung line each.
+pub fn plain_words(l: &Lyrics) -> String {
+    l.lines.iter().filter(|l| !l.instrumental).map(|l| l.text.trim()).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
 // ------------------------------------------------------------------- API client
@@ -332,7 +312,7 @@ pub struct Client {
     /// every new song doesn't start another WebView2.
     challenge_failed: std::sync::Mutex<Option<std::time::Instant>>,
     /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    recent: std::sync::Mutex<std::collections::VecDeque<(String, LyricsSet)>>,
 }
 
 const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
@@ -344,12 +324,15 @@ pub struct Query<'a> {
     pub artist: &'a str,
     pub album: Option<&'a str>,
     pub duration: Option<u32>,
+    /// The title and artist to match by name alone (LRCLib): see `ytm::lyrics_names`.
+    pub bare_song: &'a str,
+    pub main_artist: &'a str,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
-        let cached = std::fs::read_to_string(&jwt_file).ok().filter(|t| jwt_seconds_left(t) > 60);
+        let cached = std::fs::read_to_string(&jwt_file).ok().filter(|t| jwt_seconds_left(t) > 3600);
         Self {
             http,
             jwt_file,
@@ -360,72 +343,50 @@ impl Client {
         }
     }
 
-    /// Whether Android needs the listener to verify before it can use Better Lyrics.
-    #[cfg(target_os = "android")]
-    pub fn needs_verification(&self) -> bool {
-        self.jwt.try_lock().is_ok_and(|slot| {
-            !slot.as_ref().is_some_and(|token| jwt_seconds_left(token) > 60)
-        })
-    }
-
-    /// Fetch the available sources together. On Android a background request can
-    /// only reuse a token from the authorized verification flow.
-    pub async fn fetch(&self, q: &Query<'_>) -> anyhow::Result<LyricsSet> {
-        let token = if cfg!(target_os = "android") {
-            self.jwt.try_lock().ok().and_then(|slot| {
-                slot.as_ref().filter(|token| jwt_seconds_left(token) > 60).cloned()
-            })
-        } else {
-            None
-        };
-        let use_better_lyrics = !cfg!(target_os = "android") || token.is_some();
-        if let Some((_, _, lyrics)) = self.recent.lock().unwrap().iter().find(|(id, checked_better, _)| {
-            id == q.video_id && (!use_better_lyrics || *checked_better)
-        }) {
-            return Ok(lyrics.clone());
+    /// Every source's lyrics for a song: the Better Lyrics stream, Unison and `youtube`
+    /// (YouTube Music's own, from `ytm::lyrics`) together, then LRCLib directly if the
+    /// stream brought nothing from it.
+    pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
+        if let Some((_, l)) = self.recent.lock().unwrap().iter().find(|(id, _)| id == q.video_id) {
+            return Ok(l.clone());
         }
-        let better_lyrics = async {
-            if use_better_lyrics {
-                self.fetch_stream(q, token).await.map(Some)
-            } else {
-                Ok(None)
-            }
-        };
-        let (stream, unison, lrclib) = tokio::join!(better_lyrics, self.fetch_unison(q), self.fetch_lrclib(q));
-        let checked_better = matches!(&stream, Ok(Some(_)));
-        let mut set = LyricsSet::default();
+        let (stream, unison, youtube) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube);
+        let mut sources = Vec::new();
         match stream {
-            Ok(Some(found)) => set.merge(LyricsSet { sources: found }),
-            Ok(None) => {}
-            Err(error) => log::warn!("Better Lyrics: {error:#}"),
+            Ok(s) => sources.extend(s),
+            Err(e) => log::warn!("better lyrics failed: {e:#}"),
         }
-        for (name, result) in [("Unison", unison), ("LRCLib", lrclib)] {
-            match result {
-                Ok(found) => set.merge(LyricsSet { sources: found }),
-                Err(error) => log::info!("{name}: {error:#}"),
+        match unison {
+            Ok(s) => sources.extend(s),
+            Err(e) => log::info!("unison: {e:#}"),
+        }
+        match youtube {
+            Ok(text) => sources.extend(text.and_then(|t| Lyrics::new(Provider::YoutubePlain, parse_plain(&t), None, vec![]))),
+            Err(e) => log::info!("youtube lyrics: {e:#}"),
+        }
+        // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
+        // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
+        if !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain)) {
+            match self.fetch_lrclib(q).await {
+                Ok(s) => sources.extend(s),
+                Err(e) => log::info!("lrclib: {e:#}"),
             }
         }
-        if set.sources.is_empty() {
-            return Ok(set);
+        if sources.is_empty() {
+            return Ok(LyricsSet::default());
         }
+        sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
+        let set = LyricsSet { sources };
         let mut recent = self.recent.lock().unwrap();
-        if let Some((_, previous_checked, previous)) = recent.iter_mut().find(|(id, _, _)| id == q.video_id) {
-            previous.merge(set);
-            *previous_checked |= checked_better;
-            return Ok(previous.clone());
-        }
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((q.video_id.to_owned(), checked_better, set.clone()));
+        recent.push_back((q.video_id.to_owned(), set.clone()));
         Ok(set)
     }
 
-    async fn fetch_stream(&self, q: &Query<'_>, token: Option<String>) -> anyhow::Result<Vec<Lyrics>> {
-        let mut jwt = match token {
-            Some(token) => token,
-            None => self.token(false).await?,
-        };
+    async fn fetch_stream(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+        let mut jwt = self.token(false).await?;
         for attempt in 0..2 {
             let mut form = vec![("videoId", q.video_id.to_owned())];
             if !q.song.is_empty() {
@@ -443,14 +404,6 @@ impl Client {
             form.push(("alwaysFetchMetadata", "false".to_owned()));
             form.push(("token", jwt.clone()));
             let resp = self.http.post(format!("{API}v2/lyrics")).form(&form).timeout(Duration::from_secs(20)).send().await?;
-            if resp.status() == reqwest::StatusCode::FORBIDDEN && cfg!(target_os = "android") {
-                let mut slot = self.jwt.lock().await;
-                if slot.as_deref() == Some(jwt.as_str()) {
-                    *slot = None;
-                    let _ = std::fs::remove_file(&self.jwt_file);
-                }
-                anyhow::bail!("Lyrics access expired; verify again from lyrics options");
-            }
             if resp.status() == reqwest::StatusCode::FORBIDDEN && attempt == 0 {
                 jwt = self.token(true).await?;
                 continue;
@@ -462,65 +415,38 @@ impl Client {
     }
 
     async fn fetch_unison(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
-        let duration = q.duration.unwrap_or(0);
-        let duration_ms = (duration as i32).saturating_mul(1000);
-        let exact = self.unison_lookup(&[("v", q.video_id.to_owned())], duration_ms).await?;
-        if !exact.is_empty() || duration == 0 || q.song.trim().is_empty() || q.artist.trim().is_empty() {
-            return Ok(exact);
+        let mut params = vec![("v", q.video_id.to_owned()), ("song", q.song.to_owned()), ("artist", q.artist.to_owned())];
+        params.push(("duration", q.duration.unwrap_or(0).to_string()));
+        if let Some(a) = q.album {
+            params.push(("album", a.to_owned()));
         }
-        // An alternate release may have the same recording under a different video ID.
-        // Use Unison's duration filter so a live cut or a video intro doesn't drift.
-        self.unison_lookup(&[
-            ("song", lyric_title(q.song)),
-            ("artist", q.artist.to_owned()),
-            ("duration", duration.to_string()),
-        ], duration_ms).await
+        let resp = self.http.get(UNISON_API).query(&params).timeout(Duration::from_secs(10)).send().await?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(vec![]);
+        }
+        let v: Value = resp.error_for_status()?.json().await?;
+        Ok(from_unison(&v["data"], q.video_id, q.duration.unwrap_or(0) as i32 * 1000))
     }
 
-    async fn unison_lookup(&self, params: &[(&str, String)], duration_ms: i32) -> anyhow::Result<Vec<Lyrics>> {
-        let response = self.http.get(UNISON_API).query(params).timeout(Duration::from_secs(5)).send().await?;
-        if response.status() == reqwest::StatusCode::NOT_FOUND {
-            return Ok(Vec::new());
-        }
-        let body: Value = response.error_for_status()?.json().await?;
-        Ok(from_unison(&body["data"], duration_ms))
-    }
-
+    /// LRCLib's best match by bare title and first artist: within 3 s of the song's length
+    /// (names alone could be a cover's), synced lyrics over plain, then the closest.
     async fn fetch_lrclib(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
-        let Some(duration) = q.duration.filter(|d| *d > 0) else { return Ok(Vec::new()) };
-        if q.song.trim().is_empty() || q.artist.trim().is_empty() {
-            return Ok(Vec::new());
+        if q.bare_song.is_empty() || q.main_artist.is_empty() || q.duration.is_none_or(|d| d == 0) {
+            return Ok(vec![]);
         }
-        let duration_param = duration.to_string();
-        let mut params = vec![("track_name", q.song), ("artist_name", q.artist), ("duration", duration_param.as_str())];
-        if let Some(album) = q.album.filter(|album| !album.trim().is_empty()) {
-            params.push(("album_name", album));
-        }
-        let response = self.http.get(LRCLIB_API)
+        let hits: Vec<Value> = self
+            .http
+            .get(LRCLIB_SEARCH)
+            .query(&[("track_name", q.bare_song), ("artist_name", q.main_artist)])
+            // LRCLib asks clients to say who they are.
             .header(reqwest::header::USER_AGENT, concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)"))
-            .query(&params).timeout(Duration::from_secs(8)).send().await?;
-        if response.status() != reqwest::StatusCode::NOT_FOUND {
-            let matched: Value = response.error_for_status()?.json().await?;
-            let lyrics = from_lrclib_cache(&matched, duration);
-            if !lyrics.is_empty() { return Ok(lyrics); }
-        }
-        // Album labels and featured-artist suffixes differ between YouTube and
-        // LRCLib. Search by title/artist, then require an actual title, artist and
-        // duration match; never substitute a different recording or a cover.
-        tokio::time::sleep(Duration::from_millis(250)).await;
-        let response = self.http.get("https://lrclib.net/api/search")
-            .header(reqwest::header::USER_AGENT, concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)"))
-            .query(&[("track_name", lyric_title(q.song)), ("artist_name", q.artist.to_owned())])
-            .timeout(Duration::from_secs(8)).send().await?;
-        let results: Vec<Value> = response.error_for_status()?.json().await?;
-        Ok(select_lrclib(&results, q).map_or_else(Vec::new, |record| from_lrclib_cache(record, duration)))
-    }
-
-    /// Called only after the listener explicitly asks for additional providers.
-    pub async fn verify(&self) -> anyhow::Result<()> {
-        *self.challenge_failed.lock().unwrap() = None;
-        self.token(false).await?;
-        Ok(())
+            .timeout(Duration::from_secs(10))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        Ok(from_lrclib(&hits, q.duration.unwrap_or(0) as i32 * 1000))
     }
 
     /// A valid JWT, from cache or by running the Turnstile challenge.
@@ -540,17 +466,23 @@ impl Client {
                 return Err(e);
             }
         };
-        let resp: Value = self
-            .http
-            .post(format!("{API}verify-turnstile"))
-            .json(&serde_json::json!({ "token": turnstile }))
-            .timeout(Duration::from_secs(15))
-            .send()
-            .await?
-            .error_for_status()?
-            .json()
-            .await?;
-        let jwt = resp["jwt"].as_str().ok_or_else(|| anyhow::anyhow!("no JWT in response"))?.to_owned();
+        // A failed token exchange is a failed challenge like any webview error; without
+        // stamping the backoff here, every song re-ran the whole popup.
+        let jwt = async {
+            let resp: Value = self
+                .http
+                .post(format!("{API}verify-turnstile"))
+                .json(&serde_json::json!({ "token": turnstile }))
+                .timeout(Duration::from_secs(15))
+                .send()
+                .await?
+                .error_for_status()?
+                .json()
+                .await?;
+            anyhow::Ok(resp["jwt"].as_str().ok_or_else(|| anyhow::anyhow!("no JWT in response"))?.to_owned())
+        }
+        .await
+        .inspect_err(|_| *self.challenge_failed.lock().unwrap() = Some(std::time::Instant::now()))?;
         let _ = std::fs::write(&self.jwt_file, &jwt);
         log::info!("lyrics: new access token ({}h)", jwt_seconds_left(&jwt) / 3600);
         *slot = Some(jwt.clone());
@@ -565,7 +497,7 @@ fn jwt_seconds_left(jwt: &str) -> i64 {
         return 0;
     };
     let exp = serde_json::from_slice::<Value>(&bytes).ok().and_then(|v| v["exp"].as_i64()).unwrap_or(0);
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
+    let now = crate::unix_secs() as i64;
     exp - now
 }
 
@@ -665,8 +597,29 @@ pub fn from_stream(body: &str, q: &Query) -> Vec<Lyrics> {
     out
 }
 
+/// The best of LRCLib's search hits for a song `dur_ms` long.
+fn from_lrclib(hits: &[Value], dur_ms: i32) -> Vec<Lyrics> {
+    let off = |h: &Value| h["duration"].as_f64().map_or(i32::MAX, |d| ((d * 1000.0) as i32 - dur_ms).abs());
+    let text = |h: &Value, k: &str| h[k].as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
+    let Some(best) = hits
+        .iter()
+        .filter(|h| h["instrumental"] != true && off(h) <= 3000)
+        .min_by_key(|h| (text(h, "syncedLyrics").is_none(), off(h)))
+    else {
+        return vec![];
+    };
+    let mut out = Vec::new();
+    if let Some(t) = text(best, "syncedLyrics") {
+        out.extend(Lyrics::new(Provider::LrclibSynced, parse_lrc(&t, dur_ms), None, lrc_songwriters(&t)));
+    }
+    if let Some(t) = text(best, "plainLyrics") {
+        out.extend(Lyrics::new(Provider::LrclibPlain, parse_plain(&t), None, vec![]));
+    }
+    out
+}
+
 /// A Unison answer (`unison.ts`): TTML, LRC or plain text.
-fn from_unison(data: &Value, dur_ms: i32) -> Vec<Lyrics> {
+fn from_unison(data: &Value, video_id: &str, dur_ms: i32) -> Vec<Lyrics> {
     let (Some(format), Some(text)) = (data["format"].as_str(), data["lyrics"].as_str()) else { return vec![] };
     let lyrics = match format {
         "ttml" => {
@@ -681,7 +634,13 @@ fn from_unison(data: &Value, dur_ms: i32) -> Vec<Lyrics> {
         "plain" => Lyrics::new(Provider::UnisonPlain, parse_plain(text), None, vec![]),
         _ => None,
     };
-    lyrics.into_iter().collect()
+    let s = |v: &Value| v.as_str().filter(|t| !t.trim().is_empty()).map(str::to_owned);
+    let sub = &data["submitter"];
+    let credit = UnisonCredit {
+        video_id: s(&data["videoId"]).unwrap_or_else(|| video_id.to_owned()),
+        submitter: s(&sub["displayName"]).zip(s(&sub["keyId"])),
+    };
+    lyrics.into_iter().map(|l| Lyrics { unison: Some(credit.clone()), ..l }).collect()
 }
 
 // ------------------------------------------------------------------- shared helpers
@@ -690,9 +649,17 @@ fn from_unison(data: &Value, dur_ms: i32) -> Vec<Lyrics> {
 const INSTRUMENTAL_GAP_MS: i32 = 5000;
 
 /// `et`: instrumental lines for long gaps before, between and after the sung lines.
-fn insert_instrumentals(lines: Vec<Line>, song_ms: i32) -> Vec<Line> {
+fn insert_instrumentals(mut lines: Vec<Line>, song_ms: i32) -> Vec<Line> {
     if lines.is_empty() {
         return lines;
+    }
+    // A line that ends before it starts (a TTML line with no `end`, or `end="00:00:00.000"`
+    // as on Unison's "Cinderella", #254) runs to the next line, the last to the song's end.
+    for i in 0..lines.len() {
+        if lines[i].dur < 0 {
+            let until = lines.get(i + 1).map_or(song_ms, |n| n.start);
+            lines[i].dur = (until - lines[i].start).max(0);
+        }
     }
     let gap = |start: i32, dur: i32| Line { start, dur, instrumental: true, ..Default::default() };
     let mut out = Vec::with_capacity(lines.len() + 4);
@@ -700,7 +667,9 @@ fn insert_instrumentals(lines: Vec<Line>, song_ms: i32) -> Vec<Line> {
         out.push(gap(0, lines[0].start));
     }
     let n = lines.len();
-    let last_end = lines[n - 1].end();
+    // The latest end, not the last line's: one with a bad end would otherwise put a
+    // break spanning the whole song at the bottom, which the view follows all along.
+    let last_end = lines.iter().map(Line::end).max().unwrap_or(0);
     for (i, l) in lines.iter().enumerate() {
         out.push(l.clone());
         if i + 1 < n {
@@ -1564,58 +1533,33 @@ pub fn parse_ttml(text: &str, song_ms: i32) -> Ttml {
 mod tests {
     use super::*;
 
-    #[test]
-    fn late_fallback_cannot_replace_karaoke_after_verification() {
-        let mut visible = LyricsSet { sources: vec![
-            Lyrics::new(Provider::LrclibSynced, parse_lrc("[00:03.00]Example line", 60_000), None, vec![]).unwrap(),
-        ] };
-        let rich = Lyrics::new(
-            Provider::MusixmatchRich,
-            parse_lrc("[00:03.00]<00:03.00>Example <00:04.00>line\n[00:06.00]Next", 60_000),
-            None,
-            vec![],
-        ).unwrap();
-        assert_eq!(rich.sync, Sync::Word);
-        visible.merge(LyricsSet { sources: vec![rich] });
-        visible.merge(LyricsSet { sources: vec![
-            Lyrics::new(Provider::MusixmatchRich, parse_lrc("[00:03.00]Example line", 60_000), None, vec![]).unwrap(),
-        ] });
-        assert_eq!(visible.sources[0].sync, Sync::Word);
-        assert_eq!(visible.sources[1].provider, Provider::LrclibSynced);
+    fn timed(lines: &[(i32, i32, &str, bool)], sync: Sync) -> Lyrics {
+        let lines = lines.iter().map(|&(start, dur, text, instrumental)| Line { start, dur, text: text.into(), instrumental, ..Default::default() }).collect();
+        Lyrics { lines, sync, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None }
     }
 
     #[test]
-    fn search_matches_featured_title_and_album_variants_but_rejects_other_recordings() {
-        let q = Query { video_id: "test", song: "Go Away (feat. Best Coast)", artist: "Weezer", album: Some("YouTube edition"), duration: Some(193) };
-        let records = serde_json::json!([
-            {"trackName":"Go Away", "artistName":"A Cover Band", "duration":193, "plainLyrics":"Cover"},
-            {"trackName":"Go Away (Live)", "artistName":"Weezer", "duration":193, "plainLyrics":"Live"},
-            {"trackName":"Go Away", "artistName":"Weezer", "duration":223, "plainLyrics":"Other cut"},
-            {"trackName":"Go Away", "artistName":"Weezer", "duration":193, "albumName":"Everything Will Be Alright in the End", "syncedLyrics":"[00:02.00]A line"}
-        ]);
-        let records = records.as_array().unwrap();
-        assert_eq!(select_lrclib(records, &q).unwrap()["albumName"], "Everything Will Be Alright in the End");
-        assert!(select_lrclib(&records[..3], &q).is_none());
-    }
-
-    #[test]
-    fn cached_lrclib_uses_matching_durations_and_preserves_plain_lyrics() {
-        let matched = serde_json::json!({
-            "duration": 182.5,
-            "instrumental": false,
-            "syncedLyrics": "[00:03.00]First line\n[00:05.00]Second line",
-            "plainLyrics": "First line\nSecond line"
-        });
-        let sources = from_lrclib_cache(&matched, 181);
-        assert_eq!(sources.len(), 2);
-        assert_eq!((sources[0].provider, sources[0].sync), (Provider::LrclibSynced, Sync::Line));
-        assert_eq!((sources[1].provider, sources[1].sync), (Provider::LrclibPlain, Sync::None));
-        assert!(from_lrclib_cache(&matched, 190).is_empty());
-
-        let plain_only = serde_json::json!({"duration": 120, "plainLyrics": "Example text"});
-        assert_eq!(from_lrclib_cache(&plain_only, 120)[0].provider, Provider::LrclibPlain);
-        let instrumental = serde_json::json!({"duration": 120, "instrumental": true, "plainLyrics": "Example text"});
-        assert!(from_lrclib_cache(&instrumental, 120).is_empty());
+    fn lrc_has_a_timed_line_each_and_clears_the_quiet() {
+        let l = timed(
+            &[(1500, 2000, " Hello ", false), (3500, 1000, "world", false), (4500, 8000, "", true), (12500, 1000, "again", false), (61_230, 500, "late", false)],
+            Sync::Line,
+        );
+        assert_eq!(to_lrc(&l, 0), "[00:01.50]Hello
+[00:03.50]world
+[00:04.50]
+[00:12.50]again
+[00:13.50]
+[01:01.23]late
+[01:01.73]");
+        // Shown 0.5 s later in the app: so in the file; never before the start.
+        assert_eq!(to_lrc(&l, 500).lines().next(), Some("[00:02.00]Hello"));
+        assert_eq!(to_lrc(&l, -2000).lines().next(), Some("[00:00.00]Hello"));
+        // Word-timed lyrics go in by line: what every LRC reader takes.
+        assert_eq!(to_lrc(&timed(&[(0, 900, "Hi", false)], Sync::Word), 0), "[00:00.00]Hi
+[00:00.90]");
+        // Without timing, just the words.
+        assert_eq!(to_lrc(&timed(&[(0, 0, "One", false), (0, 0, "Two", false)], Sync::None), 0), "One
+Two");
     }
 
     #[test]
@@ -1684,6 +1628,49 @@ mod tests {
     }
 
     #[test]
+    fn ttml_line_ending_before_it_starts_runs_to_the_next() {
+        // Unison's "Cinderella" (#254) ends on an empty line whose end is 0: the break
+        // after the last line must come after it, not span the whole song from 0.
+        let xml = r#"<tt xmlns="http://www.w3.org/ns/ttml"><body dur="00:08:00.000"><div>
+<p begin="00:07:48.320" end="00:07:54.200"><span begin="00:07:48.320" end="00:07:54.200">rain</span></p>
+<p begin="00:07:54.200"><span begin="00:07:54.200" end="00:07:55.000">la</span></p>
+<p begin="00:07:56.000" end="00:00:00.000"></p></div></body></tt>"#;
+        let lines = parse_ttml(xml, 0).lines;
+        assert!(lines.windows(2).all(|w| w[0].start <= w[1].start), "{lines:?}");
+        assert!(lines.iter().all(|l| l.dur >= 0), "{lines:?}");
+        // (lines[0] is the break before the first line.) A line without an end runs to
+        // the next one, and the empty last line to the song's end.
+        assert_eq!((lines[2].start, lines[2].dur), (474_200, 1800));
+        assert_eq!((lines[3].start, lines[3].dur), (476_000, 4000));
+        assert_eq!(lines.len(), 4);
+    }
+
+    #[test]
+    fn break_after_the_last_line_follows_the_latest_end() {
+        // The last line ends inside the one before it.
+        let line = |start, dur| Line { start, dur, text: "x".into(), ..Default::default() };
+        let out = insert_instrumentals(vec![line(1000, 20_000), line(2000, 1000)], 60_000);
+        let gap = out.last().unwrap();
+        assert!(gap.instrumental && gap.start == 21_000 && gap.dur == 39_000, "{out:?}");
+    }
+
+    #[test]
+    fn lrclib_picks_the_closest_synced_hit() {
+        let hits: Vec<Value> = serde_json::from_value(serde_json::json!([
+            { "duration": 200.0, "plainLyrics": "far off" },
+            { "duration": 181.0, "plainLyrics": "plain only" },
+            { "duration": 182.5, "syncedLyrics": "[00:01.00]synced", "plainLyrics": "synced" },
+            { "duration": 180.0, "instrumental": true },
+        ]))
+        .unwrap();
+        let got = from_lrclib(&hits, 180_000);
+        assert_eq!(got.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::LrclibSynced, Provider::LrclibPlain]);
+        assert_eq!(got[0].lines.iter().find(|l| !l.instrumental).unwrap().text, "synced");
+        // Nothing within 3 s: nothing, rather than another song's lyrics.
+        assert!(from_lrclib(&hits, 120_000).is_empty());
+    }
+
+    #[test]
     fn ttml_times() {
         assert_eq!(ttml_time("1:02.345"), 62345);
         assert_eq!(ttml_time("12.5s"), 12500);
@@ -1692,9 +1679,36 @@ mod tests {
     }
 
     #[test]
+    fn unison_lyrics_saved_without_a_credit_credit_unison_alone() {
+        let lyrics = |provider, unison| Lyrics { lines: vec![], sync: Sync::None, provider, language: None, songwriters: vec![], unison };
+        let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())) };
+        let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)] };
+        set.credit_unison("v");
+        assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None }));
+        // One that has its credit keeps it, and other sources get none.
+        assert_eq!((set.sources[1].unison.as_ref(), set.sources[2].unison.as_ref()), (Some(&had), None));
+    }
+
+    #[test]
+    fn unison_credits_the_song_and_submitter() {
+        let v: Value = serde_json::from_str(include_str!("testdata/unison-hey-boyyy.json")).unwrap();
+        let got = from_unison(&v["data"], "asked", 180_000);
+        let c = got[0].unison.as_ref().unwrap();
+        assert_eq!(got[0].provider, Provider::UnisonRich);
+        assert_eq!(c.song_url(), "https://unison.betterlyrics.org/song/Xk_vH2uOb2c");
+        let (name, key) = c.submitter.as_ref().unwrap();
+        assert_eq!(name, "boidu");
+        assert_eq!(UnisonCredit::submitter_url(key), "https://unison.betterlyrics.org/curator/a80e8e35cf2d400a2d6a52abb66118690f0c81a7bfad4c4a1603d61e85ae6ea2");
+        // No submitter or video id: Unison alone, linked to the song asked for.
+        let bare = serde_json::json!({ "format": "plain", "lyrics": "la la" });
+        let c = from_unison(&bare, "asked", 0)[0].unison.clone().unwrap();
+        assert_eq!(c, UnisonCredit { video_id: "asked".into(), submitter: None });
+    }
+
+    #[test]
     fn real_stream_parses_every_provider() {
         let Ok(body) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/research/nandemonaiya.sse")) else { return };
-        let q = Query { video_id: "n89SKAymNfA", song: "Nandemonaiya - movie ver.", artist: "RADWIMPS", album: None, duration: Some(343) };
+        let q = Query { video_id: "n89SKAymNfA", song: "Nandemonaiya - movie ver.", artist: "RADWIMPS", album: None, duration: Some(343), bare_song: "", main_artist: "" };
         let got = from_stream(&body, &q);
         let keys: Vec<&str> = got.iter().map(|l| l.provider.key()).collect();
         assert!(keys.contains(&"bLyrics-richsynced"), "{keys:?}");

@@ -37,24 +37,53 @@ pub struct Dropped {
 /// Where a list's rows are. Rows are counted the list's own way, and only part of the
 /// list may be on show: `first` is the row at `top`, and rows can land from the gap
 /// `lowest` down to the gap `end`.
+#[derive(Clone, Copy)]
 pub struct Rows {
     pub top: f32,
     pub first: usize,
     pub lowest: usize,
     pub end: usize,
     pub accent: egui::Color32,
+    /// Rows past row `.0` sit `.1` lower (the queue's space under the song playing).
+    pub spaced: Option<(usize, f32)>,
+}
+
+impl Rows {
+    /// The gap between rows nearest to `y`.
+    fn gap_at(&self, y: f32, h: f32) -> usize {
+        let y = match self.spaced {
+            Some((after, px)) => {
+                let edge = self.top + (after + 1).saturating_sub(self.first) as f32 * h;
+                if y > edge + px { y - px } else { y.min(edge) }
+            }
+            None => y,
+        };
+        self.first + gap_at(y, self.top, h, self.lowest.saturating_sub(self.first), self.end.saturating_sub(self.first))
+    }
+
+    /// Where the line for gap `g` goes.
+    fn gap_y(&self, g: usize, h: f32, spacing: f32) -> f32 {
+        let extra = self.spaced.filter(|&(after, _)| g > after).map_or(0.0, |(_, px)| px);
+        self.top + (g - self.first) as f32 * h + extra - spacing / 2.0
+    }
 }
 
 /// Lets row `i` of `list` be picked up. Call just before building the row: its buttons
-/// stay on top and clicks still reach them; only a real drag lands here. Touch is left
-/// alone, where dragging scrolls.
+/// stay on top and clicks still reach them; only a real drag lands here. Not for a
+/// finger, where dragging scrolls (see `finger`).
 pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track) {
-    if !ui.input(|input| input.any_touches()) {
-        let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
+    let id = list.with(("grip", i));
+    let finger = finger(ui);
+    let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
+    // A finger's first swipe after the mouse came down on a grip still there from it, and
+    // egui gave it the press: the grip stays for that swipe, and scrolls as a shelf does.
+    if finger && ui.ctx().is_being_dragged(id) {
+        super::widgets::shelf_drag(ui, &ui.interact(rect, id, Sense::DRAG), id.with("swipe"));
+    } else if !finger {
         // egui counts a drag-only widget as dragged from the press itself: wait until the
         // pointer has moved too far (or held too long) for a click. A drag some other list
         // left behind gives way.
-        let grip = ui.interact(rect, list.with(("grip", i)), Sense::DRAG);
+        let grip = ui.interact(rect, id, Sense::DRAG);
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
             *drag = Some(RowDrag { list, from: i, track: t.clone(), seen: ui.ctx().cumulative_frame_nr() });
@@ -66,30 +95,47 @@ pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Tra
     }
 }
 
+/// Whether the pointer is a finger, as last seen (see `note_pointer`). egui gives a press
+/// to what was under it the frame before, so the grips have to be gone before a finger
+/// comes down: one there would take the swipe, and the list wouldn't scroll (#190).
+fn finger(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
+}
+
+fn finger_id() -> Id {
+    Id::unique("row-drag-finger")
+}
+
+/// Notes from each frame's `events` whether the pointer is a finger: a touch makes it one,
+/// and the mouse moving (or a button without a touch) the mouse again. Every frame,
+/// whatever is on screen: a list a finger opened (from the search box, say) knows it's a
+/// finger before its first swipe.
+pub fn note_pointer(ctx: &egui::Context, events: &[egui::Event]) {
+    use egui::Event;
+    let touched = events.iter().any(|e| matches!(e, Event::Touch { .. }));
+    let pointed = events.iter().any(|e| matches!(e, Event::PointerMoved(_) | Event::PointerButton { .. }));
+    if touched || pointed {
+        ctx.data_mut(|d| d.insert_temp(finger_id(), touched));
+    }
+}
+
 /// Call after the rows, inside their scroll area: shows where the drag in `list` would
 /// land, scrolls near the edges, and ends it when let go.
 pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<Dropped> {
-    let Rows { top, first, lowest, end, accent } = rows;
     let (from, id) = keep(ui, drag, list)?;
     let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
     let clip = ui.clip_rect();
     let h = row_height(ui);
     let width = ui.max_rect().x_range();
     let over = pos.filter(|p| p.x >= width.min - SIDE_MARGIN && p.x <= width.max + SIDE_MARGIN);
-    let gap = over.map(|p| first + gap_at(p.y, top, h, lowest.saturating_sub(first), end.saturating_sub(first)));
+    let gap = over.map(|p| rows.gap_at(p.y, h));
     let moves = gap.filter(|&g| g != from && g != from + 1);
     if !down {
         *drag = None;
         return moves.map(|gap| Dropped { from, gap, id });
     }
     if let Some(g) = moves {
-        let y = top + (g - first) as f32 * h - ui.spacing().item_spacing.y / 2.0;
-        if clip.y_range().contains(y) {
-            // Over the song following the pointer, which is often right there.
-            let line = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Debug, Id::unique("row-drag-line")));
-            line.hline(width, y, egui::Stroke::new(2.0, accent));
-            line.circle_filled(pos2(width.min + 3.0, y), 4.0, accent);
-        }
+        line(ui, rows.gap_y(g, h, ui.spacing().item_spacing.y), width, rows.accent);
     }
     if let Some(p) = over {
         let speed = edge_speed(p.y, clip.top(), clip.bottom());
@@ -99,6 +145,40 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
     }
     follow(ui, drag, pos, width.span());
     None
+}
+
+/// Call after `feedback`, for a list that also takes songs dragged out of other lists (the
+/// queue, from an album or search results): shows where the song held over it would go,
+/// and gives the song and the gap it goes to once let go there. Call it before building the
+/// list the drag came from, which would otherwise end the drag first.
+pub fn receive(ui: &Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -> Option<(usize, Track)> {
+    if !live(ui, drag) || drag.as_ref().is_some_and(|d| d.list == list) {
+        return None;
+    }
+    let (pos, down, dt) = ui.input(|i| (i.pointer.latest_pos(), i.pointer.primary_down(), i.stable_dt));
+    let clip = ui.clip_rect();
+    let p = pos.filter(|p| clip.contains(*p))?;
+    let h = row_height(ui);
+    let gap = rows.gap_at(p.y, h);
+    if !down {
+        return drag.take().map(|d| (gap, d.track));
+    }
+    line(ui, rows.gap_y(gap, h, ui.spacing().item_spacing.y), ui.max_rect().x_range(), rows.accent);
+    let speed = edge_speed(p.y, clip.top(), clip.bottom());
+    if speed != 0.0 {
+        ui.scroll_with_delta(Vec2::new(0.0, speed * dt));
+    }
+    None
+}
+
+/// The line where a dropped song would go, if it's in sight.
+fn line(ui: &Ui, y: f32, width: egui::Rangef, accent: egui::Color32) {
+    if ui.clip_rect().y_range().contains(y) {
+        // Over the song following the pointer, which is often right there.
+        let line = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Debug, Id::unique("row-drag-line")));
+        line.hline(width, y, egui::Stroke::new(2.0, accent));
+        line.circle_filled(pos2(width.min + 3.0, y), 4.0, accent);
+    }
 }
 
 /// Call after the rows of a list whose order can't change (an album, search results):
@@ -210,7 +290,7 @@ fn edge_speed(y: f32, top: f32, bottom: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::{SCROLL_EDGE, SCROLL_SPEED, edge_speed, gap_at};
-    use super::{Dropped, Over, RowDrag, Rows, carry, feedback, grip, target};
+    use super::{Dropped, Over, RowDrag, Rows, carry, feedback, grip, note_pointer, receive, target};
     use crate::model::Track;
     use crate::ui::widgets::{RowOpts, row_height, track_row, visible_rows};
     use egui::{Event, Modifiers, PointerButton, Pos2, Rect, RawInput, pos2, vec2};
@@ -243,13 +323,17 @@ mod tests {
         target: Option<Rect>,
         held: bool,
         landed: Vec<String>,
+        /// A list that takes songs dragged in (the queue), built before this one as the
+        /// queue is, with 5 rows of its own; and what landed in it, at which gap.
+        inbox: Option<Rect>,
+        received: Vec<(usize, String)>,
     }
 
     impl List {
         fn new(n: usize) -> Self {
             let ctx = egui::Context::default();
             crate::theme::install_fonts(&ctx, "", &[]);
-            let mut list = Self { ctx, songs: (0..n).map(song).collect(), drag: None, lowest: 0, shown: true, time: 0.0, at: Pos2::ZERO, top: 0.0, row: 0.0, offset: 0.0, clicked: vec![], dropped: vec![], reorder: true, target: None, held: false, landed: vec![] };
+            let mut list = Self { ctx, songs: (0..n).map(song).collect(), drag: None, lowest: 0, shown: true, time: 0.0, at: Pos2::ZERO, top: 0.0, row: 0.0, offset: 0.0, clicked: vec![], dropped: vec![], reorder: true, target: None, held: false, landed: vec![], inbox: None, received: vec![] };
             list.frame(vec![]);
             list.frame(vec![]);
             list
@@ -259,9 +343,21 @@ mod tests {
             let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(WIDTH, HEIGHT))), time: Some(self.time), predicted_dt: 1.0 / 60.0, events, ..Default::default() };
             self.time += 1.0 / 60.0;
             let ctx = self.ctx.clone();
+            // As the app's `raw_input_hook` does.
+            note_pointer(&ctx, &raw.events);
             let id = egui::Id::unique("test-list");
             let mut output = ctx.run_ui(raw, |ui| {
                 self.held = false;
+                if let Some(rect) = self.inbox {
+                    let rows = Rows { top: rect.top(), first: 0, lowest: 0, end: 5, accent: egui::Color32::RED, spaced: None };
+                    let (drag, received) = (&mut self.drag, &mut self.received);
+                    ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+                        ui.set_clip_rect(rect);
+                        if let Some((g, t)) = receive(ui, drag, egui::Id::unique("test-inbox"), rows) {
+                            received.push((g, t.id));
+                        }
+                    });
+                }
                 if let Some(rect) = self.target {
                     match target(ui, &mut self.drag, rect) {
                         Some(Over::Held) => self.held = true,
@@ -280,7 +376,7 @@ mod tests {
                     let (songs, drag, clicked) = (&self.songs, &mut self.drag, &mut self.clicked);
                     visible_rows(ui, songs.len(), |ui, i| {
                         grip(ui, drag, id, i, &songs[i]);
-                        let o = RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added_by: None, pick: false, selected: None, remove: None };
+                        let o = RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None };
                         if track_row(ui, &songs[i], &o, &mut acts).clicked() {
                             clicked.push(i);
                         }
@@ -289,7 +385,7 @@ mod tests {
                         carry(ui, drag, id);
                         return None;
                     }
-                    let rows = Rows { top, first: 0, lowest: self.lowest, end: songs.len(), accent: egui::Color32::RED };
+                    let rows = Rows { top, first: 0, lowest: self.lowest, end: songs.len(), accent: egui::Color32::RED, spaced: None };
                     feedback(ui, drag, id, rows)
                 });
                 self.offset = area.state.clamped_offset().y;
@@ -326,6 +422,36 @@ mod tests {
             let p = self.on_row(i, x);
             self.move_to(p);
             self.button(true);
+        }
+
+        /// A finger at `p`, as egui-winit sends it: the touch, with the pointer's events.
+        fn touch(&mut self, phase: egui::TouchPhase, p: Pos2) {
+            let touch = Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase, pos: p, force: None };
+            let press = |pressed| Event::PointerButton { pos: p, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+            self.frame(match phase {
+                egui::TouchPhase::Start => vec![touch, Event::PointerMoved(p), press(true)],
+                egui::TouchPhase::Move => vec![touch, Event::PointerMoved(p)],
+                _ => vec![touch, press(false), Event::PointerGone],
+            });
+        }
+
+        /// A finger put on row `i` and swiped up by `dy`, after a tap elsewhere: egui
+        /// scrolls by dragging once it has seen a touch screen.
+        fn swipe_up(&mut self, i: usize, dy: f32) {
+            let far = pos2(WIDTH - 20.0, HEIGHT - 10.0);
+            self.touch(egui::TouchPhase::Start, far);
+            self.touch(egui::TouchPhase::End, far);
+            self.swipe_up_now(i, dy);
+        }
+
+        /// A finger put on row `i` and swiped up by `dy`, with nothing before it.
+        fn swipe_up_now(&mut self, i: usize, dy: f32) {
+            let p = self.on_row(i, 300.0);
+            self.touch(egui::TouchPhase::Start, p);
+            for s in 1..=10 {
+                self.touch(egui::TouchPhase::Move, p - vec2(0.0, dy * s as f32 / 10.0));
+            }
+            self.touch(egui::TouchPhase::End, p - vec2(0.0, dy));
         }
     }
 
@@ -566,6 +692,48 @@ mod tests {
     }
 
     #[test]
+    fn a_song_dragged_into_another_list_lands_at_the_gap_it_was_let_go() {
+        let mut l = List::new(40);
+        l.reorder = false;
+        l.inbox = Some(Rect::from_min_max(pos2(600.0, 0.0), pos2(WIDTH, HEIGHT)));
+        l.pick_up(2, 300.0);
+        l.glide_to(l.on_row(6, 300.0));
+        // Just below the line between the inbox's rows 2 and 3.
+        l.glide_to(pos2(700.0, 3.0 * l.row + 5.0));
+        l.button(false);
+        l.frame(vec![]);
+        assert_eq!(l.received, [(3, "song2".to_owned())]);
+        assert!(l.dropped.is_empty() && l.landed.is_empty());
+        assert!(l.drag.is_none());
+    }
+
+    #[test]
+    fn a_list_doesnt_take_in_its_own_songs() {
+        let mut l = List::new(40);
+        l.inbox = Some(Rect::from_min_max(pos2(600.0, 0.0), pos2(WIDTH, HEIGHT)));
+        l.pick_up(1, 300.0);
+        l.glide_to(l.on_row(5, 300.0));
+        l.button(false);
+        l.frame(vec![]);
+        assert!(l.received.is_empty());
+    }
+
+    #[test]
+    fn rows_below_the_space_count_from_past_it() {
+        let rows = Rows { top: 100.0, first: 0, lowest: 0, end: 10, accent: egui::Color32::RED, spaced: Some((2, 30.0)) };
+        // Above the space, as without it.
+        assert_eq!(rows.gap_at(100.0 + 1.6 * 50.0, 50.0), 2);
+        // In the space: the gap under row 2.
+        assert_eq!(rows.gap_at(100.0 + 3.0 * 50.0 + 15.0, 50.0), 3);
+        // Below it, rows sit 30 lower.
+        assert_eq!(rows.gap_at(100.0 + 4.4 * 50.0 + 30.0, 50.0), 4);
+        assert_eq!(rows.gap_at(100.0 + 4.6 * 50.0 + 30.0, 50.0), 5);
+        // The line for a gap under the space is drawn past it.
+        assert_eq!(rows.gap_y(2, 50.0, 0.0), 200.0);
+        assert_eq!(rows.gap_y(4, 50.0, 0.0), 330.0);
+    }
+
+    #[test]
     fn a_target_ignores_a_drag_whose_list_went_away() {
         let mut l = List::new(40);
         l.target = Some(side_target());
@@ -590,6 +758,58 @@ mod tests {
             l.frame(vec![Event::Touch { device_id: egui::TouchDeviceId(1), id: egui::TouchId(1), phase: egui::TouchPhase::Move, pos: q, force: None }, Event::PointerMoved(q)]);
         }
         assert!(l.drag.is_none());
+    }
+
+    /// The grips were left out only while a finger was down, which is too late: egui
+    /// gives the press to the grip that was there the frame before, and the list didn't
+    /// scroll (#190).
+    #[test]
+    fn a_finger_swiping_over_the_rows_scrolls_the_list() {
+        let mut l = List::new(40);
+        l.swipe_up(5, 190.0);
+        // At least as far as the finger went: let go, it coasts on a little.
+        assert!(l.offset >= 189.0, "{}", l.offset);
+        assert!(l.drag.is_none() && l.clicked.is_empty());
+    }
+
+    /// A finger that last tapped where no list was (the search box, say) is still one
+    /// when a list then opens: its first swipe there scrolls it.
+    #[test]
+    fn a_list_opened_by_a_finger_scrolls_with_its_first_swipe() {
+        let mut l = List::new(40);
+        l.shown = false;
+        let far = pos2(WIDTH - 20.0, HEIGHT - 10.0);
+        l.touch(egui::TouchPhase::Start, far);
+        l.touch(egui::TouchPhase::End, far);
+        l.shown = true;
+        l.frame(vec![]);
+        l.swipe_up_now(5, 190.0);
+        assert!(l.offset >= 189.0, "{}", l.offset);
+        assert!(l.drag.is_none() && l.clicked.is_empty());
+    }
+
+    /// A finger that comes down where the mouse left the grips: the first swipe scrolls too.
+    #[test]
+    fn the_first_swipe_after_the_mouse_scrolls_the_list() {
+        let mut l = List::new(40);
+        let far = pos2(WIDTH - 20.0, HEIGHT - 10.0);
+        l.touch(egui::TouchPhase::Start, far);
+        l.touch(egui::TouchPhase::End, far);
+        l.move_to(l.on_row(8, 300.0));
+        l.frame(vec![]);
+        l.swipe_up_now(5, 190.0);
+        assert!(l.offset >= 189.0, "{}", l.offset);
+        assert!(l.drag.is_none() && l.clicked.is_empty());
+    }
+
+    #[test]
+    fn the_mouse_picks_rows_up_again_after_a_finger() {
+        let mut l = List::new(40);
+        l.swipe_up(5, 190.0);
+        let row = ((l.offset + 10.0) / l.row) as usize + 1;
+        l.pick_up(row, 300.0);
+        l.glide_to(l.on_row(row + 3, 300.0));
+        assert!(l.drag.is_some());
     }
 
 

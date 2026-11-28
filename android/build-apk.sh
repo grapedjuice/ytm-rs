@@ -14,7 +14,6 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
 cd "$work"
-python3 android/alignment/build_transcription.py --ndk "${ANDROID_NDK_HOME:-$sdk/ndk/28.2.13676358}"
 export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
 export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
 export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
@@ -77,13 +76,7 @@ for mapping in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do
         cp "$bin/../sysroot/usr/lib/$triple/libc++_shared.so" "$scratch/apk/lib/$abi/"
     fi
 done
-mkdir -p "$scratch/apk/assets/alignment"
-cp target/lyric-alignment/{english.onnx,ggml-base-q5_1.bin} "$scratch/apk/assets/alignment/"
-cp -r android/alignment/notices "$scratch/apk/assets/alignment/"
-for abi in arm64-v8a x86_64; do
-    cp target/lyric-alignment/jni/"$abi"/{libonnxruntime.so,libytm_transcription.so} "$scratch/apk/lib/$abi/"
-done
-(cd "$scratch/apk" && zip -q -r "$scratch/base.apk" classes*.dex lib && zip -q -0 -r "$scratch/base.apk" assets)
+(cd "$scratch/apk" && zip -q -r "$scratch/base.apk" classes*.dex lib)
 "$tools/zipalign" -P 16 -f 4 "$scratch/base.apk" "$scratch/aligned.apk"
 "$tools/apksigner" sign --ks "$keystore" --ks-key-alias "$alias" --ks-pass "${ANDROID_KEYSTORE_PASS:-stdin}" --out "$out" "$scratch/aligned.apk"
 "$tools/apksigner" verify "$out"

@@ -9,7 +9,7 @@ name: Android APK
 # Android refuses to install an update over an existing install.
 on:
   push:
-    branches: [main, android]
+    branches: [main, android, android-0.4]
     tags: ["android-v*"]
     paths-ignore: ["**.md", "docs/**", "site/**"]
   pull_request:
@@ -60,12 +60,6 @@ jobs:
         with:
           key: android
           cache-targets: true
-
-      - name: Cache lyric-alignment downloads and native libraries
-        uses: actions/cache@v4
-        with:
-          path: target/lyric-alignment
-          key: lyric-alignment-${{ hashFiles('android/alignment/**') }}
 
       - name: Version
         id: version

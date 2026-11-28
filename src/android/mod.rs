@@ -9,7 +9,6 @@ use jni::sys::{jboolean, jint, jlong};
 use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
 
-pub mod lyric_audio;
 pub(crate) static ALIGN_APP: Mutex<Option<AndroidApp>> = Mutex::new(None);
 
 struct Activity {

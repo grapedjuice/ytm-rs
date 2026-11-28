@@ -1,0 +1,33 @@
+### Additional app features.
+
+comment-more = Tampilkan komentar lainnya
+comment-more-replies = Tampilkan balasan lainnya
+comment-sort-failed = Gagal mengurutkan komentar.
+comment-like-failed = Gagal menyukai komentar itu.
+comment-post-failed = Gagal mengirim komentar Anda. Draf komentar masih tersimpan di kolom.
+comment-reply-failed = Gagal mengirim balasan Anda. Draf balasan masih tersimpan di kolom.
+comment-posted = Komentar terkirim.
+comment-reply-posted = Balasan terkirim.
+comment-loading = Memuat komentar…
+comment-loading-replies = Memuat balasan…
+comment-disabled = Komentar dimatikan untuk lagu ini.
+comment-load-failed = Gagal memuat komentar.
+comment-retry = Gagal memuat ini. Coba lagi
+comment-posting = Mengirim komentar Anda…
+comment-posting-reply = Mengirim balasan Anda…
+comment-replies-unavailable = YouTube tidak mengizinkan balasan untuk komentar ini.
+comment-unavailable = YouTube tidak mengizinkan komentar di sini.
+comment-sign-in-like = Masuk untuk menyukai komentar.
+comment-like-unavailable = YouTube tidak mengizinkan komentar ini disukai.
+comment-newest = Terbaru
+comment-top = Teratas
+comment-empty = Belum ada komentar.
+comment-sign-in = Masuk untuk berkomentar
+comment-new = Tambahkan komentar…
+comment-compose-disabled = Kolom komentar tidak tersedia di sini
+comment-reply = Balas
+comment-hide-replies = Sembunyikan balasan
+comment-reply-count = Balasan ({ $count })
+comment-new-reply = Tambahkan balasan…
+comment-sign-in-reply = Masuk untuk membalas
+comment-post = Kirim

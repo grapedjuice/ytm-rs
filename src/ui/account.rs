@@ -14,9 +14,23 @@ impl App {
             #[cfg(target_os = "android")]
             let files = crate::android::pick_uploads();
             #[cfg(not(target_os = "android"))]
-            let files = rfd::FileDialog::new().set_title("Upload music").add_filter("Audio", UPLOAD_EXTS).pick_files();
+            let files = rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files();
             if let Some(files) = files {
                 *slot.lock().unwrap() = Some(files);
+                ctx.request_repaint();
+            }
+        });
+    }
+
+    /// Open the system file picker for a playlist's new picture; it runs on its own thread,
+    /// which also makes the picture a cover, for Edit playlist to show and send. Marked
+    /// with the playlist it's for, so it never lands in another one's dialog.
+    pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
+        let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
+        std::thread::spawn(move || {
+            let file = rfd::FileDialog::new().set_title(crate::tr!("dialog-change-picture")).add_filter("Images", &["jpg", "jpeg", "png", "webp"]).pick_file();
+            if let Some(file) = file {
+                *slot.lock().unwrap() = Some((playlist, std::fs::read(file).map_err(Into::into).and_then(|b| crate::art::playlist_cover(&b))));
                 ctx.request_repaint();
             }
         });
@@ -27,13 +41,13 @@ impl App {
             f.extension().and_then(|e| e.to_str()).is_some_and(|e| UPLOAD_EXTS.contains(&e.to_ascii_lowercase().as_str()))
         });
         if !self.logged_in {
-            self.toast("Sign in to upload music");
+            self.toast(crate::tr!("status-sign-in-upload"));
         } else if ok.is_empty() {
             if !skipped.is_empty() {
-                self.toast("YouTube Music only takes MP3, M4A, FLAC, OGG and WMA files");
+                self.toast(crate::tr!("status-upload-formats"));
             }
         } else {
-            self.toast(if ok.len() == 1 { "Uploading 1 song…".to_owned() } else { format!("Uploading {} songs…", ok.len()) });
+            self.toast(crate::tr!("status-uploading", count = ok.len()));
             self.backend.request(Req::Upload(ok));
         }
     }
@@ -48,7 +62,7 @@ impl App {
             match outcome {
                 crate::login::Outcome::Cookie(c) => xfer.set_cookie(Some(c), &backend),
                 crate::login::Outcome::Cancelled => {}
-                crate::login::Outcome::Failed(e) => backend.report_error(format!("Spotify sign-in window failed: {e}")),
+                crate::login::Outcome::Failed(e) => backend.report_error(crate::tr!("login-spotify-failed", error = e.as_str())),
             }
             xfer.signing_in.store(false, Ordering::Relaxed);
             ctx.request_repaint();
@@ -64,7 +78,7 @@ impl App {
             match outcome {
                 crate::login::Outcome::Cookie(c) => backend.request(Req::SetCookie(c)),
                 crate::login::Outcome::Cancelled => {}
-                crate::login::Outcome::Failed(e) => backend.report_error(format!("Sign-in window failed: {e}")),
+                crate::login::Outcome::Failed(e) => backend.report_error(crate::tr!("login-failed", error = e.as_str())),
             }
             busy.store(false, Ordering::Relaxed);
             ctx.request_repaint();

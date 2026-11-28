@@ -3,8 +3,11 @@
 //! Layout: animated album-art background (shader.rs) → sidebar, top bar and page
 //! content → player bar → now-playing overlay (slides up) → toasts.
 
+mod ab_loop;
 mod account;
 mod actions;
+mod arrive;
+mod bar_swipe;
 mod collections;
 mod colorpick;
 mod comments;
@@ -22,19 +25,29 @@ mod lists;
 mod lyric_prefs;
 mod mini;
 mod notes;
+mod presence;
 mod nowplaying;
 mod pace;
 mod pages;
+mod palette;
 mod playback;
 mod queue;
+mod ratings;
 mod responses;
+mod resume;
 mod row_drag;
+mod seek_wheel;
 mod shell;
+mod shuffle;
 mod titlebar;
-pub use titlebar::{custom as custom_titlebar, init as init_titlebar, set_hwnd as set_titlebar_hwnd};
+pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
+#[cfg(target_os = "macos")]
+pub use titlebar::set_view as set_titlebar_view;
 #[cfg(any(target_os = "android", test))]
 mod touch_scroll;
 mod transfer;
+mod recognize;
+mod undo;
 mod vector;
 mod wheel;
 mod widgets;
@@ -50,6 +63,7 @@ use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
+use crate::link::Link;
 use crate::lyrics::LyricsSet;
 use crate::media::Media;
 use crate::model::{Card, Chip, Shelf, Target, Track};
@@ -61,8 +75,9 @@ use crate::ytm::Scope;
 const DISCORD_ENABLED_KEY: &str = "discord_android_enabled";
 #[cfg(not(target_os = "android"))]
 const DISCORD_ENABLED_KEY: &str = "discord_enabled";
-use lists::{LIKED_MUSIC, Lists};
+use lists::{LIBRARY_SONGS, LIKED_MUSIC, Lists};
 use queue::Queue;
+use shuffle::{shuffle, shuffle_to_play};
 use dev::{dev_screenshot, dev_var};
 use dialogs::text_field;
 pub use queue::Repeat;
@@ -88,6 +103,9 @@ pub enum Page {
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
 pub enum LibTab {
     Playlists,
+    /// Every song saved to the library (`LIBRARY_SONGS`), as the website's Songs.
+    Saved,
+    /// Liked songs: the Liked Music playlist.
     Songs,
     Albums,
     /// Subscribed artists.
@@ -98,6 +116,27 @@ pub enum LibTab {
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
+}
+
+impl LibTab {
+    pub(super) const ALL: [Self; 9] = [
+        Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
+        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads,
+    ];
+
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Playlists => crate::tr!("nav-playlists"),
+            Self::Saved => crate::tr!("nav-songs"),
+            Self::Songs => crate::tr!("nav-liked-songs"),
+            Self::Albums => crate::tr!("nav-albums"),
+            Self::Artists => crate::tr!("nav-artists"),
+            Self::Podcasts => crate::tr!("nav-podcasts"),
+            Self::History => crate::tr!("nav-history"),
+            Self::Uploads => crate::tr!("nav-uploads"),
+            Self::Downloads => crate::tr!("settings-downloads"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -113,18 +152,27 @@ pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
-pub(super) const START_PAGES: [(&str, &str, Page); 10] = [
-    ("home", "Home", Page::Home),
-    ("explore", "Explore", Page::Explore),
-    ("library", "Library › Playlists", Page::Library(LibTab::Playlists)),
-    ("liked", "Library › Liked songs", Page::Library(LibTab::Songs)),
-    ("albums", "Library › Albums", Page::Library(LibTab::Albums)),
-    ("artists", "Library › Artists", Page::Library(LibTab::Artists)),
-    ("podcasts", "Library › Podcasts", Page::Library(LibTab::Podcasts)),
-    ("history", "Library › History", Page::Library(LibTab::History)),
-    ("uploads", "Library › Uploads", Page::Library(LibTab::Uploads)),
-    ("downloads", "Library › Downloads", Page::Library(LibTab::Downloads)),
+pub(super) const START_PAGES: [(&str, Page); 11] = [
+    ("home", Page::Home),
+    ("explore", Page::Explore),
+    ("library", Page::Library(LibTab::Playlists)),
+    ("songs", Page::Library(LibTab::Saved)),
+    ("liked", Page::Library(LibTab::Songs)),
+    ("albums", Page::Library(LibTab::Albums)),
+    ("artists", Page::Library(LibTab::Artists)),
+    ("podcasts", Page::Library(LibTab::Podcasts)),
+    ("history", Page::Library(LibTab::History)),
+    ("uploads", Page::Library(LibTab::Uploads)),
+    ("downloads", Page::Library(LibTab::Downloads)),
 ];
+
+fn start_page_label(page: &Page) -> String {
+    match page {
+        Page::Explore => crate::tr!("nav-explore").to_owned(),
+        Page::Library(tab) => crate::tr!("nav-library-section", tab = tab.label()),
+        _ => crate::tr!("settings-home").to_owned(),
+    }
+}
 
 /// The page picked to open on, from the saved `start_page` key (Home for anything unknown).
 fn start_choice(saved: &str) -> Page {
@@ -170,16 +218,16 @@ impl AccentSource {
             Self::Theme => String::new(),
             Self::System => "system".into(),
             Self::File => "file".into(),
-            Self::Custom(c) => format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()),
+            Self::Custom(c) => egui::ecolor::HexColor::Hex6(c).to_string(),
         }
     }
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Theme => "Theme",
-            Self::System => "System",
-            Self::File => "From file",
-            Self::Custom(_) => "Custom",
+            Self::Theme => crate::tr!("ui-theme"),
+            Self::System => crate::tr!("ui-system"),
+            Self::File => crate::tr!("ui-from-file"),
+            Self::Custom(_) => crate::tr!("settings-custom"),
         }
     }
 }
@@ -190,19 +238,34 @@ pub enum Action {
     /// The songs a list was narrowed to: they stay the whole queue, however much more of
     /// the list comes in.
     PlayFound(Vec<Track>, usize),
+    /// A page's Shuffle button: its songs shuffled, with shuffle on.
+    Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
     Open(Target),
+    /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
+    OpenLink(Link, bool),
     PlayNext(Track),
     Enqueue(Track),
     Radio(Track),
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
+    /// Everything in the queue but the song playing goes.
+    QueueClear,
+    /// Take back what the toast up now says was done.
+    Undo,
     /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
     /// song `id` is still at `from`.
     QueueMove { from: usize, gap: usize, id: String },
+    /// A song dragged in from another list, let go at the gap between songs `gap` (see
+    /// `Queue::insert_at`).
+    QueueInsert { gap: usize, track: Track },
     Seek(f32),
+    /// A-B repeat: the playing song's loop starts, or ends, at this many seconds.
+    LoopStart(f32),
+    LoopEnd(f32),
+    LoopClear,
     /// Moving video or the picture, for music videos.
     ToggleVideo,
     /// The Song/Video switch on a song: its music video in its place (`true`), or the
@@ -210,11 +273,15 @@ pub enum Action {
     SongVideo(bool),
     Like(Track, bool),
     /// The heart of what's playing, in the player bar, the mini player and Now playing's menu.
-    LikeHeard(bool),
+    LikeHeard { like: bool, video_id: String, generation: u64 },
     /// Like (or unlike) a selection of songs.
     LikeMany(Vec<Track>, bool),
     Dislike(Track),
+    RemoveLike(Track),
+    RemoveDislike(String),
     Share(Target),
+    /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
+    Pin(String, bool),
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
@@ -226,6 +293,8 @@ pub enum Action {
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
     /// Stop a download of many songs, by its `DownloadRun::key`.
     CancelDownload(String),
+    /// Keep a playlist downloaded (its songs, and those that join it), or stop.
+    KeepDownloaded(String, bool),
     NewPlaylist(Vec<Track>),
     EditPlaylist,
     /// Save one of your playlist's sort orders to it: (playlist id, what to send).
@@ -233,6 +302,8 @@ pub enum Action {
     /// The open playlist's collaboration settings.
     Collaborate,
     DeletePlaylist,
+    /// Delete an uploaded song from the account, after asking.
+    DeleteUpload(Track),
     SaveCollection(String, bool),
     /// Subscribe to the open artist (true), or unsubscribe.
     Subscribe(bool),
@@ -246,16 +317,48 @@ pub enum Action {
     TransferPick(Track),
 }
 
+enum Unlike {
+    Track(Track),
+    Versions(Track, Track),
+    Selection(Vec<Track>),
+    Rating(Track),
+}
+
+/// Edit playlist's picture, changed.
+enum NewCover {
+    /// A picture picked, with its image URI and the JPEG to send.
+    Picked(String, Arc<[u8]>),
+    /// Back to YouTube Music's own cover.
+    Removed,
+}
+
 enum Dialog {
-    PickPlaylist(Vec<Track>),
+    /// `query` narrows the list down to the playlists whose names have its words.
+    PickPlaylist { tracks: Vec<Track>, query: String },
     NewPlaylist { title: String, tracks: Vec<Track> },
-    EditPlaylist { id: String, title: String, description: String, privacy: Option<String> },
+    /// `thumbs`: its cover now; `cover`: what Save does to it.
+    EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
     ConfirmDelete { id: String, title: String },
+    /// Deleting an uploaded song (`Track::upload`), asked about first.
+    ConfirmDeleteUpload { entity: String, title: String },
+    /// Clearing the cache (Settings › Storage), asked about first.
+    ConfirmClearCache,
     /// A large download (`count` songs to go) asked about before it starts.
     ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize },
+    /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
+    /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
+    ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
     /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
+}
+
+#[derive(Default, PartialEq, Eq)]
+enum BackupPrompt {
+    #[default]
+    Hidden,
+    Open,
+    Dismissed,
 }
 
 /// Songs picked in a list for a batch action: Ctrl-click toggles one, Shift-click a range,
@@ -322,6 +425,7 @@ pub struct Channels {
 /// Settings › Network's connection test: not run (`None`), running (`Some(None)`), or
 /// its answer (works, message).
 type ProxyTest = Option<Option<(bool, String)>>;
+type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
 pub struct App {
     backend: Backend,
@@ -333,7 +437,12 @@ pub struct App {
     discord: Option<crate::discord::Discord>,
     discord_enabled: bool,
     /// Last state sent to Discord, to send only real changes.
-    discord_sent: Option<crate::discord::Presence>,
+    discord_sent: Option<crate::discord::Card>,
+    /// How the card looks: Settings › Connections › Discord.
+    discord_prefs: crate::discord::Prefs,
+    /// Artists' pictures for the card's badge, by artist id; `None` while asked or when
+    /// there's none.
+    artist_pics: HashMap<String, Option<crate::discord::Badge>>,
     /// Local WebSocket for a Stream Deck plugin. Off until Connections enables it.
     remote: crate::remote::Remote,
     remote_enabled: bool,
@@ -354,6 +463,9 @@ pub struct App {
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
     resume_counts: bool,
+    /// Song picked on a music video's switch while it was paused: Play starts its song
+    /// version, as the switch does while it plays.
+    resume_as_song: bool,
     /// When something last played here (unix seconds), to tell whether another
     /// device has played since. When the cross-device queue was last asked for (`now`).
     listened_at: u64,
@@ -366,6 +478,10 @@ pub struct App {
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,
+    /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
+    link_pending: Option<Link>,
+    /// The last song link in the search box that was looked up: its song, or why there's none.
+    link_preview: Option<(Link, Result<Track, String>)>,
     bg: Option<Background>,
 
     // navigation
@@ -385,9 +501,20 @@ pub struct App {
     loading: bool,
     /// The current page's request failed with nothing cached: show a retry, not a skeleton.
     load_failed: bool,
+    /// It failed because YouTube Music can't be reached: the retry says so, and offers
+    /// Downloads, which play without it.
+    offline: bool,
+    /// When to next ask whether it can be reached again (`Req::Reachable`), while it says
+    /// so: `None` until the page has said so a while.
+    online_check: Option<f64>,
+    /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
+    online_wait: f64,
     search_text: String,
-    suggestions: (String, Vec<crate::ytm::Suggestion>),
-    /// The suggestion picked with the arrow keys, which Enter searches.
+    /// What was typed, the search terms for it, and the songs, artists and albums it
+    /// most likely means.
+    suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
+    /// The suggestion picked with the arrow keys, which Enter searches (or, past the
+    /// terms, plays or opens).
     suggest_sel: Option<usize>,
     /// Bumped when a past search is removed or the account changes: suggestions
     /// requested before that are dropped when they arrive, rather than bring it back.
@@ -434,9 +561,21 @@ pub struct App {
     all_downloaded: HashMap<String, (u64, bool)>,
     /// Files chosen in the upload dialog, handed over from its thread.
     picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
+    /// A picture chosen for Edit playlist, made a cover (`art::playlist_cover`) on the
+    /// picker's thread, with the playlist it's for.
+    picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
     liked: HashSet<String>,
-    /// Songs whose unlike is queued and hasn't gone through yet.
-    unliking: HashMap<String, Track>,
+    /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
+    download_liked: bool,
+    /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
+    /// that join them are downloaded too.
+    kept_downloaded: Vec<String>,
+    /// The songs queued since launch for each list kept downloaded, by (list, song): each
+    /// once, so one that can't be downloaded doesn't fail on every load, and a song one
+    /// list didn't download (its large download declined) still goes for another.
+    kept_queued: HashSet<(String, String)>,
+    ratings: ratings::Ratings,
+    rating_settings: ratings::Settings,
     selection: Selection,
     find: find::ListFind,
     account_name: Option<String>,
@@ -449,10 +588,24 @@ pub struct App {
     switching_to: Option<String>,
     /// Last launch's playlists, shown in the sidebar until the library arrives.
     sidebar_cache: Option<Vec<Card>>,
+    /// Playlists kept at the top of the sidebar and Library › Playlists, last pinned first.
+    pinned: Vec<String>,
 
     // playback
+    /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
+    resume: resume::Points,
+    /// The track playing, once it has started, for where it's left to be noted when another starts.
+    left_from: Option<String>,
+    /// The track about to start was picked (clicked, a list played, one jumped to in the
+    /// queue), rather than come to by Next, the queue running on or radio: only then
+    /// does a long one pick up where it was left.
+    picked: bool,
     queue: Queue,
     generation: u64,
+    /// Monotonic counter for assigning play and staged-gapless generation numbers without collisions.
+    gen_counter: u64,
+    /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
+    staged: Option<StagedNext>,
     buffering: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
@@ -460,10 +613,22 @@ pub struct App {
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
-    /// Turn loud tracks down to YouTube's loudness target.
-    normalize: bool,
+    /// The level volume normalization brings songs to.
+    normalize: crate::audio::Normalize,
     log_volume: bool,
+    /// Pausing and playing again fade, rather than cut off and start at once.
+    pause_fade: bool,
+    /// Songs end where they go silent for good.
+    skip_silence: bool,
+    /// Music keeps the screen on and unlocked too, not only a video.
+    keep_screen_on: bool,
     high_quality: bool,
+    backup_stream: bool,
+    /// Settings › Playback › Find speakers on your network, which network speakers need.
+    local_network: bool,
+    backup_prompt: BackupPrompt,
+    reveal_backup_setting: bool,
+    backup_setting_highlight_until: f64,
     /// Play an official music video as its song version when one is found.
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
@@ -473,6 +638,12 @@ pub struct App {
     /// The video on show or on its way, by id.
     video: Option<(String, Option<crate::video::Player>)>,
     video_frame: Option<egui::TextureHandle>,
+    /// Full screen fills the screen with the video, past the black bars that came with it.
+    video_fill: bool,
+    /// The video's picture inside those bars, as a fraction of the frame, widened frame by
+    /// frame, and when it was last looked at.
+    video_content: Option<egui::Rect>,
+    video_content_at: f64,
     /// The glow around a video, from its colours.
     ambient_light: bool,
     glow: Option<nowplaying::Glow>,
@@ -480,6 +651,9 @@ pub struct App {
     animated_covers: bool,
     /// The song's animated cover: looked up, then playing.
     cover_clip: Option<nowplaying::CoverClip>,
+    /// The colours of the animated cover's first frame (and its song's): the accent and
+    /// background while it's on screen.
+    clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
     /// Leave explicit songs out of lists and the queue.
     hide_explicit: bool,
@@ -489,23 +663,37 @@ pub struct App {
     show_comments: bool,
     /// With them, ask YouTube for its Restricted Mode too.
     restricted_mode: bool,
+    /// Settings › Song info: the language and country titles and names come in.
+    locale: crate::locale::Locale,
     /// The song version playing in place of the current music video, or the music video
     /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
-    /// The output device picked in settings (cpal's id and its name, for when it's not
-    /// connected), and the devices last listed there.
-    output_device: Option<(String, String)>,
+    /// Where the music plays ("Play on"), and its name, for when it's not there; and the
+    /// sound cards last listed there.
+    destination: crate::destination::Destination,
+    destination_name: String,
     output_devices: Vec<crate::audio::OutputDevice>,
+    /// The language picked in Settings (`None`: the system's), saved; this run shows
+    /// [`crate::i18n::current`] until the next start.
+    language: Option<String>,
     radio_pending: bool,
+    /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
+    /// the song whose radio is on its way for it.
+    smart_shuffle: bool,
+    smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
     seek_drag: Option<f32>,
+    /// The mouse wheel over a seek bar: where it's seeking to until it rests.
+    seek_wheel: seek_wheel::SeekWheel,
 
     // visuals
     art_key: Option<String>,
+    /// `art_key`'s song got no cover: asked again next time, in case it was the network.
+    art_uncovered: bool,
     art_changed: f64,
     art_brightness: f32,
     accent: Color32,
@@ -520,11 +708,34 @@ pub struct App {
     /// The play button and volume slider in the accent colour, like the progress line.
     accent_controls: bool,
     anim_bg: bool,
+    /// The animated background's speed and brightness, as multiples of the theme's.
+    bg_speed: f32,
+    bg_brightness: f32,
+    /// How fast the interface animates, as a multiple of the theme's.
+    anim_speed: f32,
+    /// One colour behind the pages and Now playing, instead of the album art or gradient.
+    flat_bg: bool,
+    /// The colour, once picked. None uses the theme's own flat colour.
+    flat_color: Option<egui::Color32>,
     /// Panels frost what's behind them, in themes that have them do so.
     glass_on: bool,
+    /// The app's own title bar: the window buttons square along the top right, not in a notch.
+    classic_titlebar: bool,
     reactive_bg: bool,
+    /// Bars along the bottom of now playing that move with the music (off unless switched on).
+    visualizer: bool,
+    /// Bright album art is darkened behind now playing and the pages, for the text over it.
+    dim_bright: bool,
+    /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
+    smooth_scroll: bool,
+    /// The progress line's knob shown all the time, not only on hover.
+    seek_knob_always: bool,
+    /// The time left in place of the song's length beside a running time (click the time).
+    time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
     sponsorblock: bool,
+    /// Play consecutive songs without a pause between them (Settings › Playback).
+    gapless: bool,
     /// Crossfade between songs, and over how many seconds.
     crossfade: bool,
     crossfade_secs: u32,
@@ -534,20 +745,34 @@ pub struct App {
     eq_on: bool,
     eq_gains: crate::audio::eq::Gains,
     eq_no_clip: bool,
+    /// Crossfeed, mono and balance.
+    stereo: crate::audio::stereo::Settings,
     /// Playback speed: whether it's on (saved, and it puts a button in the player bar),
     /// and the speed (not saved: 1× each launch).
     tempo_on: bool,
     speed: f32,
+    /// Speed changes the tempo only, not the pitch (saved; on unless switched off).
+    keep_pitch: bool,
+    /// Transpose, in semitones, from the speed button's card: the pitch without the
+    /// tempo (not saved: 0 each launch, like the speed).
+    transpose: i32,
     /// The next song starts because this one is ending: crossfade into it.
-    handoff: Option<crate::audio::Transition>,
+    handoff: bool,
+    /// The sleep timer, when it's set (not saved).
+    sleep: Option<Sleep>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
     segment_skipped: f64,
+    /// A-B repeat's stretch, and when it last went back to its start.
+    ab_loop: Option<ab_loop::AbLoop>,
+    loop_sought: Option<std::time::Instant>,
     /// The system-wide media shortcuts.
     hotkeys: hotkeys::State,
     /// Background animation clock: advances only while music plays, so pausing
     /// freezes the motion instead of jumping when resumed.
     bg_time: f64,
+    /// Clock of a theme's turning or pulsing cover, at Background speed.
+    layer_time: f64,
     last_frame: f64,
     search_rect: Option<egui::Rect>,
     search_focused: bool,
@@ -565,12 +790,23 @@ pub struct App {
     np_open: bool,
     np_tab: NpTab,
     queue_open: bool,
+    /// The side Up next's width, as its left edge was last dragged to.
+    queue_w: f32,
+    /// Where the queue floats over the page in a narrow window, as last drawn.
+    queue_float: Option<egui::Rect>,
     /// A song row being dragged.
     row_drag: Option<row_drag::RowDrag>,
-    /// Settings: the category on show, and what its search box is looking for.
+    /// Settings: open (a sheet over the page), the category on show, and what its search
+    /// box is looking for.
+    settings_open: bool,
     settings_tab: pages::SettingsTab,
     settings_query: String,
+    /// In a narrow window, a category rather than the list of them.
+    settings_page: bool,
+    palette: palette::Palette,
     fullscreen: bool,
+    /// Full screen is the video alone, its controls showing while the pointer moves.
+    video_full: bool,
     /// The mini player: the window shrunk to a strip.
     mini: mini::Mini,
     /// Every source's lyrics for the current song (by video ID).
@@ -581,6 +817,12 @@ pub struct App {
     extras_asked: Option<(String, String, String)>,
     show_roman: bool,
     show_trans: bool,
+    /// Lines move on quickly, the extension's way, whatever the theme's timing.
+    quick_lyric_scroll: bool,
+    /// Synced lyrics animate at the screen's refresh rate rather than 60 fps.
+    lyrics_full_rate: bool,
+    /// The last frame's lyrics asked for the next at the screen's rate: `frame_pace` doesn't hold it.
+    full_rate_frame: bool,
     lyric_prefs: lyric_prefs::Prefs,
     lyric_view: karaoke::View,
     lyric_clock: lyric_prefs::Clock,
@@ -592,13 +834,22 @@ pub struct App {
     /// The Spotify transfer, running on the network runtime.
     transfer: Arc<crate::transfer::Transfer>,
     xfer: transfer::Setup,
+    /// Recognize song (Shazam): what it's doing or found.
+    recognize: Arc<crate::recognize::Recognizer>,
+    /// It paused our playback to listen; play again once it has.
+    recognizing: recognize::Recognizing,
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
     toast: Option<(String, f64)>,
+    toast_after_unlike: Option<String>,
+    /// What the toast up now can undo.
+    undo: Option<undo::Undo>,
 
     // updates
     updater: Option<crate::update::Updater>,
+    /// The cache Settings › Storage measures and clears.
+    storage: crate::cache::Storage,
     auto_update: bool,
     /// Updates from the nightly channel rather than stable.
     update_nightly: bool,
@@ -630,8 +881,18 @@ pub struct App {
     // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
-    /// Settings › Window: draw with wgpu (Vulkan) from the next start (renderer.rs).
+    /// A left click on the tray icon plays or pauses instead of bringing the window back
+    /// (Windows and macOS: on Linux a click always opens the icon's menu).
+    tray_click_plays: bool,
+    /// When a tray click that plays or pauses came, while it may still turn out a double-click.
+    tray_click: Option<std::time::Instant>,
+    /// Linux, Wayland session: an X11 window from the next start, so the mini player can
+    /// stay above other windows.
+    mini_x11: bool,
+    /// Settings › Advanced: draw with wgpu (Vulkan) from the next start (renderer.rs).
     pub(super) wgpu_renderer: bool,
+    /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
+    pub(super) disable_rtss: bool,
     /// Settings › App icon (`appicon::ALL` id).
     app_icon: &'static str,
     /// The tray icon, while "Close to tray" is on.
@@ -646,6 +907,9 @@ pub struct App {
     notified: Option<(u64, String)>,
     /// The tray icon couldn't be made (e.g. no GTK): don't try again, × quits.
     tray_failed: bool,
+    /// Why the tray can't work on this system (`tray::Unsupported`), shown under the
+    /// setting, which turned itself off.
+    tray_error: Option<String>,
     /// × has hidden the window behind the tray icon.
     in_tray: bool,
     /// Wayland: the minimized window has lost focus, so focus means it's back.
@@ -687,6 +951,7 @@ impl App {
         media: Option<Media>,
         bg: Option<Background>,
         storage: Option<&dyn eframe::Storage>,
+        language: Option<String>,
     ) -> Self {
         let get = |k: &str| storage.and_then(|s| s.get_string(k));
         // Dev hook: YTM_FONT=<font name> tries a font without saving it.
@@ -695,6 +960,7 @@ impl App {
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
+        let disable_rtss = crate::rtss::load(backend.data_dir());
         #[cfg(target_os = "android")]
         if let Err(error) = crate::android::set_launcher_icon(app_icon) {
             log::warn!("Couldn't restore the Android launcher icon: {error:#}");
@@ -704,15 +970,24 @@ impl App {
         if app_icon != crate::appicon::CLASSIC {
             crate::appicon::sync_shortcuts(app_icon, backend.data_dir());
         }
-        crate::downloads::init(backend.data_dir(), &get("download_dir").unwrap_or_default());
+        crate::downloads::init(
+            backend.data_dir(),
+            &get("download_dir").unwrap_or_default(),
+            get("download_folder_per_list").is_some_and(|v| v == "1"),
+            crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
+        );
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
+        let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
+        backend.set_backup_stream(backup_stream);
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
         crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
         backend.set_hide_explicit(hide_explicit, restricted_mode);
+        let locale = crate::locale::Locale::from_codes(get("content_language").as_deref(), get("content_country").as_deref());
+        backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
@@ -742,6 +1017,8 @@ impl App {
             discord: discord_enabled.then(crate::discord::Discord::spawn).flatten(),
             discord_enabled,
             discord_sent: None,
+            discord_prefs: get("discord").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(),
+            artist_pics: HashMap::new(),
             remote: crate::remote::Remote::new(),
             remote_enabled,
             lastfm_user: crate::lastfm::user(),
@@ -750,6 +1027,7 @@ impl App {
             scrobble: None,
             resume_at: None,
             resume_counts: false,
+            resume_as_song: false,
             listened_at: 0,
             listenbrainz_user: crate::listenbrainz::user(),
             listenbrainz_token: String::new(),
@@ -760,6 +1038,8 @@ impl App {
             queue_source: None,
             played_title: None,
             play_pending: None,
+            link_pending: None,
+            link_preview: None,
             bg,
             page: Page::Home,
             start_page: start_choice,
@@ -772,6 +1052,9 @@ impl App {
             track_art: None,
             loading: false,
             load_failed: false,
+            offline: false,
+            online_check: None,
+            online_wait: ONLINE_WAIT_FIRST,
             search_text: String::new(),
             suggestions: Default::default(),
             suggest_sel: None,
@@ -798,8 +1081,13 @@ impl App {
             download_runs: Vec::new(),
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),
+            picked_cover: Default::default(),
             liked: HashSet::new(),
-            unliking: HashMap::new(),
+            download_liked: get("download_liked").is_some_and(|v| v == "1"),
+            kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            kept_queued: HashSet::new(),
+            ratings: Default::default(),
+            rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),
             find: Default::default(),
             account_name: None,
@@ -808,43 +1096,72 @@ impl App {
             channels_asked: None,
             switching_to: None,
             sidebar_cache: None,
+            pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            left_from: None,
+            picked: false,
             queue: Queue::new(match get("repeat").as_deref() {
                 Some("all") => Repeat::All,
                 Some("one") => Repeat::One,
                 _ => Repeat::Off,
             }),
             generation: 0,
+            gen_counter: 0,
+            staged: None,
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
-            normalize: get("normalize").is_none_or(|v| v == "1"),
+            normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
+            pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
+            skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
+            keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
+            backup_stream,
+            local_network: get("local_network").is_some_and(|v| v == "1"),
+            backup_prompt: BackupPrompt::default(),
+            reveal_backup_setting: false,
+            backup_setting_highlight_until: 0.0,
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
+            video_fill: get("video_fill").is_some_and(|v| v == "1"),
+            video_content: None,
+            video_content_at: 0.0,
             ambient_light: get("ambient_light").is_none_or(|v| v == "1"),
             glow: None,
             animated_covers: std::env::var_os("YTM_CANVAS").is_some() || get("animated_covers").is_some_and(|v| v == "1"),
             cover_clip: None,
+            clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
             hide_explicit,
             show_podcasts,
             show_comments,
             restricted_mode,
+            locale,
             playing_as: None,
             music_videos: Default::default(),
-            output_device: get("output_device").filter(|d| !d.is_empty()).map(|id| (id, get("output_device_name").unwrap_or_default())),
+            destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
+            destination_name: get("output_device_name").unwrap_or_default(),
             output_devices: Vec::new(),
+            language,
             updater: None,
+            storage: Default::default(),
             auto_update: get("auto_update").is_none_or(|v| v == "1"),
-            // A nightly build stays on nightlies until told otherwise.
-            update_nightly: get("update_channel").map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
+            // A nightly build stays on nightlies until told otherwise. In a Flatpak,
+            // Flatpak picks the version, so it's whichever this build is.
+            update_nightly: get("update_channel")
+                .filter(|_| !crate::update::flatpak())
+                .map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
+            tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
+            tray_click: None,
+            mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
             wgpu_renderer,
+            disable_rtss,
             app_icon,
             tray: None,
             window_title: "YT Music".to_owned(),
@@ -852,6 +1169,7 @@ impl App {
             notifier: None,
             notified: None,
             tray_failed: false,
+            tray_error: None,
             in_tray: false,
             tray_left_focus: false,
             exiting: false,
@@ -881,9 +1199,13 @@ impl App {
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: false,
+            smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
+            smart_seed: None,
             ended: false,
             seek_drag: None,
+            seek_wheel: seek_wheel::SeekWheel::default(),
             art_key: None,
+            art_uncovered: false,
             art_changed: -10.0,
             art_brightness: 0.0,
             accent: theme::RED,
@@ -896,27 +1218,45 @@ impl App {
             accent_source: AccentSource::from_key(&get("custom_accent").unwrap_or_default()),
             accent_controls: get("accent_controls").is_some_and(|v| v == "1"),
             anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
+            bg_speed: shell::load_factor(get("bg_speed"), shell::BG_SPEED),
+            bg_brightness: shell::load_factor(get("bg_brightness"), shell::BG_BRIGHTNESS),
+            anim_speed: shell::load_anim_speed(get("anim_speed")),
+            flat_bg: get("flat_bg").is_some_and(|v| v == "1"),
+            flat_color: get("flat_color").as_deref().and_then(crate::preset::hex),
             glass_on: get("glass_on").is_none_or(|v| v == "1"),
+            classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
+            visualizer: get("visualizer").is_some_and(|v| v == "1"),
+            dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
+            smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
+            seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
+            time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
-            // Older Android builds persisted their disabled default. Give the
-            // enabled-by-default transition its own setting on upgrade.
-            #[cfg(target_os = "android")]
-            crossfade: get("android_crossfade").is_none_or(|v| v == "1"),
-            #[cfg(not(target_os = "android"))]
+            gapless: get("gapless").is_none_or(|v| v == "1"),
             crossfade: get("crossfade").is_some_and(|v| v == "1"),
-            handoff: None,
+            handoff: false,
+            sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             eq_on: get("eq").is_some_and(|v| v == "1"),
             eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
             eq_no_clip: get("eq_no_clip").is_none_or(|v| v == "1"),
+            stereo: crate::audio::stereo::Settings {
+                crossfeed: get("crossfeed").map(|v| crate::audio::stereo::Crossfeed::from_key(&v)).unwrap_or_default(),
+                mono: get("mono").is_some_and(|v| v == "1"),
+                balance: get("balance").and_then(|v| v.parse::<i8>().ok()).unwrap_or(0).clamp(-100, 100),
+            },
             tempo_on: get("tempo").is_some_and(|v| v == "1"),
             speed: 1.0,
+            keep_pitch: get("keep_pitch").is_none_or(|v| v == "1"),
+            transpose: 0,
             segments: None,
             segment_skipped: f64::NEG_INFINITY,
+            ab_loop: None,
+            loop_sought: None,
             hotkeys,
             bg_time: 0.0,
+            layer_time: 0.0,
             last_frame: 0.0,
             search_rect: None,
             search_focused: false,
@@ -927,18 +1267,32 @@ impl App {
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             queue_open: false,
+            queue_w: shell::load_queue_w(get("queue_width")),
+            queue_float: None,
             row_drag: None,
+            settings_open: false,
             settings_tab: Default::default(),
             settings_query: String::new(),
+            settings_page: false,
+            palette: Default::default(),
             // Dev hook: the full screen layout, leaving the window where it is.
             fullscreen: dev_var("YTM_FAKE_FULLSCREEN").is_some(),
+            video_full: false,
             mini: mini::Mini::load(get),
             lyrics: None,
             lyrics_extras: None,
             extras_asked: None,
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
-            lyric_prefs: lyric_prefs::Prefs::load(&get),
+            quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
+            lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
+            full_rate_frame: false,
+            lyric_prefs: {
+                // Downloaded files' lyrics follow the same source order and picks.
+                let p = lyric_prefs::Prefs::load(&get);
+                p.share();
+                p
+            },
             lyric_view: Default::default(),
             lyric_clock: Default::default(),
             record_angle: 0.0,
@@ -946,8 +1300,12 @@ impl App {
             signing_in: Default::default(),
             transfer: transfer_handle,
             xfer: Default::default(),
+            recognize: crate::recognize::Recognizer::new(),
+            recognizing: Default::default(),
             jam: Default::default(),
             toast: None,
+            toast_after_unlike: None,
+            undo: None,
             actions: Vec::new(),
             dialog: None,
             share_pending: None,
@@ -959,6 +1317,7 @@ impl App {
         app.find.hide_explicit = hide_explicit;
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
+        app.load_kept_downloaded();
         // Settings › Open on: in place, not a visit (nothing to go back to), and without
         // the page transition.
         if start != Page::Home {
@@ -989,6 +1348,7 @@ impl App {
             Ok("library") => app.go(Page::Library(LibTab::Playlists)),
             Ok("artists") => app.go(Page::Library(LibTab::Artists)),
             Ok("uploads") => app.go(Page::Library(LibTab::Uploads)),
+            Ok("songs") => app.go(Page::Library(LibTab::Saved)),
             Ok("liked") => app.go(Page::Library(LibTab::Songs)),
             Ok("history") => app.go(Page::Library(LibTab::History)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
@@ -1002,13 +1362,14 @@ impl App {
             Ok(p) if p.starts_with("search:") => app.go(Page::Search(p[7..].to_owned())),
             _ => {}
         }
-        // YTM_UPLOAD=<file> uploads that file as if it had been picked.
-        if let Some(f) = std::env::var_os("YTM_UPLOAD") {
-            *app.picked_uploads.lock().unwrap() = Some(vec![f.into()]);
+        // YTM_UPLOAD=<file>[|<file>…] uploads those files as if they had been picked together.
+        if let Some(f) = std::env::var("YTM_UPLOAD").ok().filter(|f| !f.is_empty()) {
+            *app.picked_uploads.lock().unwrap() = Some(f.split('|').map(Into::into).collect());
         }
         // Dev hook: YTM_PROXY_INPUT=<address> opens Settings › Network on Custom with it typed in.
         if let Some(v) = dev_var("YTM_PROXY_INPUT") {
-            app.settings_tab = pages::SettingsTab::General;
+            app.settings_tab = pages::SettingsTab::Advanced;
+            app.settings_page = true;
             app.proxy_mode = crate::proxy::Setting::Custom(String::new());
             app.proxy_url = v.to_owned();
         }
@@ -1036,7 +1397,7 @@ impl App {
         if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
             .ok()
             .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
-            .filter(|c| c.logged_in == app.logged_in && !c.shelves.is_empty())
+            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && !c.shelves.is_empty())
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
         }
@@ -1046,8 +1407,18 @@ impl App {
         }
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
+        app.set_gapless();
+        app.audio.set_spectrum(app.visualizer);
         app.set_crossfade();
+        app.audio.set_pause_fade(app.pause_fade);
+        app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
+        app.audio.set_stereo(app.stereo);
+        // The saved repeat goes out now, not on the first frame: a widget can ask as soon
+        // as the name appears.
+        if let Some(m) = &mut app.media {
+            m.sync_modes(app.queue.shuffled(), app.queue.repeat);
+        }
         app
     }
 
@@ -1060,6 +1431,13 @@ impl App {
             p => p,
         };
         self.np_open = false;
+        // Settings opens over the page, which stays where it is.
+        if page == Page::Settings {
+            self.settings_open = true;
+            self.settings_query.clear();
+            return;
+        }
+        self.settings_open = false;
         if page == self.page {
             // Clicking the page you're on refreshes it.
             self.refresh();
@@ -1071,9 +1449,14 @@ impl App {
         self.page_loaded();
     }
 
-    fn nav_back(&mut self) {
-        if self.np_open {
+    /// In full screen, back leaves it, as Esc does.
+    fn nav_back(&mut self, ctx: &egui::Context) {
+        if self.fullscreen {
+            self.set_fullscreen(ctx, false);
+        } else if self.np_open {
             self.np_open = false;
+        } else if self.settings_open {
+            self.settings_open = false;
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
@@ -1091,7 +1474,7 @@ impl App {
     /// it is until the new data arrives. Unlike a visit, it also reloads a list kept from
     /// the last few minutes and the search already shown.
     fn refresh(&mut self) {
-        let liked_out = self.page == Page::Library(LibTab::Songs) && !self.logged_in;
+        let liked_out = matches!(self.page, Page::Library(LibTab::Songs | LibTab::Saved)) && !self.logged_in;
         if let Some(id) = self.page_list().filter(|_| !liked_out).map(str::to_owned)
             && let Some(s) = self.lists.load(&id, matches!(self.page, Page::Album(_)), false)
         {
@@ -1111,18 +1494,27 @@ impl App {
         self.page_changed = changed;
     }
 
-    /// Start the page transition and (re)load the page's data. Every page refreshes on
-    /// each visit (things change outside the app: likes, other devices, new releases),
-    /// showing the cached copy meanwhile.
-    fn page_loaded(&mut self) {
-        self.page_changed = -1.0; // stamped with the frame time on the next pass
-        // The search box holds the query of the search page you're on, and is empty elsewhere.
+    /// The search box holds the query of the search page you're on, and is empty elsewhere.
+    fn reset_search(&mut self) {
         self.search_text = match &self.page {
             Page::Search(q) => q.clone(),
             _ => String::new(),
         };
         self.suggestions = Default::default();
         self.suggest_sel = None;
+    }
+
+    /// Start the page transition and (re)load the page's data. Every page refreshes on
+    /// each visit (things change outside the app: likes, other devices, new releases),
+    /// showing the cached copy meanwhile.
+    fn page_loaded(&mut self) {
+        self.page_changed = -1.0; // stamped with the frame time on the next pass
+        // A page asked for afresh checks whether it's back soon again.
+        self.online_check = None;
+        self.online_wait = ONLINE_WAIT_FIRST;
+        self.reset_search();
+        // A page still looked up from a link isn't the newest place to go any more.
+        self.link_pending.take_if(|l| matches!(l, Link::Resolve(_)));
         self.settings_query.clear();
         // Choosing a transfer match lasts while searching; any other page ends it.
         if !matches!(self.page, Page::Search(_)) {
@@ -1153,6 +1545,12 @@ impl App {
                 }
                 None
             }
+            Page::Library(LibTab::Saved) => {
+                if self.logged_in {
+                    self.visit_list(LIBRARY_SONGS, false);
+                }
+                None
+            }
             // On this computer: no request, and the files are read again on each visit.
             Page::Library(LibTab::Downloads) => {
                 self.read_downloads();
@@ -1172,6 +1570,7 @@ impl App {
             Page::Library(LibTab::History) => self.history.is_some(),
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
+            Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
             Page::Library(LibTab::Downloads) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
@@ -1179,6 +1578,7 @@ impl App {
         let coming = self.page_list().is_some_and(|id| self.lists.loading(id));
         self.loading = (req.is_some() || coming) && !cached;
         self.load_failed = false;
+        self.offline = false;
         match req {
             Some(Req::Library) => self.request_library(),
             Some(r) => self.backend.request(r),
@@ -1209,6 +1609,7 @@ impl App {
         match &self.page {
             Page::Album(id) | Page::Playlist(id) => Some(id),
             Page::Library(LibTab::Songs) => Some(LIKED_MUSIC),
+            Page::Library(LibTab::Saved) => Some(LIBRARY_SONGS),
             _ => None,
         }
     }
@@ -1268,10 +1669,43 @@ impl App {
     /// Back to the cover after a video had the background.
     fn restore_art(&mut self) {
         if self.look().background.video_backdrop
-            && let (Some(bg), Some(art)) = (&self.bg, &self.track_art)
+            && let Some(art) = self.cover_colours().cloned()
+            && let Some(bg) = &self.bg
         {
-            bg.set_live(art.clone());
             self.art_brightness = art.brightness;
+            bg.set_live(art);
+        }
+    }
+
+    /// The colours of the cover on screen: the animated cover's while it's up, else the
+    /// still cover's (when it's the song playing's).
+    fn cover_colours(&self) -> Option<&crate::art::Art> {
+        let id = self.current_id()?;
+        self.cover_clip
+            .as_ref()
+            .filter(|c| c.id == id && c.showing())
+            .and(self.clip_art.as_ref())
+            .filter(|(clip, _)| clip == id)
+            .map(|(_, art)| art)
+            .or_else(|| self.track_art.as_ref().filter(|_| self.art_key.as_deref() == Some(id)))
+    }
+
+    /// The accent and background to [`Self::cover_colours`], crossfading there.
+    fn show_cover_colours(&mut self, now: f64) {
+        let Some(art) = self.cover_colours().cloned() else { return };
+        self.accent = art.accent;
+        self.art_brightness = art.brightness;
+        if let Some(bg) = &self.bg {
+            bg.set_art(art);
+        }
+        self.art_changed = now;
+    }
+
+    /// The animated cover stops (Now playing closed, the window hidden): the colours go
+    /// back to the still cover's if they were its.
+    fn drop_cover_clip(&mut self, now: f64) {
+        if self.cover_clip.take().is_some_and(|c| c.showing() && self.clip_art.as_ref().is_some_and(|(id, _)| *id == c.id)) {
+            self.show_cover_colours(now);
         }
     }
 
@@ -1281,7 +1715,28 @@ impl App {
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
-        self.toast = Some((msg.into(), -1.0));
+        let msg = without_urls(msg.into());
+        if !self.pending_unlikes().is_empty() {
+            self.toast_after_unlike = Some(msg);
+            return;
+        }
+        self.settle();
+        self.toast_after_unlike = None;
+        self.toast = Some((msg, -1.0));
+    }
+
+    /// How long the toast stays before it fades: long enough to reach its Undo, if it has one.
+    fn toast_hold(&self) -> f32 {
+        let secs = self.look().app.toast_look.secs.max(1.5);
+        if self.undo.is_some() { secs.max(7.0) } else { secs }
+    }
+
+    /// Settings › Storage's Clear cache, once asked. An update that's downloading or
+    /// waiting to install keeps its files.
+    fn clear_cache(&mut self, ctx: &egui::Context) {
+        use crate::update::State;
+        let keep_updates = self.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
+        self.storage.clear(ctx, self.backend.data_dir(), keep_updates);
     }
 
 
@@ -1301,6 +1756,11 @@ fn phone_portrait(screen: egui::Rect) -> bool {
     cfg!(target_os = "android") && screen.width() < 670.0 && screen.height() >= 390.0
 }
 
+fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
+    let previous = std::mem::replace(was_focused, focused);
+    focused && !previous
+}
+
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1314,21 +1774,34 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+        // Before anything is timed this frame: toasts and the recognize window expire here.
+        theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
+        let focused = ctx.input(|i| i.focused);
+        let refocused = window_refocused(&mut self.was_focused, focused);
+        if refocused && self.ratings.refresh_if_stale(now) {
+            // Refresh Liked Music too. Its entries stand in for individual rating reads.
+            self.request_liked(false);
+        }
         self.sync_look();
         self.pump(ctx, now);
         #[cfg(target_os = "android")]
         mobile::take_search(self);
+        self.sync_sleep();
+        self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
         }
         self.skip_segments(ctx, now);
+        self.keep_looping(ctx);
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         if let Some(m) = &mut self.media {
+            // Play and pause from the OS skip the frame while they'd do what `toggle` does.
+            m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
             // Not for a song shown without loading, while the last one may still be stopping.
             if self.resume_at.is_none() {
                 m.sync_length(self.audio.status.stream_duration(self.generation));
@@ -1338,14 +1811,16 @@ impl eframe::App for App {
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }
+            m.sync_modes(self.queue.shuffled(), self.queue.repeat);
         }
         // No sleep while playing, and the screen stays on for a video on show: this song's
-        // (picture in picture keeps the last one's player for a song after it).
+        // (picture in picture keeps the last one's player for a song after it), or for
+        // any song with Settings › Playback › Keep the screen on while music plays.
         let video = self.shown_video().is_some_and(|t| {
             self.video.as_ref().is_some_and(|(id, p)| *id == t.id && p.as_ref().is_some_and(|p| !p.failed()))
         });
         if let Some(a) = &mut self.awake {
-            a.set(crate::awake::Keep::of(playing, video));
+            a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
         }
         self.request_lyric_extras();
         // Upload: files from the picker, or dropped onto the window.
@@ -1355,11 +1830,12 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         transfer::poll(self, ctx, now);
+        let wayland = integrations::is_wayland(frame);
         if crate::deeplink::take_show() {
-            self.show_window(ctx);
+            self.bring_back(ctx, wayland);
         }
         for code in crate::deeplink::take() {
-            self.show_window(ctx);
+            self.bring_back(ctx, wayland);
             jam::open_link(self, code);
         }
         for a in std::mem::take(&mut self.actions) {
@@ -1370,7 +1846,9 @@ impl eframe::App for App {
             mobile::system_back(self, ctx);
         }
         jam::tick(self);
+        self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
+        self.dev_skip(ctx, now);
         if self.page_changed < 0.0 {
             self.page_changed = now;
         }
@@ -1417,7 +1895,7 @@ impl eframe::App for App {
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
         if self.window_hidden || self.mini.busy() {
-            self.cover_clip = None;
+            self.drop_cover_clip(now);
         }
         // Picture in picture goes on with the video, on the way there and back included.
         if (self.window_hidden || (self.mini.busy() && !mini::video_active())) && self.video.take().is_some() {
@@ -1427,10 +1905,10 @@ impl eframe::App for App {
         }
         self.sync_remote(ctx);
         self.sync_tempo();
-        self.sync_discord();
+        self.sync_discord(ctx);
         self.sync_song_notification(ctx);
         self.sync_scrobbles();
-        self.sync_server_queue(ctx, now);
+        self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
             song: self.current_id().map(str::to_owned),
@@ -1439,17 +1917,34 @@ impl eframe::App for App {
             playing: self.playing() || self.buffering,
         };
         ctx.data_mut(|d| d.insert_temp(widgets::NowPlaying::id(), np));
+        let hold = f64::from(self.toast_hold()) + theme::secs(0.4);
+        let toast_hovered = !self.window_hidden && shell::toast_hovered(ctx);
         if let Some((_, t)) = &mut self.toast {
             if *t < 0.0 {
                 *t = now;
-            } else if now - *t > 4.5 {
+            } else if toast_hovered && now - *t > 0.25 {
+                // The toast stays available while its Undo is under the pointer.
+                *t = now - 0.25;
+            } else if now - *t > hold {
                 self.toast = None;
             }
         }
+        if self.toast.is_none() {
+            self.settle();
+            if let Some(msg) = self.toast_after_unlike.take() {
+                self.toast = Some((msg, now));
+                ctx.request_repaint();
+            }
+        } else if self.undo.is_some() {
+            // Its time runs out even with the window hidden, when nothing else draws.
+            ctx.request_repaint_after(Duration::from_secs(1));
+        }
+        recognize::tick(self, ctx);
         // Frame pacing: idle costs nothing. The background drifts slowly, so ~15 fps
         // reads as smooth on pages; the now-playing view and a page showing the playing
         // row's bars run at 30 fps, and the synced lyrics ask for 60 while they animate
-        // (the karaoke sweep must be smooth). Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
+        // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
@@ -1461,7 +1956,7 @@ impl eframe::App for App {
         } else if playing && widgets::equalizer_shown(ctx) {
             // The playing row's bars need a steady, full rate to read as smooth.
             pace::repaint_after(ctx, Duration::from_millis(16));
-        } else if playing && self.anim_bg && shell::pages_bg_moves(self.look()) {
+        } else if playing && self.anim_bg && !self.flat_bg && shell::pages_bg_moves(self.look()) {
             pace::repaint_after(ctx, Duration::from_millis(66));
         } else if playing || self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -1471,8 +1966,24 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
+        // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
+        // emptied under it) leaves full screen too, or the window would stay full screen
+        // with nothing in it (#239).
+        if self.fullscreen && !(self.np_open && self.current().is_some()) && dev_var("YTM_FAKE_FULLSCREEN").is_none() {
+            self.set_fullscreen(&ctx, false);
+        }
+        self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
+        self.sync_ratings(&ctx, now);
+        recognize::popout(self, &ctx);
+        // In the tray, or minimized: nothing would be seen, so nothing is drawn. eframe skips
+        // a minimized window itself, but not one hidden in the tray (it can't tell on Windows
+        // or X11), and would otherwise draw the whole window, background and glass included,
+        // for every frame the player asks for. The player's bookkeeping is all in `logic`.
+        if self.window_hidden {
+            return;
+        }
         let screen = ctx.content_rect();
         let phone = phone_portrait(screen);
         #[cfg(target_os = "android")]
@@ -1501,23 +2012,33 @@ impl eframe::App for App {
         let layout = self.mini.layout(&ctx);
         // Only the player bar shows the window's material once the pages are covered.
         crate::backdrop::follow(crate::backdrop::shows() && !self.mini.pill_showing(), light && (np < 1.0 || layout != mini::Layout::Full));
+        #[cfg(target_os = "linux")]
+        theme::sync_window_theme(&ctx, self.light_pages(&ctx));
         // The installed fonts arrived: the theme's can be loaded now. Not the first frame,
         // which is applying anyway and adds a texture loader.
         if self.chrome_applied.is_some() && theme::fonts_became_ready() {
             self.chrome_applied = Some(String::new());
         }
-        if self.chrome_applied.as_deref() != Some(look.id.as_str()) {
+        // With the lyrics look picked from another theme, whose font may be another too.
+        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
             }
-            theme::apply_chrome(&ctx, look);
-            self.chrome_applied = Some(look.id.clone());
+            theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look));
+            self.chrome_applied = Some(chrome);
         }
         let accent = self.accent_color();
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
         // How far each album or playlist being downloaded has got, for its cover's veil.
         let progress: Arc<Vec<(String, f32)>> = Arc::new(self.download_runs.iter().filter(|r| !r.title.is_empty()).map(|r| (r.key.clone(), r.done as f32 / r.total.max(1) as f32)).collect());
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("download-progress"), progress));
+        // The playlists kept downloaded, for the mark on their rows and cards.
+        let kept: Arc<Vec<String>> = Arc::new(match self.logged_in {
+            true => self.kept_downloaded.iter().cloned().chain(self.download_liked.then(|| lists::LIKED_MUSIC.to_owned())).collect(),
+            false => Vec::new(),
+        });
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("kept-downloaded"), kept));
         // The file can change with nothing else going on here.
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
@@ -1526,8 +2047,10 @@ impl eframe::App for App {
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
         let covered = !self.fullscreen && np >= 1.0;
-        let bar_strip = egui::Rect::from_min_max(egui::pos2(screen.left(), screen.bottom() - self.bar_height()), screen.max);
         titlebar::set_fullscreen(&ctx, self.fullscreen);
+        titlebar::set_classic(&ctx, self.classic_titlebar);
+        // Mid-switch to or from the mini player, the frame stays as it is.
+        titlebar::sync(&ctx, (layout != mini::Layout::Blank).then_some(layout == mini::Layout::Full));
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {
@@ -1545,7 +2068,7 @@ impl eframe::App for App {
             return;
         }
         if layout != mini::Layout::Full {
-            shell::background(self, ui, screen, now, None);
+            shell::background(self, ui, screen, now);
             if layout == mini::Layout::Mini {
                 mini::strip(self, ui, now);
                 titlebar::resize_sides(&ctx);
@@ -1556,12 +2079,12 @@ impl eframe::App for App {
             dev_screenshot(&ctx, now);
             return;
         }
-        // Full-screen now playing paints over all of it.
-        if self.fullscreen && np >= 1.0 {
+        // Now playing all the way up paints over all of it, under the player bar too.
+        if np >= 1.0 {
             // Not drawn, but now playing's own backdrop runs on the same clock.
             shell::background_clock(self, now);
         } else {
-            shell::background(self, ui, screen, now, covered.then_some(bar_strip));
+            shell::background(self, ui, screen, now);
             #[cfg(target_os = "android")]
             if phone && self.page == Page::Home && !light && !covered && !self.fullscreen {
                 let viewport = ctx.viewport_rect();
@@ -1572,13 +2095,6 @@ impl eframe::App for App {
                 let tint = theme::with_alpha(Color32::from_rgb(26, 54, 61), alpha);
                 shell::vgradient(&painter, band, tint, Color32::TRANSPARENT);
             }
-        }
-        if !self.fullscreen && np >= 0.5 {
-            // What shows around and through the player bar carries on from now playing above it,
-            // from the moment the bar turns dark: a light bar keeps the page under it.
-            let pages = theme::set_mode(&ctx, false);
-            nowplaying::backdrop(self, ui, screen, bar_strip, now, false);
-            theme::set_mode(&ctx, pages);
         }
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.
@@ -1592,6 +2108,14 @@ impl eframe::App for App {
                 .show(ui, |ui| mobile::nav(self, ui));
         }
         let mut floating_slot = None;
+        // While now playing is up or on its way, it's one sheet over the whole window, the
+        // part under the player bar included. The bar then goes on a layer of its own, kept
+        // just above it, so the sheet slides up behind the bar instead of over it.
+        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+            let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
+            ctx.set_sublayer(nowplaying::layer(), bar);
+            bar
+        });
         if !(self.fullscreen || phone && self.np_open) {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = !phone && look.chrome.player_bar == crate::preset::PlayerBar::Floating;
@@ -1612,7 +2136,8 @@ impl eframe::App for App {
             };
             egui::Panel::bottom("player").resizable(false)
                 .exact_size(if phone && self.current().is_none() { 0.0 } else { self.bar_height() })
-                .frame(frame)
+                // Over now playing its fill goes on the bar's own layer, with the rest of it.
+                .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
                 .show_separator_line(false)
                 .show(ui, |ui| {
                     if bar_light != light {
@@ -1628,17 +2153,29 @@ impl eframe::App for App {
                         mobile::player(self, ui);
                         return;
                     }
-                    shell::player_bar(self, ui, now)
+                    match over_np {
+                        Some(layer) => {
+                            let r = ui.max_rect();
+                            let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                            bar.painter().add(frame.paint(r));
+                            bar_layer_state(&ctx, layer, r);
+                            shell::player_bar(self, &mut bar, now)
+                        }
+                        None => shell::player_bar(self, ui, now),
+                    }
                 });
             theme::set_mode(&ctx, pages);
         }
+        self.queue_float = None;
         if !self.fullscreen && !covered {
             use crate::preset::SidebarStyle;
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
             // The logo's row is 32 points tall.
-            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0), bottom: 16 };
+            // On macOS it starts below the traffic lights, which have the top row to themselves.
+            let below = titlebar::below_lights(&ctx) as i8;
+            let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
             let side_frame = match app_style.sidebar {
                 SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
@@ -1648,16 +2185,18 @@ impl eframe::App for App {
                     .fill(theme::panel(side_alpha.max(0.3)))
                     .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
                     .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
-                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10, bottom: 10 })
+                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
+            // As wide as it's drawn: the rail's width once collapsed.
+            let side_w = if phone { 0.0 } else { shell::sidebar_w(self) - (shell::sidebar_w(self) - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx) };
             if !phone {
             egui::Panel::left("nav").resizable(false)
-                .exact_size(shell::sidebar_w(self) - (shell::sidebar_w(self) - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx))
+                .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
                 .show(ui, |ui| {
-                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light), self.bg.as_ref()) {
+                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
                         // The cover's blur showing through the top of the sidebar, fading out.
                         let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
                         let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
@@ -1670,9 +2209,11 @@ impl eframe::App for App {
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
-                // No room to give it without crushing the page: it floats over that instead.
-                let width = 340.0_f32.min(screen.width());
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - width * q, screen.top()), egui::vec2(width, screen.height() - self.bar_height() - if phone { 55.0 } else { 0.0 }));
+                // No room to give it without crushing the page: it floats over that instead,
+                // no wider than its default, since it has no edge to drag narrower here.
+                let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
+                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height() - if phone { 55.0 } else { 0.0 }));
+                self.queue_float = Some(r);
                 egui::Area::new(egui::Id::unique("queue-float")).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
@@ -1683,11 +2224,18 @@ impl eframe::App for App {
                     shell::queue_drawer(self, &mut inner);
                 });
             } else if q > 0.01 {
-                egui::Panel::right("queue").resizable(false)
-                    .exact_size(340.0 * q)
+                // As wide as it was dragged, leaving the page room beside it.
+                let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
+                let w = shell::queue_w(self, room);
+                let panel = egui::Panel::right("queue").resizable(false)
+                    .exact_size(w * q)
                     .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
+                // Once it's all the way out: the left edge drags.
+                if q >= 1.0 {
+                    shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
+                }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
@@ -1736,7 +2284,12 @@ impl eframe::App for App {
                 });
         }
         if let Some(r) = floating_slot {
-            let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
+            let mut builder = egui::UiBuilder::new().max_rect(r);
+            if let Some(layer) = over_np {
+                builder = builder.layer_id(layer);
+                bar_layer_state(&ctx, layer, shell::floating_rect(self.look(), r));
+            }
+            let mut bar = ui.new_child(builder);
             bar.set_clip_rect(screen);
             let pages = theme::set_mode(&ctx, bar_light);
             if bar_light != light {
@@ -1745,17 +2298,27 @@ impl eframe::App for App {
             shell::floating_bar(self, &mut bar, r, now);
             theme::set_mode(&ctx, pages);
         }
+        // Settings, over the pages; the player bar below it stays in reach. Now playing
+        // opening over it closes it.
+        if self.np_open {
+            self.settings_open = false;
+        }
+        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
-        } else if self.cover_clip.take().is_some() || self.video.take().is_some() {
+        } else if self.cover_clip.is_some() || self.video.is_some() {
             // Now playing's closed, and its own cleanup only runs while it's drawn.
+            self.drop_cover_clip(now);
+            self.video = None;
             self.video_frame = None;
             self.glow = None;
             self.restore_art();
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
+        palette::show(self, &ctx);
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
@@ -1766,8 +2329,11 @@ impl eframe::App for App {
             ctx.copy_text(url);
         }
         shell::suggestions(self, &ctx);
+        recognize::inline(self, &ctx);
         shell::toast(self, &ctx, now);
 
+        // Full screen may have come or gone this frame, and the buttons go with it.
+        titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::window_buttons(&ctx);
         titlebar::resize_edges(&ctx);
         // Back from the mini player.
@@ -1782,8 +2348,6 @@ impl eframe::App for App {
         theme::set_mode(&ctx, light);
     }
 
-    /// Dev hook: `YTM_FAKE_POINTER=x,y` parks a synthetic pointer there, for testing
-    /// hover behaviour without touching the real mouse.
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
@@ -1803,45 +2367,22 @@ impl eframe::App for App {
             });
             touch_scroll::input(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
         }
-        // Dev hook: YTM_FAKE_WHEEL="secs,notches" injects one wheel event, for testing.
-        if let Some((at, n)) = dev_var("YTM_FAKE_WHEEL").and_then(|v| {
-            let (a, n) = v.split_once(',')?;
-            Some((a.parse::<f64>().ok()?, n.parse::<f32>().ok()?))
-        }) {
-            let fired = egui::Id::unique("dev-wheel-fired");
-            let t = raw.time.unwrap_or(0.0);
-            if t >= at && !ctx.data(|d| d.get_temp::<bool>(fired).unwrap_or(false)) {
-                ctx.data_mut(|d| d.insert_temp(fired, true));
-                raw.events.push(egui::Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Line,
-                    delta: egui::vec2(0.0, -n),
-                    phase: egui::TouchPhase::Move,
-                    modifiers: egui::Modifiers::NONE,
-                    source: egui::MouseWheelSource::Wheel,
-                });
-            } else if t < at {
-                ctx.request_repaint_after(Duration::from_millis(100));
-            }
-        }
+        row_drag::note_pointer(ctx, &raw.events);
         // Dev hook: YTM_LOG_WHEEL=1 logs the wheel events the window sends.
         if dev_var("YTM_LOG_WHEEL").is_some() {
             for e in raw.events.iter().filter(|e| matches!(e, egui::Event::MouseWheel { .. })) {
                 log::info!("wheel t={:.3} {e:?}", raw.time.unwrap_or(0.0));
             }
         }
+        // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
+        self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
+        self.wheel.smooth = self.smooth_scroll;
         if self.wheel.filter(&mut raw.events, raw.time.unwrap_or(0.0), raw.predicted_dt, viewport_h) {
             ctx.request_repaint();
         }
         #[cfg(not(target_os = "android"))]
-        frame_pace(raw);
-        if let Some((x, y)) = dev_var("YTM_FAKE_POINTER").and_then(|v| {
-            let (x, y) = v.split_once(',')?;
-            Some((x.trim().parse::<f32>().ok()?, y.trim().parse::<f32>().ok()?))
-        }) {
-            raw.events.retain(|e| !matches!(e, egui::Event::PointerMoved(_) | egui::Event::PointerGone));
-            raw.events.push(egui::Event::PointerMoved(egui::pos2(x, y)));
-        }
+        frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
     }
 
     /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
@@ -1855,7 +2396,7 @@ impl eframe::App for App {
         // in points at this zoom. Everything else in egui's memory starts fresh.
         storage.set_string("egui", format!("(options:(zoom_factor:{:?}))", self.zoom));
         if std::env::var_os("YTM_MUTE").is_none() {
-            storage.set_string("volume", self.audio.volume().to_string());
+            storage.set_string("volume", self.audio.own_volume().to_string());
         }
         let repeat = match self.queue.repeat {
             Repeat::Off => "off",
@@ -1865,6 +2406,7 @@ impl eframe::App for App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
+        storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
@@ -1872,25 +2414,37 @@ impl eframe::App for App {
             playlists: self.library.as_ref().map(|l| l.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default(),
         });
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
-        storage.set_string("normalize", b(self.normalize));
+        storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
+        storage.set_string("pause_fade", b(self.pause_fade));
+        storage.set_string("skip_silence", b(self.skip_silence));
+        storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
+        storage.set_string("backup_stream", b(self.backup_stream));
+        storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
         storage.set_string("video_quality", self.video_quality.to_string());
+        storage.set_string("video_fill", b(self.video_fill));
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
         storage.set_string("hide_explicit", b(self.hide_explicit));
+        self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
+        storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));
+        storage.set_string("content_language", self.locale.hl.to_owned());
+        storage.set_string("content_country", self.locale.gl.to_owned());
         let folder = crate::downloads::folder();
         storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
-        let (device, device_name) = self.output_device.clone().unzip();
-        storage.set_string("output_device", device.unwrap_or_default());
-        storage.set_string("output_device_name", device_name.unwrap_or_default());
+        storage.set_string("download_folder_per_list", b(crate::downloads::per_list()));
+        storage.set_string("download_lyrics", crate::downloads::file_lyrics().key().to_owned());
+        storage.set_string("output_device", self.destination.key());
+        storage.set_string("output_device_name", self.destination_name.clone());
+        storage.set_string("language", self.language.clone().unwrap_or_default());
         storage.set_string("auto_update", b(self.auto_update));
         storage.set_string("update_channel", if self.update_nightly { "nightly" } else { "stable" }.to_owned());
         // eframe has just saved the window's geometry. Minimized or in the tray that's
@@ -1909,6 +2463,8 @@ impl eframe::App for App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("tray_click_plays", b(self.tray_click_plays));
+        storage.set_string("mini_x11", b(self.mini_x11));
         storage.set_string("song_notifications", b(self.song_notifications));
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
@@ -1921,6 +2477,7 @@ impl eframe::App for App {
             storage.set_string("update_seen", v.clone());
         }
         storage.set_string(DISCORD_ENABLED_KEY, b(self.discord_enabled));
+        storage.set_string("discord", serde_json::to_string(&self.discord_prefs).unwrap_or_default());
         storage.set_string("remote_enabled", b(self.remote_enabled));
         storage.set_string("default_theme", b(false));
         if dev_var("YTM_APPEARANCE").is_none() {
@@ -1935,34 +2492,60 @@ impl eframe::App for App {
         }
         storage.set_string("accent_controls", b(self.accent_controls));
         storage.set_string("anim_bg", b(self.anim_bg));
+        storage.set_string("queue_width", format!("{:.0}", self.queue_w));
+        storage.set_string("bg_speed", format!("{:.2}", self.bg_speed));
+        storage.set_string("bg_brightness", format!("{:.2}", self.bg_brightness));
+        storage.set_string("anim_speed", shell::save_anim_speed(self.anim_speed));
+        storage.set_string("flat_bg", b(self.flat_bg));
+        if let Some(c) = self.flat_color {
+            storage.set_string("flat_color", format!("#{:02x}{:02x}{:02x}", c.r(), c.g(), c.b()));
+        }
         storage.set_string("glass_on", b(self.glass_on));
+        storage.set_string("classic_titlebar", b(self.classic_titlebar));
         storage.set_string("reactive_bg", b(self.reactive_bg));
+        storage.set_string("visualizer", b(self.visualizer));
+        storage.set_string("dim_bright", b(self.dim_bright));
+        storage.set_string("smooth_scroll", b(self.smooth_scroll));
+        storage.set_string("seek_knob_always", b(self.seek_knob_always));
+        storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
-        #[cfg(target_os = "android")]
-        storage.set_string("android_crossfade", b(self.crossfade));
-        #[cfg(not(target_os = "android"))]
+        storage.set_string("download_liked", b(self.download_liked));
+        storage.set_string("kept_downloaded", serde_json::to_string(&self.kept_downloaded).unwrap_or_default());
+        storage.set_string("gapless", b(self.gapless));
         storage.set_string("crossfade", b(self.crossfade));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));
+        storage.set_string("crossfeed", self.stereo.crossfeed.key().to_owned());
+        storage.set_string("mono", b(self.stereo.mono));
+        storage.set_string("balance", self.stereo.balance.to_string());
         storage.set_string("tempo", b(self.tempo_on));
+        storage.set_string("keep_pitch", b(self.keep_pitch));
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("show_trans", b(self.show_trans));
+        storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
+        storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));
         // Background test runs mustn't change the listener's sources or per-song picks.
         if std::env::var_os("YTM_BACKGROUND").is_none() || std::env::var_os("YTM_SAVE_SESSION").is_some() {
             self.lyric_prefs.save(storage);
         }
         storage.set_string("np_art", b(self.np_tab == NpTab::Art));
-        // Background test runs leave the user's real "last song" alone unless asked.
+        // Background test runs leave the user's real "last song" alone unless asked, and
+        // where long tracks were left.
         let test_run = std::env::var_os("YTM_BACKGROUND").is_some() && std::env::var_os("YTM_SAVE_SESSION").is_none();
         if let Some(s) = self.session_json().filter(|_| !test_run) {
             storage.set_string(SESSION_KEY, s);
         }
+        if !test_run {
+            self.note_where_left();
+            storage.set_string("resume_points", serde_json::to_string(&self.resume).unwrap_or_default());
+        }
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.settle_now();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
@@ -1989,17 +2572,27 @@ const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
 /// asks for more: frames wait for 60 fps unless the listener is doing something that wants
-/// every frame (clicking, typing, scrolling).
+/// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
+/// run at the screen's rate.
 #[cfg(not(target_os = "android"))]
-fn frame_pace(raw: &egui::RawInput) {
+fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
     use egui::Event as E;
-    static LAST: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
-    let mut last = LAST.lock().unwrap();
-    let acting = raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
-    if !acting && let Some(wait) = last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
+    struct State {
+        last: Option<std::time::Instant>,
+        geometry: Option<(Option<egui::Rect>, Option<egui::Rect>)>,
+    }
+    static STATE: std::sync::Mutex<State> = std::sync::Mutex::new(State { last: None, geometry: None });
+    let mut state = STATE.lock().unwrap();
+    let geometry = (raw.screen_rect, raw.viewport().outer_rect);
+    let geometry_changed = state.geometry.replace(geometry).is_some_and(|g| g != geometry);
+    let acting = full_rate
+        || geometry_changed
+        || mini::moving()
+        || raw.events.iter().any(|e| matches!(e, E::PointerButton { .. } | E::MouseWheel { .. } | E::Key { .. } | E::Text(_) | E::Ime(_) | E::Zoom(_) | E::Touch { .. }));
+    if !acting && let Some(wait) = state.last.and_then(|l| Duration::from_millis(16).checked_sub(l.elapsed())) {
         std::thread::sleep(wait);
     }
-    *last = Some(std::time::Instant::now());
+    state.last = Some(std::time::Instant::now());
 }
 
 /// Start this exe again once this process has saved and exited.
@@ -2013,8 +2606,21 @@ fn relaunch() {
 #[derive(serde::Serialize, serde::Deserialize)]
 pub(super) struct HomeCache {
     pub logged_in: bool,
+    /// The Song info language and country it came in (older caches: English, US).
+    #[serde(default = "english")]
+    pub hl: String,
+    #[serde(default = "us")]
+    pub gl: String,
     pub chips: Vec<crate::model::Chip>,
     pub shelves: Vec<crate::model::Shelf>,
+}
+
+fn english() -> String {
+    crate::locale::ENGLISH.hl.to_owned()
+}
+
+fn us() -> String {
+    crate::locale::ENGLISH.gl.to_owned()
 }
 
 impl HomeCache {
@@ -2067,6 +2673,20 @@ struct Session {
     /// for the current song): the position is its.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     playing_as: Option<Track>,
+    /// Shuffled: the order to go back to, so shuffle is still on after a restart.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    unshuffled: Option<Vec<String>>,
+    /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    mixed: Vec<String>,
+}
+
+/// When the sleep timer pauses: at a moment (the audio thread pauses then, see
+/// `AudioCmd::SleepAt`), or once the song playing ends, holding the next one at its start.
+#[derive(Clone, Copy, PartialEq)]
+enum Sleep {
+    At(std::time::Instant),
+    SongEnd,
 }
 
 /// The song version playing in place of the music video `listed`, in play `generation`;
@@ -2077,6 +2697,15 @@ struct PlayingAs {
     song: Track,
 }
 
+/// The next track staged into the audio engine for gapless handoff behind `after`.
+struct StagedNext {
+    after: u64,
+    generation: u64,
+    repeat_one: bool,
+    want_song: bool,
+    track: Track,
+    song: Option<Track>,
+}
 
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),
 /// leaving the player bar partly off-screen. Once at startup, maximize instead.
@@ -2127,22 +2756,8 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
 }
 
-/// Fisher-Yates with a clock-seeded xorshift; shuffling doesn't need a real RNG crate.
-pub fn shuffle<T>(v: &mut [T]) {
-    let mut x = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0x9e37_79b9_7f4a_7c15, |d| d.as_nanos() as u64)
-        | 1;
-    for i in (1..v.len()).rev() {
-        x ^= x << 13;
-        x ^= x >> 7;
-        x ^= x << 17;
-        v.swap(i, (x % (i as u64 + 1)) as usize);
-    }
-}
-
-/// Whether this is the installed or the portable app, or the .deb or the Arch package
-/// (which only say a new version is out): updates only apply there. It
+/// Whether this is the installed or the portable app, or the .deb, the Arch package or
+/// a Flatpak (which only say a new version is out): updates only apply there. It
 /// can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     if cfg!(target_os = "android") { return false; }
@@ -2152,6 +2767,109 @@ fn updatable() -> bool {
 
 pub fn fmt_time(secs: u32) -> String {
     format!("{}:{:02}", secs / 60, secs % 60)
+}
+
+/// The time still to go ("-0:51"), with `left` and a length to count down from. Whole
+/// seconds of both, so the time so far and the time left add up to the length; never
+/// past it.
+fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
+    (left && total > 0.0).then(|| format!("-{}", fmt_time((total as u32).saturating_sub(pos as u32))))
+}
+
+/// The right end of a time split along a seek bar: the song's length, or with `left` the
+/// time still to go ("0:36 ... -0:51").
+pub fn fmt_end(pos: f32, total: f32, left: bool) -> String {
+    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(total as u32))
+}
+
+/// A running time as one label: "0:36 / 1:27", or with `left` the time still to go of
+/// the length ("-0:51 / 1:27"), so one side runs and the other stays put either way.
+pub fn fmt_running(pos: f32, total: f32, left: bool) -> String {
+    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(total as u32))
+}
+
+/// While a page says YouTube Music can't be reached, the first check whether it can be
+/// again, seconds after it said so, and the longest wait between checks (#366).
+const ONLINE_WAIT_FIRST: f64 = 5.0;
+const ONLINE_WAIT_MOST: f64 = 60.0;
+
+/// What to say when YouTube Music can't be reached (`Resp::Offline`). `on_downloads`: the
+/// page is Library › Downloads, which it needn't point to. Through a proxy, that's the
+/// likelier cause, and where to look.
+fn offline_text(on_downloads: bool) -> &'static str {
+    if crate::proxy::in_use() {
+        crate::tr!("backend-offline-proxy")
+    } else if on_downloads {
+        crate::tr!("backend-offline-in-downloads")
+    } else {
+        crate::tr!("backend-offline")
+    }
+}
+
+/// `msg` without the request URLs reqwest's errors name ("… for url (https://…)"), which
+/// tell a listener nothing and run a toast across the window (#361). The log keeps them.
+fn without_urls(mut msg: String) -> String {
+    const AT: &str = " for url (";
+    while let Some(start) = msg.find(AT) {
+        // Up to the bracket that closes it.
+        let open = start + AT.len() - 1;
+        let mut depth = 0;
+        let end = msg[open..].char_indices().find_map(|(i, c)| {
+            depth += match c {
+                '(' => 1,
+                ')' => -1,
+                _ => 0,
+            };
+            (depth == 0).then_some(open + i + 1)
+        });
+        let Some(end) = end else { break };
+        msg.replace_range(start..end, "");
+    }
+    msg
+}
+
+#[cfg(test)]
+mod toast_tests {
+    #[test]
+    fn toasts_leave_request_urls_out() {
+        let msg = "Home failed: error sending request for url (https://music.youtube.com/youtubei/v1/browse?prettyPrint=false)";
+        assert_eq!(super::without_urls(msg.into()), "Home failed: error sending request");
+        // Every one, and what's around them stays.
+        let chain = "HTTP status server error (500 Internal Server Error) for url (https://a.example/x?q=(1)): retried for url (http://b.example/)";
+        assert_eq!(super::without_urls(chain.into()), "HTTP status server error (500 Internal Server Error): retried");
+        for kept in ["Couldn't play “Song”: no data for 20 s", "Added to (my) playlist", "a for url (unclosed"] {
+            assert_eq!(super::without_urls(kept.into()), kept);
+        }
+    }
+}
+
+#[cfg(test)]
+mod time_tests {
+    use super::{fmt_end, fmt_running};
+
+    #[test]
+    fn the_time_left_adds_up_to_the_length() {
+        assert_eq!(fmt_end(36.7, 87.9, false), "1:27");
+        assert_eq!(fmt_end(36.7, 87.9, true), "-0:51");
+        assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
+        // At the very end, and a position a hair past it.
+        assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
+        assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");
+        // A known length under a second is still one, with its time left.
+        assert_eq!(fmt_end(0.2, 0.9, true), "-0:00");
+        // No length (a live stream, or not known yet): nothing negative.
+        assert_eq!(fmt_end(12.0, 0.0, true), "0:00");
+        assert_eq!(fmt_end(f32::NAN, f32::NAN, true), "0:00");
+    }
+
+    #[test]
+    fn one_label_counts_down_its_left_side() {
+        assert_eq!(fmt_running(193.4, 236.2, false), "3:13 / 3:56");
+        assert_eq!(fmt_running(193.4, 236.2, true), "-0:43 / 3:56");
+        assert_eq!(fmt_running(240.0, 236.2, true), "-0:00 / 3:56");
+        // No length: the time so far, as before.
+        assert_eq!(fmt_running(12.0, 0.0, true), "0:12 / 0:00");
+    }
 }
 
 #[cfg(test)]
@@ -2170,6 +2888,11 @@ mod session_tests {
         let video = Track { music_video: true, explicit: true, ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video && back.explicit);
+        // A song standing in for a liked video keeps that video across launches.
+        assert!(!saved.contains("stands_for"), "{saved}");
+        let stand_in = Track { stands_for: Some("u6Pr452s_2s".into()), ..s.queue[0].clone() };
+        let back: Track = serde_json::from_str(&serde_json::to_string(&stand_in).unwrap()).unwrap();
+        assert_eq!(back.stands_for.as_deref(), Some("u6Pr452s_2s"));
     }
 }
 
@@ -2214,7 +2937,7 @@ mod start_page_tests {
 
     #[test]
     fn opens_on_the_picked_page_or_home_when_it_cant_show() {
-        for (key, _, page) in START_PAGES {
+        for (key, page) in START_PAGES {
             assert_eq!(start_choice(key), page, "{key}");
         }
         assert_eq!(start_choice(""), Page::Home);
@@ -2227,4 +2950,10 @@ mod start_page_tests {
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));
     }
+}
+
+/// The player bar's own layer, over now playing, takes the pointer over `rect` from the
+/// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
+fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
+    ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
 }

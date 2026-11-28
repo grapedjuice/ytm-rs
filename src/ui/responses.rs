@@ -6,13 +6,14 @@ use std::time::Duration;
 use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioCmd, AudioEvent};
-use crate::backend::{Req, Resp};
+use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp};
+use crate::link::Link;
 use crate::model::{ShelfKind, Target, Track};
 use crate::ytm::HomePage;
 
 use crate::remote::{Cmd, RepeatMode};
 
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, dev_var, shuffle};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -25,12 +26,25 @@ impl App {
             m.set_cover(&file);
         }
         while let Ok(r) = self.ch.resp_rx.try_recv() {
-            self.on_resp(r, now);
+            self.on_resp(ctx, r, now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
+                AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
+                    self.left_at_end();
+                    self.sleep_at_song_end();
+                }
+                // A-B repeat comes before the next song: a song that ran out (or began
+                // fading out) inside its loop goes back to the loop's start.
+                AudioEvent::Finished { generation } if generation == self.generation && self.ab_stretch().is_some() => {
+                    if let Some((start, _)) = self.ab_stretch() {
+                        self.loop_sought = Some(std::time::Instant::now());
+                        self.play_current_at(Duration::from_secs_f64(start), false);
+                    }
+                }
                 AudioEvent::Finished { generation } if generation == self.generation => {
+                    self.left_at_end();
                     if self.repeats_one() {
                         self.play_current();
                     } else {
@@ -43,16 +57,26 @@ impl App {
                     }
                 }
                 AudioEvent::Finished { .. } => {}
-                // Crossfade into the next song; repeat-one and the end of the queue wait for the end.
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest()
-                    && !self.repeats_one() && self.queue.upcoming().is_some() =>
-                {
-                    self.handoff = Some(crate::audio::Transition::Natural);
-                    self.next();
-                    self.handoff = None;
+                // Crossfade into the next song, or into the song again on Repeat one; the
+                // end of the queue waits for the end.
+                // With the sleep timer set to the song's end, it plays out instead (`Finished`).
+                // Looping a stretch, `keep_looping` goes back at its end: a song whose music
+                // ends before its length asks for the next one before that end (and asks
+                // again after the seek back). Missed, `Finished` goes back.
+                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
+                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
+                    self.handoff = true;
+                    if self.repeats_one() {
+                        self.play_current();
+                    } else {
+                        self.next();
+                    }
+                    self.handoff = false;
                 }
                 AudioEvent::Ending { .. } => {}
-                AudioEvent::Interrupted { generation, at, reason } if generation == self.generation => self.recover(at, &reason),
+                AudioEvent::PrepareNext { generation } => self.stage_next(generation),
+                AudioEvent::GaplessAdvanced { generation } => self.on_gapless_advanced(generation),
+                AudioEvent::Interrupted { generation, at, failure } if generation == self.generation => self.recover(at, failure),
                 AudioEvent::Interrupted { .. } => {}
                 AudioEvent::Error(e) => self.toast(e),
             }
@@ -69,6 +93,22 @@ impl App {
                 // The window from the OS's media controls (KDE's, say; GNOME's use the .desktop file).
                 MediaControlEvent::Raise => self.show_window(ctx),
                 MediaControlEvent::Quit => self.quit(ctx),
+                // As the Shuffle and Repeat buttons do (a jam guest can't shuffle); either
+                // way the widget hears back what the app has now.
+                MediaControlEvent::SetShuffle(on) => {
+                    if on != self.queue.shuffled() {
+                        self.toggle_shuffle();
+                    }
+                    if let Some(m) = &mut self.media {
+                        m.resend_shuffle();
+                    }
+                }
+                MediaControlEvent::SetLoopStatus(status) => {
+                    self.queue.repeat = crate::media::repeat_from_os(status);
+                    if let Some(m) = &mut self.media {
+                        m.resend_repeat();
+                    }
+                }
                 MediaControlEvent::SetVolume(v) => {
                     if let Some(v) = crate::media::volume_from_os(v) {
                         self.audio.set_volume(v);
@@ -89,7 +129,12 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
+        // Playing here (not at a jam host's position): where it's left is noted.
+        if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
+            self.left_from = self.current().map(|t| t.id.clone());
+        }
         let started = self.audio.status.started(self.generation);
+        // Loaded but held for audio focus counts as started: the spinner stops.
         #[cfg(target_os = "android")]
         let started = started || self.audio.status.prepared(self.generation);
         if self.buffering && started {
@@ -128,9 +173,16 @@ impl App {
         if self.suggest_due.is_some_and(|d| now >= d) {
             self.suggest_due = None;
             let q = self.search_text.trim().to_owned();
-            // An empty box signed in shows the account's recent searches.
-            if !q.is_empty() || self.logged_in {
-                self.backend.request(Req::Suggest { query: q, round: self.suggest_round });
+            match crate::link::parse(&q) {
+                // A link isn't searched for: its song shows instead.
+                Some(link) => {
+                    if matches!(link, Link::Song { .. }) && self.link_preview.as_ref().is_none_or(|(l, song)| *l != link || song.is_err()) {
+                        self.backend.request(Req::Link { link, to: LinkUse::Preview });
+                    }
+                }
+                // An empty box signed in shows the account's recent searches.
+                None if !q.is_empty() || self.logged_in => self.backend.request(Req::Suggest { query: q, round: self.suggest_round }),
+                None => {}
             }
         }
     }
@@ -143,24 +195,25 @@ impl App {
             Cmd::VolumeUp => self.nudge_volume(true),
             Cmd::VolumeDown => self.nudge_volume(false),
             Cmd::SetVolume(v) => self.audio.set_volume(v.clamp(0.0, 1.0)),
-            Cmd::Like(v) => self.apply(Action::LikeHeard(v.unwrap_or(!self.heard_liked()))),
-            Cmd::Shuffle => self.shuffle_upcoming(),
+            Cmd::Like(v) => {
+                // Asked for outright: holding the heart is for clicks that might slip.
+                if let Some(action) = self.heard_like_action(v.unwrap_or(!self.heard_liked())) {
+                    self.apply(action);
+                }
+            }
+            Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => {
                 self.queue.repeat = match mode {
                     Some(RepeatMode::Off) => Repeat::Off,
                     Some(RepeatMode::All) => Repeat::All,
                     Some(RepeatMode::One) => Repeat::One,
-                    None => match self.queue.repeat {
-                        Repeat::Off => Repeat::All,
-                        Repeat::All => Repeat::One,
-                        Repeat::One => Repeat::Off,
-                    },
+                    None => self.queue.repeat.next(),
                 };
             }
         }
     }
 
-    fn on_resp(&mut self, r: Resp, now: f64) {
+    fn on_resp(&mut self, ctx: &egui::Context, r: Resp, now: f64) {
         match r {
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {
@@ -189,7 +242,9 @@ impl App {
                     let none = stream.is_none();
                     *player = stream.map(|s| crate::video::Player::start(s, self.backend.http(), self.audio.status.clone()));
                     if none {
-                        self.toast("This video can't be shown");
+                        // Not the picture from before a change of quality, frozen.
+                        self.video_frame = None;
+                        self.toast(crate::tr!("status-video-unavailable"));
                     }
                 }
             }
@@ -226,9 +281,12 @@ impl App {
                     self.suggest_due = Some(now);
                 }
             }
-            Resp::Suggest { query, round, terms } => {
+            Resp::Suggest { query, round, terms, mut hits } => {
                 if round == self.suggest_round && self.search_text.trim() == query {
-                    self.suggestions = (query, terms);
+                    // Explicit songs stay out while those are hidden. (Episodes come only
+                    // with podcasts shown: see `ytm::suggestions`.)
+                    hits.retain(|c| !matches!(&c.target, Target::Song(t) if self.hide_explicit && t.explicit));
+                    self.suggestions = (query, terms, hits);
                     self.suggest_sel = None;
                 }
             }
@@ -286,6 +344,8 @@ impl App {
                     Target::Playlist(id) if self.lists.edits.pending(id) => Some(id.clone()),
                     _ => None,
                 }).collect();
+                // One deleted here, waiting on its Undo, stays out.
+                l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
                 self.library = Some(l);
                 for id in edited {
                     self.sync_card_count(&id);
@@ -296,6 +356,10 @@ impl App {
                 self.history = Some(h);
                 self.loading = false;
             }
+            Resp::UploadDeleted(t) => {
+                self.uploads = Some(t);
+                self.toast(crate::tr!("status-upload-deleted"));
+            }
             Resp::Uploads(t) => {
                 self.uploads = Some(t);
                 if self.page == Page::Library(LibTab::Uploads) {
@@ -304,31 +368,29 @@ impl App {
             }
             Resp::Downloaded { title, path } => {
                 log::info!("downloaded to {}", path.display());
-                self.toast(format!("Downloaded \u{201c}{title}\u{201d}"));
+                self.toast(crate::tr!("status-downloaded", title = title.as_str()));
                 self.all_downloaded.clear();
                 if self.page == Page::Library(LibTab::Downloads) {
                     self.reload_downloads();
                 }
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
-            Resp::ConfirmDownload { target, title, tracks, count } => self.dialog = Some(Dialog::ConfirmDownload { target, title, tracks, count }),
+            Resp::ConfirmDownload { target, title, tracks, count } => {
+                // Edit playlist's picked picture isn't shown any more.
+                if let Some(Dialog::EditPlaylist { cover: Some(super::NewCover::Picked(uri, _)), .. }) = &self.dialog {
+                    ctx.forget_image(uri);
+                }
+                self.dialog = Some(Dialog::ConfirmDownload { target, title, tracks, count });
+            }
             Resp::Uploaded { done, failed } => {
-                let songs = |n: usize| if n == 1 { "1 song".to_owned() } else { format!("{n} songs") };
                 self.toast(match (done, failed.len()) {
-                    (_, 0) => format!("Uploaded {}. It can take a minute for YouTube Music to process them.", songs(done)),
-                    (0, _) => format!("Upload failed: {}", failed.join(", ")),
-                    _ => format!("Uploaded {}; failed: {}", songs(done), failed.join(", ")),
+                    (_, 0) => crate::tr!("status-upload-complete", count = done),
+                    (0, _) => crate::tr!("status-upload-failed", details = failed.join(", ")),
+                    _ => crate::tr!("status-upload-partial", count = done, details = failed.join(", ")),
                 });
             }
             Resp::Lyrics { video_id, lyrics } => {
                 if self.playing_id() == Some(video_id.as_str()) {
-                    #[cfg(any(target_os = "android", windows))]
-                    let lyrics = if let Some((_, mut previous)) = self.lyrics.take().filter(|(id, _)| id == &video_id) {
-                        previous.merge(lyrics);
-                        previous
-                    } else {
-                        lyrics
-                    };
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -343,7 +405,21 @@ impl App {
                     self.lyrics = Some((video_id, lyrics));
                 }
             }
+            Resp::UnisonCredit { video_id, credits } => {
+                if let Some((id, set)) = &mut self.lyrics
+                    && *id == video_id
+                {
+                    for (provider, credit) in credits {
+                        if let Some(l) = set.sources.iter_mut().find(|l| l.provider == provider && l.unison.as_ref().is_some_and(|c| c.submitter.is_none())) {
+                            l.unison = Some(credit);
+                        }
+                    }
+                }
+            }
             Resp::CommentsPage { token, page } => super::comments::on_page(&token, page),
+            Resp::ArtistPicture { id, pic } => {
+                self.artist_pics.insert(id, pic);
+            }
             Resp::Segments { video_id, segments } => {
                 if self.playing_id() == Some(video_id.as_str()) {
                     log::info!("sponsorblock: {} segment(s) for {video_id}", segments.len());
@@ -355,20 +431,32 @@ impl App {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }
-            Resp::Art { key, mut art } => {
-                if self.current_id() == Some(key.as_str()) {
+            Resp::Art { key, art } => {
+                // An older request's failure doesn't take away a cover already showing.
+                let covered = self.art_key.as_deref() == Some(key.as_str()) && !self.art_uncovered;
+                if self.current_id() == Some(key.as_str()) && (art.is_some() || !covered) {
+                    self.art_uncovered = art.is_none();
+                    // No cover: the idle backdrop's colours, not the song before's (#356).
+                    let mut art = art.unwrap_or_else(crate::art::idle);
                     crate::art::soften(&mut art, self.look().background.blur_passes.saturating_sub(6));
-                    self.accent = art.accent;
-                    self.art_brightness = art.brightness;
-                    if let Some(bg) = &self.bg {
-                        bg.set_art(art.clone());
-                    }
+                    self.mini.cover_changed();
                     self.track_art = Some(art);
                     self.art_key = Some(key);
-                    self.art_changed = now;
+                    // An animated cover on screen keeps its own colours.
+                    self.show_cover_colours(now);
                 }
             }
-            Resp::Radio { seed, tracks } => {
+            // Smart shuffle's: only the latest one asked for, while the queue is still
+            // shuffled with that song playing. Never autoplay's, which adds to the end.
+            Resp::Radio { seed, tracks, smart: true } => {
+                if self.smart_seed.as_ref() == Some(&seed) {
+                    self.smart_seed = None;
+                    if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
+                        self.queue.mix_in(tracks);
+                    }
+                }
+            }
+            Resp::Radio { seed, tracks, smart: false } => {
                 self.radio_pending = false;
                 // For a queue since replaced: the one playing now gets its own.
                 if !self.queue.tracks.iter().any(|t| t.id == seed) {
@@ -385,30 +473,108 @@ impl App {
                     self.prefetch_next();
                 }
             }
+            Resp::Link { link, to: LinkUse::Preview, found } => {
+                if crate::link::parse(&self.search_text).as_ref() == Some(&link) {
+                    self.link_preview = match found {
+                        Ok(LinkTo::Song(t)) => Some((link, Ok(t))),
+                        Ok(_) => None,
+                        // Drawn as it is under the search box, not through `toast`.
+                        Err(e) => Some((link, Err(super::without_urls(e)))),
+                    };
+                }
+            }
+            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
+            Resp::Link { found: Err(e), to: LinkUse::Queue, .. } => self.toast(e),
+            Resp::Link { link, found, .. } => {
+                // Unless something else was asked for meanwhile.
+                if self.link_pending.take_if(|l| *l == link).is_none() {
+                    return;
+                }
+                match found {
+                    Err(e) => self.toast(e),
+                    Ok(LinkTo::Page(target)) => self.apply(Action::Open(target)),
+                    Ok(LinkTo::Song(t)) => self.play_linked(t),
+                    // Someone else's jam takes just the song.
+                    Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
+                    Ok(LinkTo::InList(source, tracks, i)) => {
+                        self.queue_source = Some(source);
+                        self.play_list(tracks, i);
+                    }
+                }
+            }
             // Unless something else was asked to play meanwhile; shuffled as last asked.
-            Resp::PlayQueue { target, title, mut tracks } => {
+            Resp::PlayQueue { target, title, tracks } => {
                 if let Some((p, shuffled)) = &self.play_pending
                     && *p == target
                 {
-                    if *shuffled {
-                        shuffle(&mut tracks);
-                    }
+                    let shuffled = *shuffled;
                     self.played_title = Some((target.clone(), title));
                     self.queue_source = Some(target);
-                    self.play_list(tracks, 0);
+                    if shuffled {
+                        self.play_shuffled(tracks, None);
+                    } else {
+                        self.play_list(tracks, 0);
+                    }
                 }
             }
             Resp::Liked { video_id, like, other } => {
-                self.lists.edits.confirm_likes(std::slice::from_ref(&video_id), &[]);
-                if like {
-                    self.liked.insert(video_id);
+                self.ratings.invalidate(&video_id);
+                if !self.unliking_soon(&video_id) {
+                    self.lists.edits.confirm_likes(std::slice::from_ref(&video_id), &[]);
+                    if like {
+                        self.liked.insert(video_id);
+                    }
                 }
                 self.other_half_unliked(other);
             }
+            Resp::Disliked { video_id, skip_generation, ok } => {
+                let id = std::slice::from_ref(&video_id);
+                if ok {
+                    self.ratings.confirm(&video_id, crate::ytm::SongRating::Dislike);
+                    self.lists.edits.confirm_likes(id, &[]);
+                    if self.rating_settings.dislike_notices {
+                        self.toast(crate::tr!("status-disliked"));
+                    }
+                    let rated = Some(video_id.as_str());
+                    if self.rating_settings.skip_disliked
+                        && skip_generation == Some(self.generation)
+                        && (self.current_id() == rated || self.playing_id() == rated)
+                    {
+                        self.skip_disliked();
+                    }
+                } else {
+                    self.lists.edits.confirm_likes(&[], id);
+                    self.request_liked(true);
+                    self.toast(crate::tr!("status-dislike-failed"));
+                }
+            }
+            Resp::RatingRemoved { video_id, was_disliked, ok } => {
+                if ok {
+                    self.ratings.confirm(&video_id, crate::ytm::SongRating::Indifferent);
+                    if was_disliked {
+                        if self.rating_settings.dislike_notices {
+                            self.toast(crate::tr!("status-undisliked"));
+                        }
+                    } else {
+                        self.liked.remove(&video_id);
+                        self.lists.edits.forget_like_edit(&video_id);
+                        // YouTube Music may list a video like under its matched audio track.
+                        self.request_liked(true);
+                    }
+                } else {
+                    if !was_disliked {
+                        self.ratings.invalidate(&video_id);
+                        self.lists.edits.confirm_likes(&[], std::slice::from_ref(&video_id));
+                        self.request_liked(true);
+                    }
+                    self.toast(if was_disliked { crate::tr!("status-undislike-failed") } else { crate::tr!("status-unlike-failed") });
+                }
+            }
+            Resp::SongRating { video_id, round, rating } => self.ratings.finish(video_id, round, rating, now),
             Resp::QuickPicksMore { seed, tracks } => {
                 if let Some(h) = &mut self.home {
                     h.picks_loading = false;
-                    if let Some(shelf) = h.shelves.iter_mut().find(|s| s.title == "Quick picks")
+                    if let Some(shelf) = crate::model::quick_picks(&h.shelves, self.locale.hl).map(|i| &mut h.shelves[i])
                         && let ShelfKind::Songs { tracks: picks, .. } = &mut shelf.kind
                         && picks.iter().any(|t| t.id == seed)
                     {
@@ -419,32 +585,41 @@ impl App {
                 }
             }
             Resp::LikeProgress { taken, done, total, like } => {
-                if !like {
-                    let tracks: Vec<Track> = taken.iter().filter_map(|id| self.unliking.remove(id)).collect();
-                    self.set_liked(&tracks, false);
+                for id in &taken {
+                    self.ratings.invalidate(id);
                 }
                 if done == 0 {
                     // A Spotify transfer is adding to Liked Music (maybe paused): this waits for it.
-                    self.toast("Waiting for the transfer to finish adding to Liked Music…");
-                } else if total > 1 && done < total {
-                    let note = if self.backend.api().limited() { " (YouTube Music is limiting requests; waiting)" } else { "" };
-                    self.toast(format!("{} {done} of {total} songs…{note}", if like { "Liking" } else { "Removing likes:" }));
+                    self.toast(crate::tr!("status-waiting-transfer"));
+                } else if total > 1 && done < total && (like || self.rating_settings.unlike_notices) {
+                    let mut note = if like {
+                        crate::tr!("status-liking-progress", done = done, total = total)
+                    } else {
+                        crate::tr!("status-unliking-progress", done = done, total = total)
+                    };
+                    if self.backend.api().limited() {
+                        note.push(' ');
+                        note.push_str(crate::tr!("transfer-rate-limited"));
+                    }
+                    self.toast(note);
                 }
             }
             Resp::LikedMany { video_ids, failed, like, others } => {
+                for id in &video_ids {
+                    self.ratings.invalidate(id);
+                }
                 self.on_liked_many(video_ids, failed, like);
                 self.other_half_unliked(others);
             }
             Resp::PlaylistCreated { id, songs } => {
                 self.request_library();
                 self.toast(match songs {
-                    0 => "Playlist created".to_owned(),
-                    1 => "Song added to new playlist".to_owned(),
-                    n => format!("{n} songs added to new playlist"),
+                    0 => crate::tr!("status-playlist-created").to_owned(),
+                    n => crate::tr!("status-new-playlist-tracks", count = n),
                 });
                 self.go(Page::Playlist(id));
             }
-            Resp::PlaylistChanged { id, message } => self.on_playlist_changed(id, message),
+            Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change),
             Resp::Subscribed { channel_id, on, ok } => {
                 // As it now stands, over a reload fetched before the change.
                 let now = self.subscriptions.finish(&channel_id, on, ok);
@@ -456,15 +631,20 @@ impl App {
                     self.request_library();
                 }
                 self.toast(match (ok, on) {
-                    (true, true) => "Subscribed",
-                    (true, false) => "Unsubscribed",
-                    (false, true) => "Couldn't subscribe",
-                    (false, false) => "Couldn't unsubscribe",
+                    (true, true) => crate::tr!("ui-subscribed"),
+                    (true, false) => crate::tr!("status-unsubscribed"),
+                    (false, true) => crate::tr!("status-subscribe-failed"),
+                    (false, false) => crate::tr!("status-unsubscribe-failed"),
                 });
+            }
+            Resp::DeleteFailed { error } => {
+                // It's still there: the library lists it again.
+                self.request_library();
+                self.toast(error);
             }
             Resp::RemoveFailed { id, error } => {
                 // Its songs are still there: they come back with a reload.
-                self.lists.edits.removal_failed(&id);
+                self.removal_failed(&id);
                 if self.lists.known(&id) {
                     self.load_list(&id, false, true);
                 }
@@ -472,8 +652,9 @@ impl App {
             }
             Resp::AddedToPlaylist { id, video_ids, error: None } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                self.on_playlist_changed(id, "Added to playlist");
+                self.on_playlist_changed(id, PlaylistChange::Added);
             }
+            Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
                 // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
@@ -486,7 +667,7 @@ impl App {
             Resp::PlaylistMoved { id, move_id, ok } => {
                 // Not for moves of an account or channel left since.
                 if !ok && self.lists.awaiting_move(&id, move_id) {
-                    self.toast("YouTube Music didn't take that move");
+                    self.toast(crate::tr!("status-playlist-move-failed"));
                 }
                 if let Some(s) = self.lists.move_answered(&id, move_id, ok) {
                     self.start_load(s);
@@ -526,10 +707,18 @@ impl App {
                     }
                 }
             }
+            Resp::StagedSong { generation, listed, song } => {
+                if let Some(staged) = &mut self.staged
+                    && staged.generation == generation
+                    && staged.track.id == listed
+                {
+                    staged.song = Some(song);
+                }
+            }
             Resp::MusicVideo { song, video } => {
                 self.music_videos.insert(song, video);
             }
-            Resp::PlayError { generation, msg } => self.on_play_error(generation, msg),
+            Resp::PlayError { generation, msg, offer_backup_at } => self.on_play_error(generation, msg, offer_backup_at),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),
             Resp::Account { name, photo } => {
                 self.account_name = name.or(self.account_name.take());
@@ -537,7 +726,7 @@ impl App {
             }
             Resp::Channels(c) => self.channels = Some(c),
             Resp::SwitchedChannel { page_id, epoch, error } => {
-                let name = self.switching_to.take().unwrap_or_else(|| "another channel".to_owned());
+                let name = self.switching_to.take().unwrap_or_else(|| crate::tr!("status-another-channel").to_owned());
                 match error {
                     Some(e) => self.toast(e),
                     None => {
@@ -545,14 +734,36 @@ impl App {
                         // with the same channels: only which one is used changed.
                         let channels = self.channels.take().map(|c| crate::backend::Channels { current: page_id, epoch, ..c });
                         let asked = self.channels_asked;
-                        self.on_resp(Resp::LoggedIn(true), now);
+                        self.on_resp(ctx, Resp::LoggedIn(true), now);
                         (self.channels, self.channels_asked) = (channels, asked);
-                        self.toast(format!("Switched to {name}"));
+                        self.toast(crate::tr!("status-switched-channel", name = name.as_str()));
                     }
                 }
             }
             Resp::LoggedIn(v) => self.on_logged_in(v, now),
-            Resp::Error(e) => self.on_error(e),
+            // Only what the page was waiting for says why it failed, not some other request.
+            Resp::Error(e) => {
+                if self.page_waiting() {
+                    self.offline = false;
+                }
+                self.on_error(e);
+            }
+            // Back: the page that couldn't load loads, as Try again would. Should it still
+            // fail, the checks go on as far apart as they'd got.
+            Resp::Reachable(true) if self.offline && self.load_failed => {
+                let wait = self.online_wait;
+                self.refresh();
+                self.online_wait = wait;
+            }
+            Resp::Reachable(_) => {}
+            Resp::Offline => {
+                if self.page_waiting() {
+                    self.offline = true;
+                }
+                // On Downloads already, it doesn't point there.
+                let here = self.page == super::Page::Library(super::LibTab::Downloads);
+                self.on_error(super::offline_text(here).to_owned());
+            }
         }
     }
 
@@ -560,7 +771,7 @@ impl App {
     fn on_home(&mut self, page: HomePage) {
         // Until the account menu answers (Req::Account).
         if self.account_avatar.is_none() {
-            self.account_avatar = page.shelves.iter().find(|s| s.title == "Listen again").and_then(|s| s.strap_thumb.clone());
+            self.account_avatar = page.shelves.iter().find(|s| s.own).and_then(|s| s.strap_thumb.clone());
         }
         let mut chips = page.chips;
         // The feed marks the active mood itself; keep the bar when it doesn't send chips.
@@ -581,7 +792,7 @@ impl App {
         }
         // Kept for the next launch, unless a mood filters it.
         if let Some(h) = self.home.as_ref().filter(|h| !self.home_mood && !h.shelves.is_empty() && !h.chips.iter().any(|c| c.selected)) {
-            let cache = super::HomeCache { logged_in: self.logged_in, chips: h.chips.clone(), shelves: h.shelves.clone() };
+            let cache = super::HomeCache { logged_in: self.logged_in, hl: self.locale.hl.to_owned(), gl: self.locale.gl.to_owned(), chips: h.chips.clone(), shelves: h.shelves.clone() };
             super::HomeCache::store(self.backend.data_dir(), Some(cache));
         }
     }
@@ -589,6 +800,7 @@ impl App {
     /// Songs whose likes went along with their other versions': not liked here either.
     fn other_half_unliked(&mut self, ids: impl IntoIterator<Item = String>) {
         for id in ids {
+            self.ratings.invalidate(&id);
             self.liked.remove(&id);
             let listed = self.opened(super::LIKED_MUSIC).and_then(|o| o.c.tracks.iter().find(|t| t.id == id).cloned());
             if let Some(t) = listed {
@@ -635,11 +847,15 @@ impl App {
     fn on_download_runs(&mut self, runs: Vec<crate::backend::DownloadRun>) {
         let mut notes = Vec::new();
         for r in &runs {
-            let name = if r.title.is_empty() { String::new() } else { format!(" \u{201c}{}\u{201d}", r.title) };
             if r.finished() {
-                notes.push(download_summary(r, &name));
+                notes.push(download_summary(r, &r.title));
             } else if !self.download_runs.iter().any(|o| o.key == r.key) {
-                notes.push(format!("Downloading {}{}", songs(r.total - r.done), if name.is_empty() { String::new() } else { format!(" from{name}") }));
+                let count = r.total - r.done;
+                notes.push(if r.title.is_empty() {
+                    crate::tr!("status-download-batch", count = count)
+                } else {
+                    crate::tr!("status-download-collection", title = r.title.as_str(), count = count)
+                });
             }
         }
         // Lists that finished are looked at again for their "Downloaded".
@@ -660,13 +876,8 @@ impl App {
     /// Liking or unliking many songs at once has finished: `failed` are the ones YouTube
     /// Music refused.
     fn on_liked_many(&mut self, video_ids: Vec<String>, failed: Vec<String>, like: bool) {
-        // Any left (a retry took them) leave the list now.
-        if !like {
-            let rest: Vec<Track> = video_ids.iter().filter_map(|id| self.unliking.remove(id)).collect();
-            self.set_liked(&rest, false);
-            for id in &failed {
-                self.unliking.remove(id);
-            }
+        for id in &failed {
+            self.ratings.invalidate(id);
         }
         log::debug!("like={like} answered: {} taken, {} refused {:?}", video_ids.len(), failed.len(), failed.iter().take(5).collect::<Vec<_>>());
         self.lists.edits.confirm_likes(&video_ids, &failed);
@@ -674,45 +885,46 @@ impl App {
         if !failed.is_empty() {
             self.request_liked(true);
         }
+        if !like && (!self.rating_settings.unlike_notices || video_ids.len() <= 1) && failed.is_empty() {
+            return;
+        }
         let count = video_ids.len();
-        let mut msg = format!("{} {count} {}", if like { "Liked" } else { "Removed like from" }, if count == 1 { "song" } else { "songs" });
-        if count == 0 && failed.len() == 1 {
-            msg = "YouTube Music didn't take that; try again in a while".to_owned();
-        } else if count == 0 {
-            msg = format!("YouTube Music refused all {} songs; try again in a while", failed.len());
-        } else if !failed.is_empty() {
-            msg += &format!("; YouTube Music refused {}", failed.len());
+        if count == 0 {
+            let note = crate::tr!("status-like-refused");
+            return self.toast(if failed.len() > 1 {
+                format!("{}. {note}", crate::tr!("status-refused-count", count = failed.len()))
+            } else {
+                note.to_owned()
+            });
+        }
+        let mut msg = if like { crate::tr!("status-like-success", count = count) } else { crate::tr!("likes-removed", count = count) };
+        if !failed.is_empty() {
+            msg += &format!(" · {}", crate::tr!("status-refused-count", count = failed.len()));
         }
         self.toast(msg);
     }
 
-    /// A playlist was edited, added to, removed from, saved or deleted; `message` says which.
-    fn on_playlist_changed(&mut self, id: String, message: &'static str) {
+    /// Apply an acknowledged playlist change.
+    fn on_playlist_changed(&mut self, id: String, change: PlaylistChange) {
         self.request_library();
         // A sort taken waits on, for the reload in its order; anything else ends it.
         match self.sorting.get_mut(&id) {
-            Some(w) if message == "Playlist sorted" => w.taken(),
+            Some(w) if change == PlaylistChange::Sorted => w.taken(),
             _ => {
                 self.sorting.remove(&id);
             }
         }
-        if message == "Playlist deleted" {
+        if change == PlaylistChange::Deleted {
             // Its load is dropped too, and the queue stops waiting for it.
             self.lists.forget(&id);
+            // Kept downloaded, it would be loaded at every launch, and fail each time.
+            self.kept_downloaded.retain(|k| *k != id);
             if self.queue.fill.as_ref().is_some_and(|f| f.id == id) {
                 self.queue.fill = None;
             }
-            let gone = Page::Playlist(id);
-            if self.page == gone {
-                self.go(Page::Library(LibTab::Playlists));
-            }
-            // Back and Forward skip it.
-            self.back.retain(|p| *p != gone);
-            self.back.dedup();
-            self.forward.retain(|p| *p != gone);
-            self.forward.dedup();
+            self.leave_playlist(&id);
         } else {
-            if message == "Removed from playlist" {
+            if change == PlaylistChange::Removed {
                 self.lists.edits.confirm_removal(&id);
             }
             // Kept for going back (or playing): reload it. What YouTube Music still
@@ -721,35 +933,50 @@ impl App {
                 self.load_list(&id, false, true);
             }
         }
+        let message = match change {
+            // Their earlier toasts offer Undo.
+            PlaylistChange::Removed | PlaylistChange::Deleted => return,
+            PlaylistChange::Added => crate::tr!("status-playlist-added"),
+            PlaylistChange::Updated => crate::tr!("status-playlist-updated"),
+            PlaylistChange::Sorted => crate::tr!("status-playlist-sorted"),
+            PlaylistChange::SortFailed => crate::tr!("status-playlist-sort-failed"),
+            PlaylistChange::SavedToLibrary => crate::tr!("status-library-saved"),
+            PlaylistChange::RemovedFromLibrary => crate::tr!("status-library-removed"),
+        };
         self.toast(message);
     }
 
     /// A song couldn't play: skip it, or stop when skipping can't help.
-    fn on_play_error(&mut self, generation: u64, msg: String) {
+    fn on_play_error(&mut self, generation: u64, msg: String, offer_backup_at: Option<Duration>) {
         if generation == self.generation {
+            if offer_backup_at.is_some_and(|at| self.offer_backup_stream(at)) {
+                return;
+            }
             self.buffering = false;
             let title = self.current().map(|t| t.title.clone()).unwrap_or_default();
-            let reason = if msg.contains("age-restricted") || msg.contains("confirm your age") {
-                "it's age-restricted".to_owned()
-            } else {
-                msg
-            };
             let has_next = !self.queue.at_end() && self.queue.index.is_some();
+            let age_restricted = msg.contains("age-restricted") || msg.contains("confirm your age");
             // Skipping can't help when the account is the problem: the rest of
             // an album like this needs it too. Stop on the song instead.
-            if let Some(why) = account_block(&reason, self.logged_in) {
+            if let Some(block) = account_block(&msg, self.logged_in) {
                 self.skip_streak = 0;
-                self.toast(why.replace("{title}", &title));
-            } else if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
+                self.toast(match block {
+                    AccountBlock::Premium => crate::tr!("status-play-premium", title = title.as_str()),
+                    AccountBlock::SignIn => crate::tr!("status-play-sign-in", title = title.as_str()),
+                });
+                return;
+            }
+            let reason = if age_restricted { crate::tr!("status-age-restricted") } else { msg.as_str() };
+            if has_next && !self.jam.guest() && self.skip_streak < MAX_SKIPS {
                 // Don't stall the queue on one unplayable song.
                 self.skip_streak += 1;
-                self.toast(format!("Skipped \"{title}\": {reason}"));
+                self.toast(crate::tr!("status-skipped-track", title = title.as_str(), reason = reason));
                 self.next();
             } else {
                 self.skip_streak = 0;
                 // The last song: radio's next songs, when they come, go on from it.
                 self.ended = !has_next;
-                self.toast(format!("Can't play \"{title}\": {reason}"));
+                self.toast(crate::tr!("status-track-failed", title = title.as_str(), reason = reason));
             }
         }
     }
@@ -757,6 +984,14 @@ impl App {
     /// Signed in or out: what belonged to the last account goes, and the new one's home,
     /// library and likes load.
     fn on_logged_in(&mut self, v: bool, now: f64) {
+        // An Undo made meanwhile was the last account's: it isn't sent as this one.
+        self.undo = None;
+        // So is a question about adding to its playlist.
+        if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
+            self.dialog = None;
+        }
+        self.toast_after_unlike = None;
+        self.ratings.reset();
         self.logged_in = v;
         self.channels = None;
         self.channels_asked = None;
@@ -782,9 +1017,12 @@ impl App {
         self.lists.clear();
         self.lists.edits = Default::default();
         self.liked.clear();
-        self.unliking.clear();
+        // The playlists kept downloaded are the last account's (or channel's), maybe its
+        // private ones: they aren't loaded for this one. What's downloaded stays.
+        self.kept_downloaded.clear();
         self.queue.fill = None;
         self.play_pending = None;
+        (self.link_pending, self.link_preview) = (None, None);
         if self.page_list().is_some() || matches!(self.page, Page::Artist(_)) {
             self.refresh();
         }
@@ -799,10 +1037,15 @@ impl App {
             self.request_liked(false);
             self.backend.request(Req::Account);
         }
-        self.toast(if v { "Signed in" } else { "Signed out" });
+        self.toast(if v { crate::tr!("status-signed-in") } else { crate::tr!("status-signed-out") });
     }
 
     /// A request failed: pages waiting for it stop waiting, and the error shows.
+    /// Whether the page is still waiting for its first data: an error now is its own.
+    fn page_waiting(&self) -> bool {
+        self.loading || (self.page == Page::Home && self.home_loading)
+    }
+
     fn on_error(&mut self, e: String) {
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
@@ -812,7 +1055,7 @@ impl App {
             }
         }
         // A page still waiting for its first data shows a retry instead of loading forever.
-        self.load_failed |= self.loading || (self.page == Page::Home && self.home_loading);
+        self.load_failed |= self.page_waiting();
         self.loading = false;
         self.home_loading = false;
         self.radio_pending = false;
@@ -827,26 +1070,29 @@ impl App {
 /// Unplayable songs skipped in a row before playback stops.
 const MAX_SKIPS: u32 = 3;
 
-fn songs(n: usize) -> String {
-    if n == 1 { "1 song".to_owned() } else { format!("{n} songs") }
-}
-
-/// What a finished download of many songs did; `name` is " “its title”", or empty for a selection.
-fn download_summary(r: &crate::backend::DownloadRun, name: &str) -> String {
-    let mut msg = if r.cancelled {
-        format!("Stopped downloading{name}: {} saved", songs(r.saved))
-    } else if r.saved == 0 && r.failed.is_empty() {
-        return if name.is_empty() { "Downloaded already".to_owned() } else { format!("{} is downloaded already", name.trim_start()) };
+/// What a finished download of many songs did. A selection has an empty title.
+fn download_summary(r: &crate::backend::DownloadRun, title: &str) -> String {
+    let name = if title.is_empty() {
+        String::new()
     } else {
-        format!("Downloaded{name}: {}", songs(r.saved))
+        format!(" {}", crate::tr!("status-download-quoted-title", title = title))
+    };
+    let songs = crate::tr!("status-songs", count = r.saved);
+    let mut msg = if r.cancelled {
+        crate::tr!("status-download-stopped", name = name.as_str(), songs = songs.as_str())
+    } else if r.saved == 0 && r.failed.is_empty() {
+        return if title.is_empty() { crate::tr!("status-download-already").to_owned() } else { crate::tr!("status-download-name-already", title = title) };
+    } else {
+        crate::tr!("status-download-done", name = name.as_str(), songs = songs.as_str())
     };
     if r.skipped > 0 && !r.cancelled {
-        msg += &format!(", {} already there", r.skipped);
+        msg += &format!(", {}", crate::tr!("status-download-already-count", count = r.skipped));
     }
     if !r.failed.is_empty() {
         let few: Vec<&str> = r.failed.iter().take(3).map(String::as_str).collect();
         let more = if r.failed.len() > 3 { ", …" } else { "" };
-        msg += &format!("; {} couldn't be downloaded ({}{more})", r.failed.len(), few.join(", "));
+        let details = format!("{}{more}", few.join(", "));
+        msg += &format!("; {}", crate::tr!("status-download-fail-count", count = r.failed.len(), details = details));
     }
     msg
 }
@@ -863,7 +1109,7 @@ mod download_summary_tests {
 
     #[test]
     fn says_what_a_run_did() {
-        let name = " \u{201c}Mix\u{201d}";
+        let name = "Mix";
         assert_eq!(download_summary(&run(37, 3, &[], false), name), "Downloaded \u{201c}Mix\u{201d}: 37 songs, 3 already there");
         assert_eq!(download_summary(&run(0, 12, &[], false), name), "\u{201c}Mix\u{201d} is downloaded already");
         assert_eq!(download_summary(&run(0, 2, &[], false), ""), "Downloaded already");
@@ -878,12 +1124,17 @@ mod download_summary_tests {
 /// When a song failed because of the account (Premium-only, or needs signing in),
 /// the message to show instead of skipping: the rest of an album like that fails the
 /// same way.
-fn account_block(msg: &str, logged_in: bool) -> Option<&'static str> {
+enum AccountBlock {
+    Premium,
+    SignIn,
+}
+
+fn account_block(msg: &str, logged_in: bool) -> Option<AccountBlock> {
     let m = msg.to_ascii_lowercase();
     if m.contains("premium") {
-        Some("\"{title}\" needs YouTube Music Premium")
-    } else if !logged_in && (m.contains("sign in") || m.contains("age-restricted")) {
-        Some("Sign in to play \"{title}\"")
+        Some(AccountBlock::Premium)
+    } else if !logged_in && (m.contains("sign in") || m.contains("age-restricted") || m.contains("confirm your age")) {
+        Some(AccountBlock::SignIn)
     } else {
         None
     }

@@ -1346,7 +1346,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
         // Its own line when it wouldn't fit: inside the scope it wouldn't wrap, and would
         // widen the whole page past a phone's screen.
-        if a.channel_id.is_some() && ui.available_width() < 190.0 {
+        if a.channel_id.is_some() && ui.available_size_before_wrap().x < 190.0 {
             ui.end_row();
         }
         if a.channel_id.is_some()

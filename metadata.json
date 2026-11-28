@@ -1,0 +1,6 @@
+{
+  "name": "ytm-rs Music",
+  "description": "Lightweight YouTube Music client for Android and desktop with synced karaoke lyrics, 30 themes, 10-band equalizer, multi-account support, Listen Together jams, and offline playback.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

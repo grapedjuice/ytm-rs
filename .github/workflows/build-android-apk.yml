@@ -1,0 +1,133 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main]
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      app_name:
+        description: 'App display name (your brand)'
+        required: false
+        default: 'ytm-rs Music'
+      app_id:
+        description: 'Android package ID (e.g. com.yourbrand.music)'
+        required: false
+        default: 'com.ytmrs.music'
+      server_url:
+        description: 'Live Next.js backend URL (same APIs & player)'
+        required: false
+        default: 'https://ais-pre-4ymbeahkgewt26ppdtzsvb-69742730346.us-east1.run.app'
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Prepare Capacitor config & fallback shell
+        env:
+          INPUT_APP_NAME: ${{ github.event.inputs.app_name || vars.APP_NAME || 'ytm-rs Music' }}
+          INPUT_APP_ID: ${{ github.event.inputs.app_id || vars.APP_ID || 'com.ytmrs.music' }}
+          INPUT_SERVER_URL: ${{ github.event.inputs.server_url || vars.APP_SERVER_URL || 'https://ais-pre-4ymbeahkgewt26ppdtzsvb-69742730346.us-east1.run.app' }}
+        run: |
+          mkdir -p www assets dist
+          cp public/pwa-512x512.png assets/icon.png
+          cp public/pwa-512x512.png assets/splash.png
+          cat << 'EOF' > www/index.html
+          <!doctype html>
+          <html lang="en">
+          <head>
+            <meta charset="utf-8" />
+            <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover" />
+            <title>Loading Music...</title>
+            <style>
+              body { margin: 0; background: #0c0a0e; color: #f3eff7; font-family: system-ui, sans-serif; display: grid; place-items: center; min-height: 100vh; text-align: center; padding: 24px; }
+              .btn { margin-top: 16px; background: #ff3048; color: #fff; border: 0; padding: 12px 20px; border-radius: 999px; font-weight: 600; }
+            </style>
+          </head>
+          <body>
+            <div>
+              <h2>Offline / Connection Check</h2>
+              <p>Could not reach the music server. Check your internet connection and retry.</p>
+              <button class="btn" onclick="location.reload()">Retry</button>
+            </div>
+          </body>
+          </html>
+          EOF
+          node -e '
+            const fs = require("fs");
+            const cfg = JSON.parse(fs.readFileSync("capacitor.config.json", "utf8"));
+            cfg.appName = process.env.INPUT_APP_NAME;
+            cfg.appId = process.env.INPUT_APP_ID;
+            cfg.server = cfg.server || {};
+            cfg.server.url = process.env.INPUT_SERVER_URL;
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
+            console.log("Configured Capacitor:", cfg.appName, cfg.appId, cfg.server.url);
+          '
+
+      - name: Install Capacitor Android tooling
+        run: |
+          npm install --no-save @capacitor/core@^6.2.0 @capacitor/cli@^6.2.0 @capacitor/android@^6.2.0 @capacitor/assets@^3.0.5
+          npx cap add android
+          npx @capacitor/assets generate --android --iconBackgroundColor '#0c0a0e' --splashBackgroundColor '#0c0a0e'
+          npx cap sync android
+
+      - name: Configure Android media permissions & dark status bar
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          node -e '
+            const fs = require("fs");
+            const path = process.argv[1];
+            let xml = fs.readFileSync(path, "utf8");
+            const perms = [
+              "<uses-permission android:name=\"android.permission.WAKE_LOCK\" />",
+              "<uses-permission android:name=\"android.permission.FOREGROUND_SERVICE\" />",
+              "<uses-permission android:name=\"android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK\" />"
+            ];
+            for (const p of perms) {
+              if (!xml.includes(p)) {
+                xml = xml.replace("<uses-permission android:name=\"android.permission.INTERNET\" />", "<uses-permission android:name=\"android.permission.INTERNET\" />\n    " + p);
+              }
+            }
+            fs.writeFileSync(path, xml);
+          ' "$MANIFEST"
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cd ..
+          SAFE_NAME=$(node -e 'console.log((process.env.INPUT_APP_NAME || "ytm-rs").toLowerCase().replace(/[^a-z0-9]+/g, "-"))' INPUT_APP_NAME="${{ github.event.inputs.app_name || vars.APP_NAME || 'ytm-rs-music' }}")
+          cp android/app/build/outputs/apk/debug/app-debug.apk "dist/${SAFE_NAME}-android.apk"
+          ls -lh dist/
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: dist/*.apk
+          retention-days: 30
+
+      - name: Attach APK to GitHub Release (on tag push)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*.apk

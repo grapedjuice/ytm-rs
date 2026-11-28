@@ -1,0 +1,26 @@
+{
+  "appId": "com.ytmrs.music",
+  "appName": "ytm-rs Music",
+  "webDir": "www",
+  "server": {
+    "url": "https://ais-pre-4ymbeahkgewt26ppdtzsvb-69742730346.us-east1.run.app",
+    "cleartext": false,
+    "androidScheme": "https",
+    "allowNavigation": [
+      "*.youtube.com",
+      "*.ytimg.com",
+      "*.googlevideo.com",
+      "*.run.app",
+      "*"
+    ]
+  },
+  "android": {
+    "allowMixedContent": true,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "ios": {
+    "contentInset": "automatic",
+    "allowsLinkPreview": false
+  }
+}

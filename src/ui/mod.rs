@@ -2122,7 +2122,8 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
             // As wide as it's drawn: the rail's width once collapsed.
-            let side_w = shell::sidebar_w(self) - (shell::sidebar_w(self) - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
+            let full_side = shell::sidebar_w(self, &ctx);
+            let side_w = full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)

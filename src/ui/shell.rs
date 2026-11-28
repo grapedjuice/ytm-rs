@@ -369,8 +369,19 @@ fn dragged_w(app: &App) -> Option<f32> {
 }
 
 /// The expanded sidebar's width: as dragged, else the theme's, always in range.
-pub fn sidebar_w(app: &App) -> f32 {
-    dragged_w(app).or(app.look().app.nav_item.width).unwrap_or(SIDEBAR_W).clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1)
+pub fn sidebar_w(app: &App, ctx: &egui::Context) -> f32 {
+    // A dragged width leaves the page its room in this window, beside Up next's least
+    // width while that's docked (the same room a dragged Up next leaves it).
+    let window = ctx.content_rect().width();
+    let queue = if app.queue_open && !app.np_open && window >= 1000.0 { QUEUE_W.0 } else { 0.0 };
+    let theme = app.look().app.nav_item.width.unwrap_or(SIDEBAR_W);
+    fitted_sidebar_w(dragged_w(app), theme, window - QUEUE_PAGE_MIN - queue)
+}
+
+/// The width `dragged` to, no wider than `max`, though never narrower for it than the
+/// theme's; else the `theme`'s.
+fn fitted_sidebar_w(dragged: Option<f32>, theme: f32, max: f32) -> f32 {
+    dragged.map_or(theme, |w| w.min(max).max(w.min(theme))).clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1)
 }
 
 /// The width while the edge is held; the panel reads it in the frame it's drawn.
@@ -452,7 +463,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     // Labels fade out over the first two thirds of collapsing (and back in late).
     let a = ((1.0 - t) * 1.5 - 0.5).clamp(0.0, 1.0);
     // Content width when expanded: text keeps its truncation while the panel narrows.
-    let full_w = ui.available_width() + (sidebar_w(app) - rail_w) * t;
+    let full_w = ui.available_width() + (sidebar_w(app, ui.ctx()) - rail_w) * t;
     // The icons sit `ICON_X` in, which centres them on the theme's rail; a rail made wider
     // (to clear macOS's window buttons) moves them over by half what it added, as it
     // collapses. Only that: elsewhere, and in a theme's own wide rail, they stay put.
@@ -770,10 +781,11 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let resp = named(resp, crate::tr!("nav-resize-sidebar"));
         // How far right of the edge it was grabbed, so the edge stays under the pointer,
-        // past either end and back too.
+        // past either end and back too. From the press: what it moved before it counted
+        // as a drag counts too.
         let grab = egui::Id::unique("sidebar-resize-grab");
         if resp.drag_started()
-            && let Some(p) = resp.interact_pointer_pos()
+            && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
             ctx.data_mut(|d| d.insert_temp(grab, p.x - x));
         }
@@ -781,13 +793,18 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         if (resp.dragged() || resp.drag_stopped())
             && let (Some(p), Some(off)) = (resp.interact_pointer_pos(), ctx.data(|d| d.get_temp::<f32>(grab)))
         {
-            let w = sidebar_w(app) + (p.x - off - x);
+            let now = sidebar_w(app, ctx);
+            let w = now + (p.x - off - x);
             // Only a real move: holding the edge still doesn't pin the theme's width.
-            if (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - sidebar_w(app)).abs() > 0.1 {
+            if (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
                 set_sidebar_w(w);
             }
         }
         if resp.drag_stopped() {
+            // As wide as it ended up, not as far as the pointer went past the window's room.
+            if dragged_w(app).is_some() {
+                set_sidebar_w(sidebar_w(app, ctx));
+            }
             save_sidebar_w(app);
         }
         if resp.double_clicked() {
@@ -2487,7 +2504,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed};
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).
@@ -2541,6 +2558,17 @@ mod tests {
         assert_eq!(parse_sidebar_w("NaN"), None);
         assert_eq!(parse_sidebar_w(""), None);
         assert_eq!(parse_sidebar_w("wide"), None);
+    }
+
+    /// A dragged width leaves the page its room, but the window never takes it below the
+    /// theme's; never dragged, it's the theme's.
+    #[test]
+    fn a_dragged_sidebar_leaves_the_page_room() {
+        assert_eq!(fitted_sidebar_w(None, 236.0, 100.0), 236.0);
+        assert_eq!(fitted_sidebar_w(Some(290.0), 236.0, 1000.0), 290.0);
+        assert_eq!(fitted_sidebar_w(Some(290.0), 236.0, 250.0), 250.0);
+        assert_eq!(fitted_sidebar_w(Some(290.0), 236.0, 100.0), 236.0);
+        assert_eq!(fitted_sidebar_w(Some(210.0), 236.0, 100.0), 210.0);
     }
 
     /// Unsaved or unreadable, the background is the theme's own; saved, it stays in range.

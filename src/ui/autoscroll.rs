@@ -31,6 +31,9 @@ pub(super) struct Autoscroll {
     pointer: Pos2,
     /// Buttons whose release stays out of egui, as their press did (a bit each).
     swallow: u8,
+    /// Of those, the ones held when the window lost focus: their release may have gone
+    /// elsewhere, so they don't keep it from starting, though one that comes is still kept.
+    lost: u8,
     /// Buttons egui heard go down and not yet up. None of these or of `swallow` may be
     /// down, for it to start.
     down: u8,
@@ -45,6 +48,8 @@ pub(super) struct Autoscroll {
     restore: bool,
     /// The same, a frame late: the paste's frame keeps egui's pointer where it clicked.
     restore_next: bool,
+    /// A wheel went through to egui this frame, so the scroll isn't only the nudge.
+    wheeled: bool,
     /// The pointer left the window meanwhile.
     gone: bool,
     speed: f32,
@@ -103,13 +108,16 @@ impl Autoscroll {
         self.sent = 0.0;
         let mut out = Vec::with_capacity(events.len());
         let mut took_middle = false;
+        self.wheeled = false;
         self.restore |= std::mem::take(&mut self.restore_next);
         if self.active() && !std::mem::take(&mut self.checked) {
             self.end();
         }
-        self.restore_pointer(&mut out);
+        self.restore_pointer(&mut out, false);
         for e in std::mem::take(events) {
             match e {
+                // Held since it ended it, so the same Esc: never one that ends the next.
+                Event::Key { key: Key::Escape, pressed, .. } if self.swallow_esc => self.swallow_esc = pressed,
                 // The scroll is the marker's meanwhile; a wheel's (or its glide's) would
                 // also cloud whether anything took the nudge.
                 Event::MouseWheel { .. } if self.active() => {}
@@ -132,6 +140,7 @@ impl Autoscroll {
                 }
                 Event::PointerButton { pos, button, pressed: true, .. } => {
                     // Pressed again, so a release kept for it went elsewhere.
+                    self.lost &= !bit(button);
                     if !self.active() {
                         self.swallow &= !bit(button);
                     }
@@ -140,9 +149,13 @@ impl Autoscroll {
                         self.end();
                         self.swallow |= bit(button);
                         took_middle |= button == PointerButton::Middle;
-                    } else if button == PointerButton::Middle && self.down | self.swallow == 0 {
+                    } else if button == PointerButton::Middle && self.down | (self.swallow & !self.lost) == 0 {
                         // egui asks there, wherever the pointer ended up after an earlier one.
                         self.restore = false;
+                        self.restore_next = false;
+                        self.paste = None;
+                        // Only this frame's own end says whether anything took the nudge.
+                        self.checked = false;
                         out.push(Event::PointerMoved(pos));
                         self.pointer = pos;
                         self.state = State::Probe { at: pos, up: false, held: true, moved: false };
@@ -180,12 +193,11 @@ impl Autoscroll {
                         self.paste = Some(e);
                     }
                 }
+                // egui-winit marks no repeats, so every Esc till the release is that one.
                 Event::Key { key: Key::Escape, pressed: true, .. } if self.active() => {
                     self.end();
                     self.swallow_esc = true;
                 }
-                // egui-winit marks no repeats, so every Esc till the release is that one.
-                Event::Key { key: Key::Escape, pressed, .. } if self.swallow_esc => self.swallow_esc = pressed,
                 // A release that went elsewhere doesn't keep a button down here.
                 Event::WindowFocused(false) => {
                     self.down = 0;
@@ -193,8 +205,12 @@ impl Autoscroll {
                     if self.active() {
                         self.end();
                     }
-                    // Nor keeps one it pressed from starting it.
-                    self.swallow = 0;
+                    // Nor keeps one it took from starting it.
+                    self.lost = self.swallow;
+                    out.push(e);
+                }
+                Event::MouseWheel { .. } => {
+                    self.wheeled = true;
                     out.push(e);
                 }
                 Event::PointerGone => {
@@ -204,7 +220,7 @@ impl Autoscroll {
                 _ => out.push(e),
             }
         }
-        self.restore_pointer(&mut out);
+        self.restore_pointer(&mut out, true);
         match self.state {
             State::Off => {}
             State::Probe { up, .. } => self.sent = if up { PROBE } else { -PROBE },
@@ -235,11 +251,13 @@ impl Autoscroll {
     }
 
     /// Once it's over, egui hears where the pointer went. A paste kept back goes first,
-    /// where it clicked: a text field takes one only under egui's pointer.
-    fn restore_pointer(&mut self, out: &mut Vec<Event>) {
-        if !std::mem::take(&mut self.restore) {
+    /// where it clicked, after the frame's own moves (`last`): a text field takes one only
+    /// under egui's pointer.
+    fn restore_pointer(&mut self, out: &mut Vec<Event>, last: bool) {
+        if !self.restore || (self.paste.is_some() && !last) {
             return;
         }
+        self.restore = false;
         if let Some(paste) = self.paste.take() {
             if let Event::MiddleClickPaste { pos, .. } = paste {
                 out.push(Event::PointerMoved(pos));
@@ -253,7 +271,7 @@ impl Autoscroll {
 
     /// Tells the frame whether its scroll is only the nudge, for [`probing`].
     pub(super) fn tell(&self, ctx: &egui::Context) {
-        let probing = matches!(self.state, State::Probe { .. });
+        let probing = matches!(self.state, State::Probe { .. }) && !self.wheeled;
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("autoscroll-probing"), probing));
     }
 
@@ -568,8 +586,9 @@ mod tests {
         frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), paste], false);
         frame(&mut a, &ctx, vec![Event::PointerMoved(away)], false);
         assert!(!a.active());
-        let seen = frame(&mut a, &ctx, vec![], false);
-        assert!(matches!(seen[..], [Event::PointerMoved(p), Event::MiddleClickPaste { .. }] if p == AT), "{seen:?}");
+        // Moved again meanwhile: the paste still goes where it clicked.
+        let seen = frame(&mut a, &ctx, vec![Event::PointerMoved(away)], false);
+        assert!(matches!(seen[..], [Event::PointerMoved(_), Event::PointerMoved(p), Event::MiddleClickPaste { .. }] if p == AT), "{seen:?}");
         let seen = frame(&mut a, &ctx, vec![], false);
         assert!(matches!(seen[..], [Event::PointerMoved(p)] if p == away), "{seen:?}");
     }
@@ -581,6 +600,42 @@ mod tests {
         frame(&mut a, &ctx, vec![press(PointerButton::Primary, true, AT), Event::WindowFocused(false)], true);
         frame(&mut a, &ctx, vec![Event::WindowFocused(true), press(PointerButton::Middle, true, AT)], true);
         assert!(a.active());
+    }
+
+    #[test]
+    fn a_release_that_comes_back_after_focus_still_stays_out() {
+        let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
+        frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT)], true);
+        frame(&mut a, &ctx, vec![Event::WindowFocused(false)], true);
+        assert!(!a.active());
+        let seen = frame(&mut a, &ctx, vec![Event::WindowFocused(true), press(PointerButton::Primary, true, AT), press(PointerButton::Middle, false, AT)], true);
+        assert!(!seen.iter().any(|e| matches!(e, Event::PointerButton { button: PointerButton::Middle, .. })), "{seen:?}");
+    }
+
+    #[test]
+    fn the_esc_held_since_it_ended_doesnt_end_the_next() {
+        let esc = Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
+        frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)], true);
+        frame(&mut a, &ctx, vec![esc.clone()], true);
+        frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)], true);
+        frame(&mut a, &ctx, vec![esc], true);
+        assert!(a.active());
+    }
+
+    #[test]
+    fn a_wheel_with_the_press_is_more_than_the_nudge() {
+        let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
+        let wheel = Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, 40.0), phase: TouchPhase::Move, modifiers: Modifiers::NONE, source: MouseWheelSource::Wheel };
+        let mut ev = vec![wheel, press(PointerButton::Middle, true, AT)];
+        a.filter(&mut ev, None, 1.0 / 60.0);
+        a.tell(&ctx);
+        assert!(!probing(&ctx));
+        let mut ev = Vec::new();
+        a.checked = true;
+        a.filter(&mut ev, None, 1.0 / 60.0);
+        a.tell(&ctx);
+        assert!(probing(&ctx));
     }
 
     #[test]

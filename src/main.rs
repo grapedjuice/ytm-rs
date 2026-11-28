@@ -20,7 +20,6 @@ mod cache;
 mod canvas;
 mod deeplink;
 mod destination;
-#[cfg_attr(target_os = "android", path = "android/discord.rs")]
 mod discord;
 mod downloads;
 #[cfg(not(target_os = "android"))]

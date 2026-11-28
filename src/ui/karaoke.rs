@@ -1592,7 +1592,7 @@ impl View {
         if wheel != 0.0 {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
             // Not for a nudge too small to see: an autoscroll asking whether this scrolls.
-            if wheel.abs() > 0.1 {
+            if !super::autoscroll::probing(ui.ctx()) {
                 self.user_until = f.now + USER_SCROLL_RESUME;
                 self.scrolls.clear();
             }

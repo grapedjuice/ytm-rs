@@ -43,6 +43,8 @@ pub(super) struct Autoscroll {
     checked: bool,
     /// egui hears where the pointer went, once it's over.
     restore: bool,
+    /// The same, a frame late: the paste's frame keeps egui's pointer where it clicked.
+    restore_next: bool,
     /// The pointer left the window meanwhile.
     gone: bool,
     speed: f32,
@@ -101,6 +103,7 @@ impl Autoscroll {
         self.sent = 0.0;
         let mut out = Vec::with_capacity(events.len());
         let mut took_middle = false;
+        self.restore |= std::mem::take(&mut self.restore_next);
         if self.active() && !std::mem::take(&mut self.checked) {
             self.end();
         }
@@ -190,6 +193,8 @@ impl Autoscroll {
                     if self.active() {
                         self.end();
                     }
+                    // Nor keeps one it pressed from starting it.
+                    self.swallow = 0;
                     out.push(e);
                 }
                 Event::PointerGone => {
@@ -229,12 +234,27 @@ impl Autoscroll {
         }
     }
 
-    /// Once it's over, egui hears where the pointer went.
+    /// Once it's over, egui hears where the pointer went. A paste kept back goes first,
+    /// where it clicked: a text field takes one only under egui's pointer.
     fn restore_pointer(&mut self, out: &mut Vec<Event>) {
-        if std::mem::take(&mut self.restore) {
-            out.push(if self.gone { Event::PointerGone } else { Event::PointerMoved(self.pointer) });
-            out.extend(self.paste.take());
+        if !std::mem::take(&mut self.restore) {
+            return;
         }
+        if let Some(paste) = self.paste.take() {
+            if let Event::MiddleClickPaste { pos, .. } = paste {
+                out.push(Event::PointerMoved(pos));
+            }
+            out.push(paste);
+            self.restore_next = true;
+            return;
+        }
+        out.push(if self.gone { Event::PointerGone } else { Event::PointerMoved(self.pointer) });
+    }
+
+    /// Tells the frame whether its scroll is only the nudge, for [`probing`].
+    pub(super) fn tell(&self, ctx: &egui::Context) {
+        let probing = matches!(self.state, State::Probe { .. });
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("autoscroll-probing"), probing));
     }
 
     /// After the frame: whether anything took the nudge, and the marker.
@@ -291,6 +311,12 @@ impl Autoscroll {
             State::Probe { at, .. } | State::On { at, .. } => Some(at),
         }
     }
+}
+
+/// Whether this frame's scroll is only the nudge asking whether anything scrolls: a list
+/// that stops following along once it's scrolled (the lyrics) goes on following.
+pub(super) fn probing(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(egui::Id::unique("autoscroll-probing"))).unwrap_or(false)
 }
 
 /// A round marker with an arrow up and one down, the way it's going brighter.
@@ -535,14 +561,26 @@ mod tests {
     }
 
     #[test]
-    fn where_nothing_scrolls_the_paste_goes_on() {
+    fn where_nothing_scrolls_the_paste_goes_on_where_it_clicked() {
         let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
         let paste = Event::MiddleClickPaste { pos: AT, text: "x".into() };
+        let away = AT + vec2(80.0, 0.0);
         frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), paste], false);
-        frame(&mut a, &ctx, vec![], false);
+        frame(&mut a, &ctx, vec![Event::PointerMoved(away)], false);
         assert!(!a.active());
         let seen = frame(&mut a, &ctx, vec![], false);
-        assert!(seen.iter().any(|e| matches!(e, Event::MiddleClickPaste { .. })));
+        assert!(matches!(seen[..], [Event::PointerMoved(p), Event::MiddleClickPaste { .. }] if p == AT), "{seen:?}");
+        let seen = frame(&mut a, &ctx, vec![], false);
+        assert!(matches!(seen[..], [Event::PointerMoved(p)] if p == away), "{seen:?}");
+    }
+
+    #[test]
+    fn a_release_lost_to_another_window_doesnt_keep_it_from_starting() {
+        let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
+        frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)], true);
+        frame(&mut a, &ctx, vec![press(PointerButton::Primary, true, AT), Event::WindowFocused(false)], true);
+        frame(&mut a, &ctx, vec![Event::WindowFocused(true), press(PointerButton::Middle, true, AT)], true);
+        assert!(a.active());
     }
 
     #[test]

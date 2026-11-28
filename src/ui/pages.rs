@@ -1498,6 +1498,8 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                         app.actions.push(Action::Shuffle(songs.clone()));
                     }
                 }
+                // Android keeps downloads in the app's own storage: no folder to open.
+                #[cfg(not(target_os = "android"))]
                 if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
                     crate::downloads::open_folder();
                 }
@@ -2482,16 +2484,22 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
 /// Settings › Downloads.
 fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
-        let folder = crate::downloads::folder().display().to_string();
-        setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
-            if pill(ui, tr!("settings-change"), None, false).clicked() {
-                crate::downloads::pick_folder(ui.ctx());
-            }
-            ui.add_space(6.0);
-            if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
-                crate::downloads::open_folder();
-            }
-        });
+        // Android keeps them in the app's own storage; a song's menu exports a copy.
+        #[cfg(target_os = "android")]
+        ui.label("To save a copy outside the app, open a downloaded song's menu and tap Export to Files.");
+        #[cfg(not(target_os = "android"))]
+        {
+            let folder = crate::downloads::folder().display().to_string();
+            setting_row(ui, tr!("settings-download-folder"), Some(&folder), |ui| {
+                if pill(ui, tr!("settings-change"), None, false).clicked() {
+                    crate::downloads::pick_folder(ui.ctx());
+                }
+                ui.add_space(6.0);
+                if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {
+                    crate::downloads::open_folder();
+                }
+            });
+        }
         divider(ui);
         setting_row(ui, tr!("settings-download-liked"), Some(tr!("settings-download-liked-desc")), |ui| {
             if toggle(ui, &mut app.download_liked, tr!("settings-download-liked")).changed() && app.download_liked {

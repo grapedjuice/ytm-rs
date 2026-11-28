@@ -63,7 +63,7 @@ pub(super) fn top_bar(app: &mut App, ui: &mut Ui) {
     let (full, _) = ui.allocate_exact_size(size, Sense::hover());
     let back = Rect::from_min_size(full.min, vec2(39.0, full.height()));
     if button(ui, back, icon::CHEVRON_LEFT, "Back", false) {
-        app.nav_back();
+        app.nav_back(ui.ctx());
     }
     if app.page == Page::Settings {
         return;
@@ -232,7 +232,7 @@ pub(super) fn system_back(app: &mut App, ctx: &egui::Context) {
     } else if app.selection.on(&app.page) {
         app.selection.clear();
     } else if !app.back.is_empty() {
-        app.nav_back();
+        app.nav_back(ctx);
     } else {
         crate::android::background_from_back();
     }

@@ -547,6 +547,15 @@ public final class PlayerActivity extends NativeActivity {
     }
 
     public void pickAudio(long request) {
+        pickDocuments(request, "audio/*", true);
+    }
+
+    /** A playlist's new picture: one image, copied like an upload. */
+    public void pickImage(long request) {
+        pickDocuments(request, "image/*", false);
+    }
+
+    private void pickDocuments(long request, String type, boolean multiple) {
         runOnUiThread(() -> {
             if (uploadRequest != 0 || isFinishing()) {
                 requestFinished(request, null);
@@ -554,7 +563,7 @@ public final class PlayerActivity extends NativeActivity {
             }
             Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT)
                 .addCategory(Intent.CATEGORY_OPENABLE)
-                .setType("audio/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                .setType(type).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple);
             try {
                 uploadRequest = request;
                 startActivityForResult(intent, PICK_AUDIO);

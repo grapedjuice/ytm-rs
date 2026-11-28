@@ -141,6 +141,12 @@ pub fn pick_uploads() -> Option<Vec<PathBuf>> {
     serde_json::from_str(&result).ok()
 }
 
+/// One picture from the system's document picker, copied into the app's storage.
+pub fn pick_image() -> Option<PathBuf> {
+    let result = request("pickImage", None, Duration::from_secs(600)).ok()??;
+    serde_json::from_str::<Vec<PathBuf>>(&result).ok()?.into_iter().next()
+}
+
 pub fn vault_get(key: &str) -> anyhow::Result<Option<Vec<u8>>> {
     with_activity(|env, activity| {
         let key = env.new_string(key)?;
@@ -222,7 +228,7 @@ extern "system" fn Java_org_ytmrs_android_PlayerActivity_findSuggestions(
     let Some(backend) = backend else { return };
     let api = backend.api();
     backend.spawn(async move {
-        let items = crate::ytm::suggestions(&api, &query, api.account().is_some()).await.unwrap_or_default();
+        let items = crate::ytm::suggestions(&api, &query, api.account().is_some()).await.unwrap_or_default().0;
         let items = items.into_iter().take(7).map(|item| item.text).collect::<Vec<_>>();
         let Ok(json) = serde_json::to_string(&items) else { return };
         let _ = with_activity(|env, activity| {

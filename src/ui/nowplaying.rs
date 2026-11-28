@@ -131,7 +131,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, now: f64) {
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
     let mut menu = ui.new_child(egui::UiBuilder::new().max_rect(header_button(true))
         .layout(egui::Layout::centered_and_justified(egui::Direction::LeftToRight)));
-    options_menu(app, &mut menu, &heard, app.np_tab == NpTab::Lyrics);
+    options_menu(app, &mut menu, &heard, app.np_tab == NpTab::Lyrics, false);
 
     let show_switch = !app.jam.active() && !(app.play_songs && !app.show_video)
         && (track.has_video() || app.playing_as().is_some() || app.song_video().is_some());
@@ -227,8 +227,8 @@ fn phone_body(app: &mut App, ui: &mut Ui, now: f64) {
     let gap = (rect.width() * 0.18).clamp(42.0, 76.0);
     let control = |i: f32, size: f32| Rect::from_center_size(pos2(cx + i * gap, y), Vec2::splat(size));
     let accent = app.accent_color();
-    if phone_icon(ui, control(-2.0, 48.0), icon::SHUFFLE, "Shuffle up next", false, None) {
-        app.shuffle_upcoming();
+    if phone_icon(ui, control(-2.0, 48.0), icon::SHUFFLE, "Shuffle", app.queue.shuffled(), None) {
+        app.toggle_shuffle();
     }
     if phone_icon(ui, control(-1.0, 48.0), icon::SKIP_BACK, "Previous", false, None) { app.prev(); }
     let (play, label) = if app.shows_pause_control() { (icon::PAUSE, "Pause") } else { (icon::PLAY, "Play") };

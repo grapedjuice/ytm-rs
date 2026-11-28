@@ -68,9 +68,7 @@ mod ytmapi;
 #[cfg(target_os = "android")]
 mod android;
 
-#[cfg(not(target_os = "android"))]
-use std::sync::OnceLock;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use crossbeam_channel::unbounded;
 

@@ -753,33 +753,39 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     if restart {
         app.restart_to_update(ui.ctx());
     }
-    // The open sidebar's edge drags; the rail keeps the theme's width and has no handle.
-    if !collapsed && t < 0.01 {
-        sidebar_resize_handle(app, ui.ctx(), ui.clip_rect());
-    }
     if let Some(page) = go_to {
         app.actions.push(Action::Go(page));
     }
 }
 
-/// The sidebar's inner edge drags to any width in [`SIDEBAR_RANGE`]; a double click puts
-/// back the theme's. The edge and the drag's direction follow the page, so a sidebar on
-/// the right (a right-to-left layout) drags from its left edge instead.
-fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect) {
-    let screen = ctx.content_rect();
-    // The page is on the panel's inner side: right of a left sidebar, left of a right one.
-    let page_right = panel.left() <= screen.left() + 0.5;
-    let x = if page_right { panel.right() } else { panel.left() };
-    // Mostly over the panel, clear of the title bar's row, which moves the window.
-    let (left, right) = if page_right { (x - 2.0, x + 5.0) } else { (x - 5.0, x + 2.0) };
-    let edge = Rect::from_min_max(pos2(left, panel.top() + super::titlebar::HEIGHT), pos2(right, panel.bottom()));
+/// The open sidebar's right edge drags to any width in [`SIDEBAR_RANGE`]; a double click
+/// puts back the theme's. `drawn` is the sidebar as painted, inside the panel's outer
+/// margin (a floating sidebar's gap), and the sidebar is on the left in every language.
+pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
+    let x = drawn.right();
+    // Inside the sidebar, so it takes nothing from the page, and clear of the title bar's
+    // row, which moves the window.
+    let edge = Rect::from_min_max(pos2(x - 6.0, drawn.top() + super::titlebar::HEIGHT), pos2(x, drawn.bottom()));
     egui::Area::new(egui::Id::unique("sidebar-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let resp = named(resp, crate::tr!("nav-resize-sidebar"));
-        if resp.dragged() {
-            // Towards the page is wider, whichever side the sidebar is on.
-            let towards = if page_right { 1.0 } else { -1.0 };
-            set_sidebar_w(sidebar_w(app) + resp.drag_delta().x * towards);
+        // How far right of the edge it was grabbed, so the edge stays under the pointer,
+        // past either end and back too.
+        let grab = egui::Id::unique("sidebar-resize-grab");
+        if resp.drag_started()
+            && let Some(p) = resp.interact_pointer_pos()
+        {
+            ctx.data_mut(|d| d.insert_temp(grab, p.x - x));
+        }
+        // The release frame's move counts too.
+        if (resp.dragged() || resp.drag_stopped())
+            && let (Some(p), Some(off)) = (resp.interact_pointer_pos(), ctx.data(|d| d.get_temp::<f32>(grab)))
+        {
+            let w = sidebar_w(app) + (p.x - off - x);
+            // Only a real move: holding the edge still doesn't pin the theme's width.
+            if (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - sidebar_w(app)).abs() > 0.1 {
+                set_sidebar_w(w);
+            }
         }
         if resp.drag_stopped() {
             save_sidebar_w(app);

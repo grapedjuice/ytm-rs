@@ -1997,7 +1997,8 @@ impl eframe::App for App {
                 ui.painter().rect_filled(ctx.viewport_rect(), 0.0, shell::base_color(self));
             }
             safe_ui = ui.new_child(egui::UiBuilder::new().max_rect(screen));
-            safe_ui.set_clip_rect(screen);
+            // Laid out inside the safe area, but backgrounds may reach under the system bars.
+            safe_ui.set_clip_rect(ctx.viewport_rect());
             &mut safe_ui
         };
 
@@ -2087,7 +2088,12 @@ impl eframe::App for App {
             // Not drawn, but now playing's own backdrop runs on the same clock.
             shell::background_clock(self, now);
         } else {
-            shell::background(self, ui, screen, now);
+            // On Android the background goes under the status and navigation bars too.
+            #[cfg(target_os = "android")]
+            let bg_rect = ctx.viewport_rect();
+            #[cfg(not(target_os = "android"))]
+            let bg_rect = screen;
+            shell::background(self, ui, bg_rect, now);
             #[cfg(target_os = "android")]
             if phone && self.page == Page::Home && !light && !covered && !self.fullscreen {
                 let viewport = ctx.viewport_rect();
@@ -2306,7 +2312,13 @@ impl eframe::App for App {
         if self.np_open {
             self.settings_open = false;
         }
-        let under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
+        let mut under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        // A phone: the mini player only with a song, and the bottom navigation under it.
+        #[cfg(target_os = "android")]
+        if phone && !self.fullscreen {
+            under_bar = if self.current().is_some() { self.bar_height() } else { 0.0 } + 55.0;
+        }
         pages::settings_sheet(self, &ctx, screen.with_max_y(screen.bottom() - under_bar));
         if np > 0.001 {
             theme::set_mode(&ctx, false);

@@ -108,6 +108,19 @@ public final class PlayerActivity extends NativeActivity {
     private void configureSafeArea() {
         Window window = getWindow();
         View decor = window.getDecorView();
+        // Edge to edge: the app's own background (the cover's colours) shows behind the
+        // status and navigation bars instead of the theme's solid bars.
+        window.setStatusBarColor(android.graphics.Color.TRANSPARENT);
+        window.setNavigationBarColor(android.graphics.Color.TRANSPARENT);
+        if (Build.VERSION.SDK_INT >= 29) {
+            window.setStatusBarContrastEnforced(false);
+            window.setNavigationBarContrastEnforced(false);
+        }
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams attributes = window.getAttributes();
+            attributes.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            window.setAttributes(attributes);
+        }
         if (Build.VERSION.SDK_INT >= 30) {
             InsetsApi30.configure(window, decor, this);
         } else {

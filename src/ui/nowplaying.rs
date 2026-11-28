@@ -89,7 +89,14 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             }
             #[cfg(target_os = "android")]
             if phone {
-                backdrop(app, ui, sheet, shown, now, None);
+                // The backdrop fills the whole display, under the status and navigation bars;
+                // the controls stay in the safe area.
+                let viewport = ctx.viewport_rect();
+                let full = viewport.translate(vec2(0.0, viewport.height() * (1.0 - t)));
+                let full_shown = full.intersect(viewport);
+                ui.set_clip_rect(full_shown);
+                backdrop(app, ui, full, full_shown, now, None);
+                ui.set_clip_rect(shown);
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(14.0, 10.0))));
                 phone_body(app, &mut child, now);
                 if t >= 1.0 {

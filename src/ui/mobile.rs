@@ -32,6 +32,12 @@ pub(super) fn open_search(ctx: egui::Context) {
 
 pub(super) fn nav(app: &mut App, ui: &mut Ui) {
     let full = ui.max_rect();
+    // The bar's colour continues under the system's gesture or button bar.
+    let viewport = ui.ctx().viewport_rect();
+    if viewport.bottom() > full.bottom() {
+        let below = Rect::from_min_max(pos2(viewport.left(), full.bottom()), viewport.right_bottom());
+        ui.painter().with_clip_rect(viewport).rect_filled(below, 0.0, theme::panel(1.0));
+    }
     let tabs = [
         (icon::HOUSE, "Home", Page::Home),
         (icon::COMPASS, "Explore", Page::Explore),

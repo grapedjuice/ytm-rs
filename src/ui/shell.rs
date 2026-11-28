@@ -215,7 +215,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
 /// A theme's soft light: an ellipse of colour fading out. Six triangles' worth of rings,
 /// so it costs next to nothing to draw.
 pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Overlay, accent: Color32) {
-    const STEPS: usize = 40;
+    const STEPS: usize = if cfg!(feature = "webos") { 20 } else { 40 };
     const RINGS: [(f32, f32); 4] = [(0.0, 1.0), (0.4, 0.55), (0.72, 0.18), (1.0, 0.0)];
     let color = theme::with_alpha(crate::preset::paint(&o.color, accent), o.alpha);
     let c = area.min + vec2(area.width() * o.x, area.height() * o.y);
@@ -501,18 +501,22 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     ui.add_space(14.0 - 4.0 * t);
 
     let transferring = super::transfer::sidebar_visible(app, ui.input(|i| i.time));
+    #[cfg(feature = "desktop")]
+    let tv_waiting = crate::login::discovered_tv();
+    #[cfg(not(feature = "desktop"))]
+    let tv_waiting: Option<crate::login::TvWaiting> = None;
     // A downloaded update (Restart), or for a packaged copy a new one that's out (its notes).
     let (ready, available) = match app.updater.as_ref().map(|u| u.state()) {
         Some(crate::update::State::Ready { version, .. }) => (Some(version), false),
         Some(crate::update::State::Available { version, .. }) => (Some(version), true),
         _ => (None, false),
     };
-    // Settings' row, however tall the theme makes it, the transfer card and the update's:
+    // Settings' row, however tall the theme makes it, and the transfer, TV and update cards:
     // the list ends above them rather than run under them.
     // Each card is 6 pt and the gap egui leaves below its row, then the card: the transfer's
-    // 58 pt, the update's 52.
+    // 58 pt, the TV and update cards' 52.
     let card_h = |h: f32| 6.0 + ui.spacing().item_spacing.y + h;
-    let bottom_h = nav_h + 8.0 + if transferring { card_h(58.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
+    let bottom_h = nav_h + 8.0 + if transferring { card_h(58.0) } else { 0.0 } + if tv_waiting.is_some() { card_h(52.0) } else { 0.0 } + if ready.is_some() { card_h(52.0) } else { 0.0 };
     let list_h = (ui.available_height() - bottom_h).max(0.0);
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
@@ -667,6 +671,29 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to);
         if transferring {
             super::transfer::sidebar_card(app, ui, collapsed, a, icon_x);
+        }
+        #[cfg(feature = "desktop")]
+        if let Some(tv) = &tv_waiting {
+            let tv_busy = app.tv_signing_in.load(std::sync::atomic::Ordering::Relaxed);
+            ui.add_space(6.0);
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+            let title = tv.site.title();
+            let ip = tv.addr.split(':').next().unwrap_or(&tv.addr);
+            let mut resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if collapsed {
+                resp = resp.on_hover_text(crate::tr!("settings-tv-sign-in-on-ip", ip = ip));
+            }
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+            ui.painter().rect_filled(rect, 12.0, theme::with_alpha(look.accent, 0.18 + 0.12 * h));
+            icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::MONITOR_SPEAKER, 18.0, theme::text());
+            if a > 0.0 {
+                let label = if tv_busy { crate::tr!("settings-tv-signing-in") } else { crate::tr!("settings-tv-sign-in-on") };
+                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, label, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
+                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, ip, theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
+            }
+            if resp.clicked() && !tv_busy {
+                app.start_tv_sign_in(ui.ctx(), tv.site, tv.addr.clone());
+            }
         }
         if let Some(v) = &ready {
             ui.add_space(6.0);

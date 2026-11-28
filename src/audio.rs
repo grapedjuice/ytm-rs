@@ -1003,6 +1003,8 @@ struct Output {
     /// Our mixer's output while no device has it; the device's `Bridge` holds it.
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     sink: Option<MixerDeviceSink>,
+    #[cfg(feature = "webos")]
+    sdl_sink: Option<crate::webos::SdlAudioSink>,
     /// The network speakers playing, in place of `sink`.
     remote: Option<destination::Stream>,
     /// The network speakers being connected to (`Destination::key`): a sound card playing
@@ -1034,8 +1036,13 @@ impl Output {
     /// Doesn't open the device: the first song does. Also whether there's one to open.
     fn new(destination: Destination) -> (Self, bool) {
         // Mix at the device's own format, so the usual case needs no conversion.
-        let device = target(card(&destination));
-        let found = device.is_some();
+        #[cfg(feature = "webos")]
+        let sdl_ready = crate::webos::has_audio();
+        #[cfg(not(feature = "webos"))]
+        let sdl_ready = false;
+
+        let device = if sdl_ready && card(&destination).is_none() && !destination.is_remote() { None } else { target(card(&destination)) };
+        let found = device.is_some() || sdl_ready;
         let config = device.and_then(|d| d.default_output_config().ok());
         let channels = config.as_ref().and_then(|c| std::num::NonZero::new(c.channels())).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
@@ -1048,6 +1055,8 @@ impl Output {
             mixer,
             slot: Arc::new(std::sync::Mutex::new(Some(source))),
             sink: None,
+            #[cfg(feature = "webos")]
+            sdl_sink: None,
             remote: None,
             connecting: None,
             handshake: None,
@@ -1069,6 +1078,10 @@ impl Output {
 
     /// Whether something's taking the mixer's samples, so what's done to a player happens.
     fn pulled(&self) -> bool {
+        #[cfg(feature = "webos")]
+        if self.sdl_sink.is_some() {
+            return true;
+        }
         self.sink.is_some() || self.remote.is_some()
     }
 
@@ -1076,6 +1089,10 @@ impl Output {
     /// is dropped when it comes.
     fn close(&mut self) {
         self.sink = None;
+        #[cfg(feature = "webos")]
+        {
+            self.sdl_sink = None;
+        }
         self.remote = None;
         self.connecting = None;
     }
@@ -1146,6 +1163,10 @@ impl Output {
         };
         // The sound card that played meanwhile gives the mixer back.
         self.sink = None;
+        #[cfg(feature = "webos")]
+        {
+            self.sdl_sink = None;
+        }
         // Failing from here, the sound card stands in, and isn't left to try them again
         // (and fail again) at once: `open` would otherwise connect anew.
         let Some(source) = self.take_source() else {
@@ -1216,6 +1237,21 @@ impl Output {
         self.close();
         self.device = None;
         status.remote_gone();
+        #[cfg(feature = "webos")]
+        if (card(&self.destination).is_none() || target(card(&self.destination)).is_none())
+            && crate::webos::has_audio()
+            && let Some(source) = self.take_source()
+        {
+            let channels = rodio::Source::channels(&source).get();
+            let bridge = Bridge::new(source, self.slot.clone(), status, channels >= 2);
+            if let Some((sdl_sink, sdl_rate, _)) = crate::webos::open_audio(Box::new(bridge)) {
+                let buffer_ms = 1024u64 * 1000 / sdl_rate.max(1) as u64;
+                status.latency_ms.store((buffer_ms + 10) as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
+                self.sdl_sink = Some(sdl_sink);
+                self.device = Some("webos-sdl".to_owned());
+                return true;
+            }
+        }
         let report = self.reporter(tx);
         let Some(device) = target(card(&self.destination)) else {
             return false;
@@ -1263,6 +1299,10 @@ impl Output {
         // Speakers playing stay till they hang up (`DeviceLost`, which pauses): mDNS
         // forgetting them for a while isn't them going.
         if self.remote.is_some() && self.device.as_ref() == Some(&self.destination.key()) {
+            return false;
+        }
+        #[cfg(feature = "webos")]
+        if self.sdl_sink.is_some() && self.remote_target().is_none() && card(&self.destination).is_none() {
             return false;
         }
         let want = match self.remote_target() {
@@ -3023,7 +3063,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Let go of while paused: nothing pulls the mixer.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, #[cfg(feature = "webos")] sdl_sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.5);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.0; 96_000]));
@@ -3041,7 +3081,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Playing, through a device that stopped pulling before it reported itself gone.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, #[cfg(feature = "webos")] sdl_sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.25);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.5; 96_000]));

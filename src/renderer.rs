@@ -63,6 +63,7 @@ pub fn api_name() -> &'static str {
     if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
 }
 
+#[cfg(feature = "desktop")]
 pub fn backends() -> wgpu::Backends {
     if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
 }
@@ -72,6 +73,7 @@ pub fn backends() -> wgpu::Backends {
 /// front, and eframe's keeps three window-sized images in flight. At a Retina window's
 /// size that was over 1.2 GB of video memory, which a Mac counts as the app's own; the
 /// UI needs neither.
+#[cfg(feature = "desktop")]
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends();
@@ -84,6 +86,7 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn available() -> bool {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = backends();
@@ -91,6 +94,12 @@ pub fn available() -> bool {
     let Ok(rt) = tokio::runtime::Builder::new_current_thread().build() else { return false };
     let adapter = rt.block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()));
     adapter.is_ok()
+}
+
+#[cfg(not(feature = "desktop"))]
+#[allow(dead_code)]
+pub fn available() -> bool {
+    false
 }
 
 #[cfg(test)]

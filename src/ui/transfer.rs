@@ -489,7 +489,11 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
         }
     });
     if busy {
-        dim(ui, crate::tr!("settings-sign-in-finish"));
+        if let Some((_, url)) = crate::login::active_lan() {
+            dim(ui, &crate::tr!("settings-sign-in-tv-qr", url = url));
+        } else {
+            dim(ui, crate::tr!("settings-sign-in-finish"));
+        }
     }
     if sign_out {
         xfer.set_cookie(None, &app.backend);

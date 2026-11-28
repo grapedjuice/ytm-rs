@@ -1,7 +1,7 @@
 //! OS media integration (Windows SMTC / MPRIS / macOS Now Playing) via souvlaki,
 //! plus the previous / play-pause / next buttons on the Windows taskbar thumbnail.
 
-#[cfg(windows)]
+#[cfg(all(feature = "desktop", windows))]
 mod thumbbar;
 
 use std::sync::Arc;
@@ -9,9 +9,51 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
-use souvlaki::{LoopStatus, MediaControlEvent, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig, SeekDirection};
+#[cfg(feature = "desktop")]
+use souvlaki::{LoopStatus, MediaControls, MediaMetadata, MediaPlayback, PlatformConfig};
+#[cfg(feature = "desktop")]
+pub use souvlaki::{MediaControlEvent, MediaPosition, SeekDirection};
 
 use crate::ui::Repeat;
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopStatus {
+    None,
+    Track,
+    Playlist,
+}
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SeekDirection {
+    Forward,
+    Backward,
+}
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MediaPosition(pub Duration);
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone, Debug, PartialEq)]
+#[allow(dead_code)]
+pub enum MediaControlEvent {
+    Play,
+    Pause,
+    Toggle,
+    Next,
+    Previous,
+    Stop,
+    Seek(SeekDirection),
+    SeekBy(SeekDirection, Duration),
+    SetPosition(MediaPosition),
+    SetVolume(f64),
+    SetShuffle(bool),
+    SetLoopStatus(LoopStatus),
+    Raise,
+    Quit,
+}
 
 /// How far a seek from the OS without an amount of its own goes (fast forward and rewind).
 const SEEK_STEP: Duration = Duration::from_secs(10);
@@ -76,6 +118,7 @@ impl Direct {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub struct Media {
     controls: MediaControls,
     direct: Direct,
@@ -98,6 +141,35 @@ pub struct Media {
     thumbbar: Option<Box<std::cell::RefCell<Option<thumbbar::ThumbBar>>>>,
 }
 
+#[cfg(not(feature = "desktop"))]
+pub struct Media;
+
+#[cfg(not(feature = "desktop"))]
+impl Media {
+    pub fn new(
+        _hwnd: Option<*mut std::ffi::c_void>,
+        _tx: Sender<MediaControlEvent>,
+        _direct: Direct,
+        _wake: impl Fn() + Send + Sync + 'static,
+    ) -> Option<Self> {
+        None
+    }
+
+    pub fn set_direct(&self, _open: bool) {}
+    pub fn set_track(&mut self, _title: &str, _artist: &str, _album: Option<&str>, _cover: Option<&str>, _secs: Option<u32>) {}
+    pub fn set_cover(&mut self, _file: &str) {}
+    pub fn sync_length(&mut self, _len: Option<Duration>) {}
+    pub fn start(&mut self, _at: Duration) {}
+    pub fn sync(&mut self, _playing: bool, _loading: bool, _pos: Duration) {}
+    pub fn sync_volume(&mut self, _volume: f32) -> Option<Duration> {
+        None
+    }
+    pub fn sync_modes(&mut self, _shuffle: bool, _repeat: Repeat) {}
+    pub fn resend_shuffle(&mut self) {}
+    pub fn resend_repeat(&mut self) {}
+}
+
+#[cfg(feature = "desktop")]
 impl Media {
     pub fn new(
         hwnd: Option<*mut std::ffi::c_void>,
@@ -300,6 +372,7 @@ pub fn repeat_from_os(status: LoopStatus) -> Repeat {
 }
 
 /// The song as the OS was told it.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 struct Track {
     title: String,
     artist: String,
@@ -313,17 +386,20 @@ struct Track {
 
 /// Whether the OS is to take the stream's `len` for a song: only one not `listed` with a
 /// length, and when it differs (to the second) from what the OS has.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 fn takes_length(listed: bool, shown: Option<Duration>, len: Option<Duration>) -> bool {
     !listed && len.is_some_and(|l| shown.is_none_or(|s| s.as_secs() != l.as_secs()))
 }
 
 /// What the OS was told: playing or paused, at `pos`, at `at`.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 struct Sent {
     playing: bool,
     pos: Duration,
     at: Instant,
 }
 
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 impl Sent {
     /// Where the OS has the position by `now`. `moves_on`: it counts on while playing.
     fn shown(&self, now: Instant, moves_on: bool) -> Duration {
@@ -332,6 +408,7 @@ impl Sent {
 }
 
 /// The position to send, if the OS needs telling. `resend`: new metadata went out.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 fn due(sent: Option<&Sent>, resend: bool, playing: bool, loading: bool, pos: Duration, now: Instant, moves_on: bool) -> Option<Duration> {
     // Until the song plays, the OS keeps the position `start` gave it.
     let pos = match sent {
@@ -343,6 +420,7 @@ fn due(sent: Option<&Sent>, resend: bool, playing: bool, loading: bool, pos: Dur
 
 /// Whether the OS needs telling: nothing sent yet, play or pause, or a position away
 /// from where the OS has it by now (a seek, a stall). Paused, any move is a seek.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 fn stale(sent: Option<&Sent>, playing: bool, pos: Duration, now: Instant, moves_on: bool) -> bool {
     sent.is_none_or(|s| {
         let slack = match (s.playing, moves_on) {
@@ -363,6 +441,7 @@ fn jumped(sent: Option<&Sent>, loading: bool, pos: Duration, now: Instant) -> bo
 
 /// How long until `volume`, unchanged `since`, is to be reported (zero: now). `None` if
 /// the OS has it already.
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 fn volume_wait(reported: Option<f32>, volume: f32, since: Instant, now: Instant) -> Option<Duration> {
     (reported != Some(volume)).then(|| VOLUME_SETTLE.saturating_sub(now.saturating_duration_since(since)))
 }
@@ -415,11 +494,15 @@ mod tests {
             assert!(repeat_from_os(status) == repeat);
         }
         // The names on the bus, and nothing else.
+        #[cfg(feature = "desktop")]
         for status in [LoopStatus::None, LoopStatus::Track, LoopStatus::Playlist] {
             assert_eq!(LoopStatus::from_name(status.as_str()), Some(status));
         }
-        assert_eq!(LoopStatus::from_name("track"), None);
-        assert_eq!(LoopStatus::from_name(""), None);
+        #[cfg(feature = "desktop")]
+        {
+            assert_eq!(LoopStatus::from_name("track"), None);
+            assert_eq!(LoopStatus::from_name(""), None);
+        }
     }
 
     #[test]

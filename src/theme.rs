@@ -496,7 +496,7 @@ fn read_system_light() -> Option<bool> {
 }
 
 /// The Linux desktop's light or dark style, as `follow_system_scheme` last heard it.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 fn system_light() -> Option<bool> {
     match SCHEME.load(std::sync::atomic::Ordering::Relaxed) {
         1 => Some(false),
@@ -506,12 +506,12 @@ fn system_light() -> Option<bool> {
 }
 
 /// 0: no answer (yet), 1: dark, 2: light.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 static SCHEME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 const SETTINGS: &str = "org.freedesktop.portal.Settings";
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 const APPEARANCE: (&str, &str) = ("org.freedesktop.appearance", "color-scheme");
 
 /// Follow the desktop's light or dark style, from the settings portal's `color-scheme`
@@ -519,7 +519,7 @@ const APPEARANCE: (&str, &str) = ("org.freedesktop.appearance", "color-scheme");
 /// each change the moment the desktop makes it and `wake`s the UI to draw it (an idle
 /// window draws nothing otherwise). Waits a moment for the first answer, so the first
 /// frame already has the desktop's style.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 pub fn follow_system_scheme(wake: impl Fn() + Copy + Send + 'static) {
     use dbus::arg::{RefArg, Variant};
     use std::sync::atomic::Ordering;
@@ -579,7 +579,7 @@ pub fn follow_system_scheme(wake: impl Fn() + Copy + Send + 'static) {
 
 /// `SCHEME` for the portal's `color-scheme`: 0 no preference, 1 dark, 2 light. GNOME's
 /// light style is its "default", which elsewhere means no preference.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 fn scheme(color_scheme: Option<u64>, gnome: bool) -> u8 {
     match color_scheme {
         Some(1) => 1,
@@ -591,7 +591,7 @@ fn scheme(color_scheme: Option<u64>, gnome: bool) -> u8 {
 
 /// `org.freedesktop.appearance` `color-scheme`. Older portals have only `Read`, which
 /// wraps the value in a second variant.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 fn portal_color_scheme(portal: &dbus::blocking::Proxy<&dbus::blocking::Connection>) -> Option<u64> {
     use dbus::arg::{RefArg, Variant};
     let (v,): (Variant<Box<dyn RefArg>>,) = portal.method_call(SETTINGS, "ReadOne", APPEARANCE).or_else(|_| portal.method_call(SETTINGS, "Read", APPEARANCE)).ok()?;
@@ -599,12 +599,16 @@ fn portal_color_scheme(portal: &dbus::blocking::Proxy<&dbus::blocking::Connectio
 }
 
 /// The number in a variant, however many variants deep.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 fn variant_number(a: &dyn dbus::arg::RefArg) -> Option<u64> {
     a.as_u64().or_else(|| a.as_iter()?.next().and_then(variant_number))
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(all(target_os = "linux", not(feature = "desktop")))]
+#[allow(dead_code)]
+pub fn follow_system_scheme(_wake: impl Fn() + Copy + Send + 'static) {}
+
+#[cfg(not(any(windows, all(target_os = "linux", feature = "desktop"))))]
 fn system_light() -> Option<bool> {
     None
 }
@@ -1863,7 +1867,7 @@ mod tests {
         assert!(pulled_past_top(false) > 10.0);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     #[test]
     fn the_portals_color_scheme_reads_from_one_variant_or_two() {
         use dbus::arg::{RefArg, Variant};
@@ -1874,7 +1878,7 @@ mod tests {
         assert_eq!(variant_number(&Variant(Box::new("dark".to_owned()) as Box<dyn RefArg>)), None);
     }
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     #[test]
     fn gnomes_default_style_is_light_and_no_preference_elsewhere() {
         assert_eq!(scheme(Some(1), true), 1);

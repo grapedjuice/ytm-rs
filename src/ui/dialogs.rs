@@ -11,6 +11,10 @@ use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, notes, pages, wid
 
 impl App {
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        if let Some((site, url)) = crate::login::active_lan() {
+            draw_tv_login_modal(ctx, site, &url, self.accent_color());
+            return;
+        }
         if self.dialog.is_none() && self.backup_prompt == BackupPrompt::Open {
             if self.backup_stream {
                 self.backup_prompt = BackupPrompt::Hidden;
@@ -569,4 +573,91 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
         answer = Some(false);
     }
     answer
+}
+
+fn draw_tv_login_modal(ctx: &egui::Context, site: crate::login::Site, url: &str, accent: Color32) {
+    ctx.request_repaint_after(std::time::Duration::from_secs(1));
+    let modal_id = egui::Id::unique("tv-sign-in-modal");
+    widgets::modal_extras(ctx, modal_id);
+    let mut cancel = false;
+    let host_port = url.trim_start_matches("http://").trim_end_matches('/');
+    let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.65)).show(ctx, |ui| {
+        ui.set_width(640.0_f32.min(ctx.content_rect().width() - 48.0));
+        egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 24, bottom: 22 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.label(egui::RichText::new(site.title()).font(theme::bold(24.0)).color(theme::text()));
+            ui.add_space(16.0);
+            ui.horizontal_top(|ui| {
+                let qr_box = 196.0;
+                let left_w = (ui.available_width() - qr_box - 22.0).max(200.0);
+                ui.vertical(|ui| {
+                    ui.set_width(left_w);
+                    ui.label(egui::RichText::new(crate::tr!("dialog-tv-sign-in-desktop")).font(theme::semibold(15.0)).color(theme::text()));
+                    ui.add_space(5.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::tr!("dialog-tv-sign-in-desktop-desc"))
+                                .font(theme::regular(13.5))
+                                .color(theme::text_dim()),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(8.0);
+                    egui::Frame::new()
+                        .fill(theme::glass(0.08))
+                        .corner_radius(egui::CornerRadius::same(8))
+                        .inner_margin(egui::Margin::symmetric(10, 6))
+                        .show(ui, |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("ytm-rs --login-tv {host_port}"))
+                                    .font(egui::FontId::monospace(12.5))
+                                    .color(theme::text()),
+                            );
+                        });
+                    ui.add_space(16.0);
+                    ui.label(egui::RichText::new(crate::tr!("dialog-tv-sign-in-qr")).font(theme::semibold(15.0)).color(theme::text()));
+                    ui.add_space(5.0);
+                    ui.label(egui::RichText::new(url).font(theme::semibold(15.0)).color(accent));
+                    ui.add_space(4.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::tr!("dialog-tv-sign-in-formats"))
+                                .font(theme::regular(12.5))
+                                .color(theme::text_faint()),
+                        )
+                        .wrap(),
+                    );
+                });
+                ui.add_space(22.0);
+                ui.vertical(|ui| {
+                    let (rect, _) = ui.allocate_exact_size(egui::vec2(qr_box, qr_box), egui::Sense::hover());
+                    ui.painter().rect_filled(rect, 14.0, Color32::WHITE);
+                    if let Some((side, modules)) = crate::login::qr_matrix(url) {
+                        let inner = rect.shrink(14.0);
+                        let cell = (inner.width() / side as f32).floor().max(1.0);
+                        let total = cell * side as f32;
+                        let origin = inner.center() - egui::vec2(total * 0.5, total * 0.5);
+                        for y in 0..side {
+                            for x in 0..side {
+                                if modules[y * side + x] {
+                                    let r = egui::Rect::from_min_size(
+                                        egui::pos2(origin.x + x as f32 * cell, origin.y + y as f32 * cell),
+                                        egui::vec2(cell, cell),
+                                    );
+                                    ui.painter().rect_filled(r, 0.0, Color32::BLACK);
+                                }
+                            }
+                        }
+                    }
+                });
+            });
+            ui.add_space(20.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+            });
+        });
+    });
+    if cancel || modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        crate::login::cancel();
+    }
 }

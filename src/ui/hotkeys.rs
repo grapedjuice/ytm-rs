@@ -2,15 +2,26 @@
 
 use std::path::Path;
 
-use egui::{Align2, Sense, Ui, pos2, vec2};
+#[cfg(feature = "desktop")]
+use egui::{Align2, Sense, pos2, vec2};
+use egui::Ui;
+#[cfg(feature = "desktop")]
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
+#[cfg(feature = "desktop")]
 use crate::hotkeys::{Bindings, Cmd, GlobalHotkeys, keycaps, safe_to_grab};
+#[cfg(not(feature = "desktop"))]
+use crate::hotkeys::{Bindings, GlobalHotkeys};
+#[cfg(feature = "desktop")]
 use crate::theme;
 
-use super::{App, integrations, notes, pages, widgets};
+#[cfg(feature = "desktop")]
+use super::{App, notes, pages, widgets};
+#[cfg(not(feature = "desktop"))]
+use super::{App, pages};
 
 /// A combination being picked for `cmd`.
+#[cfg(feature = "desktop")]
 struct Capture {
     cmd: Cmd,
     error: Option<String>,
@@ -19,32 +30,50 @@ struct Capture {
 }
 
 pub(super) struct State {
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     bindings: Bindings,
     started: bool,
     wayland: bool,
     /// `None` until started, and where shortcuts can't work.
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     active: Option<GlobalHotkeys>,
+    #[cfg(feature = "desktop")]
     capture: Option<Capture>,
 }
 
 impl State {
     pub(super) fn new(data_dir: &Path) -> Self {
-        Self { bindings: Bindings::load(data_dir), started: false, wayland: false, active: None, capture: None }
+        Self {
+            bindings: Bindings::load(data_dir),
+            started: false,
+            wayland: false,
+            active: None,
+            #[cfg(feature = "desktop")]
+            capture: None,
+        }
     }
 
     /// Picking a combination: the player's own keys leave it alone.
     pub(super) fn capturing(&self) -> bool {
-        self.capture.is_some()
+        #[cfg(feature = "desktop")]
+        {
+            self.capture.is_some()
+        }
+        #[cfg(not(feature = "desktop"))]
+        {
+            false
+        }
     }
 }
 
 /// Runs every frame, the hidden ones included.
-pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
+#[cfg(feature = "desktop")]
+pub(super) fn poll(app: &mut App, ctx: &egui::Context, wayland: bool) {
     // Waits for the first frame: it takes the window to know if this is Wayland, where
     // the X11 grab would "succeed" and only ever fire over other X11 windows. That goes
     // for an X11 window of ours in a Wayland session too (Close to tray opens one).
     if !std::mem::replace(&mut app.hotkeys.started, true) {
-        app.hotkeys.wayland = integrations::is_wayland(frame) || crate::wayland_session();
+        app.hotkeys.wayland = wayland || crate::wayland_session();
         if !app.hotkeys.wayland {
             let wake = ctx.clone();
             match GlobalHotkeys::new(move || wake.request_repaint()) {
@@ -73,6 +102,14 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
     }
 }
 
+#[cfg(not(feature = "desktop"))]
+pub(super) fn poll(app: &mut App, _ctx: &egui::Context, _wayland: bool) {
+    if !std::mem::replace(&mut app.hotkeys.started, true) {
+        app.hotkeys.wayland = true;
+    }
+}
+
+#[cfg(feature = "desktop")]
 fn register(app: &mut App) {
     let App { hotkeys, .. } = app;
     if let Some(keys) = &mut hotkeys.active {
@@ -81,6 +118,7 @@ fn register(app: &mut App) {
 }
 
 /// Saves `combo` and puts it to work at once.
+#[cfg(feature = "desktop")]
 fn set(app: &mut App, cmd: Cmd, combo: String) {
     app.hotkeys.bindings.set(cmd, combo);
     if let Err(e) = app.hotkeys.bindings.save(app.backend.data_dir()) {
@@ -91,12 +129,14 @@ fn set(app: &mut App, cmd: Cmd, combo: String) {
     register(app);
 }
 
+#[cfg(feature = "desktop")]
 fn cancel(app: &mut App) {
     app.hotkeys.capture = None;
     register(app);
 }
 
 /// The dialog that takes the new combination.
+#[cfg(feature = "desktop")]
 pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     let Some(capture) = &app.hotkeys.capture else { return };
     let cmd = capture.cmd;
@@ -166,7 +206,11 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     }
 }
 
+#[cfg(not(feature = "desktop"))]
+pub(super) fn capture_dialog(_app: &mut App, _ctx: &egui::Context) {}
+
 /// The section above the in-window shortcuts.
+#[cfg(feature = "desktop")]
 pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
     pages::settings_section(ui, crate::tr!("extra-system-shortcuts"), None, Some(crate::tr!("extra-system-shortcuts-desc")), |ui| {
         if app.hotkeys.wayland || app.hotkeys.active.is_none() {
@@ -237,6 +281,14 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
     });
 }
 
+#[cfg(not(feature = "desktop"))]
+pub(super) fn settings_section(_app: &mut App, ui: &mut Ui) {
+    pages::settings_section(ui, crate::tr!("extra-system-shortcuts"), None, Some(crate::tr!("extra-system-shortcuts-desc")), |ui| {
+        pages::setting_row(ui, crate::tr!("extra-unavailable-here"), Some("Global keyboard shortcuts are not available on webOS TV."), |_| {});
+    });
+}
+
+#[cfg(feature = "desktop")]
 fn mods_of(m: egui::Modifiers) -> Modifiers {
     let mut out = Modifiers::empty();
     out.set(Modifiers::CONTROL, m.ctrl);
@@ -247,12 +299,14 @@ fn mods_of(m: egui::Modifiers) -> Modifiers {
     out
 }
 
+#[cfg(feature = "desktop")]
 fn held_names(m: egui::Modifiers) -> String {
     let names = [(m.ctrl, "Ctrl"), (m.alt, "Alt"), (m.shift, "Shift"), (m.mac_cmd, "Cmd")];
     names.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join(" + ")
 }
 
 /// The keys a media shortcut makes sense on.
+#[cfg(feature = "desktop")]
 fn key_code(key: egui::Key) -> Option<Code> {
     use egui::Key;
     Some(match key {

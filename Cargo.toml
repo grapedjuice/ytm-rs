@@ -6,6 +6,26 @@ license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
+[features]
+default = ["desktop"]
+desktop = [
+    "eframe/wgpu_no_default_features",
+    "eframe/system_fonts",
+    "eframe/clipboard",
+    "eframe/accesskit",
+    "dep:wgpu",
+    "dep:souvlaki",
+    "dep:tao",
+    "dep:wry",
+    "dep:rfd",
+    "dep:tray-icon",
+    "dep:global-hotkey",
+    "dep:keyring",
+    "dep:gtk",
+    "dep:dbus",
+]
+webos = []
+
 [dependencies]
 anyhow = "1.0.104"
 base64 = "0.22.1"
@@ -13,7 +33,7 @@ bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
 directories = "6.0.0"
 discord-rich-presence = "1.1.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "links", "persistence", "wayland", "x11"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
@@ -35,15 +55,15 @@ sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
-souvlaki = "0.8.3"
-tao = "0.37.1"
+souvlaki = { version = "0.8.3", optional = true }
+tao = { version = "0.37.1", optional = true }
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
-wry = "0.57.0"
-rfd = "0.17.2"
-tray-icon = "0.26.1"
+wry = { version = "0.57.0", optional = true }
+rfd = { version = "0.17.2", optional = true }
+tray-icon = { version = "0.26.1", optional = true }
 url = "2.5.8"
 # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"], optional = true }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
 mp4ameta = "0.13.0"
 md-5 = "0.10"
@@ -55,7 +75,7 @@ unicode-bidi = "0.3"
 # Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
 unicode-segmentation = "1.13.3"
 # System-wide media shortcuts (hotkeys.rs).
-global-hotkey = "0.9"
+global-hotkey = { version = "0.9", optional = true }
 # The interface in the listener's language, from locales/, built in (i18n.rs).
 fluent-templates = "0.15.1"
 # The system's languages, for the default one.
@@ -84,20 +104,20 @@ uuid = { version = "1.27", features = ["v4"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
-keyring = { version = "3.6.3", features = ["windows-native"] }
+keyring = { version = "3.6.3", features = ["windows-native"], optional = true }
 windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service (GNOME Keyring, KWallet) for the sign-ins.
-keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"] }
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"], optional = true }
 # The tray icon needs GTK running on a thread of its own.
-gtk = "0.18"
+gtk = { version = "0.18", optional = true }
 # Keeping the computer awake while playing (awake.rs); souvlaki's MPRIS uses it already.
-dbus = "0.9"
+dbus = { version = "0.9", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # The login Keychain for the sign-ins.
-keyring = { version = "3.6.3", features = ["apple-native"] }
+keyring = { version = "3.6.3", features = ["apple-native"], optional = true }
 # The window's traffic lights on the app's own top row (ui/titlebar.rs).
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }

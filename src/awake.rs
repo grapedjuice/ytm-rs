@@ -36,7 +36,7 @@ const GRACE: Duration = Duration::from_secs(3);
 
 /// What playing reads as in the OS's list of what keeps it awake. Looked up when a hold
 /// is taken, which the window's frames ask for, so once the language is picked.
-#[cfg(any(target_os = "macos", target_os = "linux"))]
+#[cfg(any(target_os = "macos", all(target_os = "linux", feature = "desktop")))]
 fn reason() -> &'static str {
     crate::tr!("status-keeping-awake")
 }
@@ -178,7 +178,7 @@ mod os {
 
 /// The desktop portal's Inhibit, which works on Wayland and in a Flatpak. Without one:
 /// logind's idle lock against sleep, and the screensaver's Inhibit for a video.
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 mod os {
     use std::sync::Arc;
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -313,7 +313,7 @@ mod os {
     }
 }
 
-#[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "macos", all(target_os = "linux", feature = "desktop"))))]
 mod os {
     use super::Keep;
 

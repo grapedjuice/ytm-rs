@@ -978,7 +978,9 @@ impl Backend {
             .thread_name("net")
             .enable_all()
             .build()?;
-        std::fs::create_dir_all(&storage)?;
+        if let Err(e) = std::fs::create_dir_all(&storage) {
+            log::warn!("could not create data dir {}: {e}", storage.display());
+        }
         let data_dir = storage;
         ytdlp::remove_leftover_cookies(&data_dir);
         let http = crate::proxy::http();

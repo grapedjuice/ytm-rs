@@ -37,8 +37,9 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod titlebar;
+#[cfg(not(feature = "webos"))]
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
-#[cfg(target_os = "macos")]
+#[cfg(all(not(feature = "webos"), target_os = "macos"))]
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
 mod recognize;
@@ -54,13 +55,12 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
-use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
 use crate::link::Link;
 use crate::lyrics::LyricsSet;
-use crate::media::Media;
+use crate::media::{Media, MediaControlEvent};
 use crate::model::{Card, Chip, Shelf, Target, Track};
 use crate::shader::Background;
 use crate::theme;
@@ -138,6 +138,7 @@ pub enum NpTab {
     Art,
 }
 
+#[cfg(not(feature = "webos"))]
 pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
@@ -831,6 +832,10 @@ pub struct App {
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    tv_signing_in: Arc<AtomicBool>,
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    tv_addr_input: String,
     toast: Option<(String, f64)>,
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
@@ -880,6 +885,7 @@ pub struct App {
     /// stay above other windows.
     mini_x11: bool,
     /// Settings › Advanced: draw with wgpu (Vulkan) from the next start (renderer.rs).
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
     pub(super) wgpu_renderer: bool,
     /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
     pub(super) disable_rtss: bool,
@@ -1270,7 +1276,7 @@ impl App {
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
-            lyrics_full_rate: get("lyrics_full_rate").is_some_and(|v| v == "1"),
+            lyrics_full_rate: get("lyrics_full_rate").map_or_else(|| cfg!(feature = "webos"), |v| v == "1"),
             full_rate_frame: false,
             lyric_prefs: {
                 // Downloaded files' lyrics follow the same source order and picks.
@@ -1283,6 +1289,8 @@ impl App {
             record_angle: 0.0,
             logged_in,
             signing_in: Default::default(),
+            tv_signing_in: Default::default(),
+            tv_addr_input: get("tv_addr").unwrap_or_default(),
             transfer: transfer_handle,
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
@@ -1734,9 +1742,8 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
-impl eframe::App for App {
-    /// With a window material, nothing under the pages but what they paint.
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+impl App {
+    pub fn clear_rgba(&self) -> [f32; 4] {
         if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
@@ -1745,7 +1752,37 @@ impl eframe::App for App {
         [r, g, b, 1.0]
     }
 
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+    /// Handles the webOS TV remote Back button: closes overlays first, then walks page history.
+    #[cfg_attr(not(feature = "webos"), allow(dead_code))]
+    pub fn on_tv_back(&mut self) -> bool {
+        if crate::login::active_lan().is_some() {
+            crate::login::cancel();
+            return true;
+        }
+        if self.dialog.take().is_some() || self.notes_dialog.take().is_some() {
+            return true;
+        }
+        if self.palette.open {
+            self.palette.open = false;
+            return true;
+        }
+        if self.np_open {
+            self.np_open = false;
+            return true;
+        }
+        if self.fullscreen {
+            self.fullscreen = false;
+            return true;
+        }
+        if let Some(p) = self.back.pop() {
+            self.forward.push(std::mem::replace(&mut self.page, p));
+            self.page_loaded();
+            return true;
+        }
+        false
+    }
+
+    pub fn tick_logic(&mut self, ctx: &egui::Context, wayland: bool) {
         pace::frame(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
@@ -1759,6 +1796,7 @@ impl eframe::App for App {
         }
         self.sync_look();
         self.pump(ctx, now);
+        self.poll_tv_notice();
         self.sync_sleep();
         self.sync_staged();
         // A sorted playlist that loads again in a while, for its new order.
@@ -1767,7 +1805,7 @@ impl eframe::App for App {
         }
         self.skip_segments(ctx, now);
         self.keep_looping(ctx);
-        hotkeys::poll(self, ctx, frame);
+        hotkeys::poll(self, ctx, wayland);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         if let Some(m) = &mut self.media {
@@ -1801,7 +1839,6 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         transfer::poll(self, ctx, now);
-        let wayland = integrations::is_wayland(frame);
         if crate::deeplink::take_show() {
             self.bring_back(ctx, wayland);
         }
@@ -1857,7 +1894,7 @@ impl eframe::App for App {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now);
-        self.tray_window(ctx, frame);
+        self.tray_window(ctx, wayland);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
@@ -1930,7 +1967,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    pub fn tick_ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
@@ -2264,7 +2301,7 @@ impl eframe::App for App {
         theme::set_mode(&ctx, light);
     }
 
-    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+    pub fn tick_raw_input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
         row_drag::note_pointer(ctx, &raw.events);
@@ -2284,13 +2321,7 @@ impl eframe::App for App {
         frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
     }
 
-    /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
-    /// and parsed at every launch. Nothing needs it back but the zoom, saved in `save`.
-    fn persist_egui_memory(&self) -> bool {
-        false
-    }
-
-    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+    pub fn tick_save(&mut self, storage: &mut dyn eframe::Storage) {
         // Where eframe reads it back from, before it sizes the window: the saved size is
         // in points at this zoom. Everything else in egui's memory starts fresh.
         storage.set_string("egui", format!("(options:(zoom_factor:{:?}))", self.zoom));
@@ -2361,6 +2392,7 @@ impl eframe::App for App {
             storage.set_string("window", w.clone());
             self.good_window = Some(w);
         }
+        storage.set_string("tv_addr", self.tv_addr_input.clone());
         storage.set_string("close_to_tray", b(self.close_to_tray));
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
         storage.set_string("mini_x11", b(self.mini_x11));
@@ -2443,7 +2475,7 @@ impl eframe::App for App {
         }
     }
 
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+    pub fn tick_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
@@ -2463,6 +2495,39 @@ impl eframe::App for App {
     }
 }
 
+impl eframe::App for App {
+    /// With a window material, nothing under the pages but what they paint.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        self.clear_rgba()
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.tick_logic(ctx, integrations::is_wayland(frame));
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        self.tick_ui(ui);
+    }
+
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        self.tick_raw_input(ctx, raw);
+    }
+
+    /// egui's memory is ~200 KB of scroll offsets and text cursors, written every 30 s
+    /// and parsed at every launch. Nothing needs it back but the zoom, saved in `save`.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.tick_save(storage);
+    }
+
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.tick_exit(gl);
+    }
+}
+
 const SESSION_KEY: &str = "session";
 
 /// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
@@ -2474,6 +2539,10 @@ const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
 /// every frame (clicking, typing, scrolling, moving or resizing the window), or the lyrics
 /// run at the screen's rate.
 fn frame_pace(raw: &egui::RawInput, full_rate: bool) {
+    if cfg!(feature = "webos") {
+        // SDL_GL_SwapWindow blocks on Wayland/EGL hardware vsync; sleeping here would miss refreshes.
+        return;
+    }
     use egui::Event as E;
     struct State {
         last: Option<std::time::Instant>,

@@ -14,7 +14,7 @@ const RECENT: usize = 8;
 
 #[derive(Default)]
 pub(super) struct Palette {
-    open: bool,
+    pub(super) open: bool,
     query: String,
     selected: usize,
     /// Just opened: the list starts from its top.

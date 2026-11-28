@@ -47,3 +47,6 @@ status-skipped-track = Skipped “{ $title }”: { $reason }
 status-track-failed = Can't play “{ $title }”: { $reason }
 status-track-from-device = Picked up “{ $title }” from your other device. Press play to carry on.
 status-track-disconnected = Lost the connection while playing “{ $title }”. Press play to continue.
+status-upload-browser = Upload from a computer browser or drop files onto the app
+status-tv-signed-in = Signed in on TV
+status-tv-sign-in-failed = TV sign-in failed: { $error }

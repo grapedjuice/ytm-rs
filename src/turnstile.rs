@@ -9,31 +9,42 @@
 //! because tao and winit can't share a process.
 
 use std::path::PathBuf;
+#[cfg(feature = "desktop")]
 use std::time::{Duration, Instant};
 
+#[cfg(feature = "desktop")]
 use tao::event::{Event, StartCause, WindowEvent};
+#[cfg(feature = "desktop")]
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
+#[cfg(feature = "desktop")]
 use tao::platform::run_return::EventLoopExtRunReturn;
+#[cfg(feature = "desktop")]
 use tao::window::WindowBuilder;
+#[cfg(feature = "desktop")]
 use wry::{PageLoadEvent, WebContext, WebViewBuilder};
 
 pub const FLAG: &str = "--turnstile";
+#[cfg(feature = "desktop")]
 const CHALLENGE: &str = "https://lyrics.api.dacubeking.com/challenge";
 /// The widget says when it needs an interaction; this is only a fallback in case that
 /// never arrives. Counted from the page having loaded, since a cold WebView2 start can
 /// take longer than an invisible pass does.
+#[cfg(feature = "desktop")]
 const SHOW_AFTER: Duration = Duration::from_secs(15);
 /// Give up if nothing happens (e.g. the user ignores a shown challenge).
+#[cfg(feature = "desktop")]
 const GIVE_UP_AFTER: Duration = Duration::from_secs(120);
 /// The size the window is created and shown with (and centered with). It must not
 /// change later: show() resizing it would keep the frame's top-left
 /// fixed on macOS and knock the window off-center.
+#[cfg(feature = "desktop")]
 const WINDOW_SIZE: tao::dpi::LogicalSize<f64> = tao::dpi::LogicalSize::new(360.0, 160.0);
 
 /// The challenge page posts to `window.parent`; at top level that is the page itself,
 /// so forward those messages to the native side. The page doesn't say when the widget
 /// wants an interaction, so give the widget a before-interactive callback too; it reads
 /// it when it renders on DOMContentLoaded, and this listener runs first.
+#[cfg(feature = "desktop")]
 const BRIDGE: &str = r#"
 window.addEventListener('message', function (e) {
   if (e.data && typeof e.data.type === 'string' && e.data.type.indexOf('turnstile-') === 0) {
@@ -53,6 +64,7 @@ document.addEventListener('DOMContentLoaded', function () {
 "#;
 
 /// Run the challenge in a child process; returns the Turnstile token.
+#[cfg(feature = "desktop")]
 pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
@@ -76,7 +88,13 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     }
 }
 
+#[cfg(not(feature = "desktop"))]
+pub fn obtain(_profile_dir: PathBuf) -> anyhow::Result<String> {
+    anyhow::bail!("Better Lyrics verification webview is unavailable on webOS TV")
+}
+
 /// Entry point of the child process.
+#[cfg(feature = "desktop")]
 pub fn child_main(profile_dir: PathBuf) {
     match run(profile_dir) {
         Ok(token) => println!("token {token}"),
@@ -84,6 +102,13 @@ pub fn child_main(profile_dir: PathBuf) {
     }
 }
 
+#[cfg(not(feature = "desktop"))]
+#[allow(dead_code)]
+pub fn child_main(_profile_dir: PathBuf) {
+    println!("failed lyrics verification webview is unavailable on webOS TV");
+}
+
+#[cfg(feature = "desktop")]
 fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut event_loop = EventLoopBuilder::<String>::with_user_event().build();
     // macOS: no Dock icon for a window that's usually never shown, and no taking over
@@ -214,6 +239,7 @@ fn run(profile_dir: PathBuf) -> anyhow::Result<String> {
 /// and floating but must not take the keyboard. Showing alone would on Windows (and with
 /// some X11 window managers), so it's shown unfocusable, then made focusable again so a
 /// click on it works as usual.
+#[cfg(feature = "desktop")]
 fn show(window: &tao::window::Window) {
     if !window.is_visible() {
         window.set_focusable(false);

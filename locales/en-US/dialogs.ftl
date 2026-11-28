@@ -53,3 +53,7 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Add anyway
 dialog-skip-duplicates = Skip duplicates
+dialog-tv-sign-in-desktop = 1. Sign in with Desktop ytm-rs (recommended)
+dialog-tv-sign-in-desktop-desc = Open ytm-rs on a computer on the same Wi-Fi and click Sign in on TV to use the standard Google sign-in window.
+dialog-tv-sign-in-qr = 2. Or scan the QR code / open on phone or PC
+dialog-tv-sign-in-formats = Supports cookies.txt, JSON cookie export, cURL, or Cookie header.

@@ -12,6 +12,8 @@
 //! The menu shows the song and has play/pause, next and previous, which do what the
 //! media keys do, and Recognize song.
 
+#[cfg(feature = "desktop")]
+mod desktop {
 use std::sync::{Mutex, Once};
 
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
@@ -426,4 +428,61 @@ mod tests {
         let versions: Vec<&str> = lock.windows(2).filter(|w| w[0] == "name = \"libappindicator-sys\"").map(|w| w[1]).collect();
         assert_eq!(versions, ["version = \"0.9.0\""]);
     }
+}
+}
+
+#[cfg(feature = "desktop")]
+pub use desktop::{Cmd, Tray, Unsupported, double_click_time, take};
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[allow(dead_code)]
+pub enum Cmd {
+    Click,
+    Toggle,
+    PlayPause,
+    Next,
+    Prev,
+    Recognize,
+    Quit,
+}
+
+#[cfg(not(feature = "desktop"))]
+pub fn double_click_time() -> std::time::Duration {
+    std::time::Duration::from_millis(500)
+}
+
+#[cfg(not(feature = "desktop"))]
+#[derive(Debug)]
+#[allow(dead_code)]
+pub struct Unsupported(pub String);
+
+#[cfg(not(feature = "desktop"))]
+impl std::fmt::Display for Unsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+#[cfg(not(feature = "desktop"))]
+impl std::error::Error for Unsupported {}
+
+#[cfg(not(feature = "desktop"))]
+pub struct Tray;
+
+#[cfg(not(feature = "desktop"))]
+#[allow(dead_code)]
+impl Tray {
+    pub fn new(_icon: &crate::appicon::Variant, _wake: impl Fn() + Send + Sync + Clone + 'static) -> anyhow::Result<Self> {
+        Err(Unsupported("System tray is not available on webOS TV".to_owned()).into())
+    }
+
+    pub fn set_shown(&mut self, _shown: bool) {}
+
+    pub fn set_now(&mut self, _song: Option<(&str, &str)>, _playing: bool) {}
+}
+
+#[cfg(not(feature = "desktop"))]
+pub fn take() -> Vec<Cmd> {
+    Vec::new()
 }

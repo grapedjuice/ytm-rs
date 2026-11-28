@@ -21,6 +21,7 @@ use serde_json::Value;
 
 const API: &str = "https://lyrics.api.dacubeking.com/";
 const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
+const BINIMUM_API: &str = "https://lrc.red/api/v1";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 
 /// One source of lyrics, in the extension's default priority order (its
@@ -365,9 +366,21 @@ impl Client {
             Err(e) => log::info!("youtube lyrics: {e:#}"),
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
-        // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
-        if !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain)) {
-            match self.fetch_lrclib(q).await {
+        // Video)" and "Artist - Song"; and when the stream fails, LRCLib and BiniLyrics still answer.
+        let need_binimum = !sources.iter().any(|l| matches!(l.provider, Provider::BinimumRich | Provider::BinimumSynced));
+        let need_lrclib = !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain));
+        let (binimum, lrclib) = tokio::join!(
+            async { if need_binimum { Some(self.fetch_binimum(q).await) } else { None } },
+            async { if need_lrclib { Some(self.fetch_lrclib(q).await) } else { None } },
+        );
+        if let Some(res) = binimum {
+            match res {
+                Ok(s) => sources.extend(s),
+                Err(e) => log::info!("binimum: {e:#}"),
+            }
+        }
+        if let Some(res) = lrclib {
+            match res {
                 Ok(s) => sources.extend(s),
                 Err(e) => log::info!("lrclib: {e:#}"),
             }
@@ -426,6 +439,47 @@ impl Client {
         }
         let v: Value = resp.error_for_status()?.json().await?;
         Ok(from_unison(&v["data"], q.video_id, q.duration.unwrap_or(0) as i32 * 1000))
+    }
+
+    /// Direct fallback to BiniLyrics (`lrc.red`) for word/syllable-synced TTML karaoke lyrics.
+    async fn fetch_binimum(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+        if q.song.is_empty() || q.artist.is_empty() {
+            return Ok(vec![]);
+        }
+        let clean_song = clean_title(q.song);
+        let first_artist = q.artist.split([',', '&', '/']).next().unwrap_or(q.artist).trim();
+        let mut queries = vec![format!("{} {}", q.song, q.artist)];
+        let simple = format!("{clean_song} {first_artist}");
+        if simple != queries[0] && !clean_song.is_empty() && !first_artist.is_empty() {
+            queries.push(simple);
+        }
+        for query in queries {
+            let resp = self.http.get(BINIMUM_API).query(&[("q", query)]).timeout(Duration::from_secs(10)).send().await?;
+            if !resp.status().is_success() {
+                continue;
+            }
+            let v: Value = resp.json().await?;
+            let Some(results) = v["results"].as_array() else { continue };
+            let Some(best) = pick_binimum(results, q) else { continue };
+            let Some(url) = best["lyricsUrl"].as_str().filter(|u| u.starts_with("https://")) else { continue };
+            let raw = self.http.get(url).timeout(Duration::from_secs(10)).send().await?.error_for_status()?.text().await?;
+            let dur_ms = best["duration"]
+                .as_f64()
+                .map(|d| (d * 1000.0) as i32)
+                .filter(|d| *d > 0)
+                .unwrap_or_else(|| q.duration.unwrap_or(0) as i32 * 1000);
+            let t = parse_ttml(&raw, dur_ms);
+            let word = match best["timing_type"].as_str() {
+                Some("syllable" | "word") => true,
+                Some("line") => false,
+                _ => t.word_synced,
+            };
+            let provider = if word { Provider::BinimumRich } else { Provider::BinimumSynced };
+            if let Some(l) = Lyrics::new(provider, t.lines, t.language, t.songwriters) {
+                return Ok(vec![l]);
+            }
+        }
+        Ok(vec![])
     }
 
     /// LRCLib's best match by bare title and first artist: within 3 s of the song's length
@@ -755,6 +809,79 @@ fn dedup(names: Vec<String>) -> Vec<String> {
         }
     }
     out
+}
+
+// ------------------------------------------------------------------- BiniLyrics helpers
+
+fn clean_title(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let (mut paren, mut bracket) = (0usize, 0usize);
+    for c in s.chars() {
+        match c {
+            '(' => paren += 1,
+            ')' => paren = paren.saturating_sub(1),
+            '[' => bracket += 1,
+            ']' => bracket = bracket.saturating_sub(1),
+            _ if paren == 0 && bracket == 0 => out.push(c),
+            _ => {}
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn norm_text(s: &str) -> String {
+    clean_title(s)
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn pick_binimum<'a>(results: &'a [Value], q: &Query<'_>) -> Option<&'a Value> {
+    let want_title = norm_text(q.song);
+    let want_artist = norm_text(q.artist);
+    let want_album = q.album.map(norm_text).filter(|s| !s.is_empty());
+    let target = q.duration.filter(|d| *d > 0).map(|d| d as f64);
+    if want_title.is_empty() || want_artist.is_empty() {
+        return None;
+    }
+
+    results
+        .iter()
+        .filter(|v| {
+            let timing = v["timing_type"].as_str().unwrap_or("none");
+            if timing == "none" || !v["lyricsUrl"].as_str().is_some_and(|u| u.starts_with("https://")) {
+                return false;
+            }
+            let title = v["track_name"].as_str().map(norm_text).unwrap_or_default();
+            let artist = v["artist_name"].as_str().map(norm_text).unwrap_or_default();
+            let title_ok = !title.is_empty() && (title == want_title || title.contains(&want_title) || want_title.contains(&title));
+            let artist_ok = !artist.is_empty()
+                && (artist.contains(&want_artist)
+                    || want_artist.contains(&artist)
+                    || want_artist.split_whitespace().any(|w| w.len() >= 3 && artist.split_whitespace().any(|a| a == w)));
+            if !title_ok || !artist_ok {
+                return false;
+            }
+            match (target, v["duration"].as_f64()) {
+                (Some(t), Some(d)) if d > 0.0 => (t - d).abs() <= 45.0,
+                _ => true,
+            }
+        })
+        .min_by_key(|v| {
+            let exact_title = v["track_name"].as_str().map(norm_text).as_deref() == Some(want_title.as_str());
+            let word_sync = matches!(v["timing_type"].as_str(), Some("syllable" | "word"));
+            let album_match = want_album.as_ref().is_some_and(|a| v["album_name"].as_str().map(norm_text).as_deref() == Some(a.as_str()));
+            let dur_diff = match (target, v["duration"].as_f64()) {
+                (Some(t), Some(d)) if d > 0.0 => (t - d).abs().round() as i64,
+                _ => 0,
+            };
+            let close = target.is_none() || dur_diff <= 15;
+            (!close, !word_sync, !exact_title, !album_match, dur_diff)
+        })
 }
 
 // ------------------------------------------------------------------- LRC

@@ -9,6 +9,7 @@
 
 use std::path::Path;
 
+#[cfg_attr(not(feature = "desktop"), allow(dead_code))]
 const SERVICE: &str = "ytm-rs";
 
 /// The credential names for `name`, scoped to the data folder when it isn't the
@@ -23,7 +24,7 @@ fn key(name: &str, data_dir: &Path) -> String {
     }
 }
 
-#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+#[cfg(all(feature = "desktop", any(windows, target_os = "linux", target_os = "macos")))]
 mod store {
     /// Credential Manager's limit on one secret. Secrets written in parts are read back
     /// by this size everywhere, so those saved in parts by earlier versions still load.
@@ -176,13 +177,13 @@ mod either {
 
     /// Tests leave the desktop's keyring alone unless asked (`YTM_TEST_KEYRING=1`): a
     /// locked one doesn't refuse, it waits on its unlock prompt, and the test run with it.
-    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    #[cfg(all(feature = "desktop", any(target_os = "linux", target_os = "macos")))]
     pub fn use_store() -> bool {
         !cfg!(test) || std::env::var_os("YTM_TEST_KEYRING").is_some()
     }
 
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(all(feature = "desktop", any(target_os = "linux", target_os = "macos")))]
         if use_store() {
             match super::store::get(key) {
                 Ok(Some(s)) => return Ok(Some(s)),
@@ -194,7 +195,7 @@ mod either {
     }
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(all(feature = "desktop", any(target_os = "linux", target_os = "macos")))]
         if use_store() {
             match super::store::set(key, secret) {
                 // Saved in the keyring: drop any copy an earlier run left in a file.
@@ -206,7 +207,7 @@ mod either {
     }
 
     pub fn delete(key: &str, dir: &Path) -> anyhow::Result<()> {
-        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        #[cfg(all(feature = "desktop", any(target_os = "linux", target_os = "macos")))]
         if use_store()
             && let Err(e) = super::store::delete(key)
         {
@@ -253,7 +254,7 @@ pub fn delete(name: &str, data_dir: &Path) {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, feature = "desktop", windows))]
 mod tests {
     #[test]
     fn round_trip_across_chunks() {
@@ -268,7 +269,7 @@ mod tests {
     }
 }
 
-#[cfg(all(test, windows))]
+#[cfg(all(test, feature = "desktop", windows))]
 mod stress {
     #[test]
     #[ignore]
@@ -307,7 +308,10 @@ mod unix_tests {
             super::set("test", &dir, &secret).unwrap();
             assert_eq!(super::get("test", &dir).unwrap(), secret, "{len} bytes");
         }
+        #[cfg(feature = "desktop")]
         let in_keyring = super::either::use_store() && super::store::get(&super::key("test", &dir)).ok().flatten().is_some();
+        #[cfg(not(feature = "desktop"))]
+        let in_keyring = false;
         let files: Vec<_> = std::fs::read_dir(&dir).unwrap().filter_map(|e| e.ok()).collect();
         // Exactly one copy: in the keyring, or in an owner-only file.
         if in_keyring {
@@ -349,6 +353,7 @@ mod unix_tests {
     /// A secret an earlier version saved in parts still loads, and the next save puts it
     /// in one entry and removes the old parts. In the desktop's keyring, so only when asked:
     /// `YTM_TEST_KEYRING=1 cargo test vault`
+    #[cfg(feature = "desktop")]
     #[test]
     fn parts_from_earlier_versions() {
         if !super::either::use_store() {

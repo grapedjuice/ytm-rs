@@ -1,4 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+// Desktop-only windowing, tray and renderer helpers aren't called by the fullscreen TV runner.
+#![cfg_attr(not(feature = "desktop"), allow(dead_code))]
 
 // First: its tr! is used everywhere after.
 #[macro_use]
@@ -56,13 +58,18 @@ mod ui;
 mod update;
 mod video;
 mod webmusic;
+#[cfg(feature = "webos")]
+mod webos;
 mod ytdlp;
 mod ytm;
 mod vault;
 mod ytmapi;
 
-use std::sync::{Arc, OnceLock};
+#[cfg_attr(feature = "webos", allow(unused_imports))]
+use std::sync::Arc;
+use std::sync::OnceLock;
 
+#[cfg_attr(feature = "webos", allow(unused_imports))]
 use crossbeam_channel::unbounded;
 
 /// Window size on first launch, and the smallest it may be (points).
@@ -96,7 +103,7 @@ fn main() -> eframe::Result {
     // Child-process modes for the webview windows (see login.rs / turnstile.rs).
     let mut args = std::env::args_os().skip(1);
     if let (Some(flag), Some(dir)) = (args.next(), args.next()) {
-        if flag == login::FLAG || flag == login::SPOTIFY_FLAG || flag == turnstile::FLAG {
+        if flag == login::FLAG || flag == login::SPOTIFY_FLAG || flag == login::TV_FLAG || flag == turnstile::FLAG {
             // The parent hands its proxy setting down through the environment.
             proxy::init(std::path::Path::new(""));
             let language = args.next().and_then(|arg| arg.into_string().ok());
@@ -108,6 +115,10 @@ fn main() -> eframe::Result {
         }
         if flag == login::SPOTIFY_FLAG {
             login::child_main(login::Site::Spotify, dir.into());
+            return Ok(());
+        }
+        if flag == login::TV_FLAG {
+            login::tv_child_main(&dir.to_string_lossy(), &data_dir());
             return Ok(());
         }
         if flag == turnstile::FLAG {
@@ -127,12 +138,27 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
-    settle_window_system();
-    trim_heap_periodically();
-    update::clean_portable();
-    stream::init_dev_hooks();
-    proxy::init(&data_dir());
-    rtss::init(&data_dir());
+    #[cfg(feature = "webos")]
+    {
+        trim_heap_periodically();
+        stream::init_dev_hooks();
+        proxy::init(&data_dir());
+        webos::run(data_dir())
+    }
+    #[cfg(not(feature = "webos"))]
+    {
+        settle_window_system();
+        trim_heap_periodically();
+        update::clean_portable();
+        stream::init_dev_hooks();
+        proxy::init(&data_dir());
+        rtss::init(&data_dir());
+        run_desktop()
+    }
+}
+
+#[cfg(not(feature = "webos"))]
+fn run_desktop() -> eframe::Result {
 
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.
@@ -351,7 +377,7 @@ fn main() -> eframe::Result {
     run
 }
 
-#[cfg(windows)]
+#[cfg(all(not(feature = "webos"), windows))]
 fn hwnd(cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     match cc.window_handle().ok()?.as_raw() {
@@ -360,7 +386,7 @@ fn hwnd(cc: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     }
 }
 
-#[cfg(not(windows))]
+#[cfg(all(not(feature = "webos"), not(windows)))]
 fn hwnd(_: &eframe::CreationContext) -> Option<*mut std::ffi::c_void> {
     None
 }
@@ -391,7 +417,13 @@ fn init_logging() {
     // from the menu doesn't have, and some panics end the app.
     let default = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log::error!("thread '{}' {info}", std::thread::current().name().unwrap_or("<unnamed>"));
+        let name = std::thread::current().name().unwrap_or("<unnamed>").to_owned();
+        log::error!("thread '{name}' {info}");
+        if cfg!(feature = "webos") {
+            let msg = format!("panic on thread '{name}': {info}\n");
+            eprintln!("{msg}");
+            let _ = std::fs::write("/tmp/ytm-rs-panic.log", &msg);
+        }
         default(info);
     }));
     #[cfg(windows)]
@@ -454,6 +486,7 @@ pub fn unix_secs() -> u64 {
 }
 
 /// This run's window is a Wayland one (known before the window exists).
+#[cfg_attr(feature = "webos", allow(dead_code))]
 pub fn wayland_window() -> bool {
     WAYLAND.get().is_some_and(|w| w.1)
 }
@@ -461,12 +494,14 @@ pub fn wayland_window() -> bool {
 /// Whether to open an X11 window in a Wayland session: with Close to tray or "Keep on top
 /// on Wayland" on. A Wayland window can't hide itself, come back when asked or stay above
 /// others (winit ignores the window level there); an X11 window (through XWayland) can.
+#[cfg_attr(feature = "webos", allow(dead_code))]
 fn use_x11(wayland: bool, x11: bool, wanted: bool, keep_wayland: bool) -> bool {
     wayland && x11 && wanted && !keep_wayland
 }
 
 /// Whether the switch `key` was last saved on: read from the settings file itself, since
 /// this is decided before the window, and so the settings, exist.
+#[cfg_attr(feature = "webos", allow(dead_code))]
 fn saved_on(app_ron: &str, key: &str) -> bool {
     app_ron.split_whitespace().collect::<String>().contains(&format!("\"{key}\":\"1\""))
 }
@@ -489,6 +524,7 @@ fn trim_heap_periodically() {
 
 /// Linux: note what the session is, and pick the window system for this run. Called
 /// first thing, before any thread starts. Dev hook: `YTM_WAYLAND` keeps the Wayland window.
+#[cfg_attr(feature = "webos", allow(dead_code))]
 fn settle_window_system() {
     if !cfg!(target_os = "linux") {
         return;
@@ -527,14 +563,55 @@ fn settle_window_system() {
     let _ = WAYLAND.set((wayland, wayland && !x11));
 }
 
+#[cfg(feature = "webos")]
+fn writable_dir(dir: std::path::PathBuf) -> Option<std::path::PathBuf> {
+    if std::fs::create_dir_all(&dir).is_err() {
+        return None;
+    }
+    let probe = dir.join(".ytm-write-test");
+    if std::fs::write(&probe, b"").is_ok() {
+        let _ = std::fs::remove_file(&probe);
+        Some(dir)
+    } else {
+        None
+    }
+}
+
 pub fn data_dir() -> std::path::PathBuf {
-    if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
-        return d.into();
+    #[cfg(feature = "webos")]
+    {
+        if let Some(d) = std::env::var_os("YTM_DATA_DIR")
+            && let Some(dir) = writable_dir(d.into())
+        {
+            return dir;
+        }
+        if let Ok(exe) = std::env::current_exe()
+            && let Some(parent) = exe.parent()
+            && let Some(dir) = writable_dir(parent.join("data"))
+        {
+            return dir;
+        }
+        if let Some(proj) = directories::ProjectDirs::from("", "", "ytm-rs")
+            && let Some(dir) = writable_dir(proj.data_dir().to_path_buf())
+        {
+            return dir;
+        }
+        if let Some(dir) = writable_dir(std::path::PathBuf::from("/media/developer/temp/ytm-rs")) {
+            return dir;
+        }
+        let fallback = std::env::temp_dir().join("ytm-rs");
+        writable_dir(fallback.clone()).unwrap_or(fallback)
     }
-    if let Some(dir) = update::portable_dir() {
-        return dir.join("data");
+    #[cfg(not(feature = "webos"))]
+    {
+        if let Some(d) = std::env::var_os("YTM_DATA_DIR") {
+            return d.into();
+        }
+        if let Some(dir) = update::portable_dir() {
+            return dir.join("data");
+        }
+        directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
     }
-    directories::ProjectDirs::from("", "", "ytm-rs").expect("no home directory").data_dir().to_path_buf()
 }
 
 #[cfg(test)]

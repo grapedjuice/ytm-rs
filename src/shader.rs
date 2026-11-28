@@ -113,6 +113,7 @@ void main() {
 "#;
 
 /// [`VERTEX`] and [`FRAGMENT`] in WGSL, for wgpu; keep the two in step.
+#[cfg(feature = "desktop")]
 const WGSL: &str = r#"
 struct U {
   blend: f32,
@@ -243,6 +244,7 @@ struct Gl {
 const UNIFORMS: [&str; 13] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution", "u_contrast", "u_dither", "u_rotate", "u_alpha"];
 
 /// The wgpu side, kept in egui-wgpu's callback resources.
+#[cfg(feature = "desktop")]
 struct Wgpu {
     pipeline: wgpu::RenderPipeline,
     tex: [wgpu::Texture; 2],
@@ -255,6 +257,7 @@ struct Wgpu {
     cur: usize,
 }
 
+#[cfg(feature = "desktop")]
 struct WgpuDraw {
     uniforms: wgpu::Buffer,
     /// Bind group `i` samples `tex[i]` as the current art and the other as the previous.
@@ -262,6 +265,7 @@ struct WgpuDraw {
 }
 
 /// More than the background is ever drawn in one frame.
+#[cfg(feature = "desktop")]
 const WGPU_DRAWS: usize = 8;
 
 #[derive(Clone)]
@@ -271,10 +275,12 @@ pub struct Background {
     /// A video's picture, replacing the current art with no crossfade.
     live: Arc<Mutex<Option<Art>>>,
     /// Drawn through wgpu, whose state lives with the renderer (`gl` stays empty).
+    #[cfg(feature = "desktop")]
     wgpu: bool,
 }
 
 impl Background {
+    #[cfg(feature = "desktop")]
     pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
@@ -372,6 +378,7 @@ impl Background {
 
     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
         let version = eframe::egui_glow::ShaderVersion::get(gl);
+        anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");
         let header = format!(
             "{}\n#define NEW_SHADER_INTERFACE {}\n{}\n",
             version.version_declaration(),
@@ -421,6 +428,7 @@ impl Background {
                 gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc }))),
                 pending: Default::default(),
                 live: Default::default(),
+                #[cfg(feature = "desktop")]
                 wgpu: false,
             };
             // Both slots start with the idle backdrop.
@@ -443,6 +451,7 @@ impl Background {
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, p: Params) {
+        #[cfg(feature = "desktop")]
         if self.wgpu {
             painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, WgpuPaint { pending: self.pending.clone(), live: self.live.clone(), rect, p, draw: Default::default() }));
             return;
@@ -502,6 +511,7 @@ impl Background {
     }
 }
 
+#[cfg(feature = "desktop")]
 struct WgpuPaint {
     pending: Arc<Mutex<Option<Art>>>,
     live: Arc<Mutex<Option<Art>>>,
@@ -511,6 +521,7 @@ struct WgpuPaint {
     draw: std::sync::atomic::AtomicUsize,
 }
 
+#[cfg(feature = "desktop")]
 impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
     fn prepare(
         &self,
@@ -548,6 +559,7 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
     }
 }
 
+#[cfg(feature = "desktop")]
 fn upload_wgpu(queue: &wgpu::Queue, tex: &wgpu::Texture, art: &Art) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },

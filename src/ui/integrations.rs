@@ -422,7 +422,7 @@ impl App {
     /// On Wayland a window can't hide itself, so × minimizes it instead. It can't
     /// bring itself back either: the compositor is only asked for attention, and the
     /// window counts as hidden until it has focus again.
-    pub(super) fn tray_window(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+    pub(super) fn tray_window(&mut self, ctx: &egui::Context, wayland: bool) {
         // Turning the setting off and on again tries again after a failure.
         self.tray_failed &= self.close_to_tray;
         let want = self.close_to_tray && !self.exiting && !self.tray_failed;
@@ -452,7 +452,6 @@ impl App {
         if self.tray.is_none() {
             return;
         }
-        let wayland = is_wayland(frame);
         if wayland && self.in_tray && back_from_tray(ctx.input(|i| i.viewport().focused) != Some(false), &mut self.tray_left_focus) {
             self.in_tray = false;
         }

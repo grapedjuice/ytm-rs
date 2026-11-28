@@ -6,9 +6,13 @@ use crate::backend::Req;
 
 use super::App;
 
+#[cfg(feature = "desktop")]
+static TV_NOTICE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
 impl App {
     /// Open the system file picker for songs to upload; it runs on its own thread.
-    pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
+    #[cfg(feature = "desktop")]
+    pub(super) fn pick_uploads(&mut self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
         std::thread::spawn(move || {
             let files = rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files();
@@ -22,6 +26,7 @@ impl App {
     /// Open the system file picker for a playlist's new picture; it runs on its own thread,
     /// which also makes the picture a cover, for Edit playlist to show and send. Marked
     /// with the playlist it's for, so it never lands in another one's dialog.
+    #[cfg(feature = "desktop")]
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
         std::thread::spawn(move || {
@@ -31,6 +36,14 @@ impl App {
                 ctx.request_repaint();
             }
         });
+    }
+
+    #[cfg(not(feature = "desktop"))]
+    pub(super) fn pick_cover(&self, _ctx: &egui::Context, _playlist: String) {}
+
+    #[cfg(not(feature = "desktop"))]
+    pub(super) fn pick_uploads(&mut self, _ctx: &egui::Context) {
+        self.toast(crate::tr!("status-upload-browser"));
     }
 
     pub(super) fn upload_files(&mut self, files: Vec<std::path::PathBuf>) {
@@ -80,6 +93,31 @@ impl App {
             busy.store(false, Ordering::Relaxed);
             ctx.request_repaint();
         });
+    }
+
+    #[cfg(feature = "desktop")]
+    pub(super) fn start_tv_sign_in(&self, ctx: &egui::Context, site: crate::login::Site, addr: String) {
+        if self.tv_signing_in.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (backend, busy, ctx) = (self.backend.clone(), self.tv_signing_in.clone(), ctx.clone());
+        let data_dir = backend.data_dir().to_path_buf();
+        crate::login::spawn_for_tv(site, addr, data_dir, move |res| {
+            match res {
+                Ok(true) => *TV_NOTICE.lock().unwrap() = Some(crate::tr!("status-tv-signed-in").to_owned()),
+                Ok(false) => {}
+                Err(e) => backend.report_error(crate::tr!("status-tv-sign-in-failed", error = e)),
+            }
+            busy.store(false, Ordering::Relaxed);
+            ctx.request_repaint();
+        });
+    }
+
+    pub(super) fn poll_tv_notice(&mut self) {
+        #[cfg(feature = "desktop")]
+        if let Some(msg) = TV_NOTICE.lock().unwrap().take() {
+            self.toast(msg);
+        }
     }
 }
 

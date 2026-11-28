@@ -7,8 +7,11 @@
 use std::fs;
 use std::path::Path;
 
+#[cfg(feature = "desktop")]
 use crossbeam_channel::{Receiver, unbounded};
+#[cfg(feature = "desktop")]
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
+#[cfg(feature = "desktop")]
 use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 use serde::{Deserialize, Serialize};
 
@@ -91,6 +94,7 @@ impl Bindings {
     }
 
     /// The other command already on `hotkey`, if any.
+    #[cfg(feature = "desktop")]
     pub fn used_by(&self, hotkey: HotKey, except: Cmd) -> Option<Cmd> {
         Cmd::ALL.into_iter().find(|c| *c != except && self.get(*c).parse::<HotKey>().is_ok_and(|h| h.id() == hotkey.id()))
     }
@@ -120,12 +124,14 @@ impl Bindings {
 
 /// Without Ctrl, Alt or the system key, a combination would take a plain key or a
 /// capital letter away from every app.
+#[cfg(feature = "desktop")]
 pub fn safe_to_grab(mods: Modifiers) -> bool {
     mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
 }
 
 /// The keycaps for a saved combination (`["Alt", "Shift", "P"]`). One that doesn't
 /// parse shows as it's written, so the file's mistake can be found.
+#[cfg(feature = "desktop")]
 pub fn keycaps(combo: &str) -> Vec<String> {
     if combo.is_empty() {
         return Vec::new();
@@ -146,6 +152,13 @@ pub fn keycaps(combo: &str) -> Vec<String> {
     caps
 }
 
+#[cfg(not(feature = "desktop"))]
+#[allow(dead_code)]
+pub fn keycaps(combo: &str) -> Vec<String> {
+    if combo.is_empty() { Vec::new() } else { vec![combo.to_owned()] }
+}
+
+#[cfg(feature = "desktop")]
 fn key_name(key: Code) -> String {
     let symbol = match key {
         Code::Equal => "=",
@@ -171,6 +184,7 @@ fn key_name(key: Code) -> String {
     name.strip_prefix("Key").or_else(|| name.strip_prefix("Digit")).unwrap_or(&name).to_owned()
 }
 
+#[cfg(feature = "desktop")]
 pub struct GlobalHotkeys {
     manager: GlobalHotKeyManager,
     events: Receiver<GlobalHotKeyEvent>,
@@ -178,6 +192,7 @@ pub struct GlobalHotkeys {
     failed: Vec<Cmd>,
 }
 
+#[cfg(feature = "desktop")]
 impl GlobalHotkeys {
     /// `wake` runs on every press: egui draws no frames on its own while the window is
     /// minimized or hidden, so nothing would read the press until it was shown again.
@@ -239,10 +254,30 @@ impl GlobalHotkeys {
     }
 }
 
+#[cfg(not(feature = "desktop"))]
+pub struct GlobalHotkeys;
+
+#[cfg(not(feature = "desktop"))]
+#[allow(dead_code)]
+impl GlobalHotkeys {
+    pub fn register(&mut self, _bindings: &Bindings) {}
+
+    pub fn unregister_all(&mut self) {}
+
+    pub fn failed(&self, _cmd: Cmd) -> bool {
+        false
+    }
+
+    pub fn pressed(&self) -> Vec<Cmd> {
+        Vec::new()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn bindings_round_trip_through_disk() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-hotkeys-{}", std::process::id()));
@@ -265,6 +300,7 @@ mod tests {
         assert_eq!(bindings.get(Cmd::Prev), Bindings::default().get(Cmd::Prev));
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn every_default_is_a_distinct_valid_combination() {
         let d = Bindings::default();
@@ -278,12 +314,14 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn a_saved_combination_survives_its_own_string() {
         let hotkey = HotKey::new(Some(Modifiers::SHIFT | Modifiers::ALT), Code::Equal);
         assert_eq!(hotkey.into_string().parse::<HotKey>().unwrap().id(), hotkey.id());
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn used_by_finds_the_other_command_only() {
         let d = Bindings::default();
@@ -292,6 +330,7 @@ mod tests {
         assert_eq!(d.used_by(next, Cmd::Next), None);
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn typing_keys_are_not_safe_to_grab() {
         assert!(!safe_to_grab(Modifiers::empty()));
@@ -300,6 +339,7 @@ mod tests {
         assert!(safe_to_grab(Modifiers::CONTROL));
     }
 
+    #[cfg(feature = "desktop")]
     #[test]
     fn keycaps_read_like_the_keyboard() {
         let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };

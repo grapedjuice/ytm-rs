@@ -12,7 +12,7 @@ use std::time::Duration;
 use crossbeam_channel::{Receiver, Sender};
 
 /// Windows' toasts and the freedesktop notifications Linux desktops show. Not macOS yet.
-pub const SUPPORTED: bool = cfg!(any(windows, target_os = "linux"));
+pub const SUPPORTED: bool = cfg!(all(feature = "desktop", any(windows, target_os = "linux")));
 
 /// Notifications can show: on Windows, only for a copy with a Start menu entry (looked
 /// up once, a moment's work: see `look_up`).
@@ -72,17 +72,17 @@ impl Notifier {
 }
 
 fn run(rx: Receiver<Song>) {
-    #[cfg(any(windows, target_os = "linux"))]
+    #[cfg(all(feature = "desktop", any(windows, target_os = "linux")))]
     let mut os = os::Os::default();
     while let Ok(song) = rx.recv() {
         // Skipping through songs: only the one that stays.
         std::thread::sleep(Duration::from_millis(300));
         let song = rx.try_iter().last().unwrap_or(song);
-        #[cfg(any(windows, target_os = "linux"))]
+        #[cfg(all(feature = "desktop", any(windows, target_os = "linux")))]
         if let Err(e) = os.show(&song) {
             log::warn!("song notification: {e}");
         }
-        #[cfg(not(any(windows, target_os = "linux")))]
+        #[cfg(not(all(feature = "desktop", any(windows, target_os = "linux"))))]
         let _ = song;
     }
 }
@@ -215,7 +215,7 @@ mod os {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(target_os = "linux", feature = "desktop"))]
 mod os {
     use std::time::Duration;
 
@@ -300,7 +300,7 @@ mod tests {
 
     /// Sends two to the session bus's notification server, the second replacing the first:
     /// `cargo test -- --ignored notifies_on_the_session_bus --nocapture`
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
     #[test]
     #[ignore]
     fn notifies_on_the_session_bus() {

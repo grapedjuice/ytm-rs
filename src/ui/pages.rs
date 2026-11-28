@@ -2054,6 +2054,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_shortcuts(ui);
         }
         SettingsTab::Advanced => {
+            #[cfg(feature = "desktop")]
             settings_advanced(app, ui);
             settings_section(ui, tr!("settings-network"), None, None, |ui| network(app, ui));
             // Last, as most apps keep it.
@@ -2193,7 +2194,11 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
     });
     if busy && !filtering() {
         ui.add_space(6.0);
-        widgets::note(ui, tr!("settings-sign-in-finish"), theme::regular(12.5), theme::text_dim());
+        if let Some((_, url)) = crate::login::active_lan() {
+            widgets::note(ui, &tr!("settings-sign-in-tv-qr", url = url), theme::regular(13.0), theme::text());
+        } else {
+            widgets::note(ui, tr!("settings-sign-in-finish"), theme::regular(12.5), theme::text_dim());
+        }
     }
     if sign_in {
         app.start_sign_in(ui.ctx());
@@ -2201,6 +2206,52 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
     if sign_out {
         app.settle_now();
         app.backend.request(crate::backend::Req::Logout);
+    }
+    #[cfg(feature = "desktop")]
+    settings_tv_companion(app, ui);
+}
+
+#[cfg(feature = "desktop")]
+fn settings_tv_companion(app: &mut App, ui: &mut Ui) {
+    crate::login::ping_tv_lan();
+    let tv_busy = app.tv_signing_in.load(Ordering::Relaxed);
+    let discovered = crate::login::discovered_tv();
+    let typed = !app.tv_addr_input.trim().is_empty();
+    let mut connect: Option<(crate::login::Site, String)> = None;
+    ui.add_space(16.0);
+    settings_section(ui, tr!("settings-tv-companion"), None, None, |ui| {
+        if let Some(tv) = &discovered {
+            setting_row(ui, tr!("settings-tv-waiting"), Some(&tv.addr), |ui| {
+                if tv_busy {
+                    widgets::loader(ui);
+                } else if pill(ui, tr!("settings-tv-sign-in-on"), Some(icon::MONITOR_SPEAKER), true).clicked() {
+                    connect = Some((tv.site, tv.addr.clone()));
+                }
+            });
+            divider(ui);
+        }
+        setting_row(
+            ui,
+            tr!("settings-tv-by-ip"),
+            Some(tr!("settings-tv-by-ip-desc")),
+            |ui| {
+                if tv_busy {
+                    widgets::loader(ui);
+                } else if pill(ui, tr!("settings-tv-sign-in"), Some(icon::MONITOR_SPEAKER), typed).clicked() && typed {
+                    connect = Some((crate::login::Site::Google, app.tv_addr_input.clone()));
+                }
+            },
+        );
+        if filter_hit(&format!("{} webOS", tr!("settings-tv-ip-label"))) {
+            let resp = super::text_field(ui, tr!("settings-tv-ip-label"), &mut app.tv_addr_input, false, "192.168.1.8");
+            if typed && !tv_busy && resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                connect = Some((crate::login::Site::Google, app.tv_addr_input.clone()));
+            }
+            ui.add_space(10.0);
+        }
+    });
+    if let Some((site, addr)) = connect {
+        app.start_tv_sign_in(ui.ctx(), site, addr);
     }
 }
 
@@ -3112,6 +3163,7 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
 }
 
 /// Settings › Advanced: how the window's drawn, which takes a restart.
+#[cfg(feature = "desktop")]
 fn settings_advanced(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-advanced"), None, None, |ui| {
         if cfg!(target_os = "linux") {

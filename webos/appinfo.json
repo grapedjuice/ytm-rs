@@ -1,0 +1,24 @@
+{
+  "id": "com.grapedjuice.ytmrs",
+  "version": "2.0.2",
+  "vendor": "grapedjuice",
+  "vendorUrl": "https://github.com/grapedjuice/ytm-rs",
+  "type": "native",
+  "main": "ytm-rs",
+  "title": "YT Music",
+  "appDescription": "Native YouTube Music client with synced karaoke lyrics, themes, equalizer, Listen Together jams, and offline playback.",
+  "icon": "icon.png",
+  "largeIcon": "largeIcon.png",
+  "bgImage": "splash.png",
+  "splashBackground": "splash.png",
+  "iconColor": "#FF4E45",
+  "bgColor": "#121212",
+  "resolution": "1920x1080",
+  "transparent": false,
+  "handlesRelaunch": false,
+  "disableBackHistoryAPI": true,
+  "requiredMemory": 256,
+  "accessibility": {
+    "supportsAudioGuidance": false
+  }
+}

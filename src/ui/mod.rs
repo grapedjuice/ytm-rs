@@ -1185,7 +1185,10 @@ impl App {
             whats_new: {
                 let current = crate::update::current_version();
                 let last = get("last_version");
-                (std::env::var_os("YTM_WHATS_NEW").is_some() || last.is_some_and(|v| crate::update::newer(&current, &v))).then_some(current)
+                // Android: the notes are the desktop release's (installers, downloads), so no card.
+                (!cfg!(target_os = "android")
+                    && (std::env::var_os("YTM_WHATS_NEW").is_some() || last.is_some_and(|v| crate::update::newer(&current, &v))))
+                .then_some(current)
             },
             restart_for_update: false,
             proxy_saved: crate::proxy::active().clone(),

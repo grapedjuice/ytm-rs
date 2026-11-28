@@ -41,6 +41,8 @@ pub(super) struct Autoscroll {
     swallow_esc: bool,
     /// The paste that came with the middle press, for egui if nothing there scrolls.
     paste: Option<Event>,
+    /// The same for the click: where, and whether it's been let go yet.
+    click: Option<(Pos2, bool)>,
     /// The frame ran to its end and asked whether anything took the scroll. A frame that
     /// returns early (the mini player) doesn't, and then it ends.
     checked: bool,
@@ -154,6 +156,7 @@ impl Autoscroll {
                         self.restore = false;
                         self.restore_next = false;
                         self.paste = None;
+                        self.click = None;
                         // Only this frame's own end says whether anything took the nudge.
                         self.checked = false;
                         out.push(Event::PointerMoved(pos));
@@ -254,7 +257,20 @@ impl Autoscroll {
     /// where it clicked, after the frame's own moves (`last`): a text field takes one only
     /// under egui's pointer.
     fn restore_pointer(&mut self, out: &mut Vec<Event>, last: bool) {
-        if !self.restore || (self.paste.is_some() && !last) {
+        if !self.restore {
+            return;
+        }
+        // The click before anything of this frame's, its release too.
+        if let Some((at, released)) = self.click.take() {
+            let button = |pressed| Event::PointerButton { pos: at, button: PointerButton::Middle, pressed, modifiers: Modifiers::NONE };
+            out.extend([Event::PointerMoved(at), button(true)]);
+            if released {
+                out.push(button(false));
+            } else {
+                self.down |= bit(PointerButton::Middle);
+            }
+        }
+        if self.paste.is_some() && !last {
             return;
         }
         self.restore = false;
@@ -278,6 +294,11 @@ impl Autoscroll {
     /// After the frame: whether anything took the nudge, and the marker.
     pub(super) fn after_frame(&mut self, ctx: &egui::Context) {
         self.checked = true;
+        // The window manager takes a window's drag or resize, and the release with it.
+        let os = |c: &egui::ViewportCommand| matches!(c, egui::ViewportCommand::StartDrag | egui::ViewportCommand::BeginResize(_));
+        if ctx.viewport(|v| v.commands.iter().any(os)) {
+            self.down &= !bit(PointerButton::Primary);
+        }
         // Whatever scrolled took its move and left none for the next one out. A glide
         // still going from the wheel is no sign: it stays, as nothing took it either.
         let taken = self.sent != 0.0 && ctx.input(|i| i.smooth_scroll_delta.y.abs() < PROBE * 0.5);
@@ -294,12 +315,11 @@ impl Autoscroll {
                     State::On { at, held, moved }
                 }
                 (false, false) => State::Probe { at, up: true, held, moved },
-                // Nothing here scrolls. A middle button still down lets go unseen.
+                // Nothing here scrolls: egui hears the click after all (a menu open
+                // elsewhere closes), and its release when it comes.
                 (false, true) => {
                     self.restore = true;
-                    if held {
-                        self.swallow |= bit(PointerButton::Middle);
-                    }
+                    self.click = Some((at, !held));
                     State::Off
                 }
             };
@@ -335,6 +355,12 @@ impl Autoscroll {
 /// that stops following along once it's scrolled (the lyrics) goes on following.
 pub(super) fn probing(ctx: &egui::Context) -> bool {
     ctx.data(|d| d.get_temp(egui::Id::unique("autoscroll-probing"))).unwrap_or(false)
+}
+
+/// The wheel's scroll, for a control that turns it into something else (the volume): none
+/// of the nudge asking whether anything scrolls.
+pub(super) fn wheel_y(ui: &egui::Ui) -> f32 {
+    if probing(ui.ctx()) { 0.0 } else { ui.input(|i| i.smooth_scroll_delta.y) }
 }
 
 /// A round marker with an arrow up and one down, the way it's going brighter.
@@ -403,10 +429,10 @@ mod tests {
         assert!(matches!(a.state, State::Probe { up: true, .. }));
         frame(&mut a, &ctx, vec![], false);
         assert!(!a.active());
-        // The button's release stays out of egui, as its press did, and egui hears
-        // where the pointer is.
+        // egui hears the click after all, then its release, and where the pointer is.
         let seen = frame(&mut a, &ctx, vec![press(PointerButton::Middle, false, AT)], false);
-        assert!(!seen.iter().any(|e| matches!(e, Event::PointerButton { .. })));
+        let buttons: Vec<bool> = seen.iter().filter_map(|e| if let Event::PointerButton { pressed, .. } = e { Some(*pressed) } else { None }).collect();
+        assert_eq!(buttons, [true, false], "{seen:?}");
         assert!(seen.iter().any(|e| matches!(e, Event::PointerMoved(_))));
     }
 
@@ -588,7 +614,7 @@ mod tests {
         assert!(!a.active());
         // Moved again meanwhile: the paste still goes where it clicked.
         let seen = frame(&mut a, &ctx, vec![Event::PointerMoved(away)], false);
-        assert!(matches!(seen[..], [Event::PointerMoved(_), Event::PointerMoved(p), Event::MiddleClickPaste { .. }] if p == AT), "{seen:?}");
+        assert!(matches!(seen[..], [Event::PointerMoved(_), Event::PointerButton { pressed: true, .. }, Event::PointerMoved(_), Event::PointerMoved(p), Event::MiddleClickPaste { .. }] if p == AT), "{seen:?}");
         let seen = frame(&mut a, &ctx, vec![], false);
         assert!(matches!(seen[..], [Event::PointerMoved(p)] if p == away), "{seen:?}");
     }
@@ -599,6 +625,21 @@ mod tests {
         frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT), press(PointerButton::Middle, false, AT)], true);
         frame(&mut a, &ctx, vec![press(PointerButton::Primary, true, AT), Event::WindowFocused(false)], true);
         frame(&mut a, &ctx, vec![Event::WindowFocused(true), press(PointerButton::Middle, true, AT)], true);
+        assert!(a.active());
+    }
+
+    #[test]
+    fn a_window_drag_doesnt_keep_the_left_button_down() {
+        let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
+        let mut ev = vec![press(PointerButton::Primary, true, AT)];
+        a.filter(&mut ev, None, 1.0 / 60.0);
+        ctx.run_pass(egui::RawInput { events: ev, ..Default::default() }, |ctx| {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+            a.after_frame(ctx);
+        })
+        .textures_delta
+        .clear();
+        frame(&mut a, &ctx, vec![press(PointerButton::Middle, true, AT)], true);
         assert!(a.active());
     }
 

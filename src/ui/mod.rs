@@ -7,6 +7,7 @@ mod ab_loop;
 mod account;
 mod actions;
 mod arrive;
+mod autoscroll;
 mod bar_swipe;
 mod collections;
 mod colorpick;
@@ -775,6 +776,8 @@ pub struct App {
     forgetting: Option<(String, f64)>,
     /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
     wheel: wheel::Glide,
+    /// Middle-click autoscroll (#478).
+    autoscroll: autoscroll::Autoscroll,
 
     // now playing
     np_open: bool,
@@ -1245,6 +1248,7 @@ impl App {
             forget_held: false,
             forgetting: None,
             wheel: wheel::Glide::default(),
+            autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             queue_open: false,
@@ -2256,6 +2260,8 @@ impl eframe::App for App {
         } else {
             dev_screenshot(&ctx, now);
         }
+        // Whether anything took the autoscroll's nudge, and its marker over everything.
+        self.autoscroll.after_frame(&ctx);
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
@@ -2275,6 +2281,11 @@ impl eframe::App for App {
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
         self.wheel.smooth = self.smooth_scroll;
         if self.wheel.filter(&mut raw.events, raw.time.unwrap_or(0.0), raw.predicted_dt, viewport_h) {
+            ctx.request_repaint();
+        }
+        // After the wheel's glide, whose moves it leaves alone; its own go straight to egui.
+        self.autoscroll.smooth = self.smooth_scroll;
+        if self.autoscroll.filter(&mut raw.events, raw.time, raw.predicted_dt) {
             ctx.request_repaint();
         }
         frame_pace(raw, std::mem::take(&mut self.full_rate_frame));

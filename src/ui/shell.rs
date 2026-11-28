@@ -329,9 +329,8 @@ fn nav_bg(ui: &Ui, look: NavLook, rect: Rect, h: f32, s: f32) -> Color32 {
 /// A pinned playlist's pin leans over, like one stuck in a board.
 const PIN_TILT: f32 = 45.0;
 
-/// The expanded sidebar's width where the theme sets none (points): room for longer
-/// playlist names, and a rail keeps its own.
-pub const SIDEBAR_W: f32 = 260.0;
+/// The expanded sidebar's width where the theme sets none and it was never dragged (points).
+pub const SIDEBAR_W: f32 = 236.0;
 
 /// The least the player bar's title gets before the thumbs-down makes way for it.
 const MIN_TITLE_W: f32 = 80.0;

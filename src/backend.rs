@@ -240,7 +240,7 @@ pub struct Explore {
 }
 
 /// A search's song or video list, whose pages turn over independently.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SearchSection {
     Songs,
     Videos,

@@ -527,6 +527,9 @@ pub struct App {
     search_scope: (String, Scope),
     /// Library and Uploads results for the search shown, each loaded when its tab is first picked.
     scoped: Vec<SearchResults>,
+    /// A search's Show all, and the search it was opened on: its full song or video list,
+    /// loading more as it's scrolled. Back closes it; another search starts without it.
+    search_all: Option<(String, crate::backend::SearchSection)>,
     /// Albums and playlists opened lately, so going back to one shows it at once (and
     /// refreshes it quietly), and their loads under way.
     lists: Lists,
@@ -1053,6 +1056,7 @@ impl App {
             search: None,
             search_scope: Default::default(),
             scoped: Vec::new(),
+            search_all: None,
             lists: Lists::default(),
             sorting: HashMap::new(),
             artist: None,
@@ -1423,6 +1427,9 @@ impl App {
             return;
         }
         self.settings_open = false;
+        if matches!(page, Page::Search(_)) {
+            self.search_all = None;
+        }
         if page == self.page {
             // Clicking the page you're on refreshes it.
             self.refresh();
@@ -1442,6 +1449,8 @@ impl App {
             self.np_open = false;
         } else if self.settings_open {
             self.settings_open = false;
+        } else if self.search_all_shown().is_some() {
+            self.show_search_all(None);
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
@@ -1579,6 +1588,23 @@ impl App {
                 self.backend.request(Req::SearchIn { query: q, scope });
             }
         }
+    }
+
+    /// The Show all open on the search page shown.
+    fn search_all_shown(&self) -> Option<crate::backend::SearchSection> {
+        match (&self.page, &self.search_all) {
+            (Page::Search(q), Some((on, section))) if on == q => Some(*section),
+            _ => None,
+        }
+    }
+
+    /// Open a Show all on the search page shown, or close it, as a page of its own arrives.
+    fn show_search_all(&mut self, section: Option<crate::backend::SearchSection>) {
+        self.search_all = match (&self.page, section) {
+            (Page::Search(q), Some(section)) => Some((q.clone(), section)),
+            _ => None,
+        };
+        self.page_changed = -1.0;
     }
 
     /// The search tab shown for the search `q`: the one picked on it, while signed in.

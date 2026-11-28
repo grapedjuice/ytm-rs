@@ -782,7 +782,8 @@ impl App {
             return;
         }
         *loading = false;
-        *more = continuation;
+        // A page that points back at itself would be asked for again and again.
+        *more = continuation.filter(|next| *next != token);
         // YouTube Music can repeat a row across pages; the list shows each song once.
         let mut seen: HashSet<String> = listed.iter().map(|t| t.id.clone()).collect();
         listed.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())));
@@ -1084,10 +1085,15 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        // A search page that couldn't load more keeps its results, and its button.
+        // A search list that couldn't load more keeps what it has and ends there, rather
+        // than asking again (and saying so again) as long as its end is in view. Refreshing
+        // the search starts it over.
         for r in self.search.iter_mut().chain(&mut self.scoped) {
-            r.tracks_more_loading = false;
-            r.videos_more_loading = false;
+            for (more, loading) in [(&mut r.tracks_more, &mut r.tracks_more_loading), (&mut r.videos_more, &mut r.videos_more_loading)] {
+                if std::mem::take(loading) {
+                    *more = None;
+                }
+            }
         }
         self.toast(e);
     }

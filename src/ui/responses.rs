@@ -6,10 +6,10 @@ use std::time::Duration;
 use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioCmd, AudioEvent};
-use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp};
+use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
 use crate::link::Link;
 use crate::model::{ShelfKind, Target, Track};
-use crate::ytm::HomePage;
+use crate::ytm::{HomePage, Scope};
 
 use crate::remote::{Cmd, RepeatMode};
 
@@ -270,6 +270,9 @@ impl App {
                 self.scoped.push(r);
             }
             Resp::SearchIn(_) => {}
+            Resp::SearchMore { query, scope, section, token, tracks, continuation } => {
+                self.more_search(query, scope, section, token, tracks, continuation);
+            }
             Resp::SearchForgotten => {
                 // Replies dropped meanwhile left the list behind what's typed: ask again.
                 self.forgets_pending = self.forgets_pending.saturating_sub(1);
@@ -763,6 +766,28 @@ impl App {
         }
     }
 
+    /// A search's next page: only into the results it was asked for, and only if that
+    /// section still waits on the same token (a refresh or another query since, it's stale).
+    fn more_search(&mut self, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
+        let found = match scope {
+            Scope::Everywhere => self.search.as_mut().filter(|r| r.query == query),
+            _ => self.scoped.iter_mut().find(|r| r.query == query && r.scope == scope),
+        };
+        let Some(r) = found else { return };
+        let (listed, loading, more) = match section {
+            SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
+            SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
+        };
+        if more.as_deref() != Some(token.as_str()) {
+            return;
+        }
+        *loading = false;
+        *more = continuation;
+        // YouTube Music can repeat a row across pages; the list shows each song once.
+        let mut seen: HashSet<String> = listed.iter().map(|t| t.id.clone()).collect();
+        listed.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())));
+    }
+
     /// The home feed, replacing the one shown.
     fn on_home(&mut self, page: HomePage) {
         // Until the account menu answers (Req::Account).
@@ -1058,6 +1083,11 @@ impl App {
         if let Some(h) = &mut self.home {
             h.loading_more = None;
             h.picks_loading = false;
+        }
+        // A search page that couldn't load more keeps its results, and its button.
+        for r in self.search.iter_mut().chain(&mut self.scoped) {
+            r.tracks_more_loading = false;
+            r.videos_more_loading = false;
         }
         self.toast(e);
     }

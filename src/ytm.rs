@@ -167,17 +167,84 @@ impl Filter {
 }
 
 async fn search_as(api: &Api, query: &str, filter: Filter, auth: bool) -> anyhow::Result<Vec<Value>> {
-    Ok(search_rows(&api.call("search", json!({ "query": query, "params": filter.params() }), auth).await?))
+    Ok(search_page_rows(&api.call("search", json!({ "query": query, "params": filter.params() }), auth).await?).0)
+}
+
+/// One page of a filtered search: its rows and the token for the page after it.
+#[derive(Default)]
+pub struct SearchPage {
+    pub tracks: Vec<Track>,
+    pub continuation: Option<String>,
+}
+
+/// A search answer's rows and next-page token. Filtered searches put their rows in one
+/// shelf; a continuation comes back either as that shelf (`continuationContents`) or as
+/// items to append to it, with the next token on its last item.
+fn search_page_rows(v: &Value) -> (Vec<Value>, Option<String>) {
+    let mut rows = Vec::new();
+    let mut token = None;
+    let sections = arr(&v["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
+    if !sections.is_empty() {
+        for s in sections {
+            let shelf = &s["musicShelfRenderer"];
+            if shelf.is_null() {
+                continue;
+            }
+            let items = arr(&shelf["contents"]);
+            rows.extend(items.iter().cloned());
+            token = token.or_else(|| continuation(shelf)).or_else(|| item_token(items));
+        }
+        return (rows, token);
+    }
+    let appended = arr(&v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"]);
+    if !appended.is_empty() {
+        rows.extend(appended.iter().cloned());
+        return (rows, item_token(appended));
+    }
+    let shelf = &v["continuationContents"]["musicShelfContinuation"];
+    if !shelf.is_null() {
+        let items = arr(&shelf["contents"]);
+        rows.extend(items.iter().cloned());
+        return (rows, continuation(shelf).or_else(|| item_token(items)));
+    }
+    // A continuation of a whole section, as the library's searches come back.
+    let sec = &v["continuationContents"]["sectionListContinuation"];
+    for s in arr(&sec["contents"]) {
+        let shelf = &s["musicShelfRenderer"];
+        let items = arr(&shelf["contents"]);
+        rows.extend(items.iter().cloned());
+        token = token.or_else(|| continuation(shelf)).or_else(|| item_token(items));
+    }
+    (rows, token.or_else(|| continuation(sec)))
 }
 
 fn search_rows(v: &Value) -> Vec<Value> {
-    let sections = &v["contents"]["tabbedSearchResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"];
-    arr(sections).iter().flat_map(|s| arr(&s["musicShelfRenderer"]["contents"]).iter().cloned()).collect()
+    search_page_rows(v).0
+}
+
+fn track_page(v: &Value) -> SearchPage {
+    let (rows, continuation) = search_page_rows(v);
+    SearchPage { tracks: rows.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect(), continuation }
+}
+
+/// The songs for a search, with the token for its next page.
+pub async fn search_songs_page(api: &Api, query: &str, auth: bool) -> anyhow::Result<SearchPage> {
+    Ok(track_page(&api.call("search", json!({ "query": query, "params": Filter::Songs.params() }), auth).await?))
+}
+
+/// The videos for a search, with the token for its next page.
+pub async fn search_videos_page(api: &Api, query: &str, auth: bool) -> anyhow::Result<SearchPage> {
+    Ok(track_page(&api.call("search", json!({ "query": query, "params": Filter::Videos.params() }), auth).await?))
+}
+
+/// The page after `token`: the songs or videos a filtered search listed next.
+pub async fn search_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<SearchPage> {
+    Ok(track_page(&api.call("search", json!({ "continuation": token }), auth).await?))
 }
 
 /// `auth`: as the signed-in account, which adds the query to its search history.
 pub async fn search_songs(api: &Api, query: &str, auth: bool) -> anyhow::Result<Vec<Track>> {
-    Ok(search_as(api, query, Filter::Songs, auth).await?.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect())
+    Ok(search_songs_page(api, query, auth).await?.tracks)
 }
 
 /// Like [`search_songs`], in English whatever Settings › Song info says: for matching
@@ -190,7 +257,7 @@ pub async fn search_songs_in_english(api: &Api, query: &str, auth: bool) -> anyh
 
 /// Videos for a search: music videos and plain uploads, which song results leave out.
 pub async fn search_videos(api: &Api, query: &str, auth: bool) -> anyhow::Result<Vec<Track>> {
-    Ok(search_as(api, query, Filter::Videos, auth).await?.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect())
+    Ok(search_videos_page(api, query, auth).await?.tracks)
 }
 
 /// A song's plays as YouTube Music counts them, which some lists (album pages) leave
@@ -2892,6 +2959,40 @@ mod tests {
         assert_eq!(t.album.as_ref().map(|a| a.name.as_str()), Some("Blinding Lights"));
         assert_eq!(t.duration, Some(172));
         assert_eq!(t.plays, Some(2_800));
+    }
+
+    #[test]
+    fn search_pages_carry_their_rows_and_the_next_token() {
+        let item = || json!({"musicResponsiveListItemRenderer": row(SEARCH_ROW)});
+        // Filtered searches put their rows in one shelf, with the next token on it.
+        let first = json!({"contents": {"tabbedSearchResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {
+            "contents": [item(), item()],
+            "continuations": [{"nextContinuationData": {"continuation": "P2"}}],
+        }}]}}}}]}}});
+        let page = track_page(&first);
+        assert_eq!(page.tracks.len(), 2);
+        assert_eq!(page.continuation.as_deref(), Some("P2"));
+        // The website answers with the shelf continued...
+        let more = json!({"continuationContents": {"musicShelfContinuation": {
+            "contents": [item()],
+            "continuations": [{"nextContinuationData": {"continuation": "P3"}}],
+        }}});
+        let page = track_page(&more);
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.continuation.as_deref(), Some("P3"));
+        // ...and sometimes with items to append, the token on the last one.
+        let appended = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": [
+            item(),
+            {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "P4"}}}},
+        ]}}]});
+        let page = track_page(&appended);
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.continuation.as_deref(), Some("P4"));
+        // The last page has no token.
+        let last = json!({"continuationContents": {"musicShelfContinuation": {"contents": [item()]}}});
+        let page = track_page(&last);
+        assert_eq!(page.tracks.len(), 1);
+        assert_eq!(page.continuation, None);
     }
 
     #[test]

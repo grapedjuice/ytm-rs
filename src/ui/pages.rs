@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{PlaylistSort, SearchResults, compact};
+use crate::backend::{PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
@@ -776,6 +776,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
     };
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
+    let mut more: Option<SearchSection> = None;
     let acts = &mut app.actions;
     let liked = &app.liked;
     // Songs here can be dragged onto a playlist in the sidebar, but not into another order.
@@ -859,14 +860,18 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             songs(ui, acts);
         }
     }
+    // Under the first four songs when there's no More songs below to put it after.
+    if (1..=4).contains(&tracks.len()) && search_more_button(ui, r.tracks_more.as_deref(), r.tracks_more_loading, now, crate::tr!("search-load-more-songs")) {
+        more = Some(SearchSection::Songs);
+    }
     card_row(ui, &shelf("artists"), crate::tr!("nav-artists"), &r.artists, acts);
     card_row(ui, &shelf("albums"), crate::tr!("nav-albums"), &r.albums, acts);
     if !videos.is_empty() && !app.hide_search_videos {
         ui.add_space(26.0);
         ui.label(RichText::new(crate::tr!("nav-videos")).font(theme::bold(24.0)));
         ui.add_space(10.0);
-        let plays_col = videos.iter().take(6).any(|t| t.plays.is_some());
-        for (i, t) in videos.iter().copied().take(6).enumerate() {
+        let plays_col = videos.iter().any(|t| t.plays.is_some());
+        for (i, t) in videos.iter().copied().enumerate() {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
@@ -876,6 +881,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             });
         }
         row_drag::carry(ui, drag, ids("videos"));
+        if search_more_button(ui, r.videos_more.as_deref(), r.videos_more_loading, now, crate::tr!("search-load-more-videos")) {
+            more = Some(SearchSection::Videos);
+        }
     }
     if tracks.len() > 4 {
         ui.add_space(26.0);
@@ -893,6 +901,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             });
         }
         row_drag::carry(ui, drag, ids("more"));
+        if search_more_button(ui, r.tracks_more.as_deref(), r.tracks_more_loading, now, crate::tr!("search-load-more-songs")) {
+            more = Some(SearchSection::Songs);
+        }
     }
     card_row(ui, &shelf("pl"), crate::tr!("nav-playlists"), &r.playlists, acts);
     card_row(ui, &shelf("community"), crate::tr!("nav-community-playlists"), &r.community, acts);
@@ -915,6 +926,41 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             });
         }
         row_drag::carry(ui, drag, ids("episodes"));
+    }
+    if let Some(section) = more.filter(|_| scope == Scope::Everywhere) {
+        let request = app.search.as_mut().filter(|r| r.query == q).and_then(|r| {
+            let token = match section {
+                SearchSection::Songs => {
+                    let token = r.tracks_more.clone()?;
+                    r.tracks_more_loading = true;
+                    token
+                }
+                SearchSection::Videos => {
+                    let token = r.videos_more.clone()?;
+                    r.videos_more_loading = true;
+                    token
+                }
+            };
+            Some(crate::backend::Req::SearchMore { query: q.to_owned(), scope, section, token })
+        });
+        if let Some(request) = request {
+            app.backend.request(request);
+        }
+    }
+}
+
+/// A section's Load more row, while YouTube Music has another page; a row still coming
+/// while it loads. `false` when there's no button to click this frame.
+fn search_more_button(ui: &mut Ui, token: Option<&str>, loading: bool, now: f64, label: &str) -> bool {
+    if token.is_none() {
+        return false;
+    }
+    ui.add_space(10.0);
+    if loading {
+        widgets::skeleton_rows(ui, now, 1);
+        false
+    } else {
+        pill(ui, label, None, false).clicked()
     }
 }
 

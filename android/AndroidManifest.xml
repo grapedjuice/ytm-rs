@@ -15,9 +15,9 @@
     </queries>
     <application android:label="ytm-rs" android:icon="@drawable/app_icon" android:allowBackup="false"
         android:theme="@android:style/Theme.Material.NoActionBar" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
-        <service android:name=".PlaybackService" android:exported="false"
+        <service android:name="org.ytmrs.android.PlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
-        <activity android:name=".PlayerActivity" android:exported="true" android:launchMode="singleTask"
+        <activity android:name="org.ytmrs.android.PlayerActivity" android:exported="true" android:launchMode="singleTask"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density"
             android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true">
             <meta-data android:name="android.app.lib_name" android:value="ytm_rs" />
@@ -28,70 +28,70 @@
                 <data android:scheme="ytm-rs" android:host="jam" />
             </intent-filter>
         </activity>
-        <activity-alias android:name=".Icon_classic" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_classic" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="true" android:exported="true" android:icon="@drawable/app_icon">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_official" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_official" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_official">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_smilering" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_smilering" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_smilering">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_gear" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_gear" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_gear">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_wave" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_wave" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_wave">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_vinyl" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_vinyl" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_vinyl">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_lyrics" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_lyrics" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_lyrics">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_duet" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_duet" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_duet">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_kawarp" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_kawarp" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_kawarp">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity-alias>
-        <activity-alias android:name=".Icon_fluent" android:targetActivity=".PlayerActivity"
+        <activity-alias android:name="org.ytmrs.android.Icon_fluent" android:targetActivity="org.ytmrs.android.PlayerActivity"
             android:enabled="false" android:exported="true" android:icon="@drawable/icon_fluent">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />

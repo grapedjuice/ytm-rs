@@ -1,5 +1,7 @@
 //! App chrome: background, sidebar, top bar, player bar, queue drawer, toasts.
 
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
 use egui::{Align2, Color32, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::widgets::{self, icon_at, icon_button, named, paint_cover, text_at};
@@ -327,15 +329,74 @@ fn nav_bg(ui: &Ui, look: NavLook, rect: Rect, h: f32, s: f32) -> Color32 {
 /// A pinned playlist's pin leans over, like one stuck in a board.
 const PIN_TILT: f32 = 45.0;
 
-/// Sidebar width expanded and collapsed to an icon rail (points).
-pub const SIDEBAR_W: f32 = 236.0;
+/// The expanded sidebar's width where the theme sets none (points): room for longer
+/// playlist names, and a rail keeps its own.
+pub const SIDEBAR_W: f32 = 260.0;
 
 /// The least the player bar's title gets before the thumbs-down makes way for it.
 const MIN_TITLE_W: f32 = 80.0;
 
-/// The expanded sidebar's width in this theme.
+/// The least and most the sidebar widens to, the same bounds a theme's own width keeps.
+const SIDEBAR_RANGE: (f32, f32) = (200.0, 300.0);
+
+/// Where the width dragged to waits for the next launch: one line in the data folder, as
+/// `backdrop` and `renderer` keep theirs, because a theme's width only says where it starts.
+const SIDEBAR_W_FILE: &str = "sidebar_width";
+
+/// The width the edge was dragged to, in bits (`0`: never), so the panel and everything
+/// drawn from its width see the drag in the same frame.
+static DRAGGED_W: AtomicU32 = AtomicU32::new(0);
+
+/// Whether the saved width was looked for yet: the file is read once, not every frame.
+static WIDTH_READ: AtomicBool = AtomicBool::new(false);
+
+/// A saved width, within [`SIDEBAR_RANGE`]; a missing or unreadable file leaves the theme's.
+fn parse_sidebar_w(saved: &str) -> Option<f32> {
+    saved.trim().parse::<f32>().ok().filter(|v| v.is_finite()).map(|v| v.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1))
+}
+
+/// The width last dragged to, if ever; read from the data folder on the first frame.
+fn dragged_w(app: &App) -> Option<f32> {
+    if !WIDTH_READ.swap(true, Ordering::Relaxed) {
+        let saved = std::fs::read_to_string(app.backend.data_dir().join(SIDEBAR_W_FILE)).ok();
+        if let Some(w) = saved.as_deref().and_then(parse_sidebar_w) {
+            DRAGGED_W.store(w.to_bits(), Ordering::Relaxed);
+        }
+    }
+    match DRAGGED_W.load(Ordering::Relaxed) {
+        0 => None,
+        bits => Some(f32::from_bits(bits)),
+    }
+}
+
+/// The expanded sidebar's width: as dragged, else the theme's, always in range.
 pub fn sidebar_w(app: &App) -> f32 {
-    app.look().app.nav_item.width.unwrap_or(SIDEBAR_W).clamp(200.0, 300.0)
+    dragged_w(app).or(app.look().app.nav_item.width).unwrap_or(SIDEBAR_W).clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1)
+}
+
+/// The width while the edge is held; the panel reads it in the frame it's drawn.
+fn set_sidebar_w(w: f32) {
+    DRAGGED_W.store(w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1).to_bits(), Ordering::Relaxed);
+    WIDTH_READ.store(true, Ordering::Relaxed);
+}
+
+/// Keeps the width for the next launch: once the edge is let go, not every frame of a drag.
+fn save_sidebar_w(app: &App) {
+    let bits = DRAGGED_W.load(Ordering::Relaxed);
+    if bits == 0 {
+        return;
+    }
+    let file = app.backend.data_dir().join(SIDEBAR_W_FILE);
+    if let Err(e) = std::fs::write(&file, format!("{:.0}", f32::from_bits(bits))) {
+        log::warn!("sidebar: couldn't save its width to {}: {e}", file.display());
+    }
+}
+
+/// Back to the theme's width, now and next launch.
+fn forget_sidebar_w(app: &App) {
+    DRAGGED_W.store(0, Ordering::Relaxed);
+    WIDTH_READ.store(true, Ordering::Relaxed);
+    let _ = std::fs::remove_file(app.backend.data_dir().join(SIDEBAR_W_FILE));
 }
 
 /// The rail's width in this theme.
@@ -693,9 +754,46 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     if restart {
         app.restart_to_update(ui.ctx());
     }
+    // The open sidebar's edge drags; the rail keeps the theme's width and has no handle.
+    if !collapsed && t < 0.01 {
+        sidebar_resize_handle(app, ui.ctx(), ui.clip_rect());
+    }
     if let Some(page) = go_to {
         app.actions.push(Action::Go(page));
     }
+}
+
+/// The sidebar's inner edge drags to any width in [`SIDEBAR_RANGE`]; a double click puts
+/// back the theme's. The edge and the drag's direction follow the page, so a sidebar on
+/// the right (a right-to-left layout) drags from its left edge instead.
+fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect) {
+    let screen = ctx.content_rect();
+    // The page is on the panel's inner side: right of a left sidebar, left of a right one.
+    let page_right = panel.left() <= screen.left() + 0.5;
+    let x = if page_right { panel.right() } else { panel.left() };
+    // Mostly over the panel, clear of the title bar's row, which moves the window.
+    let (left, right) = if page_right { (x - 2.0, x + 5.0) } else { (x - 5.0, x + 2.0) };
+    let edge = Rect::from_min_max(pos2(left, panel.top() + super::titlebar::HEIGHT), pos2(right, panel.bottom()));
+    egui::Area::new(egui::Id::unique("sidebar-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
+        let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
+        let resp = named(resp, crate::tr!("nav-resize-sidebar"));
+        if resp.dragged() {
+            // Towards the page is wider, whichever side the sidebar is on.
+            let towards = if page_right { 1.0 } else { -1.0 };
+            set_sidebar_w(sidebar_w(app) + resp.drag_delta().x * towards);
+        }
+        if resp.drag_stopped() {
+            save_sidebar_w(app);
+        }
+        if resp.double_clicked() {
+            forget_sidebar_w(app);
+        }
+        // A line where the edge will go, under the pointer, as Up next's edge shows.
+        let shown = theme::anim_bool(ctx, "sidebar-resize-hover", resp.hovered() || resp.dragged(), 0.12);
+        if shown > 0.0 {
+            ui.painter().line_segment([pos2(x, edge.top()), pos2(x, edge.bottom())], egui::Stroke::new(2.0, theme::with_alpha(theme::text(), 0.3 * shown)));
+        }
+    });
 }
 
 // ------------------------------------------------------------------ top bar
@@ -2352,7 +2450,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, load_queue_w, logo_in_bar, save_anim_speed};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed};
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).
@@ -2394,6 +2492,18 @@ mod tests {
         assert_eq!(load_queue_w(Some("512".into())), 512.0);
         assert_eq!(load_queue_w(Some("10".into())), QUEUE_W.0);
         assert_eq!(load_queue_w(Some("5000".into())), QUEUE_W.2);
+    }
+
+    /// Unsaved or unreadable, the sidebar is the theme's width; saved, it stays in range.
+    #[test]
+    fn a_saved_sidebar_width_keeps_to_its_range() {
+        assert_eq!(parse_sidebar_w("240"), Some(240.0));
+        assert_eq!(parse_sidebar_w(" 236\n"), Some(236.0));
+        assert_eq!(parse_sidebar_w("10"), Some(200.0));
+        assert_eq!(parse_sidebar_w("5000"), Some(300.0));
+        assert_eq!(parse_sidebar_w("NaN"), None);
+        assert_eq!(parse_sidebar_w(""), None);
+        assert_eq!(parse_sidebar_w("wide"), None);
     }
 
     /// Unsaved or unreadable, the background is the theme's own; saved, it stays in range.

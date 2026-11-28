@@ -13,6 +13,7 @@ nav-history = History
 nav-uploads = Uploads
 nav-listen-together = Listen together
 nav-expand-sidebar = Expand sidebar
+nav-resize-sidebar = Resize sidebar
 nav-sign-in = Sign in
 nav-sign-in-playlists = Sign in to see your playlists
 nav-playlists-failed = Couldn't load your playlists

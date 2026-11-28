@@ -771,13 +771,33 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The sidebar's edge, held.
+#[derive(Clone, Copy, Default)]
+struct Grab {
+    /// How far right of the edge it was grabbed.
+    off: f32,
+    /// Where it was pressed.
+    from: f32,
+    /// The pointer's moved since: only then does the width follow it.
+    moved: bool,
+}
+
 fn sidebar_grab_id() -> egui::Id {
     egui::Id::unique("sidebar-resize-grab")
 }
 
 /// Its edge is held, so it stays draggable till let go, under Now Playing too.
 pub fn sidebar_resizing(ctx: &egui::Context) -> bool {
-    ctx.data(|d| d.get_temp::<(f32, bool)>(sidebar_grab_id()).is_some())
+    ctx.data(|d| d.get_temp::<Grab>(sidebar_grab_id()).is_some())
+}
+
+/// Let go of a drag while the edge isn't drawn (Now Playing over it, full screen): the
+/// width it had is kept.
+pub fn sidebar_resize_settle(app: &App, ctx: &egui::Context) {
+    if !ctx.input(|i| i.pointer.any_down()) && ctx.data_mut(|d| d.remove_temp::<Grab>(sidebar_grab_id())).is_some_and(|g| g.moved) {
+        set_sidebar_w(sidebar_w(app, ctx));
+        save_sidebar_w(app);
+    }
 }
 
 /// The open sidebar's right edge drags to any width in [`SIDEBAR_RANGE`]; a double click
@@ -799,7 +819,7 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         if resp.drag_started()
             && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
-            ctx.data_mut(|d| d.insert_temp(grab, ((p.x - x).clamp(-6.0, 0.0), false)));
+            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, moved: false }));
         }
         // The release frame's move counts too, up to where it was let go.
         let released = resp.drag_stopped().then(|| ctx.input(|i| i.events.iter().rev().find_map(|e| match e {
@@ -807,19 +827,19 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
             _ => None,
         })));
         if (resp.dragged() || resp.drag_stopped())
-            && let (Some(p), Some((off, _))) = (released.flatten().or(resp.interact_pointer_pos()), ctx.data(|d| d.get_temp::<(f32, bool)>(grab)))
+            && let (Some(p), Some(mut g)) = (released.flatten().or(resp.interact_pointer_pos()), ctx.data(|d| d.get_temp::<Grab>(grab)))
         {
+            // Only once the pointer moves: an edge held still, while the window or Up next
+            // changes the room, doesn't pin the width it has then.
+            g.moved |= (p.x - g.from).abs() > 0.5;
             let now = sidebar_w(app, ctx);
-            let w = now + (p.x - off - x);
-            // Only a real move: holding the edge still doesn't pin the width it has now.
-            if (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
+            let w = now + (p.x - g.off - x);
+            if g.moved && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
                 set_sidebar_w(w);
-                ctx.data_mut(|d| d.insert_temp(grab, (off, true)));
             }
+            ctx.data_mut(|d| d.insert_temp(grab, g));
         }
-        if !resp.dragged()
-            && ctx.data_mut(|d| d.remove_temp::<(f32, bool)>(grab)).is_some_and(|(_, moved)| moved)
-        {
+        if !resp.dragged() && ctx.data_mut(|d| d.remove_temp::<Grab>(grab)).is_some_and(|g| g.moved) {
             // As wide as it ended up, not as far as the pointer went past the window's room.
             set_sidebar_w(sidebar_w(app, ctx));
             save_sidebar_w(app);

@@ -1102,6 +1102,11 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
+    /// Whether a Chromecast speaker has the mixer.
+    fn casting(&self) -> bool {
+        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+    }
+
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
     /// rather than their `Kind::latency` later. A sound card's buffer is too short to matter.
     fn flush(&self) {
@@ -1343,6 +1348,12 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
         let norm = Arc::new(AtomicU32::new(norm.load(Ordering::Relaxed)));
         fading.push(Fading { player: old, shared: None, norm, out: old_out, waiting: None, outro: false });
     }
+}
+
+/// Where the playing song is as heard on the Chromecast speaker that has the mixer, if one
+/// does: the decoder runs a burst ahead, which the output taking over shouldn't skip.
+fn left_cast(output: &Output, status: &AudioStatus, song_ms: &AtomicU64, from: Duration, current: u64) -> Option<Duration> {
+    (output.casting() && current != 0).then(|| status.heard_position(Duration::from_millis(song_ms.load(Ordering::Relaxed)), from))
 }
 
 /// The sound card picked, if one is.
@@ -2163,7 +2174,12 @@ fn run(
                 ending_sent = false;
                 // A seek while paused is where to carry on from.
                 rewind = None;
-                output.flush();
+                // A Chromecast speaker's flush is a new stream it has to come and fetch, and
+                // the mixer isn't pulled until it does: it gets one, with the new decoder
+                // (`Replace`), and no seek in place, which would wait on the mixer.
+                if !output.casting() {
+                    output.flush();
+                }
                 // Seeking ends a crossfade: the new song alone from here.
                 for f in &fading {
                     f.out.store(QUICK_FADE_MS, Ordering::Relaxed);
@@ -2177,7 +2193,7 @@ fn run(
                 // podcast feed's file not all in memory: its seek reads at the new spot,
                 // which would wait on the download inside the device's callback.
                 let in_place = seekable && shared.as_ref().is_none_or(|s| !s.feed || s.is_complete());
-                if in_place && output.pulled() && player.try_seek(pos).is_ok() {
+                if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     position_start = pos;
                     status.set_position(pos.as_millis() as u64);
@@ -2235,7 +2251,11 @@ fn run(
                     output.notice = Some(reason.to_owned());
                     *status.remote.lock().unwrap() = RemoteState::Failed(reason.to_owned());
                 }
+                let heard = left_cast(&output, &status, &song_ms, position_start, current);
                 output.open(tx.clone(), &status);
+                if let Some(at) = heard {
+                    let _ = tx.send(AudioCmd::Seek(at));
+                }
                 // The device itself went away, not a hiccup on the same one: pause, as
                 // unplugging headphones does, rather than carry on out of the speakers.
                 if output.device != was && !player.is_paused() && (current != 0 || !fading.is_empty()) {
@@ -2270,7 +2290,11 @@ fn run(
                 }
                 // A device let go while idle opens again with the next song.
                 if (output.is_open() || idle_since.is_none()) && (!output.is_open() || output.default_changed()) {
+                    let heard = left_cast(&output, &status, &song_ms, position_start, current);
                     output.open(tx.clone(), &status);
+                    if let Some(at) = heard.filter(|_| !output.casting()) {
+                        let _ = tx.send(AudioCmd::Seek(at));
+                    }
                 }
             }
             Ok(AudioCmd::Connected { attempt, name, kind, session }) => {

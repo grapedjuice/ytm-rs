@@ -264,7 +264,7 @@ fn pacman_package(version: &str, arch: &str) -> String {
 }
 
 /// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ytm-rs`).
-fn bundle_of(exe: &Path) -> Option<&Path> {
+pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
 }
 

@@ -157,6 +157,11 @@ fn main() -> eframe::Result {
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
     }
+    // Started at sign-in: open without taking focus from whatever the user opened first,
+    // also for the moment a start minimized or in the tray shows before it goes there.
+    if autostart::launched() {
+        viewport = viewport.with_active(false);
+    }
     let renderer = renderer::init(&data_dir());
     // Both, so each settles this run's choice.
     if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) {

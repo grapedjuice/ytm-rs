@@ -50,25 +50,39 @@ pub fn supported() -> bool {
     !crate::update::flatpak()
 }
 
-/// Have the system start this copy when the user signs in, or no longer.
+/// Have the system start this copy when the user signs in, or no longer. Copies share
+/// the one entry, so the last one that set it is the one that starts.
 pub fn set(on: bool) -> anyhow::Result<()> {
     let exe = exe()?;
     log::info!("open when signing in: {}", if on { "on" } else { "off" });
     imp::set(on, &exe)
 }
 
-/// The file to start: on Linux the AppImage, not the binary mounted from it for this run.
+/// The file to start: the AppImage rather than the binary mounted from it for this run,
+/// and Nix's wrapper rather than the binary it sets up GTK for.
 fn exe() -> anyhow::Result<PathBuf> {
-    if crate::update::appimage()
-        && let Some(file) = std::env::var_os("APPIMAGE").map(PathBuf::from).filter(|f| f.is_absolute())
-    {
-        return Ok(file);
+    let exe = if crate::update::appimage() {
+        std::env::var_os("APPIMAGE")
+            .map(PathBuf::from)
+            .filter(|f| f.is_absolute())
+            .ok_or_else(|| anyhow::anyhow!("can't tell where the AppImage is"))?
+    } else {
+        let exe = std::env::current_exe()?;
+        match exe.file_name().and_then(|n| n.to_str()).and_then(|n| n.strip_prefix('.')?.strip_suffix("-wrapped")) {
+            Some(name) if exe.with_file_name(name).is_file() => exe.with_file_name(name),
+            _ => exe,
+        }
+    };
+    // Neither an Exec line nor a plist string can hold one.
+    if exe.to_string_lossy().contains(['\n', '\r']) {
+        anyhow::bail!("its path has a line break in it");
     }
-    Ok(std::env::current_exe()?)
+    Ok(exe)
 }
 
 #[cfg(windows)]
 mod imp {
+    use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
     use windows::Win32::Foundation::ERROR_FILE_NOT_FOUND;
@@ -88,7 +102,7 @@ mod imp {
             }
             return Ok(());
         }
-        let data: Vec<u16> = super::command_line(exe).encode_utf16().chain(Some(0)).collect();
+        let data: Vec<u16> = super::command_line(exe).encode_wide().chain(Some(0)).collect();
         unsafe { RegSetKeyValueW(HKEY_CURRENT_USER, &key, PCWSTR(name.as_ptr()), REG_SZ.0, Some(data.as_ptr().cast()), (data.len() * 2) as u32) }.ok()?;
         Ok(())
     }
@@ -115,7 +129,16 @@ mod imp {
     pub fn set(on: bool, exe: &Path) -> anyhow::Result<()> {
         let home = std::env::var_os("HOME").map(PathBuf::from).ok_or_else(|| anyhow::anyhow!("no home folder"))?;
         let file = home.join("Library/LaunchAgents/io.github.grapedjuice.ytm-rs.plist");
-        super::write_or_remove(&file, on.then(|| super::launch_agent(exe)))
+        let args = match crate::update::bundle_of(exe) {
+            // Unmoved out of quarantine, it runs from a random copy that's gone next time.
+            Some(app) if on && app.to_string_lossy().contains("/AppTranslocation/") => {
+                anyhow::bail!("move the app to Applications first")
+            }
+            // Through Launch Services, as the app and in the background, like Login Items.
+            Some(app) => vec!["/usr/bin/open".into(), "-g".into(), "-a".into(), app.display().to_string(), "--args".into(), super::FLAG.into()],
+            None => vec![exe.display().to_string(), super::FLAG.into()],
+        };
+        super::write_or_remove(&file, on.then(|| super::launch_agent(&args)))
     }
 }
 
@@ -128,17 +151,24 @@ mod imp {
 
 /// Windows' command line: the path quoted, as it may have spaces.
 #[cfg_attr(not(windows), allow(dead_code))]
-fn command_line(exe: &Path) -> String {
-    format!("\"{}\" {FLAG}", exe.display())
+fn command_line(exe: &Path) -> std::ffi::OsString {
+    let mut line = std::ffi::OsString::from("\"");
+    line.push(exe);
+    line.push(format!("\" {FLAG}"));
+    line
 }
 
-/// A file with this content, or none.
+/// A file with this content, or none. Written beside it and moved into place, so the
+/// desktop never reads half of one.
 #[cfg_attr(windows, allow(dead_code))]
 fn write_or_remove(file: &Path, content: Option<String>) -> anyhow::Result<()> {
     match content {
+        Some(content) if std::fs::read_to_string(file).is_ok_and(|c| c == content) => {}
         Some(content) => {
             std::fs::create_dir_all(file.parent().unwrap_or(Path::new(".")))?;
-            std::fs::write(file, content)?;
+            let part = file.with_extension("part");
+            std::fs::write(&part, content)?;
+            std::fs::rename(&part, file)?;
         }
         None => match std::fs::remove_file(file) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
@@ -170,14 +200,17 @@ fn desktop_entry(exe: &Path) -> String {
 
 /// The launch agent: run at sign-in, once.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn launch_agent(exe: &Path) -> String {
-    let path = exe.display().to_string().replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+fn launch_agent(args: &[String]) -> String {
+    let args: String = args
+        .iter()
+        .map(|a| format!("\t\t<string>{}</string>\n", a.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")))
+        .collect();
     format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
          <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
          <plist version=\"1.0\">\n<dict>\n\
          \t<key>Label</key>\n\t<string>io.github.grapedjuice.ytm-rs</string>\n\
-         \t<key>ProgramArguments</key>\n\t<array>\n\t\t<string>{path}</string>\n\t\t<string>{FLAG}</string>\n\t</array>\n\
+         \t<key>ProgramArguments</key>\n\t<array>\n{args}\t</array>\n\
          \t<key>RunAtLoad</key>\n\t<true/>\n\
          </dict>\n</plist>\n"
     )
@@ -210,8 +243,9 @@ mod tests {
 
     #[test]
     fn the_launch_agent_escapes_the_path() {
-        let plist = launch_agent(Path::new("/Applications/R&B <3.app/Contents/MacOS/ytm-rs"));
-        assert!(plist.contains("<string>/Applications/R&amp;B &lt;3.app/Contents/MacOS/ytm-rs</string>\n\t\t<string>--autostart</string>"), "{plist}");
+        let plist = launch_agent(&["/usr/bin/open".into(), "-g".into(), "-a".into(), "/Applications/R&B <3.app".into(), "--args".into(), FLAG.into()]);
+        let args = "\t<array>\n\t\t<string>/usr/bin/open</string>\n\t\t<string>-g</string>\n\t\t<string>-a</string>\n\t\t<string>/Applications/R&amp;B &lt;3.app</string>\n\t\t<string>--args</string>\n\t\t<string>--autostart</string>\n\t</array>\n";
+        assert!(plist.contains(args), "{plist}");
     }
 
     #[test]

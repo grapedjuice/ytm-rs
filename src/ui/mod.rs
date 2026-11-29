@@ -1417,6 +1417,14 @@ impl App {
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
         app.audio.set_stereo(app.stereo);
+        // The entry starts the copy that wrote it: point it at this one, in case it moved.
+        if app.autostart != crate::autostart::Start::Off
+            && crate::autostart::supported()
+            && let Err(e) = crate::autostart::set(true)
+        {
+            log::warn!("open when signing in: {e:#}");
+            app.autostart_error = Some(crate::tr!("settings-autostart-failed", error = format!("{e:#}")));
+        }
         // The saved repeat goes out now, not on the first frame: a widget can ask as soon
         // as the name appears.
         if let Some(m) = &mut app.media {
@@ -1853,10 +1861,13 @@ impl eframe::App for App {
         }
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
+        // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
         if crate::deeplink::take_show() {
+            self.start_hidden = None;
             self.bring_back(ctx, wayland);
         }
         for code in crate::deeplink::take() {
+            self.start_hidden = None;
             self.bring_back(ctx, wayland);
             jam::open_link(self, code);
         }

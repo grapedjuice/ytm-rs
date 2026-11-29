@@ -409,6 +409,26 @@ impl App {
         self.quit(ctx);
     }
 
+    /// Settings › General › Open when you sign in. The system's entry is written again
+    /// for every choice but Off, so it starts this copy; how it opens is read at launch.
+    pub(super) fn set_autostart(&mut self, start: crate::autostart::Start) {
+        use crate::autostart::Start;
+        match crate::autostart::set(start != Start::Off) {
+            Ok(()) => {
+                self.autostart = start;
+                self.autostart_error = None;
+                // The tray is where it opens: × should keep it there too.
+                if start == Start::Tray {
+                    self.close_to_tray = true;
+                }
+            }
+            Err(e) => {
+                log::warn!("open when signing in: {e:#}");
+                self.autostart_error = Some(crate::tr!("settings-autostart-failed", error = format!("{e:#}")));
+            }
+        }
+    }
+
     /// Close the app for real, even with "Close to tray" on.
     pub(super) fn quit(&mut self, ctx: &egui::Context) {
         self.exiting = true;
@@ -447,6 +467,16 @@ impl App {
             self.tray = None;
             if self.in_tray && !self.exiting {
                 self.show_window(ctx);
+            }
+        }
+        // A launch at sign-in: into the tray once it's there, else minimized.
+        if let Some(start) = self.start_hidden.take() {
+            if start == crate::autostart::Start::Tray && self.tray.is_some() {
+                ctx.send_viewport_cmd(hide_command(is_wayland(frame)));
+                self.in_tray = true;
+                self.tray_left_focus = false;
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
         }
         if self.tray.is_none() {

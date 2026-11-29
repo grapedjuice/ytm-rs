@@ -877,6 +877,12 @@ pub struct App {
     // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
+    /// Settings › General › Open when you sign in.
+    autostart: crate::autostart::Start,
+    /// Why the system's list of apps to start couldn't be changed, shown under the setting.
+    autostart_error: Option<String>,
+    /// A launch at sign-in that opens minimized or in the tray, until the first frame does it.
+    start_hidden: Option<crate::autostart::Start>,
     /// A left click on the tray icon plays or pauses instead of bringing the window back
     /// (Windows and macOS: on Linux a click always opens the icon's menu).
     tray_click_plays: bool,
@@ -1149,6 +1155,10 @@ impl App {
                 .filter(|_| !crate::update::flatpak())
                 .map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
+            autostart: crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()),
+            autostart_error: None,
+            start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
+                .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
             tray_click: None,
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
@@ -2432,6 +2442,7 @@ impl eframe::App for App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
         storage.set_string("mini_x11", b(self.mini_x11));
         storage.set_string("song_notifications", b(self.song_notifications));

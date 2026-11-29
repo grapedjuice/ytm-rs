@@ -558,6 +558,10 @@ pub fn queue_replaced(app: &mut App, kept: bool) {
     app.jam.owner.retain(|id, _| cur.as_ref() == Some(id));
     app.jam.by.retain(|id, _| cur.as_ref() == Some(id));
     app.jam.next = None;
+    // An undo of the queue from before would bring back songs no one added now.
+    if matches!(app.undo, Some(super::undo::Undo::Queue(_))) {
+        app.undo = None;
+    }
 }
 
 /// Host: the queue came back shuffled or not (a playlist's Shuffle, an undo). The player's

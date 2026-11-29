@@ -1275,7 +1275,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             crate::downloads::show_list(id, tracks);
                         }
                         if let Some(kept) = kept
-                            && widgets::menu_choice(ui, crate::tr!("ui-keep-downloaded"), kept)
+                            && widgets::menu_action(ui, Some(if kept { icon::CHECK } else { icon::DOWNLOAD }), crate::tr!("ui-keep-downloaded"))
                         {
                             acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
                         }

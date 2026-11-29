@@ -118,6 +118,7 @@ impl App {
             // starts a song's radio) does the same rather than starting it over.
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
                 let Some(cur) = self.queue.keep_current() else { return };
+                super::jam::queue_replaced(self, true);
                 self.queue_source = None;
                 if !self.radio_pending {
                     self.radio_pending = true;

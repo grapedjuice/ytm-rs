@@ -548,13 +548,16 @@ fn reorder(app: &mut App) {
     app.prefetch_next();
 }
 
-/// Host: a new queue (a playlist, an album, a radio). No one added its songs, even one
-/// someone added to the queue before.
-pub fn queue_replaced(app: &mut App) {
-    if app.jam.is_host() {
-        app.jam.owner.clear();
-        app.jam.by.clear();
+/// Host: a new queue (a playlist, an album, a radio; `kept`: from the song playing, which
+/// stays as it was). No one added its other songs, even one someone added before.
+pub fn queue_replaced(app: &mut App, kept: bool) {
+    if !app.jam.is_host() {
+        return;
     }
+    let cur = app.queue.index.filter(|_| kept).and_then(|i| app.queue.tracks.get(i)).map(|t| t.id.clone());
+    app.jam.owner.retain(|id, _| cur.as_ref() == Some(id));
+    app.jam.by.retain(|id, _| cur.as_ref() == Some(id));
+    app.jam.next = None;
 }
 
 /// Host: the queue came back shuffled or not (a playlist's Shuffle, an undo). The player's

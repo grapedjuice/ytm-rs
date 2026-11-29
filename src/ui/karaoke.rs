@@ -1589,13 +1589,12 @@ impl View {
             }
             animating = true;
         }
-        if wheel != 0.0 {
+        // Not for a nudge too small to see, an autoscroll asking whether this scrolls: it's
+        // taken above, and the lines stay put (centred credits past the end too).
+        if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
-            // Not for a nudge too small to see: an autoscroll asking whether this scrolls.
-            if !super::autoscroll::probing(ui.ctx()) {
-                self.user_until = f.now + USER_SCROLL_RESUME;
-                self.scrolls.clear();
-            }
+            self.user_until = f.now + USER_SCROLL_RESUME;
+            self.scrolls.clear();
         }
         let user = f.now < self.user_until;
 

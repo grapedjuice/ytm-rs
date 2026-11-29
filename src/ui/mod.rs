@@ -2285,7 +2285,10 @@ impl eframe::App for App {
             }
         }
         // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
-        self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
+        // Not while autoscroll is on, which drops the wheel.
+        if !self.autoscroll.active() {
+            self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
+        }
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
         self.wheel.smooth = self.smooth_scroll;
         if self.wheel.filter(&mut raw.events, raw.time.unwrap_or(0.0), raw.predicted_dt, viewport_h) {

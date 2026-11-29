@@ -252,10 +252,11 @@ impl Glide {
         true
     }
 
-    /// Drops whatever is still to glide, the wheel's or a coast.
+    /// Drops whatever is still to glide, the wheel's or a coast, and a swipe's coast to come.
     pub(super) fn stop(&mut self) {
         self.pending = Vec2::ZERO;
         self.coasting = false;
+        self.swipe.clear();
     }
 
     pub(super) fn stop_coast(&mut self) {

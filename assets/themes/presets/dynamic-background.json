@@ -64,14 +64,14 @@
     "nav_item": { "hover": 0.1, "selected": 0.1, "width": 256 },
     "chip_look": { "fill": 0.1, "hover": 0.1, "selected_fill": "white", "selected_alpha": 0.2, "selected_text": "accent" },
     "row_look": { "height": 54, "thumb_px": 38, "hover": 0.1, "hover_menu": true },
-    "menu_look": { "hover": 0.1, "alpha": 0.55, "shadow": [4, 8, 0.2] },
+    "menu_look": { "hover": 0.1, "alpha": 0, "shadow": [4, 8, 0.2] },
     "toast_look": { "alpha": 0, "radius": 12 },
     "card_look": { "image_zoom": 0.01, "play_px": 40, "play_alpha": 0.6, "play_hover_scale": 1.2 },
     "search_look": { "accent_icon": true, "drop_radius": 12 },
     "header_image_alpha": 0.8,
     "header_gradient": [0.5, 0],
     "np_open_secs": 0.65,
-    "glass": { "top_bar": [8, 1, 1], "menu": [8, 1, 1], "search_drop": [8, 1, 1], "toast": [8, 1, 1], "dialog": [8, 1, 1] },
+    "glass": { "top_bar": [8, 1, 1], "menu": [28, 1, 1], "search_drop": [8, 1, 1], "toast": [8, 1, 1], "dialog": [28, 1, 1] },
     "ui_fade_secs": 0.4
   }
 }

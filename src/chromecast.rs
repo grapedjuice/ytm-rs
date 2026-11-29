@@ -113,7 +113,15 @@ pub fn discover() {
                 return;
             }
         };
-        *lock(&DAEMON) = Some(daemon.clone());
+        {
+            let mut slot = lock(&DAEMON);
+            // Turned off while it started: `set_allowed` had no daemon to stop.
+            if !ALLOWED.load(Ordering::Relaxed) {
+                let _ = daemon.shutdown();
+                return;
+            }
+            *slot = Some(daemon.clone());
+        }
         let events = match daemon.browse(SERVICE) {
             Ok(r) => r,
             Err(e) => {
@@ -134,19 +142,21 @@ pub fn discover() {
                     if lock(&SPEAKERS).get(&fullname) == Some(&sp) {
                         continue;
                     }
+                    let asked = Instant::now();
                     {
                         let mut checked = lock(&CHECKED);
                         if checked.get(&fullname).is_some_and(|(c, at)| *c == sp && at.elapsed() < RECHECK) {
                             continue;
                         }
-                        checked.insert(fullname.clone(), (sp.clone(), Instant::now()));
+                        checked.insert(fullname.clone(), (sp.clone(), asked));
                     }
                     // Asked aside: a speaker slow to answer doesn't hold up the others.
-                    let _ = std::thread::Builder::new().name("cast-check".into()).spawn(move || admit(fullname, sp));
+                    let _ = std::thread::Builder::new().name("cast-check".into()).spawn(move || admit(fullname, sp, asked));
                 }
                 mdns_sd::ServiceEvent::ServiceRemoved(_, fullname) => {
-                    lock(&SPEAKERS).remove(&fullname);
+                    // In this order, so a check finishing meanwhile doesn't list it again.
                     lock(&CHECKED).remove(&fullname);
+                    lock(&SPEAKERS).remove(&fullname);
                 }
                 _ => {}
             }
@@ -161,12 +171,12 @@ pub fn discover() {
 
 /// Lists `sp` if it would play: a speaker in a stereo pair (or one that can't play audio
 /// it's sent) says the media player isn't available, and only its pair can be played on.
-fn admit(fullname: String, sp: Speaker) {
+fn admit(fullname: String, sp: Speaker, asked: Instant) {
     match plays_media(sp.addr) {
         Ok(true) => {
             let mut all = lock(&SPEAKERS);
-            // Not if it went (or looking was turned off) while it was asked.
-            let current = lock(&CHECKED).get(&fullname).is_some_and(|(c, _)| *c == sp);
+            // Not if it went (or looking was turned off, or it was asked again) meanwhile.
+            let current = lock(&CHECKED).get(&fullname).is_some_and(|(c, at)| *c == sp && *at == asked);
             if ALLOWED.load(Ordering::Relaxed) && current {
                 log::info!("cast: found {:?} at {}", sp.name, sp.addr);
                 all.insert(fullname, sp);

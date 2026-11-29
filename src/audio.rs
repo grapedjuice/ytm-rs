@@ -2007,12 +2007,20 @@ fn run(
                     q.fade_out.store(SEEK_FADE_MS, Ordering::Relaxed);
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                // What went out from the old spot while the decoder was being built.
-                output.flush();
+                // What went out from the old spot while the decoder was being built. A
+                // Chromecast speaker comes to fetch the new stream: only once it's ready.
+                let casting = output.casting();
+                if !casting {
+                    output.flush();
+                }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
+                let song = tempo(decoder, at, &song_ms);
+                if casting {
+                    output.flush();
+                }
                 let heard = output.pulled();
-                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, tempo(decoder, at, &song_ms), heard);
+                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
                 // Paused, nothing else tells the UI (and the system media controls) where it is now.
                 status.set_position(at.as_millis() as u64);
                 wake();
@@ -2172,8 +2180,9 @@ fn run(
                 // Back from the end (an A-B loop going round, say): the crossfade into the
                 // next song is due again when it gets there.
                 ending_sent = false;
-                // A seek while paused is where to carry on from.
-                rewind = None;
+                // A seek while paused is where to carry on from. A Chromecast speaker
+                // fetches the new spot's silence meanwhile: playing again loads it afresh.
+                rewind = (output.casting() && player.is_paused()).then_some(pos);
                 // A Chromecast speaker's flush is a new stream it has to come and fetch, and
                 // the mixer isn't pulled until it does: it gets one, with the new decoder
                 // (`Replace`), and no seek in place, which would wait on the mixer.

@@ -421,6 +421,8 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Add { track } => {
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             app.jam.by.insert(track.id.clone(), name);
+            // A guest's song isn't the playlist's: while it plays, that isn't playing.
+            app.queue.note_added(&track.id);
             let Some(i) = app.queue.index else {
                 app.queue.tracks.push(track);
                 app.queue.index = Some(app.queue.tracks.len() - 1);
@@ -438,6 +440,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Next { track } => {
             app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
             app.jam.by.insert(track.id.clone(), name);
+            app.queue.note_added(&track.id);
             let at = app.queue.index.map_or(0, |i| i + 1).min(app.queue.tracks.len());
             app.queue.tracks.insert(at, track);
             if app.queue.index.is_none() {

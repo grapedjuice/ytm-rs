@@ -38,18 +38,23 @@ pub fn picture_wash(painter: &egui::Painter, rect: Rect, radius: f32, ys: egui::
 /// draws them, a squircle of `radius`.
 fn shaped_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, ys: egui::Rangef, top: Color32, bottom: Color32) {
     let ctx = painter.ctx();
-    let outline = if crate::preset::active().app.squircle && radius >= 6.0 && cr == egui::CornerRadius::same(cr.nw) {
+    let px = 1.0 / ctx.pixels_per_point();
+    let squircle = crate::preset::active().app.squircle && radius >= 6.0 && cr == egui::CornerRadius::same(cr.nw);
+    let outline = if squircle {
         widgets::squircle(rect, radius)
     } else {
-        // Where the tessellator would put a filled rect, and the picture with it.
+        // Where the tessellator puts a filled rect, and the picture with it: on whole pixels,
+        // with its corners rounded a little more than asked.
+        let more = |r: u8| if r == 0 { 0.0 } else { r as f32 + 0.4 };
+        let cr = egui::epaint::CornerRadiusF32 { nw: more(cr.nw), ne: more(cr.ne), sw: more(cr.sw), se: more(cr.se) };
         let mut path = Vec::new();
         egui::epaint::tessellator::path::rounded_rectangle(&mut path, egui::epaint::RoundedRect::new(egui::emath::GuiRounding::round_to_pixels(rect, ctx.pixels_per_point()), cr));
         path
     };
     // A mesh fills straight between its outline's points, so a hold and a fade can't share
     // one: the outline is cut into the held top, the fade and the held bottom, each coloured
-    // by its own straight line. Each piece runs a pixel past a cut, where a clip at the cut
-    // hides it and its anti-aliased rim: the pieces meet with no seam.
+    // by its own straight line. Each piece runs two pixels past a cut, where a clip at the
+    // cut hides it and its anti-aliased rim: the pieces meet with no seam.
     let at = |y: f32| {
         let t = (y - ys.min) / ys.span().max(1.0);
         let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
@@ -62,18 +67,39 @@ fn shaped_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radi
             continue;
         }
         let (cut_top, cut_bottom) = (from > rect.top(), to < rect.bottom());
-        let points = cut(&outline, if cut_top { from - 1.0 } else { f32::NEG_INFINITY }, if cut_bottom { to + 1.0 } else { f32::INFINITY });
+        let points = cut(&outline, if cut_top { from - 2.0 * px } else { f32::NEG_INFINITY }, if cut_bottom { to + 2.0 * px } else { f32::INFINITY });
         if points.len() < 3 {
             continue;
         }
-        let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), [1, 1], Vec::new());
+        let color = |y: f32| held.unwrap_or_else(|| at(y));
         let mut mesh = egui::Mesh::default();
-        tess.tessellate_shape(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE), &mut mesh);
-        // White in, the colour out; the anti-aliased rim keeps its fade.
-        for v in &mut mesh.vertices {
-            v.color = held.unwrap_or_else(|| at(v.pos.y)).gamma_multiply(v.color.a() as f32 / 255.0);
+        if squircle {
+            // As `widgets::paint_squircle_image` fills the picture: solid to its outline, then
+            // fading out 0.7 px past it.
+            let c = (points.iter().fold(Vec2::ZERO, |sum, p| sum + p.to_vec2()) / points.len() as f32).to_pos2();
+            mesh.colored_vertex(c, color(c.y));
+            for p in &points {
+                mesh.colored_vertex(*p, color(p.y));
+            }
+            for p in &points {
+                mesh.colored_vertex(*p + (*p - rect.center()).normalized() * 0.7 * px, Color32::TRANSPARENT);
+            }
+            let n = points.len() as u32;
+            for i in 0..n {
+                let j = (i + 1) % n;
+                mesh.add_triangle(0, 1 + i, 1 + j);
+                mesh.add_triangle(1 + i, 1 + n + i, 1 + j);
+                mesh.add_triangle(1 + j, 1 + n + i, 1 + n + j);
+            }
+        } else {
+            let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), [1, 1], Vec::new());
+            tess.tessellate_shape(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE), &mut mesh);
+            // White in, the colour out; the anti-aliased rim keeps its fade.
+            for v in &mut mesh.vertices {
+                v.color = color(v.pos.y).gamma_multiply(v.color.a() as f32 / 255.0);
+            }
         }
-        let clip = Rect::from_x_y_ranges(rect.x_range(), if cut_top { from } else { from - 2.0 }..=if cut_bottom { to } else { to + 2.0 }).expand2(vec2(2.0, 0.0));
+        let clip = Rect::from_x_y_ranges(rect.x_range(), if cut_top { from } else { from - 2.0 * px }..=if cut_bottom { to } else { to + 2.0 * px }).expand2(vec2(2.0 * px, 0.0));
         painter.with_clip_rect(painter.clip_rect().intersect(clip)).add(egui::Shape::mesh(mesh));
     }
 }

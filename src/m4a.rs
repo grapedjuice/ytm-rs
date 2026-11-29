@@ -19,27 +19,45 @@ struct Chunk {
 /// `data` laid out as a plain MP4, or None when it isn't fragmented, or isn't laid out
 /// the way YouTube's files are (one audio track, all of it there).
 pub fn unfragment(data: &[u8]) -> Option<Vec<u8>> {
-    let (mut moov, mut at, mut chunks, mut durations) = (None, 0, Vec::new(), Vec::new());
+    let (mut moov, mut at, mut moofs, mut mdats) = (None, 0, Vec::new(), Vec::new());
     for (kind, body) in boxes(data) {
         match kind {
             b"moov" => moov = Some(body),
-            b"moof" => fragment(data, at, body, moov?, &mut chunks, &mut durations)?,
+            b"moof" => moofs.push((at, body)),
+            b"mdat" => mdats.push(at + 8..at + 8 + body.len()),
             _ => {}
         }
         at += body.len() + 8;
     }
     // A box that runs past the end (or a 64-bit one, which YouTube's never are).
-    if at != data.len() || chunks.is_empty() {
+    if at != data.len() || moofs.is_empty() {
         return None;
     }
     let moov = moov?;
-    let mdat_len: usize = chunks.iter().flat_map(|c| &c.sizes).map(|&s| s as usize).sum();
+    // Samples in `moov` as well as in the fragments: not one of YouTube's.
+    if be32(find(moov, &["trak", "mdia", "minf", "stbl", "stsz"])?, 8)? != 0 {
+        return None;
+    }
+    let (mut chunks, mut durations) = (Vec::new(), Vec::new());
+    for (at, moof) in moofs {
+        fragment(at, moof, moov, &mut chunks, &mut durations)?;
+    }
+    // Each run's samples in one `mdat`: an offset into anything else isn't audio.
+    let len = |c: &Chunk| c.sizes.iter().map(|&s| s as usize).sum::<usize>();
+    if chunks.is_empty() || !chunks.iter().all(|c| mdats.iter().any(|m| m.start <= c.at && c.at + len(c) <= m.end)) {
+        return None;
+    }
+    let mdat_len: usize = chunks.iter().map(len).sum();
     let media_duration: u64 = durations.iter().map(|&d| d as u64).sum();
     let ftyp = mp4_box(b"ftyp", b"M4A \0\0\0\0M4A mp42isom");
     // Offsets in the sample table count from the file's start, after `moov`.
     let moov_len = plain_moov(moov, &chunks, &durations, media_duration, 0)?.len();
     let base = u32::try_from(ftyp.len() + moov_len + 8).ok()?;
-    u32::try_from(base as usize + mdat_len).ok()?;
+    // Under 2 GiB, so the cover and lyrics tags, which grow `moov` and move every chunk
+    // along, keep the offsets within `stco`'s 32 bits.
+    if base as usize + mdat_len > i32::MAX as usize {
+        return None;
+    }
     let moov = plain_moov(moov, &chunks, &durations, media_duration, base)?;
     let mut out = Vec::with_capacity(ftyp.len() + moov.len() + 8 + mdat_len);
     out.extend_from_slice(&ftyp);
@@ -47,7 +65,7 @@ pub fn unfragment(data: &[u8]) -> Option<Vec<u8>> {
     out.extend_from_slice(&((mdat_len + 8) as u32).to_be_bytes());
     out.extend_from_slice(b"mdat");
     for c in &chunks {
-        out.extend_from_slice(&data[c.at..c.at + c.sizes.iter().map(|&s| s as usize).sum::<usize>()]);
+        out.extend_from_slice(&data[c.at..c.at + len(c)]);
     }
     Some(out)
 }
@@ -57,8 +75,8 @@ pub fn unfragment(data: &[u8]) -> Option<Vec<u8>> {
 pub fn is_fragmented(path: &Path) -> std::io::Result<bool> {
     let mut f = std::fs::File::open(path)?;
     let len = f.metadata()?.len();
-    let mut at = 0;
-    while at + 8 <= len {
+    let mut at = 0u64;
+    while at.saturating_add(8) <= len {
         let mut head = [0; 16];
         f.seek(SeekFrom::Start(at))?;
         f.read_exact(&mut head[..8])?;
@@ -76,14 +94,25 @@ pub fn is_fragmented(path: &Path) -> std::io::Result<bool> {
         if size < 8 {
             return Ok(false);
         }
-        at += size;
+        at = at.saturating_add(size);
     }
     Ok(false)
 }
 
-/// The samples of the fragment `moof` (at `moof_at` in `data`), as chunks.
-fn fragment(data: &[u8], moof_at: usize, moof: &[u8], moov: &[u8], chunks: &mut Vec<Chunk>, durations: &mut Vec<u32>) -> Option<()> {
+/// The samples of the fragment `moof` (at `moof_at` in the file), as chunks.
+fn fragment(moof_at: usize, moof: &[u8], moov: &[u8], chunks: &mut Vec<Chunk>, durations: &mut Vec<u32>) -> Option<()> {
     let trex = find(moov, &["mvex", "trex"])?;
+    // One sample description, the one `stsc` names.
+    if be32(trex, 8)? != 1 {
+        return None;
+    }
+    // Starts where the fragments before it end: no gap the sample table can't keep.
+    if let Some(tfdt) = find(moof, &["traf", "tfdt"]) {
+        let start = if tfdt.first() == Some(&1) { be64(tfdt, 4)? } else { be32(tfdt, 4)? as u64 };
+        if start != durations.iter().map(|&d| d as u64).sum::<u64>() {
+            return None;
+        }
+    }
     let mut trafs = boxes(moof).filter(|(k, _)| *k == b"traf");
     let traf = trafs.next()?.1;
     if trafs.next().is_some() {
@@ -105,14 +134,16 @@ fn fragment(data: &[u8], moof_at: usize, moof: &[u8], moov: &[u8], chunks: &mut 
     };
     // Without a base offset, offsets count from the `moof` (as YouTube's say they do).
     let base = field(flags & 0x1 != 0, 8)?.map_or(Some(moof_at), |b| usize::try_from(b).ok())?;
-    field(flags & 0x2 != 0, 4)?;
+    if field(flags & 0x2 != 0, 4)?.is_some_and(|d| d != 1) {
+        return None;
+    }
     let default_duration = field(flags & 0x8 != 0, 4)?.map_or(be32(trex, 12)?, |d| d as u32);
-    let default_size = field(flags & 0x10 != 0, 4)?.map_or(be32(trex, 16)?, |s| s as u32);
     let mut next = base;
     for (_, trun) in boxes(traf).filter(|(k, _)| *k == b"trun") {
         let flags = be32(trun, 0)? & 0xff_ffff;
-        // Composition offsets: video's, never audio's.
-        if flags & 0x800 != 0 {
+        // Composition offsets are video's, never audio's; each sample's size is given in
+        // YouTube's, so `count` is no more than there are sizes for.
+        if flags & 0x800 != 0 || flags & 0x200 == 0 {
             return None;
         }
         let count = be32(trun, 4)? as usize;
@@ -124,6 +155,13 @@ fn fragment(data: &[u8], moof_at: usize, moof: &[u8], moov: &[u8], chunks: &mut 
         if flags & 0x4 != 0 {
             o += 4;
         }
+        let record = 4 * (flags & 0x700).count_ones() as usize;
+        if o + count.checked_mul(record)? > trun.len() {
+            return None;
+        }
+        if count == 0 {
+            continue;
+        }
         let mut sizes = Vec::with_capacity(count);
         for _ in 0..count {
             let mut take = |on: bool, default: u32| -> Option<u32> {
@@ -134,13 +172,12 @@ fn fragment(data: &[u8], moof_at: usize, moof: &[u8], moov: &[u8], chunks: &mut 
                 be32(trun, o - 4)
             };
             durations.push(take(flags & 0x100 != 0, default_duration)?);
-            sizes.push(take(flags & 0x200 != 0, default_size)?);
+            sizes.push(take(true, 0)?);
             take(flags & 0x400 != 0, 0)?;
         }
         let len: usize = sizes.iter().map(|&s| s as usize).sum();
-        data.get(next..next.checked_add(len)?)?;
         chunks.push(Chunk { at: next, sizes });
-        next += len;
+        next = next.checked_add(len)?;
     }
     Some(())
 }
@@ -159,13 +196,28 @@ fn plain_moov(moov: &[u8], chunks: &[Chunk], durations: &[u32], media_duration: 
     let mdia = |mdia: &[u8]| {
         rebuild(mdia, |kind, body| {
             Some(Some(match kind {
-                b"mdhd" => mp4_box(b"mdhd", &with_duration(body, media_duration)),
+                b"mdhd" => mp4_box(b"mdhd", &with_duration(body, media_duration)?),
                 b"minf" => mp4_box(b"minf", &minf(body)?),
                 _ => mp4_box(kind, body),
             }))
         })
     };
-    let trak = |trak: &[u8]| rebuild(trak, |kind, body| Some(Some(if kind == b"mdia" { mp4_box(b"mdia", &mdia(body)?) } else { mp4_box(kind, body) })));
+    // `mdia` last: its sample table is what grows, and playback looks for the edit list
+    // (`edts`) in the file's first 64 KB.
+    let trak = |trak: &[u8]| {
+        let mut media = None;
+        let mut out = rebuild(trak, |kind, body| {
+            Some(match kind {
+                b"mdia" => {
+                    media = Some(mp4_box(b"mdia", &mdia(body)?));
+                    None
+                }
+                _ => Some(mp4_box(kind, body)),
+            })
+        })?;
+        out.extend_from_slice(&media?);
+        Some(out)
+    };
     let body = rebuild(moov, |kind, body| {
         Some(match kind {
             b"mvex" => None,
@@ -176,27 +228,30 @@ fn plain_moov(moov: &[u8], chunks: &[Chunk], durations: &[u32], media_duration: 
     Some(mp4_box(b"moov", &body))
 }
 
-/// `body`'s boxes, each as `f` has it: `Some(None)` drops it, `None` gives up.
+/// `body`'s boxes, each as `f` has it: `Some(None)` drops it, `None` gives up, as it
+/// does on a box it can't read (one that would be lost).
 fn rebuild(body: &[u8], mut f: impl FnMut(&[u8], &[u8]) -> Option<Option<Vec<u8>>>) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(body.len());
+    let (mut out, mut read) = (Vec::with_capacity(body.len()), 0);
     for (kind, inner) in boxes(body) {
+        read += inner.len() + 8;
         if let Some(b) = f(kind, inner)? {
             out.extend_from_slice(&b);
         }
     }
-    Some(out)
+    (read == body.len()).then_some(out)
 }
 
 /// An `mdhd` that says the track lasts `duration` (in its own timescale): the samples'
 /// sum, which a fragmented file's needn't be.
-fn with_duration(mdhd: &[u8], duration: u64) -> Vec<u8> {
+fn with_duration(mdhd: &[u8], duration: u64) -> Option<Vec<u8>> {
     let mut b = mdhd.to_vec();
-    match (b.first(), u32::try_from(duration)) {
-        (Some(0), Ok(d)) if b.len() >= 20 => b[16..20].copy_from_slice(&d.to_be_bytes()),
-        (Some(1), _) if b.len() >= 32 => b[24..32].copy_from_slice(&duration.to_be_bytes()),
-        _ => {}
+    match b.first()? {
+        // All ones is "unknown".
+        0 if b.len() >= 20 && duration < u32::MAX as u64 => b[16..20].copy_from_slice(&(duration as u32).to_be_bytes()),
+        1 if b.len() >= 32 => b[24..32].copy_from_slice(&duration.to_be_bytes()),
+        _ => return None,
     }
-    b
+    Some(b)
 }
 
 fn mp4_box(kind: &[u8], body: &[u8]) -> Vec<u8> {
@@ -290,6 +345,7 @@ pub(crate) mod tests {
         let mvex = mp4_box(b"mvex", &full(b"trex", &[0, 1, 1, 0, 0, 0]));
         let udta = mp4_box(b"udta", &mp4_box(b"free", b"kept"));
         let mut file = [mp4_box(b"ftyp", b"dash\0\0\0\0iso6mp41"), mp4_box(b"moov", &[mvhd, mvex, trak, udta].concat()), mp4_box(b"sidx", &[0; 24])].concat();
+        let mut decoded = 0;
         for samples in fragments {
             let sizes: Vec<u32> = samples.iter().map(|s| s.len() as u32).collect();
             // As YouTube's: default-base-is-moof, the sample description, a default duration
@@ -298,7 +354,8 @@ pub(crate) mod tests {
             let trun_len = 8 + 12 + 4 * sizes.len();
             let moof_len = 8 + 16 + 8 + tfhd.len() + 16 + trun_len;
             let trun = full(b"trun", &[[0x201, sizes.len() as u32, moof_len as u32 + 8].as_slice(), &sizes].concat());
-            let traf = mp4_box(b"traf", &[tfhd, full(b"tfdt", &[0, 0]), trun].concat());
+            let traf = mp4_box(b"traf", &[tfhd, full(b"tfdt", &[0, decoded]), trun].concat());
+            decoded += 1024 * sizes.len() as u32;
             let moof = mp4_box(b"moof", &[full(b"mfhd", &[0, 1]), traf].concat());
             assert_eq!(moof.len(), moof_len);
             file.extend_from_slice(&moof);

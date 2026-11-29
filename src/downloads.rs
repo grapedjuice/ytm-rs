@@ -178,18 +178,24 @@ fn unfragment_all(paths: Vec<PathBuf>) {
             continue;
         }
         let part = path.with_extension("m4a.plain.part");
-        let done = (|| -> anyhow::Result<bool> {
+        let done = (|| -> anyhow::Result<Option<&str>> {
+            let was = |m: std::fs::Metadata| anyhow::Ok((m.len(), m.modified()?));
+            let before = was(std::fs::metadata(path)?)?;
             let data = std::fs::read(path)?;
-            let Some(plain) = crate::m4a::unfragment(&data) else { return Ok(false) };
-            let modified = std::fs::metadata(path)?.modified()?;
+            let Some(plain) = crate::m4a::unfragment(&data) else { return Ok(Some("laid out unlike YouTube's")) };
             std::fs::write(&part, plain)?;
-            std::fs::File::options().write(true).open(&part)?.set_modified(modified)?;
+            std::fs::File::options().write(true).open(&part)?.set_modified(before.1)?;
+            // Another program (a tag editor) changed it meanwhile: its change stays.
+            if was(std::fs::metadata(path)?)? != before {
+                std::fs::remove_file(&part)?;
+                return Ok(Some("changed meanwhile"));
+            }
             std::fs::rename(&part, path)?;
-            Ok(true)
+            Ok(None)
         })();
         match done {
-            Ok(true) => fixed += 1,
-            Ok(false) => log::warn!("{}: fragmented, but laid out unlike YouTube's; left as it is", path.display()),
+            Ok(None) => fixed += 1,
+            Ok(Some(why)) => log::warn!("{}: fragmented, but {why}; left as it is", path.display()),
             Err(e) => {
                 let _ = std::fs::remove_file(&part);
                 log::warn!("couldn't lay out {} plain: {e:#}", path.display());

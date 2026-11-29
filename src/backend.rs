@@ -2706,29 +2706,30 @@ impl Backend {
                 Ok((source, self.resolve_from(source, video_id, false).await?))
             }
             // visionOS answers the same for a video that's gone, one blocked where the
-            // user is (#373), a Made for Kids track, and an episode of a podcast added by RSS.
-            // Try iOS Producer first (plays Made for Kids without sign-in or JS cipher), then
-            // fall back to the signed-in web player / yt-dlp.
+            // user is (#373), a Made for Kids song (#497), and an episode of a podcast added
+            // by RSS. The signed-in web player gets one try: it may play the first two, and
+            // has the episode's feed. Then iOS Producer, which plays Made for Kids songs: last,
+            // so the others don't wait for it.
             Err(e) if not_available(&e) => {
+                if let Some(session) = self.api.account().filter(|_| !web_refused) {
+                    match self.signed_in_retry(&session, video_id, best).await {
+                        Ok(found) => {
+                            log::info!("{video_id}: visionOS said {e}; {:?} plays it", found.0);
+                            return Ok(found);
+                        }
+                        Err(web) if web.downcast_ref::<innertube::Refused>().is_some() => {
+                            log::info!("{video_id}: the signed-in web player says {web} too");
+                        }
+                        Err(web) => log::warn!("{video_id}: signed-in retry failed: {web:#}"),
+                    }
+                }
                 match self.resolve_from(Source::IosProducer, video_id, false).await {
                     Ok(s) => {
-                        log::info!("{video_id}: visionOS said {e}; IosProducer plays it");
-                        return Ok((Source::IosProducer, s));
+                        log::info!("{video_id}: visionOS said {e}; iOS Producer plays it");
+                        Ok((Source::IosProducer, s))
                     }
-                    Err(kids_err) => log::info!("{video_id}: iOS Producer failed ({kids_err:#})"),
-                }
-                let Some(session) = self.api.account().filter(|_| !web_refused) else { return Err(e) };
-                match self.signed_in_retry(&session, video_id, best).await {
-                    Ok(found) => {
-                        log::info!("{video_id}: visionOS said {e}; {:?} plays it", found.0);
-                        Ok(found)
-                    }
-                    Err(web) if web.downcast_ref::<innertube::Refused>().is_some() => {
-                        log::info!("{video_id}: the signed-in web player says {web} too");
-                        Err(e)
-                    }
-                    Err(web) => {
-                        log::warn!("{video_id}: signed-in retry failed: {web:#}");
+                    Err(ios) => {
+                        log::info!("{video_id}: iOS Producer can't play it either ({ios:#})");
                         Err(e)
                     }
                 }
@@ -2741,10 +2742,8 @@ impl Backend {
     /// episode plays from its feed, and a song it plays comes from it with Premium, else
     /// from yt-dlp. A video that's gone costs that one request, as it did before.
     async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, best: bool) -> anyhow::Result<(Source, ResolvedStream)> {
-        match session.feed(&self.http(), &self.jsc, video_id).await {
-            Ok(Some(feed)) => return Ok((Source::Feed, self.feed_stream(feed).await?)),
-            Ok(None) => {}
-            Err(e) => log::info!("{video_id}: web player: {e:#}"),
+        if let Some(feed) = session.feed(&self.http(), &self.jsc, video_id).await? {
+            return Ok((Source::Feed, self.feed_stream(feed).await?));
         }
         let source = if self.is_premium(session).await { Source::WebMusic } else { Source::YtDlp };
         Ok((source, self.resolve_from(source, video_id, !best && source == Source::WebMusic).await?))
@@ -2997,6 +2996,7 @@ enum Source {
     VisionOs,
     /// The visionOS player's HLS segments: where its file URLs are cut off at 1 MiB.
     VisionOsHls,
+    /// iOS Producer's file, for a Made for Kids song visionOS refuses (#497).
     IosProducer,
     WebMusic,
     /// An RSS podcast episode's file, which the web player finds without Premium.

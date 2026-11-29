@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 use crate::locale::ENGLISH;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
-pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtube.producer/0.111.1";
+pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
 pub struct Stream {
     pub url: String,
@@ -75,14 +75,13 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
 
 /// `opus`: Opus (itag 251, about 130-160 kbps) when the song has it, else AAC.
 pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, opus: bool) -> anyhow::Result<Stream> {
-    let resp = player_with(http, video_id, visitor_data, Client::VisionOs).await?;
+    let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;
     pick_audio(&resp, video_id, opus, "visionOS")
 }
 
-/// Fallback for tracks `VISIONOS` refuses (notably Made for Kids): `IOS_PRODUCER` returns
-/// direct AAC audio without a PO token or JS cipher.
+/// [`audio_stream`] as iOS Producer, for a Made for Kids song (see [`IOS_PRODUCER`]).
 pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Stream> {
-    let resp = player_with(http, video_id, visitor_data, Client::IosProducer).await?;
+    let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await?;
     pick_audio(&resp, video_id, false, "iOS Producer")
 }
 
@@ -193,60 +192,53 @@ pub async fn video_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
     pick_video(formats, max_height).ok_or_else(|| anyhow::anyhow!("no H.264 video in visionOS player response"))
 }
 
-#[derive(Clone, Copy)]
-enum Client {
-    VisionOs,
-    IosProducer,
+/// A client the player is asked as, with the profile yt-dlp uses for it
+/// (`yt_dlp/extractor/youtube/_base.py`).
+struct Client {
+    name: &'static str,
+    /// `X-YouTube-Client-Name`.
+    id: &'static str,
+    version: &'static str,
+    ua: &'static str,
+    model: &'static str,
+    os: &'static str,
+    os_version: &'static str,
 }
+
+const VISIONOS: Client = Client { name: "VISIONOS", id: "101", version: "1.02", ua: UA, model: "RealityDevice17,1", os: "visionOS", os_version: "26.5.23O471" };
+
+/// What plays Made for Kids songs, which visionOS says aren't available (#497): direct
+/// AAC files, with no PO token or cipher.
+const IOS_PRODUCER: Client = Client { name: "IOS_PRODUCER", id: "92", version: "0.147.945", ua: IOS_PRODUCER_UA, model: "iPhone16,2", os: "iPhone", os_version: "18.3.2.22D82" };
 
 async fn player(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Value> {
-    player_with(http, video_id, visitor_data, Client::VisionOs).await
+    player_with(http, video_id, visitor_data, &VISIONOS).await
 }
 
-async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str, client: Client) -> anyhow::Result<Value> {
-    let (client_ctx, ua, client_id, client_ver) = match client {
-        Client::VisionOs => (
-            json!({
-                "clientName": "VISIONOS",
-                "clientVersion": "1.02",
-                "deviceMake": "Apple",
-                "deviceModel": "RealityDevice17,1",
-                "userAgent": UA,
-                "osName": "visionOS",
-                "osVersion": "26.5.23O471",
-                // English: why a song can't play is matched as English text (`ui::responses`).
-                "hl": ENGLISH.hl,
-                "gl": ENGLISH.gl,
-                "visitorData": visitor_data,
-            }),
-            UA,
-            "101",
-            "1.02",
-        ),
-        Client::IosProducer => (
-            json!({
-                "clientName": "IOS_PRODUCER",
-                "clientVersion": "0.111.1",
-                "hl": ENGLISH.hl,
-                "gl": ENGLISH.gl,
-                "visitorData": visitor_data,
-            }),
-            IOS_PRODUCER_UA,
-            "92",
-            "0.111.1",
-        ),
-    };
+async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str, client: &Client) -> anyhow::Result<Value> {
     let body = json!({
-        "context": {"client": client_ctx},
+        "context": {"client": {
+            "clientName": client.name,
+            "clientVersion": client.version,
+            "deviceMake": "Apple",
+            "deviceModel": client.model,
+            "userAgent": client.ua,
+            "osName": client.os,
+            "osVersion": client.os_version,
+            // English: why a song can't play is matched as English text (`ui::responses`).
+            "hl": ENGLISH.hl,
+            "gl": ENGLISH.gl,
+            "visitorData": visitor_data,
+        }},
         "videoId": video_id,
         "contentCheckOk": true,
         "racyCheckOk": true,
     });
     let resp: Value = http
         .post("https://www.youtube.com/youtubei/v1/player?prettyPrint=false")
-        .header("User-Agent", ua)
-        .header("X-YouTube-Client-Name", client_id)
-        .header("X-YouTube-Client-Version", client_ver)
+        .header("User-Agent", client.ua)
+        .header("X-YouTube-Client-Name", client.id)
+        .header("X-YouTube-Client-Version", client.version)
         .header("X-Goog-Visitor-Id", visitor_data)
         .header("Origin", "https://www.youtube.com")
         .timeout(std::time::Duration::from_secs(8))

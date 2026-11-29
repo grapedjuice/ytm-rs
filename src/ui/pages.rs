@@ -3291,6 +3291,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
         tr!("settings-pill-mini-player-desc-needs-opengl")
     };
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
+        setting_row(ui, tr!("settings-mini-lyrics"), Some(tr!("settings-mini-lyrics-desc")), |ui| {
+            toggle(ui, &mut app.mini.lyrics, tr!("settings-mini-lyrics"));
+        });
+        divider(ui);
         ui.add_enabled_ui(opengl, |ui| {
             setting_row(ui, tr!("settings-pill-mini-player"), Some(desc), |ui| {
                 let mut on = opengl && mini::pill_saved(&dir);

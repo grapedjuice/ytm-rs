@@ -396,6 +396,11 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
         return;
     }
+    // The same sharp heart a liked song shows, not the font's: menus show both (#505).
+    if glyph == theme::icon::HEART {
+        heart(ui, center, size, 0.0, color, color);
+        return;
+    }
     // Centred on the drawn shape: egui places these glyphs flush left in their box
     // (dropping the font's side bearing) and a little high, so box-centring is off.
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
@@ -1706,7 +1711,8 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
                 // ring of colour round it looked like part of the row (#505).
                 let ink = if !highlighted { dim } else if theme::light() { theme::text() } else { Color32::WHITE };
                 let fill = if rating == SongRating::Like { ink } else { theme::text_dim() };
-                let filled = if rating == SongRating::Like || highlighted { 1.0 } else { 0.0 };
+                // The pointer only: keyboard focus has its ring, and a filled heart would read as liked.
+                let filled = if rating == SongRating::Like || button.hovered() { 1.0 } else { 0.0 };
                 super::ratings::unlike_heart(ui, slot.center(), 14.0, filled, ink, fill, gesture.progress);
             }
             focus_ring(ui, &button, slot, 13.0);

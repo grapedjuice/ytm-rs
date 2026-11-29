@@ -84,7 +84,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
 
 /// What every song row needs from the app, gathered once per frame.
 pub(super) struct Rows {
-    current: Option<String>,
+    current: widgets::PlayingSong,
     playing: bool,
     accent: Color32,
     now: f64,
@@ -94,7 +94,7 @@ pub(super) struct Rows {
 impl Rows {
     pub(super) fn new(app: &App, now: f64) -> Self {
         Self {
-            current: app.current_id().map(str::to_owned),
+            current: app.playing_song(),
             playing: app.audio.status.playing.load(Ordering::Relaxed),
             accent: app.accent_color(),
             now,
@@ -112,7 +112,7 @@ impl Rows {
             number,
             show_album,
             plays_col: t.plays.is_some(),
-            current: self.current.as_deref() == Some(t.id.as_str()),
+            current: self.current.is(&t.id),
             playing: self.playing,
             accent: self.accent,
             time: self.now,
@@ -770,8 +770,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let rows = Rows::new(app, now);
     // A song played from here starts its radio, as in YouTube Music, rather than the other
     // results queued after it; the one playing pauses or resumes.
-    let current = app.current_id().map(str::to_owned);
-    let play = |t: &Track| search_play(t, pick, current.as_deref());
+    let current = app.playing_song();
+    let play = |t: &Track| search_play(t, pick, &current);
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
     // Songs and Videos open in full from their Show all.
     let mut show_all: Option<SearchSection> = None;
@@ -935,10 +935,10 @@ const VIDEOS_SHOWN: usize = 10;
 
 /// What clicking a found song does: picking a transfer match picks it, the one playing
 /// pauses or resumes, any other starts its radio.
-fn search_play(t: &Track, pick: bool, current: Option<&str>) -> Action {
+fn search_play(t: &Track, pick: bool, current: &widgets::PlayingSong) -> Action {
     if pick {
         Action::TransferPick(t.clone())
-    } else if current == Some(t.id.as_str()) {
+    } else if current.is(&t.id) {
         Action::TogglePlay
     } else {
         Action::Radio(t.clone())
@@ -967,7 +967,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         return;
     }
     let rows = Rows::new(app, now);
-    let current = app.current_id().map(str::to_owned);
+    let current = app.playing_song();
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
     let (title, found, more, loading) = match section {
         SearchSection::Songs => (crate::tr!("nav-songs"), &r.tracks, r.tracks_more.is_some(), r.tracks_more_loading),
@@ -998,7 +998,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
             row_drag::grip(ui, drag, list, i, t);
             let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
             if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
-                acts.push(search_play(t, pick, current.as_deref()));
+                acts.push(search_play(t, pick, &current));
             }
         });
     }

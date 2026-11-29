@@ -1395,7 +1395,7 @@ fn shadow_dropped(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32, drop:
 /// on the item that's playing.
 #[derive(Clone, Default)]
 pub struct NowPlaying {
-    pub song: Option<String>,
+    pub song: PlayingSong,
     pub source: Option<Target>,
     pub playing: bool,
 }
@@ -1406,12 +1406,23 @@ impl NowPlaying {
     }
 }
 
+/// The song playing, as lists light it up: the current track and, while a stand-in plays
+/// for it (its song version for a music video, or the other way round), the stand-in.
+#[derive(Clone, Default)]
+pub struct PlayingSong(pub [Option<String>; 2]);
+
+impl PlayingSong {
+    pub fn is(&self, id: &str) -> bool {
+        self.0.iter().any(|s| s.as_deref() == Some(id))
+    }
+}
+
 /// `Some(playing)` when `target` is what's loaded: the current song, or the album /
 /// playlist / artist the queue came from.
 pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
     let np = ui.ctx().data(|d| d.get_temp::<NowPlaying>(NowPlaying::id()))?;
     let hit = match target {
-        Target::Song(t) => np.song.as_deref() == Some(t.id.as_str()),
+        Target::Song(t) => np.song.is(&t.id),
         t => np.source.as_ref() == Some(t),
     };
     hit.then_some(np.playing)

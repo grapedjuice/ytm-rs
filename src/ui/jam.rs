@@ -191,7 +191,8 @@ pub fn dev_hooks(app: &mut App) {
 
 /// Dev hook: YTM_JAM_SCRIPT="<secs>:<action>,…" presses buttons at those app times, as
 /// whoever this instance is (a guest's go to the host as requests). Actions: skip, prev,
-/// toggle, seek=<secs>, add=<videoId>, control=on|off.
+/// toggle, seek=<secs>, add=<videoId> (titled with it), control=on|off, queue=on|off, and
+/// the host's order=added|listener and shuffle.
 pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     let Some(script) = super::dev_var("YTM_JAM_SCRIPT") else { return };
     for (i, step) in script.split(',').enumerate() {
@@ -215,8 +216,11 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             "control=off" => set_control(app, false, app.jam.queue),
             "queue=on" => set_control(app, app.jam.control, true),
             "queue=off" => set_control(app, app.jam.control, false),
+            "order=added" => set_order(app, Order::Added),
+            "order=listener" => set_order(app, Order::ByListener),
+            "shuffle" => shuffle_once(app),
             a if a.starts_with("add=") => {
-                let track = crate::model::Track { id: a[4..].to_owned(), title: "Test song".into(), artists: vec![], ..Default::default() };
+                let track = crate::model::Track { id: a[4..].to_owned(), title: a[4..].to_owned(), artists: vec![], ..Default::default() };
                 app.apply(Action::Enqueue(track));
             }
             a if a.starts_with("seek=") => {

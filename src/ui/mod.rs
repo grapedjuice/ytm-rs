@@ -1498,6 +1498,8 @@ impl App {
     /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
         self.page_changed = -1.0; // stamped with the frame time on the next pass
+        // Its marker was over the page that went.
+        self.autoscroll.cancel();
         // A page asked for afresh checks whether it's back soon again.
         self.online_check = None;
         self.online_wait = ONLINE_WAIT_FIRST;

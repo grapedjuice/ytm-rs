@@ -87,6 +87,13 @@ impl Autoscroll {
         self.state != State::Off
     }
 
+    /// Ends it, if it's on: the page it scrolls went (back from the keyboard, say).
+    pub(super) fn cancel(&mut self) {
+        if self.active() {
+            self.end();
+        }
+    }
+
     fn end(&mut self) {
         // The middle button still down lets go unseen, as its press went.
         if matches!(self.state, State::Probe { held: true, .. } | State::On { held: true, .. }) {
@@ -684,6 +691,17 @@ mod tests {
         a.filter(&mut ev, None, 1.0 / 60.0);
         a.tell(&ctx);
         assert!(probing(&ctx));
+    }
+
+    #[test]
+    fn another_page_ends_it() {
+        let mut a = Autoscroll { state: State::On { at: AT, held: true, moved: false }, ..Autoscroll::default() };
+        a.cancel();
+        assert!(!a.active());
+        // The middle button still held lets go unseen.
+        let mut ev = vec![press(PointerButton::Middle, false, AT)];
+        a.filter(&mut ev, None, 1.0 / 60.0);
+        assert!(!ev.iter().any(|e| matches!(e, Event::PointerButton { .. })));
     }
 
     #[test]

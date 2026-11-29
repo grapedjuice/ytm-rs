@@ -1425,7 +1425,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // to the banner's top edge instead of starting there in a hard line.
     let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]);
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
-    super::shell::picture_wash(ui.painter(), hero, 14.0, wash, theme::shade(from), theme::shade(to));
+    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, wash, from, to);
     let base = hero.left_bottom() + vec2(28.0, -30.0);
     // Under the subscriber count, at least as dark as the default darkening has it, so the
     // name and the count read on a pale picture whatever the theme's darkening leaves there.
@@ -1434,7 +1434,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let (washed, wanted) = (egui::lerp(from..=to, t), 0.85 * t);
     if washed + 0.01 < wanted {
         let scrim = 1.0 - (1.0 - wanted) / (1.0 - washed);
-        super::shell::picture_wash(ui.painter(), hero, 14.0, egui::Rangef::new(base.y - 150.0, line), Color32::TRANSPARENT, theme::shade(scrim));
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, egui::Rangef::new(base.y - 150.0, line), 0.0, scrim);
     }
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
     if let Some(s) = a.subscribers {

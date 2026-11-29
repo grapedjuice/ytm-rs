@@ -2125,7 +2125,7 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
             }
             let tint = tint.gamma_multiply(theme::ease_out(a));
             if crate::preset::active().app.squircle && radius >= 6.0 {
-                paint_squircle_image(ui, texture.id, rect, radius, uv, tint);
+                paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
             } else {
                 egui::Image::from_texture(texture).uv(uv).corner_radius(CornerRadius::same(radius as u8)).tint(tint).paint_at(ui, rect);
             }
@@ -2141,14 +2141,14 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
 }
 
 /// A picture in a squircle: a fan with a soft edge.
-fn paint_squircle_image(ui: &Ui, tex: egui::TextureId, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
+pub fn paint_squircle_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
     let pts = squircle(rect, radius);
     let uv_at = |p: Pos2| pos2(egui::remap(p.x, rect.x_range(), uv.x_range()), egui::remap(p.y, rect.y_range(), uv.y_range()));
     let mut mesh = egui::Mesh::with_texture(tex);
     let c = rect.center();
     mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: uv_at(c), color: tint });
     let n = pts.len() as u32;
-    let feather = 0.7 / ui.ctx().pixels_per_point();
+    let feather = 0.7 / painter.ctx().pixels_per_point();
     for p in &pts {
         mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: uv_at(*p), color: tint });
     }
@@ -2162,7 +2162,7 @@ fn paint_squircle_image(ui: &Ui, tex: egui::TextureId, rect: Rect, radius: f32, 
         mesh.add_triangle(1 + i, 1 + n + i, 1 + j);
         mesh.add_triangle(1 + j, 1 + n + i, 1 + n + j);
     }
-    ui.painter().add(egui::Shape::mesh(mesh));
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Song rows still on their way, at the end of a list that's coming in.

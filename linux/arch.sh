@@ -50,7 +50,7 @@ pkgrel=1
 pkgdesc='Native YouTube Music client'
 arch=('x86_64')
 url='https://github.com/grapedjuice/ytm-rs'
-license=('GPL-3.0-only')
+license=('GPL-3.0-only' 'Apache-2.0')
 # The libraries it links. The tray's appindicator is loaded at run time.
 # OpenSSL is built into the app (#496), so it doesn't depend on the system's (#331).
 # desktop-file-utils builds the MIME cache that `ytm-rs://` links are found through.
@@ -73,6 +73,8 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/256x256/apps/ytm-rs.png"
   install -Dm644 /src/LICENSE \
     "$pkgdir/usr/share/licenses/ytm-rs/LICENSE"
+  install -Dm644 /src/linux/LICENSE-openssl.txt \
+    "$pkgdir/usr/share/licenses/ytm-rs/LICENSE-openssl.txt"
 }
 PKGBUILD
 

@@ -9,21 +9,23 @@
 
 use std::time::Duration;
 
-use crate::airplay;
+use crate::{airplay, chromecast};
 
 /// A system network speakers play by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     AirPlay,
+    Chromecast,
 }
 
 impl Kind {
     /// Most wanted first: a speaker found several ways plays the first of them it has.
-    pub const ALL: [Self; 1] = [Self::AirPlay];
+    pub const ALL: [Self; 2] = [Self::AirPlay, Self::Chromecast];
 
     fn key(self) -> &'static str {
         match self {
             Self::AirPlay => "airplay",
+            Self::Chromecast => "chromecast",
         }
     }
 
@@ -35,12 +37,14 @@ impl Kind {
     pub fn label(self) -> &'static str {
         match self {
             Self::AirPlay => "AirPlay",
+            Self::Chromecast => "Chromecast",
         }
     }
 
     pub fn icon(self) -> char {
         match self {
             Self::AirPlay => crate::theme::icon::AIRPLAY,
+            Self::Chromecast => crate::theme::icon::CAST,
         }
     }
 
@@ -48,6 +52,7 @@ impl Kind {
     pub fn latency(self) -> Duration {
         match self {
             Self::AirPlay => airplay::LATENCY,
+            Self::Chromecast => chromecast::LATENCY,
         }
     }
 }
@@ -129,12 +134,14 @@ impl Destination {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Way {
     AirPlay(airplay::Speaker),
+    Chromecast(chromecast::Speaker),
 }
 
 impl Way {
     pub fn kind(&self) -> Kind {
         match self {
             Self::AirPlay(_) => Kind::AirPlay,
+            Self::Chromecast(_) => Kind::Chromecast,
         }
     }
 }
@@ -174,17 +181,22 @@ pub fn all_have(members: &[Receiver], kind: Kind) -> bool {
 /// firewall never asks; the speakers found are forgotten.
 pub fn set_allowed(on: bool) {
     airplay::set_allowed(on);
+    chromecast::set_allowed(on);
 }
 
 /// Starts looking for speakers, if that's allowed: they come and go in `receivers()`.
 pub fn discover() {
     airplay::discover();
+    chromecast::discover();
 }
 
 /// The speakers on the network, by name: each device once, however many ways it's found.
 pub fn receivers() -> Vec<Receiver> {
     let mut all: Vec<Receiver> = Vec::new();
-    let found = airplay::speakers().into_iter().map(|s| (s.id.clone(), s.name.clone(), Way::AirPlay(s)));
+    let found = airplay::speakers()
+        .into_iter()
+        .map(|s| (s.id.clone(), s.name.clone(), Way::AirPlay(s)))
+        .chain(chromecast::speakers().into_iter().map(|s| (s.id.clone(), s.name.clone(), Way::Chromecast(s))));
     for (id, name, way) in found {
         match all.iter_mut().find(|r| r.id == id) {
             Some(r) => r.ways.push(way),
@@ -206,7 +218,8 @@ pub fn find_all(members: &[String]) -> Option<Vec<Receiver>> {
 
 /// A network destination connected to, ready to play.
 pub enum Session {
-    AirPlay(airplay::Session),
+    AirPlay(Box<airplay::Session>),
+    Chromecast(Box<chromecast::Session>),
 }
 
 impl Session {
@@ -216,8 +229,13 @@ impl Session {
         match kind {
             // One speaker: grouping AirPlay speakers isn't offered yet.
             Kind::AirPlay => {
-                let Way::AirPlay(speaker) = members.iter().find_map(|r| r.way(kind)).ok_or_else(|| anyhow::anyhow!("no AirPlay speaker"))?;
-                airplay::Session::connect(speaker).map(Self::AirPlay)
+                let Some(Way::AirPlay(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no AirPlay speaker") };
+                airplay::Session::connect(speaker).map(Box::new).map(Self::AirPlay)
+            }
+            // A group or stereo pair made in Google Home is one speaker here.
+            Kind::Chromecast => {
+                let Some(Way::Chromecast(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no Chromecast speaker") };
+                chromecast::Session::connect(speaker).map(Box::new).map(Self::Chromecast)
             }
         }
     }
@@ -226,17 +244,19 @@ impl Session {
     pub fn volume(&self) -> Option<f32> {
         match self {
             Self::AirPlay(s) => s.volume(),
+            Self::Chromecast(s) => s.volume(),
         }
     }
 
     /// Plays `source` until the returned `Stream` is dropped; `lost` is called once if
     /// the speaker goes away.
-    pub fn play<S>(self, source: S, lost: impl Fn() + Send + 'static) -> anyhow::Result<Stream>
+    pub fn play<S>(self, source: S, has_track: bool, lost: impl Fn() + Send + 'static) -> anyhow::Result<Stream>
     where
         S: rodio::Source + Send + 'static,
     {
         match self {
             Self::AirPlay(s) => s.play(source, lost).map(Stream::AirPlay),
+            Self::Chromecast(s) => s.play(source, has_track, lost).map(Stream::Chromecast),
         }
     }
 }
@@ -245,12 +265,14 @@ impl Session {
 pub fn describe(kind: Kind, e: &anyhow::Error) -> String {
     match kind {
         Kind::AirPlay => airplay::describe(e),
+        Kind::Chromecast => chromecast::describe(e),
     }
 }
 
 /// Speakers playing. Dropping it stops the music there and lets them go.
 pub enum Stream {
     AirPlay(airplay::Stream),
+    Chromecast(chromecast::Stream),
 }
 
 impl Stream {
@@ -258,6 +280,7 @@ impl Stream {
     pub fn flush(&self) {
         match self {
             Self::AirPlay(s) => s.flush(),
+            Self::Chromecast(s) => s.flush(),
         }
     }
 
@@ -266,18 +289,22 @@ impl Stream {
     pub fn pauses(&self) -> bool {
         match self {
             Self::AirPlay(s) => s.pauses(),
+            // A flush starts it over, as quick as a pause of its own would be.
+            Self::Chromecast(_) => false,
         }
     }
 
     pub fn pause(&self) {
         match self {
             Self::AirPlay(s) => s.pause(),
+            Self::Chromecast(_) => {}
         }
     }
 
     pub fn resume(&self) {
         match self {
             Self::AirPlay(s) => s.resume(),
+            Self::Chromecast(_) => {}
         }
     }
 
@@ -285,6 +312,7 @@ impl Stream {
     pub fn set_volume(&self, v: f32) {
         match self {
             Self::AirPlay(s) => s.set_volume(v),
+            Self::Chromecast(s) => s.set_volume(v),
         }
     }
 }
@@ -322,5 +350,7 @@ mod tests {
         assert_eq!(Destination::parse("remote:airplay:"), Destination::Local(None));
         // A kind from a newer version isn't taken for a sound card.
         assert_eq!(Destination::parse("remote:sonos:rincon_5caafd0a1b2c"), Destination::Local(None));
+        let pair = Destination::Remote { kind: Kind::Chromecast, members: vec!["0123456789abcdef0123456789abcdef".into()] };
+        assert_eq!(Destination::parse(&pair.key()), pair);
     }
 }

@@ -487,12 +487,13 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     }
 }
 
-/// Host: a song we added ourselves (Add to queue, Play next) is ours in By listener's turns.
+/// Host: a song we added ourselves (Add to queue, Play next) is ours in By listener's
+/// turns, unless a guest added it (their copy waiting still counts toward their cap).
 pub fn host_added(app: &mut App, id: &str, next: bool) {
     if !app.jam.is_host() || app.jam.you.is_empty() {
         return;
     }
-    app.jam.owner.insert(id.to_owned(), app.jam.you.clone());
+    app.jam.owner.entry(id.to_owned()).or_insert_with(|| app.jam.you.clone());
     if next {
         app.jam.next = Some(id.to_owned());
     }
@@ -547,12 +548,23 @@ fn reorder(app: &mut App) {
     app.prefetch_next();
 }
 
-/// Host: the player's Shuffle came on (a playlist's Shuffle, an undo). Its order is the
-/// host's own, which By listener would undo, so the order goes back to As added.
-pub fn shuffle_came_on(app: &mut App) {
+/// Host: a new queue (a playlist, an album, a radio). No one added its songs, even one
+/// someone added to the queue before.
+pub fn queue_replaced(app: &mut App) {
+    if app.jam.is_host() {
+        app.jam.owner.clear();
+        app.jam.by.clear();
+    }
+}
+
+/// Host: the queue came back shuffled or not (a playlist's Shuffle, an undo). The player's
+/// Shuffle is an order of the host's own, which By listener would undo, so then the order
+/// goes back to As added; otherwise By listener puts it in turns again.
+pub fn queue_came_back(app: &mut App) {
     if app.queue.shuffled() {
         app.jam.order = Order::Added;
     }
+    reorder(app);
 }
 
 /// By listener's order for songs added by `owners` (member IDs; None for the playlist's

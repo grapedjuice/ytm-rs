@@ -286,7 +286,8 @@ impl Channel {
     }
 
     /// The next message, if one comes within the read timeout. Answers the speaker's
-    /// PINGs, and sends ours, on the way.
+    /// PINGs, and sends ours, on the way: as nothing, so a speaker that keeps sending
+    /// them doesn't keep the caller from stopping.
     fn poll(&mut self) -> anyhow::Result<Option<(String, Value)>> {
         if self.pinged.elapsed() >= HEARTBEAT {
             self.pinged = Instant::now();
@@ -296,10 +297,10 @@ impl Channel {
             if let Some((namespace, payload)) = self.take_message()? {
                 if payload["type"] == "PING" {
                     self.send(RECEIVER, NS_HEARTBEAT, &json!({ "type": "PONG" }))?;
-                    continue;
+                    return Ok(None);
                 }
                 if namespace == NS_HEARTBEAT {
-                    continue;
+                    return Ok(None);
                 }
                 return Ok(Some((namespace, payload)));
             }

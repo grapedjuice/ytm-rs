@@ -514,10 +514,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let nav = |ui: &mut Ui, glyph: char, label: &str, page: Page, selected: bool, go_to: &mut Option<Page>| {
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::click());
         let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-        // Open all the way, a label too long for a narrowed sidebar ends in "…" (in full
-        // on hover); while it opens or closes it fades as it is.
+        // A label too long for a narrowed sidebar ends in "…", in full on hover while it's
+        // open all the way.
         let x0 = rect.left();
-        let room = if t < 0.01 { rect.right() - item.side_margin - 8.0 - (x0 + 48.0 + item.slide) } else { f32::INFINITY };
+        let room = rect.right() - item.side_margin - 8.0 - (x0 + 48.0 + item.slide);
         let font = if selected { theme::semibold(15.0) } else { theme::regular(15.0) };
         let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, Color32::PLACEHOLDER);
         job.wrap = egui::text::TextWrapping { max_width: room.max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
@@ -525,7 +525,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         // Clicking the page you're on reloads it; say so where that loads anything.
         if page == p && (matches!(page, Page::Home | Page::Explore) || (logged_in && matches!(page, Page::Library(_)))) {
             resp = resp.on_hover_text(crate::tr!("nav-refresh-shortcut"));
-        } else if (collapsed && !item.rail_labels) || text.elided {
+        } else if (collapsed && !item.rail_labels) || (t < 0.01 && text.elided) {
             resp = resp.on_hover_text(label);
         }
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);

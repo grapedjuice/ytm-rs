@@ -23,6 +23,32 @@ pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
 /// `vgradient` in a cover's shape, so it covers the picture exactly, edges and all: corners
 /// rounded by `cr`, or, as `widgets::paint_remote` draws them, a squircle of `radius`.
 pub fn cover_vgradient(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, top: Color32, bottom: Color32) {
+    shaped_vgradient(painter, rect, cr, radius, rect.y_range(), top, bottom);
+}
+
+/// A darkening over a picture of corner `radius`: `top` from its top edge down to where
+/// `ys` starts, fading to `bottom` where it ends, and `bottom` on to its bottom edge. It
+/// covers the picture edge to edge in its shape, so it can't begin or end partway down in
+/// a hard line, whatever alphas a theme gives it.
+pub fn picture_wash(painter: &egui::Painter, rect: Rect, radius: f32, ys: egui::Rangef, top: Color32, bottom: Color32) {
+    let (a, b) = (ys.min.clamp(rect.top(), rect.bottom()), ys.max.clamp(rect.top(), rect.bottom()));
+    let r = radius.round().clamp(0.0, 255.0) as u8;
+    for (from, to) in [(rect.top(), a), (a, b), (b, rect.bottom())] {
+        if to <= from {
+            continue;
+        }
+        let (first, last) = (from <= rect.top(), to >= rect.bottom());
+        // Rounded only along the picture's own edges, and a pixel past a cut, which the
+        // clip hides: no anti-aliased rim where two pieces meet.
+        let piece = Rect::from_x_y_ranges(rect.x_range(), if first { from } else { from - 1.0 }..=if last { to } else { to + 1.0 });
+        let cr = egui::CornerRadius { nw: if first { r } else { 0 }, ne: if first { r } else { 0 }, sw: if last { r } else { 0 }, se: if last { r } else { 0 } };
+        let clip = Rect::from_x_y_ranges(rect.x_range(), if first { from - 1.0 } else { from }..=if last { to + 1.0 } else { to }).expand2(vec2(1.0, 0.0));
+        shaped_vgradient(&painter.with_clip_rect(painter.clip_rect().intersect(clip)), piece, cr, radius, egui::Rangef::new(a, b), top, bottom);
+    }
+}
+
+/// `cover_vgradient`, `top` down to where `ys` starts and fading to `bottom` where it ends.
+fn shaped_vgradient(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, ys: egui::Rangef, top: Color32, bottom: Color32) {
     let ctx = painter.ctx();
     let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), [1, 1], Vec::new());
     let mut mesh = egui::Mesh::default();
@@ -31,7 +57,7 @@ pub fn cover_vgradient(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadi
     tess.tessellate_shape(shape, &mut mesh);
     // White in, the gradient out; the anti-aliased rim keeps its fade.
     for v in &mut mesh.vertices {
-        let t = (v.pos.y - rect.top()) / rect.height().max(1.0);
+        let t = (v.pos.y - ys.min) / ys.span().max(1.0);
         v.color = theme::lerp_color(top, bottom, t).gamma_multiply(v.color.a() as f32 / 255.0);
     }
     painter.add(egui::Shape::mesh(mesh));

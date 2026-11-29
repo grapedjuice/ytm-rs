@@ -350,6 +350,14 @@ settings-file-lyrics-desc = تحمل الأغاني المُنزَّلة الك�
 settings-file-lyrics-synced = متزامنة
 settings-file-lyrics-plain = النص فقط
 settings-file-lyrics-off = بلا كلمات
+settings-file-format = صيغة الملف
+settings-file-format-desc = للأغاني التي تنزّلها من الآن فصاعدًا. تعمل AAC في كل مكان تقريبًا. صوت Opus أفضل قليلًا بالحجم نفسه، لكن بعض المشغّلات والأجهزة لا تشغّلها.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = عندما لا تتوفر الأغنية بصيغة Opus
+settings-no-opus-desc = بعض الأغاني متوفرة بصيغة AAC فقط.
+settings-no-opus-aac = حفظها بصيغة AAC
+settings-no-opus-skip = تخطّيها
 
 ## Network
 

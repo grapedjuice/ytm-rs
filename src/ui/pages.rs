@@ -2636,6 +2636,42 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         if let Some(m) = pick {
             crate::downloads::set_file_lyrics(m);
         }
+        divider(ui);
+        use crate::downloads::FileFormat;
+        let label = |f: FileFormat| match f {
+            FileFormat::Aac => tr!("settings-file-format-aac"),
+            FileFormat::Opus => tr!("settings-file-format-opus"),
+        };
+        let now = crate::downloads::format();
+        setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
+            let btn = dropdown_button(ui, label(now), 160.0, tr!("settings-file-format"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for f in FileFormat::ALL {
+                    if option_row(ui, label(f), f == now).clicked() {
+                        crate::downloads::set_format(f);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        if now == FileFormat::Opus {
+            divider(ui);
+            let label = |only: bool| if only { tr!("settings-no-opus-skip") } else { tr!("settings-no-opus-aac") };
+            let only = crate::downloads::opus_only();
+            setting_row(ui, tr!("settings-no-opus"), Some(tr!("settings-no-opus-desc")), |ui| {
+                let btn = dropdown_button(ui, label(only), 160.0, tr!("settings-no-opus"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for o in [false, true] {
+                        if option_row(ui, label(o), o == only).clicked() {
+                            crate::downloads::set_opus_only(o);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
     });
 }
 

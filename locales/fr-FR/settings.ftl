@@ -350,6 +350,14 @@ settings-file-lyrics-desc = Les titres téléchargés emportent les paroles que 
 settings-file-lyrics-synced = Minutée
 settings-file-lyrics-plain = Texte seul
 settings-file-lyrics-off = Aucune
+settings-file-format = Format de fichier
+settings-file-format-desc = Pour les titres téléchargés à partir de maintenant. L'AAC se lit presque partout. L'Opus sonne un peu mieux pour la même taille, mais certains lecteurs et appareils ne le lisent pas.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Si un titre n'existe pas en Opus
+settings-no-opus-desc = Quelques titres n'existent qu'en AAC.
+settings-no-opus-aac = L'enregistrer en AAC
+settings-no-opus-skip = L'ignorer
 
 ## Network
 

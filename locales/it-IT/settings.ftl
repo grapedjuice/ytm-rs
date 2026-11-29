@@ -350,6 +350,14 @@ settings-file-lyrics-desc = I brani scaricati portano il testo che vedi, per gli
 settings-file-lyrics-synced = Sincronizzato
 settings-file-lyrics-plain = Solo testo
 settings-file-lyrics-off = Nessuno
+settings-file-format = Formato del file
+settings-file-format-desc = Per i brani scaricati da ora in poi. AAC si riproduce quasi ovunque. Opus suona un po' meglio a parità di dimensioni, ma alcuni lettori e dispositivi non lo riproducono.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Se un brano non ha Opus
+settings-no-opus-desc = Alcuni brani esistono solo in AAC.
+settings-no-opus-aac = Salvalo in AAC
+settings-no-opus-skip = Saltalo
 
 ## Network
 

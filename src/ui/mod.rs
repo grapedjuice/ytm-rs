@@ -2296,6 +2296,10 @@ impl eframe::App for App {
         if self.autoscroll.filter(&mut raw.events, raw.time, raw.predicted_dt) {
             ctx.request_repaint();
         }
+        // A wheel turned meanwhile is dropped, and doesn't glide on once it's over.
+        if self.autoscroll.active() {
+            self.wheel.stop();
+        }
         self.autoscroll.tell(ctx);
         frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
     }

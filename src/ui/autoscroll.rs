@@ -285,10 +285,16 @@ impl Autoscroll {
         out.push(if self.gone { Event::PointerGone } else { Event::PointerMoved(self.pointer) });
     }
 
-    /// Tells the frame whether its scroll is only the nudge, for [`probing`].
+    /// Tells the frame whether its scroll is only the nudge, for [`probing`], and whether
+    /// it's all this one's, for [`wheel_y`].
     pub(super) fn tell(&self, ctx: &egui::Context) {
+        // A wheel turned meanwhile never reaches egui, so all of it is this one's.
+        let ours = self.active();
         let probing = matches!(self.state, State::Probe { .. }) && !self.wheeled;
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("autoscroll-probing"), probing));
+        ctx.data_mut(|d| {
+            d.insert_temp(egui::Id::unique("autoscroll-probing"), probing);
+            d.insert_temp(egui::Id::unique("autoscroll-ours"), ours);
+        });
     }
 
     /// After the frame: whether anything took the nudge, and the marker.
@@ -358,9 +364,10 @@ pub(super) fn probing(ctx: &egui::Context) -> bool {
 }
 
 /// The wheel's scroll, for a control that turns it into something else (the volume): none
-/// of the nudge asking whether anything scrolls.
+/// of this one's, the nudge or what a page under it left over.
 pub(super) fn wheel_y(ui: &egui::Ui) -> f32 {
-    if probing(ui.ctx()) { 0.0 } else { ui.input(|i| i.smooth_scroll_delta.y) }
+    let ours = ui.ctx().data(|d| d.get_temp(egui::Id::unique("autoscroll-ours"))).unwrap_or(false);
+    if ours { 0.0 } else { ui.input(|i| i.smooth_scroll_delta.y) }
 }
 
 /// A round marker with an arrow up and one down, the way it's going brighter.
@@ -677,6 +684,25 @@ mod tests {
         a.filter(&mut ev, None, 1.0 / 60.0);
         a.tell(&ctx);
         assert!(probing(&ctx));
+    }
+
+    #[test]
+    fn the_volume_hears_none_of_its_scroll() {
+        let (mut a, ctx) = (Autoscroll::default(), egui::Context::default());
+        let ours = |ctx: &egui::Context| ctx.data(|d| d.get_temp::<bool>(egui::Id::unique("autoscroll-ours"))).unwrap_or(false);
+        let mut ev = vec![press(PointerButton::Middle, true, AT)];
+        a.filter(&mut ev, None, 1.0 / 60.0);
+        a.tell(&ctx);
+        assert!(ours(&ctx));
+        a.state = State::On { at: AT, held: true, moved: false };
+        a.checked = true;
+        a.filter(&mut Vec::new(), None, 1.0 / 60.0);
+        a.tell(&ctx);
+        assert!(ours(&ctx) && !probing(&ctx));
+        a.state = State::Off;
+        a.filter(&mut Vec::new(), None, 1.0 / 60.0);
+        a.tell(&ctx);
+        assert!(!ours(&ctx));
     }
 
     #[test]

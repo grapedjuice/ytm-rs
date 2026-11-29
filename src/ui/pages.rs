@@ -1429,16 +1429,13 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let base = hero.left_bottom() + vec2(28.0, -30.0);
     // Behind the name and the subscriber count, at least as dark as the default darkening has
     // it, so they read on a pale picture whatever the theme's darkening leaves there. What
-    // that takes on top of the theme's runs one way down the text, so its top or bottom row
-    // says how much: held from the name's top down, fading in above it.
-    let text = egui::Rangef::new(base.y - 100.0, base.y - 18.0);
-    let needed = |y: f32| {
-        let t = egui::remap_clamp(y, wash.min..=wash.max, 0.0..=1.0);
-        1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3)
-    };
-    let scrim = needed(text.min).max(needed(text.max));
-    if scrim > 0.01 {
-        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, egui::Rangef::new(text.min - 100.0, text.min), 0.0, scrim);
+    // that takes on top of the theme's, wherever it's needed at all, only grows further down,
+    // so a row just under the count (descenders and all) says how much: held from the name's
+    // top down, fading in above it.
+    let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
+    let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
+    if scrim > 0.002 {
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
     if let Some(s) = a.subscribers {

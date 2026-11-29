@@ -2142,6 +2142,9 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
 
 /// A picture in a squircle: a fan with a soft edge.
 pub fn paint_squircle_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
+    if !rect.is_positive() {
+        return;
+    }
     let pts = squircle(rect, radius);
     let uv_at = |p: Pos2| pos2(egui::remap(p.x, rect.x_range(), uv.x_range()), egui::remap(p.y, rect.y_range(), uv.y_range()));
     let mut mesh = egui::Mesh::with_texture(tex);

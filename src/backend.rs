@@ -2667,6 +2667,13 @@ impl Backend {
             && self.is_premium(&session).await
         {
             match self.resolve_from(Source::WebMusic, video_id, want).await {
+                // No Opus for an .opus download: visionOS's 251, else this 256 kbps AAC.
+                Ok(aac) if want == Want::Opus && !aac.opus => {
+                    return Ok(match self.resolve_from(Source::VisionOs, video_id, want).await {
+                        Ok(s) if s.opus => (Source::VisionOs, s),
+                        _ => (Source::WebMusic, aac),
+                    });
+                }
                 Ok(s) => return Ok((Source::WebMusic, s)),
                 // Not fatal: the usual 128 kbps stream still plays.
                 Err(e) => {

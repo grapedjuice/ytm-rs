@@ -971,8 +971,9 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         _ => Ok(()),
     };
     if let Err(e) = tagged {
-        // Untagged audio still plays; keep it.
+        // Untagged audio still plays; keep it, as it was before a write cut short.
         log::warn!("couldn't tag {}: {e:#}", path.display());
+        std::fs::write(&part, &audio)?;
     }
     std::fs::rename(&part, &path)?;
     drop(_writing);

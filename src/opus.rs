@@ -344,7 +344,8 @@ pub fn webm_to_ogg(webm: &[u8]) -> anyhow::Result<Vec<u8>> {
         }
     }
     let last = packets.last().ok_or_else(|| anyhow::anyhow!("no audio"))?;
-    let trim = discard_padding_frames(&webm[webm.len().saturating_sub(TAIL_BYTES)..], last) as u64;
+    // Within the last packet, so the last granule doesn't go back past the page before.
+    let trim = (discard_padding_frames(&webm[webm.len().saturating_sub(TAIL_BYTES)..], last) as u64).min(packet_frames(last));
     // One stream in the file: any serial number will do.
     const SERIAL: u32 = 0x7974_6d72;
     let mut w = PacketWriter::new(Vec::with_capacity(webm.len()));
@@ -355,10 +356,12 @@ pub fn webm_to_ogg(webm: &[u8]) -> anyhow::Result<Vec<u8>> {
     let (n, mut granule) = (packets.len(), 0u64);
     for (i, p) in packets.into_iter().enumerate() {
         granule += packet_frames(&p);
-        // A page a second or so (50 packets of 20 ms), for seeking.
+        // A page each half second (25 packets of 20 ms), about 16 KB at 256 kbps: for
+        // seeking, and so the end trim's read. Symphonia takes it from the last two pages,
+        // which it looks for in the last 64 KB.
         let (end, at) = match i + 1 {
             k if k == n => (PacketWriteEndInfo::EndStream, granule.saturating_sub(trim)),
-            k if k % 50 == 0 => (PacketWriteEndInfo::EndPage, granule),
+            k if k % 25 == 0 => (PacketWriteEndInfo::EndPage, granule),
             _ => (PacketWriteEndInfo::NormalPacket, granule),
         };
         w.write_packet(p.into_vec(), SERIAL, end, at)?;

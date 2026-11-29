@@ -209,7 +209,7 @@ The app is at `target\release\ytm-rs.exe`.
 <summary><b>Linux</b> (Debian/Ubuntu package names)</summary>
 
 ```sh
-sudo apt install build-essential pkg-config libssl-dev libasound2-dev libgtk-3-dev \
+sudo apt install build-essential pkg-config perl libasound2-dev libgtk-3-dev \
   libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev
 cargo build --release
 ```

@@ -153,25 +153,33 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev dpkg-dev
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev dpkg-dev
 
       - name: Build
         run: cargo build --release --locked
 
+      # OpenSSL is built in (Cargo.toml, #496): a system libssl.so.3 it needed would keep
+      # the AppImage from starting where there's none.
+      - name: Check it doesn't link the system's OpenSSL
+        run: |
+          needed=$(readelf -d target/release/ytm-rs)
+          ! grep -E 'NEEDED.*lib(ssl|crypto)' <<< "$needed"
+
       # The installer tarball: the binary, install.sh with the launcher and icon it
       # installs, README and LICENSE. The portable one: the binary, the marker that makes
-      # it portable, README and LICENSE. The updater on Linux reads them too.
+      # it portable, README and LICENSE. The updater on Linux reads them too. Both also
+      # have the license of the OpenSSL built into the binary.
       - name: Build tarballs
         run: |
           dir="ytm-rs-$VERSION-linux-x86_64"
           mkdir -p "out/$dir"
-          cp target/release/ytm-rs linux/install.sh linux/ytm-rs.desktop README.md LICENSE "out/$dir/"
+          cp target/release/ytm-rs linux/install.sh linux/ytm-rs.desktop README.md LICENSE linux/LICENSE-openssl.txt "out/$dir/"
           cp assets/icon/icon.png "out/$dir/ytm-rs.png"
           chmod 755 "out/$dir/ytm-rs" "out/$dir/install.sh"
           tar -czf "out/$dir.tar.gz" -C out "$dir"
           dir="ytm-rs-portable-$VERSION-linux-x86_64"
           mkdir -p "out/$dir"
-          cp target/release/ytm-rs linux/portable.txt README.md LICENSE "out/$dir/"
+          cp target/release/ytm-rs linux/portable.txt README.md LICENSE linux/LICENSE-openssl.txt "out/$dir/"
           chmod 755 "out/$dir/ytm-rs"
           tar -czf "out/$dir.tar.gz" -C out "$dir"
 

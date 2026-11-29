@@ -43,6 +43,7 @@ ln -s ../lib/ytm-rs/ytm-rs "$pkg/usr/bin/ytm-rs"
 install -Dm644 "$root/linux/ytm-rs.desktop" "$pkg/usr/share/applications/ytm-rs.desktop"
 install -Dm644 "$root/assets/icon/icon.png" "$pkg/usr/share/icons/hicolor/256x256/apps/ytm-rs.png"
 install -Dm644 "$root/LICENSE" "$pkg/usr/share/doc/ytm-rs/copyright"
+install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/doc/ytm-rs/LICENSE-openssl.txt"
 chmod 644 "$pkg/usr/lib/ytm-rs/deb.txt"
 
 # The libraries it links, at the versions it was built against. The tray's

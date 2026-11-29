@@ -184,7 +184,11 @@ impl App {
             }
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
+                // Dropped where the host wants it: As added, so By listener doesn't move it.
+                self.jam.order = super::jam::Order::Added;
+                let id = track.id.clone();
                 self.queue.insert_at(gap, track);
+                super::jam::host_added(self, &id, false);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
             }

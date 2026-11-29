@@ -985,6 +985,8 @@ impl App {
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));
         }
+        // An order of the host's own, which By listener would undo.
+        self.jam.order = super::jam::Order::Added;
         self.queue.toggle_shuffle();
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.

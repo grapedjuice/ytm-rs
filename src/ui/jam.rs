@@ -498,37 +498,40 @@ pub fn host_added(app: &mut App, id: &str, next: bool) {
     reorder(app);
 }
 
-/// Host: keep the queue in `order` from now on. As added keeps the order it has.
+/// Host: keep the queue in `order` from now on. As added keeps the order it has. By
+/// listener turns the player's Shuffle off (keeping the order), which would reshuffle
+/// the playlist's next pages and, turned off, put back the order from before.
 pub fn set_order(app: &mut App, order: Order) {
     app.jam.order = order;
+    if order == Order::ByListener {
+        app.queue.clear_shuffle();
+    }
     reorder(app);
 }
 
-/// Host: the songs after the current one shuffled, once. New songs then go in as added
-/// (By listener would only put its turns back).
+/// Host: the songs after the current one shuffled, once, the player's Shuffle off as for
+/// By listener. New songs then go in as added (By listener would only put its turns back).
 pub fn shuffle_once(app: &mut App) {
     let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.tracks.len());
     let (done, rest) = app.queue.tracks.split_at_mut(from);
     super::shuffle(rest, done);
+    app.queue.clear_shuffle();
     app.jam.order = Order::Added;
     app.jam.next = None;
     app.prefetch_next();
 }
 
 /// By listener: the songs after the current one, and after the latest Play next, put in
-/// turns (`by_listener`).
+/// turns (`by_listener`) from the one after whoever added the song playing.
 fn reorder(app: &mut App) {
     let (s, q) = (&mut app.jam, &mut app.queue);
     if s.order != Order::ByListener || !s.is_host() {
         return;
     }
     let mut from = q.index.map_or(0, |i| i + 1);
-    let mut after = q.index.and_then(|i| q.tracks.get(i)).and_then(|t| s.owner.get(&t.id)).cloned();
+    let after = q.index.and_then(|i| q.tracks.get(i)).and_then(|t| s.owner.get(&t.id)).cloned();
     match q.tracks.get(from) {
-        Some(t) if s.next.as_deref() == Some(t.id.as_str()) => {
-            after = s.owner.get(&t.id).cloned();
-            from += 1;
-        }
+        Some(t) if s.next.as_deref() == Some(t.id.as_str()) => from += 1,
         _ => s.next = None,
     }
     let Some(rest) = q.tracks.get(from..) else { return };
@@ -547,14 +550,14 @@ fn reorder(app: &mut App) {
 /// and autoplay's): one song from each listener in turn, each one's in the order they
 /// were, skipping anyone with none left, then the songs no one added, as they were. The
 /// turns go in `listeners`' order, from the one after `after` (whose song plays now);
-/// people who left keep a turn, after them. Indexes into `owners`.
+/// people who left keep a turn, after them (by ID, so in the same order each time).
+/// Indexes into `owners`.
 fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>) -> Vec<usize> {
+    let mut left: Vec<&str> = owners.iter().flatten().copied().filter(|o| !listeners.contains(o)).collect();
+    left.sort_unstable();
+    left.dedup();
     let mut turns: Vec<&str> = listeners.to_vec();
-    for o in owners.iter().flatten() {
-        if !turns.contains(o) {
-            turns.push(*o);
-        }
-    }
+    turns.extend(left);
     if let Some(p) = after.and_then(|a| turns.iter().position(|t| *t == a)) {
         turns.rotate_left(p + 1);
     }
@@ -983,6 +986,11 @@ mod order_tests {
     fn someone_who_left_keeps_a_turn_after_those_here() {
         let (a, b, gone) = (Some("a"), Some("b"), Some("gone"));
         assert_eq!(turns(&[gone, gone, a, b], &["a", "b"], None), [a, b, gone, gone]);
+        // Those who left go by ID, however their songs are placed now.
+        let (x, y) = (Some("x"), Some("y"));
+        assert_eq!(turns(&[y, x, a], &["a", "b"], None), [a, x, y]);
+        assert_eq!(turns(&[x, y, a], &["a", "b"], None), [a, x, y]);
+        assert_eq!(turns(&[y, a, x], &["a", "b"], Some("x")), [y, a, x]);
     }
 }
 

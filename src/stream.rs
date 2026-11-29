@@ -969,8 +969,24 @@ fn mp4_elst_entry(body: &[u8]) -> Option<(u64, u64)> {
     (crate::video::be32(body, rate_off)? == 0x0001_0000 && mt >= 0).then_some((dur, mt as u64))
 }
 
+/// The boxes of `b`, the last one as much of it as there is: a box cut off by the end of
+/// block 0 still has its first children.
+fn mp4_children_clipped(mut b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8])> {
+    std::iter::from_fn(move || {
+        let size = crate::video::be32(b, 0)? as usize;
+        let kind = b.get(4..8)?;
+        if size < 8 {
+            return None;
+        }
+        let body = &b[8..size.min(b.len())];
+        b = b.get(size..).unwrap_or_default();
+        Some((kind, body))
+    })
+}
+
 /// Extracts `elst` from block 0's MP4 header, tolerating `moov` cut off after `trak`
-/// (e.g. when embedded cover art in `udta` runs past the first 64 KB).
+/// (e.g. when embedded cover art in `udta` runs past the first 64 KB), or in `trak`,
+/// after its `edts` and `mdhd` (a plain file's sample table runs past it for a long song).
 fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
     let moov = loop {
         let raw = crate::video::be32(head, 0)? as u64;
@@ -990,9 +1006,12 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
         head = head.get(usize::try_from(size).ok()?..)?;
     };
     let movie_timescale = mp4_timescale(crate::video::find(moov, &["mvhd"])?)?;
-    crate::video::boxes(moov).filter(|(k, _)| *k == b"trak").find_map(|(_, trak)| {
+    fn child<'a>(b: &'a [u8], kind: &[u8]) -> Option<&'a [u8]> {
+        mp4_children_clipped(b).find(|(k, _)| *k == kind).map(|(_, body)| body)
+    }
+    mp4_children_clipped(moov).filter(|(k, _)| *k == b"trak").find_map(|(_, trak)| {
         let (segment_duration, media_time) = mp4_elst_entry(crate::video::find(trak, &["edts", "elst"])?)?;
-        let media_timescale = mp4_timescale(crate::video::find(trak, &["mdia", "mdhd"])?)?;
+        let media_timescale = mp4_timescale(child(child(trak, b"mdia")?, b"mdhd")?)?;
         Some(Mp4Elst { movie_timescale, media_timescale, segment_duration, media_time })
     })
 }
@@ -1424,6 +1443,12 @@ mod tests {
         let mut big_mp4 = box_bytes(b"ftyp", b"dash\0\0\0\0");
         big_mp4.extend_from_slice(&box_bytes(b"moov", &big_moov_body));
         assert_eq!(super::parse_mp4_elst(&big_mp4[..65_536]), Some(parsed));
+
+        // So does a long song laid out plain, its sample table in `trak` past the first block.
+        let mdia = box_bytes(b"mdia", &[box_bytes(b"mdhd", &mdhd), box_bytes(b"minf", &box_bytes(b"stbl", &vec![0u8; 80_000]))].concat());
+        let trak = box_bytes(b"trak", &[box_bytes(b"edts", &box_bytes(b"elst", &elst)), mdia].concat());
+        let long_mp4 = [box_bytes(b"ftyp", b"M4A \0\0\0\0"), box_bytes(b"moov", &[box_bytes(b"mvhd", &mvhd), trak].concat())].concat();
+        assert_eq!(super::parse_mp4_elst(&long_mp4[..65_536]), Some(parsed));
 
         // Stereo stream of 140 frames: 16 leading zeros, 100 ones, 24 trailing zeros.
         let mut samples = vec![0.0f32; 16 * 2];

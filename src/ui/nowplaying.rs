@@ -1072,7 +1072,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         if round {
             ui.painter().circle_filled(c, r, theme::shade(0.22 * shown));
         } else {
-            super::shell::cover_vgradient(ui.painter(), art, cr, radius, theme::shade(0.0), theme::shade(0.42 * shown));
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), 0.0, 0.42 * shown);
         }
     }
     // Always, how far into the song it is: a hairline along the cover's bottom that rises into
@@ -1299,7 +1299,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             ui.painter().rect_filled(art, cr, theme::shade(1.0 - brightness));
         }
         if let Some([from, to]) = cs.overlay_gradient {
-            super::shell::cover_vgradient(ui.painter(), art, cr, radius, theme::shade(from), theme::shade(to));
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), from, to);
         }
     }
     if cs.opacity < 1.0 {

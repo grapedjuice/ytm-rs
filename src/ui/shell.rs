@@ -852,7 +852,10 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
             g.last = p.x;
             let now = sidebar_w(app, ctx);
             let w = now + (p.x - g.off - x);
-            if step && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
+            if step && g.changed {
+                // Its width now, capped or not: where the pointer is once the room opens.
+                set_sidebar_w(w);
+            } else if step && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
                 // Pulled past what the window has room for, it stays as wide as it was
                 // dragged before (a width kept for when Up next closes).
                 let was = DRAGGED_W.load(Ordering::Relaxed);

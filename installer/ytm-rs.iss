@@ -72,6 +72,8 @@ Root: HKA; Subkey: "Software\Classes\ytm-rs"; ValueType: string; ValueName: ""; 
 Root: HKA; Subkey: "Software\Classes\ytm-rs"; ValueType: string; ValueName: "URL Protocol"; ValueData: ""
 Root: HKA; Subkey: "Software\Classes\ytm-rs\DefaultIcon"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"",0"
 Root: HKA; Subkey: "Software\Classes\ytm-rs\shell\open\command"; ValueType: string; ValueName: ""; ValueData: """{app}\{#AppExe}"" ""%1"""
+; Settings › General › Open when you sign in writes this value; it goes with the app.
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "ytm-rs"; Flags: uninsdeletevalue dontcreatekey
 
 [UninstallDelete]
 ; Installers downloaded by the in-app updater.

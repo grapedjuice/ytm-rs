@@ -25,6 +25,8 @@ refresh() {
 if [ "$1" = "--uninstall" ]; then
     rm -rf "$lib"
     rm -f "$desktop" "$icon"
+    # Settings › General › Open when you sign in.
+    rm -f "${XDG_CONFIG_HOME:-$HOME/.config}/autostart/ytm-rs.desktop"
     [ -L "$bin/ytm-rs" ] && rm -f "$bin/ytm-rs"
     refresh
     echo "ytm-rs is uninstalled. Settings are still in $data/ytm-rs, and sign-ins in your keyring."

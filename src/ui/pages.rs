@@ -3205,6 +3205,32 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
             });
         }
+        if crate::autostart::supported() {
+            use crate::autostart::Start;
+            divider(ui);
+            let label = |s: Start| match s {
+                Start::Off => tr!("settings-autostart-off"),
+                Start::Window => tr!("settings-autostart-window"),
+                Start::Minimized => tr!("settings-autostart-minimized"),
+                Start::Tray => tr!("settings-autostart-tray"),
+            };
+            setting_row(ui, tr!("settings-autostart"), Some(tr!("settings-autostart-desc")), |ui| {
+                let btn = dropdown_button(ui, label(app.autostart), 200.0, tr!("settings-autostart"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 200.0);
+                    for s in Start::ALL {
+                        if option_row(ui, label(s), s == app.autostart).clicked() {
+                            app.set_autostart(s);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(e) = &app.autostart_error {
+                ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
+                ui.add_space(8.0);
+            }
+        }
         if crate::notify::SUPPORTED {
             divider(ui);
             let ok = crate::notify::available();

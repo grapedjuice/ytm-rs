@@ -543,6 +543,7 @@ impl Resp {
                 | Resp::QuickPicksMore { .. }
                 | Resp::Suggest { .. }
                 | Resp::SearchIn(_)
+                | Resp::SearchMore { .. }
                 | Resp::Library(_)
                 | Resp::History(_)
                 | Resp::Uploads(_)
@@ -1140,6 +1141,11 @@ impl Backend {
             Req::Album { id, load } | Req::Playlist { id, load, .. } => Some((id.clone(), *load)),
             _ => None,
         };
+        // A search's next page always answers as `Resp::SearchMore`, so its list stops waiting.
+        let search_more = match &req {
+            Req::SearchMore { query, scope, section, token } => Some((query.clone(), *scope, *section, token.clone())),
+            _ => None,
+        };
         // A subscribe always answers as `Resp::Subscribed`, which lets the next one go.
         let subscribe = match &req {
             Req::Subscribe { channel_id, on } => Some((channel_id.clone(), *on)),
@@ -1183,6 +1189,14 @@ impl Backend {
                 }
                 !stale
             });
+            // One that failed (or was dropped as the previous account's) ends that list
+            // where it is, rather than asking again while its end is in view; refreshing the
+            // search starts it over.
+            if let Some((query, scope, section, token)) = search_more
+                && !matches!(resp, Some(Resp::SearchMore { .. }))
+            {
+                let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
+            }
             if let Some(resp) = resp {
                 let _ = this.tx.send(resp);
                 this.wake();

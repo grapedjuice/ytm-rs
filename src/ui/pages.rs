@@ -786,7 +786,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let tracks: Vec<&Track> = r.tracks.iter().filter(|t| rows.shows(t)).collect();
     let videos: Vec<&Track> = r.videos.iter().filter(|t| rows.shows(t)).collect();
     let episodes: Vec<&Track> = r.episodes.iter().filter(|t| rows.shows(t)).collect();
-    if tracks.is_empty() && videos.is_empty() && r.artists.is_empty() && r.albums.is_empty() && r.playlists.is_empty() && r.community.is_empty() && r.podcasts.is_empty() && episodes.is_empty() {
+    // A list whose rows are all hidden (explicit ones, say) can still have more to show.
+    let more = r.tracks_more.is_some() || r.videos_more.is_some();
+    if !more && tracks.is_empty() && videos.is_empty() && r.artists.is_empty() && r.albums.is_empty() && r.playlists.is_empty() && r.community.is_empty() && r.podcasts.is_empty() && episodes.is_empty() {
         page_title(
             ui,
             match scope {
@@ -857,14 +859,14 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         });
     } else {
         top_card(ui, acts);
-        if !tracks.is_empty() {
+        if !tracks.is_empty() || r.tracks_more.is_some() {
             ui.add_space(26.0);
             songs(ui, acts);
         }
     }
     card_row(ui, &shelf("artists"), crate::tr!("nav-artists"), &r.artists, acts);
     card_row(ui, &shelf("albums"), crate::tr!("nav-albums"), &r.albums, acts);
-    if !videos.is_empty() && !app.hide_search_videos {
+    if (!videos.is_empty() || r.videos_more.is_some()) && !app.hide_search_videos {
         ui.add_space(26.0);
         if search_heading(ui, crate::tr!("nav-videos"), videos.len() > VIDEOS_SHOWN || r.videos_more.is_some()) {
             show_all = Some(SearchSection::Videos);

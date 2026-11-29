@@ -529,7 +529,7 @@ pub struct App {
     scoped: Vec<SearchResults>,
     /// A search's Show all, and the search it was opened on: its full song or video list,
     /// loading more as it's scrolled. Back closes it; another search starts without it.
-    search_all: Option<(String, crate::backend::SearchSection)>,
+    search_all: Option<(String, Scope, crate::backend::SearchSection)>,
     /// Albums and playlists opened lately, so going back to one shows it at once (and
     /// refreshes it quietly), and their loads under way.
     lists: Lists,
@@ -1593,7 +1593,12 @@ impl App {
     /// The Show all open on the search page shown.
     fn search_all_shown(&self) -> Option<crate::backend::SearchSection> {
         match (&self.page, &self.search_all) {
-            (Page::Search(q), Some((on, section))) if on == q => Some(*section),
+            // Not once the tab it was opened on is gone (signed out), or its videos are hidden.
+            (Page::Search(q), Some((on, scope, section)))
+                if on == q && *scope == self.scope_for(q) && !(*section == crate::backend::SearchSection::Videos && self.hide_search_videos) =>
+            {
+                Some(*section)
+            }
             _ => None,
         }
     }
@@ -1601,7 +1606,11 @@ impl App {
     /// Open a Show all on the search page shown, or close it, as a page of its own arrives.
     fn show_search_all(&mut self, section: Option<crate::backend::SearchSection>) {
         self.search_all = match (&self.page, section) {
-            (Page::Search(q), Some(section)) => Some((q.clone(), section)),
+            (Page::Search(q), Some(section)) => {
+                // Like going to a page: what was ahead of it isn't any more.
+                self.forward.clear();
+                Some((q.clone(), self.scope_for(q), section))
+            }
             _ => None,
         };
         self.page_changed = -1.0;

@@ -1085,16 +1085,6 @@ impl App {
             h.loading_more = None;
             h.picks_loading = false;
         }
-        // A search list that couldn't load more keeps what it has and ends there, rather
-        // than asking again (and saying so again) as long as its end is in view. Refreshing
-        // the search starts it over.
-        for r in self.search.iter_mut().chain(&mut self.scoped) {
-            for (more, loading) in [(&mut r.tracks_more, &mut r.tracks_more_loading), (&mut r.videos_more, &mut r.videos_more_loading)] {
-                if std::mem::take(loading) {
-                    *more = None;
-                }
-            }
-        }
         self.toast(e);
     }
 }

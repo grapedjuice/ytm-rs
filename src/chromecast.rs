@@ -115,8 +115,15 @@ pub fn discover() {
         };
         {
             let mut slot = lock(&DAEMON);
-            // Turned off while it started: `set_allowed` had no daemon to stop.
+            // Turned off while it started: `set_allowed` had no daemon to stop, and the
+            // next turn on starts afresh.
             if !ALLOWED.load(Ordering::Relaxed) {
+                let _ = daemon.shutdown();
+                BROWSING.store(false, Ordering::Relaxed);
+                return;
+            }
+            // Turned off and on while it started: the later one already looks.
+            if slot.is_some() {
                 let _ = daemon.shutdown();
                 return;
             }

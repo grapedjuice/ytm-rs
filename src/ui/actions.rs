@@ -140,7 +140,9 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
+                let id = t.id.clone();
                 let start = self.queue.play_next(t);
+                super::jam::host_added(self, &id, true);
                 self.toast(crate::tr!("status-playing-next"));
                 if start {
                     self.play_current();
@@ -149,7 +151,9 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
+                let id = t.id.clone();
                 let start = self.queue.enqueue(t);
+                super::jam::host_added(self, &id, false);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
@@ -186,6 +190,8 @@ impl App {
             }
             Action::QueueMove { from, gap, id } => {
                 if self.queue.tracks.get(from).is_some_and(|t| t.id == id) && self.queue.move_track(from, gap) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
                 }
             }

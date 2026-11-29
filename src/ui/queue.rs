@@ -109,7 +109,7 @@ impl Queue {
         self.current().is_some_and(|t| self.elsewhere.contains(&t.id))
     }
 
-    fn note_added(&mut self, id: &str) {
+    pub(super) fn note_added(&mut self, id: &str) {
         if !self.tracks.iter().any(|t| t.id == id) {
             self.elsewhere.insert(id.to_owned());
         }

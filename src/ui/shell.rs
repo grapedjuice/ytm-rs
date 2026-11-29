@@ -709,7 +709,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 if a > 0.0 {
                     let w = full_w - 58.0;
-                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(theme::text(), a), w);
+                    // The one the queue was started from, while it plays from it: in the accent,
+                    // as the playing song's row is (#486).
+                    let title_col = if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() };
+                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
                     // A playlist kept downloaded: marked at the start of its subtitle.
                     let mark_w = if widgets::kept_downloaded(ui, &c.target) { widgets::DOWNLOAD_MARK_W } else { 0.0 };
                     if mark_w > 0.0 {

@@ -1878,7 +1878,7 @@ impl eframe::App for App {
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
-            song: self.current_id().map(str::to_owned),
+            song: self.playing_song(),
             // Autoplay moved on from it, say: its play button starts it again.
             source: self.queue_source.clone().filter(|_| !self.queue.plays_elsewhere()),
             playing: self.playing() || self.buffering,

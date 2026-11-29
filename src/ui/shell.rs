@@ -334,6 +334,8 @@ pub const SIDEBAR_W: f32 = 236.0;
 
 /// The least the player bar's title gets before the thumbs-down makes way for it.
 const MIN_TITLE_W: f32 = 80.0;
+/// The least of an album name the player bar's byline shows after the artists.
+const ALBUM_MIN_W: f32 = 48.0;
 
 /// The least and most the sidebar widens to, the same bounds a theme's own width keeps.
 const SIDEBAR_RANGE: (f32, f32) = (200.0, 300.0);
@@ -1798,35 +1800,56 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
     let show_dislike = app.rating_settings.player_button;
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
-    // How wide the longer of the title and byline really is, buttons excluded.
-    let song_text = track.as_ref().map_or(0.0, |t| {
-        let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
-        width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(width(t.artist_line(), theme::regular(chrome.bar_byline_px)))
-    });
-    let art_x = if song_middle {
-        // The song centred in the bar, never under the transport to its left.
-        let block = art_side + 14.0 + song_text.min((row.width() * 0.3 - 110.0).max(80.0)) + song_tail;
-        let min = if show_dislike { 290.0 } else { 300.0 };
-        (row.center().x - block / 2.0 + art_side / 2.0).max(row.left() + min)
-    } else {
-        row.left() + 30.0
-    };
-    // A record peeking out of the thumbnail takes room before the title.
-    let song_x = art_x + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
+    // How wide the longer of the title and byline really is, buttons excluded: without the
+    // album that follows the artists (see below), and with it when they leave room for some.
+    let (plain_text, album_text) = track.as_ref().map_or((0.0, 0.0), |t| {
+        let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
+        let byline = theme::regular(chrome.bar_byline_px);
+        let artists = width(t.artist_line(), byline.clone());
+        let plain = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(artists);
+        let album = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or(plain, |a| {
+            let before = if t.artists.is_empty() { 0.0 } else { artists + width(" \u{2022} ".to_owned(), byline.clone()) };
+            if before + ALBUM_MIN_W > title_w(f32::INFINITY) { plain } else { plain.max(before + width(a.name.clone(), byline)) }
+        });
+        (plain, album)
+    });
     // The speed button, when shown, takes 44 px.
     let speed_w = if app.tempo_on { 44.0 } else { 0.0 };
-    // Leave room for the right-hand controls even when volume has folded into its icon.
-    let middle_room = row.right() - 240.0 - speed_w - song_tail - song_x;
-    let song_end = song_x + if track.is_some() { song_text.min(title_w(middle_room)) + song_tail } else { 0.0 };
+    // Where the song goes with its text `song_text` wide: (art's middle, text's left, room for
+    // it with the song in the middle, where its buttons end).
+    let place = |song_text: f32| {
+        let art_x = if song_middle {
+            // The song centred in the bar, never under the transport to its left.
+            let block = art_side + 14.0 + song_text.min(title_w(f32::INFINITY)) + song_tail;
+            let min = if show_dislike { 290.0 } else { 300.0 };
+            (row.center().x - block / 2.0 + art_side / 2.0).max(row.left() + min)
+        } else {
+            row.left() + 30.0
+        };
+        // A record peeking out of the thumbnail takes room before the title.
+        let song_x = art_x + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
+        // Leave room for the right-hand controls even when volume has folded into its icon.
+        let middle_room = row.right() - 240.0 - speed_w - song_tail - song_x;
+        let song_end = song_x + if track.is_some() { song_text.min(title_w(middle_room)) + song_tail } else { 0.0 };
+        (art_x, song_x, middle_room, song_end)
+    };
     // Room between the repeat button's edge (plus a gap) and the speed/output/lyrics/queue/expand/
     // mini player buttons. The volume with its slider takes 140 px plus the time; the icon alone, 36.
-    let free = |half: f32| row.right() - 200.0 - speed_w - if song_middle { song_end } else { row.center().x + half + 12.0 };
-    let tight = free(141.0) < 140.0 + time_w;
+    // (Transport tightened, volume folded into its icon, room for the time.)
+    let fits = |song_end: f32| {
+        let free = |half: f32| row.right() - 200.0 - speed_w - if song_middle { song_end } else { row.center().x + half + 12.0 };
+        let tight = free(141.0) < 140.0 + time_w;
+        let half = if tight { 125.0 } else { 141.0 };
+        let compact_vol = free(half) < 140.0 + time_w || chrome.volume_on_hover || chrome.hide_volume;
+        (tight, compact_vol, free(half) >= if compact_vol { 36.0 } else { 140.0 } + time_w)
+    };
+    // The album only takes room that's free: never the volume slider's or the time's.
+    let album_fits = fits(place(album_text).3) == fits(place(plain_text).3);
+    let (art_x, song_x, middle_room, song_end) = place(if album_fits { album_text } else { plain_text });
+    let (tight, compact_vol, time_fits) = fits(song_end);
     let half = if tight { 125.0 } else { 141.0 };
-    let compact_vol = free(half) < 140.0 + time_w;
-    let compact_vol = compact_vol || chrome.volume_on_hover || chrome.hide_volume;
-    let show_time = free(half) >= if compact_vol { 36.0 } else { 140.0 } + time_w && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
+    let show_time = time_fits && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
     // In a narrow window the thumbs-down folds into the song's menu (Dislike is there too)
     // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
     // with the song on the left, where the room depends on the window's width alone. A disliked
@@ -1945,10 +1968,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             ax = x + w;
         } else {
             let full_artists = t.artist_line();
+            let mut cut = false;
             for (i, a) in t.artists.iter().enumerate() {
                 let s = if i + 1 < t.artists.len() { format!("{}, ", a.name) } else { a.name.clone() };
-                let (r, elided) = widgets::text_at_elided(ui, pos2(ax, cy + 2.0), &s, theme::regular(chrome.bar_byline_px), theme::with_alpha(theme::text_dim(), chrome.bar_byline_alpha), (x + w - ax).max(10.0));
+                let (r, elided) = widgets::text_at_elided(ui, pos2(ax, cy + 2.0), &s, byline_font.clone(), byline_color, (x + w - ax).max(10.0));
                 let clipped = elided || (i + 1 < t.artists.len() && r.right() > x + w);
+                cut |= clipped;
                 if let Some(id) = &a.id {
                     let resp = ui.interact(r, ui.scope_id().with(("artist", i)), Sense::click());
                     let resp = named(resp, &a.name).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1966,6 +1991,32 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 ax = r.right();
                 if ax > x + w {
                     break;
+                }
+            }
+            // Then the album, as on the website, when the artists leave room for some of it;
+            // it opens the album (#491). Most videos and episodes have none.
+            if let Some(album) = t.album.as_ref().filter(|a| album_fits && !cut && !a.name.trim().is_empty()) {
+                let sep = if t.artists.is_empty() { "" } else { " \u{2022} " };
+                let sep_w = ui.painter().layout_no_wrap(sep.to_owned(), byline_font.clone(), byline_color).size().x;
+                let room = x + w - ax - sep_w;
+                if room >= ALBUM_MIN_W {
+                    ui.painter().text(pos2(ax, cy + 2.0), Align2::LEFT_TOP, sep, byline_font.clone(), byline_color);
+                    let (r, elided) = widgets::text_at_elided(ui, pos2(ax + sep_w, cy + 2.0), &album.name, byline_font.clone(), byline_color, room);
+                    if let Some(id) = &album.id {
+                        let resp = ui.interact(r, ui.scope_id().with("album"), Sense::click());
+                        let resp = named(resp, &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let resp = if elided { resp.on_hover_text(&album.name) } else { resp };
+                        menu_on.push(resp.clone());
+                        if resp.hovered() {
+                            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text_dim()));
+                        }
+                        if resp.clicked() {
+                            app.actions.push(Action::Open(Target::Album(id.clone())));
+                        }
+                    } else if elided {
+                        ui.interact(r, ui.scope_id().with("album-tip"), Sense::hover()).on_hover_text(&album.name);
+                    }
+                    ax = r.right();
                 }
             }
         }
@@ -2229,7 +2280,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             });
         }
         // Scrolling over the icon still sets the volume.
-        let scroll = if mresp.hovered() { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        let scroll = if mresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
             app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
         }
@@ -2286,7 +2337,7 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
         app.audio.set_volume(((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0));
     }
     if vresp.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
             app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
         }

@@ -1189,7 +1189,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     icon_at(ui, vpos, vglyph, 17.0, theme::lerp_color(theme::text_dim(), theme::text(), vh));
     if vresp.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
             app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
         }
@@ -1513,7 +1513,7 @@ fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
     if lyrics.sync == crate::lyrics::Sync::None {
         return None;
     }
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
     credit_due(app, lyrics, pos - off, off).and(lyrics.unison.clone())
 }
@@ -1571,7 +1571,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         return;
     }
     let playing = app.playing();
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
     let t_ms = (t * 1000.0) as i32;
@@ -1684,7 +1684,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     }
     let full = app.mini.lyric_lines.as_ref().expect("the lyrics were cached above");
     let playing = app.playing();
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
     let t = pos - off;
@@ -1739,7 +1739,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     if let Some(s) = out.seek {
         // A line clicked in the card seeks like one in Now playing: leave any reader
         // scrolling behind, and put the line's time on the player's clock.
-        let at = s + app.lyric_prefs.offset(id, full.provider, full.sync == crate::lyrics::Sync::Word) + app.audio.status.latency().as_secs_f64();
+        let at = s + app.lyric_prefs.offset(id, full.provider, full.sync == crate::lyrics::Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
         app.mini.lyric_view.resume();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
@@ -1885,7 +1885,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         // The right edge sets the volume: no slider in the card's lyrics.
         let zone = Rect::from_min_max(pos2(cr.right() - 36.0, area_top), pos2(cr.right() - 6.0, area_bottom));
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
-        let scroll = if zresp.hovered() { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
             let vol = (app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0);
             app.audio.set_volume(vol);

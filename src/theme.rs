@@ -974,6 +974,7 @@ pub mod icon {
     /// Lucide 0.460's, added to the subset with `airplay` (the font's own codepoints).
     pub const MONITOR_SPEAKER: char = '\u{e210}';
     pub const AIRPLAY: char = '\u{e039}';
+    pub const CAST: char = '\u{e06a}';
     pub const MIC_VOCAL: char = '\u{e349}';
     pub const X: char = '\u{e1b2}';
     pub const HISTORY: char = '\u{e1f5}';

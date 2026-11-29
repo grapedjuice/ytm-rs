@@ -23,7 +23,7 @@ pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
 /// `vgradient` in a cover's shape, so it covers the picture exactly, edges and all: corners
 /// rounded by `cr`, or, as `widgets::paint_remote` draws them, a squircle of `radius`.
 pub fn cover_vgradient(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, top: Color32, bottom: Color32) {
-    shaped_vgradient(painter, rect, cr, radius, rect.y_range(), top, bottom);
+    shaped_wash(painter, rect, cr, radius, rect.y_range(), top, bottom);
 }
 
 /// A darkening over a picture of corner `radius`: `top` from its top edge down to where
@@ -31,36 +31,77 @@ pub fn cover_vgradient(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadi
 /// covers the picture edge to edge in its shape, so it can't begin or end partway down in
 /// a hard line, whatever alphas a theme gives it.
 pub fn picture_wash(painter: &egui::Painter, rect: Rect, radius: f32, ys: egui::Rangef, top: Color32, bottom: Color32) {
-    let (a, b) = (ys.min.clamp(rect.top(), rect.bottom()), ys.max.clamp(rect.top(), rect.bottom()));
-    let r = radius.round().clamp(0.0, 255.0) as u8;
-    for (from, to) in [(rect.top(), a), (a, b), (b, rect.bottom())] {
+    shaped_wash(painter, rect, egui::CornerRadius::same(radius.round().clamp(0.0, 255.0) as u8), radius, ys, top, bottom);
+}
+
+/// `picture_wash` in a cover's shape: corners rounded by `cr`, or, as `widgets::paint_remote`
+/// draws them, a squircle of `radius`.
+fn shaped_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, ys: egui::Rangef, top: Color32, bottom: Color32) {
+    let ctx = painter.ctx();
+    let outline = if crate::preset::active().app.squircle && radius >= 6.0 && cr == egui::CornerRadius::same(cr.nw) {
+        widgets::squircle(rect, radius)
+    } else {
+        // Where the tessellator would put a filled rect, and the picture with it.
+        let mut path = Vec::new();
+        egui::epaint::tessellator::path::rounded_rectangle(&mut path, egui::epaint::RoundedRect::new(egui::emath::GuiRounding::round_to_pixels(rect, ctx.pixels_per_point()), cr));
+        path
+    };
+    // A mesh fills straight between its outline's points, so a hold and a fade can't share
+    // one: the outline is cut into the held top, the fade and the held bottom, each coloured
+    // by its own straight line. Each piece runs a pixel past a cut, where a clip at the cut
+    // hides it and its anti-aliased rim: the pieces meet with no seam.
+    let at = |y: f32| {
+        let t = (y - ys.min) / ys.span().max(1.0);
+        let ch = |a: u8, b: u8| (a as f32 + (b as f32 - a as f32) * t).round().clamp(0.0, 255.0) as u8;
+        Color32::from_rgba_premultiplied(ch(top.r(), bottom.r()), ch(top.g(), bottom.g()), ch(top.b(), bottom.b()), ch(top.a(), bottom.a()))
+    };
+    let (a, b) = (ys.min.max(rect.top()), ys.max.min(rect.bottom()));
+    // Each piece's colour: held, or (`None`) the fade.
+    for (from, to, held) in [(rect.top(), a.min(rect.bottom()), Some(top)), (a, b, None), (b.max(rect.top()), rect.bottom(), Some(bottom))] {
         if to <= from {
             continue;
         }
-        let (first, last) = (from <= rect.top(), to >= rect.bottom());
-        // Rounded only along the picture's own edges, and a pixel past a cut, which the
-        // clip hides: no anti-aliased rim where two pieces meet.
-        let piece = Rect::from_x_y_ranges(rect.x_range(), if first { from } else { from - 1.0 }..=if last { to } else { to + 1.0 });
-        let cr = egui::CornerRadius { nw: if first { r } else { 0 }, ne: if first { r } else { 0 }, sw: if last { r } else { 0 }, se: if last { r } else { 0 } };
-        let clip = Rect::from_x_y_ranges(rect.x_range(), if first { from - 1.0 } else { from }..=if last { to + 1.0 } else { to }).expand2(vec2(1.0, 0.0));
-        shaped_vgradient(&painter.with_clip_rect(painter.clip_rect().intersect(clip)), piece, cr, radius, egui::Rangef::new(a, b), top, bottom);
+        let (cut_top, cut_bottom) = (from > rect.top(), to < rect.bottom());
+        let points = cut(&outline, if cut_top { from - 1.0 } else { f32::NEG_INFINITY }, if cut_bottom { to + 1.0 } else { f32::INFINITY });
+        if points.len() < 3 {
+            continue;
+        }
+        let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), [1, 1], Vec::new());
+        let mut mesh = egui::Mesh::default();
+        tess.tessellate_shape(egui::Shape::convex_polygon(points, Color32::WHITE, egui::Stroke::NONE), &mut mesh);
+        // White in, the colour out; the anti-aliased rim keeps its fade.
+        for v in &mut mesh.vertices {
+            v.color = held.unwrap_or_else(|| at(v.pos.y)).gamma_multiply(v.color.a() as f32 / 255.0);
+        }
+        let clip = Rect::from_x_y_ranges(rect.x_range(), if cut_top { from } else { from - 2.0 }..=if cut_bottom { to } else { to + 2.0 }).expand2(vec2(2.0, 0.0));
+        painter.with_clip_rect(painter.clip_rect().intersect(clip)).add(egui::Shape::mesh(mesh));
     }
 }
 
-/// `cover_vgradient`, `top` down to where `ys` starts and fading to `bottom` where it ends.
-fn shaped_vgradient(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, ys: egui::Rangef, top: Color32, bottom: Color32) {
-    let ctx = painter.ctx();
-    let mut tess = egui::epaint::Tessellator::new(ctx.pixels_per_point(), ctx.tessellation_options(|o| *o), [1, 1], Vec::new());
-    let mut mesh = egui::Mesh::default();
-    let squircle = crate::preset::active().app.squircle && radius >= 6.0 && cr == egui::CornerRadius::same(cr.nw);
-    let shape = if squircle { egui::Shape::convex_polygon(widgets::squircle(rect, radius), Color32::WHITE, egui::Stroke::NONE) } else { egui::epaint::RectShape::filled(rect, cr, Color32::WHITE).into() };
-    tess.tessellate_shape(shape, &mut mesh);
-    // White in, the gradient out; the anti-aliased rim keeps its fade.
-    for v in &mut mesh.vertices {
-        let t = (v.pos.y - ys.min) / ys.span().max(1.0);
-        v.color = theme::lerp_color(top, bottom, t).gamma_multiply(v.color.a() as f32 / 255.0);
+/// The convex outline `points` cut to between `min` and `max` down.
+fn cut(points: &[egui::Pos2], min: f32, max: f32) -> Vec<egui::Pos2> {
+    let mut points = points.to_vec();
+    for (y, keep_below) in [(min, true), (max, false)] {
+        if !y.is_finite() {
+            continue;
+        }
+        // How far inside: a point on the cut is kept, and a crossing is added only between
+        // points strictly either side, so no point comes out twice.
+        let depth = |p: egui::Pos2| if keep_below { p.y - y } else { y - p.y };
+        let mut out = Vec::with_capacity(points.len() + 2);
+        for (i, &p) in points.iter().enumerate() {
+            let q = points[(i + 1) % points.len()];
+            let (dp, dq) = (depth(p), depth(q));
+            if dp >= 0.0 {
+                out.push(p);
+            }
+            if (dp > 0.0 && dq < 0.0) || (dp < 0.0 && dq > 0.0) {
+                out.push(pos2(p.x + (q.x - p.x) * (y - p.y) / (q.y - p.y), y));
+            }
+        }
+        points = out;
     }
-    painter.add(egui::Shape::mesh(mesh));
+    points
 }
 
 /// Horizontal gradient (left colour → right colour) over `rect`.

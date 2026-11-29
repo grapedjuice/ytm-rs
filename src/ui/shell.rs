@@ -519,14 +519,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let x0 = rect.left();
         let room = rect.right() - item.side_margin - 8.0 - (x0 + 48.0 + item.slide);
         let font = if selected { theme::semibold(15.0) } else { theme::regular(15.0) };
-        let mut job = egui::text::LayoutJob::simple_singleline(label.to_owned(), font, Color32::PLACEHOLDER);
-        job.wrap = egui::text::TextWrapping { max_width: room.max(10.0), max_rows: 1, break_anywhere: true, overflow_character: Some('…') };
-        let text = ui.fonts_mut(|f| f.layout_job(job));
+        // Cut at its logical end in a right-to-left language too.
+        let text = widgets::galley_based(ui, label, font, Color32::PLACEHOLDER, room, widgets::ui_base());
+        let full = ((collapsed && !item.rail_labels) || (t < 0.01 && widgets::is_elided(&text, label))).then_some(label);
         // Clicking the page you're on reloads it; say so where that loads anything.
-        if page == p && (matches!(page, Page::Home | Page::Explore) || (logged_in && matches!(page, Page::Library(_)))) {
-            resp = resp.on_hover_text(crate::tr!("nav-refresh-shortcut"));
-        } else if (collapsed && !item.rail_labels) || (t < 0.01 && text.elided) {
-            resp = resp.on_hover_text(label);
+        let refresh = (page == p && (matches!(page, Page::Home | Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| crate::tr!("nav-refresh-shortcut"));
+        match (full, refresh) {
+            (Some(l), Some(r)) => resp = resp.on_hover_text(format!("{l}\n{r}")),
+            (Some(s), None) | (None, Some(s)) => resp = resp.on_hover_text(s),
+            (None, None) => {}
         }
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
@@ -790,6 +791,8 @@ struct Grab {
     from: f32,
     /// The pointer's moved since: only then does the width follow it.
     moved: bool,
+    /// The width changed for it, so it's kept once let go.
+    changed: bool,
 }
 
 fn sidebar_grab_id() -> egui::Id {
@@ -804,7 +807,7 @@ pub fn sidebar_resizing(ctx: &egui::Context) -> bool {
 /// Let go of a drag while the edge isn't drawn (Now Playing over it, full screen): the
 /// width it had is kept.
 pub fn sidebar_resize_settle(app: &App, ctx: &egui::Context) {
-    if !ctx.input(|i| i.pointer.any_down()) && ctx.data_mut(|d| d.remove_temp::<Grab>(sidebar_grab_id())).is_some_and(|g| g.moved) {
+    if !ctx.input(|i| i.pointer.any_down()) && ctx.data_mut(|d| d.remove_temp::<Grab>(sidebar_grab_id())).is_some_and(|g| g.changed) {
         set_sidebar_w(sidebar_w(app, ctx));
         save_sidebar_w(app);
     }
@@ -829,7 +832,7 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         if resp.drag_started()
             && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
-            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, moved: false }));
+            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, ..Grab::default() }));
         }
         // The release frame's move counts too, up to where it was let go.
         let released = resp.drag_stopped().then(|| ctx.input(|i| i.events.iter().rev().find_map(|e| match e {
@@ -845,11 +848,19 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
             let now = sidebar_w(app, ctx);
             let w = now + (p.x - g.off - x);
             if g.moved && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
+                // Pulled past what the window has room for, it stays as wide as it was
+                // dragged before (a width kept for when Up next closes).
+                let was = DRAGGED_W.load(Ordering::Relaxed);
                 set_sidebar_w(w);
+                if (sidebar_w(app, ctx) - now).abs() > 0.1 {
+                    g.changed = true;
+                } else {
+                    DRAGGED_W.store(was, Ordering::Relaxed);
+                }
             }
             ctx.data_mut(|d| d.insert_temp(grab, g));
         }
-        if !resp.dragged() && ctx.data_mut(|d| d.remove_temp::<Grab>(grab)).is_some_and(|g| g.moved) {
+        if !resp.dragged() && ctx.data_mut(|d| d.remove_temp::<Grab>(grab)).is_some_and(|g| g.changed) {
             // As wide as it ended up, not as far as the pointer went past the window's room.
             set_sidebar_w(sidebar_w(app, ctx));
             save_sidebar_w(app);

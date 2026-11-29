@@ -2706,9 +2706,17 @@ impl Backend {
                 Ok((source, self.resolve_from(source, video_id, false).await?))
             }
             // visionOS answers the same for a video that's gone, one blocked where the
-            // user is (#373), and an episode of a podcast added by RSS. The signed-in web
-            // player gets one try: it may play the first two, and has the episode's feed.
+            // user is (#373), a Made for Kids track, and an episode of a podcast added by RSS.
+            // Try iOS Producer first (plays Made for Kids without sign-in or JS cipher), then
+            // fall back to the signed-in web player / yt-dlp.
             Err(e) if not_available(&e) => {
+                match self.resolve_from(Source::IosProducer, video_id, false).await {
+                    Ok(s) => {
+                        log::info!("{video_id}: visionOS said {e}; IosProducer plays it");
+                        return Ok((Source::IosProducer, s));
+                    }
+                    Err(kids_err) => log::info!("{video_id}: iOS Producer failed ({kids_err:#})"),
+                }
                 let Some(session) = self.api.account().filter(|_| !web_refused) else { return Err(e) };
                 match self.signed_in_retry(&session, video_id, best).await {
                     Ok(found) => {
@@ -2733,8 +2741,10 @@ impl Backend {
     /// episode plays from its feed, and a song it plays comes from it with Premium, else
     /// from yt-dlp. A video that's gone costs that one request, as it did before.
     async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, best: bool) -> anyhow::Result<(Source, ResolvedStream)> {
-        if let Some(feed) = session.feed(&self.http(), &self.jsc, video_id).await? {
-            return Ok((Source::Feed, self.feed_stream(feed).await?));
+        match session.feed(&self.http(), &self.jsc, video_id).await {
+            Ok(Some(feed)) => return Ok((Source::Feed, self.feed_stream(feed).await?)),
+            Ok(None) => {}
+            Err(e) => log::info!("{video_id}: web player: {e:#}"),
         }
         let source = if self.is_premium(session).await { Source::WebMusic } else { Source::YtDlp };
         Ok((source, self.resolve_from(source, video_id, !best && source == Source::WebMusic).await?))
@@ -2768,6 +2778,10 @@ impl Backend {
         };
         Ok(match source {
             Source::VisionOs => plain(self.visionos_stream(video_id, opus).await?, innertube::UA),
+            Source::IosProducer => {
+                let vd = self.api.visitor_data(false).await?;
+                plain(innertube::ios_producer_audio_stream(&self.http(), video_id, &vd).await?, innertube::IOS_PRODUCER_UA)
+            }
             Source::VisionOsHls => {
                 let s = self.visionos_hls(video_id).await?;
                 let (starts, urls) = s.segments.into_iter().unzip();
@@ -2983,6 +2997,7 @@ enum Source {
     VisionOs,
     /// The visionOS player's HLS segments: where its file URLs are cut off at 1 MiB.
     VisionOsHls,
+    IosProducer,
     WebMusic,
     /// An RSS podcast episode's file, which the web player finds without Premium.
     Feed,

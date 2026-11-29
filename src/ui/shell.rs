@@ -26,10 +26,9 @@ pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
 /// it covers it edge to edge and can't begin or end partway down in a line.
 pub fn picture_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius, radius: f32, ys: egui::Rangef, top: f32, bottom: f32) {
     let (low, high) = (top.min(bottom).clamp(0.0, 1.0), top.max(bottom).clamp(0.0, 1.0));
-    // Two coats: `low` all over, then the rest of the way to `high` from a two-texel ramp the
-    // GPU stretches over `ys` and holds past its ends, exact on any mesh:
-    // (1 - low)(1 - rest) = 1 - high.
-    let rest = if high >= 1.0 { 1.0 } else { (high - low) / (1.0 - low) };
+    if high <= 0.0 {
+        return;
+    }
     let squircle = crate::preset::active().app.squircle && radius >= 6.0 && cr == egui::CornerRadius::same(cr.nw);
     // Where the picture really is: a filled rect goes on whole pixels.
     let shape = if squircle { rect } else { egui::emath::GuiRounding::round_to_pixels(rect, painter.ctx().pixels_per_point()) };
@@ -37,28 +36,26 @@ pub fn picture_wash(painter: &egui::Painter, rect: Rect, cr: egui::CornerRadius,
         let s = (y - ys.min) / ys.span().max(1.0);
         0.25 + 0.5 * if top > bottom { s } else { 1.0 - s }
     };
+    // `high` times a ramp the GPU stretches over `ys` and holds past its ends, so it's exact
+    // on any mesh: down the ramp's right column it goes from white to clear, down its left it
+    // stays white, and across it the fade's low end comes out at `low / high`.
+    let u = 0.75 - 0.5 * low / high;
     let ramp = ramp_texture(painter.ctx());
-    let solid = Rect::from_min_max(pos2(0.5, 0.25), pos2(0.5, 0.25));
-    let fade = Rect::from_x_y_ranges(0.5..=0.5, v(shape.top())..=v(shape.bottom()));
-    for (alpha, uv) in [(low, solid), (rest, fade)] {
-        if alpha <= 0.0 {
-            continue;
-        }
-        if squircle {
-            widgets::paint_squircle_image(painter, ramp.id(), rect, radius, uv, theme::shade(alpha));
-        } else {
-            painter.add(egui::epaint::RectShape::filled(rect, cr, theme::shade(alpha)).with_texture(ramp.id(), uv));
-        }
+    let uv = Rect::from_x_y_ranges(u..=u, v(shape.top())..=v(shape.bottom()));
+    if squircle {
+        widgets::paint_squircle_image(painter, ramp.id(), rect, radius, uv, theme::shade(high));
+    } else {
+        painter.add(egui::epaint::RectShape::filled(rect, cr, theme::shade(high)).with_texture(ramp.id(), uv));
     }
 }
 
-/// White over clear, two texels tall, for `picture_wash`.
+/// White, except its bottom right texel clear, for `picture_wash`.
 fn ramp_texture(ctx: &egui::Context) -> egui::TextureHandle {
     let id = egui::Id::unique("picture-wash-ramp");
     if let Some(t) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
         return t;
     }
-    let t = ctx.load_texture("picture-wash-ramp", egui::ColorImage::new([1, 2], vec![Color32::WHITE, Color32::TRANSPARENT]), egui::TextureOptions::LINEAR);
+    let t = ctx.load_texture("picture-wash-ramp", egui::ColorImage::new([2, 2], vec![Color32::WHITE, Color32::WHITE, Color32::WHITE, Color32::TRANSPARENT]), egui::TextureOptions::LINEAR);
     ctx.data_mut(|d| d.insert_temp(id, t.clone()));
     t
 }

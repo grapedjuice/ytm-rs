@@ -1423,7 +1423,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
     // to the banner's top edge instead of starting there in a hard line.
-    let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]);
+    let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
     super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, wash, from, to);
     let base = hero.left_bottom() + vec2(28.0, -30.0);

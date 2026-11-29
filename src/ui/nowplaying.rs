@@ -1167,7 +1167,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         super::mini::toggle_mute(app, ui);
     }
     if vresp.hovered() || mute.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
             app.audio.set_volume((app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0));
         }

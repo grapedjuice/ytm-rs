@@ -1562,6 +1562,11 @@ impl View {
         // Reader scrolling.
         let hovered = ui.rect_contains_pointer(rect);
         let mut wheel = if hovered && !single { ui.input(|i| i.smooth_scroll_delta.y) } else { 0.0 };
+        // Taken here, as a scroll area takes it, so nothing under it scrolls too and a
+        // middle-click autoscroll sees it scrolls.
+        if wheel != 0.0 && max_scroll > 0.0 {
+            ui.input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+        }
         // A finger drags them too, as egui's scroll areas let it, and a flick coasts on.
         // Under the lines, which take only taps: a tap still jumps to its line.
         if !single && ui.input(|i| i.has_touch_screen()) {
@@ -1584,7 +1589,9 @@ impl View {
             }
             animating = true;
         }
-        if wheel != 0.0 {
+        // Not for a nudge too small to see, an autoscroll asking whether this scrolls: it's
+        // taken above, and the lines stay put (centred credits past the end too).
+        if wheel != 0.0 && !super::autoscroll::probing(ui.ctx()) {
             self.scroll_top = (self.scroll_top - wheel).clamp(0.0, max_scroll);
             self.user_until = f.now + USER_SCROLL_RESUME;
             self.scrolls.clear();

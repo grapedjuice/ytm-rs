@@ -419,6 +419,14 @@ settings-file-lyrics-desc = Downloaded songs carry the lyrics you see for them, 
 settings-file-lyrics-synced = Timed
 settings-file-lyrics-plain = Words only
 settings-file-lyrics-off = None
+settings-file-format = File format
+settings-file-format-desc = For songs downloaded from now on. AAC plays almost everywhere. Opus sounds a little better at the same size, but some players and devices don't play it.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = When a song has no Opus
+settings-no-opus-desc = A few songs only come as AAC.
+settings-no-opus-aac = Save it as AAC
+settings-no-opus-skip = Skip it
 
 ## Network
 

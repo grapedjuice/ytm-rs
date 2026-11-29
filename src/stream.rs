@@ -206,8 +206,9 @@ impl Shared {
     pub fn from_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
         let total = data.len() as u64;
         let data = Bytes::from(data);
-        // Saved songs are AAC (downloads take that stream).
-        let shared = Self::new(total, duration_ms, loudness_db, false, false);
+        // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
+        let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
+        let shared = Self::new(total, duration_ms, loudness_db, opus, false);
         let n = shared.inner.lock().unwrap().blocks.len();
         let blocks: Vec<Option<Bytes>> = (0..n).map(|i| Some(data.slice(block_start(i) as usize..block_start(i + 1).min(total) as usize))).collect();
         {

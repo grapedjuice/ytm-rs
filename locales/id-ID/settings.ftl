@@ -417,6 +417,14 @@ settings-file-lyrics-desc = Lagu yang diunduh membawa lirik yang kamu lihat untu
 settings-file-lyrics-synced = Tersinkron
 settings-file-lyrics-plain = Teks saja
 settings-file-lyrics-off = Tidak ada
+settings-file-format = Format file
+settings-file-format-desc = Untuk lagu yang diunduh mulai sekarang. AAC bisa diputar hampir di mana saja. Opus terdengar sedikit lebih baik dengan ukuran yang sama, tetapi beberapa pemutar dan perangkat tidak bisa memutarnya.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Jika lagu tidak punya Opus
+settings-no-opus-desc = Beberapa lagu hanya ada dalam AAC.
+settings-no-opus-aac = Simpan sebagai AAC
+settings-no-opus-skip = Lewati
 
 
 ## Network

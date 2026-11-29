@@ -353,6 +353,14 @@ settings-file-lyrics-desc = 下载的歌曲会带上你看到的歌词，方便�
 settings-file-lyrics-synced = 带时间轴
 settings-file-lyrics-plain = 仅歌词
 settings-file-lyrics-off = 无
+settings-file-format = 文件格式
+settings-file-format-desc = 用于今后下载的歌曲。AAC 几乎在哪都能播放。Opus 在同样大小下音质稍好，但有些播放器和设备无法播放。
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = 歌曲没有 Opus 时
+settings-no-opus-desc = 少数歌曲只有 AAC。
+settings-no-opus-aac = 保存为 AAC
+settings-no-opus-skip = 跳过
 
 ## Network
 

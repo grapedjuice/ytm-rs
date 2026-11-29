@@ -15,6 +15,17 @@ use crate::locale::ENGLISH;
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
+/// The audio format a stream is picked in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Want {
+    /// To play: whichever sounds best, Opus or AAC.
+    Play,
+    /// A download saved as .m4a: AAC only.
+    Aac,
+    /// A download saved as .opus: Opus first, AAC where the song has none.
+    Opus,
+}
+
 pub struct Stream {
     pub url: String,
     pub size: u64,
@@ -73,22 +84,22 @@ pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::R
         .await?)
 }
 
-/// `opus`: Opus (itag 251, about 130-160 kbps) when the song has it, else AAC.
-pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, opus: bool) -> anyhow::Result<Stream> {
+/// Opus (itag 251, about 130-160 kbps) when the song has it and `want` takes it, else AAC.
+pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, want: Want) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &VISIONOS).await?;
-    pick_audio(&resp, video_id, opus, "visionOS")
+    pick_audio(&resp, video_id, want, "visionOS")
 }
 
 /// [`audio_stream`] as iOS Producer, for a Made for Kids song (see [`IOS_PRODUCER`]).
 pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await?;
-    pick_audio(&resp, video_id, false, "iOS Producer")
+    pick_audio(&resp, video_id, Want::Aac, "iOS Producer")
 }
 
-fn pick_audio(resp: &Value, video_id: &str, opus: bool, client_label: &str) -> anyhow::Result<Stream> {
-    // Opus in WebM (251) when asked for; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
+fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
+    // Opus in WebM (251) when it's wanted; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let itags: &[u64] = if opus { &[251, 140, 139] } else { &[140, 139] };
+    let itags: &[u64] = if want == Want::Aac { &[140, 139] } else { &[251, 140, 139] };
     itags
         .iter()
         .find_map(|itag| {
@@ -325,9 +336,9 @@ mod tests {
                 ]
             }
         });
-        let opus = pick_audio(&resp, "seTbuUPzwFw", true, "visionOS").unwrap();
+        let opus = pick_audio(&resp, "seTbuUPzwFw", Want::Play, "visionOS").unwrap();
         assert_eq!((opus.url.as_str(), opus.size, opus.opus), ("https://a/251", 2_200_000, true));
-        let aac = pick_audio(&resp, "seTbuUPzwFw", false, "iOS Producer").unwrap();
+        let aac = pick_audio(&resp, "seTbuUPzwFw", Want::Aac, "iOS Producer").unwrap();
         assert_eq!((aac.url.as_str(), aac.size, aac.opus), ("https://a/139", 1_126_625, false));
     }
 }

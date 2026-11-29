@@ -153,10 +153,15 @@ jobs:
       - name: Install libraries
         run: |
           sudo apt-get update
-          sudo apt-get install -y libssl-dev libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev dpkg-dev
+          sudo apt-get install -y libasound2-dev libgtk-3-dev libwebkit2gtk-4.1-dev libxdo-dev libayatana-appindicator3-dev libdbus-1-dev dpkg-dev
 
       - name: Build
         run: cargo build --release --locked
+
+      # OpenSSL is built in (Cargo.toml, #496): a system libssl.so.3 it needed would keep
+      # the AppImage from starting where there's none.
+      - name: Check it doesn't link the system's OpenSSL
+        run: "! readelf -d target/release/ytm-rs | grep -E 'NEEDED.*lib(ssl|crypto)'"
 
       # The installer tarball: the binary, install.sh with the launcher and icon it
       # installs, README and LICENSE. The portable one: the binary, the marker that makes

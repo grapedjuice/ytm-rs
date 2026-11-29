@@ -32,7 +32,7 @@ esac
 
 pacman -Syu --noconfirm --needed \
   base-devel git rust pkgconf clang cmake nasm \
-  openssl alsa-lib gtk3 webkit2gtk-4.1 \
+  perl alsa-lib gtk3 webkit2gtk-4.1 \
   libayatana-appindicator dbus zstd
 
 # makepkg refuses to run as root. Use the checkout's UID so its build
@@ -52,11 +52,9 @@ arch=('x86_64')
 url='https://github.com/grapedjuice/ytm-rs'
 license=('GPL-3.0-only')
 # The libraries it links. The tray's appindicator is loaded at run time.
-# libssl.so and libcrypto.so: makepkg turns them into the major version the app was
-# linked against here (libssl.so=4-64), so pacman refuses the package on a system with
-# an older OpenSSL instead of installing one that can't start (#331).
+# OpenSSL is built into the app (#496), so it doesn't depend on the system's (#331).
 # desktop-file-utils builds the MIME cache that `ytm-rs://` links are found through.
-depends=('alsa-lib' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'dbus' 'openssl' 'libssl.so' 'libcrypto.so' 'desktop-file-utils')
+depends=('alsa-lib' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'dbus' 'desktop-file-utils')
 optdepends=('libpulse: Recognize song, through its parec')
 options=('!debug')
 

@@ -791,6 +791,9 @@ struct Grab {
     from: f32,
     /// The pointer's moved since: only then does the width follow it.
     moved: bool,
+    /// Where the width last followed it: a pointer held still doesn't widen it into room
+    /// that opens meanwhile (Up next going).
+    last: f32,
     /// The width changed for it, so it's kept once let go.
     changed: bool,
 }
@@ -832,7 +835,7 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         if resp.drag_started()
             && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
-            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, ..Grab::default() }));
+            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, last: p.x, ..Grab::default() }));
         }
         // The release frame's move counts too, up to where it was let go.
         let released = resp.drag_stopped().then(|| ctx.input(|i| i.events.iter().rev().find_map(|e| match e {
@@ -845,9 +848,11 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
             // Only once the pointer moves: an edge held still, while the window or Up next
             // changes the room, doesn't pin the width it has then.
             g.moved |= (p.x - g.from).abs() > 0.5;
+            let step = g.moved && p.x != g.last;
+            g.last = p.x;
             let now = sidebar_w(app, ctx);
             let w = now + (p.x - g.off - x);
-            if g.moved && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
+            if step && (w.clamp(SIDEBAR_RANGE.0, SIDEBAR_RANGE.1) - now).abs() > 0.1 {
                 // Pulled past what the window has room for, it stays as wide as it was
                 // dragged before (a width kept for when Up next closes).
                 let was = DRAGGED_W.load(Ordering::Relaxed);

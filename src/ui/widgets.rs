@@ -1768,7 +1768,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
-    if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+    if !rl.hover_menu || super::mobile_layout(ui.ctx()) || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
         menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
         if rl.hover_menu {

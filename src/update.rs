@@ -127,6 +127,9 @@ pub fn is_nightly(version: &str) -> bool {
 /// beside the exe, or on Linux `install.sh` its `install.txt`), or on macOS runs from
 /// an app bundle that isn't the portable one, so it's safe to update in place.
 pub fn installed() -> bool {
+    if cfg!(any(target_os = "android", target_os = "ios", feature = "mobile")) {
+        return false;
+    }
     if std::env::var_os("YTM_UPDATE_FORCE").is_some() {
         return true;
     }

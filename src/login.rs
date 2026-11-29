@@ -46,7 +46,7 @@ impl Site {
         }
     }
 
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", target_os = "ios"))]
     fn start(self) -> &'static str {
         match self {
             Site::Google => "https://accounts.google.com/ServiceLogin?service=youtube&continue=https%3A%2F%2Fmusic.youtube.com%2F",
@@ -55,7 +55,7 @@ impl Site {
     }
 
     /// Where the flow lands once signed in.
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", target_os = "ios"))]
     fn home(self) -> &'static str {
         match self {
             Site::Google => "https://music.youtube.com/",
@@ -161,7 +161,7 @@ pub fn normalize_tv_addr(raw: &str) -> Option<String> {
 /// 2. JSON array (`[{"name": ..., "value": ..., "domain": ...}]`)
 /// 3. cURL (`-H 'cookie: ...'`, `-b '...'`) or fetch (`"cookie": "..."`)
 /// 4. Raw `Cookie:` header (`SAPISID=...; SID=...`) or Spotify `sp_dc` value
-#[cfg_attr(all(feature = "desktop", not(test)), allow(dead_code))]
+#[cfg_attr(all(any(feature = "desktop", target_os = "ios"), not(test)), allow(dead_code))]
 pub fn parse_cookie_input(site: Site, raw: &str) -> Result<String, &'static str> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -229,14 +229,14 @@ pub fn parse_cookie_input(site: Site, raw: &str) -> Result<String, &'static str>
     Ok(cookie)
 }
 
-#[cfg_attr(all(feature = "desktop", not(test)), allow(dead_code))]
+#[cfg_attr(all(any(feature = "desktop", target_os = "ios"), not(test)), allow(dead_code))]
 fn looks_like_netscape(s: &str) -> bool {
     s.contains("# Netscape HTTP Cookie File")
         || s.contains("#HttpOnly_")
         || s.lines().any(|l| !l.trim_start().starts_with('#') && l.split('\t').count() >= 7)
 }
 
-#[cfg_attr(all(feature = "desktop", not(test)), allow(dead_code))]
+#[cfg_attr(all(any(feature = "desktop", target_os = "ios"), not(test)), allow(dead_code))]
 fn format_pairs(site: Site, pairs: &[String]) -> Result<String, &'static str> {
     if pairs.is_empty() {
         return Err(match site {
@@ -253,7 +253,7 @@ fn format_pairs(site: Site, pairs: &[String]) -> Result<String, &'static str> {
     }
 }
 
-#[cfg_attr(all(feature = "desktop", not(test)), allow(dead_code))]
+#[cfg_attr(all(any(feature = "desktop", target_os = "ios"), not(test)), allow(dead_code))]
 fn find_cookie_value<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
     cookie.split(';').find_map(|kv| {
         let (k, v) = kv.trim().split_once('=')?;
@@ -261,7 +261,7 @@ fn find_cookie_value<'a>(cookie: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-#[cfg_attr(all(feature = "desktop", not(test)), allow(dead_code))]
+#[cfg_attr(all(any(feature = "desktop", target_os = "ios"), not(test)), allow(dead_code))]
 fn extract_from_curl_or_header(raw: &str) -> String {
     let trimmed = raw.trim();
     // Search for `-H 'cookie: ...'`, `-b '...'`, or `"cookie": "..."` inside cURL / fetch snippets.
@@ -686,6 +686,12 @@ pub fn active_lan() -> Option<(Site, String)> {
 #[allow(dead_code)]
 pub fn cancel() {}
 
+#[cfg(feature = "desktop")]
+#[allow(dead_code)]
+pub fn submit_local(_raw: &str) -> Result<(), String> {
+    Err("Local sign-in submission is unavailable in desktop mode.".to_owned())
+}
+
 // ------------------------------------------------------------------ QR encoder (Versions 1..=4, ECC L, Byte mode)
 
 /// Generate a QR code square matrix (`(side, modules)` in row-major order, `true` = dark)
@@ -981,9 +987,352 @@ fn qr_penalty(grid: &[bool], size: usize) -> i32 {
     score + k * 10
 }
 
-// ------------------------------------------------------------------ webOS TV LAN companion
+// ------------------------------------------------------------------ iOS native WKWebView sheet
 
-#[cfg(not(feature = "desktop"))]
+#[cfg(all(not(feature = "desktop"), target_os = "ios"))]
+mod ios_webview {
+    use std::cell::OnceCell;
+    use std::path::PathBuf;
+    use std::ptr::NonNull;
+    use std::sync::Mutex;
+
+    use block2::RcBlock;
+    use dispatch2::{DispatchQueue, MainThreadBound};
+    use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::{AnyObject, NSObject, ProtocolObject};
+    use objc2::{ClassType, DeclaredClass, MainThreadOnly, Message, define_class, extern_class, extern_methods, msg_send, sel};
+    use objc2_core_foundation::CGRect;
+    use objc2_foundation::{MainThreadMarker, NSArray, NSHTTPCookie, NSObjectProtocol, NSString, NSURL, NSURLRequest};
+    use objc2_ui_kit::{
+        UIAdaptivePresentationControllerDelegate, UIApplication, UIBarButtonItem, UIBarButtonSystemItem, UIColor, UINavigationController,
+        UIPresentationController, UIResponder, UIView, UIViewAutoresizing, UIViewController, UIWindowScene,
+    };
+    use objc2_web_kit::{WKNavigation, WKNavigationDelegate, WKWebViewConfiguration, WKWebsiteDataStore};
+
+    use super::{Outcome, Site, domain_matches};
+
+    #[link(name = "WebKit", kind = "framework")]
+    unsafe extern "C" {}
+
+    /// Mobile Safari user agent so Google renders its mobile sign-in flow cleanly without
+    /// embedded-webview rejections or Chrome device-bound session credentials.
+    const MOBILE_SAFARI_UA: &str =
+        "Mozilla/5.0 (iPhone; CPU iPhone OS 18_4 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.4 Mobile/15E148 Safari/604.1";
+
+    extern_class!(
+        #[unsafe(super(UIView, UIResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[derive(Debug, PartialEq, Eq, Hash)]
+        pub struct WKWebView;
+    );
+
+    unsafe impl NSObjectProtocol for WKWebView {}
+
+    #[allow(non_snake_case)]
+    impl WKWebView {
+        extern_methods!(
+            #[unsafe(method(initWithFrame:configuration:))]
+            #[unsafe(method_family = init)]
+            pub unsafe fn initWithFrame_configuration(
+                this: Allocated<Self>,
+                frame: CGRect,
+                configuration: &WKWebViewConfiguration,
+            ) -> Retained<Self>;
+
+            #[unsafe(method(configuration))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn configuration(&self) -> Retained<WKWebViewConfiguration>;
+
+            #[unsafe(method(setNavigationDelegate:))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn setNavigationDelegate(&self, navigation_delegate: Option<&ProtocolObject<dyn WKNavigationDelegate>>);
+
+            #[unsafe(method(loadRequest:))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn loadRequest(&self, request: &NSURLRequest) -> Option<Retained<WKNavigation>>;
+
+            #[unsafe(method(URL))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn URL(&self) -> Option<Retained<NSURL>>;
+
+            #[unsafe(method(setCustomUserAgent:))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn setCustomUserAgent(&self, custom_user_agent: Option<&NSString>);
+
+            #[unsafe(method(setAllowsBackForwardNavigationGestures:))]
+            #[unsafe(method_family = none)]
+            pub unsafe fn setAllowsBackForwardNavigationGestures(&self, value: bool);
+        );
+    }
+
+    type DoneCb = Box<dyn FnOnce(Outcome) + Send + 'static>;
+
+    struct LoginIvars {
+        site: Site,
+        done: Mutex<Option<DoneCb>>,
+        webview: OnceCell<Retained<WKWebView>>,
+    }
+
+    define_class!(
+        #[unsafe(super(UIViewController, UIResponder, NSObject))]
+        #[thread_kind = MainThreadOnly]
+        #[ivars = LoginIvars]
+        struct YtmLoginController;
+
+        unsafe impl NSObjectProtocol for YtmLoginController {}
+
+        unsafe impl WKNavigationDelegate for YtmLoginController {}
+
+        unsafe impl UIAdaptivePresentationControllerDelegate for YtmLoginController {
+            #[unsafe(method(presentationControllerDidDismiss:))]
+            fn presentation_controller_did_dismiss(&self, _controller: &UIPresentationController) {
+                self.finish(Outcome::Cancelled, false);
+            }
+        }
+
+        impl YtmLoginController {
+            #[unsafe(method(onCancel:))]
+            fn on_cancel(&self, _sender: Option<&AnyObject>) {
+                self.finish(Outcome::Cancelled, true);
+            }
+
+            #[unsafe(method(webView:didCommitNavigation:))]
+            fn did_commit_navigation(&self, webview: &WKWebView, _navigation: Option<&WKNavigation>) {
+                self.maybe_check_cookies(webview);
+            }
+
+            #[unsafe(method(webView:didFinishNavigation:))]
+            fn did_finish_navigation(&self, webview: &WKWebView, _navigation: Option<&WKNavigation>) {
+                self.maybe_check_cookies(webview);
+            }
+        }
+    );
+
+    static ACTIVE: Mutex<Option<MainThreadBound<Retained<YtmLoginController>>>> = Mutex::new(None);
+
+    impl YtmLoginController {
+        fn new(site: Site, done: DoneCb, mtm: MainThreadMarker) -> Retained<Self> {
+            let this = mtm.alloc::<Self>().set_ivars(LoginIvars {
+                site,
+                done: Mutex::new(Some(done)),
+                webview: OnceCell::new(),
+            });
+            // SAFETY: `UIViewController::init` is the standard designated initializer when no nib is used.
+            unsafe { msg_send![super(this), init] }
+        }
+
+        fn finish(&self, outcome: Outcome, dismiss: bool) {
+            let cb = self.ivars().done.lock().unwrap().take();
+            if cb.is_none() {
+                return;
+            }
+            *ACTIVE.lock().unwrap() = None;
+            if let Some(wv) = self.ivars().webview.get() {
+                // SAFETY: clearing weak delegate before dismissal.
+                unsafe { wv.setNavigationDelegate(None) };
+            }
+            if dismiss {
+                self.dismissViewControllerAnimated_completion(true, None);
+            }
+            if let Some(cb) = cb {
+                cb(outcome);
+            }
+        }
+
+        fn maybe_check_cookies(&self, webview: &WKWebView) {
+            if self.ivars().done.lock().unwrap().is_none() {
+                return;
+            }
+            // SAFETY: `URL` is a standard WKWebView getter on the main thread.
+            let url = unsafe { webview.URL() }
+                .and_then(|u| u.absoluteString())
+                .map(|s| s.to_string())
+                .unwrap_or_default();
+            let site = self.ivars().site;
+            let on_home = match site {
+                Site::Google => {
+                    url.starts_with(site.home())
+                        || url.starts_with("https://m.youtube.com")
+                        || url.starts_with("https://www.youtube.com")
+                }
+                Site::Spotify => url.starts_with(site.home()),
+            };
+            if !on_home {
+                return;
+            }
+            let vc = self.retain();
+            let block = RcBlock::new(move |cookies_ptr: NonNull<NSArray<NSHTTPCookie>>| {
+                let target_host = match site {
+                    Site::Google => "music.youtube.com",
+                    Site::Spotify => "open.spotify.com",
+                };
+                // SAFETY: WebKit invokes the completion handler on the main thread with a valid NSArray.
+                let cookies = unsafe { cookies_ptr.as_ref() };
+                let mut matched = Vec::new();
+                for cookie in cookies.iter() {
+                    let domain = cookie.domain().to_string();
+                    if domain_matches(target_host, &domain) {
+                        let name = cookie.name().to_string();
+                        let value = cookie.value().to_string();
+                        if !name.is_empty() {
+                            matched.push((name, value));
+                        }
+                    }
+                }
+                if let Some((_, session_val)) = matched.iter().find(|(k, v)| k == site.session_cookie() && !v.is_empty()) {
+                    let cookie_out = match site {
+                        Site::Spotify => session_val.clone(),
+                        Site::Google => matched
+                            .iter()
+                            .map(|(k, v)| format!("{k}={v}"))
+                            .collect::<Vec<_>>()
+                            .join("; "),
+                    };
+                    vc.finish(Outcome::Cookie(cookie_out), true);
+                }
+            });
+            // SAFETY: reading cookies from the webview's non-persistent cookie store on the main thread.
+            unsafe {
+                webview.configuration().websiteDataStore().httpCookieStore().getAllCookies(&block);
+            }
+        }
+    }
+
+    fn top_view_controller(mtm: MainThreadMarker) -> Option<Retained<UIViewController>> {
+        let app = UIApplication::sharedApplication(mtm);
+        let mut root: Option<Retained<UIViewController>> = None;
+        #[allow(deprecated)]
+        if let Some(w) = app.keyWindow() {
+            root = w.rootViewController();
+        }
+        if root.is_none() {
+            for scene in app.connectedScenes() {
+                if scene.isKindOfClass(UIWindowScene::class()) {
+                    // SAFETY: `isKindOfClass` verified `scene` is a `UIWindowScene`.
+                    let ws = unsafe { Retained::cast_unchecked::<UIWindowScene>(scene) };
+                    if let Some(w) = ws.keyWindow()
+                        && let Some(r) = w.rootViewController()
+                    {
+                        root = Some(r);
+                        break;
+                    }
+                    for w in ws.windows() {
+                        if let Some(r) = w.rootViewController() {
+                            root = Some(r);
+                            break;
+                        }
+                    }
+                    if root.is_some() {
+                        break;
+                    }
+                }
+            }
+        }
+        #[allow(deprecated)]
+        if root.is_none() {
+            for w in app.windows() {
+                if let Some(r) = w.rootViewController() {
+                    root = Some(r);
+                    break;
+                }
+            }
+        }
+        let mut presenter = root?;
+        while let Some(next) = presenter.presentedViewController() {
+            presenter = next;
+        }
+        Some(presenter)
+    }
+
+    pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+        let done: DoneCb = Box::new(done);
+        DispatchQueue::main().exec_async(move || {
+            let Some(mtm) = MainThreadMarker::new() else {
+                done(Outcome::Failed("iOS sign-in must run on the main thread.".to_owned()));
+                return;
+            };
+            let Some(presenter) = top_view_controller(mtm) else {
+                done(Outcome::Failed("No active iOS window for sign-in.".to_owned()));
+                return;
+            };
+            let Some(start_url) = NSURL::URLWithString(&NSString::from_str(site.start())) else {
+                done(Outcome::Failed("Invalid sign-in URL.".to_owned()));
+                return;
+            };
+
+            let vc = YtmLoginController::new(site, done, mtm);
+            vc.setTitle(Some(&NSString::from_str(site.title())));
+
+            let cancel_btn = unsafe {
+                UIBarButtonItem::initWithBarButtonSystemItem_target_action(
+                    mtm.alloc(),
+                    UIBarButtonSystemItem::Cancel,
+                    Some(vc.as_ref()),
+                    Some(sel!(onCancel:)),
+                )
+            };
+            vc.navigationItem().setLeftBarButtonItem(Some(&cancel_btn));
+
+            let Some(view) = vc.view() else {
+                vc.finish(Outcome::Failed("Could not create sign-in view.".to_owned()), false);
+                return;
+            };
+            view.setBackgroundColor(Some(&UIColor::blackColor()));
+
+            // SAFETY: configuring an ephemeral WKWebView on the main thread.
+            let webview = unsafe {
+                let config = WKWebViewConfiguration::new(mtm);
+                let data_store = WKWebsiteDataStore::nonPersistentDataStore(mtm);
+                config.setWebsiteDataStore(&data_store);
+                let wv = WKWebView::initWithFrame_configuration(mtm.alloc(), view.bounds(), &config);
+                wv.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
+                wv.setAllowsBackForwardNavigationGestures(true);
+                wv.setCustomUserAgent(Some(&NSString::from_str(MOBILE_SAFARI_UA)));
+                wv.setNavigationDelegate(Some(ProtocolObject::from_ref(&*vc)));
+                view.addSubview(&wv);
+                let req = NSURLRequest::requestWithURL(&start_url);
+                let _ = wv.loadRequest(&req);
+                wv
+            };
+            let _ = vc.ivars().webview.set(webview);
+
+            let nav = UINavigationController::initWithRootViewController(mtm.alloc(), &vc);
+            if let Some(pc) = nav.presentationController() {
+                // SAFETY: `vc` implements `UIAdaptivePresentationControllerDelegate` and is retained by `nav`.
+                unsafe { pc.setDelegate(Some(ProtocolObject::from_ref(&*vc))) };
+            }
+            *ACTIVE.lock().unwrap() = Some(MainThreadBound::new(vc.clone(), mtm));
+            presenter.presentViewController_animated_completion(&nav, true, None);
+        });
+    }
+
+    pub fn active_lan() -> Option<(Site, String)> {
+        None
+    }
+
+    #[allow(dead_code)]
+    pub fn cancel() {
+        DispatchQueue::main().exec_async(|| {
+            let Some(mtm) = MainThreadMarker::new() else { return };
+            let active = ACTIVE.lock().unwrap().take();
+            if let Some(bound) = active {
+                bound.into_inner(mtm).finish(Outcome::Cancelled, true);
+            }
+        });
+    }
+
+    #[allow(dead_code)]
+    pub fn submit_local(_raw: &str) -> Result<(), String> {
+        Err("Sign-in uses the built-in WebView on iOS.".to_owned())
+    }
+}
+
+#[cfg(all(not(feature = "desktop"), target_os = "ios"))]
+pub use ios_webview::{active_lan, cancel, spawn, submit_local};
+
+// ------------------------------------------------------------------ webOS TV / Android LAN companion
+
+#[cfg(all(not(feature = "desktop"), not(target_os = "ios")))]
 mod lan {
     use std::io::{Read, Write};
     use std::net::{TcpListener, TcpStream, UdpSocket};
@@ -1000,6 +1349,7 @@ mod lan {
         site: Site,
         url: String,
         cancel: Arc<AtomicBool>,
+        pending: Arc<Mutex<Option<String>>>,
     }
 
     static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
@@ -1014,6 +1364,17 @@ mod lan {
         }
     }
 
+    pub fn submit_local(raw: &str) -> Result<(), String> {
+        let (site, pending) = {
+            let guard = ACTIVE.lock().unwrap();
+            let active = guard.as_ref().ok_or_else(|| "Sign-in prompt is no longer active.".to_owned())?;
+            (active.site, Arc::clone(&active.pending))
+        };
+        let cookie = parse_cookie_input(site, raw).map_err(str::to_owned)?;
+        *pending.lock().unwrap() = Some(cookie);
+        Ok(())
+    }
+
     pub fn spawn(site: Site, _profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
         let listener = match TcpListener::bind(("0.0.0.0", TV_PORT)).or_else(|_| TcpListener::bind(("0.0.0.0", 0))) {
             Ok(l) => l,
@@ -1026,13 +1387,19 @@ mod lan {
         let ip = local_ip().unwrap_or_else(|| "127.0.0.1".to_owned());
         let url = format!("http://{ip}:{port}/");
         let cancel_flag = Arc::new(AtomicBool::new(false));
-        *ACTIVE.lock().unwrap() = Some(Active { site, url: url.clone(), cancel: cancel_flag.clone() });
+        let pending = Arc::new(Mutex::new(None));
+        *ACTIVE.lock().unwrap() = Some(Active {
+            site,
+            url: url.clone(),
+            cancel: cancel_flag.clone(),
+            pending: Arc::clone(&pending),
+        });
         log::info!("TV LAN sign-in ({}) listening at {url}", site.title());
 
         let done = Arc::new(Mutex::new(Some(done)));
         let done_thread = done.clone();
         let spawned = std::thread::Builder::new().name("login".into()).spawn(move || {
-            let outcome = serve(listener, site, port, &ip, &cancel_flag);
+            let outcome = serve(listener, site, port, &ip, &cancel_flag, &pending);
             *ACTIVE.lock().unwrap() = None;
             if let Some(d) = done_thread.lock().unwrap().take() {
                 d(outcome);
@@ -1053,7 +1420,7 @@ mod lan {
         Some(sock.local_addr().ok()?.ip().to_string())
     }
 
-    fn serve(listener: TcpListener, site: Site, port: u16, ip: &str, cancel: &AtomicBool) -> Outcome {
+    fn serve(listener: TcpListener, site: Site, port: u16, ip: &str, cancel: &AtomicBool, pending: &Mutex<Option<String>>) -> Outcome {
         if listener.set_nonblocking(true).is_err() {
             return Outcome::Failed("LAN sign-in socket error".to_owned());
         }
@@ -1069,6 +1436,9 @@ mod lan {
         let deadline = Instant::now() + TIMEOUT;
 
         while Instant::now() < deadline && !cancel.load(Ordering::Relaxed) {
+            if let Some(cookie) = pending.lock().unwrap().take() {
+                return Outcome::Cookie(cookie);
+            }
             if let Some(u) = &udp {
                 if last_bcast.elapsed() >= Duration::from_secs(2) {
                     let _ = u.send_to(announce.as_bytes(), ("255.255.255.255", TV_PORT));
@@ -1241,8 +1611,8 @@ mod lan {
     }
 }
 
-#[cfg(not(feature = "desktop"))]
-pub use lan::{active_lan, cancel, spawn};
+#[cfg(all(not(feature = "desktop"), not(target_os = "ios")))]
+pub use lan::{active_lan, cancel, spawn, submit_local};
 
 #[cfg(test)]
 mod tests {

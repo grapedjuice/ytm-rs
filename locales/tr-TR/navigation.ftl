@@ -2,6 +2,7 @@
 
 nav-explore = Keşfet
 nav-library = Kitaplık
+nav-profile = Profil
 nav-library-section = Kitaplık › { $tab }
 nav-playlists = Çalma listeleri
 nav-community-playlists = Topluluk çalma listeleri

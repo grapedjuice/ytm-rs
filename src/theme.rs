@@ -265,8 +265,10 @@ pub fn open_in_editor(path: &std::path::Path) {
     let cmd = std::process::Command::new("notepad").arg(path).spawn();
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg("-t").arg(path).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     let cmd = std::process::Command::new("xdg-open").arg(path).spawn();
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let cmd: std::io::Result<std::process::Child> = Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "editor not available on mobile"));
     if let Err(e) = cmd {
         log::warn!("theme file: couldn't open {}: {e}", path.display());
     }
@@ -1464,7 +1466,23 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/System/Library/Fonts/Apple Symbols.ttf", 0),
 ];
 
-#[cfg(all(unix, not(target_os = "macos")))]
+#[cfg(target_os = "ios")]
+const CANDIDATES: &[(&str, u32)] = &[
+    ("/System/Library/Fonts/Core/SFUI.ttf", 0),
+    ("/System/Library/Fonts/LanguageSupport/PingFang.ttc", 0),
+    ("/System/Library/Fonts/Core/HiraginoSans.ttc", 0),
+    ("/System/Library/Fonts/Core/AppleSDGothicNeo.ttc", 0),
+];
+
+#[cfg(target_os = "android")]
+const CANDIDATES: &[(&str, u32)] = &[
+    ("/system/fonts/Roboto-Regular.ttf", 0),
+    ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
+    ("/system/fonts/DroidSansFallback.ttf", 0),
+    ("/system/fonts/NotoSansSymbols-Regular-Subsetted.ttf", 0),
+];
+
+#[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
 const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/noto/NotoSans-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf", 0),
@@ -1704,7 +1722,7 @@ pub fn install_style(ctx: &egui::Context) {
         // touchpad, instead of pulling past them and springing back (#190). Not on macOS:
         // there the trackpad's scrolling reaches egui untouched, and egui stretches it
         // past the ends as macOS itself does. Macs have no touch screens.
-        s.spacing.scroll.kinetic.rubber_band = cfg!(target_os = "macos");
+        s.spacing.scroll.kinetic.rubber_band = cfg!(any(target_os = "macos", target_os = "ios"));
         if crate::preset::active().app.hide_scrollbars {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
@@ -1822,7 +1840,7 @@ mod tests {
     }
 
     /// How far past the top a page goes while a finger pulls it down from there and holds.
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     fn pulled_past_top(styled: bool) -> f32 {
         use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, TouchDeviceId, TouchId, TouchPhase, pos2, vec2};
         let ctx = egui::Context::default();
@@ -1859,7 +1877,7 @@ mod tests {
         past
     }
 
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
     #[test]
     fn a_finger_doesnt_pull_a_page_past_its_top() {
         assert_eq!(pulled_past_top(true), 0.0);

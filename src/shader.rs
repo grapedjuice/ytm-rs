@@ -4,13 +4,18 @@
 //! crossfade. Everything runs in one fragment pass over a 64×64 texture. The same
 //! shader is written twice: GLSL for OpenGL, WGSL for wgpu (see renderer.rs).
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
+#[cfg(any(feature = "desktop", feature = "webos"))]
+use std::sync::OnceLock;
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 use eframe::glow::{self, HasContext};
 
 use crate::art::{Art, SIZE};
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const FRAGMENT: &str = r#"
 precision highp float;
 uniform sampler2D u_a;
@@ -101,6 +106,7 @@ void main() {
 }
 "#;
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const VERTEX: &str = r#"
 OUT vec2 v_uv;
 void main() {
@@ -113,7 +119,7 @@ void main() {
 "#;
 
 /// [`VERTEX`] and [`FRAGMENT`] in WGSL, for wgpu; keep the two in step.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 const WGSL: &str = r#"
 struct U {
   blend: f32,
@@ -230,6 +236,7 @@ pub struct Params {
     pub alpha: f32,
 }
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 struct Gl {
     program: glow::Program,
     vao: glow::VertexArray,
@@ -241,10 +248,11 @@ struct Gl {
     loc: [Option<glow::UniformLocation>; 13],
 }
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const UNIFORMS: [&str; 13] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution", "u_contrast", "u_dither", "u_rotate", "u_alpha"];
 
 /// The wgpu side, kept in egui-wgpu's callback resources.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 struct Wgpu {
     pipeline: wgpu::RenderPipeline,
     tex: [wgpu::Texture; 2],
@@ -257,7 +265,7 @@ struct Wgpu {
     cur: usize,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 struct WgpuDraw {
     uniforms: wgpu::Buffer,
     /// Bind group `i` samples `tex[i]` as the current art and the other as the previous.
@@ -265,22 +273,23 @@ struct WgpuDraw {
 }
 
 /// More than the background is ever drawn in one frame.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 const WGPU_DRAWS: usize = 8;
 
 #[derive(Clone)]
 pub struct Background {
+    #[cfg(any(feature = "desktop", feature = "webos"))]
     gl: Arc<Mutex<Option<Gl>>>,
     pending: Arc<Mutex<Option<Art>>>,
     /// A video's picture, replacing the current art with no crossfade.
     live: Arc<Mutex<Option<Art>>>,
     /// Drawn through wgpu, whose state lives with the renderer (`gl` stays empty).
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", feature = "mobile"))]
     wgpu: bool,
 }
 
 impl Background {
-    #[cfg(feature = "desktop")]
+    #[cfg(any(feature = "desktop", feature = "mobile"))]
     pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
@@ -373,9 +382,16 @@ impl Background {
             upload_wgpu(&rs.queue, t, &idle);
         }
         rs.renderer.write().callback_resources.insert(Wgpu { pipeline, tex, draws, next: 0, cur: 0 });
-        Self { gl: Default::default(), pending: Default::default(), live: Default::default(), wgpu: true }
+        Self {
+            #[cfg(any(feature = "desktop", feature = "webos"))]
+            gl: Default::default(),
+            pending: Default::default(),
+            live: Default::default(),
+            wgpu: true,
+        }
     }
 
+    #[cfg(any(feature = "desktop", feature = "webos"))]
     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
         let version = eframe::egui_glow::ShaderVersion::get(gl);
         anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");
@@ -428,7 +444,7 @@ impl Background {
                 gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc }))),
                 pending: Default::default(),
                 live: Default::default(),
-                #[cfg(feature = "desktop")]
+                #[cfg(any(feature = "desktop", feature = "mobile"))]
                 wgpu: false,
             };
             // Both slots start with the idle backdrop.
@@ -451,53 +467,58 @@ impl Background {
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, p: Params) {
-        #[cfg(feature = "desktop")]
+        #[cfg(any(feature = "desktop", feature = "mobile"))]
         if self.wgpu {
             painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, WgpuPaint { pending: self.pending.clone(), live: self.live.clone(), rect, p, draw: Default::default() }));
+            #[cfg(any(feature = "desktop", feature = "webos"))]
             return;
         }
-        let (gl_state, pending, live) = (self.gl.clone(), self.pending.clone(), self.live.clone());
-        let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
-            let gl = painter.gl();
-            let mut guard = gl_state.lock().unwrap();
-            let Some(s) = guard.as_mut() else { return };
-            unsafe {
-                if let Some(art) = pending.lock().unwrap().take() {
-                    // New art goes into the other slot; the app animates `blend` 0→1.
-                    s.cur ^= 1;
-                    upload(gl, s.tex[s.cur], &art);
+        #[cfg(any(feature = "desktop", feature = "webos"))]
+        {
+            let (gl_state, pending, live) = (self.gl.clone(), self.pending.clone(), self.live.clone());
+            let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+                let gl = painter.gl();
+                let mut guard = gl_state.lock().unwrap();
+                let Some(s) = guard.as_mut() else { return };
+                unsafe {
+                    if let Some(art) = pending.lock().unwrap().take() {
+                        // New art goes into the other slot; the app animates `blend` 0→1.
+                        s.cur ^= 1;
+                        upload(gl, s.tex[s.cur], &art);
+                    }
+                    if let Some(art) = live.lock().unwrap().take() {
+                        upload(gl, s.tex[s.cur], &art);
+                    }
+                    gl.use_program(Some(s.program));
+                    gl.bind_vertex_array(Some(s.vao));
+                    let [a, b, blend, time, intensity, scale, saturation, dim, resolution, contrast, dither, rotate, alpha] = s.loc.each_ref();
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(s.tex[s.cur]));
+                    gl.uniform_1_i32(a.as_ref(), 0);
+                    gl.active_texture(glow::TEXTURE1);
+                    gl.bind_texture(glow::TEXTURE_2D, Some(s.tex[s.cur ^ 1]));
+                    gl.uniform_1_i32(b.as_ref(), 1);
+                    gl.active_texture(glow::TEXTURE0);
+                    gl.uniform_1_f32(blend.as_ref(), p.blend);
+                    gl.uniform_1_f32(time.as_ref(), p.time);
+                    gl.uniform_1_f32(intensity.as_ref(), p.intensity);
+                    gl.uniform_1_f32(scale.as_ref(), p.scale);
+                    gl.uniform_1_f32(saturation.as_ref(), p.saturation);
+                    gl.uniform_1_f32(dim.as_ref(), p.dim);
+                    gl.uniform_1_f32(contrast.as_ref(), p.contrast);
+                    gl.uniform_1_f32(dither.as_ref(), p.dither);
+                    gl.uniform_1_f32(rotate.as_ref(), p.rotate);
+                    gl.uniform_1_f32(alpha.as_ref(), p.alpha);
+                    let vp = info.viewport_in_pixels();
+                    gl.uniform_2_f32(resolution.as_ref(), vp.width_px as f32, vp.height_px as f32);
+                    gl.draw_arrays(glow::TRIANGLES, 0, 3);
                 }
-                if let Some(art) = live.lock().unwrap().take() {
-                    upload(gl, s.tex[s.cur], &art);
-                }
-                gl.use_program(Some(s.program));
-                gl.bind_vertex_array(Some(s.vao));
-                let [a, b, blend, time, intensity, scale, saturation, dim, resolution, contrast, dither, rotate, alpha] = s.loc.each_ref();
-                gl.active_texture(glow::TEXTURE0);
-                gl.bind_texture(glow::TEXTURE_2D, Some(s.tex[s.cur]));
-                gl.uniform_1_i32(a.as_ref(), 0);
-                gl.active_texture(glow::TEXTURE1);
-                gl.bind_texture(glow::TEXTURE_2D, Some(s.tex[s.cur ^ 1]));
-                gl.uniform_1_i32(b.as_ref(), 1);
-                gl.active_texture(glow::TEXTURE0);
-                gl.uniform_1_f32(blend.as_ref(), p.blend);
-                gl.uniform_1_f32(time.as_ref(), p.time);
-                gl.uniform_1_f32(intensity.as_ref(), p.intensity);
-                gl.uniform_1_f32(scale.as_ref(), p.scale);
-                gl.uniform_1_f32(saturation.as_ref(), p.saturation);
-                gl.uniform_1_f32(dim.as_ref(), p.dim);
-                gl.uniform_1_f32(contrast.as_ref(), p.contrast);
-                gl.uniform_1_f32(dither.as_ref(), p.dither);
-                gl.uniform_1_f32(rotate.as_ref(), p.rotate);
-                gl.uniform_1_f32(alpha.as_ref(), p.alpha);
-                let vp = info.viewport_in_pixels();
-                gl.uniform_2_f32(resolution.as_ref(), vp.width_px as f32, vp.height_px as f32);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
-            }
-        });
-        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+            });
+            painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+        }
     }
 
+    #[cfg(any(feature = "desktop", feature = "webos"))]
     pub fn destroy(&self, gl: &glow::Context) {
         if let Some(s) = self.gl.lock().unwrap().take() {
             unsafe {
@@ -511,7 +532,7 @@ impl Background {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 struct WgpuPaint {
     pending: Arc<Mutex<Option<Art>>>,
     live: Arc<Mutex<Option<Art>>>,
@@ -521,7 +542,7 @@ struct WgpuPaint {
     draw: std::sync::atomic::AtomicUsize,
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
     fn prepare(
         &self,
@@ -559,7 +580,7 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 fn upload_wgpu(queue: &wgpu::Queue, tex: &wgpu::Texture, art: &Art) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
@@ -572,6 +593,7 @@ fn upload_wgpu(queue: &wgpu::Queue, tex: &wgpu::Texture, art: &Art) {
 /// Into the texture's existing storage. Making it anew for each cover (and each frame of
 /// a music video's picture) has drivers keep the old storage while frames still in flight
 /// use it, which NVIDIA's on Linux may not give back (#107).
+#[cfg(any(feature = "desktop", feature = "webos"))]
 unsafe fn upload(gl: &glow::Context, tex: glow::Texture, art: &Art) {
     unsafe {
         gl.bind_texture(glow::TEXTURE_2D, Some(tex));
@@ -586,6 +608,7 @@ unsafe fn upload(gl: &glow::Context, tex: glow::Texture, art: &Art) {
 /// own region is touched, at a fraction of its pixels, and nothing runs in a frame that
 /// isn't drawn. OpenGL only: wgpu can't read the frame it's in the middle of drawing, so
 /// panels there keep their plain tint (see [`glass_ready`]).
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const GLASS_VERTEX: &str = r#"
 OUT vec2 v_uv;
 void main() {
@@ -595,6 +618,7 @@ void main() {
 }
 "#;
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const GLASS_HEAD: &str = r#"
 precision highp float;
 IN vec2 v_uv;
@@ -605,6 +629,7 @@ uniform vec2 u_step;
 vec4 at(vec2 uv) { return texture(u_tex, clamp(uv, u_src.xy, u_src.zw)); }
 "#;
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const GLASS_DOWN: &str = r#"
 void main() {
   vec2 uv = mix(u_src.xy, u_src.zw, v_uv);
@@ -615,6 +640,7 @@ void main() {
 }
 "#;
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const GLASS_UP: &str = r#"
 void main() {
   vec2 uv = mix(u_src.xy, u_src.zw, v_uv);
@@ -630,6 +656,7 @@ void main() {
 }
 "#;
 
+#[cfg(any(feature = "desktop", feature = "webos"))]
 const GLASS_SHOW: &str = r#"
 uniform vec2 u_size;
 uniform float u_radius;
@@ -665,225 +692,248 @@ pub struct Frost {
     pub fade: f32,
 }
 
-const LEVELS: usize = 6;
+#[cfg(any(feature = "desktop", feature = "webos"))]
+mod glass_impl {
+    use super::*;
 
-struct GlassProgram {
-    program: glow::Program,
-    tex: Option<glow::UniformLocation>,
-    src: Option<glow::UniformLocation>,
-    step: Option<glow::UniformLocation>,
-}
+    const LEVELS: usize = 6;
 
-struct GlassGl {
-    down: GlassProgram,
-    up: GlassProgram,
-    show: GlassProgram,
-    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright.
-    show_loc: [Option<glow::UniformLocation>; 7],
-    vao: glow::VertexArray,
-    fbo: glow::Framebuffer,
-    tex: [glow::Texture; LEVELS],
-    /// The window's size the textures were made for.
-    size: [i32; 2],
-}
-
-static GLASS: OnceLock<Mutex<Option<GlassGl>>> = OnceLock::new();
-static GLASS_ON: AtomicBool = AtomicBool::new(true);
-
-/// Settings › Appearance: frosted panels on or off.
-pub fn set_glass_on(on: bool) {
-    GLASS_ON.store(on, Ordering::Relaxed);
-}
-
-/// Whether panels are really frosted now. If not, they stay opaque enough to read over
-/// what's behind them.
-pub fn glass_ready() -> bool {
-    GLASS_ON.load(Ordering::Relaxed) && GLASS.get().is_some_and(|g| g.lock().unwrap().is_some())
-}
-
-/// Make the programs. Failing only leaves panels with their plain tint.
-pub fn install_glass(gl: &glow::Context) {
-    if std::env::var_os("YTM_NO_GLASS").is_some() {
-        return;
+    struct GlassProgram {
+        program: glow::Program,
+        tex: Option<glow::UniformLocation>,
+        src: Option<glow::UniformLocation>,
+        step: Option<glow::UniformLocation>,
     }
-    match make_glass(gl) {
-        Ok(g) => {
-            let _ = GLASS.set(Mutex::new(Some(g)));
+
+    struct GlassGl {
+        down: GlassProgram,
+        up: GlassProgram,
+        show: GlassProgram,
+        /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright.
+        show_loc: [Option<glow::UniformLocation>; 7],
+        vao: glow::VertexArray,
+        fbo: glow::Framebuffer,
+        tex: [glow::Texture; LEVELS],
+        /// The window's size the textures were made for.
+        size: [i32; 2],
+    }
+
+    static GLASS: OnceLock<Mutex<Option<GlassGl>>> = OnceLock::new();
+    static GLASS_ON: AtomicBool = AtomicBool::new(true);
+
+    /// Settings › Appearance: frosted panels on or off.
+    pub fn set_glass_on(on: bool) {
+        GLASS_ON.store(on, Ordering::Relaxed);
+    }
+
+    /// Whether panels are really frosted now. If not, they stay opaque enough to read over
+    /// what's behind them.
+    pub fn glass_ready() -> bool {
+        GLASS_ON.load(Ordering::Relaxed) && GLASS.get().is_some_and(|g| g.lock().unwrap().is_some())
+    }
+
+    /// Make the programs. Failing only leaves panels with their plain tint.
+    pub fn install_glass(gl: &glow::Context) {
+        if std::env::var_os("YTM_NO_GLASS").is_some() {
+            return;
         }
-        Err(e) => log::warn!("frosted glass unavailable: {e:#}"),
+        match make_glass(gl) {
+            Ok(g) => {
+                let _ = GLASS.set(Mutex::new(Some(g)));
+            }
+            Err(e) => log::warn!("frosted glass unavailable: {e:#}"),
+        }
     }
-}
 
-pub fn destroy_glass(gl: &glow::Context) {
-    if let Some(g) = GLASS.get().and_then(|g| g.lock().unwrap().take()) {
+    pub fn destroy_glass(gl: &glow::Context) {
+        if let Some(g) = GLASS.get().and_then(|g| g.lock().unwrap().take()) {
+            unsafe {
+                gl.delete_program(g.down.program);
+                gl.delete_program(g.up.program);
+                gl.delete_program(g.show.program);
+                gl.delete_vertex_array(g.vao);
+                gl.delete_framebuffer(g.fbo);
+                for t in g.tex {
+                    gl.delete_texture(t);
+                }
+            }
+        }
+    }
+
+    fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
+        let version = eframe::egui_glow::ShaderVersion::get(gl);
+        anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");
+        let header = format!("{}\n#define IN in\n#define OUT out\n", version.version_declaration());
         unsafe {
-            gl.delete_program(g.down.program);
-            gl.delete_program(g.up.program);
-            gl.delete_program(g.show.program);
-            gl.delete_vertex_array(g.vao);
-            gl.delete_framebuffer(g.fbo);
-            for t in g.tex {
-                gl.delete_texture(t);
+            let program = |frag: &str| -> anyhow::Result<GlassProgram> {
+                let p = gl.create_program().map_err(anyhow::Error::msg)?;
+                let mut shaders = Vec::new();
+                for (kind, src) in [(glow::VERTEX_SHADER, format!("{header}{GLASS_VERTEX}")), (glow::FRAGMENT_SHADER, format!("{header}{GLASS_HEAD}{frag}"))] {
+                    let s = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
+                    gl.shader_source(s, &src);
+                    gl.compile_shader(s);
+                    anyhow::ensure!(gl.get_shader_compile_status(s), "glass shader: {}", gl.get_shader_info_log(s));
+                    gl.attach_shader(p, s);
+                    shaders.push(s);
+                }
+                gl.link_program(p);
+                anyhow::ensure!(gl.get_program_link_status(p), "glass link: {}", gl.get_program_info_log(p));
+                for s in shaders {
+                    gl.detach_shader(p, s);
+                    gl.delete_shader(s);
+                }
+                Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), step: gl.get_uniform_location(p, "u_step") })
+            };
+            let (down, up, show) = (program(GLASS_DOWN)?, program(GLASS_UP)?, program(GLASS_SHOW)?);
+            let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright"].map(|n| gl.get_uniform_location(show.program, n));
+            let vao = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
+            let fbo = gl.create_framebuffer().map_err(anyhow::Error::msg)?;
+            let mut tex = Vec::new();
+            for _ in 0..LEVELS {
+                let t = gl.create_texture().map_err(anyhow::Error::msg)?;
+                gl.bind_texture(glow::TEXTURE_2D, Some(t));
+                for (p, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
+                    gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
+                }
+                tex.push(t);
             }
+            Ok(GlassGl { down, up, show, show_loc, vao, fbo, tex: tex.try_into().map_err(|_| anyhow::anyhow!("textures"))?, size: [0, 0] })
         }
     }
-}
 
-fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
-    let version = eframe::egui_glow::ShaderVersion::get(gl);
-    anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");
-    let header = format!("{}\n#define IN in\n#define OUT out\n", version.version_declaration());
-    unsafe {
-        let program = |frag: &str| -> anyhow::Result<GlassProgram> {
-            let p = gl.create_program().map_err(anyhow::Error::msg)?;
-            let mut shaders = Vec::new();
-            for (kind, src) in [(glow::VERTEX_SHADER, format!("{header}{GLASS_VERTEX}")), (glow::FRAGMENT_SHADER, format!("{header}{GLASS_HEAD}{frag}"))] {
-                let s = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
-                gl.shader_source(s, &src);
-                gl.compile_shader(s);
-                anyhow::ensure!(gl.get_shader_compile_status(s), "glass shader: {}", gl.get_shader_info_log(s));
-                gl.attach_shader(p, s);
-                shaders.push(s);
-            }
-            gl.link_program(p);
-            anyhow::ensure!(gl.get_program_link_status(p), "glass link: {}", gl.get_program_info_log(p));
-            for s in shaders {
-                gl.detach_shader(p, s);
-                gl.delete_shader(s);
-            }
-            Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), step: gl.get_uniform_location(p, "u_step") })
-        };
-        let (down, up, show) = (program(GLASS_DOWN)?, program(GLASS_UP)?, program(GLASS_SHOW)?);
-        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright"].map(|n| gl.get_uniform_location(show.program, n));
-        let vao = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
-        let fbo = gl.create_framebuffer().map_err(anyhow::Error::msg)?;
-        let mut tex = Vec::new();
-        for _ in 0..LEVELS {
-            let t = gl.create_texture().map_err(anyhow::Error::msg)?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(t));
-            for (p, v) in [(glow::TEXTURE_MIN_FILTER, glow::LINEAR), (glow::TEXTURE_MAG_FILTER, glow::LINEAR), (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE), (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE)] {
-                gl.tex_parameter_i32(glow::TEXTURE_2D, p, v as i32);
-            }
-            tex.push(t);
-        }
-        Ok(GlassGl { down, up, show, show_loc, vao, fbo, tex: tex.try_into().map_err(|_| anyhow::anyhow!("textures"))?, size: [0, 0] })
+    /// Frost what's already been drawn behind `rect`. Does nothing when glass isn't available.
+    pub fn frost(painter: &egui::Painter, rect: egui::Rect, f: Frost) {
+        frost_bright(painter, rect, f, 1.0);
     }
-}
 
-/// Frost what's already been drawn behind `rect`. Does nothing when glass isn't available.
-pub fn frost(painter: &egui::Painter, rect: egui::Rect, f: Frost) {
-    frost_bright(painter, rect, f, 1.0);
-}
-
-/// `frost`, with `brightness()` in the filter too.
-pub fn frost_bright(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32) {
-    if f.opacity <= 0.0 || f.look[0] <= 0.0 || !glass_ready() {
-        return;
-    }
-    let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
-        let gl = painter.gl();
-        let Some(lock) = GLASS.get() else { return };
-        let mut guard = lock.lock().unwrap();
-        let Some(g) = guard.as_mut() else { return };
-        unsafe { draw_frost(gl, g, &info, f, bright) };
-    });
-    painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
-}
-
-unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32) {
-    unsafe {
-        let [sw, sh] = info.screen_size_px.map(|v| v as i32);
-        if sw <= 0 || sh <= 0 {
+    /// `frost`, with `brightness()` in the filter too.
+    pub fn frost_bright(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32) {
+        if f.opacity <= 0.0 || f.look[0] <= 0.0 || !glass_ready() {
             return;
         }
-        if g.size != [sw, sh] {
-            // Textures follow the window: half, a quarter, ... of it. Under 2 MB at 1080p.
-            g.size = [sw, sh];
-            for (i, t) in g.tex.iter().enumerate() {
-                gl.bind_texture(glow::TEXTURE_2D, Some(*t));
-                gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, (sw >> (i + 1)).max(1), (sh >> (i + 1)).max(1), 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+        let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+            let gl = painter.gl();
+            let Some(lock) = GLASS.get() else { return };
+            let mut guard = lock.lock().unwrap();
+            let Some(g) = guard.as_mut() else { return };
+            unsafe { draw_frost(gl, g, &info, f, bright) };
+        });
+        painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
+    }
+
+    unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32) {
+        unsafe {
+            let [sw, sh] = info.screen_size_px.map(|v| v as i32);
+            if sw <= 0 || sh <= 0 {
+                return;
             }
-        }
-        let vp = info.viewport_in_pixels();
-        let sigma = (f.look[0] * info.pixels_per_point).max(1.0);
-        // Each level about doubles the blur; the sample distance covers what's in between.
-        let n = ((sigma / 1.5).log2().ceil() as i32).clamp(1, LEVELS as i32 - 1) as usize;
-        let offset = (sigma / (1.5 * (1u32 << (n - 1)) as f32)).clamp(0.6, 2.0);
-        let pad = (sigma * 2.5) as i32 + (2 << n);
-        // The region to read, with room around it so its edges have something to blur with,
-        // on a grid so every level lines up.
-        let snap = 1 << n;
-        let x0 = ((vp.left_px - pad).max(0) / snap) * snap;
-        let y0 = ((vp.from_bottom_px - pad).max(0) / snap) * snap;
-        let x1 = (((vp.left_px + vp.width_px + pad).min(sw) + snap - 1) / snap * snap).min(sw);
-        let y1 = (((vp.from_bottom_px + vp.height_px + pad).min(sh) + snap - 1) / snap * snap).min(sh);
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
-        // Level `i`'s region and its texture's size.
-        let lv = |i: usize| (x0 >> (i + 1), y0 >> (i + 1), (x1 >> (i + 1)).max((x0 >> (i + 1)) + 1), (y1 >> (i + 1)).max((y0 >> (i + 1)) + 1));
-        let tex_size = |i: usize| ((sw >> (i + 1)).max(1) as f32, (sh >> (i + 1)).max(1) as f32);
-        let src_box = |i: usize| {
-            let (a, b, c, d) = lv(i);
-            let (w, h) = tex_size(i);
-            [a as f32 / w, b as f32 / h, c as f32 / w, d as f32 / h]
-        };
-        gl.disable(glow::SCISSOR_TEST);
-        gl.disable(glow::BLEND);
-        gl.bind_vertex_array(Some(g.vao));
-        gl.active_texture(glow::TEXTURE0);
-        gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(g.fbo));
-        gl.framebuffer_texture_2d(glow::DRAW_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(g.tex[0]), 0);
-        let (a, b, c, d) = lv(0);
-        gl.blit_framebuffer(x0, y0, x1, y1, a, b, c, d, glow::COLOR_BUFFER_BIT, glow::LINEAR);
-        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(g.fbo));
-        let set = |p: &GlassProgram, src: [f32; 4], step: [f32; 2]| {
-            gl.use_program(Some(p.program));
-            gl.uniform_1_i32(p.tex.as_ref(), 0);
-            gl.uniform_4_f32(p.src.as_ref(), src[0], src[1], src[2], src[3]);
-            gl.uniform_2_f32(p.step.as_ref(), step[0], step[1]);
-        };
-        // Down...
-        for i in 1..n {
-            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(g.tex[i]), 0);
-            let (a, b, c, d) = lv(i);
-            gl.viewport(a, b, c - a, d - b);
-            gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i - 1]));
-            let (w, h) = tex_size(i - 1);
-            set(&g.down, src_box(i - 1), [offset / w, offset / h]);
+            if g.size != [sw, sh] {
+                // Textures follow the window: half, a quarter, ... of it. Under 2 MB at 1080p.
+                g.size = [sw, sh];
+                for (i, t) in g.tex.iter().enumerate() {
+                    gl.bind_texture(glow::TEXTURE_2D, Some(*t));
+                    gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, (sw >> (i + 1)).max(1), (sh >> (i + 1)).max(1), 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+                }
+            }
+            let vp = info.viewport_in_pixels();
+            let sigma = (f.look[0] * info.pixels_per_point).max(1.0);
+            // Each level about doubles the blur; the sample distance covers what's in between.
+            let n = ((sigma / 1.5).log2().ceil() as i32).clamp(1, LEVELS as i32 - 1) as usize;
+            let offset = (sigma / (1.5 * (1u32 << (n - 1)) as f32)).clamp(0.6, 2.0);
+            let pad = (sigma * 2.5) as i32 + (2 << n);
+            // The region to read, with room around it so its edges have something to blur with,
+            // on a grid so every level lines up.
+            let snap = 1 << n;
+            let x0 = ((vp.left_px - pad).max(0) / snap) * snap;
+            let y0 = ((vp.from_bottom_px - pad).max(0) / snap) * snap;
+            let x1 = (((vp.left_px + vp.width_px + pad).min(sw) + snap - 1) / snap * snap).min(sw);
+            let y1 = (((vp.from_bottom_px + vp.height_px + pad).min(sh) + snap - 1) / snap * snap).min(sh);
+            if x1 <= x0 || y1 <= y0 {
+                return;
+            }
+            // Level `i`'s region and its texture's size.
+            let lv = |i: usize| (x0 >> (i + 1), y0 >> (i + 1), (x1 >> (i + 1)).max((x0 >> (i + 1)) + 1), (y1 >> (i + 1)).max((y0 >> (i + 1)) + 1));
+            let tex_size = |i: usize| ((sw >> (i + 1)).max(1) as f32, (sh >> (i + 1)).max(1) as f32);
+            let src_box = |i: usize| {
+                let (a, b, c, d) = lv(i);
+                let (w, h) = tex_size(i);
+                [a as f32 / w, b as f32 / h, c as f32 / w, d as f32 / h]
+            };
+            gl.disable(glow::SCISSOR_TEST);
+            gl.disable(glow::BLEND);
+            gl.bind_vertex_array(Some(g.vao));
+            gl.active_texture(glow::TEXTURE0);
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(g.fbo));
+            gl.framebuffer_texture_2d(glow::DRAW_FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(g.tex[0]), 0);
+            let (a, b, c, d) = lv(0);
+            gl.blit_framebuffer(x0, y0, x1, y1, a, b, c, d, glow::COLOR_BUFFER_BIT, glow::LINEAR);
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(g.fbo));
+            let set = |p: &GlassProgram, src: [f32; 4], step: [f32; 2]| {
+                gl.use_program(Some(p.program));
+                gl.uniform_1_i32(p.tex.as_ref(), 0);
+                gl.uniform_4_f32(p.src.as_ref(), src[0], src[1], src[2], src[3]);
+                gl.uniform_2_f32(p.step.as_ref(), step[0], step[1]);
+            };
+            // Down...
+            for i in 1..n {
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(g.tex[i]), 0);
+                let (a, b, c, d) = lv(i);
+                gl.viewport(a, b, c - a, d - b);
+                gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i - 1]));
+                let (w, h) = tex_size(i - 1);
+                set(&g.down, src_box(i - 1), [offset / w, offset / h]);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
+            // ... and back up.
+            for i in (0..n.saturating_sub(1)).rev() {
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(g.tex[i]), 0);
+                let (a, b, c, d) = lv(i);
+                gl.viewport(a, b, c - a, d - b);
+                gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i + 1]));
+                let (w, h) = tex_size(i + 1);
+                set(&g.up, src_box(i + 1), [offset * 0.5 / w, offset * 0.5 / h]);
+                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            }
+            // Onto the frame, in the panel's shape.
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            gl.enable(glow::BLEND);
+            gl.enable(glow::SCISSOR_TEST);
+            let clip = info.clip_rect_in_pixels();
+            gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
+            gl.viewport(vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
+            gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[0]));
+            // The part of level 0 that's under the panel.
+            let (w, h) = tex_size(0);
+            let src = [vp.left_px as f32 * 0.5 / w, vp.from_bottom_px as f32 * 0.5 / h, (vp.left_px + vp.width_px) as f32 * 0.5 / w, (vp.from_bottom_px + vp.height_px) as f32 * 0.5 / h];
+            set(&g.show, src, [0.0, 0.0]);
+            let ppp = info.pixels_per_point;
+            let [size, radius, opacity, saturate, contrast, fade, brightness] = g.show_loc.each_ref();
+            gl.uniform_2_f32(size.as_ref(), vp.width_px as f32, vp.height_px as f32);
+            gl.uniform_1_f32(radius.as_ref(), (f.radius * ppp).min(vp.width_px.min(vp.height_px) as f32 / 2.0));
+            gl.uniform_1_f32(opacity.as_ref(), f.opacity.clamp(0.0, 1.0));
+            gl.uniform_1_f32(saturate.as_ref(), f.look[1]);
+            gl.uniform_1_f32(contrast.as_ref(), f.look[2]);
+            gl.uniform_1_f32(fade.as_ref(), f.fade * ppp);
+            gl.uniform_1_f32(brightness.as_ref(), bright);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
-        // ... and back up.
-        for i in (0..n.saturating_sub(1)).rev() {
-            gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(g.tex[i]), 0);
-            let (a, b, c, d) = lv(i);
-            gl.viewport(a, b, c - a, d - b);
-            gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i + 1]));
-            let (w, h) = tex_size(i + 1);
-            set(&g.up, src_box(i + 1), [offset * 0.5 / w, offset * 0.5 / h]);
-            gl.draw_arrays(glow::TRIANGLES, 0, 3);
-        }
-        // Onto the frame, in the panel's shape.
-        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-        gl.enable(glow::BLEND);
-        gl.enable(glow::SCISSOR_TEST);
-        let clip = info.clip_rect_in_pixels();
-        gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
-        gl.viewport(vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
-        gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[0]));
-        // The part of level 0 that's under the panel.
-        let (w, h) = tex_size(0);
-        let src = [vp.left_px as f32 * 0.5 / w, vp.from_bottom_px as f32 * 0.5 / h, (vp.left_px + vp.width_px) as f32 * 0.5 / w, (vp.from_bottom_px + vp.height_px) as f32 * 0.5 / h];
-        set(&g.show, src, [0.0, 0.0]);
-        let ppp = info.pixels_per_point;
-        let [size, radius, opacity, saturate, contrast, fade, brightness] = g.show_loc.each_ref();
-        gl.uniform_2_f32(size.as_ref(), vp.width_px as f32, vp.height_px as f32);
-        gl.uniform_1_f32(radius.as_ref(), (f.radius * ppp).min(vp.width_px.min(vp.height_px) as f32 / 2.0));
-        gl.uniform_1_f32(opacity.as_ref(), f.opacity.clamp(0.0, 1.0));
-        gl.uniform_1_f32(saturate.as_ref(), f.look[1]);
-        gl.uniform_1_f32(contrast.as_ref(), f.look[2]);
-        gl.uniform_1_f32(fade.as_ref(), f.fade * ppp);
-        gl.uniform_1_f32(brightness.as_ref(), bright);
-        gl.draw_arrays(glow::TRIANGLES, 0, 3);
     }
 }
+
+#[cfg(any(feature = "desktop", feature = "webos"))]
+#[allow(unused_imports)]
+pub use glass_impl::{destroy_glass, frost, frost_bright, glass_ready, install_glass, set_glass_on};
+
+#[cfg(not(any(feature = "desktop", feature = "webos")))]
+pub fn set_glass_on(_on: bool) {}
+
+#[cfg(not(any(feature = "desktop", feature = "webos")))]
+pub fn glass_ready() -> bool {
+    false
+}
+
+#[cfg(not(any(feature = "desktop", feature = "webos")))]
+pub fn frost(_painter: &egui::Painter, _rect: egui::Rect, _f: Frost) {}
+
+#[cfg(not(any(feature = "desktop", feature = "webos")))]
+pub fn frost_bright(_painter: &egui::Painter, _rect: egui::Rect, _f: Frost, _bright: f32) {}

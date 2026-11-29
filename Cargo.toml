@@ -6,13 +6,26 @@ license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
 description = "Native YouTube Music client"
 
+[lib]
+name = "ytm_rs"
+crate-type = ["rlib", "cdylib"]
+
+[[bin]]
+name = "ytm-rs"
+path = "src/main.rs"
+
 [features]
 default = ["desktop"]
 desktop = [
+    "eframe/glow",
     "eframe/wgpu_no_default_features",
     "eframe/system_fonts",
     "eframe/clipboard",
     "eframe/accesskit",
+    "eframe/wayland",
+    "eframe/x11",
+    "reqwest/default-tls",
+    "tokio-tungstenite/native-tls",
     "dep:wgpu",
     "dep:souvlaki",
     "dep:tao",
@@ -24,7 +37,21 @@ desktop = [
     "dep:gtk",
     "dep:dbus",
 ]
-webos = []
+webos = [
+    "eframe/glow",
+    "eframe/wayland",
+    "eframe/x11",
+    "reqwest/default-tls",
+    "tokio-tungstenite/native-tls",
+]
+mobile = [
+    "eframe/wgpu_no_default_features",
+    "eframe/android-native-activity",
+    "reqwest/rustls-tls-webpki-roots",
+    "tokio-tungstenite/rustls-tls-webpki-roots",
+    "dep:wgpu",
+    "wgpu/gles",
+]
 
 [dependencies]
 anyhow = "1.0.104"
@@ -33,7 +60,7 @@ bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
 directories = "6.0.0"
 discord-rich-presence = "1.1.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "links", "persistence", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["default_fonts", "links", "persistence"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
@@ -43,14 +70,14 @@ localzone = "0.3.1"
 log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
-reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "json", "socks"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
 rquickjs = "0.14.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"
 # Music videos: YouTube's H.264, decoded on the CPU. Built from source; faster with nasm installed.
-openh264 = "0.8"
+openh264 = "0.9"
 sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
@@ -64,7 +91,7 @@ tray-icon = { version = "0.26.1", optional = true }
 url = "2.5.8"
 # The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
 wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"], optional = true }
-tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 mp4ameta = "0.13.0"
 md-5 = "0.10"
 unicode-normalization = "0.1.26"
@@ -128,6 +155,25 @@ objc2-foundation = { version = "0.3", default-features = false, features = ["std
 # fixed macOS tap (cpal#1123).
 cpal = "0.18.2"
 
+[target.'cfg(target_os = "ios")'.dependencies]
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2 = "0.6"
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioSession", "AVAudioSessionTypes"] }
+objc2-core-foundation = "0.3"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSError", "NSGeometry", "NSHTTPCookie", "NSObject", "NSString", "NSThread", "NSURL", "NSURLRequest"] }
+objc2-ui-kit = { version = "0.3", default-features = false, features = ["std", "block2", "objc2-core-foundation", "UIApplication", "UIBarButtonItem", "UIBarItem", "UIColor", "UIGeometry", "UINavigationController", "UINavigationItem", "UIPasteboard", "UIPresentationController", "UIResponder", "UIScene", "UIView", "UIViewController", "UIWindow", "UIWindowScene"] }
+objc2-web-kit = { version = "0.3", default-features = false, features = ["std", "block2", "WKHTTPCookieStore", "WKNavigation", "WKNavigationDelegate", "WKWebViewConfiguration", "WKWebsiteDataStore"] }
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
+webbrowser = "1.2"
+
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.22"
+ndk-context = "0.1"
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
+webbrowser = "1.2"
+winit = { version = "0.30", default-features = false }
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -167,6 +213,9 @@ winresource = "0.1.31"
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size
 # from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
+# On iOS, inner_size returns the full UIWindow bounds so egui-wgpu sizes its Metal surface
+# to the screen rather than the safe-area sub-rect: see the ytm-rs notes in
+# vendor/winit/src/platform_impl/ios/window.rs.
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }

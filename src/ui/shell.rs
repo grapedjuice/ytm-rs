@@ -144,7 +144,7 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
     background_clock(app, now);
     let look = app.look();
     let b = &look.background;
-    let painter = ui.painter().clone();
+    let painter = ui.painter().with_clip_rect(screen);
     // One colour, even where Windows' material would otherwise show through.
     if app.flat_bg {
         painter.rect_filled(screen, 0.0, base_color(app));
@@ -1016,7 +1016,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
 
 /// The account button: the picture, or the name's first letter, or a person when signed
 /// out, `radius` round in `r`; to the account's settings when clicked.
-fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, radius: f32) {
+pub(super) fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, radius: f32) {
     let resp = named(resp, crate::tr!("settings-account")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let initial = app.account_name.as_deref().and_then(|n| n.chars().next()).unwrap_or('?');
     let scale = radius / 18.0;

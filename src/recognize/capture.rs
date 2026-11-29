@@ -3,7 +3,10 @@
 //! on: a Core Audio tap, likewise through cpal. Linux: the default output's monitor, from
 //! `parec`.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
+use std::sync::atomic::Ordering;
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 use std::time::Duration;
 
 use super::Problem;
@@ -25,6 +28,7 @@ pub fn record(stop: &AtomicBool, tx: &Tx) {
 }
 
 /// How often it looks at `stop`.
+#[cfg(any(windows, target_os = "macos", target_os = "linux", test))]
 const TICK: Duration = Duration::from_millis(50);
 
 #[cfg(any(windows, target_os = "macos"))]

@@ -1,6 +1,7 @@
 // Embed the app icon into the Windows executable (Explorer, taskbar, shortcuts).
 fn main() {
     println!("cargo:rerun-if-changed=assets/icon/icon.ico");
+    println!("cargo:rerun-if-env-changed=IPHONEOS_DEPLOYMENT_TARGET");
     theme_covers();
     theme_presets();
     if std::env::var_os("CARGO_FEATURE_WEBOS").is_some()
@@ -13,10 +14,32 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
     }
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        let target = std::env::var("TARGET").unwrap_or_default();
+        let cc_var = format!("CC_{}", target.replace('-', "_"));
+        let sysroot_lib = std::env::var_os(&cc_var)
+            .and_then(|cc| {
+                let p = std::path::Path::new(&cc).parent()?.parent()?.join("sysroot/usr/lib").join(&target);
+                p.is_dir().then_some(p)
+            })
+            .or_else(|| {
+                let ndk = std::env::var_os("ANDROID_NDK_HOME").or_else(|| std::env::var_os("ANDROID_NDK_ROOT"))?;
+                let prebuilt = std::path::Path::new(&ndk).join("toolchains/llvm/prebuilt");
+                std::fs::read_dir(prebuilt).ok()?.flatten().find_map(|entry| {
+                    let p = entry.path().join("sysroot/usr/lib").join(&target);
+                    p.is_dir().then_some(p)
+                })
+            });
+        if let Some(dir) = sysroot_lib {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+        }
+        println!("cargo:rustc-link-lib=log");
+        println!("cargo:rustc-link-lib=static=c++abi");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             // Export `RTSSHooksCompatibility` from the executable so RTSS can read it.
-            println!("cargo:rustc-link-arg=/EXPORT:RTSSHooksCompatibility,DATA");
+            println!("cargo:rustc-link-arg-bins=/EXPORT:RTSSHooksCompatibility,DATA");
         }
         winresource::WindowsResource::new()
             .set_icon("assets/icon/icon.ico")

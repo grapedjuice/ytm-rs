@@ -97,10 +97,17 @@ static STATE: LazyLock<RwLock<State>> =
 
 /// Music\ytm-rs.
 pub fn default_folder() -> PathBuf {
-    let base = directories::UserDirs::new()
-        .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
-        .unwrap_or_else(|| PathBuf::from("."));
-    base.join("ytm-rs")
+    #[cfg(any(target_os = "android", target_os = "ios", feature = "mobile"))]
+    {
+        crate::data_dir().join("downloads")
+    }
+    #[cfg(not(any(target_os = "android", target_os = "ios", feature = "mobile")))]
+    {
+        let base = directories::UserDirs::new()
+            .and_then(|u| u.audio_dir().map(Path::to_path_buf).or_else(|| Some(u.home_dir().join("Music"))))
+            .unwrap_or_else(|| PathBuf::from("."));
+        base.join("ytm-rs")
+    }
 }
 
 /// What a downloaded file's lyrics tag holds.
@@ -324,8 +331,10 @@ pub fn open_dir(dir: &Path) {
     }
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let _ = dir;
 }
 
 /// Open the song's folder in Explorer with the file selected.
@@ -340,7 +349,7 @@ pub fn show_file(path: &Path) {
     let _ = std::process::Command::new("open").arg("-R").arg(path).spawn();
     // Linux: the file manager's ShowItems selects it (Nautilus, Dolphin, Nemo, …);
     // without one, just open the folder.
-    #[cfg(all(unix, not(target_os = "macos")))]
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
     {
         // dbus-send splits an array at commas: one in the name is escaped.
         let uri = url::Url::from_file_path(path).map(|u| u.to_string().replace(',', "%2C")).unwrap_or_default();
@@ -354,6 +363,8 @@ pub fn show_file(path: &Path) {
             let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
         }
     }
+    #[cfg(any(target_os = "ios", target_os = "android"))]
+    let _ = path;
 }
 
 /// Show an album's or playlist's downloads (`tracks`: its songs, when known): its own

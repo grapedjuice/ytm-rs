@@ -2,6 +2,7 @@
 
 nav-explore = Explore
 nav-library = Library
+nav-profile = Profile
 nav-library-section = Library › { $tab }
 nav-playlists = Playlists
 nav-community-playlists = Community playlists

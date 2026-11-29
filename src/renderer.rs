@@ -33,6 +33,10 @@ pub fn retry_args(args: impl Iterator<Item = std::ffi::OsString>) -> Vec<String>
 /// The saved choice; wgpu falls back to OpenGL when no adapter for it answers, since a
 /// window that fails to open can't be switched back from inside the app.
 pub fn init(data_dir: &Path) -> Renderer {
+    if cfg!(any(feature = "mobile", target_os = "ios")) {
+        let _ = ACTIVE.set(Renderer::Wgpu);
+        return Renderer::Wgpu;
+    }
     let mut r = if retrying() { Renderer::Wgpu } else { load(data_dir) };
     if r == Renderer::Wgpu && !available() {
         log::warn!("renderer: no {} adapter; drawing with OpenGL", api_name());
@@ -44,10 +48,16 @@ pub fn init(data_dir: &Path) -> Renderer {
 
 /// The renderer this run draws with.
 pub fn active() -> Renderer {
+    if cfg!(any(feature = "mobile", target_os = "ios")) {
+        return Renderer::Wgpu;
+    }
     *ACTIVE.get_or_init(|| Renderer::OpenGl)
 }
 
 pub fn load(data_dir: &Path) -> Renderer {
+    if cfg!(any(feature = "mobile", target_os = "ios")) {
+        return Renderer::Wgpu;
+    }
     match std::fs::read_to_string(data_dir.join("renderer")).unwrap_or_default().trim() {
         "wgpu" => Renderer::Wgpu,
         _ => Renderer::OpenGl,
@@ -60,12 +70,18 @@ pub fn save(data_dir: &Path, r: Renderer) -> std::io::Result<()> {
 
 /// The API wgpu draws through here.
 pub fn api_name() -> &'static str {
-    if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
+    if cfg!(any(target_os = "macos", target_os = "ios")) { "Metal" } else { "Vulkan" }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 pub fn backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
+        wgpu::Backends::METAL
+    } else if cfg!(target_os = "android") {
+        wgpu::Backends::VULKAN | wgpu::Backends::GL
+    } else {
+        wgpu::Backends::VULKAN
+    }
 }
 
 /// eframe's wgpu settings: only [`backends`], so "Vulkan" never quietly means DX12 or GL.
@@ -73,12 +89,19 @@ pub fn backends() -> wgpu::Backends {
 /// front, and eframe's keeps three window-sized images in flight. At a Retina window's
 /// size that was over 1.2 GB of video memory, which a Mac counts as the app's own; the
 /// UI needs neither.
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends();
     let device = setup.device_descriptor.clone();
-    setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..device(adapter) });
+    setup.device_descriptor = std::sync::Arc::new(move |adapter| {
+        let base = device(adapter);
+        wgpu::DeviceDescriptor {
+            required_limits: base.required_limits.or_worse_values_from(&adapter.limits()),
+            memory_hints: wgpu::MemoryHints::MemoryUsage,
+            ..base
+        }
+    });
     eframe::egui_wgpu::WgpuConfiguration {
         surface: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
         wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
@@ -86,7 +109,7 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
-#[cfg(feature = "desktop")]
+#[cfg(any(feature = "desktop", feature = "mobile"))]
 pub fn available() -> bool {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = backends();
@@ -96,7 +119,7 @@ pub fn available() -> bool {
     adapter.is_ok()
 }
 
-#[cfg(not(feature = "desktop"))]
+#[cfg(not(any(feature = "desktop", feature = "mobile")))]
 #[allow(dead_code)]
 pub fn available() -> bool {
     false
@@ -109,5 +132,18 @@ mod tests {
         let args = ["--after=42", "ytm-rs://jam/ABC123"].map(std::ffi::OsString::from);
         assert_eq!(super::retry_args(args.into_iter()), ["ytm-rs://jam/ABC123", super::RETRY_FLAG]);
         assert_eq!(super::retry_args(std::iter::empty()), [super::RETRY_FLAG]);
+    }
+
+    #[cfg(any(feature = "desktop", feature = "mobile"))]
+    #[test]
+    fn clamped_wgpu_limits_fit_downlevel_ios_simulator_adapter() {
+        let requested = wgpu::Limits {
+            max_texture_dimension_2d: 8192,
+            ..wgpu::Limits::default()
+        };
+        let adapter_limits = wgpu::Limits::downlevel_defaults();
+        let clamped = requested.or_worse_values_from(&adapter_limits);
+        assert!(clamped.check_limits(&adapter_limits));
+        assert_eq!(clamped.max_inter_stage_shader_variables, 15);
     }
 }

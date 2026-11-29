@@ -184,13 +184,11 @@ impl Inner {
     }
 
     pub fn inner_size(&self) -> PhysicalSize<u32> {
-        let scale_factor = self.scale_factor();
-        let safe_area = self.safe_area_screen_space();
-        let size = LogicalSize {
-            width: safe_area.size.width as f64,
-            height: safe_area.size.height as f64,
-        };
-        size.to_physical(scale_factor)
+        // ytm-rs: `WinitView` and its `CAMetalLayer` span the full `UIWindow` bounds, and
+        // `egui-winit` lays out on `outer_size()`. Returning the safe-area sub-rect here made
+        // `egui-wgpu` and `eframe` configure the Metal surface smaller than egui's screen rect,
+        // clipping `Panel::bottom("mobile-nav")` off the bottom and stretching the frame.
+        self.outer_size()
     }
 
     pub fn outer_size(&self) -> PhysicalSize<u32> {

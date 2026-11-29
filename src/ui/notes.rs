@@ -367,7 +367,7 @@ pub fn card(app: &mut App, ctx: &egui::Context) {
         return;
     }
     let screen = ctx.content_rect();
-    let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height() - 20.0);
+    let at = egui::pos2(screen.right() - 24.0, screen.bottom() - app.bar_height(ctx) - 20.0);
     let t = theme::anim_bool(ctx, "whats-new-in", true, 0.35);
     // A see-through dialog fill needs its frost here too.
     widgets::modal_extras(ctx, egui::Id::unique("whats-new"));

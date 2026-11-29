@@ -1,0 +1,35 @@
+name: ytm-rs
+options:
+  bundleIdPrefix: io.github.grapedjuice
+  deploymentTarget:
+    iOS: "15.0"
+targets:
+  ytm-rs:
+    type: application
+    platform: iOS
+    info:
+      path: Info.plist
+      properties:
+        CFBundleShortVersionString: "0.4.0"
+        CFBundleVersion: "0.4.0"
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.grapedjuice.ytm-rs
+        PRODUCT_NAME: ytm-rs
+        EXECUTABLE_NAME: ytm-rs
+        INFOPLIST_FILE: Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ENABLE_BITCODE: NO
+    preBuildScripts:
+      - name: Build Rust iOS binary
+        script: |
+          cd "$SRCROOT/.."
+          export IPHONEOS_DEPLOYMENT_TARGET=15.0
+          if [ "$PLATFORM_NAME" = "iphonesimulator" ]; then
+            TARGET="aarch64-apple-ios-sim"
+          else
+            TARGET="aarch64-apple-ios"
+          fi
+          cargo build --release --target "$TARGET" --no-default-features --features mobile
+          cp "target/$TARGET/release/ytm-rs" "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"
+          chmod +x "$TARGET_BUILD_DIR/$EXECUTABLE_PATH"

@@ -575,89 +575,188 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
     answer
 }
 
+fn open_sign_in_url(url: &str) {
+    #[cfg(any(target_os = "android", target_os = "ios"))]
+    let _ = webbrowser::open(url);
+    #[cfg(target_os = "macos")]
+    let _ = std::process::Command::new("open").arg(url).spawn();
+    #[cfg(windows)]
+    let _ = std::process::Command::new("cmd").args(["/C", "start", "", url]).spawn();
+    #[cfg(all(unix, not(any(target_os = "macos", target_os = "android", target_os = "ios"))))]
+    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+}
+
+fn draw_tv_instructions(ui: &mut Ui, host_port: &str, url: &str, accent: Color32) {
+    ui.label(egui::RichText::new(crate::tr!("dialog-tv-sign-in-desktop")).font(theme::semibold(15.0)).color(theme::text()));
+    ui.add_space(5.0);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(crate::tr!("dialog-tv-sign-in-desktop-desc"))
+                .font(theme::regular(13.5))
+                .color(theme::text_dim()),
+        )
+        .wrap(),
+    );
+    ui.add_space(8.0);
+    egui::Frame::new()
+        .fill(theme::glass(0.08))
+        .corner_radius(egui::CornerRadius::same(8))
+        .inner_margin(egui::Margin::symmetric(10, 6))
+        .show(ui, |ui| {
+            ui.label(
+                egui::RichText::new(format!("ytm-rs --login-tv {host_port}"))
+                    .font(egui::FontId::monospace(12.5))
+                    .color(theme::text()),
+            );
+        });
+    ui.add_space(16.0);
+    ui.label(egui::RichText::new(crate::tr!("dialog-tv-sign-in-qr")).font(theme::semibold(15.0)).color(theme::text()));
+    ui.add_space(5.0);
+    ui.label(egui::RichText::new(url).font(theme::semibold(15.0)).color(accent));
+    ui.add_space(4.0);
+    ui.add(
+        egui::Label::new(
+            egui::RichText::new(crate::tr!("dialog-tv-sign-in-formats"))
+                .font(theme::regular(12.5))
+                .color(theme::text_faint()),
+        )
+        .wrap(),
+    );
+}
+
+fn draw_qr_box(ui: &mut Ui, url: &str, qr_box: f32) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(qr_box, qr_box), egui::Sense::hover());
+    ui.painter().rect_filled(rect, 14.0, Color32::WHITE);
+    if let Some((side, modules)) = crate::login::qr_matrix(url) {
+        let inner = rect.shrink(14.0);
+        let cell = (inner.width() / side as f32).floor().max(1.0);
+        let total = cell * side as f32;
+        let origin = inner.center() - egui::vec2(total * 0.5, total * 0.5);
+        for y in 0..side {
+            for x in 0..side {
+                if modules[y * side + x] {
+                    let r = egui::Rect::from_min_size(
+                        egui::pos2(origin.x + x as f32 * cell, origin.y + y as f32 * cell),
+                        egui::vec2(cell, cell),
+                    );
+                    ui.painter().rect_filled(r, 0.0, Color32::BLACK);
+                }
+            }
+        }
+    }
+}
+
 fn draw_tv_login_modal(ctx: &egui::Context, site: crate::login::Site, url: &str, accent: Color32) {
     ctx.request_repaint_after(std::time::Duration::from_secs(1));
     let modal_id = egui::Id::unique("tv-sign-in-modal");
     widgets::modal_extras(ctx, modal_id);
     let mut cancel = false;
     let host_port = url.trim_start_matches("http://").trim_end_matches('/');
+    let local_url = host_port.rsplit_once(':').map_or_else(|| url.to_owned(), |(_, port)| format!("http://127.0.0.1:{port}/"));
+    let compact = ctx.content_rect().width() < 560.0 || cfg!(feature = "mobile");
+
+    let cookie_id = modal_id.with("local-cookie");
+    let err_id = modal_id.with("local-err");
+    let url_id = modal_id.with("local-url");
+    let (mut cookie_text, mut cookie_err) = ctx.data_mut(|d| {
+        let prev_url = d.get_temp::<String>(url_id).unwrap_or_default();
+        if prev_url != url {
+            d.insert_temp(url_id, url.to_owned());
+            d.remove::<String>(cookie_id);
+            d.remove::<Option<String>>(err_id);
+        }
+        (
+            d.get_temp::<String>(cookie_id).unwrap_or_default(),
+            d.get_temp::<Option<String>>(err_id).flatten(),
+        )
+    });
+
     let modal = egui::Modal::new(modal_id).frame(notes::surface()).backdrop_color(theme::shade(0.65)).show(ctx, |ui| {
-        ui.set_width(640.0_f32.min(ctx.content_rect().width() - 48.0));
-        egui::Frame::new().inner_margin(egui::Margin { left: 28, right: 28, top: 24, bottom: 22 }).show(ui, |ui| {
+        let max_w = if compact { 480.0_f32.min(ctx.content_rect().width() - 28.0) } else { 640.0_f32.min(ctx.content_rect().width() - 48.0) };
+        ui.set_width(max_w);
+        let pad = if compact { 18 } else { 28 };
+        egui::Frame::new().inner_margin(egui::Margin { left: pad, right: pad, top: 20, bottom: 18 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new(site.title()).font(theme::bold(24.0)).color(theme::text()));
-            ui.add_space(16.0);
-            ui.horizontal_top(|ui| {
-                let qr_box = 196.0;
-                let left_w = (ui.available_width() - qr_box - 22.0).max(200.0);
-                ui.vertical(|ui| {
-                    ui.set_width(left_w);
-                    ui.label(egui::RichText::new(crate::tr!("dialog-tv-sign-in-desktop")).font(theme::semibold(15.0)).color(theme::text()));
-                    ui.add_space(5.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(crate::tr!("dialog-tv-sign-in-desktop-desc"))
-                                .font(theme::regular(13.5))
-                                .color(theme::text_dim()),
-                        )
-                        .wrap(),
-                    );
-                    ui.add_space(8.0);
-                    egui::Frame::new()
-                        .fill(theme::glass(0.08))
-                        .corner_radius(egui::CornerRadius::same(8))
-                        .inner_margin(egui::Margin::symmetric(10, 6))
-                        .show(ui, |ui| {
-                            ui.label(
-                                egui::RichText::new(format!("ytm-rs --login-tv {host_port}"))
-                                    .font(egui::FontId::monospace(12.5))
-                                    .color(theme::text()),
-                            );
-                        });
-                    ui.add_space(16.0);
-                    ui.label(egui::RichText::new(crate::tr!("dialog-tv-sign-in-qr")).font(theme::semibold(15.0)).color(theme::text()));
-                    ui.add_space(5.0);
-                    ui.label(egui::RichText::new(url).font(theme::semibold(15.0)).color(accent));
-                    ui.add_space(4.0);
-                    ui.add(
-                        egui::Label::new(
-                            egui::RichText::new(crate::tr!("dialog-tv-sign-in-formats"))
-                                .font(theme::regular(12.5))
-                                .color(theme::text_faint()),
-                        )
-                        .wrap(),
-                    );
-                });
-                ui.add_space(22.0);
-                ui.vertical(|ui| {
-                    let (rect, _) = ui.allocate_exact_size(egui::vec2(qr_box, qr_box), egui::Sense::hover());
-                    ui.painter().rect_filled(rect, 14.0, Color32::WHITE);
-                    if let Some((side, modules)) = crate::login::qr_matrix(url) {
-                        let inner = rect.shrink(14.0);
-                        let cell = (inner.width() / side as f32).floor().max(1.0);
-                        let total = cell * side as f32;
-                        let origin = inner.center() - egui::vec2(total * 0.5, total * 0.5);
-                        for y in 0..side {
-                            for x in 0..side {
-                                if modules[y * side + x] {
-                                    let r = egui::Rect::from_min_size(
-                                        egui::pos2(origin.x + x as f32 * cell, origin.y + y as f32 * cell),
-                                        egui::vec2(cell, cell),
-                                    );
-                                    ui.painter().rect_filled(r, 0.0, Color32::BLACK);
-                                }
+            ui.add_space(14.0);
+            if compact {
+                egui::ScrollArea::vertical().max_height(ctx.content_rect().height() * 0.78).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                    let hint = match site {
+                        crate::login::Site::Google => "Paste cookies.txt, JSON export, cURL, or Cookie header...",
+                        crate::login::Site::Spotify => "Paste cookies.txt, JSON export, or sp_dc value...",
+                    };
+                    text_field(ui, "Cookie / cURL", &mut cookie_text, true, hint);
+                    if let Some(err) = &cookie_err {
+                        ui.add_space(8.0);
+                        ui.add(egui::Label::new(egui::RichText::new(err).font(theme::regular(12.5)).color(theme::RED)).wrap());
+                    }
+                    ui.add_space(12.0);
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(10.0, 10.0);
+                        if widgets::pill(ui, "Sign in", None, true).clicked() {
+                            match crate::login::submit_local(&cookie_text) {
+                                Ok(()) => cookie_err = None,
+                                Err(err) => cookie_err = Some(err),
                             }
                         }
-                    }
+                        if widgets::pill(ui, "Paste", None, false).clicked() {
+                            #[cfg(feature = "mobile")]
+                            let clip = crate::mobile::clipboard_text();
+                            #[cfg(not(feature = "mobile"))]
+                            let clip: Option<String> = None;
+                            if let Some(text) = clip {
+                                cookie_text = text;
+                                cookie_err = None;
+                            } else {
+                                cookie_err = Some("Clipboard is empty — tap inside the box above to paste.".to_owned());
+                            }
+                        }
+                        if widgets::pill(ui, "Open Local Sign-In Page", None, false).clicked() {
+                            open_sign_in_url(&local_url);
+                        }
+                    });
+                    ui.add_space(18.0);
+                    draw_tv_instructions(ui, host_port, url, accent);
+                    ui.add_space(16.0);
+                    let qr_box = 176.0_f32.min(ui.available_width());
+                    let avail = ui.available_width();
+                    ui.horizontal(|ui| {
+                        if avail > qr_box {
+                            ui.add_space((avail - qr_box) * 0.5);
+                        }
+                        draw_qr_box(ui, url, qr_box);
+                    });
                 });
-            });
-            ui.add_space(20.0);
+            } else {
+                ui.horizontal_top(|ui| {
+                    let qr_box = 196.0;
+                    let left_w = (ui.available_width() - qr_box - 22.0).max(200.0);
+                    ui.vertical(|ui| {
+                        ui.set_width(left_w);
+                        draw_tv_instructions(ui, host_port, url, accent);
+                    });
+                    ui.add_space(22.0);
+                    ui.vertical(|ui| draw_qr_box(ui, url, qr_box));
+                });
+            }
+            ui.add_space(18.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
             });
         });
     });
-    if cancel || modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    ctx.data_mut(|d| {
+        d.insert_temp(cookie_id, cookie_text);
+        d.insert_temp(err_id, cookie_err);
+    });
+    let esc = ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !ctx.egui_wants_keyboard_input();
+    if cancel || modal.should_close() || esc {
+        ctx.data_mut(|d| {
+            d.remove::<String>(cookie_id);
+            d.remove::<Option<String>>(err_id);
+            d.remove::<String>(url_id);
+        });
         crate::login::cancel();
     }
 }

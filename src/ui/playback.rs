@@ -175,6 +175,7 @@ impl App {
     pub(super) fn play_shuffled(&mut self, tracks: Vec<Track>, fill: Option<QueueFill>) {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|t| t.explicit);
         let played = self.queue.replace_shuffled(tracks, fill);
+        super::jam::shuffle_came_on(self);
         if hidden {
             self.toast(crate::tr!("status-no-clean-tracks"));
         }

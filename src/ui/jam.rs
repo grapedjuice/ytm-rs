@@ -447,8 +447,9 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 app.play_current();
                 return;
             };
-            // After the current song and the other songs people added, ahead of autoplay.
-            let mut at = i + 1;
+            // After the current song and the other songs people added, ahead of autoplay. In
+            // By listener at the end, after their other songs, for the turns to place it.
+            let mut at = if app.jam.order == Order::ByListener { app.queue.tracks.len() } else { i + 1 };
             while app.queue.tracks.get(at).is_some_and(|t| app.jam.by.contains_key(&t.id)) {
                 at += 1;
             }
@@ -546,14 +547,23 @@ fn reorder(app: &mut App) {
     app.prefetch_next();
 }
 
+/// Host: the player's Shuffle came on (a playlist's Shuffle, an undo). Its order is the
+/// host's own, which By listener would undo, so the order goes back to As added.
+pub fn shuffle_came_on(app: &mut App) {
+    if app.queue.shuffled() {
+        app.jam.order = Order::Added;
+    }
+}
+
 /// By listener's order for songs added by `owners` (member IDs; None for the playlist's
 /// and autoplay's): one song from each listener in turn, each one's in the order they
 /// were, skipping anyone with none left, then the songs no one added, as they were. The
 /// turns go in `listeners`' order, from the one after `after` (whose song plays now);
-/// people who left keep a turn, after them (by ID, so in the same order each time).
+/// people who left keep a turn, after them (by ID, so in the same order each time),
+/// `after` too if they left.
 /// Indexes into `owners`.
 fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>) -> Vec<usize> {
-    let mut left: Vec<&str> = owners.iter().flatten().copied().filter(|o| !listeners.contains(o)).collect();
+    let mut left: Vec<&str> = owners.iter().flatten().copied().chain(after).filter(|o| !listeners.contains(o)).collect();
     left.sort_unstable();
     left.dedup();
     let mut turns: Vec<&str> = listeners.to_vec();
@@ -970,8 +980,10 @@ mod order_tests {
         assert_eq!(turns(&[a, b, c], &["a", "b", "c"], Some("a")), [b, c, a]);
         // Also when they have nothing waiting.
         assert_eq!(turns(&[a, c], &["a", "b", "c"], Some("b")), [c, a]);
-        // Someone not in the room: from the first listener.
+        // Someone who left, with nothing waiting: from the one after them.
         assert_eq!(turns(&[b, a], &["a", "b"], Some("x")), [a, b]);
+        let y = Some("y");
+        assert_eq!(turns(&[y, a, b], &["a", "b"], Some("x")), [y, a, b]);
     }
 
     #[test]

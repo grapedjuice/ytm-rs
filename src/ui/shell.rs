@@ -2491,6 +2491,9 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     // Above the list, so they stay in sight however far up it's scrolled.
     playing_from(app, ui);
     autoplay_toggle(ui, &mut app.autoplay, q.side_pad, crate::tr!("ui-auto-similar"));
+    if app.jam.is_host() {
+        super::jam::order_row(app, ui, q.side_pad);
+    }
     ui.add_space(6.0);
     // A new current song (or a new queue) brings it back to the top of the list.
     let mut area = egui::ScrollArea::vertical().id_salt(("queue", salt)).auto_shrink(false);

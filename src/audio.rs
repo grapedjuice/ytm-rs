@@ -1274,7 +1274,9 @@ impl Output {
         };
         status.latency_ms.store((buffer_ms + 10) as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
         status.cast_clock.store(false, Ordering::Relaxed);
-        log::info!("audio: output device {:?} at {} Hz", id, rate);
+        // The channels and sample format say what the device got, should it sound wrong on one (#498).
+        let config = sink.config();
+        log::info!("audio: output device {:?} at {} Hz, {} channels, {}", id, rate, config.channel_count(), config.sample_format());
         self.sink = Some(sink);
         self.device = id;
         true

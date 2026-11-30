@@ -708,8 +708,9 @@ fn latin(s: &str) -> bool {
 }
 
 /// The title before its translation: "晴天" for "晴天 (Sunny Day)", "孤勇者" for "孤勇者 -
-/// Warrior of the Darkness". Only a title in another script has one, and a bracket or
-/// dash naming a version ("(Live)", "- Slowed") isn't a translation. After a dash it's
+/// Warrior of the Darkness", and for "孤勇者 (《英雄聯盟》主題曲) - Warrior of the Darkness"
+/// too, one at a time from the end. Only a title in another script has one, and a bracket
+/// or dash naming a version ("(Live)", "- Slowed") isn't a translation. After a dash it's
 /// Latin letters alone, as "A - B" can be all of a title.
 fn netease_base(title: &str) -> Option<String> {
     const VERSION_WORDS: &[&str] =
@@ -724,7 +725,8 @@ fn netease_base(title: &str) -> Option<String> {
     let extra = extra.to_lowercase();
     let version = extra.split(|c: char| !c.is_alphanumeric()).any(|w| VERSION_WORDS.contains(&w))
         || ["版", "现场", "現場", "伴奏", "翻唱"].iter().any(|w| extra.contains(w));
-    (!version && base.chars().any(char::is_alphabetic) && !latin(base)).then(|| base.trim_end().to_owned())
+    let base = (!version && base.chars().any(char::is_alphabetic) && !latin(base)).then(|| base.trim_end().to_owned())?;
+    Some(netease_base(&base).unwrap_or(base))
 }
 
 /// The NetEase recordings that are this song, best first: the same title (or the title
@@ -734,10 +736,13 @@ fn netease_base(title: &str) -> Option<String> {
 /// script ("Kenshi Yonezu" for 米津玄師), the title has to match, the length be within a
 /// second, and every such hit be by the same artist. A hit with the whole title beats one
 /// with the title before its translation. After the best come its other releases: the same
-/// name by the same artists, within a second of its length.
+/// name by the same artists, within a second of its length, whether or not NetEase gives
+/// them the artist's other name ("Lemon" on the album isn't by "Kenshi Yonezu").
 fn netease_matches(hits: &Value, title: &str, artist: &str, duration: u32) -> Vec<u64> {
     struct Hit<'a> {
         shortened: bool,
+        // Only another name of it ("Lemon (Live)", also known as "Lemon") is the title.
+        aliased: bool,
         delta: u64,
         id: u64,
         length: u64,
@@ -750,6 +755,8 @@ fn netease_matches(hits: &Value, title: &str, artist: &str, duration: u32) -> Ve
     if titles.is_empty() || artist.is_empty() {
         return vec![];
     }
+    // Every hit with the title, and which of them are by the artist's name or by length.
+    let mut all = Vec::new();
     let mut named = Vec::new();
     let mut by_length = Vec::new();
     for song in hits.as_array().into_iter().flatten() {
@@ -764,18 +771,21 @@ fn netease_matches(hits: &Value, title: &str, artist: &str, duration: u32) -> Ve
         let mut credits: Vec<String> = artists.iter().map(|a| netease_norm(a["name"].as_str().unwrap_or_default())).collect();
         credits.sort();
         let shortened = !names.contains(&titles[0]);
-        let hit = Hit { shortened, delta, id, length, name: netease_norm(song["name"].as_str().unwrap_or_default()), first, credits };
+        let name = netease_norm(song["name"].as_str().unwrap_or_default());
+        let hit = Hit { shortened, aliased: !titles.contains(&name), delta, id, length, name, first, credits };
         if artists.iter().any(|a| netease_names(a).contains(&artist)) {
-            named.push(hit);
+            named.push(all.len());
         } else if !first.is_empty() && delta <= 1000 && latin(first) != artist_latin {
-            by_length.push(hit);
+            by_length.push(all.len());
         }
+        all.push(hit);
     }
     // By length alone, only when every such hit is by one artist.
-    let mut hits = if !named.is_empty() || by_length.windows(2).any(|w| w[0].first != w[1].first) { named } else { by_length };
-    hits.sort_by_key(|h| (h.shortened, h.delta, h.id));
-    let Some(best) = hits.first() else { return vec![] };
-    hits.iter().filter(|h| h.name == best.name && h.credits == best.credits && h.length.abs_diff(best.length) <= 1000).map(|h| h.id).collect()
+    let picks = if !named.is_empty() || by_length.windows(2).any(|w| all[w[0]].first != all[w[1]].first) { named } else { by_length };
+    let Some(best) = picks.iter().map(|&i| &all[i]).min_by_key(|h| (h.shortened, h.aliased, h.delta, h.id)) else { return vec![] };
+    let mut same: Vec<&Hit> = all.iter().filter(|h| h.name == best.name && h.credits == best.credits && h.length.abs_diff(best.length) <= 1000).collect();
+    same.sort_by_key(|h| (h.id != best.id, h.delta, h.id));
+    same.iter().map(|h| h.id).collect()
 }
 
 /// Lines of NetEase's own that aren't lyrics: who holds the rights, and "pure music,
@@ -1960,7 +1970,8 @@ mod netease_tests {
             {"name": "孤勇者", "ar": [{"name": "陈奕迅", "alias": ["Eason Chan"]}], "dt": 256000, "id": 1},
             {"name": "孤勇者 (Live)", "ar": [{"name": "陈奕迅", "alias": ["Eason Chan"]}], "dt": 257000, "id": 2}
         ]);
-        for title in ["孤勇者 - Warrior of the Darkness", "孤勇者 – Warrior of the Darkness", "孤勇者 (Warrior of the Darkness)"] {
+        // YouTube's own title for it has both.
+        for title in ["孤勇者 - Warrior of the Darkness", "孤勇者 – Warrior of the Darkness", "孤勇者 (Warrior of the Darkness)", "孤勇者 (《英雄聯盟:雙城之戰》動畫劇集中文主題曲) - Warrior of the Darkness"] {
             assert_eq!(netease_base(title).as_deref(), Some("孤勇者"), "{title}");
             assert_eq!(netease_match(&found, title, "Eason Chan", 256000), Some(1), "{title}");
             // Someone else's of another length isn't this one.
@@ -1971,6 +1982,8 @@ mod netease_tests {
         for title in ["孤勇者 - Live", "孤勇者 - Remastered", "Love - Hate", "孤勇者 - 另一条路", "晴天 - 2", "Élan - Part II"] {
             assert_eq!(netease_base(title), None, "{title}");
         }
+        // Only a translation comes off: a version before it stays.
+        assert_eq!(netease_base("孤勇者 (Live) - Warrior of the Darkness").as_deref(), Some("孤勇者 (Live)"));
         assert_eq!(netease_match(&found, "孤勇者 - Live", "Eason Chan", 257000), Some(2));
         // The whole title beats the title before its translation, a little closer in length.
         let both = json!([
@@ -1991,6 +2004,9 @@ mod netease_tests {
             {"name": "Lemon (Live)", "alia": ["Lemon"], "ar": [{"name": "米津玄師"}], "dt": 256100, "id": 4}
         ]);
         assert_eq!(netease_matches(&found, "Lemon", "Kenshi Yonezu", 256000), [1, 2]);
+        // As NetEase has it: the album's is 1.1 s off YouTube's length, too far to be matched
+        // by length alone, but it's the single's other release all the same.
+        assert_eq!(netease_matches(&found, "Lemon", "Kenshi Yonezu", 257000), [1, 2]);
         let named = json!([
             {"name": "Lemon", "ar": [{"name": "米津玄師", "alias": ["Kenshi Yonezu"]}], "dt": 256000, "id": 1},
             {"name": "Lemon", "ar": [{"name": "Other", "alias": ["Kenshi Yonezu"]}], "dt": 256000, "id": 2},

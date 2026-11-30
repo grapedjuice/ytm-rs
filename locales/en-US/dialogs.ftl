@@ -33,6 +33,7 @@ dialog-invites-off = New collaborators can't join. Turn on Allow new collaborato
 dialog-collaborators = Collaborators
 dialog-no-collaborators = No one has joined yet.
 dialog-no-credits = YouTube Music has no credits for this one. Only songs have them, not videos.
+dialog-credits-failed = Couldn't load the credits: { $error }
 dialog-delete-playlist-body = “{ $title }” will be removed from your YouTube Music library. This can't be undone.
 dialog-delete-upload-body = “{ $title }” is deleted from your YouTube Music uploads. This can't be undone.
 dialog-download-count = Download ({ $count })

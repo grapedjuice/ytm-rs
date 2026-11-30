@@ -140,7 +140,7 @@ pub enum Req {
     DeletePlaylist(String),
     /// An uploaded song (`Track::upload`), and its title for the error.
     DeleteUpload { entity: String, title: String },
-    /// A song's credits (its menu's Song credits); a music video's are its song's.
+    /// A song's credits (its menu's Song info); a music video's are its song's.
     Credits(Track),
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
@@ -200,7 +200,7 @@ impl Req {
             Req::MoveInPlaylist { .. } => crate::tr!("backend-move-playlist"),
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
             Req::DeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
-            Req::Credits(_) => crate::tr!("ui-song-credits"),
+            Req::Credits(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
             Req::SaveCollection { .. } => crate::tr!("ui-save-library"),
@@ -516,8 +516,9 @@ pub enum Resp {
     AlreadyInPlaylist { id: String, tracks: Vec<Track> },
     /// YouTube Music answered a song dragged to a new place.
     PlaylistMoved { id: String, move_id: u64, ok: bool },
-    /// `video_id`: the track they were asked for.
-    Credits { video_id: String, credits: Vec<ytm::Credit> },
+    /// `video_id`: the track they were asked for. A failure stays in Song info, which
+    /// still has the rest to show.
+    Credits { video_id: String, credits: Result<Vec<ytm::Credit>, String> },
     Collaboration(ytm::Collaboration),
     /// Playback for `generation` failed before reaching the audio engine.
     PlayError { generation: u64, msg: String, offer_backup_at: Option<std::time::Duration> },
@@ -1624,7 +1625,7 @@ impl Backend {
                 Req::Credits(t) => {
                     // Only songs have credits: a music video's are its song version's.
                     let song = self.song_version(&t.id, Some(&t), PREFETCH_SONG_WAIT).await;
-                    let credits = ytm::credits(api, song.as_ref().map_or(&t.id, |s| &s.id)).await?;
+                    let credits = ytm::credits(api, song.as_ref().map_or(&t.id, |s| &s.id)).await.map_err(|e| e.to_string());
                     Resp::Credits { video_id: t.id, credits }
                 }
                 Req::Collaboration(id) => Resp::Collaboration(ytm::collaboration(api, &id).await?),

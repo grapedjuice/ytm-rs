@@ -13,7 +13,7 @@ use crate::ytm::{HomePage, Scope};
 
 use crate::remote::{Cmd, RepeatMode};
 
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -673,10 +673,13 @@ impl App {
                 }
             }
             Resp::Credits { video_id, credits: found } => {
-                if let Some(Dialog::Credits { track, credits }) = &mut self.dialog
+                if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
                     && track.id == video_id
                 {
-                    *credits = Some(found);
+                    *credits = match found {
+                        Ok(c) => SongCredits::Loaded(c),
+                        Err(e) => SongCredits::Failed(e),
+                    };
                 }
             }
             Resp::Collaboration(c) => {
@@ -1079,10 +1082,6 @@ impl App {
     }
 
     fn on_error(&mut self, e: String) {
-        // Nothing to show: the error says why.
-        if matches!(&self.dialog, Some(Dialog::Credits { credits: None, .. })) {
-            self.dialog = None;
-        }
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
             // Nothing to show if it never loaded.

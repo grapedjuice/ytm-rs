@@ -373,9 +373,19 @@ impl App {
                     self.dialog = Some(Dialog::Collaborate { id, info: None, busy: true, confirm_off: false });
                 }
             }
-            Action::Credits(t) => {
-                self.backend.request(Req::Credits(t.clone()));
-                self.dialog = Some(Dialog::Credits { track: t, credits: None });
+            Action::SongInfo(mut t) => {
+                // Some home feed songs have no length until they play: then the stream's.
+                if t.duration.is_none() && self.playing_id() == Some(t.id.as_str()) {
+                    t.duration = self.audio.status.duration().map(|d| d.as_secs() as u32);
+                }
+                // Only YouTube Music's own songs and videos have credits, not uploads.
+                let credits = if crate::ytm::upload_entity(&t.id).is_none() {
+                    self.backend.request(Req::Credits(t.clone()));
+                    SongCredits::Loading
+                } else {
+                    SongCredits::None
+                };
+                self.dialog = Some(Dialog::SongInfo { track: t, credits });
             }
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {

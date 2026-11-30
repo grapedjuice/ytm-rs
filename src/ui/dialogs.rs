@@ -7,7 +7,7 @@ use crate::model::{Target, Track};
 use crate::theme;
 use crate::ytm::Duplicates;
 
-use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, notes, pages, widgets};
+use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, SongCredits, notes, pages, widgets};
 
 impl App {
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
@@ -73,7 +73,7 @@ impl App {
             Dialog::ConfirmDownload { .. } => crate::tr!("settings-download"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
-            Dialog::Credits { .. } => crate::tr!("ui-song-credits"),
+            Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
         };
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -88,7 +88,7 @@ impl App {
                 Dialog::ConfirmAddDuplicates { .. } => 3,
                 Dialog::ConfirmDownload { .. } => 4,
                 Dialog::Collaborate { .. } => 5,
-                Dialog::Credits { .. } => 7,
+                Dialog::SongInfo { .. } => 7,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
@@ -226,7 +226,7 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
-                    Dialog::Credits { track, credits } => done = credits_dialog(ui, track, credits.as_deref()),
+                    Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
@@ -511,8 +511,8 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
     (ok, middle_clicked, cancel)
 }
 
-/// A song's credits: the song, then each role with its names, one per line.
-fn credits_dialog(ui: &mut Ui, track: &Track, credits: Option<&[crate::ytm::Credit]>) -> bool {
+/// Song info: the song, its length, then each credited role with its names, one per line.
+fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
         ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
     };
@@ -520,10 +520,17 @@ fn credits_dialog(ui: &mut Ui, track: &Track, credits: Option<&[crate::ytm::Cred
     ui.add_space(2.0);
     line(ui, &track.artist_line(), theme::regular(13.0), theme::text_dim());
     ui.add_space(18.0);
+    if let Some(d) = track.duration {
+        field_label(ui, crate::tr!("ui-duration"));
+        line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
     match credits {
-        None => line(ui, crate::tr!("ui-loading"), theme::regular(14.0), theme::text_dim()),
-        Some([]) => line(ui, crate::tr!("dialog-no-credits"), theme::regular(14.0), theme::text_dim()),
-        Some(credits) => {
+        SongCredits::None => {}
+        SongCredits::Loading => line(ui, crate::tr!("ui-loading"), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Failed(e) => line(ui, &crate::tr!("dialog-credits-failed", error = e.as_str()), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Loaded(credits) if credits.is_empty() => line(ui, crate::tr!("dialog-no-credits"), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Loaded(credits) => {
             egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
                 for (i, c) in credits.iter().enumerate() {
                     if i > 0 {

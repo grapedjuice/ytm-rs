@@ -1132,6 +1132,20 @@ impl Backend {
         (self.wake)()
     }
 
+    pub fn check_offline_playlist(&self, tracks: Vec<Track>, picked: Option<usize>, allow_song: bool, clean: bool) -> crossbeam_channel::Receiver<crate::downloads::CheckedPlaylist> {
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        let wake = self.wake.clone();
+        self.spawn(async move {
+            let checked = tokio::task::spawn_blocking(move || crate::downloads::check_playback_queue(tracks, picked, allow_song, clean)).await;
+            let _ = tx.send(checked.unwrap_or_else(|e| {
+                log::warn!("couldn't check the kept playlist's files: {e}");
+                Default::default()
+            }));
+            wake();
+        });
+        rx
+    }
+
     pub fn request(&self, req: Req) {
         let (what, quiet) = (req.name(), req.quiet());
         let play_gen = match &req {
@@ -2301,13 +2315,10 @@ impl Backend {
     /// so the next play tries again.
     async fn song_version(&self, listed: &str, song_of: Option<&Track>, wait: std::time::Duration) -> Option<Track> {
         let video = song_of.filter(|t| t.id == listed && t.music_video)?;
-        if crate::downloads::path(listed).is_some() {
-            return None;
-        }
-        // Its song version downloaded from Now playing: from the file, no lookup (offline too).
         let clean = self.clean.load(Ordering::Relaxed);
-        if let Some(song) = crate::downloads::song_for(listed).filter(|s| !(clean && s.explicit)) {
-            return Some(song);
+        let id = listed.to_owned();
+        if let Ok(Some(file)) = tokio::task::spawn_blocking(move || crate::downloads::playback_file(&id, true, clean)).await {
+            return file.song;
         }
         let start = std::time::Instant::now();
         // Premium gets YouTube's own pair; a search needs the video's length to be sure.

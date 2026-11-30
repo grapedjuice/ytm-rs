@@ -553,6 +553,7 @@ pub struct App {
     offline_playlists: offline_playlists::Snapshots,
     offline_playlist_scope: Option<(String, String)>,
     offline_playlist: Option<String>,
+    offline_play_pending: Option<offline_playlists::PendingPlay>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Whether a collection's songs are all downloaded, by its id, as its page last
@@ -1088,6 +1089,7 @@ impl App {
             offline_playlists,
             offline_playlist_scope,
             offline_playlist: None,
+            offline_play_pending: None,
             download_runs: Vec::new(),
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),
@@ -1536,6 +1538,7 @@ impl App {
     /// each visit (things change outside the app: likes, other devices, new releases),
     /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
+        self.offline_play_pending = None;
         self.page_changed = -1.0; // stamped with the frame time on the next pass
         // Its marker was over the page that went.
         self.autoscroll.cancel();
@@ -1887,6 +1890,7 @@ impl eframe::App for App {
             self.apply(a);
         }
         jam::tick(self);
+        self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
         self.dev_skip(ctx, now);

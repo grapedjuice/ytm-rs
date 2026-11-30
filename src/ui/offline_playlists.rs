@@ -5,6 +5,7 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crossbeam_channel::{Receiver, TryRecvError};
 use egui::Ui;
 use serde::{Deserialize, Serialize};
 
@@ -13,7 +14,7 @@ use crate::theme::icon;
 
 use super::pages::Rows;
 use super::widgets::{self, chip, pill};
-use super::{Action, App};
+use super::{Action, App, LibTab, Page};
 
 const FILE: &str = "offline-playlists.json";
 
@@ -27,6 +28,14 @@ pub(super) struct Snapshots {
 struct Playlist {
     title: String,
     tracks: Vec<Track>,
+}
+
+pub(super) struct PendingPlay {
+    generation: u64,
+    allow_song: bool,
+    clean: bool,
+    guest: bool,
+    ready: Receiver<crate::downloads::CheckedPlaylist>,
 }
 
 impl Snapshots {
@@ -78,6 +87,7 @@ impl Snapshots {
 impl App {
     pub(super) fn switch_offline_playlists(&mut self) {
         self.offline_playlist = None;
+        self.offline_play_pending = None;
         let scope = self.backend.playlist_cache_scope();
         let login = scope.as_ref().map_or("", |(login, _)| login.as_str());
         if self.offline_playlists.login != login {
@@ -107,8 +117,37 @@ impl App {
             }
             if self.offline_playlist.as_deref() == Some(id) {
                 self.offline_playlist = None;
+                self.offline_play_pending = None;
             }
             self.offline_playlists.store(self.backend.data_dir());
+        }
+    }
+
+    pub(super) fn poll_offline_play(&mut self) {
+        let Some(pending) = &self.offline_play_pending else { return };
+        if self.page != Page::Library(LibTab::Downloads)
+            || self.offline_playlist_scope != self.backend.playlist_cache_scope()
+            || pending.generation != self.generation
+            || pending.allow_song != self.allows_song_versions()
+            || pending.clean != self.hide_explicit
+            || pending.guest != self.jam.guest()
+        {
+            self.offline_play_pending = None;
+            return;
+        }
+        let checked = match pending.ready.try_recv() {
+            Ok(checked) => checked,
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Default::default(),
+        };
+        self.offline_play_pending = None;
+        if !checked.missing.is_empty() && let Some(downloads) = &mut self.downloads {
+            downloads.retain(|t| !checked.missing.contains(&t.id) || crate::downloads::can_play(t, false, false));
+        }
+        if let Some((queue, start)) = checked.queue {
+            self.apply(Action::PlayOffline(queue, start));
+        } else {
+            self.toast(crate::tr!("nav-offline-track-missing"));
         }
     }
 }
@@ -134,14 +173,19 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     ui.add_space(12.0);
     if app.offline_playlist != selected {
         app.offline_playlist = selected;
+        app.offline_play_pending = None;
         app.selection.clear();
-        app.read_downloads();
     }
     let Some(playlist) = app.offline_playlist.as_ref()
         .and_then(|id| app.offline_playlists.for_scope(&scope)?.get(id)) else { return false };
     let tracks: Vec<&Track> = playlist.tracks.iter().filter(|t| rows.shows(t)).collect();
-    let can_play = tracks.iter().any(|t| crate::downloads::is_listed(t));
-    let play_all = ui.add_enabled_ui(can_play, |ui| pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked()).inner;
+    let allow_song = app.allows_song_versions();
+    let clean = app.hide_explicit;
+    let is_available = |t: &Track| crate::downloads::can_play(t, allow_song, clean);
+    let checking = app.offline_play_pending.is_some();
+    let can_play = !checking && tracks.iter().any(|t| is_available(t));
+    let play_label = if checking { crate::tr!("ui-loading") } else { crate::tr!("ui-play") };
+    let play_all = ui.add_enabled_ui(can_play, |ui| pill(ui, play_label, Some(icon::PLAY), true).clicked()).inner;
     let mut picked = None;
     ui.add_space(12.0);
     if tracks.is_empty() {
@@ -149,7 +193,7 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     }
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
         let track = tracks[i];
-        let available = crate::downloads::is_listed(track);
+        let available = is_available(track);
         let mut opts = rows.opts(&app.liked, track, Some(i + 1), false);
         if !available {
             opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
@@ -159,52 +203,17 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         }
     });
     if play_all || picked.is_some() {
-        let queue = playback_queue(&tracks, picked, crate::backend::is_downloaded);
-        let changed = queue.as_ref().is_none_or(|(queue, _)| queue.len() != tracks.len());
-        if let Some((queue, start)) = queue {
-            app.actions.push(Action::PlayOffline(queue, start));
-        }
-        if changed {
-            app.read_downloads();
-        }
+        let tracks = tracks.into_iter().cloned().collect();
+        app.drop_pending_play();
+        let ready = app.backend.check_offline_playlist(tracks, picked, allow_song, clean);
+        app.offline_play_pending = Some(PendingPlay { generation: app.generation, allow_song, clean, guest: app.jam.guest(), ready });
     }
     true
-}
-
-/// Filter by file availability while preserving the position of a picked occurrence.
-fn playback_queue(tracks: &[&Track], picked: Option<usize>, available: impl Fn(&Track) -> bool) -> Option<(Vec<Track>, usize)> {
-    let mut queue = Vec::new();
-    let mut start = None;
-    for (i, &track) in tracks.iter().enumerate() {
-        if available(track) {
-            if picked == Some(i) {
-                start = Some(queue.len());
-            }
-            queue.push(track.clone());
-        }
-    }
-    if queue.is_empty() {
-        return None;
-    }
-    let start = if picked.is_some() { start? } else { 0 };
-    Some((queue, start))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_kept_playlist_preserves_order_and_duplicate_occurrences_when_files_are_missing() {
-        let track = |id: &str| Track { id: id.to_owned(), ..Default::default() };
-        let (a, b, missing) = (track("a"), track("b"), track("missing"));
-        let tracks = [&a, &missing, &b, &a];
-        let available = |t: &Track| t.id != "missing";
-        let (queue, start) = playback_queue(&tracks, Some(3), available).unwrap();
-        assert_eq!(queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b", "a"]);
-        assert_eq!(start, 2);
-        assert!(playback_queue(&tracks, Some(1), available).is_none());
-    }
 
     #[test]
     fn private_snapshots_are_scoped_to_the_sign_in_and_channel() {

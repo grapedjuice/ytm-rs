@@ -112,7 +112,7 @@ impl App {
                     target => self.backend.request(Req::PlayCollection { target }),
                 }
             }
-            Action::Open(Target::Song(t)) | Action::Radio(t) if self.explicit_hidden(&t) => {}
+            Action::Open(Target::Song(t)) | Action::Radio(t) if self.playback_filtered(&t) => {}
             // Radio from the song playing: it goes on playing, and the radio replaces what
             // was to come, as YouTube Music's Start radio does. Clicking its card (which
             // starts a song's radio) does the same rather than starting it over.
@@ -139,7 +139,7 @@ impl App {
             Action::Open(Target::Playlist(id)) => self.go(Page::Playlist(id)),
             Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
             Action::OpenLink(link, queue) => self.open_link(link, queue),
-            Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
+            Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.playback_filtered(&t) => {}
             Action::PlayNext(t) => {
                 let id = t.id.clone();
                 let start = self.queue.play_next(t);
@@ -168,7 +168,7 @@ impl App {
                 }
                 self.drop_pending_play();
                 self.queue.index = Some(i);
-                self.queue.drop_explicit();
+                self.queue.drop_filtered();
                 self.picked = true;
                 self.play_current();
             }

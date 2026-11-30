@@ -56,6 +56,7 @@ pub enum Req {
     Playlist { id: String, load: u64, stream: bool },
     Library,
     History,
+    SoundProof { refresh: bool },
     /// Songs the account uploaded to YouTube Music.
     Uploads,
     /// The signed-in account's name and photo.
@@ -166,6 +167,7 @@ impl Req {
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
             Req::History => crate::tr!("nav-history"),
+            Req::SoundProof { .. } => "SoundProof",
             Req::Uploads => crate::tr!("nav-uploads"),
             Req::Account => crate::tr!("settings-account"),
             Req::Channels => crate::tr!("settings-channel"),
@@ -210,7 +212,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::SoundProof { .. } | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Reachable)
     }
 }
 
@@ -453,6 +455,7 @@ pub enum Resp {
     Artist(ArtistPage),
     Library(Library),
     History(Vec<Track>),
+    SoundProof(Option<crate::soundproof::Loaded>),
     Uploads(Vec<Track>),
     /// An upload was deleted: the uploads as they are now.
     UploadDeleted(Vec<Track>),
@@ -1288,6 +1291,9 @@ impl Backend {
                 Req::Playlist { id, load, stream: true } => self.stream_playlist(id, load, me).await?,
                 Req::Artist(id) => Resp::Artist(ytm::artist(api, &id, me).await?),
                 Req::Library => self.library().await?,
+                Req::SoundProof { refresh } => {
+                    Resp::SoundProof(crate::soundproof::load(&self.http(), &self.data_dir, refresh).await.ok())
+                }
                 Req::History => Resp::History(ytm::history(api).await?),
                 Req::Uploads => Resp::Uploads(ytm::uploads(api).await?),
                 Req::Account => {

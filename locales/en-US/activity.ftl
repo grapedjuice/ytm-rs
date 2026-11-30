@@ -47,3 +47,6 @@ status-skipped-track = Skipped “{ $title }”: { $reason }
 status-track-failed = Can't play “{ $title }”: { $reason }
 status-track-from-device = Picked up “{ $title }” from your other device. Press play to carry on.
 status-track-disconnected = Lost the connection while playing “{ $title }”. Press play to continue.
+
+status-soundproof-skipped = Skipped a track that met your SoundProof vote thresholds.
+status-soundproof-unavailable = SoundProof vote data is unavailable.

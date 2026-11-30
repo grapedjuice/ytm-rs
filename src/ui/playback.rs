@@ -153,11 +153,15 @@ impl App {
     pub(super) fn play_list_filling(&mut self, tracks: Vec<Track>, start: usize, fill: Option<QueueFill>) {
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|t| self.hide_explicit && t.explicit);
+        let soundproof = !self.jam.guest() && tracks.get(start).is_some_and(|t| self.queue.soundproof.blocks(t));
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
+        }
+        if soundproof && !hidden {
+            self.toast(crate::tr!("status-soundproof-skipped"));
         }
         self.start_queue(played);
         if played {
@@ -488,6 +492,11 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
+        if !self.jam.guest() && self.queue.soundproof.blocks(&track) {
+            self.toast(crate::tr!("status-soundproof-skipped"));
+            self.skip_disliked();
+            return;
+        }
         // A long track picked again picks up where it was left (not in a jam, which plays
         // at the host's position). Come to by Next, the queue or radio, it starts over.
         let resumed = (picked && at.is_zero() && report && !swap && !self.jam.active()).then(|| self.resume.at(&track.id)).flatten();
@@ -776,10 +785,39 @@ impl App {
         hidden
     }
 
+    pub(super) fn playback_filtered(&mut self, track: &Track) -> bool {
+        if self.explicit_hidden(track) {
+            return true;
+        }
+        if self.queue.soundproof.blocks(track) {
+            self.toast(crate::tr!("status-soundproof-skipped"));
+            return true;
+        }
+        false
+    }
+
+    pub(super) fn request_soundproof(&mut self, refresh: bool) {
+        if self.queue.soundproof.enabled && !self.soundproof_loading && (refresh || self.queue.soundproof.index.is_none()) {
+            self.soundproof_loading = true;
+            self.backend.request(Req::SoundProof { refresh });
+        }
+    }
+
+    pub(super) fn apply_soundproof(&mut self) {
+        if !self.jam.guest() {
+            let before = self.queue.upcoming().map(|t| t.id.clone());
+            self.queue.drop_filtered();
+            if self.queue.upcoming().map(|t| t.id.as_str()) != before.as_deref() {
+                self.clear_staged();
+                self.prefetch_next();
+            }
+        }
+    }
+
     /// Repeat One replays the song, unless it's an explicit one left to finish when those
     /// were hidden.
     pub(super) fn repeats_one(&self) -> bool {
-        self.queue.repeat == Repeat::One && !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
+        self.queue.repeat == Repeat::One && !self.current().is_some_and(|t| self.queue.excludes(t))
     }
 
     /// Applies Settings › Playback › Find speakers on your network: on, speakers are looked
@@ -833,7 +871,7 @@ impl App {
         self.queue.hide_explicit = self.hide_explicit;
         self.find.hide_explicit = self.hide_explicit;
         if !self.jam.guest() {
-            self.queue.drop_explicit();
+            self.queue.drop_filtered();
             // What was fetched ahead may have gone.
             self.prefetch_next();
         }

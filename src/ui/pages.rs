@@ -2435,6 +2435,55 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
     });
 }
 
+fn settings_soundproof(app: &mut App, ui: &mut Ui) {
+    setting_row(ui, tr!("settings-soundproof"), Some(tr!("settings-soundproof-desc")), |ui| {
+        if toggle(ui, &mut app.queue.soundproof.enabled, tr!("settings-soundproof")).changed() {
+            app.request_soundproof(false);
+            app.apply_soundproof();
+        }
+    });
+    if !app.queue.soundproof.enabled {
+        return;
+    }
+    divider(ui);
+    let mut changed = false;
+    setting_row_wide(ui, tr!("settings-soundproof-minimum"), None, SLIDER_W, |ui| {
+        let response = ui.add(egui::Slider::new(&mut app.queue.soundproof.minimum, 1..=100));
+        changed |= response.drag_stopped() || (response.changed() && !response.dragged());
+    });
+    divider(ui);
+    setting_row_wide(ui, tr!("settings-soundproof-percent"), None, SLIDER_W, |ui| {
+        let response = ui.add(egui::Slider::new(&mut app.queue.soundproof.percent, 50..=100).suffix("%"));
+        changed |= response.drag_stopped() || (response.changed() && !response.dragged());
+    });
+    if changed {
+        app.apply_soundproof();
+    }
+    divider(ui);
+    let status = if app.soundproof_loading {
+        tr!("ui-loading").to_owned()
+    } else if let Some(index) = &app.queue.soundproof.index {
+        if app.soundproof_stale {
+            tr!("settings-soundproof-stale", count = index.len())
+        } else {
+            tr!("settings-soundproof-loaded", count = index.len())
+        }
+    } else {
+        tr!("status-soundproof-unavailable").to_owned()
+    };
+    setting_row(ui, tr!("settings-soundproof-votes"), Some(&status), |ui| {
+        ui.add_enabled_ui(!app.soundproof_loading, |ui| {
+            if pill(ui, tr!("settings-soundproof-update"), None, false).clicked() {
+                app.request_soundproof(true);
+            }
+        });
+    });
+    ui.horizontal_wrapped(|ui| {
+        ui.hyperlink_to(tr!("settings-soundproof-source"), crate::soundproof::SOURCE);
+        ui.hyperlink_to(tr!("settings-soundproof-imported"), crate::soundproof::IMPORTED_SOURCE);
+    });
+}
+
 /// Settings › Content & ratings: what's shown, and what a like or dislike does.
 fn settings_content(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-content"), None, None, |ui| {
@@ -2443,6 +2492,8 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
                 app.set_hide_explicit();
             }
         });
+        divider(ui);
+        settings_soundproof(app, ui);
         divider(ui);
         setting_row(ui, tr!("settings-show-podcasts"), Some(tr!("settings-show-podcasts-desc")), |ui| {
             if toggle(ui, &mut app.show_podcasts, tr!("settings-show-podcasts")).changed() {

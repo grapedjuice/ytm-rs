@@ -56,6 +56,7 @@ pub struct Queue {
     pub fill: Option<QueueFill>,
     /// Explicit songs are hidden: none join, and a queue started with some leaves them out.
     pub hide_explicit: bool,
+    pub soundproof: crate::soundproof::Filter,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
     mixed: std::collections::HashSet<String>,
 }
@@ -86,7 +87,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { tracks: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default() }
+        Self { tracks: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, soundproof: Default::default(), mixed: Default::default() }
     }
 
     pub fn shuffled(&self) -> bool {
@@ -124,9 +125,9 @@ impl Queue {
     /// follow. False (and nothing changes) when there are none. With explicit songs hidden
     /// they're left out, and an explicit `start` plays the next song that isn't.
     pub fn replace(&mut self, mut tracks: Vec<Track>, mut start: usize, fill: Option<QueueFill>) -> bool {
-        if self.hide_explicit {
-            start = tracks.iter().take(start).filter(|t| !t.explicit).count();
-            tracks.retain(|t| !t.explicit);
+        if self.hide_explicit || self.soundproof.active() {
+            start = tracks.iter().take(start).filter(|t| !self.excludes(t)).count();
+            tracks.retain(|t| !self.excludes(t));
         }
         if tracks.is_empty() {
             return false;
@@ -186,18 +187,23 @@ impl Queue {
         self.fill = None;
         self.unshuffled = unshuffled;
         self.mixed.clear();
-        self.drop_explicit();
+        self.drop_filtered();
     }
 
-    /// With explicit songs hidden, take them out, all but the one playing.
-    pub fn drop_explicit(&mut self) {
-        if !self.hide_explicit {
+    pub fn excludes(&self, track: &Track) -> bool {
+        (self.hide_explicit && track.explicit) || self.soundproof.blocks(track)
+    }
+
+    /// Apply the playback filters while keeping the current song in place.
+    pub fn drop_filtered(&mut self) {
+        if !self.hide_explicit && !self.soundproof.active() {
             return;
         }
         let mut i = 0;
         let (cur, mut index) = (self.index, self.index);
+        let (explicit, soundproof) = (self.hide_explicit, &self.soundproof);
         self.tracks.retain(|t| {
-            let keep = !t.explicit || Some(i) == cur;
+            let keep = Some(i) == cur || (!(explicit && t.explicit) && !soundproof.blocks(t));
             if !keep && cur.is_some_and(|c| i < c) {
                 index = index.map(|c| c - 1);
             }
@@ -223,8 +229,8 @@ impl Queue {
             return false;
         }
         // An explicit song left to finish when those were hidden goes once it has.
-        self.drop_explicit();
-        !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
+        self.drop_filtered();
+        !self.current().is_some_and(|t| self.excludes(t))
     }
 
     /// Back to the song before: false at the first.
@@ -232,7 +238,7 @@ impl Queue {
         match self.index.filter(|&i| i > 0) {
             Some(i) => {
                 self.index = Some(i - 1);
-                self.drop_explicit();
+                self.drop_filtered();
                 true
             }
             None => false,
@@ -376,6 +382,7 @@ impl Queue {
         let waiting = self.fill.as_ref().is_some_and(|f| f.ran_out);
         (self.tracks, self.elsewhere, self.index, self.fill, self.unshuffled) = (s.tracks, s.elsewhere, s.index, s.fill, s.unshuffled);
         self.mixed.clear();
+        self.drop_filtered();
         for (tracks, more) in s.pages {
             let Some(f) = &self.fill else { break };
             let (id, load) = (f.id.clone(), f.load);
@@ -459,7 +466,8 @@ impl Queue {
         let Some(i) = self.index.filter(|_| self.unshuffled.is_some()) else { return };
         let mut have: std::collections::HashSet<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
         let mut at = i + 1;
-        for t in tracks.into_iter().filter(|t| !(self.hide_explicit && t.explicit) && have.insert(t.id.clone())) {
+        let (explicit, soundproof) = (self.hide_explicit, &self.soundproof);
+        for t in tracks.into_iter().filter(|t| !(explicit && t.explicit) && !soundproof.blocks(t) && have.insert(t.id.clone())) {
             at += MIX_EVERY;
             if at > self.tracks.len() {
                 break;
@@ -492,7 +500,7 @@ impl Queue {
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
         let have: std::collections::HashSet<String> = self.tracks.iter().map(|t| t.id.clone()).collect();
         let was_at_end = self.at_end();
-        let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
+        let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !self.excludes(t)).collect();
         self.elsewhere.extend(added.iter().map(|t| t.id.clone()));
         self.tracks.extend(added);
         was_at_end
@@ -511,10 +519,11 @@ impl Queue {
         if !playing_it {
             return None;
         }
-        let hide = self.hide_explicit;
+        let mut tracks = tracks;
+        tracks.retain(|t| !self.excludes(t));
         // A song Smart shuffle mixed in is the playlist's own after all: its copy from here
         // stays, and the mixed-in one, if still to come, goes.
-        for t in tracks.iter().filter(|t| !(hide && t.explicit)) {
+        for t in &tracks {
             if self.mixed.remove(&t.id) {
                 self.elsewhere.remove(&t.id);
                 let cur = self.index.unwrap_or(0);
@@ -527,7 +536,7 @@ impl Queue {
         if let Some(order) = &mut self.unshuffled {
             order.extend(tracks.iter().map(|t| t.id.clone()));
         }
-        self.tracks.extend(tracks.into_iter().filter(|t| !(hide && t.explicit)));
+        self.tracks.extend(tracks);
         if self.unshuffled.is_some() {
             // Mixed into what's still to come, past the next song (it may be loading already).
             let from = self.index.map_or(0, |i| i + if was_at_end { 1 } else { 2 }).min(self.tracks.len());
@@ -685,6 +694,24 @@ mod tests {
     }
 
     #[test]
+    fn soundproof_matches_stay_out_of_playlist_pages_and_radio() {
+        let blocked = |id: &str| Track {
+            artists: vec![crate::model::Link { name: "Voted artist".into(), id: None }],
+            ..track(id)
+        };
+        let mut q = Queue::new(Repeat::Off);
+        let index = crate::soundproof::Index::parse(
+            br#"[{"name":"Voted artist","platform":"music","ai_votes":3,"human_votes":1}]"#,
+        ).unwrap();
+        q.soundproof.enabled = true;
+        q.soundproof.index = Some(index);
+        assert!(q.replace(vec![track("playing"), blocked("a")], 0, filling("PL", 1)));
+        assert!(q.fill_from("PL", 1, vec![blocked("b"), track("clean")], false, true).is_some());
+        q.add_radio("playing", vec![blocked("c"), track("radio")]);
+        assert_eq!(q.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["playing", "clean", "radio"]);
+    }
+
+    #[test]
     fn hidden_explicit_songs_stay_out_of_the_queue() {
         let e = |id: &str| Track { explicit: true, ..track(id) };
         let mut q = Queue::new(Repeat::Off);
@@ -705,10 +732,10 @@ mod tests {
         for i in [0, 2, 3] {
             q.tracks[i].explicit = true;
         }
-        q.drop_explicit();
+        q.drop_filtered();
         assert_eq!(ids(&q).len(), 4);
         q.hide_explicit = true;
-        q.drop_explicit();
+        q.drop_filtered();
         assert_eq!((ids(&q), q.index), (vec!["b", "c"], Some(1)));
         // It goes once playback moves on, and Repeat All doesn't come back to it.
         q.repeat = Repeat::All;

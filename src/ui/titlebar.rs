@@ -768,57 +768,53 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 /// opaque, so it never shows. Anything else winit decides (the work area when maximized)
 /// stays as it is.
 ///
-/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws.
+/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws: see [`strip`].
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
     if custom() {
-        let fix = std::env::var("YTM_CAPTION_FIX").ok();
-        let legacy = std::env::var("YTM_DROP_CAPTION").ok();
-        frame::init(hwnd, CaptionFix::choose(fix.as_deref(), legacy.as_deref(), gl_vendor));
+        let var = |name| std::env::var(name).ok();
+        frame::init(hwnd, strip(gl_vendor, var("YTM_DROP_CAPTION").as_deref(), frame::windhawk(), var("YTM_CAPTION_FIX").as_deref()));
     }
 }
 
-#[cfg(any(windows, test))]
+/// A style winit keeps on the frameless window though it shows no caption, which the
+/// window goes without: see [`strip`].
+#[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CaptionFix {
-    KeepStyles,
-    DropCaption,
-    DropSystemMenu,
+enum Strip {
+    Nothing,
+    Caption,
+    SystemMenu,
 }
 
-#[cfg(any(windows, test))]
-impl CaptionFix {
-    /// `off` restores the Intel OpenGL workaround. Without a mode, an explicit legacy
-    /// opt-out still keeps the styles, and otherwise the caption is dropped.
-    fn choose(fix: Option<&str>, legacy: Option<&str>, gl_vendor: Option<&str>) -> Self {
-        match fix {
-            Some("off") => {
-                if drop_caption(gl_vendor, legacy) { Self::DropCaption } else { Self::KeepStyles }
-            }
-            Some("a" | "auto") => Self::DropCaption,
-            Some("b") => Self::DropSystemMenu,
-            _ if legacy == Some("0") => Self::KeepStyles,
-            // Frame extensions can be applied at any time and DWM exposes no way to read
-            // their margins. Keep its caption off even when no backdrop is reported.
-            _ => Self::DropCaption,
-        }
-    }
-}
-
-/// Whether the frameless window goes without the caption style too (#196). winit keeps
-/// it (for snapping and the minimize and maximize animations) though the window shows
-/// no caption. Intel's OpenGL drivers for older chips (HD 5500) then put the picture
-/// where a captioned window's drawable area would start, a caption's height lower than
-/// the window's, while the pointer lands where it should. Full screen, which drops the
-/// style, and the system title bar, whose drawable area does start below a caption,
-/// show it in place. `YTM_DROP_CAPTION=1` drops it anywhere, `=0` keeps it.
-#[cfg(any(windows, test))]
-fn drop_caption(gl_vendor: Option<&str>, forced: Option<&str>) -> bool {
-    match forced {
-        Some("1") => true,
-        Some("0") => false,
-        _ => gl_vendor.is_some_and(|v| v.to_ascii_lowercase().contains("intel")),
+/// Which style the frameless window goes without.
+///
+/// The caption (#196). winit keeps it (for snapping and the minimize and maximize
+/// animations) though the window shows no caption. Intel's OpenGL drivers for older chips
+/// (HD 5500) then put the picture where a captioned window's drawable area would start,
+/// a caption's height lower than the window's, while the pointer lands where it should.
+/// Full screen, which drops the style, and the system title bar, whose drawable area does
+/// start below a caption, show it in place. Dropping the style costs only those
+/// animations, so it's for Intel's OpenGL and Windhawk alone. `YTM_DROP_CAPTION=1` drops
+/// it anywhere, `=0` keeps it.
+///
+/// Windhawk's Mica and translucency mods extend the window's frame over all of it, and
+/// Windows then draws its own minimize, maximize and close buttons over the app's. It
+/// draws none on a window without the caption or the system menu style. Windows can't
+/// say whether something else extended the frame, so `windhawk` is whether Windhawk is in
+/// the process at all. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
+/// caption (as with Windhawk), `menu` the system menu instead (the animations stay, the
+/// Alt+Space menu goes), `off` neither for Windhawk.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Option<&str>) -> Strip {
+    match (fix, forced) {
+        (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
+        (Some("menu"), _) => Strip::SystemMenu,
+        (_, Some("0")) => Strip::Nothing,
+        _ if windhawk && fix != Some("off") => Strip::Caption,
+        _ if gl_vendor.is_some_and(|v| v.to_ascii_lowercase().contains("intel")) => Strip::Caption,
+        _ => Strip::Nothing,
     }
 }
 
@@ -941,7 +937,7 @@ mod mac {
 #[cfg(windows)]
 mod frame {
     use std::sync::Mutex;
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
@@ -949,6 +945,7 @@ mod frame {
         BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
         ScreenToClient,
     };
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows::Win32::UI::Controls::MARGINS;
     use windows::Win32::UI::Input::KeyboardAndMouse::{TME_LEAVE, TME_NONCLIENT, TRACKMOUSEEVENT, TrackMouseEvent};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
@@ -958,10 +955,21 @@ mod frame {
         WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
         WS_CAPTION, WS_SYSMENU,
     };
+    use windows::core::w;
 
-    use super::CaptionFix;
+    use super::Strip;
 
-    /// Windows 11 shows snap layouts over the area a window says is its maximize button.
+    /// The style the window goes without (`super::strip`), or 0.
+    static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// Whether Windhawk is in the process: it loads its engine into each program it mods.
+    pub fn windhawk() -> bool {
+        // SAFETY: only asks whether a module is loaded, by a name that's a string constant.
+        unsafe { GetModuleHandleW(w!("windhawk.dll")).is_ok() }
+    }
+
+    /// Windows 11, whose snap layouts show over the area a window says is its maximize
+    /// button. Windows 10 has none, and its window is left as it was.
     static SNAP_LAYOUTS: AtomicBool = AtomicBool::new(false);
 
     /// The maximize button as Windows sees it: where it is (in the window's pixels, None
@@ -979,26 +987,27 @@ mod frame {
 
     static SNAP: Mutex<SnapButton> = Mutex::new(SnapButton { rect: None, drawn: false, hovered: false, down: false, clicked: false, ctx: None });
 
-    pub(super) fn init(hwnd: *mut std::ffi::c_void, fix: CaptionFix) {
+    pub(super) fn init(hwnd: *mut std::ffi::c_void, strip: Strip) {
         let hwnd = HWND(hwnd);
-        let remove = match fix {
-            CaptionFix::KeepStyles => 0,
-            CaptionFix::DropCaption => WS_CAPTION.0,
-            CaptionFix::DropSystemMenu => WS_SYSMENU.0,
+        let style = match strip {
+            Strip::Nothing => 0,
+            Strip::Caption => WS_CAPTION.0,
+            Strip::SystemMenu => WS_SYSMENU.0,
         };
+        STRIPPED.store(style, Ordering::Relaxed);
         SNAP_LAYOUTS.store(crate::backdrop::windows_build().is_some_and(|build| build >= 22000), Ordering::Relaxed);
         // SAFETY: the app's own window, on the thread that made it (still hidden: eframe
         // shows it after the first frame); the subclass lives as long as the window.
         unsafe {
-            if !SetWindowSubclass(hwnd, Some(proc), 1, remove as usize).as_bool() {
+            if !SetWindowSubclass(hwnd, Some(proc), 1, 0).as_bool() {
                 log::warn!("title bar: couldn't subclass the window");
                 return;
             }
             let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 });
-            if remove != 0 {
-                // The subclass keeps the chosen style off when winit sets the styles again.
-                log::info!("title bar: {fix:?}");
-                SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(remove as i32));
+            if style != 0 {
+                // The subclass keeps it off when winit sets the style again.
+                log::info!("title bar: window without the {strip:?} style");
+                SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(style as i32));
             }
             // Have Windows ask for the window's areas again.
             let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1119,8 +1128,7 @@ mod frame {
         }
     }
 
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, remove: usize) -> LRESULT {
-        let remove = remove as u32;
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
         // SAFETY: called by Windows with the window's own message; for WM_NCCALCSIZE with
         // wparam set, lparam points at an NCCALCSIZE_PARAMS; for WM_STYLECHANGING, at a
         // STYLESTRUCT; for WM_WINDOWPOSCHANGING, at a WINDOWPOS.
@@ -1130,12 +1138,13 @@ mod frame {
             {
                 return result;
             }
-            if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 && remove != 0 {
-                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !remove;
+            let stripped = STRIPPED.load(Ordering::Relaxed);
+            if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 {
+                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !stripped;
             }
             // Without the caption style, as GLFW's frameless windows (#196): maximized to
             // the work area, and no old-style title bar drawn on activation or a new title.
-            if remove == WS_CAPTION.0 {
+            if stripped == WS_CAPTION.0 {
                 if msg == WM_GETMINMAXINFO {
                     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                     to_work_area(hwnd, &mut *(lparam.0 as *mut MINMAXINFO));
@@ -1297,7 +1306,7 @@ mod frame {
 mod tests {
     use egui::{Rect, pos2, vec2};
 
-    use super::{CaptionFix, Choice, NOTCH_BUTTON, NOTCH_H, NOTCH_PAD_EDGE, NOTCH_TOP, window_button_hit};
+    use super::{Choice, NOTCH_BUTTON, NOTCH_H, NOTCH_PAD_EDGE, NOTCH_TOP, window_button_hit};
 
     #[test]
     fn close_button_hit_reaches_top_right_corner() {
@@ -1313,26 +1322,28 @@ mod tests {
     }
 
     #[test]
-    fn caption_fix_off_uses_the_previous_style_rules() {
-        let off = |legacy, vendor| CaptionFix::choose(Some("off"), legacy, vendor);
-        assert_eq!(off(None, Some("Intel")), CaptionFix::DropCaption);
-        assert_eq!(off(None, Some("NVIDIA Corporation")), CaptionFix::KeepStyles);
-        assert_eq!(off(None, None), CaptionFix::KeepStyles);
-        assert_eq!(off(Some("1"), None), CaptionFix::DropCaption);
-        assert_eq!(off(Some("0"), Some("Intel")), CaptionFix::KeepStyles);
-        assert_eq!(off(Some(""), Some("ATI Technologies Inc.")), CaptionFix::KeepStyles);
+    fn only_intel_opengl_drops_the_caption_style_unless_forced() {
+        use super::{Strip, strip};
+        let drop_caption = |vendor, forced| strip(vendor, forced, false, None) == Strip::Caption;
+        assert!(drop_caption(Some("Intel"), None));
+        assert!(!drop_caption(Some("NVIDIA Corporation"), None));
+        assert!(!drop_caption(None, None));
+        assert!(drop_caption(None, Some("1")));
+        assert!(!drop_caption(Some("Intel"), Some("0")));
+        assert!(!drop_caption(Some("ATI Technologies Inc."), Some("")));
     }
 
+    /// Windhawk's frame mods draw Windows' own buttons over the app's unless a style goes.
     #[test]
-    fn caption_fix_prefers_an_explicit_mode_and_defaults_to_dropping_the_caption() {
-        use CaptionFix::{DropCaption, DropSystemMenu, KeepStyles};
-        assert_eq!(CaptionFix::choose(None, None, None), DropCaption);
-        assert_eq!(CaptionFix::choose(None, Some("0"), Some("Intel")), KeepStyles);
-        assert_eq!(CaptionFix::choose(None, Some("1"), None), DropCaption);
-        assert_eq!(CaptionFix::choose(Some("a"), Some("0"), None), DropCaption);
-        assert_eq!(CaptionFix::choose(Some("b"), Some("1"), Some("Intel")), DropSystemMenu);
-        assert_eq!(CaptionFix::choose(Some("auto"), Some("0"), None), DropCaption);
-        assert_eq!(CaptionFix::choose(Some("typo"), None, None), DropCaption);
+    fn windhawk_drops_the_caption_and_the_fix_can_be_tried_anywhere() {
+        use super::{Strip, strip};
+        assert_eq!(strip(None, None, true, None), Strip::Caption);
+        assert_eq!(strip(None, None, true, Some("off")), Strip::Nothing);
+        assert_eq!(strip(Some("Intel"), None, true, Some("off")), Strip::Caption);
+        assert_eq!(strip(None, Some("0"), true, None), Strip::Nothing);
+        assert_eq!(strip(None, None, false, Some("menu")), Strip::SystemMenu);
+        assert_eq!(strip(None, None, false, Some("caption")), Strip::Caption);
+        assert_eq!(strip(None, None, false, Some("typo")), Strip::Nothing);
     }
 
     #[test]

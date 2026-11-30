@@ -1622,7 +1622,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             ui.add_space(6.0);
         }
         ui.add_enabled_ui(!jam, |ui| {
-            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(app.speed), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
+            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
             let mut transpose = app.transpose as f32;
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
@@ -2256,8 +2256,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Right: time, volume, lyrics, queue, expand
     let mut rx = row.right();
     let size = 18.0 * bar_scale;
-    // The button is the icon's size plus 16: centred, whatever the theme scales it to.
-    let button_rect = |x| Rect::from_center_size(pos2(x - 18.0, cy), Vec2::splat(size + 16.0));
+    // The button is the icon's size plus 16: centred, whatever the theme scales it to. No
+    // wider than the step to the next, so a big icon doesn't take the next one's clicks.
+    let button_rect = |x| Rect::from_center_size(pos2(x - 18.0, cy), vec2((size + 16.0).min(right_button_step), size + 16.0));
     let mut right_btn = |ui: &mut Ui, glyph: char, name: &str, active: bool| -> egui::Response {
         let r = button_rect(rx);
         rx -= right_button_step;

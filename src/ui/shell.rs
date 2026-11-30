@@ -1264,9 +1264,10 @@ fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, rad
 pub fn suggestions(app: &mut App, ctx: &egui::Context) {
     let Some(rect) = app.search_rect else { return };
     // Through a press on a remove button too: its release briefly takes the box's focus.
-    let show = (app.search_focused || app.forget_held) && suggesting_any(app) && !app.np_open;
+    let show = (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open;
     let t = theme::anim_bool(ctx, "suggest-open", show, 0.15);
     if t <= 0.0 {
+        app.search_menu = false;
         return;
     }
     let sl = &app.look().app.search_look;
@@ -1320,6 +1321,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         Some(s) => _ = d.insert_temp(shown, s),
                         None => _ = d.remove_temp::<(usize, i32)>(shown),
                     });
+                    // Until a suggested row's menu shows it's open.
+                    app.search_menu = false;
                     // Each query's list starts at its top.
                     egui::ScrollArea::vertical().id_salt(("suggestions", app.search_text.trim())).max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                         if let Some(link) = link::parse(&app.search_text) {
@@ -1373,7 +1376,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                 icon_at(ui, x.center(), icon::TRASH_2, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), xh));
                                 // On the press, and one per press: the next row's button slides
                                 // under the held pointer.
-                                if (xr.is_pointer_button_down_on() || xr.clicked()) && !app.forget_held {
+                                if pick(&xr) && !app.forget_held {
                                     app.forget_held = true;
                                     // One still folding away is done.
                                     if let Some((t, _)) = app.forgetting.take() {
@@ -1387,8 +1390,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     app.backend.request(crate::backend::Req::ForgetSearch(token));
                                 }
                             }
-                            // Pointer-down, not click: the text box loses focus (hiding this) first.
-                            if resp.is_pointer_button_down_on() || resp.clicked() {
+                            if pick(&resp) {
                                 app.suggestions = Default::default();
                                 app.search_focused = false;
                                 app.actions.push(Action::Go(Page::Search(term)));
@@ -1454,11 +1456,16 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
             named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand)
         }
     };
-    // Pointer-down, as for the terms: the text box loses focus (hiding this) first.
-    if resp.is_pointer_button_down_on() || resp.clicked() {
+    if pick(&resp) {
         app.search_focused = false;
         app.actions.push(Action::OpenLink(link, ui.input(|i| i.modifiers.shift)));
     }
+}
+
+/// Whether a row of the dropdown is picked: on the main button's press, not its click, as the
+/// text box loses its focus (hiding this) on the release first. A right-click picks nothing.
+fn pick(resp: &egui::Response) -> bool {
+    resp.clicked() || (resp.is_pointer_button_down_on() && resp.ctx.input(|i| i.pointer.primary_down()))
 }
 
 /// A row of the dropdown: a card's art and title, with `line` under it.
@@ -1479,7 +1486,8 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
 }
 
 /// Under the search terms, the songs, videos, artists and albums the typed words most
-/// likely mean, with their art: a song or video plays, an artist or album opens.
+/// likely mean, with their art: a song or video plays, an artist or album opens. A right-click
+/// opens the menu its card has.
 fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     let hits = app.suggestions.2.clone();
     if hits.is_empty() {
@@ -1492,18 +1500,37 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
         ui.painter().hline(r.x_range().shrink(12.0), r.center().y, egui::Stroke::new(1.0, theme::glass(0.08)));
     }
+    // Whether a pick from a row's menu opens a page or a dialog.
+    let mut acted = None;
     for (j, c) in hits.into_iter().enumerate() {
         let resp = hit_row(ui, item_radius, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
-        // Pointer-down, as for the terms: the text box loses focus (hiding this) first.
-        if resp.is_pointer_button_down_on() || resp.clicked() {
+        if pick(&resp) {
             app.suggestions = Default::default();
             app.search_focused = false;
             app.actions.push(Action::Open(c.target));
             break;
         }
+        let liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+        let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+        let before = app.actions.len();
+        app.search_menu |= widgets::right_click_menu(&resp).close_behavior(behavior).show(|ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
+        if app.actions.len() > before {
+            acted = Some(app.actions[before..].iter().any(|a| matches!(a, Action::Open(_) | Action::Go(_) | Action::AddToPlaylist(_))));
+        }
+    }
+    match acted {
+        // As a pick from the list would.
+        Some(true) => {
+            app.suggestions = Default::default();
+            app.search_focused = false;
+            app.search_menu = false;
+        }
+        // The click on the menu was outside the box, which took its focus: the list stays.
+        Some(false) => app.search_refocus = true,
+        None => {}
     }
 }
 

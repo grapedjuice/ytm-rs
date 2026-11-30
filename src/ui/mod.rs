@@ -785,6 +785,8 @@ pub struct App {
     /// A past search was removed during the current press: the rows below slide up
     /// under the held pointer, and must not go too.
     forget_held: bool,
+    /// A suggested song's or album's menu is open over the dropdown, which stays for it.
+    search_menu: bool,
     /// The past search being removed (its token) and when: it folds away first.
     forgetting: Option<(String, f64)>,
     /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
@@ -1287,6 +1289,7 @@ impl App {
             search_focused: false,
             search_refocus: false,
             forget_held: false,
+            search_menu: false,
             forgetting: None,
             wheel: wheel::Glide::default(),
             autoscroll: autoscroll::Autoscroll::default(),

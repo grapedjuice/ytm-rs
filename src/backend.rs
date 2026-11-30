@@ -1906,7 +1906,7 @@ impl Backend {
                 Ok(()) => done += 1,
                 Err(e) => {
                     log::warn!("upload {name}: {e:#}");
-                    failed.push(name);
+                    failed.push(if crate::webmusic::already_uploaded(&e) { crate::tr!("status-upload-duplicate", name = name) } else { name });
                 }
             }
         }

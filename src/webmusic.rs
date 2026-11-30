@@ -29,8 +29,18 @@ async fn checked(resp: reqwest::Response) -> anyhow::Result<reqwest::Response> {
         return Ok(resp);
     }
     let body = resp.text().await.unwrap_or_default();
+    Err(status_error(status, &body))
+}
+
+fn status_error(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     let said: String = body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
-    anyhow::bail!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+    anyhow::anyhow!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+}
+
+/// Whether an upload failed because the account already has that file: YouTube's upload
+/// server answers 409 Conflict to the same file a second time (#455).
+pub fn already_uploaded(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with(&format!("HTTP {}", reqwest::StatusCode::CONFLICT))
 }
 
 /// The signed-in Google session: the youtube.com cookies the sign-in window captured,
@@ -501,6 +511,12 @@ fn is_opus(format: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_conflict_reads_as_already_uploaded() {
+        assert!(already_uploaded(&status_error(reqwest::StatusCode::CONFLICT, "")));
+        assert!(!already_uploaded(&status_error(reqwest::StatusCode::BAD_REQUEST, "")));
+    }
+
     use super::*;
 
     #[test]

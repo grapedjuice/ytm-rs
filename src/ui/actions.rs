@@ -143,6 +143,7 @@ impl App {
             Action::Open(Target::Playlist(id)) => self.go(Page::Playlist(id)),
             Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
             Action::OpenLink(link, queue) => self.open_link(link, queue),
+            Action::OpenAlbumOf(t) => self.open_album_of(t),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
                 let entry = super::jam::host_entry(self, t, true);
@@ -473,6 +474,17 @@ impl App {
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
+    }
+
+    /// A song card names no album, but the song itself does when asked. Waited for like a
+    /// link: something else picked meanwhile wins.
+    fn open_album_of(&mut self, t: Track) {
+        if let Some(id) = t.album.and_then(|a| a.id) {
+            return self.apply(Action::Open(Target::Album(id)));
+        }
+        let link = Link::Song { id: t.id, list: None };
+        self.link_pending = Some(link.clone());
+        self.backend.request(Req::Link { link, to: LinkUse::Album });
     }
 
     /// The song of a link: as from its card, but one that's on and paused goes on too.

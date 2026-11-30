@@ -1292,6 +1292,17 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
     });
 }
 
+/// What Go to album does for `t`: its album when it names one. A song card names none, so
+/// the song is looked up when it's picked. Nothing for a video, which has no album, or an
+/// upload, whose album is the account's own.
+fn go_to_album(t: &Track) -> Option<Action> {
+    match t.album.as_ref().and_then(|a| a.id.clone()) {
+        Some(id) => Some(Action::Open(Target::Album(id))),
+        None if !t.video && crate::ytm::upload_entity(&t.id).is_none() => Some(Action::OpenAlbumOf(t.clone())),
+        None => None,
+    }
+}
+
 /// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
 /// the album and artist.
 pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
@@ -1304,13 +1315,14 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
     if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
     }
-    if t.album.as_ref().and_then(|a| a.id.as_ref()).is_some() || t.first_artist_id().is_some() {
+    let album = go_to_album(t);
+    if album.is_some() || t.first_artist_id().is_some() {
         menu_divider(ui);
     }
-    if let Some(id) = t.album.as_ref().and_then(|a| a.id.clone())
+    if let Some(go) = album
         && menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
     {
-        acts.push(Action::Open(Target::Album(id)));
+        acts.push(go);
     }
     if let Some(id) = t.first_artist_id()
         && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
@@ -2675,5 +2687,29 @@ mod time_tests {
             assert!(cut.starts_with("التالي") && cut.ends_with('…'), "{cut}");
         });
         out.textures_delta.clear();
+    }
+}
+
+#[cfg(test)]
+mod go_to_album_tests {
+    use super::{Action, go_to_album};
+    use crate::model::{Link, Target, Track};
+
+    #[test]
+    fn a_song_naming_its_album_opens_it() {
+        let t = Track { id: "aBhrEv5Z7uc".into(), album: Some(Link { name: "Odyssey".into(), id: Some("MPREb_83fMW9gQPxu".into()) }), ..Default::default() };
+        assert!(matches!(go_to_album(&t), Some(Action::Open(Target::Album(id))) if id == "MPREb_83fMW9gQPxu"));
+    }
+
+    #[test]
+    fn a_song_card_without_one_looks_it_up() {
+        let t = Track { id: "ccOWvt_7Xig".into(), ..Default::default() };
+        assert!(matches!(go_to_album(&t), Some(Action::OpenAlbumOf(s)) if s.id == "ccOWvt_7Xig"));
+    }
+
+    #[test]
+    fn a_video_has_no_album_to_go_to() {
+        let t = Track { id: "F9apex1lPEw".into(), video: true, music_video: true, ..Default::default() };
+        assert!(go_to_album(&t).is_none());
     }
 }

@@ -226,6 +226,8 @@ pub enum LinkUse {
     Queue,
     /// Its song shows under the search box.
     Preview,
+    /// Its song's album opens: for a song listed without one.
+    Album,
 }
 
 /// What a link turned out to be.

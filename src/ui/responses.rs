@@ -490,6 +490,19 @@ impl App {
             }
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
             Resp::Link { found: Err(e), to: LinkUse::Queue, .. } => self.toast(e),
+            Resp::Link { link, to: LinkUse::Album, found } => {
+                if self.link_pending.take_if(|l| *l == link).is_none() {
+                    return;
+                }
+                match found.map(|f| match f {
+                    LinkTo::Song(t) => t.album.and_then(|a| a.id),
+                    _ => None,
+                }) {
+                    Ok(Some(id)) => self.apply(Action::Open(Target::Album(id))),
+                    Ok(None) => self.toast(crate::tr!("ui-no-album")),
+                    Err(e) => self.toast(e),
+                }
+            }
             Resp::Link { link, found, .. } => {
                 // Unless something else was asked for meanwhile.
                 if self.link_pending.take_if(|l| *l == link).is_none() {

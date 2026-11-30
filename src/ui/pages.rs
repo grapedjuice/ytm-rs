@@ -1900,10 +1900,16 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// Every word is in `text` or the name of its section. `words` are lowercase.
+/// Every word is in `text` or the name of its section, as it's spelt there or in either
+/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
+/// lowercase.
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
-    let (section, text) = (one_spelling(&section.to_lowercase()), one_spelling(&text.to_lowercase()));
-    words.iter().map(|w| one_spelling(w)).all(|w| section.contains(w.as_str()) || text.contains(w.as_str()))
+    let (section, text) = (section.to_lowercase(), text.to_lowercase());
+    let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
+    words.iter().all(|w| {
+        let one = one_spelling(w);
+        [&section, &text].iter().any(|s| s.contains(w.as_str())) || [&section_one, &text_one].iter().any(|s| s.contains(one.as_str()))
+    })
 }
 
 /// British and American spellings as one, so "centred" finds "Centered" and "color"
@@ -4932,6 +4938,8 @@ mod settings_search_tests {
             assert!(!crate::preset::all().iter().any(|p| words_match(&words(q), "Themes", &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))), "{q}");
         }
         assert!(words_match(&words("color"), "Appearance", "Accent colour"));
+        // Half typed, as it's spelt there.
+        assert!(words_match(&words("colou"), "Themes", "Album-art colours"));
     }
 
     #[test]

@@ -32,7 +32,7 @@ impl App {
                 let send = Req::Like { video_id: track.id.clone(), like: false };
                 self.unlike_soon(vec![track], send);
             }
-            Unlike::Versions(song, video) => self.unlike_versions(song, *video),
+            Unlike::Versions(song, video) => self.unlike_versions(song, video),
             Unlike::Selection(tracks) => self.set_many_likes(tracks, false),
             Unlike::Rating(track) => {
                 let send = Req::RemoveRating { video_id: track.id.clone(), was_disliked: false };
@@ -118,7 +118,7 @@ impl App {
             // starts a song's radio) does the same rather than starting it over.
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
                 let Some(cur) = self.queue.keep_current() else { return };
-                super::jam::queue_replaced(self, true);
+                super::jam::queue_replaced(self);
                 self.queue_source = None;
                 if !self.radio_pending {
                     self.radio_pending = true;
@@ -140,9 +140,9 @@ impl App {
             Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
-            Action::PlayNext(mut t) => {
-                super::jam::host_add_entry(self, &mut t, true);
-                let start = self.queue.play_next(t);
+            Action::PlayNext(t) => {
+                let entry = super::jam::host_entry(self, t, true);
+                let start = self.queue.play_next(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
                 if start {
@@ -151,9 +151,9 @@ impl App {
                     self.prefetch_next();
                 }
             }
-            Action::Enqueue(mut t) => {
-                super::jam::host_add_entry(self, &mut t, false);
-                let start = self.queue.enqueue(t);
+            Action::Enqueue(t) => {
+                let entry = super::jam::host_entry(self, t, false);
+                let start = self.queue.enqueue(entry);
                 super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
@@ -163,7 +163,7 @@ impl App {
             Action::Go(p) => self.go(p),
             Action::QueueJump(i) => {
                 // Its row may be gone: the queue changed since it was clicked.
-                if i >= self.queue.tracks.len() {
+                if i >= self.queue.entries.len() {
                     return;
                 }
                 self.drop_pending_play();
@@ -184,16 +184,16 @@ impl App {
                 }
             }
             Action::Undo => self.undo(),
-            Action::QueueInsert { gap, mut track } => {
+            Action::QueueInsert { gap, track } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                super::jam::host_add_entry(self, &mut track, false);
-                self.queue.insert_at(gap, track);
+                let entry = super::jam::host_entry(self, track, false);
+                self.queue.insert_at(gap, entry);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
             }
             Action::QueueMove { from, gap, id, entry } => {
-                let same_row = self.queue.tracks.get(from).is_some_and(|t| t.id == id && t.jam_entry.as_ref().map(|e| &e.id) == entry.as_ref());
+                let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.jam_id() == entry.as_deref());
                 if same_row && self.queue.move_track(from, gap) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
@@ -262,7 +262,7 @@ impl App {
                     return self.undo();
                 }
                 match video.filter(|_| !like) {
-                    Some(video) => self.request_unlike(Unlike::Versions(heard, Box::new(video))),
+                    Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
                     _ => self.apply(Action::Like(heard, like)),
                 }
             }

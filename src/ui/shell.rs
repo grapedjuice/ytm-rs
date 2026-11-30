@@ -704,7 +704,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let takes = matches!(&c.target, Target::Playlist(id) if id.starts_with("PL") || id == "LM");
                 let over = if takes { row_drag::target(ui, &mut app.row_drag, rect) } else { None };
                 if let (Some(row_drag::Over::Dropped(t)), Target::Playlist(id)) = (&over, &c.target) {
-                    dropped = Some((id.clone(), t.as_ref().clone()));
+                    dropped = Some((id.clone(), t.clone()));
                 }
                 let mut resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if collapsed {
@@ -2447,11 +2447,11 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
                 app.queue_open = false;
             }
             // Left of Close, with more in the queue than the song playing.
-            if app.queue.tracks.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
+            if app.queue.entries.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
                 app.actions.push(Action::QueueClear);
             }
             // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
-            if app.logged_in && !app.queue.tracks.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
+            if app.logged_in && !app.queue.entries.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
                 app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
             }
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
@@ -2506,7 +2506,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
-    if app.queue.tracks.is_empty() {
+    if app.queue.entries.is_empty() {
         ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
         return;
     }
@@ -2530,7 +2530,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     area.show(ui, |ui| {
         let accent = app.accent_color();
         let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
-        let queue = &queue_state.tracks;
+        let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
         // by the host.
@@ -2539,14 +2539,15 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
         widgets::visible_rows_gap(ui, queue.len(), start, gap, |ui, i| {
-            let t = &queue[i];
+            let entry = &queue[i];
+            let t = &entry.track;
             let current = i == start && has_current;
             if movable && !current {
-                row_drag::grip(ui, drag, list, i, t);
+                row_drag::grip_entry(ui, drag, list, i, entry);
             }
             let queue_remove = (!current && drag.is_none()).then_some(i);
             // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match t.jam_entry.as_ref().and_then(|e| e.by.as_deref()) {
+            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };

@@ -290,6 +290,8 @@ impl AudioStatus {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u32)]
 pub enum CrossfadeStyle {
+    /// The outgoing song gets steadily quieter as the next one comes up (an equal-power
+    /// curve kept it near full volume for half the fade).
     #[default]
     Linear = 0,
     Smooth = 1 << 29,

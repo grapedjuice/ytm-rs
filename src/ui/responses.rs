@@ -305,12 +305,7 @@ impl App {
                 }
             }
             Resp::CollectionMore { id, load, tracks, set_ids, more, failed } => {
-                let failed = failed.then(|| id.clone());
-                self.collection_more(id, load, tracks, set_ids, more);
-                // Afterwards: its ending counted it as all there.
-                if let Some(id) = failed {
-                    self.lists.load_failed(&id, load);
-                }
+                self.collection_more(id, load, tracks, set_ids, more, failed);
             }
             Resp::Artist(mut a) => {
                 // A slow answer for an artist left meanwhile doesn't replace the one on screen.
@@ -948,6 +943,7 @@ impl App {
                 self.queue.fill = None;
             }
             self.leave_playlist(&id);
+            self.forget_offline_playlist(&id);
         } else {
             if change == PlaylistChange::Removed {
                 self.lists.edits.confirm_removal(&id);
@@ -1019,6 +1015,7 @@ impl App {
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
+        self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;
         // Recent searches belong to the account.

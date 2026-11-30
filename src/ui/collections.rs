@@ -74,8 +74,13 @@ impl App {
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates) {
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
-        // Kept downloaded: they're downloaded at once, as liked songs are.
-        self.download_kept(&playlist_id, tracks);
+        // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
+        // checked yet, they join its first check, which a check of these alone would end.
+        if self.kept_asking.contains(&playlist_id) && !self.kept_pending.contains_key(&playlist_id) {
+            self.kept_followup.entry(playlist_id.clone()).or_default().extend_from_slice(tracks);
+        } else {
+            self.download_kept(&playlist_id, tracks);
+        }
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
     }
 
@@ -383,6 +388,9 @@ impl App {
         }
         let mut check = self.kept_followup.remove(id).unwrap_or_default();
         check.extend_from_slice(tracks);
+        // A song added while it waited can be in the list as well.
+        let mut seen = std::collections::HashSet::new();
+        check.retain(|t| seen.insert(t.id.clone()));
         // Its own title, as when it's downloaded from its page: the same folder, with that setting on.
         let title = match self.lists.get(id) {
             Some(o) => o.c.title.clone(),

@@ -3,7 +3,7 @@
 use egui::{Color32, Ui};
 
 use crate::backend::{CoverChange, Req};
-use crate::model::Target;
+use crate::model::{Target, Track};
 use crate::theme;
 use crate::ytm::Duplicates;
 
@@ -73,6 +73,7 @@ impl App {
             Dialog::ConfirmDownload { .. } => crate::tr!("settings-download"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
+            Dialog::Credits { .. } => crate::tr!("ui-song-credits"),
         };
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -87,6 +88,7 @@ impl App {
                 Dialog::ConfirmAddDuplicates { .. } => 3,
                 Dialog::ConfirmDownload { .. } => 4,
                 Dialog::Collaborate { .. } => 5,
+                Dialog::Credits { .. } => 7,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
@@ -224,6 +226,7 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
+                    Dialog::Credits { track, credits } => done = credits_dialog(ui, track, credits.as_deref()),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
@@ -506,6 +509,37 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
         cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
     });
     (ok, middle_clicked, cancel)
+}
+
+/// A song's credits: the song, then each role with its names, one per line.
+fn credits_dialog(ui: &mut Ui, track: &Track, credits: Option<&[crate::ytm::Credit]>) -> bool {
+    let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
+        ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
+    };
+    line(ui, &track.title, theme::semibold(15.0), theme::text());
+    ui.add_space(2.0);
+    line(ui, &track.artist_line(), theme::regular(13.0), theme::text_dim());
+    ui.add_space(18.0);
+    match credits {
+        None => line(ui, crate::tr!("ui-loading"), theme::regular(14.0), theme::text_dim()),
+        Some([]) => line(ui, crate::tr!("dialog-no-credits"), theme::regular(14.0), theme::text_dim()),
+        Some(credits) => {
+            egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, c) in credits.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(14.0);
+                    }
+                    field_label(ui, &c.role);
+                    for name in &c.names {
+                        line(ui, name, theme::regular(14.0), theme::text());
+                        ui.add_space(4.0);
+                    }
+                }
+            });
+        }
+    }
+    ui.add_space(24.0);
+    done_button(ui)
 }
 
 /// A lone right-aligned Done for a dialog whose changes apply as they're made.

@@ -373,6 +373,10 @@ impl App {
                     self.dialog = Some(Dialog::Collaborate { id, info: None, busy: true, confirm_off: false });
                 }
             }
+            Action::Credits(t) => {
+                self.backend.request(Req::Credits(t.clone()));
+                self.dialog = Some(Dialog::Credits { track: t, credits: None });
+            }
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {
                     self.dialog = Some(Dialog::ConfirmDeleteUpload { entity, title: t.title });

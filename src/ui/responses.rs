@@ -672,6 +672,13 @@ impl App {
                     self.start_load(s);
                 }
             }
+            Resp::Credits { video_id, credits: found } => {
+                if let Some(Dialog::Credits { track, credits }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *credits = Some(found);
+                }
+            }
             Resp::Collaboration(c) => {
                 if let Some(Dialog::Collaborate { id, info, busy, .. }) = &mut self.dialog
                     && *id == c.playlist_id
@@ -1072,6 +1079,10 @@ impl App {
     }
 
     fn on_error(&mut self, e: String) {
+        // Nothing to show: the error says why.
+        if matches!(&self.dialog, Some(Dialog::Credits { credits: None, .. })) {
+            self.dialog = None;
+        }
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
             // Nothing to show if it never loaded.

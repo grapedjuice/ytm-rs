@@ -251,8 +251,8 @@ pub enum Action {
     /// Take back what the toast up now says was done.
     Undo,
     /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
-    /// song `id` is still at `from`.
-    QueueMove { from: usize, gap: usize, id: String },
+    /// song and its room occurrence, if any, are still at `from`.
+    QueueMove { from: usize, gap: usize, id: String, entry: Option<String> },
     /// A song dragged in from another list, let go at the gap between songs `gap` (see
     /// `Queue::insert_at`).
     QueueInsert { gap: usize, track: Track },

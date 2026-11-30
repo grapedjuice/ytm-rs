@@ -457,13 +457,13 @@ impl App {
             Resp::Radio { seed, tracks, smart: false } => {
                 self.radio_pending = false;
                 // For a queue since replaced: the one playing now gets its own.
-                if !self.queue.tracks.iter().any(|t| t.id == seed) {
+                if !self.queue.entries.iter().any(|e| e.track.id == seed) {
                     self.top_up();
                     return;
                 }
-                let had = self.queue.tracks.len();
+                let had = self.queue.entries.len();
                 self.queue.add_radio(&seed, tracks);
-                let grew = self.queue.tracks.len() > had;
+                let grew = self.queue.entries.len() > had;
                 if std::mem::take(&mut self.ended) && grew {
                     // The track ended while radio was loading: continue now.
                     self.next();

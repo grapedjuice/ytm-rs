@@ -217,7 +217,7 @@ impl App {
         if !played {
             return;
         }
-        super::jam::queue_replaced(self, false);
+        super::jam::queue_replaced(self);
         self.drop_pending_play();
         self.picked = true;
         self.recoveries = 0;
@@ -354,7 +354,7 @@ impl App {
     pub(super) fn session_json(&self) -> Option<String> {
         let (queue, index) = self.queue.saved()?;
         serde_json::to_string(&Session {
-            queue: queue.to_vec(),
+            queue,
             index,
             unshuffled: self.queue.saved_order(),
             mixed: self.queue.saved_mixed(),
@@ -543,7 +543,7 @@ impl App {
         // A kept row uses the current preference even when its play starts partway in.
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at, report, song_of, song: carried });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(at);
@@ -940,7 +940,7 @@ impl App {
         }
         let generation = self.generation;
         // With just this track in the queue, Repeat all would play it again.
-        if self.queue.repeat != Repeat::All || self.queue.tracks.len() > 1 || self.queue.fill.is_some() {
+        if self.queue.repeat != Repeat::All || self.queue.entries.len() > 1 || self.queue.fill.is_some() {
             self.next();
         }
         if self.generation == generation {

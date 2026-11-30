@@ -122,7 +122,7 @@ impl App {
             // starts a song's radio) does the same rather than starting it over.
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
                 let Some(cur) = self.queue.keep_current() else { return };
-                super::jam::queue_replaced(self, true);
+                super::jam::queue_replaced(self);
                 self.queue_source = None;
                 if !self.radio_pending {
                     self.radio_pending = true;
@@ -145,9 +145,9 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
-                let id = t.id.clone();
-                let start = self.queue.play_next(t);
-                super::jam::host_added(self, &id, true);
+                let entry = super::jam::host_entry(self, t, true);
+                let start = self.queue.play_next(entry);
+                super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
                 if start {
                     self.play_current();
@@ -156,9 +156,9 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
-                let id = t.id.clone();
-                let start = self.queue.enqueue(t);
-                super::jam::host_added(self, &id, false);
+                let entry = super::jam::host_entry(self, t, false);
+                let start = self.queue.enqueue(entry);
+                super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
@@ -167,7 +167,7 @@ impl App {
             Action::Go(p) => self.go(p),
             Action::QueueJump(i) => {
                 // Its row may be gone: the queue changed since it was clicked.
-                if i >= self.queue.tracks.len() {
+                if i >= self.queue.entries.len() {
                     return;
                 }
                 self.drop_pending_play();
@@ -191,14 +191,14 @@ impl App {
             Action::QueueInsert { gap, track } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                let id = track.id.clone();
-                self.queue.insert_at(gap, track);
-                super::jam::host_added(self, &id, false);
+                let entry = super::jam::host_entry(self, track, false);
+                self.queue.insert_at(gap, entry);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
             }
-            Action::QueueMove { from, gap, id } => {
-                if self.queue.tracks.get(from).is_some_and(|t| t.id == id) && self.queue.move_track(from, gap) {
+            Action::QueueMove { from, gap, id, entry } => {
+                let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.jam_id() == entry.as_deref());
+                if same_row && self.queue.move_track(from, gap) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();

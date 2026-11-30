@@ -1703,15 +1703,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let knob_rect = Rect::from_center_size(knob_at, chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h)));
     let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
-        let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
+        let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
         ui.ctx().move_to_top(knob.response.layer_id);
         knob.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
     // A line along the bar's top edge can be grabbed from a little above it too, over the
     // page: aimed at, a thin line is easy to miss on that side. Its own target, as the knob's.
+    // Neither is kept on screen: egui would move the area up to fit its first guess at a size,
+    // and it would go on covering the page that far above (see `widgets::pointer_on`).
     let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP), pos2(track_rect.right(), edge_y));
     let lip_resp = (!above && !at_bottom && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(lip))).then(|| {
-        let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
+        let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
         area.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
     // The targets on their layers, as one.

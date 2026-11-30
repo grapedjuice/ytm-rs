@@ -572,3 +572,32 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+visualizer-mini = Spectrum in Mini player
+visualizer-separate = Use separate Mini player settings
+visualizer-presets = Spectrum presets
+visualizer-load-preset = Load a preset
+visualizer-preset-name = Save current preset
+visualizer-classic = Classic
+visualizer-segmented = Segmented
+visualizer-compact = Compact
+visualizer-segments = Segmented bars
+visualizer-peaks = Peak markers
+visualizer-grid = Grid
+visualizer-mirror = Reflect bars
+visualizer-channels = Channels
+visualizer-mono = Mono average
+visualizer-stereo = Stereo
+visualizer-maximum = Mono maximum
+visualizer-reverse = Reverse left and right
+visualizer-width = Bar width
+visualizer-gap = Bar spacing
+visualizer-sensitivity = Sensitivity
+visualizer-falloff = Bar falloff
+visualizer-flash = Bass flash intensity
+visualizer-segment-gap = Segment spacing
+visualizer-peak-falloff = Peak falloff
+visualizer-bar-color = Bar colour
+visualizer-gradient-color = Gradient end colour
+visualizer-peak-color = Peak colour
+visualizer-flash-color = Flash colour

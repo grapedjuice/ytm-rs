@@ -1609,6 +1609,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
     });
 }
 
+/// How far above the player bar's progress line, along its top edge, a press still grabs it.
+const SEEK_LIP: f32 = 6.0;
+
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
@@ -1704,15 +1707,26 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.ctx().move_to_top(knob.response.layer_id);
         knob.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
-    // The two targets on two layers, as one.
-    let any = |f: fn(&egui::Response) -> bool| f(&resp) || knob_resp.as_ref().is_some_and(f);
-    let at = |f: fn(&egui::Response) -> Option<egui::Pos2>| f(&resp).or_else(|| knob_resp.as_ref().and_then(f));
+    // A line along the bar's top edge can be grabbed from a little above it too, over the
+    // page: aimed at, a thin line is easy to miss on that side. Its own target, as the knob's.
+    let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP), pos2(track_rect.right(), edge_y));
+    let lip_resp = (!above && !at_bottom && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(lip))).then(|| {
+        let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
+        area.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
+    });
+    // The targets on their layers, as one.
+    let any = |f: fn(&egui::Response) -> bool| f(&resp) || knob_resp.as_ref().is_some_and(f) || lip_resp.as_ref().is_some_and(f);
+    let at = |f: fn(&egui::Response) -> Option<egui::Pos2>| f(&resp).or_else(|| knob_resp.as_ref().and_then(f)).or_else(|| lip_resp.as_ref().and_then(f));
     // Pointed at, the wheel seeks (see `seek_wheel`).
     app.seek_wheel.hover(&resp);
     if let Some(k) = &knob_resp {
         app.seek_wheel.hover(k);
         // Right on the knob, the same menu as on the line.
         super::ab_loop::loop_menu(app, ui, k, track_rect, total, pos);
+    }
+    if let Some(l) = &lip_resp {
+        app.seek_wheel.hover(l);
+        super::ab_loop::loop_menu(app, ui, l, track_rect, total, pos);
     }
     let h = theme::anim_bool(ui.ctx(), "progress-h", any(egui::Response::hovered) || any(egui::Response::dragged), 0.15);
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };

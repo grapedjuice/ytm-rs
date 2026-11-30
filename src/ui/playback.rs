@@ -12,7 +12,7 @@ use crate::lyrics::Lyrics;
 use crate::model::Track;
 
 use super::queue::QueueFill;
-use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs};
+use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs, widgets};
 
 impl App {
     pub fn current(&self) -> Option<&Track> {
@@ -89,6 +89,13 @@ impl App {
 
     pub(super) fn playing_id(&self) -> Option<&str> {
         self.playing_track().map(|t| t.id.as_str())
+    }
+
+    /// The ids a song's row or card lights up for, and a click on it pauses rather than
+    /// restarts: the track as listed and the one standing in for it.
+    pub(super) fn playing_song(&self) -> widgets::PlayingSong {
+        let id = |t: Option<&Track>| t.map(|t| t.id.clone());
+        widgets::PlayingSong([id(self.current()), id(self.playing_as())])
     }
 
     /// The song of what's playing, for scrobbles: the song version standing in for a
@@ -168,6 +175,9 @@ impl App {
     pub(super) fn play_shuffled(&mut self, tracks: Vec<Track>, fill: Option<QueueFill>) {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|t| t.explicit);
         let played = self.queue.replace_shuffled(tracks, fill);
+        if played {
+            super::jam::queue_came_back(self);
+        }
         if hidden {
             self.toast(crate::tr!("status-no-clean-tracks"));
         }
@@ -191,6 +201,7 @@ impl App {
         if !played {
             return;
         }
+        super::jam::queue_replaced(self, false);
         self.drop_pending_play();
         self.picked = true;
         self.play_current();
@@ -978,6 +989,8 @@ impl App {
         if self.jam.guest() {
             return self.toast(crate::tr!("jam-host-only-shuffle"));
         }
+        // An order of the host's own, which By listener would undo.
+        self.jam.order = super::jam::Order::Added;
         self.queue.toggle_shuffle();
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.

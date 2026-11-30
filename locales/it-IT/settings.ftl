@@ -376,6 +376,13 @@ settings-home = Home
 settings-close-to-tray-desc-linux = Mantiene un’icona nell’area di notifica. Con × la finestra si nasconde e la musica continua. Dal menu dell’icona puoi mostrare o nascondere la finestra oppure uscire. Anche un clic sul brano nei controlli multimediali di sistema la riapre. Ctrl+Q chiude l’app.
 settings-close-to-tray-desc = Mantiene un’icona nell’area di notifica. Con × la finestra si nasconde e la musica continua. Fai clic sull’icona per riaprirla oppure fai clic destro per nasconderla, mostrarla o uscire.
 settings-close-to-tray = Chiudi nell’area di notifica
+settings-autostart = Apri all’accesso
+settings-autostart-desc = Avvia l’app quando accedi al computer. «Nella barra di sistema» attiva anche «Chiudi nella barra di sistema».
+settings-autostart-off = Disattivato
+settings-autostart-window = In una finestra
+settings-autostart-minimized = Ridotta a icona
+settings-autostart-tray = Nella barra di sistema
+settings-autostart-failed = Impossibile modificare l’avvio automatico: { $error }
 settings-tray-click-plays = Fai clic sull’icona nella barra di sistema per riprodurre o mettere in pausa
 settings-tray-click-plays-desc = Un clic sull’icona riproduce o mette in pausa un attimo dopo, invece di riportare in primo piano la finestra. Un doppio clic la riporta in primo piano, così come un clic quando non c’è nulla da riprodurre.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = I brani scaricati portano il testo che vedi, per gli
 settings-file-lyrics-synced = Sincronizzato
 settings-file-lyrics-plain = Solo testo
 settings-file-lyrics-off = Nessuno
+settings-file-format = Formato del file
+settings-file-format-desc = Per i brani scaricati da ora in poi. AAC si riproduce quasi ovunque. Opus suona un po' meglio a parità di dimensioni, ma alcuni lettori e dispositivi non lo riproducono.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Se un brano non ha Opus
+settings-no-opus-desc = Alcuni brani esistono solo in AAC.
+settings-no-opus-aac = Salvalo in AAC
+settings-no-opus-skip = Saltalo
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Rete
 settings-backup-stream = Flusso alternativo se la musica si interrompe
 settings-backup-stream-desc = Se hai effettuato l'accesso e YouTube interrompe un brano per verificare che tu non sia un bot (può succedere con una VPN), usa un flusso che include il video. Consuma più dati.
 settings-local-network = Cerca diffusori nella tua rete
-settings-local-network-desc = Cerca diffusori AirPlay nella rete, così la musica può suonarci. Il firewall può chiedere una volta di lasciar passare l’app.
+settings-local-network-desc = Cerca altoparlanti AirPlay e Chromecast nella tua rete per riprodurvi la musica. Il firewall potrebbe chiedere una volta di consentire l’app.
 settings-local-network-hint = Il firewall può chiedere di lasciar passare l’app
 settings-airplay-searching = Ricerca di diffusori…
 settings-speakers-searching-more = Ricerca di altri…

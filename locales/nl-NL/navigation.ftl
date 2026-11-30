@@ -13,6 +13,7 @@ nav-history = Geschiedenis
 nav-uploads = Uploads
 nav-listen-together = Samen luisteren
 nav-expand-sidebar = Zijbalk uitklappen
+nav-resize-sidebar = Zijbalk vergroten of verkleinen
 nav-sign-in = Inloggen
 nav-sign-in-playlists = Log in om je afspeellijsten te zien
 nav-playlists-failed = Je afspeellijsten konden niet worden geladen
@@ -34,6 +35,7 @@ link-open-album = Dit album openen
 link-open-playlist = Deze afspeellijst openen
 link-open-artist = Deze artiest openen
 link-queue-hint = Shift+Enter voegt het toe aan de wachtrij
+
 nav-remove-recent-search = Uit recente zoekopdrachten verwijderen
 nav-new-releases-for-you = Nieuwe releases voor jou
 nav-new-releases = Populaire nieuwe releases

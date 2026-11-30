@@ -376,6 +376,13 @@ settings-home = 首页
 settings-close-to-tray-desc-linux = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。图标的菜单可以将其恢复、隐藏或退出。单击系统媒体控件中的歌曲也会将其恢复，然后按 Ctrl+Q 退出。
 settings-close-to-tray-desc = 在托盘中保留图标。单击 × 隐藏窗口并保持音乐播放。单击该图标可将其恢复，或右键单击该图标可隐藏、显示或退出。
 settings-close-to-tray = 关闭时隐藏到系统托盘
+settings-autostart = 登录时打开
+settings-autostart-desc = 登录电脑时启动应用。选择“在托盘中”会同时开启“关闭到托盘”。
+settings-autostart-off = 关闭
+settings-autostart-window = 在窗口中
+settings-autostart-minimized = 最小化
+settings-autostart-tray = 在托盘中
+settings-autostart-failed = 无法更改开机启动设置：{ $error }
 settings-tray-click-plays = 点击托盘图标播放或暂停
 settings-tray-click-plays-desc = 单击图标后稍候片刻即可播放或暂停，而不会还原窗口。双击可还原窗口，无播放内容时单击也可还原。
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = 下载的歌曲会带上你看到的歌词，方便�
 settings-file-lyrics-synced = 带时间轴
 settings-file-lyrics-plain = 仅歌词
 settings-file-lyrics-off = 无
+settings-file-format = 文件格式
+settings-file-format-desc = 用于今后下载的歌曲。AAC 几乎在哪都能播放。Opus 在同样大小下音质稍好，但有些播放器和设备无法播放。
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = 歌曲没有 Opus 时
+settings-no-opus-desc = 少数歌曲只有 AAC。
+settings-no-opus-aac = 保存为 AAC
+settings-no-opus-skip = 跳过
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = 网络
 settings-backup-stream = 歌曲停止时使用备用流
 settings-backup-stream-desc = 登录后，如果 YouTube 为验证你是否为机器人而停止播放歌曲（使用 VPN 时可能发生），则使用包含视频的流播放。会消耗更多流量。
 settings-local-network = 在你的网络上寻找音箱
-settings-local-network-desc = 在网络上寻找 AirPlay 音箱，让音乐在上面播放。防火墙可能会问一次是否放行此应用。
+settings-local-network-desc = 在您的网络中查找 AirPlay 和 Chromecast 扬声器以在其上播放音乐。防火墙可能会询问一次是否允许此应用。
 settings-local-network-hint = 防火墙可能会询问是否放行此应用
 settings-airplay-searching = 正在寻找音箱…
 settings-speakers-searching-more = 正在继续寻找…

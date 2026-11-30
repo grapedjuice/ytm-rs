@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{PlaylistSort, SearchResults, compact};
+use crate::backend::{PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
@@ -37,7 +37,8 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
     }
     // Each page (each album, each search) keeps its own scroll position.
-    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page)).auto_shrink(false);
+    // A search's Show all too, so closing it goes back to where the results were.
+    let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
@@ -83,7 +84,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
 
 /// What every song row needs from the app, gathered once per frame.
 pub(super) struct Rows {
-    current: Option<String>,
+    current: widgets::PlayingSong,
     playing: bool,
     accent: Color32,
     now: f64,
@@ -93,7 +94,7 @@ pub(super) struct Rows {
 impl Rows {
     pub(super) fn new(app: &App, now: f64) -> Self {
         Self {
-            current: app.current_id().map(str::to_owned),
+            current: app.playing_song(),
             playing: app.audio.status.playing.load(Ordering::Relaxed),
             accent: app.accent_color(),
             now,
@@ -111,7 +112,7 @@ impl Rows {
             number,
             show_album,
             plays_col: t.plays.is_some(),
-            current: self.current.as_deref() == Some(t.id.as_str()),
+            current: self.current.is(&t.id),
             playing: self.playing,
             accent: self.accent,
             time: self.now,
@@ -754,6 +755,10 @@ pub(super) fn page_title(ui: &mut Ui, title: &str) {
 
 fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let pick = super::transfer::pick_banner(app, ui);
+    if let Some(section) = app.search_all_shown() {
+        search_all(app, ui, q, section, pick, now);
+        return;
+    }
     if app.logged_in {
         scope_tabs(app, ui, q);
     }
@@ -765,17 +770,11 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let rows = Rows::new(app, now);
     // A song played from here starts its radio, as in YouTube Music, rather than the other
     // results queued after it; the one playing pauses or resumes.
-    let current = app.current_id().map(str::to_owned);
-    let play = |t: &Track| {
-        if pick {
-            Action::TransferPick(t.clone())
-        } else if current.as_deref() == Some(t.id.as_str()) {
-            Action::TogglePlay
-        } else {
-            Action::Radio(t.clone())
-        }
-    };
+    let current = app.playing_song();
+    let play = |t: &Track| search_play(t, pick, &current);
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
+    // Songs and Videos open in full from their Show all.
+    let mut show_all: Option<SearchSection> = None;
     let acts = &mut app.actions;
     let liked = &app.liked;
     // Songs here can be dragged onto a playlist in the sidebar, but not into another order.
@@ -787,7 +786,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let tracks: Vec<&Track> = r.tracks.iter().filter(|t| rows.shows(t)).collect();
     let videos: Vec<&Track> = r.videos.iter().filter(|t| rows.shows(t)).collect();
     let episodes: Vec<&Track> = r.episodes.iter().filter(|t| rows.shows(t)).collect();
-    if tracks.is_empty() && videos.is_empty() && r.artists.is_empty() && r.albums.is_empty() && r.playlists.is_empty() && r.community.is_empty() && r.podcasts.is_empty() && episodes.is_empty() {
+    // A list whose rows are all hidden (explicit ones, say) can still have more to show.
+    let more = r.tracks_more.is_some() || r.videos_more.is_some();
+    if !more && tracks.is_empty() && videos.is_empty() && r.artists.is_empty() && r.albums.is_empty() && r.playlists.is_empty() && r.community.is_empty() && r.podcasts.is_empty() && episodes.is_empty() {
         page_title(
             ui,
             match scope {
@@ -828,6 +829,10 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 if !pick && !tracks.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
                     acts.push(Action::PlayFound(tracks.iter().map(|&t| t.clone()).collect(), 0));
                 }
+                // Here when there's no More songs to put it on.
+                if tracks.len() <= 4 && r.tracks_more.is_some() && show_all_pill(ui) {
+                    show_all = Some(SearchSection::Songs);
+                }
             });
             ui.add_space(8.0);
             let plays_col = tracks.iter().take(4).any(|t| t.plays.is_some());
@@ -854,19 +859,21 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         });
     } else {
         top_card(ui, acts);
-        if !tracks.is_empty() {
+        if !tracks.is_empty() || r.tracks_more.is_some() {
             ui.add_space(26.0);
             songs(ui, acts);
         }
     }
     card_row(ui, &shelf("artists"), crate::tr!("nav-artists"), &r.artists, acts);
     card_row(ui, &shelf("albums"), crate::tr!("nav-albums"), &r.albums, acts);
-    if !videos.is_empty() && !app.hide_search_videos {
+    if (!videos.is_empty() || r.videos_more.is_some()) && !app.hide_search_videos {
         ui.add_space(26.0);
-        ui.label(RichText::new(crate::tr!("nav-videos")).font(theme::bold(24.0)));
+        if search_heading(ui, crate::tr!("nav-videos"), videos.len() > VIDEOS_SHOWN || r.videos_more.is_some()) {
+            show_all = Some(SearchSection::Videos);
+        }
         ui.add_space(10.0);
-        let plays_col = videos.iter().take(6).any(|t| t.plays.is_some());
-        for (i, t) in videos.iter().copied().take(6).enumerate() {
+        let plays_col = videos.iter().take(VIDEOS_SHOWN).any(|t| t.plays.is_some());
+        for (i, t) in videos.iter().copied().take(VIDEOS_SHOWN).enumerate() {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
@@ -879,7 +886,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     }
     if tracks.len() > 4 {
         ui.add_space(26.0);
-        ui.label(RichText::new(crate::tr!("nav-more-songs")).font(theme::bold(24.0)));
+        if search_heading(ui, crate::tr!("nav-more-songs"), r.tracks_more.is_some()) {
+            show_all = Some(SearchSection::Songs);
+        }
         ui.add_space(10.0);
         let plays_col = tracks.iter().skip(4).any(|t| t.plays.is_some());
         let g = arrive::group(ui, "search-more");
@@ -915,6 +924,116 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             });
         }
         row_drag::carry(ui, drag, ids("episodes"));
+    }
+    if show_all.is_some() {
+        app.show_search_all(show_all);
+    }
+}
+
+/// The videos the search page shows: Show all has the rest.
+const VIDEOS_SHOWN: usize = 10;
+
+/// What clicking a found song does: picking a transfer match picks it, the one playing
+/// pauses or resumes, any other starts its radio.
+fn search_play(t: &Track, pick: bool, current: &widgets::PlayingSong) -> Action {
+    if pick {
+        Action::TransferPick(t.clone())
+    } else if current.is(&t.id) {
+        Action::TogglePlay
+    } else {
+        Action::Radio(t.clone())
+    }
+}
+
+fn show_all_pill(ui: &mut Ui) -> bool {
+    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| pill(ui, crate::tr!("nav-show-all"), None, false).clicked()).inner
+}
+
+/// A search section's heading, with Show all at its end when there's more than it shows.
+fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
+    ui.horizontal(|ui| {
+        ui.label(RichText::new(title).font(theme::bold(24.0)));
+        show_all && show_all_pill(ui)
+    })
+    .inner
+}
+
+/// A search's Show all: every song or video found, the next page loading as the end of
+/// the list comes near, until YouTube Music has no more.
+fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick: bool, now: f64) {
+    let scope = app.scope_for(q);
+    if shown_results(&app.search, &app.scoped, q, scope).is_none() {
+        placeholder(app, ui, now, 2, CARD);
+        return;
+    }
+    let rows = Rows::new(app, now);
+    let current = app.playing_song();
+    let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
+    let (title, found, more, loading) = match section {
+        SearchSection::Songs => (crate::tr!("nav-songs"), &r.tracks, r.tracks_more.is_some(), r.tracks_more_loading),
+        SearchSection::Videos => (crate::tr!("nav-videos"), &r.videos, r.videos_more.is_some(), r.videos_more_loading),
+    };
+    let found: Vec<&Track> = found.iter().filter(|t| rows.shows(t)).collect();
+    let acts = &mut app.actions;
+    let liked = &app.liked;
+    let drag = &mut app.row_drag;
+    let mut close = false;
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+        if widgets::icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+            close = true;
+        }
+        ui.label(RichText::new(title).font(theme::bold(24.0)));
+        if !pick && section == SearchSection::Songs && !found.is_empty() && pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+            acts.push(Action::PlayFound(found.iter().map(|&t| t.clone()).collect(), 0));
+        }
+    });
+    ui.add_space(10.0);
+    let list = egui::Id::unique(("search-all", section));
+    let plays_col = found.iter().any(|t| t.plays.is_some());
+    let g = arrive::group(ui, ("search-all", section));
+    for (i, t) in found.iter().copied().enumerate() {
+        ui.push_id(i, |ui| {
+            row_drag::grip(ui, drag, list, i, t);
+            let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
+            if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                acts.push(search_play(t, pick, &current));
+            }
+        });
+    }
+    row_drag::carry(ui, drag, list);
+    // While there's another page, rows still to come end the list; the next page is
+    // asked for once they're less than a screen away, one page at a time.
+    let mut load = false;
+    if more {
+        let top = ui.cursor().top();
+        widgets::skeleton_rows(ui, now, 2);
+        let near = Rect::from_x_y_ranges(ui.max_rect().x_range(), top - 600.0..=ui.cursor().top());
+        load = !loading && ui.is_rect_visible(near);
+    }
+    if close {
+        app.show_search_all(None);
+    } else if load {
+        search_more(app, q, scope, section);
+    }
+}
+
+/// Ask for the next page of a search's songs or videos, while there is one and none is
+/// on its way.
+fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
+    // Only YouTube Music's own results come in pages.
+    if scope != Scope::Everywhere {
+        return;
+    }
+    let Some(r) = app.search.as_mut().filter(|r| r.query == q) else { return };
+    let (more, loading) = match section {
+        SearchSection::Songs => (&r.tracks_more, &mut r.tracks_more_loading),
+        SearchSection::Videos => (&r.videos_more, &mut r.videos_more_loading),
+    };
+    if let Some(token) = more.clone().filter(|_| !*loading) {
+        *loading = true;
+        app.backend.request(crate::backend::Req::SearchMore { query: q.to_owned(), scope, section, token });
     }
 }
 
@@ -1156,7 +1275,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             crate::downloads::show_list(id, tracks);
                         }
                         if let Some(kept) = kept
-                            && widgets::menu_choice(ui, crate::tr!("ui-keep-downloaded"), kept)
+                            && widgets::menu_action(ui, Some(if kept { icon::CHECK } else { icon::DOWNLOAD }), crate::tr!("ui-keep-downloaded"))
                         {
                             acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
                         }
@@ -1302,9 +1421,22 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     } else {
         ui.painter().rect_filled(hero, 14.0, theme::with_alpha(accent, 0.25));
     }
-    let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]);
-    super::shell::vgradient(ui.painter(), Rect::from_min_max(pos2(hero.left(), hero.center().y - 40.0), hero.max), theme::shade(from), theme::shade(to));
+    // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
+    // to the banner's top edge instead of starting there in a hard line.
+    let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
+    let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
+    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, wash, from, to);
     let base = hero.left_bottom() + vec2(28.0, -30.0);
+    // Behind the name and the subscriber count, at least as dark as the default darkening has
+    // it, so they read on a pale picture whatever the theme's darkening leaves there. What
+    // that takes on top of the theme's, wherever it's needed at all, only grows further down,
+    // so a row just under the count (descenders and all) says how much: held from the name's
+    // top down, fading in above it.
+    let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
+    let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
+    if scrim > 0.002 {
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
+    }
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
     if let Some(s) = a.subscribers {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s))), theme::regular(14.0), theme::text_dim());
@@ -2517,6 +2649,42 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         if let Some(m) = pick {
             crate::downloads::set_file_lyrics(m);
         }
+        divider(ui);
+        use crate::downloads::FileFormat;
+        let label = |f: FileFormat| match f {
+            FileFormat::Aac => tr!("settings-file-format-aac"),
+            FileFormat::Opus => tr!("settings-file-format-opus"),
+        };
+        let now = crate::downloads::format();
+        setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
+            let btn = dropdown_button(ui, label(now), 160.0, tr!("settings-file-format"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for f in FileFormat::ALL {
+                    if option_row(ui, label(f), f == now).clicked() {
+                        crate::downloads::set_format(f);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        if now == FileFormat::Opus {
+            divider(ui);
+            let label = |only: bool| if only { tr!("settings-no-opus-skip") } else { tr!("settings-no-opus-aac") };
+            let only = crate::downloads::opus_only();
+            setting_row(ui, tr!("settings-no-opus"), Some(tr!("settings-no-opus-desc")), |ui| {
+                let btn = dropdown_button(ui, label(only), 160.0, tr!("settings-no-opus"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for o in [false, true] {
+                        if option_row(ui, label(o), o == only).clicked() {
+                            crate::downloads::set_opus_only(o);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
     });
 }
 
@@ -3085,6 +3253,32 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             setting_row(ui, tr!("settings-tray-click-plays"), Some(tr!("settings-tray-click-plays-desc")), |ui| {
                 toggle(ui, &mut app.tray_click_plays, tr!("settings-tray-click-plays"));
             });
+        }
+        if crate::autostart::supported() {
+            use crate::autostart::Start;
+            divider(ui);
+            let label = |s: Start| match s {
+                Start::Off => tr!("settings-autostart-off"),
+                Start::Window => tr!("settings-autostart-window"),
+                Start::Minimized => tr!("settings-autostart-minimized"),
+                Start::Tray => tr!("settings-autostart-tray"),
+            };
+            setting_row(ui, tr!("settings-autostart"), Some(tr!("settings-autostart-desc")), |ui| {
+                let btn = dropdown_button(ui, label(app.autostart), 200.0, tr!("settings-autostart"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 200.0);
+                    for s in Start::ALL {
+                        if option_row(ui, label(s), s == app.autostart).clicked() {
+                            app.set_autostart(s);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            if let Some(e) = &app.autostart_error {
+                ui.label(RichText::new(e).font(theme::regular(12.5)).color(theme::RED));
+                ui.add_space(8.0);
+            }
         }
         if crate::notify::SUPPORTED {
             divider(ui);
@@ -3899,14 +4093,17 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             widgets::menu_divider(ui);
             super::nowplaying::menu_caption(ui, tr!("settings-on-your-network"));
             // Speakers need the network looked over, which Windows' firewall asks about:
-            // only once it's asked for. The menu stays open for them to turn up.
-            if !app.local_network {
-                if hint_row(ui, theme::icon::AIRPLAY, tr!("settings-local-network"), tr!("settings-local-network-hint")).clicked() {
-                    app.local_network = true;
-                    app.set_local_network();
+            // only once it's asked for. The menu stays open for them to turn up. It's the
+            // setting in Settings › Playback, so it stays on: its switch turns it off here too.
+            let hint = (!app.local_network).then(|| tr!("settings-local-network-hint"));
+            if switch_row(ui, theme::icon::AIRPLAY, &mut app.local_network, tr!("settings-local-network"), hint).changed() {
+                app.set_local_network();
+                if app.local_network {
                     let now = ui.input(|i| i.time);
                     ui.data_mut(|d| d.insert_temp(since, now));
                 }
+            }
+            if !app.local_network {
                 return;
             }
             let found = destination::receivers();
@@ -3991,18 +4188,38 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     resp
 }
 
-/// An option with an icon, and a line under it saying what it does.
-fn hint_row(ui: &mut Ui, mark: char, label: &str, hint: &str) -> egui::Response {
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
-    let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+/// A menu row with a switch at its end, and `hint` under its label: a click anywhere on it
+/// turns `on` over. One control; the switch is only drawn, as in the lyrics menu's.
+fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
+    // The label and hint wrap: in some languages they don't fit on one line beside the switch.
+    let w = ui.available_width();
+    let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
+    let hint_g = hint.map(|h| ui.painter().layout(h.to_owned(), theme::regular(12.0), theme::text_faint(), w - 50.0));
+    let height = 16.0 + label_g.size().y + hint_g.as_ref().map_or(0.0, |g| 1.0 + g.size().y);
+    let (rect, resp) = ui.allocate_exact_size(vec2(w, height.max(34.0)), Sense::click());
+    let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, label));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
+    let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
+    let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
+    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
-    widgets::text_at(ui, pos2(x, rect.top() + 8.0), label, theme::regular(14.0), theme::text(), rect.right() - 12.0 - x);
-    widgets::text_at(ui, pos2(x, rect.top() + 27.0), hint, theme::regular(12.0), theme::text_faint(), rect.right() - 12.0 - x);
+    let label_h = label_g.size().y;
+    ui.painter().galley(pos2(x, rect.top() + 8.0), label_g, theme::text());
+    if let Some(g) = hint_g {
+        ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
+    }
     resp
 }
 

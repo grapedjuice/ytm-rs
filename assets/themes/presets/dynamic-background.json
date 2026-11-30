@@ -71,7 +71,7 @@
     "header_image_alpha": 0.8,
     "header_gradient": [0.5, 0],
     "np_open_secs": 0.65,
-    "glass": { "top_bar": [8, 1, 1], "menu": [8, 1, 1], "search_drop": [8, 1, 1], "toast": [8, 1, 1], "dialog": [8, 1, 1] },
+    "glass": { "top_bar": [8, 1, 1], "menu": [28, 1, 1], "search_drop": [8, 1, 1], "toast": [8, 1, 1], "dialog": [28, 1, 1] },
     "ui_fade_secs": 0.4
   }
 }

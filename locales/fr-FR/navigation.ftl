@@ -13,6 +13,7 @@ nav-history = Historique
 nav-uploads = Titres importés
 nav-listen-together = Écoute collective
 nav-expand-sidebar = Développer la barre latérale
+nav-resize-sidebar = Redimensionner la barre latérale
 nav-sign-in = Se connecter
 nav-sign-in-playlists = Connectez-vous pour voir vos playlists
 nav-playlists-failed = Impossible de charger vos playlists
@@ -34,6 +35,7 @@ link-open-album = Ouvrir cet album
 link-open-playlist = Ouvrir cette playlist
 link-open-artist = Ouvrir cet artiste
 link-queue-hint = Maj+Entrée l’ajoute à la file d’attente
+
 nav-remove-recent-search = Retirer des recherches récentes
 nav-new-releases-for-you = Nouveautés pour vous
 nav-new-releases = Nouveautés populaires

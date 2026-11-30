@@ -6,10 +6,10 @@ use std::time::Duration;
 use souvlaki::MediaControlEvent;
 
 use crate::audio::{AudioCmd, AudioEvent};
-use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp};
+use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};
 use crate::link::Link;
 use crate::model::{ShelfKind, Target, Track};
-use crate::ytm::HomePage;
+use crate::ytm::{HomePage, Scope};
 
 use crate::remote::{Cmd, RepeatMode};
 
@@ -270,6 +270,9 @@ impl App {
                 self.scoped.push(r);
             }
             Resp::SearchIn(_) => {}
+            Resp::SearchMore { query, scope, section, token, tracks, continuation } => {
+                self.more_search(query, scope, section, token, tracks, continuation);
+            }
             Resp::SearchForgotten => {
                 // Replies dropped meanwhile left the list behind what's typed: ask again.
                 self.forgets_pending = self.forgets_pending.saturating_sub(1);
@@ -763,6 +766,29 @@ impl App {
         }
     }
 
+    /// A search's next page: only into the results it was asked for, and only if that
+    /// section still waits on the same token (a refresh or another query since, it's stale).
+    fn more_search(&mut self, query: String, scope: Scope, section: SearchSection, token: String, tracks: Vec<Track>, continuation: Option<String>) {
+        let found = match scope {
+            Scope::Everywhere => self.search.as_mut().filter(|r| r.query == query),
+            _ => self.scoped.iter_mut().find(|r| r.query == query && r.scope == scope),
+        };
+        let Some(r) = found else { return };
+        let (listed, loading, more) = match section {
+            SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
+            SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
+        };
+        if more.as_deref() != Some(token.as_str()) {
+            return;
+        }
+        *loading = false;
+        // A page that points back at itself would be asked for again and again.
+        *more = continuation.filter(|next| *next != token);
+        // YouTube Music can repeat a row across pages; the list shows each song once.
+        let mut seen: HashSet<String> = listed.iter().map(|t| t.id.clone()).collect();
+        listed.extend(tracks.into_iter().filter(|t| seen.insert(t.id.clone())));
+    }
+
     /// The home feed, replacing the one shown.
     fn on_home(&mut self, page: HomePage) {
         // Until the account menu answers (Req::Account).
@@ -1017,6 +1043,9 @@ impl App {
         // private ones: they aren't loaded for this one. What's downloaded stays.
         self.kept_downloaded.clear();
         self.queue.fill = None;
+        // What the queue was started from was the last account's: its Liked Music isn't
+        // this one's, which has the same id.
+        self.queue_source = None;
         self.play_pending = None;
         (self.link_pending, self.link_preview) = (None, None);
         if self.page_list().is_some() || matches!(self.page, Page::Artist(_)) {

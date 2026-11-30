@@ -376,6 +376,13 @@ settings-home = الصفحة الرئيسية
 settings-close-to-tray-desc-linux = يُبقي أيقونة في شريط النظام. يؤدي النقر على × إلى إخفاء النافذة هناك مع استمرار تشغيل الموسيقى. تتيح قائمة الأيقونة إظهارها أو إخفاءها أو إنهاء التطبيق. كما يؤدي النقر على الأغنية في عناصر تحكم الوسائط بالنظام إلى إظهار النافذة مجددًا، ويُنهي الاختصار Ctrl+Q التطبيق.
 settings-close-to-tray-desc = يُبقي أيقونة في شريط النظام. يؤدي النقر على × إلى إخفاء النافذة هناك مع استمرار تشغيل الموسيقى. انقر على الأيقونة لإظهارها مجددًا، أو انقر بزر الفأرة الأيمن لإخفائها أو إظهارها أو إنهاء التطبيق.
 settings-close-to-tray = الإغلاق إلى شريط النظام
+settings-autostart = الفتح عند تسجيل الدخول
+settings-autostart-desc = يبدأ التطبيق عند تسجيل الدخول إلى جهازك. الخيار «في شريط النظام» يفعّل أيضاً «الإغلاق إلى شريط النظام».
+settings-autostart-off = متوقف
+settings-autostart-window = في نافذة
+settings-autostart-minimized = مصغّر
+settings-autostart-tray = في شريط النظام
+settings-autostart-failed = تعذّر تغيير ما يبدأ مع جهازك: { $error }
 settings-tray-click-plays = النقر على أيقونة شريط النظام للتشغيل أو الإيقاف المؤقت
 settings-tray-click-plays-desc = النقر على الأيقونة يشغّل أو يوقف مؤقتاً بعد لحظة بدلاً من إظهار النافذة. النقر المزدوج يُظهرها، وكذلك النقر عندما لا يوجد شيء قيد التشغيل.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = تحمل الأغاني المُنزَّلة الك�
 settings-file-lyrics-synced = متزامنة
 settings-file-lyrics-plain = النص فقط
 settings-file-lyrics-off = بلا كلمات
+settings-file-format = صيغة الملف
+settings-file-format-desc = للأغاني التي تنزّلها من الآن فصاعدًا. تعمل AAC في كل مكان تقريبًا. صوت Opus أفضل قليلًا بالحجم نفسه، لكن بعض المشغّلات والأجهزة لا تشغّلها.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = عندما لا تتوفر الأغنية بصيغة Opus
+settings-no-opus-desc = بعض الأغاني متوفرة بصيغة AAC فقط.
+settings-no-opus-aac = حفظها بصيغة AAC
+settings-no-opus-skip = تخطّيها
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = الشبكة
 settings-backup-stream = بث احتياطي عند توقف الأغاني
 settings-backup-stream-desc = عند تسجيل الدخول وإيقاف YouTube للأغنية بسبب التحقق من الروبوت (قد يحدث ذلك عند استخدام VPN)، يتم تشغيلها من بث مصاحب للفيديو. يستهلك بيانات أكثر.
 settings-local-network = البحث عن مكبّرات على شبكتك
-settings-local-network-desc = يبحث عن مكبّرات AirPlay في شبكتك كي تُشغَّل الموسيقى عليها. قد يطلب جدار الحماية مرةً واحدة السماح للتطبيق بالمرور.
+settings-local-network-desc = ابحث عن مكبّرات صوت AirPlay وChromecast على شبكتك لتشغيل الموسيقى عليها. قد يطلب جدار الحماية مرة واحدة السماح للتطبيق بالمرور.
 settings-local-network-hint = قد يطلب جدار الحماية السماح للتطبيق بالمرور
 settings-airplay-searching = جارٍ البحث عن مكبّرات…
 settings-speakers-searching-more = جارٍ البحث عن المزيد…

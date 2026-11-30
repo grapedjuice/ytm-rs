@@ -26,6 +26,16 @@ const AFTER: usize = 100;
 /// Songs one guest may have waiting in the queue at once.
 const GUEST_WAITING: usize = 5;
 
+/// How the host keeps the jam's queue in order (#510).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Order {
+    /// As songs come in: people's after the current song, ahead of autoplay's.
+    #[default]
+    Added,
+    /// People's songs take turns, and new ones join the turns as they come in.
+    ByListener,
+}
+
 #[derive(Default)]
 pub struct Session {
     conn: Option<Jam>,
@@ -41,8 +51,12 @@ pub struct Session {
     members: Vec<Member>,
     /// Who added which song (video ID → name), for songs guests added.
     pub by: HashMap<String, String>,
-    /// Who added which song (video ID → member ID).
+    /// Who added which song (video ID → member ID), the host's own songs too.
     owner: HashMap<String, String>,
+    /// Host: how the queue is kept in order.
+    pub order: Order,
+    /// Host: the latest Play next, which By listener leaves next.
+    next: Option<String>,
     /// The code typed on the page.
     code_input: String,
     /// The name others see (saved); empty: the account's name.
@@ -177,7 +191,8 @@ pub fn dev_hooks(app: &mut App) {
 
 /// Dev hook: YTM_JAM_SCRIPT="<secs>:<action>,…" presses buttons at those app times, as
 /// whoever this instance is (a guest's go to the host as requests). Actions: skip, prev,
-/// toggle, seek=<secs>, add=<videoId>, control=on|off.
+/// toggle, seek=<secs>, add=<videoId> (titled with it), control=on|off, queue=on|off, and
+/// the host's order=added|listener and shuffle.
 pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     let Some(script) = super::dev_var("YTM_JAM_SCRIPT") else { return };
     for (i, step) in script.split(',').enumerate() {
@@ -201,8 +216,11 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             "control=off" => set_control(app, false, app.jam.queue),
             "queue=on" => set_control(app, app.jam.control, true),
             "queue=off" => set_control(app, app.jam.control, false),
+            "order=added" => set_order(app, Order::Added),
+            "order=listener" => set_order(app, Order::ByListener),
+            "shuffle" => shuffle_once(app),
             a if a.starts_with("add=") => {
-                let track = crate::model::Track { id: a[4..].to_owned(), title: "Test song".into(), artists: vec![], ..Default::default() };
+                let track = crate::model::Track { id: a[4..].to_owned(), title: a[4..].to_owned(), artists: vec![], ..Default::default() };
                 app.apply(Action::Enqueue(track));
             }
             a if a.starts_with("seek=") => {
@@ -421,23 +439,29 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Add { track } => {
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             app.jam.by.insert(track.id.clone(), name);
+            // A guest's song isn't the playlist's: while it plays, that isn't playing.
+            app.queue.note_added(&track.id);
             let Some(i) = app.queue.index else {
                 app.queue.tracks.push(track);
                 app.queue.index = Some(app.queue.tracks.len() - 1);
                 app.play_current();
                 return;
             };
-            // After the current song and the other songs people added, ahead of autoplay.
-            let mut at = i + 1;
+            // After the current song and the other songs people added, ahead of autoplay. In
+            // By listener at the end, after their other songs, for the turns to place it.
+            let mut at = if app.jam.order == Order::ByListener { app.queue.tracks.len() } else { i + 1 };
             while app.queue.tracks.get(at).is_some_and(|t| app.jam.by.contains_key(&t.id)) {
                 at += 1;
             }
             app.queue.tracks.insert(at.min(app.queue.tracks.len()), track);
             app.prefetch_next();
+            reorder(app);
         }
         Cmd::Next { track } => {
             app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
             app.jam.by.insert(track.id.clone(), name);
+            app.jam.next = Some(track.id.clone());
+            app.queue.note_added(&track.id);
             let at = app.queue.index.map_or(0, |i| i + 1).min(app.queue.tracks.len());
             app.queue.tracks.insert(at, track);
             if app.queue.index.is_none() {
@@ -446,6 +470,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             } else {
                 app.prefetch_next();
             }
+            reorder(app);
         }
         // The server only passes these on while guests may control playback.
         Cmd::Toggle => app.toggle(),
@@ -460,6 +485,144 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             }
         }
     }
+}
+
+/// Host: a song we added ourselves (Add to queue, Play next) is ours in By listener's
+/// turns, unless a guest added it (their copy waiting still counts toward their cap).
+pub fn host_added(app: &mut App, id: &str, next: bool) {
+    if !app.jam.is_host() || app.jam.you.is_empty() {
+        return;
+    }
+    app.jam.owner.entry(id.to_owned()).or_insert_with(|| app.jam.you.clone());
+    if next {
+        app.jam.next = Some(id.to_owned());
+    }
+    reorder(app);
+}
+
+/// Host: keep the queue in `order` from now on. As added keeps the order it has. By
+/// listener turns the player's Shuffle off (keeping the order), which would reshuffle
+/// the playlist's next pages and, turned off, put back the order from before.
+pub fn set_order(app: &mut App, order: Order) {
+    app.jam.order = order;
+    if order == Order::ByListener {
+        app.queue.clear_shuffle();
+    }
+    reorder(app);
+}
+
+/// Host: the songs after the current one shuffled, once, the player's Shuffle off as for
+/// By listener. New songs then go in as added (By listener would only put its turns back).
+pub fn shuffle_once(app: &mut App) {
+    let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.tracks.len());
+    let (done, rest) = app.queue.tracks.split_at_mut(from);
+    super::shuffle(rest, done);
+    app.queue.clear_shuffle();
+    app.jam.order = Order::Added;
+    app.jam.next = None;
+    app.prefetch_next();
+}
+
+/// By listener: the songs after the current one, and after the latest Play next, put in
+/// turns (`by_listener`) from the one after whoever added the song playing.
+fn reorder(app: &mut App) {
+    let (s, q) = (&mut app.jam, &mut app.queue);
+    if s.order != Order::ByListener || !s.is_host() {
+        return;
+    }
+    let mut from = q.index.map_or(0, |i| i + 1);
+    let after = q.index.and_then(|i| q.tracks.get(i)).and_then(|t| s.owner.get(&t.id)).cloned();
+    match q.tracks.get(from) {
+        Some(t) if s.next.as_deref() == Some(t.id.as_str()) => from += 1,
+        _ => s.next = None,
+    }
+    let Some(rest) = q.tracks.get(from..) else { return };
+    let owners: Vec<Option<&str>> = rest.iter().map(|t| s.owner.get(&t.id).map(String::as_str)).collect();
+    let listeners: Vec<&str> = s.members.iter().map(|m| m.id.as_str()).collect();
+    let order = by_listener(&owners, &listeners, after.as_deref());
+    if order.iter().enumerate().all(|(i, &j)| i == j) {
+        return;
+    }
+    let mut rest: Vec<Option<_>> = q.tracks.drain(from..).map(Some).collect();
+    q.tracks.extend(order.into_iter().filter_map(|j| rest[j].take()));
+    app.prefetch_next();
+}
+
+/// Host: a new queue (a playlist, an album, a radio; `kept`: from the song playing, which
+/// stays as it was). No one added its other songs, even one someone added before.
+pub fn queue_replaced(app: &mut App, kept: bool) {
+    if !app.jam.is_host() {
+        return;
+    }
+    let cur = app.queue.index.filter(|_| kept).and_then(|i| app.queue.tracks.get(i)).map(|t| t.id.clone());
+    app.jam.owner.retain(|id, _| cur.as_ref() == Some(id));
+    app.jam.by.retain(|id, _| cur.as_ref() == Some(id));
+    app.jam.next = None;
+    // An undo of the queue from before would bring back songs no one added now.
+    if matches!(app.undo, Some(super::undo::Undo::Queue(_))) {
+        app.undo = None;
+    }
+}
+
+/// Host: the queue came back shuffled or not (a playlist's Shuffle, an undo). The player's
+/// Shuffle is an order of the host's own, which By listener would undo, so then the order
+/// goes back to As added; otherwise By listener puts it in turns again.
+pub fn queue_came_back(app: &mut App) {
+    if app.queue.shuffled() {
+        app.jam.order = Order::Added;
+    }
+    reorder(app);
+}
+
+/// By listener's order for songs added by `owners` (member IDs; None for the playlist's
+/// and autoplay's): one song from each listener in turn, each one's in the order they
+/// were, skipping anyone with none left, then the songs no one added, as they were. The
+/// turns go in `listeners`' order, from the one after `after` (whose song plays now);
+/// people who left keep a turn, after them (by ID, so in the same order each time),
+/// `after` too if they left.
+/// Indexes into `owners`.
+fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>) -> Vec<usize> {
+    let mut left: Vec<&str> = owners.iter().flatten().copied().chain(after).filter(|o| !listeners.contains(o)).collect();
+    left.sort_unstable();
+    left.dedup();
+    let mut turns: Vec<&str> = listeners.to_vec();
+    turns.extend(left);
+    if let Some(p) = after.and_then(|a| turns.iter().position(|t| *t == a)) {
+        turns.rotate_left(p + 1);
+    }
+    let mut songs = vec![std::collections::VecDeque::new(); turns.len()];
+    let mut unowned = Vec::new();
+    for (i, o) in owners.iter().enumerate() {
+        match o.and_then(|o| turns.iter().position(|t| *t == o)) {
+            Some(t) => songs[t].push_back(i),
+            None => unowned.push(i),
+        }
+    }
+    let mut out = Vec::with_capacity(owners.len());
+    while out.len() + unowned.len() < owners.len() {
+        out.extend(songs.iter_mut().filter_map(|s| s.pop_front()));
+    }
+    out.extend(unowned);
+    out
+}
+
+/// Host, above the queue: how it's kept in order, and Shuffle once.
+pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
+    ui.horizontal(|ui| {
+        ui.add_space(pad);
+        let modes = [
+            (Order::Added, crate::tr!("jam-order-added"), crate::tr!("jam-order-added-desc")),
+            (Order::ByListener, crate::tr!("jam-order-by-listener"), crate::tr!("jam-order-by-listener-desc")),
+        ];
+        for (order, label, desc) in modes {
+            if super::widgets::chip(ui, label, app.jam.order == order).on_hover_text(desc).clicked() {
+                set_order(app, order);
+            }
+        }
+        if super::widgets::icon_button(ui, icon::SHUFFLE, 14.0, crate::tr!("jam-shuffle-once"), false).clicked() {
+            shuffle_once(app);
+        }
+    });
 }
 
 /// Where a guest's jump goes in the host's queue: `index` counts from the first song the
@@ -811,6 +974,55 @@ fn room(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(6.0);
     });
+}
+
+#[cfg(test)]
+mod order_tests {
+    use super::by_listener;
+
+    /// The owners in By listener's order.
+    fn turns<'a>(owners: &[Option<&'a str>], listeners: &[&str], after: Option<&str>) -> Vec<Option<&'a str>> {
+        by_listener(owners, listeners, after).into_iter().map(|i| owners[i]).collect()
+    }
+
+    #[test]
+    fn listeners_take_turns_and_those_out_of_songs_are_skipped() {
+        let (a, b, c) = (Some("a"), Some("b"), Some("c"));
+        assert_eq!(turns(&[a, a, a, b, c, c], &["a", "b", "c"], None), [a, b, c, a, c, a]);
+        // Each one's songs stay in their order.
+        assert_eq!(by_listener(&[a, a, b, a], &["a", "b"], None), [0, 2, 1, 3]);
+    }
+
+    #[test]
+    fn turns_start_after_whoever_added_the_song_playing() {
+        let (a, b, c) = (Some("a"), Some("b"), Some("c"));
+        assert_eq!(turns(&[a, b, c], &["a", "b", "c"], Some("a")), [b, c, a]);
+        // Also when they have nothing waiting.
+        assert_eq!(turns(&[a, c], &["a", "b", "c"], Some("b")), [c, a]);
+        // Someone who left, with nothing waiting: from the one after them.
+        assert_eq!(turns(&[b, a], &["a", "b"], Some("x")), [a, b]);
+        let y = Some("y");
+        assert_eq!(turns(&[y, a, b], &["a", "b"], Some("x")), [y, a, b]);
+    }
+
+    #[test]
+    fn songs_no_one_added_go_after_in_their_order() {
+        let (a, b) = (Some("a"), Some("b"));
+        assert_eq!(by_listener(&[None, a, None, a, b, None], &["a", "b"], None), [1, 4, 3, 0, 2, 5]);
+        assert_eq!(by_listener(&[None, None], &["a"], None), [0, 1]);
+        assert!(by_listener(&[], &["a"], None).is_empty());
+    }
+
+    #[test]
+    fn someone_who_left_keeps_a_turn_after_those_here() {
+        let (a, b, gone) = (Some("a"), Some("b"), Some("gone"));
+        assert_eq!(turns(&[gone, gone, a, b], &["a", "b"], None), [a, b, gone, gone]);
+        // Those who left go by ID, however their songs are placed now.
+        let (x, y) = (Some("x"), Some("y"));
+        assert_eq!(turns(&[y, x, a], &["a", "b"], None), [a, x, y]);
+        assert_eq!(turns(&[x, y, a], &["a", "b"], None), [a, x, y]);
+        assert_eq!(turns(&[y, a, x], &["a", "b"], Some("x")), [y, a, x]);
+    }
 }
 
 #[cfg(test)]

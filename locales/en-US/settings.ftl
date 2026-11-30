@@ -376,6 +376,13 @@ settings-home = Home
 settings-close-to-tray-desc-linux = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. The icon's menu brings it back, hides it or quits. Clicking the song in the system's media controls brings it back too, and Ctrl+Q quits.
 settings-close-to-tray-desc = Keeps an icon in the tray. Clicking × hides the window there and keeps the music playing. Click the icon to bring it back, or right-click it to hide, show or quit.
 settings-close-to-tray = Close to tray
+settings-autostart = Open when you sign in
+settings-autostart-desc = Starts the app when you sign in to your computer. In the tray turns on Close to tray as well.
+settings-autostart-off = Off
+settings-autostart-window = In a window
+settings-autostart-minimized = Minimized
+settings-autostart-tray = In the tray
+settings-autostart-failed = Couldn't change what starts with your computer: { $error }
 settings-tray-click-plays = Click the tray icon to play or pause
 settings-tray-click-plays-desc = A click on the icon plays or pauses, a moment later, instead of bringing the window back. A double-click brings it back, as does a click with nothing to play.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Downloaded songs carry the lyrics you see for them, 
 settings-file-lyrics-synced = Timed
 settings-file-lyrics-plain = Words only
 settings-file-lyrics-off = None
+settings-file-format = File format
+settings-file-format-desc = For songs downloaded from now on. AAC plays almost everywhere. Opus sounds a little better at the same size, but some players and devices don't play it.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = When a song has no Opus
+settings-no-opus-desc = A few songs only come as AAC.
+settings-no-opus-aac = Save it as AAC
+settings-no-opus-skip = Skip it
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Network
 settings-backup-stream = Backup stream when songs stop
 settings-backup-stream-desc = Signed in, when YouTube stops a song with a bot check (this can happen on a VPN), play it from a stream that comes with the video. Uses more data.
 settings-local-network = Find speakers on your network
-settings-local-network-desc = Look for AirPlay speakers on your network, so the music can play on them. Your firewall may ask once to let the app through.
+settings-local-network-desc = Look for AirPlay and Chromecast speakers on your network, so the music can play on them. Your firewall may ask once to let the app through.
 settings-local-network-hint = Your firewall may ask to let the app through
 settings-airplay-searching = Looking for speakers…
 settings-speakers-searching-more = Looking for more…

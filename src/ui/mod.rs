@@ -7,6 +7,7 @@ mod ab_loop;
 mod account;
 mod actions;
 mod arrive;
+mod autoscroll;
 mod bar_swipe;
 mod collections;
 mod colorpick;
@@ -527,6 +528,9 @@ pub struct App {
     search_scope: (String, Scope),
     /// Library and Uploads results for the search shown, each loaded when its tab is first picked.
     scoped: Vec<SearchResults>,
+    /// A search's Show all, and the search it was opened on: its full song or video list,
+    /// loading more as it's scrolled. Back closes it; another search starts without it.
+    search_all: Option<(String, Scope, crate::backend::SearchSection)>,
     /// Albums and playlists opened lately, so going back to one shows it at once (and
     /// refreshes it quietly), and their loads under way.
     lists: Lists,
@@ -775,6 +779,8 @@ pub struct App {
     forgetting: Option<(String, f64)>,
     /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
     wheel: wheel::Glide,
+    /// Middle-click autoscroll (#478).
+    autoscroll: autoscroll::Autoscroll,
 
     // now playing
     np_open: bool,
@@ -871,6 +877,12 @@ pub struct App {
     // window
     /// Clicking × hides the window to the tray instead of quitting.
     close_to_tray: bool,
+    /// Settings › General › Open when you sign in.
+    autostart: crate::autostart::Start,
+    /// Why the system's list of apps to start couldn't be changed, shown under the setting.
+    autostart_error: Option<String>,
+    /// A launch at sign-in that opens minimized or in the tray, until the first frame does it.
+    start_hidden: Option<crate::autostart::Start>,
     /// A left click on the tray icon plays or pauses instead of bringing the window back
     /// (Windows and macOS: on Linux a click always opens the icon's menu).
     tray_click_plays: bool,
@@ -960,6 +972,8 @@ impl App {
             &get("download_dir").unwrap_or_default(),
             get("download_folder_per_list").is_some_and(|v| v == "1"),
             crate::downloads::FileLyrics::from_key(&get("download_lyrics").unwrap_or_default()),
+            crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
+            get("download_opus_only").is_some_and(|v| v == "1"),
         );
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
@@ -1053,6 +1067,7 @@ impl App {
             search: None,
             search_scope: Default::default(),
             scoped: Vec::new(),
+            search_all: None,
             lists: Lists::default(),
             sorting: HashMap::new(),
             artist: None,
@@ -1142,6 +1157,10 @@ impl App {
                 .filter(|_| !crate::update::flatpak())
                 .map_or_else(|| crate::update::is_nightly(&crate::update::build_version()), |v| v == "nightly"),
             close_to_tray: get("close_to_tray").is_some_and(|v| v == "1"),
+            autostart: crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()),
+            autostart_error: None,
+            start_hidden: Some(crate::autostart::Start::from_key(&get("autostart").unwrap_or_default()))
+                .filter(|s| crate::autostart::launched() && matches!(s, crate::autostart::Start::Minimized | crate::autostart::Start::Tray)),
             tray_click_plays: get("tray_click_plays").is_some_and(|v| v == "1"),
             tray_click: None,
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
@@ -1249,6 +1268,7 @@ impl App {
             forget_held: false,
             forgetting: None,
             wheel: wheel::Glide::default(),
+            autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             queue_open: false,
@@ -1399,6 +1419,14 @@ impl App {
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
         app.audio.set_stereo(app.stereo);
+        // The entry starts the copy that wrote it: point it at this one, in case it moved.
+        if app.autostart != crate::autostart::Start::Off
+            && crate::autostart::supported()
+            && let Err(e) = crate::autostart::set(true)
+        {
+            log::warn!("open when signing in: {e:#}");
+            app.autostart_error = Some(crate::tr!("settings-autostart-failed", error = format!("{e:#}")));
+        }
         // The saved repeat goes out now, not on the first frame: a widget can ask as soon
         // as the name appears.
         if let Some(m) = &mut app.media {
@@ -1423,6 +1451,9 @@ impl App {
             return;
         }
         self.settings_open = false;
+        if matches!(page, Page::Search(_)) {
+            self.search_all = None;
+        }
         if page == self.page {
             // Clicking the page you're on refreshes it.
             self.refresh();
@@ -1442,6 +1473,8 @@ impl App {
             self.np_open = false;
         } else if self.settings_open {
             self.settings_open = false;
+        } else if self.search_all_shown().is_some() {
+            self.show_search_all(None);
         } else if let Some(p) = self.back.pop() {
             self.forward.push(std::mem::replace(&mut self.page, p));
             self.page_loaded();
@@ -1494,6 +1527,8 @@ impl App {
     /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
         self.page_changed = -1.0; // stamped with the frame time on the next pass
+        // Its marker was over the page that went.
+        self.autoscroll.cancel();
         // A page asked for afresh checks whether it's back soon again.
         self.online_check = None;
         self.online_wait = ONLINE_WAIT_FIRST;
@@ -1579,6 +1614,32 @@ impl App {
                 self.backend.request(Req::SearchIn { query: q, scope });
             }
         }
+    }
+
+    /// The Show all open on the search page shown.
+    fn search_all_shown(&self) -> Option<crate::backend::SearchSection> {
+        match (&self.page, &self.search_all) {
+            // Not once the tab it was opened on is gone (signed out), or its videos are hidden.
+            (Page::Search(q), Some((on, scope, section)))
+                if on == q && *scope == self.scope_for(q) && !(*section == crate::backend::SearchSection::Videos && self.hide_search_videos) =>
+            {
+                Some(*section)
+            }
+            _ => None,
+        }
+    }
+
+    /// Open a Show all on the search page shown, or close it, as a page of its own arrives.
+    fn show_search_all(&mut self, section: Option<crate::backend::SearchSection>) {
+        self.search_all = match (&self.page, section) {
+            (Page::Search(q), Some(section)) => {
+                // Like going to a page: what was ahead of it isn't any more.
+                self.forward.clear();
+                Some((q.clone(), self.scope_for(q), section))
+            }
+            _ => None,
+        };
+        self.page_changed = -1.0;
     }
 
     /// The search tab shown for the search `q`: the one picked on it, while signed in.
@@ -1802,10 +1863,13 @@ impl eframe::App for App {
         }
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
+        // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
         if crate::deeplink::take_show() {
+            self.start_hidden = None;
             self.bring_back(ctx, wayland);
         }
         for code in crate::deeplink::take() {
+            self.start_hidden = None;
             self.bring_back(ctx, wayland);
             jam::open_link(self, code);
         }
@@ -1878,7 +1942,7 @@ impl eframe::App for App {
         self.sync_server_queue(refocused, now);
         self.tick_updates(ctx, now);
         let np = widgets::NowPlaying {
-            song: self.current_id().map(str::to_owned),
+            song: self.playing_song(),
             // Autoplay moved on from it, say: its play button starts it again.
             source: self.queue_source.clone().filter(|_| !self.queue.plays_elsewhere()),
             playing: self.playing() || self.buffering,
@@ -2015,11 +2079,13 @@ impl eframe::App for App {
             shell::toast(self, &ctx, now);
             self.mini.fade_in(&ctx, now, Color32::BLACK);
             dev_screenshot(&ctx, now);
+            self.autoscroll.after_frame(&ctx);
             return;
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
             mini::pill(self, ui, now);
             dev_screenshot(&ctx, now);
+            self.autoscroll.after_frame(&ctx);
             return;
         }
         if layout != mini::Layout::Full {
@@ -2032,6 +2098,8 @@ impl eframe::App for App {
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
             }
             dev_screenshot(&ctx, now);
+            // The mini player's middle clicks too.
+            self.autoscroll.after_frame(&ctx);
             return;
         }
         // Now playing all the way up paints over all of it, under the player bar too.
@@ -2100,6 +2168,9 @@ impl eframe::App for App {
             theme::set_mode(&ctx, pages);
         }
         self.queue_float = None;
+        if self.fullscreen || covered {
+            shell::sidebar_resize_settle(self, &ctx);
+        }
         if !self.fullscreen && !covered {
             use crate::preset::SidebarStyle;
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
@@ -2122,8 +2193,9 @@ impl eframe::App for App {
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
             // As wide as it's drawn: the rail's width once collapsed.
-            let side_w = shell::sidebar_w(self) - (shell::sidebar_w(self) - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
-            egui::Panel::left("nav").resizable(false)
+            let full_side = shell::sidebar_w(self, &ctx);
+            let side_w = full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
+            let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
@@ -2138,6 +2210,12 @@ impl eframe::App for App {
                     }
                     shell::sidebar(self, ui)
                 });
+            // Once it's all the way open, and Now Playing isn't over it: its edge drags.
+            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+                shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
+            } else {
+                shell::sidebar_resize_settle(self, &ctx);
+            }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,
@@ -2260,6 +2338,8 @@ impl eframe::App for App {
         } else {
             dev_screenshot(&ctx, now);
         }
+        // Whether anything took the autoscroll's nudge, and its marker over everything.
+        self.autoscroll.after_frame(&ctx);
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
@@ -2275,12 +2355,25 @@ impl eframe::App for App {
             }
         }
         // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
-        self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
+        // Not while autoscroll is on, which drops the wheel.
+        if !self.autoscroll.active() {
+            self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
+        }
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
         self.wheel.smooth = self.smooth_scroll;
         if self.wheel.filter(&mut raw.events, raw.time.unwrap_or(0.0), raw.predicted_dt, viewport_h) {
             ctx.request_repaint();
         }
+        // After the wheel's glide, whose moves it leaves alone; its own go straight to egui.
+        self.autoscroll.smooth = self.smooth_scroll;
+        if self.autoscroll.filter(&mut raw.events, raw.time, raw.predicted_dt) {
+            ctx.request_repaint();
+        }
+        // A wheel turned meanwhile is dropped, and doesn't glide on once it's over.
+        if self.autoscroll.active() {
+            self.wheel.stop();
+        }
+        self.autoscroll.tell(ctx);
         frame_pace(raw, std::mem::take(&mut self.full_rate_frame));
     }
 
@@ -2341,6 +2434,8 @@ impl eframe::App for App {
         storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
         storage.set_string("download_folder_per_list", b(crate::downloads::per_list()));
         storage.set_string("download_lyrics", crate::downloads::file_lyrics().key().to_owned());
+        storage.set_string("download_format", crate::downloads::format().key().to_owned());
+        storage.set_string("download_opus_only", b(crate::downloads::opus_only()));
         storage.set_string("output_device", self.destination.key());
         storage.set_string("output_device_name", self.destination_name.clone());
         storage.set_string("language", self.language.clone().unwrap_or_default());
@@ -2362,6 +2457,7 @@ impl eframe::App for App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
         storage.set_string("mini_x11", b(self.mini_x11));
         storage.set_string("song_notifications", b(self.song_notifications));

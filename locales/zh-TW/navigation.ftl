@@ -13,6 +13,7 @@ nav-history = 播放記錄
 nav-uploads = 上傳
 nav-listen-together = 一起聽
 nav-expand-sidebar = 展開側邊欄
+nav-resize-sidebar = 調整側邊欄寬度
 nav-sign-in = 登入
 nav-sign-in-playlists = 登入以查看您的播放清單
 nav-playlists-failed = 無法載入您的播放清單
@@ -34,6 +35,7 @@ link-open-album = 開啟這張專輯
 link-open-playlist = 開啟這個播放清單
 link-open-artist = 開啟這位藝人
 link-queue-hint = Shift+Enter 將其加入佇列
+
 nav-remove-recent-search = 從最近的搜尋中刪除
 nav-new-releases-for-you = 為您準備的新版本
 nav-new-releases = 熱門新版本

@@ -376,6 +376,13 @@ settings-home = Beranda
 settings-close-to-tray-desc-linux = Simpan ikon di tray. Mengklik × akan menyembunyikan jendela ke tray dan musik tetap diputar. Menu pada ikon dapat menampilkan kembali, menyembunyikan, atau menutup aplikasi. Mengklik lagu pada kontrol media sistem juga akan menampilkannya kembali, dan gunakan Ctrl+Q untuk keluar.
 settings-close-to-tray-desc = Simpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan kembali jendela, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
 settings-close-to-tray = Tutup ke tray
+settings-autostart = Buka saat masuk
+settings-autostart-desc = Menjalankan aplikasi saat Anda masuk ke komputer. Di baki juga mengaktifkan Tutup ke baki.
+settings-autostart-off = Mati
+settings-autostart-window = Di jendela
+settings-autostart-minimized = Diminimalkan
+settings-autostart-tray = Di baki
+settings-autostart-failed = Tidak dapat mengubah aplikasi yang berjalan bersama komputer: { $error }
 settings-tray-click-plays = Klik ikon tray untuk memutar atau menjeda
 settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan jendela. Klik dua kali akan menampilkan jendela kembali, begitu pula klik saat tidak ada yang bisa diputar.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Lagu yang diunduh membawa lirik yang kamu lihat untu
 settings-file-lyrics-synced = Tersinkron
 settings-file-lyrics-plain = Teks saja
 settings-file-lyrics-off = Tidak ada
+settings-file-format = Format file
+settings-file-format-desc = Untuk lagu yang diunduh mulai sekarang. AAC bisa diputar hampir di mana saja. Opus terdengar sedikit lebih baik dengan ukuran yang sama, tetapi beberapa pemutar dan perangkat tidak bisa memutarnya.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Jika lagu tidak punya Opus
+settings-no-opus-desc = Beberapa lagu hanya ada dalam AAC.
+settings-no-opus-aac = Simpan sebagai AAC
+settings-no-opus-skip = Lewati
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Jaringan
 settings-backup-stream = Stream cadangan saat lagu berhenti
 settings-backup-stream-desc = Saat sudah masuk, kalau YouTube menghentikan lagu karena cek bot (bisa terjadi kalau pakai VPN), lagu diputar dari stream bawaan videonya. Pakai lebih banyak data.
 settings-local-network = Cari speaker di jaringanmu
-settings-local-network-desc = Mencari speaker AirPlay di jaringan kamu, supaya musik bisa diputar di sana. Firewall mungkin sekali bertanya untuk mengizinkan aplikasi.
+settings-local-network-desc = Cari speaker AirPlay dan Chromecast di jaringan Anda agar musik dapat diputar di sana. Firewall Anda mungkin meminta izin sekali untuk aplikasi ini.
 settings-local-network-hint = Firewall mungkin bertanya untuk mengizinkan aplikasi
 settings-airplay-searching = Mencari speaker…
 settings-speakers-searching-more = Mencari lagi…

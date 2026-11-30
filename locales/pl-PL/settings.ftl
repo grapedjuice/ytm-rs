@@ -376,6 +376,13 @@ settings-home = Główna
 settings-close-to-tray-desc-linux = Zostawia ikonę w zasobniku. Kliknięcie × ukrywa okno, a muzyka gra dalej. Menu ikony pozwala pokazać lub ukryć okno albo zamknąć aplikację. Kliknięcie utworu w systemowych kontrolkach multimediów też przywraca okno. Ctrl+Q zamyka aplikację.
 settings-close-to-tray-desc = Zostawia ikonę w zasobniku. Kliknięcie × ukrywa okno, a muzyka gra dalej. Kliknij ikonę, by przywrócić okno, lub kliknij prawym przyciskiem, by ukryć lub pokazać okno albo zamknąć aplikację.
 settings-close-to-tray = Zamykaj do zasobnika
+settings-autostart = Otwieraj po zalogowaniu
+settings-autostart-desc = Uruchamia aplikację po zalogowaniu na komputerze. „W zasobniku” włącza też „Zamykaj do zasobnika”.
+settings-autostart-off = Wyłączone
+settings-autostart-window = W oknie
+settings-autostart-minimized = Zminimalizowane
+settings-autostart-tray = W zasobniku
+settings-autostart-failed = Nie udało się zmienić uruchamiania z systemem: { $error }
 settings-tray-click-plays = Kliknij ikonę w zasobniku, aby odtworzyć lub wstrzymać
 settings-tray-click-plays-desc = Kliknięcie ikony po chwili odtwarza lub wstrzymuje zamiast przywracać okno. Podwójne kliknięcie przywraca okno, podobnie jak kliknięcie, gdy nic nie jest odtwarzane.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Pobrane utwory mają tekst, który widzisz, dla inny
 settings-file-lyrics-synced = Z czasem
 settings-file-lyrics-plain = Tylko tekst
 settings-file-lyrics-off = Brak
+settings-file-format = Format pliku
+settings-file-format-desc = Dla utworów pobieranych od teraz. AAC działa prawie wszędzie. Opus brzmi trochę lepiej przy tym samym rozmiarze, ale niektóre odtwarzacze i urządzenia go nie odtwarzają.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Gdy utwór nie ma wersji Opus
+settings-no-opus-desc = Niektóre utwory są dostępne tylko w AAC.
+settings-no-opus-aac = Zapisz jako AAC
+settings-no-opus-skip = Pomiń
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Sieć
 settings-backup-stream = Zapasowy strumień przy przerwaniu odtwarzania
 settings-backup-stream-desc = Po zalogowaniu, gdy YouTube zatrzyma utwór, aby sprawdzić, czy nie jesteś botem (może się to zdarzyć przy VPN), używa strumienia z wideo. Zużywa więcej danych.
 settings-local-network = Szukaj głośników w twojej sieci
-settings-local-network-desc = Szuka głośników AirPlay w sieci, żeby muzyka mogła na nich grać. Zapora może raz zapytać, czy przepuścić aplikację.
+settings-local-network-desc = Szuka głośników AirPlay i Chromecast w Twojej sieci, aby odtwarzać na nich muzykę. Zapora może raz poprosić o zezwolenie aplikacji.
 settings-local-network-hint = Zapora może raz zapytać, czy przepuścić aplikację
 settings-airplay-searching = Szukanie głośników…
 settings-speakers-searching-more = Szukanie kolejnych…

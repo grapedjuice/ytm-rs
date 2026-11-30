@@ -376,6 +376,13 @@ settings-home = Trang chủ
 settings-close-to-tray-desc-linux = Giữ một biểu tượng trong khay. Nhấp vào × ẩn cửa sổ ở đó và tiếp tục phát nhạc. Menu của biểu tượng sẽ đưa nó trở lại, ẩn nó hoặc thoát. Việc nhấp vào bài hát trong bộ điều khiển phương tiện của hệ thống cũng sẽ đưa bài hát đó trở lại và Ctrl+Q sẽ thoát.
 settings-close-to-tray-desc = Giữ một biểu tượng trong khay. Nhấp vào × ẩn cửa sổ ở đó và tiếp tục phát nhạc. Nhấp vào biểu tượng để hiển thị lại hoặc nhấp chuột phải vào biểu tượng để ẩn, hiển thị hoặc thoát.
 settings-close-to-tray = Thu nhỏ xuống khay hệ thống khi đóng
+settings-autostart = Mở khi đăng nhập
+settings-autostart-desc = Khởi chạy ứng dụng khi bạn đăng nhập máy tính. Tùy chọn Trong khay hệ thống cũng bật Đóng vào khay hệ thống.
+settings-autostart-off = Tắt
+settings-autostart-window = Trong cửa sổ
+settings-autostart-minimized = Thu nhỏ
+settings-autostart-tray = Trong khay hệ thống
+settings-autostart-failed = Không thể thay đổi mục khởi động cùng máy tính: { $error }
 settings-tray-click-plays = Nhấp biểu tượng khay hệ thống để phát hoặc tạm dừng
 settings-tray-click-plays-desc = Nhấp một lần vào biểu tượng sẽ phát hoặc tạm dừng ngay sau đó thay vì đưa cửa sổ trở lại. Nhấp đúp sẽ đưa cửa sổ trở lại, cũng như khi nhấp lúc không có gì đang phát.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Bài đã tải mang lời bạn thấy, cho trình 
 settings-file-lyrics-synced = Có thời gian
 settings-file-lyrics-plain = Chỉ lời
 settings-file-lyrics-off = Không
+settings-file-format = Định dạng tệp
+settings-file-format-desc = Cho các bài hát tải xuống từ bây giờ. AAC phát được hầu như ở mọi nơi. Opus nghe hay hơn một chút với cùng dung lượng, nhưng một số trình phát và thiết bị không phát được.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Khi bài hát không có Opus
+settings-no-opus-desc = Một số bài hát chỉ có AAC.
+settings-no-opus-aac = Lưu dạng AAC
+settings-no-opus-skip = Bỏ qua
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Mạng
 settings-backup-stream = Luồng dự phòng khi bài hát bị dừng
 settings-backup-stream-desc = Khi đã đăng nhập, nếu YouTube dừng bài hát để kiểm tra bạn có phải bot không (có thể xảy ra khi dùng VPN), phát bằng luồng có kèm video. Tốn nhiều dữ liệu hơn.
 settings-local-network = Tìm loa trên mạng của bạn
-settings-local-network-desc = Tìm loa AirPlay trên mạng để nhạc phát ở đó. Tường lửa có thể hỏi một lần để cho ứng dụng đi qua.
+settings-local-network-desc = Tìm loa AirPlay và Chromecast trên mạng của bạn để phát nhạc. Tường lửa có thể hỏi một lần để cho phép ứng dụng.
 settings-local-network-hint = Tường lửa có thể hỏi để cho ứng dụng đi qua
 settings-airplay-searching = Đang tìm loa…
 settings-speakers-searching-more = Đang tìm thêm…

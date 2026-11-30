@@ -13,6 +13,7 @@ nav-history = Verlauf
 nav-uploads = Uploads
 nav-listen-together = Gemeinsam hören
 nav-expand-sidebar = Seitenleiste ausklappen
+nav-resize-sidebar = Seitenleiste in der Größe ändern
 nav-sign-in = Anmelden
 nav-sign-in-playlists = Melde dich an, um deine Playlists zu sehen
 nav-playlists-failed = Deine Playlists konnten nicht geladen werden
@@ -34,6 +35,7 @@ link-open-album = Dieses Album öffnen
 link-open-playlist = Diese Playlist öffnen
 link-open-artist = Diesen Künstler öffnen
 link-queue-hint = Umschalt+Eingabe fügt es der Warteschlange hinzu
+
 nav-remove-recent-search = Aus den letzten Suchen entfernen
 nav-new-releases-for-you = Neue Veröffentlichungen für dich
 nav-new-releases = Beliebte Neuerscheinungen

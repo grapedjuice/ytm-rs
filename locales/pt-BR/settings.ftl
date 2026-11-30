@@ -376,6 +376,13 @@ settings-home = Início
 settings-close-to-tray-desc-linux = Mantém um ícone na bandeja. Clicar em × esconde a janela lá e a música continua. O menu do ícone traz de volta, esconde ou sai. Clicar na música nos controles de mídia do sistema também traz de volta, e Ctrl+Q sai.
 settings-close-to-tray-desc = Mantém um ícone na bandeja. Clicar em × esconde a janela lá e a música continua. Clique no ícone para trazer de volta, ou clique com o botão direito para esconder, mostrar ou sair.
 settings-close-to-tray = Fechar para a bandeja
+settings-autostart = Abrir ao entrar no sistema
+settings-autostart-desc = Inicia o app quando você entra no computador. “Na bandeja” também ativa “Fechar para a bandeja”.
+settings-autostart-off = Desativado
+settings-autostart-window = Em uma janela
+settings-autostart-minimized = Minimizado
+settings-autostart-tray = Na bandeja
+settings-autostart-failed = Não foi possível alterar o que inicia com o computador: { $error }
 settings-tray-click-plays = Clicar no ícone da bandeja para reproduzir ou pausar
 settings-tray-click-plays-desc = Um clique no ícone reproduz ou pausa, um instante depois, em vez de trazer a janela de volta. Um clique duplo traz a janela de volta, assim como um clique quando não há nada para reproduzir.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = As músicas baixadas levam a letra que você vê nel
 settings-file-lyrics-synced = Sincronizada
 settings-file-lyrics-plain = Só o texto
 settings-file-lyrics-off = Nenhuma
+settings-file-format = Formato do arquivo
+settings-file-format-desc = Para as músicas baixadas daqui em diante. AAC toca em quase tudo. Opus soa um pouco melhor no mesmo tamanho, mas alguns players e aparelhos não tocam.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Quando uma música não tem Opus
+settings-no-opus-desc = Algumas músicas só existem em AAC.
+settings-no-opus-aac = Salvar em AAC
+settings-no-opus-skip = Pular
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Rede
 settings-backup-stream = Fluxo alternativo quando a música para
 settings-backup-stream-desc = Se você estiver conectado e o YouTube interromper uma música para verificar se você é um robô (pode acontecer com VPN), usa um fluxo que inclui o vídeo. Consome mais dados.
 settings-local-network = Procurar alto-falantes na sua rede
-settings-local-network-desc = Procura alto-falantes AirPlay na sua rede, para a música tocar neles. O firewall pode pedir uma vez para deixar o app passar.
+settings-local-network-desc = Procura alto-falantes AirPlay e Chromecast na sua rede para tocar música neles. O firewall pode pedir uma vez para liberar o app.
 settings-local-network-hint = O firewall pode pedir para deixar o app passar
 settings-airplay-searching = Procurando alto-falantes…
 settings-speakers-searching-more = Procurando mais…

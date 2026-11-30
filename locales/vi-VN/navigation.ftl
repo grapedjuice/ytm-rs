@@ -13,6 +13,7 @@ nav-history = Nhật ký
 nav-uploads = Tải lên
 nav-listen-together = Cùng nghe
 nav-expand-sidebar = Mở rộng thanh bên
+nav-resize-sidebar = Thay đổi kích thước thanh bên
 nav-sign-in = Đăng nhập
 nav-sign-in-playlists = Đăng nhập để xem danh sách phát của bạn
 nav-playlists-failed = Không thể tải danh sách phát của bạn
@@ -34,6 +35,7 @@ link-open-album = Mở album này
 link-open-playlist = Mở danh sách phát này
 link-open-artist = Mở nghệ sĩ này
 link-queue-hint = Shift+Enter thêm vào hàng đợi
+
 nav-remove-recent-search = Xóa khỏi các tìm kiếm gần đây
 nav-new-releases-for-you = Bản phát hành mới dành cho bạn
 nav-new-releases = Các bản phát hành mới phổ biến

@@ -13,6 +13,7 @@ nav-history = Cronologia
 nav-uploads = Caricamenti
 nav-listen-together = Ascolta insieme
 nav-expand-sidebar = Espandi la barra laterale
+nav-resize-sidebar = Ridimensiona barra laterale
 nav-sign-in = Accedi
 nav-sign-in-playlists = Accedi per vedere le tue playlist
 nav-playlists-failed = Impossibile caricare le tue playlist
@@ -34,6 +35,7 @@ link-open-album = Apri questo album
 link-open-playlist = Apri questa playlist
 link-open-artist = Apri questo artista
 link-queue-hint = Maiusc+Invio lo aggiunge alla coda
+
 nav-remove-recent-search = Rimuovi dalle ricerche recenti
 nav-new-releases-for-you = Nuove uscite per te
 nav-new-releases = Nuove uscite popolari

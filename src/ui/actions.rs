@@ -82,7 +82,7 @@ impl App {
         };
         match a {
             // Clicking the song that's already playing pauses/resumes it, not restart it.
-            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.current_id() == Some(t.id.as_str())) && self.resume_at.is_none() => {
+            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() => {
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
@@ -116,8 +116,9 @@ impl App {
             // Radio from the song playing: it goes on playing, and the radio replaces what
             // was to come, as YouTube Music's Start radio does. Clicking its card (which
             // starts a song's radio) does the same rather than starting it over.
-            Action::Open(Target::Song(t)) | Action::Radio(t) if self.current_id() == Some(t.id.as_str()) || self.playing_id() == Some(t.id.as_str()) => {
+            Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
                 let Some(cur) = self.queue.keep_current() else { return };
+                super::jam::queue_replaced(self, true);
                 self.queue_source = None;
                 if !self.radio_pending {
                     self.radio_pending = true;
@@ -140,7 +141,9 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
+                let id = t.id.clone();
                 let start = self.queue.play_next(t);
+                super::jam::host_added(self, &id, true);
                 self.toast(crate::tr!("status-playing-next"));
                 if start {
                     self.play_current();
@@ -149,7 +152,9 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
+                let id = t.id.clone();
                 let start = self.queue.enqueue(t);
+                super::jam::host_added(self, &id, false);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
@@ -180,12 +185,18 @@ impl App {
             }
             Action::Undo => self.undo(),
             Action::QueueInsert { gap, track } => {
+                // Dropped where the host wants it: As added, so By listener doesn't move it.
+                self.jam.order = super::jam::Order::Added;
+                let id = track.id.clone();
                 self.queue.insert_at(gap, track);
+                super::jam::host_added(self, &id, false);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
             }
             Action::QueueMove { from, gap, id } => {
                 if self.queue.tracks.get(from).is_some_and(|t| t.id == id) && self.queue.move_track(from, gap) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
                 }
             }
@@ -460,7 +471,7 @@ impl App {
     /// The song of a link: as from its card, but one that's on and paused goes on too.
     pub(super) fn play_linked(&mut self, t: Track) {
         let hidden = self.hide_explicit && t.explicit;
-        let paused = !hidden && !self.playing() && !self.jam.guest() && [self.current_id(), self.playing_id()].contains(&Some(t.id.as_str()));
+        let paused = !hidden && !self.playing() && !self.jam.guest() && self.playing_song().is(&t.id);
         self.drop_pending_play();
         self.apply(Action::Open(Target::Song(t)));
         if paused {

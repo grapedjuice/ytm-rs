@@ -376,6 +376,13 @@ settings-home = Головна
 settings-close-to-tray-desc-linux = Залишає піктограму в області сповіщень. Кнопка × приховує вікно, музика продовжує грати. Через меню піктограми можна показати чи приховати вікно або вийти. Клацання треку в системних елементах керування відтворенням теж повертає вікно. Ctrl+Q закриває застосунок.
 settings-close-to-tray-desc = Залишає піктограму в області сповіщень. Кнопка × приховує вікно, музика продовжує грати. Клацніть піктограму, щоб повернути вікно, або клацніть правою кнопкою, щоб приховати, показати вікно чи вийти.
 settings-close-to-tray = Згортати в область сповіщень
+settings-autostart = Відкривати під час входу в систему
+settings-autostart-desc = Запускає застосунок під час входу в систему. «У треї» також вмикає «Згортати в трей».
+settings-autostart-off = Вимк.
+settings-autostart-window = У вікні
+settings-autostart-minimized = Згорнутим
+settings-autostart-tray = У треї
+settings-autostart-failed = Не вдалося змінити автозапуск: { $error }
 settings-tray-click-plays = Натискати на значок у треї для відтворення або паузи
 settings-tray-click-plays-desc = Натискання на значок за мить відтворює або ставить на паузу замість показу вікна. Подвійне натискання повертає вікно, як і натискання, коли нічого не відтворюється.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Завантажені треки містять т�
 settings-file-lyrics-synced = З таймінгом
 settings-file-lyrics-plain = Лише текст
 settings-file-lyrics-off = Немає
+settings-file-format = Формат файлу
+settings-file-format-desc = Для треків, які ви завантажите відтепер. AAC відтворюється майже всюди. Opus звучить трохи краще за того ж розміру, але деякі плеєри й пристрої його не відтворюють.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Якщо трек не має Opus
+settings-no-opus-desc = Деякі треки є лише в AAC.
+settings-no-opus-aac = Зберегти в AAC
+settings-no-opus-skip = Пропустити
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Мережа
 settings-backup-stream = Резервний потік у разі зупинки пісні
 settings-backup-stream-desc = Якщо ви ввійшли в обліковий запис, а YouTube зупинив пісню для перевірки на бота (таке буває під час використання VPN), відтворити її з потоку з відео. Витрачає більше трафіку.
 settings-local-network = Шукати колонки у вашій мережі
-settings-local-network-desc = Шукає колонки AirPlay у мережі, щоб музика грала на них. Брандмауер може один раз запитати, чи пропускати застосунок.
+settings-local-network-desc = Шукає колонки AirPlay та Chromecast у вашій мережі для відтворення музики. Брандмауер може один раз запитати дозвіл.
 settings-local-network-hint = Брандмауер може запитати, чи пропускати застосунок
 settings-airplay-searching = Пошук колонок…
 settings-speakers-searching-more = Шукаємо ще…

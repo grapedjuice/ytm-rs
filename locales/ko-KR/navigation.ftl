@@ -13,6 +13,7 @@ nav-history = 기록
 nav-uploads = 업로드
 nav-listen-together = 함께 들어보세요
 nav-expand-sidebar = 사이드바 확장
+nav-resize-sidebar = 사이드바 크기 조절
 nav-sign-in = 로그인
 nav-sign-in-playlists = 재생 목록을 보려면 로그인하세요.
 nav-playlists-failed = 재생목록을 로드할 수 없습니다.
@@ -34,6 +35,7 @@ link-open-album = 이 앨범 열기
 link-open-playlist = 이 재생목록 열기
 link-open-artist = 이 아티스트 열기
 link-queue-hint = Shift+Enter로 대기열에 추가
+
 nav-remove-recent-search = 최근 검색에서 삭제
 nav-new-releases-for-you = 당신을 위한 새로운 릴리스
 nav-new-releases = 인기 있는 신작

@@ -13,6 +13,7 @@ nav-history = Geçmiş
 nav-uploads = Yüklemeler
 nav-listen-together = Birlikte dinleyin
 nav-expand-sidebar = Kenar çubuğunu genişlet
+nav-resize-sidebar = Kenar çubuğunu yeniden boyutlandır
 nav-sign-in = Oturum aç
 nav-sign-in-playlists = Çalma listelerinizi görmek için oturum açın
 nav-playlists-failed = Çalma listeleriniz yüklenemedi
@@ -34,6 +35,7 @@ link-open-album = Bu albümü aç
 link-open-playlist = Bu çalma listesini aç
 link-open-artist = Bu sanatçıyı aç
 link-queue-hint = Shift+Enter sıraya ekler
+
 nav-remove-recent-search = Son aramalardan kaldır
 nav-new-releases-for-you = Sizin için yeni çıkanlar
 nav-new-releases = Popüler yeni çıkanlar

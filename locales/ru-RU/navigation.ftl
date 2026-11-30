@@ -13,6 +13,7 @@ nav-history = История
 nav-uploads = Загруженное
 nav-listen-together = Слушать вместе
 nav-expand-sidebar = Развернуть боковую панель
+nav-resize-sidebar = Изменить ширину боковой панели
 nav-sign-in = Войти
 nav-sign-in-playlists = Войдите, чтобы увидеть плейлисты
 nav-playlists-failed = Не удалось загрузить ваши плейлисты
@@ -34,6 +35,7 @@ link-open-album = Открыть этот альбом
 link-open-playlist = Открыть этот плейлист
 link-open-artist = Открыть этого исполнителя
 link-queue-hint = Shift+Enter добавляет это в очередь
+
 nav-remove-recent-search = Удалить из недавних запросов
 nav-new-releases-for-you = Новые релизы для вас
 nav-new-releases = Популярные новые релизы

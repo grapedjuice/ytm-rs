@@ -13,6 +13,7 @@ nav-history = Riwayat
 nav-uploads = Unggahan
 nav-listen-together = Mendengarkan bersama
 nav-expand-sidebar = Lebarkan bilah samping
+nav-resize-sidebar = Ubah ukuran bilah sisi
 nav-sign-in = Masuk
 nav-sign-in-playlists = Masuk untuk melihat playlist Anda
 nav-playlists-failed = Gagal memuat playlist Anda
@@ -34,6 +35,7 @@ link-open-album = Buka album ini
 link-open-playlist = Buka playlist ini
 link-open-artist = Buka artis ini
 link-queue-hint = Shift+Enter menambahkannya ke antrean
+
 nav-remove-recent-search = Hapus dari pencarian terakhir
 nav-new-releases-for-you = Rilis baru untuk Anda
 nav-new-releases = Rilis baru yang populer

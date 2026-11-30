@@ -3,8 +3,9 @@
 # After unliking several songs at once; Undo sits beside it.
 likes-removed = 已取消 { $count } 個讚
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = 無法在 { $name } 上播放：{ $reason }
 airplay-unreachable = 無法連線
 airplay-busy = 正忙著播放另一台裝置的內容
@@ -17,6 +18,11 @@ airplay-clock-ports-linux = 它的時鐘走 UDP 連接埠 319 和 320，而 Linu
 airplay-failed = 出了點問題
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = AirPlay 喇叭中斷了
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = 無法開始播放（若它屬於立體聲配對或群組，請改選該群組）
+cast-unreachable = 無法連線至此電腦（防火牆可能阻擋了連線）
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = 與 Chromecast 揚聲器的連線已中斷
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

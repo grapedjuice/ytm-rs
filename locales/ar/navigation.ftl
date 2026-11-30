@@ -13,6 +13,7 @@ nav-history = السجل
 nav-uploads = الملفات المرفوعة
 nav-listen-together = الاستماع معاً
 nav-expand-sidebar = توسيع الشريط الجانبي
+nav-resize-sidebar = تغيير حجم الشريط الجانبي
 nav-sign-in = تسجيل الدخول
 nav-sign-in-playlists = سجّل الدخول لعرض قوائم التشغيل الخاصة بك
 nav-playlists-failed = تعذّر تحميل قوائم التشغيل الخاصة بك
@@ -34,6 +35,7 @@ link-open-album = فتح هذا الألبوم
 link-open-playlist = فتح قائمة التشغيل هذه
 link-open-artist = فتح هذا الفنان
 link-queue-hint = Shift+Enter يضيفه إلى قائمة الانتظار
+
 nav-remove-recent-search = إزالة من عمليات البحث الأخيرة
 nav-new-releases-for-you = إصدارات جديدة لك
 nav-new-releases = أحدث الإصدارات الشائعة

@@ -376,6 +376,13 @@ settings-home = 홈
 settings-close-to-tray-desc-linux = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 아이콘 메뉴는 아이콘을 다시 가져오거나 숨기거나 종료합니다. 시스템의 미디어 컨트롤에서 노래를 클릭하면 노래도 다시 표시되고 Ctrl+Q는 종료됩니다.
 settings-close-to-tray-desc = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 다시 가져오려면 아이콘을 클릭하고, 숨기거나 표시하거나 종료하려면 마우스 오른쪽 버튼을 클릭하세요.
 settings-close-to-tray = 닫을 때 시스템 트레이로 숨기기
+settings-autostart = 로그인 시 열기
+settings-autostart-desc = 컴퓨터에 로그인할 때 앱을 시작합니다. 트레이에서 열기를 선택하면 트레이로 닫기도 함께 켜집니다.
+settings-autostart-off = 끔
+settings-autostart-window = 창으로 열기
+settings-autostart-minimized = 최소화
+settings-autostart-tray = 트레이에서 열기
+settings-autostart-failed = 자동 시작 설정을 변경할 수 없습니다: { $error }
 settings-tray-click-plays = 트레이 아이콘을 클릭하여 재생 또는 일시정지
 settings-tray-click-plays-desc = 아이콘을 클릭하면 창을 띄우는 대신 잠시 후 재생하거나 일시정지합니다. 더블클릭하거나 재생할 곡이 없을 때 클릭하면 창이 나타납니다.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = 다운로드한 곡에는 보이는 가사가 들어
 settings-file-lyrics-synced = 시간 맞춤
 settings-file-lyrics-plain = 가사만
 settings-file-lyrics-off = 없음
+settings-file-format = 파일 형식
+settings-file-format-desc = 지금부터 다운로드하는 곡에 적용됩니다. AAC는 거의 어디서나 재생됩니다. Opus는 같은 크기에서 조금 더 좋은 소리를 내지만, 일부 플레이어와 기기에서는 재생되지 않습니다.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = 곡에 Opus가 없을 때
+settings-no-opus-desc = 일부 곡은 AAC로만 제공됩니다.
+settings-no-opus-aac = AAC로 저장
+settings-no-opus-skip = 건너뛰기
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = 회로망
 settings-backup-stream = 노래가 멈추면 대체 스트림 사용
 settings-backup-stream-desc = 로그인한 상태에서 YouTube가 봇 확인으로 노래를 중지하면(VPN 사용 시 발생할 수 있음) 동영상이 포함된 스트림으로 재생합니다. 데이터를 더 많이 사용합니다.
 settings-local-network = 네트워크에서 스피커 찾기
-settings-local-network-desc = 네트워크에서 AirPlay 스피커를 찾아 거기서 음악을 재생합니다. 방화벽이 앱을 허용할지 한 번 물을 수 있습니다.
+settings-local-network-desc = 네트워크에서 AirPlay 및 Chromecast 스피커를 찾아 음악을 재생합니다. 방화벽이 앱 허용 여부를 한 번 물을 수 있습니다.
 settings-local-network-hint = 방화벽이 앱을 허용할지 물을 수 있습니다
 settings-airplay-searching = 스피커를 찾는 중…
 settings-speakers-searching-more = 더 찾는 중…

@@ -376,6 +376,13 @@ settings-home = ホーム
 settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンのメニューで表示、非表示、終了を選べます。システムのメディア コントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
 settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウが戻ります。右クリックで表示、非表示、終了を選べます。
 settings-close-to-tray = 閉じると通知領域に格納
+settings-autostart = サインイン時に開く
+settings-autostart-desc = コンピューターにサインインしたときにアプリを起動します。「トレイに格納」を選ぶと「トレイに閉じる」もオンになります。
+settings-autostart-off = オフ
+settings-autostart-window = ウィンドウで開く
+settings-autostart-minimized = 最小化
+settings-autostart-tray = トレイに格納
+settings-autostart-failed = 自動起動の設定を変更できませんでした: { $error }
 settings-tray-click-plays = トレイアイコンをクリックして再生または一時停止
 settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウを前面に出す代わりに少し遅れて再生または一時停止します。ダブルクリック、または再生中の曲がないときのクリックでウィンドウを前面に出します。
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = ダウンロードした曲には、表示してい�
 settings-file-lyrics-synced = タイミング付き
 settings-file-lyrics-plain = 歌詞のみ
 settings-file-lyrics-off = なし
+settings-file-format = ファイル形式
+settings-file-format-desc = これからダウンロードする曲に使います。AAC はほぼどこでも再生できます。Opus は同じサイズで少し音が良いものの、再生できないプレーヤーや機器もあります。
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Opus がない曲
+settings-no-opus-desc = AAC しかない曲もあります。
+settings-no-opus-aac = AAC で保存
+settings-no-opus-skip = スキップ
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = ネットワーク
 settings-backup-stream = 曲が停止したときに代替ストリームを使用
 settings-backup-stream-desc = ログイン中にYouTubeがボット確認で曲を停止した場合（VPN使用時など）、動画付きのストリームで再生します。データ通信量が増えます。
 settings-local-network = ネットワーク上のスピーカーを探す
-settings-local-network-desc = ネットワーク上の AirPlay スピーカーを探し、そこで音楽を再生できるようにします。ファイアウォールが一度、アプリの通過を尋ねることがあります。
+settings-local-network-desc = ネットワーク上の AirPlay や Chromecast スピーカーを探して音楽を再生できるようにします。ファイアウォールが一度だけ許可を求める場合があります。
 settings-local-network-hint = ファイアウォールがアプリの通過を尋ねることがあります
 settings-airplay-searching = スピーカーを探しています…
 settings-speakers-searching-more = さらに探しています…

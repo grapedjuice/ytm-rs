@@ -13,6 +13,7 @@ nav-history = ประวัติ
 nav-uploads = อัพโหลด
 nav-listen-together = ฟังด้วยกัน
 nav-expand-sidebar = ขยายแถบด้านข้าง
+nav-resize-sidebar = ปรับขนาดแถบด้านข้าง
 nav-sign-in = เข้าสู่ระบบ
 nav-sign-in-playlists = ลงชื่อเข้าใช้เพื่อดูเพลย์ลิสต์ของคุณ
 nav-playlists-failed = ไม่สามารถโหลดเพลย์ลิสต์ของคุณได้
@@ -34,6 +35,7 @@ link-open-album = เปิดอัลบั้มนี้
 link-open-playlist = เปิดเพลย์ลิสต์นี้
 link-open-artist = เปิดศิลปินนี้
 link-queue-hint = Shift+Enter เพิ่มลงในคิว
+
 nav-remove-recent-search = ลบออกจากการค้นหาล่าสุด
 nav-new-releases-for-you = รุ่นใหม่สำหรับคุณ
 nav-new-releases = ออกใหม่ยอดนิยม

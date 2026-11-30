@@ -13,6 +13,7 @@ nav-history = 履歴
 nav-uploads = アップロード
 nav-listen-together = 一緒に聴く
 nav-expand-sidebar = サイドバーを展開
+nav-resize-sidebar = サイドバーの幅を変更
 nav-sign-in = ログイン
 nav-sign-in-playlists = ログインしてプレイリストを表示
 nav-playlists-failed = プレイリストを読み込めませんでした
@@ -34,6 +35,7 @@ link-open-album = このアルバムを開く
 link-open-playlist = このプレイリストを開く
 link-open-artist = このアーティストを開く
 link-queue-hint = Shift+Enter で再生キューに追加
+
 nav-remove-recent-search = 最近の検索から削除
 nav-new-releases-for-you = あなたへの新作
 nav-new-releases = 人気の新作

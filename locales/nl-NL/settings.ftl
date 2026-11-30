@@ -376,6 +376,13 @@ settings-home = Home
 settings-close-to-tray-desc-linux = Houdt een pictogram in het systeemvak. Met × verberg je het venster en speelt de muziek door. Via het pictogrammenu kun je het venster tonen of verbergen, of de app afsluiten. Klik op het nummer in de mediabediening om het venster terug te halen. Ctrl+Q sluit de app.
 settings-close-to-tray-desc = Houdt een pictogram in het systeemvak. Met × verberg je het venster en speelt de muziek door. Klik op het pictogram om het venster terug te halen of klik met rechts om te verbergen, te tonen of af te sluiten.
 settings-close-to-tray = Sluiten naar systeemvak
+settings-autostart = Openen bij aanmelden
+settings-autostart-desc = Start de app wanneer je je aanmeldt op je computer. ‘In het systeemvak’ schakelt ook ‘Sluiten naar systeemvak’ in.
+settings-autostart-off = Uit
+settings-autostart-window = In een venster
+settings-autostart-minimized = Geminimaliseerd
+settings-autostart-tray = In het systeemvak
+settings-autostart-failed = Kon automatisch starten niet wijzigen: { $error }
 settings-tray-click-plays = Klik op het systeemvakpictogram om af te spelen of te pauzeren
 settings-tray-click-plays-desc = Een klik op het pictogram speelt af of pauzeert even later, in plaats van het venster terug te halen. Dubbelklikken haalt het terug, net als klikken wanneer er niets af te spelen is.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Gedownloade nummers bevatten de songtekst die je zie
 settings-file-lyrics-synced = Gesynchroniseerd
 settings-file-lyrics-plain = Alleen tekst
 settings-file-lyrics-off = Geen
+settings-file-format = Bestandsformaat
+settings-file-format-desc = Voor nummers die je vanaf nu downloadt. AAC speelt bijna overal af. Opus klinkt bij dezelfde grootte iets beter, maar sommige spelers en apparaten spelen het niet af.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Als een nummer geen Opus heeft
+settings-no-opus-desc = Een paar nummers zijn er alleen als AAC.
+settings-no-opus-aac = Opslaan als AAC
+settings-no-opus-skip = Overslaan
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Netwerk
 settings-backup-stream = Reservestream als de muziek stopt
 settings-backup-stream-desc = Als je bent ingelogd en YouTube een nummer stopt voor een botcontrole (dit kan met een VPN gebeuren), wordt een stream met video gebruikt. Verbruikt meer data.
 settings-local-network = Speakers op je netwerk zoeken
-settings-local-network-desc = Zoekt AirPlay-speakers op je netwerk, zodat de muziek daar kan spelen. Je firewall kan één keer vragen om de app toe te laten.
+settings-local-network-desc = Zoek naar AirPlay- en Chromecast-luidsprekers op je netwerk om er muziek op af te spelen. Je firewall kan eenmalig om toestemming vragen.
 settings-local-network-hint = Je firewall kan vragen om de app toe te laten
 settings-airplay-searching = Speakers zoeken…
 settings-speakers-searching-more = Meer zoeken…

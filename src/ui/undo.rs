@@ -197,6 +197,7 @@ impl App {
                 if !live {
                     self.queue.fill = None;
                 }
+                super::jam::queue_came_back(self);
                 self.toast = None;
                 if go_on {
                     self.next();

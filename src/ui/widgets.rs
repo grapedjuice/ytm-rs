@@ -396,6 +396,11 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
     if !crate::preset::active().app.icons.is_empty() && super::vector::name_of(glyph).is_some_and(|name| super::vector::paint(ui, name, center, size * 1.1, color)) {
         return;
     }
+    // The same sharp heart a liked song shows, not the font's: menus show both (#505).
+    if glyph == theme::icon::HEART {
+        heart(ui, center, size, 0.0, color, color);
+        return;
+    }
     // Centred on the drawn shape: egui places these glyphs flush left in their box
     // (dropping the font's side bearing) and a little high, so box-centring is off.
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);
@@ -409,44 +414,10 @@ pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
 /// Heart drawn from its parametric curve: an outline, filled by `fill` (0..1). The
 /// icon font only has the outline, and a liked song needs to read at a glance.
 pub fn heart(ui: &Ui, center: Pos2, size: f32, fill: f32, outline: Color32, fill_color: Color32) {
-    use std::f32::consts::TAU;
-    // x = 16 sin^3 t, y = 13 cos t - 5 cos 2t - 2 cos 3t - cos 4t spans x ±16, y -17..12;
-    // shift so the box is centred, flip y for screen space.
-    static UNIT: std::sync::OnceLock<Vec<Vec2>> = std::sync::OnceLock::new();
-    let unit = UNIT.get_or_init(|| {
-        (0..64)
-            .map(|i| {
-                let t = i as f32 / 64.0 * TAU;
-                let x = 16.0 * t.sin().powi(3);
-                let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
-                vec2(x, -y - 2.5)
-            })
-            .collect()
-    });
-    let s = size / 34.0;
-    let pts: Vec<Pos2> = unit.iter().map(|v| center + *v * s).collect();
     if fill > 0.0 {
-        // The heart is star-shaped around a point just below its middle, so a fan fills it.
-        let mut mesh = egui::Mesh::default();
-        let c = theme::with_alpha(fill_color, fill * fill_color.a() as f32 / 255.0);
-        mesh.colored_vertex(center + vec2(0.0, 1.0 * s), c);
-        for p in &pts {
-            mesh.colored_vertex(*p, c);
-        }
-        let n = pts.len() as u32;
-        for i in 0..n {
-            mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
-        }
-        ui.painter().add(egui::Shape::mesh(mesh));
+        super::vector::heart(ui, center, size, true, theme::with_alpha(fill_color, fill * fill_color.a() as f32 / 255.0));
     }
-    // Separate segments with round joins: a closed polyline mitres the tip and the
-    // notch into long spikes.
-    let w = 1.7;
-    for (i, p) in pts.iter().enumerate() {
-        let q = pts[(i + 1) % pts.len()];
-        ui.painter().line_segment([*p, q], egui::Stroke::new(w, outline));
-        ui.painter().circle_filled(*p, w / 2.0, outline);
-    }
+    super::vector::heart(ui, center, size, false, outline);
 }
 
 /// What shows something's on its way: a spinner, or in some themes a shape morphing.
@@ -1395,7 +1366,7 @@ fn shadow_dropped(ui: &Ui, rect: Rect, radius: f32, blur: f32, alpha: f32, drop:
 /// on the item that's playing.
 #[derive(Clone, Default)]
 pub struct NowPlaying {
-    pub song: Option<String>,
+    pub song: PlayingSong,
     pub source: Option<Target>,
     pub playing: bool,
 }
@@ -1406,12 +1377,23 @@ impl NowPlaying {
     }
 }
 
+/// The song playing, as lists light it up: the current track and, while a stand-in plays
+/// for it (its song version for a music video, or the other way round), the stand-in.
+#[derive(Clone, Default)]
+pub struct PlayingSong(pub [Option<String>; 2]);
+
+impl PlayingSong {
+    pub fn is(&self, id: &str) -> bool {
+        self.0.iter().any(|s| s.as_deref() == Some(id))
+    }
+}
+
 /// `Some(playing)` when `target` is what's loaded: the current song, or the album /
 /// playlist / artist the queue came from.
 pub fn active_state(ui: &Ui, target: &Target) -> Option<bool> {
     let np = ui.ctx().data(|d| d.get_temp::<NowPlaying>(NowPlaying::id()))?;
     let hit = match target {
-        Target::Song(t) => np.song.as_deref() == Some(t.id.as_str()),
+        Target::Song(t) => np.song.is(&t.id),
         t => np.source.as_ref() == Some(t),
     };
     hit.then_some(np.playing)
@@ -1719,15 +1701,19 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         let gesture = super::ratings::like_gesture(ui, &button, super::ratings::rating_id(t), rating == SongRating::Like, None);
         let highlighted = button.hovered() || button.has_focus();
         if rating != SongRating::Indifferent || hovered || button.has_focus() {
-            if highlighted && theme::light() {
-                ui.painter().circle_filled(slot.center(), 11.0, theme::shade(0.68));
-            }
-            let ink = if highlighted { Color32::WHITE } else { dim };
             if rating == SongRating::Dislike {
-                super::vector::dislike(ui, slot.center(), 14.0, true, ink);
+                if highlighted && theme::light() {
+                    ui.painter().circle_filled(slot.center(), 11.0, theme::shade(0.68));
+                }
+                super::vector::dislike(ui, slot.center(), 14.0, true, if highlighted { Color32::WHITE } else { dim });
             } else {
-                let fill = if rating == SongRating::Like { 1.0 } else { 0.0 };
-                super::ratings::unlike_heart(ui, slot.center(), 14.0, fill, ink, ink, gesture.progress);
+                // The heart itself shows the pointer's on it: an empty one fills grey, as a
+                // ring of colour round it looked like part of the row (#505).
+                let ink = if !highlighted { dim } else if theme::light() { theme::text() } else { Color32::WHITE };
+                let fill = if rating == SongRating::Like { ink } else { theme::text_dim() };
+                // The pointer only: keyboard focus has its ring, and a filled heart would read as liked.
+                let filled = if rating == SongRating::Like || button.hovered() { 1.0 } else { 0.0 };
+                super::ratings::unlike_heart(ui, slot.center(), 14.0, filled, ink, fill, gesture.progress);
             }
             focus_ring(ui, &button, slot, 13.0);
         }
@@ -2139,7 +2125,7 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
             }
             let tint = tint.gamma_multiply(theme::ease_out(a));
             if crate::preset::active().app.squircle && radius >= 6.0 {
-                paint_squircle_image(ui, texture.id, rect, radius, uv, tint);
+                paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
             } else {
                 egui::Image::from_texture(texture).uv(uv).corner_radius(CornerRadius::same(radius as u8)).tint(tint).paint_at(ui, rect);
             }
@@ -2155,14 +2141,17 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
 }
 
 /// A picture in a squircle: a fan with a soft edge.
-fn paint_squircle_image(ui: &Ui, tex: egui::TextureId, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
+pub fn paint_squircle_image(painter: &egui::Painter, tex: egui::TextureId, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
+    if !rect.is_positive() {
+        return;
+    }
     let pts = squircle(rect, radius);
     let uv_at = |p: Pos2| pos2(egui::remap(p.x, rect.x_range(), uv.x_range()), egui::remap(p.y, rect.y_range(), uv.y_range()));
     let mut mesh = egui::Mesh::with_texture(tex);
     let c = rect.center();
     mesh.vertices.push(egui::epaint::Vertex { pos: c, uv: uv_at(c), color: tint });
     let n = pts.len() as u32;
-    let feather = 0.7 / ui.ctx().pixels_per_point();
+    let feather = 0.7 / painter.ctx().pixels_per_point();
     for p in &pts {
         mesh.vertices.push(egui::epaint::Vertex { pos: *p, uv: uv_at(*p), color: tint });
     }
@@ -2176,7 +2165,7 @@ fn paint_squircle_image(ui: &Ui, tex: egui::TextureId, rect: Rect, radius: f32, 
         mesh.add_triangle(1 + i, 1 + n + i, 1 + j);
         mesh.add_triangle(1 + j, 1 + n + i, 1 + n + j);
     }
-    ui.painter().add(egui::Shape::mesh(mesh));
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// Song rows still on their way, at the end of a list that's coming in.

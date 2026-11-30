@@ -376,6 +376,13 @@ settings-home = หน้าแรก
 settings-close-to-tray-desc-linux = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป เมนูของไอคอนจะนำกลับมา ซ่อน หรือออก การคลิกเพลงในตัวควบคุมสื่อของระบบจะเป็นการนำเพลงนั้นกลับมาด้วย และ Ctrl+Q จะหยุดทำงาน
 settings-close-to-tray-desc = เก็บไอคอนไว้ในถาด การคลิก × จะซ่อนหน้าต่างตรงนั้นและเล่นเพลงต่อไป คลิกที่ไอคอนเพื่อนำกลับมา หรือคลิกขวาเพื่อซ่อน แสดง หรือออก
 settings-close-to-tray = ซ่อนไปที่ถาดระบบเมื่อปิด
+settings-autostart = เปิดเมื่อลงชื่อเข้าใช้
+settings-autostart-desc = เปิดแอปเมื่อคุณลงชื่อเข้าใช้คอมพิวเตอร์ ตัวเลือกในถาดระบบจะเปิดใช้งานปิดไปยังถาดระบบด้วย
+settings-autostart-off = ปิด
+settings-autostart-window = ในหน้าต่าง
+settings-autostart-minimized = ย่อเล็กสุด
+settings-autostart-tray = ในถาดระบบ
+settings-autostart-failed = ไม่สามารถเปลี่ยนการเปิดพร้อมระบบได้: { $error }
 settings-tray-click-plays = คลิกไอคอนถาดระบบเพื่อเล่นหรือหยุดชั่วคราว
 settings-tray-click-plays-desc = คลิกที่ไอคอนจะเล่นหรือหยุดชั่วคราวในอีกสักครู่ แทนการดึงหน้าต่างกลับมา ดับเบิลคลิกจะดึงหน้าต่างกลับมา เช่นเดียวกับการคลิกเมื่อไม่มีอะไรกำลังเล่น
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = เพลงที่ดาวน์โหลดม�
 settings-file-lyrics-synced = ซิงก์เวลา
 settings-file-lyrics-plain = เฉพาะเนื้อเพลง
 settings-file-lyrics-off = ไม่มี
+settings-file-format = รูปแบบไฟล์
+settings-file-format-desc = สำหรับเพลงที่ดาวน์โหลดต่อจากนี้ AAC เล่นได้แทบทุกที่ Opus เสียงดีกว่าเล็กน้อยในขนาดเท่ากัน แต่เครื่องเล่นและอุปกรณ์บางตัวเล่นไม่ได้
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = เมื่อเพลงไม่มี Opus
+settings-no-opus-desc = บางเพลงมีแค่ AAC
+settings-no-opus-aac = บันทึกเป็น AAC
+settings-no-opus-skip = ข้าม
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = เครือข่าย
 settings-backup-stream = สตรีมสำรองเมื่อเพลงหยุด
 settings-backup-stream-desc = เมื่อเข้าสู่ระบบแล้ว หาก YouTube หยุดเพลงเพื่อตรวจสอบว่าคุณไม่ใช่บอท (อาจเกิดขึ้นเมื่อใช้ VPN) จะเล่นจากสตรีมที่มีวิดีโอรวมอยู่ด้วย จึงใช้ข้อมูลมากขึ้น
 settings-local-network = ค้นหาลำโพงในเครือข่ายของคุณ
-settings-local-network-desc = ค้นหาลำโพง AirPlay ในเครือข่าย เพื่อให้เพลงเล่นที่นั่น ไฟร์วอลล์อาจถามครั้งหนึ่งให้แอปผ่าน
+settings-local-network-desc = ค้นหาลำโพง AirPlay และ Chromecast ในเครือข่ายของคุณเพื่อเล่นเพลง ไฟร์วอลล์อาจขออนุญาตแอปหนึ่งครั้ง
 settings-local-network-hint = ไฟร์วอลล์อาจถามให้แอปผ่าน
 settings-airplay-searching = กำลังหาลำโพง…
 settings-speakers-searching-more = กำลังหาเพิ่ม…

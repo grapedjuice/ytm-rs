@@ -376,6 +376,13 @@ settings-home = होम
 settings-close-to-tray-desc-linux = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। आइकन का मेनू इसे वापस लाता है, छुपाता है या छोड़ देता है। सिस्टम के मीडिया नियंत्रण में गाने पर क्लिक करने से वह भी वापस आ जाता है, और Ctrl+Q बंद हो जाता है।
 settings-close-to-tray-desc = ट्रे में एक आइकन रखता है। × क्लिक करने से विंडो छिप जाती है और संगीत बजता रहता है। इसे वापस लाने के लिए आइकन पर क्लिक करें, या छिपाने, दिखाने या छोड़ने के लिए राइट-क्लिक करें।
 settings-close-to-tray = बंद करने पर सिस्टम ट्रे में रखें
+settings-autostart = साइन इन करने पर खोलें
+settings-autostart-desc = जब आप अपने कंप्यूटर में साइन इन करते हैं तो ऐप शुरू हो जाता है। ट्रे में विकल्प ट्रे में बंद करें को भी चालू करता है।
+settings-autostart-off = बंद
+settings-autostart-window = विंडो में
+settings-autostart-minimized = मिनिमाइज़्ड
+settings-autostart-tray = ट्रे में
+settings-autostart-failed = कंप्यूटर के साथ शुरू होने वाले ऐप्स नहीं बदले जा सके: { $error }
 settings-tray-click-plays = चलाने या रोकने के लिए ट्रे आइकन पर क्लिक करें
 settings-tray-click-plays-desc = आइकन पर एक क्लिक विंडो को सामने लाने के बजाय थोड़ी देर बाद चलाता या रोकता है। डबल-क्लिक विंडो को सामने लाता है, और जब कुछ न चल रहा हो तब क्लिक भी।
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = डाउनलोड किए गानों म�
 settings-file-lyrics-synced = समय के साथ
 settings-file-lyrics-plain = केवल शब्द
 settings-file-lyrics-off = कोई नहीं
+settings-file-format = फ़ाइल फ़ॉर्मैट
+settings-file-format-desc = अब से डाउनलोड होने वाले गानों के लिए। AAC लगभग हर जगह चलता है। Opus उतने ही साइज़ में थोड़ा बेहतर सुनाई देता है, पर कुछ प्लेयर और डिवाइस इसे नहीं चलाते।
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = जब गाने का Opus न हो
+settings-no-opus-desc = कुछ गाने सिर्फ़ AAC में मिलते हैं।
+settings-no-opus-aac = AAC में सेव करें
+settings-no-opus-skip = छोड़ दें
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = नेटवर्क
 settings-backup-stream = गाने रुकने पर वैकल्पिक स्ट्रीम
 settings-backup-stream-desc = साइन इन करने पर, अगर YouTube यह जाँचने के लिए गाना रोक दे कि आप बॉट तो नहीं हैं (VPN पर ऐसा हो सकता है), तो वीडियो वाली स्ट्रीम से गाना चलाएँ। इसमें अधिक डेटा लगता है।
 settings-local-network = अपने नेटवर्क पर स्पीकर ढूँढें
-settings-local-network-desc = आपके नेटवर्क पर AirPlay स्पीकर ढूँढता है, ताकि संगीत उन पर चल सके। फ़ायरवॉल एक बार ऐप को जाने देने के लिए पूछ सकता है।
+settings-local-network-desc = अपने नेटवर्क पर AirPlay और Chromecast स्पीकर खोजें ताकि संगीत उन पर चल सके। आपका फ़ायरवॉल एक बार ऐप को अनुमति देने के लिए पूछ सकता है।
 settings-local-network-hint = फ़ायरवॉल ऐप को जाने देने के लिए पूछ सकता है
 settings-airplay-searching = स्पीकर ढूँढ रहे हैं…
 settings-speakers-searching-more = और ढूँढ रहे हैं…

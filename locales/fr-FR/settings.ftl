@@ -376,6 +376,13 @@ settings-home = Accueil
 settings-close-to-tray-desc-linux = Garde une icône dans la zone de notification. × masque la fenêtre et laisse la musique jouer. Le menu de l’icône permet de réafficher, de masquer ou de quitter l’application. Un clic sur le titre dans les commandes multimédias du système réaffiche aussi la fenêtre. Ctrl+Q quitte l’application.
 settings-close-to-tray-desc = Garde une icône dans la zone de notification. × masque la fenêtre et laisse la musique jouer. Cliquez sur l’icône pour la réafficher ou utilisez le menu contextuel pour la masquer, l’afficher ou quitter l’application.
 settings-close-to-tray = Fermer vers la zone de notification
+settings-autostart = Ouvrir à la connexion
+settings-autostart-desc = Démarre l’application lorsque vous vous connectez à votre ordinateur. « Dans la zone de notification » active aussi « Fermer dans la zone de notification ».
+settings-autostart-off = Désactivé
+settings-autostart-window = Dans une fenêtre
+settings-autostart-minimized = Réduit
+settings-autostart-tray = Dans la zone de notification
+settings-autostart-failed = Impossible de modifier le démarrage automatique : { $error }
 settings-tray-click-plays = Cliquer sur l’icône de la zone de notification pour lire ou mettre en pause
 settings-tray-click-plays-desc = Un clic sur l’icône lance la lecture ou met en pause un instant plus tard, au lieu de ramener la fenêtre. Un double-clic la ramène, tout comme un clic lorsqu’il n’y a rien à lire.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Les titres téléchargés emportent les paroles que 
 settings-file-lyrics-synced = Minutée
 settings-file-lyrics-plain = Texte seul
 settings-file-lyrics-off = Aucune
+settings-file-format = Format de fichier
+settings-file-format-desc = Pour les titres téléchargés à partir de maintenant. L'AAC se lit presque partout. L'Opus sonne un peu mieux pour la même taille, mais certains lecteurs et appareils ne le lisent pas.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Si un titre n'existe pas en Opus
+settings-no-opus-desc = Quelques titres n'existent qu'en AAC.
+settings-no-opus-aac = L'enregistrer en AAC
+settings-no-opus-skip = L'ignorer
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Réseau
 settings-backup-stream = Flux de secours en cas d'interruption
 settings-backup-stream-desc = Avec une session ouverte, si YouTube interrompt un titre pour vérifier que vous n'êtes pas un robot (cela peut arriver avec un VPN), utilise un flux incluant la vidéo. Consomme plus de données.
 settings-local-network = Chercher des enceintes sur votre réseau
-settings-local-network-desc = Cherche des enceintes AirPlay sur votre réseau, pour y jouer la musique. Le pare-feu peut demander une fois de laisser passer l’app.
+settings-local-network-desc = Recherche les enceintes AirPlay et Chromecast sur votre réseau pour y lire la musique. Votre pare-feu peut demander une fois l’autorisation.
 settings-local-network-hint = Le pare-feu peut demander de laisser passer l’app
 settings-airplay-searching = Recherche d’enceintes…
 settings-speakers-searching-more = Recherche d’autres…

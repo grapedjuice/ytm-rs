@@ -376,6 +376,13 @@ settings-home = Inicio
 settings-close-to-tray-desc-linux = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. El menú del icono la trae de vuelta, la oculta o cierra. Pulsar la canción en los controles multimedia del sistema también la trae, y Ctrl+Q cierra.
 settings-close-to-tray-desc = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. Pulsa el icono para traerla, o clic derecho para ocultar, mostrar o salir.
 settings-close-to-tray = Cerrar a la bandeja
+settings-autostart = Abrir al iniciar sesión
+settings-autostart-desc = Inicia la aplicación al iniciar sesión en el equipo. «En la bandeja» también activa «Cerrar a la bandeja».
+settings-autostart-off = Desactivado
+settings-autostart-window = En una ventana
+settings-autostart-minimized = Minimizada
+settings-autostart-tray = En la bandeja
+settings-autostart-failed = No se pudo cambiar lo que se inicia con tu equipo: { $error }
 settings-tray-click-plays = Clic en el icono de la bandeja para reproducir o pausar
 settings-tray-click-plays-desc = Un clic en el icono reproduce o pausa, un instante después, en lugar de traer la ventana al frente. Un doble clic la trae al frente, igual que un clic cuando no hay nada que reproducir.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Las canciones descargadas llevan la letra que ves pa
 settings-file-lyrics-synced = Sincronizada
 settings-file-lyrics-plain = Solo el texto
 settings-file-lyrics-off = Ninguna
+settings-file-format = Formato de archivo
+settings-file-format-desc = Para las canciones que descargues a partir de ahora. AAC se reproduce casi en todas partes. Opus suena un poco mejor con el mismo tamaño, pero algunos reproductores y dispositivos no lo reproducen.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Si una canción no tiene Opus
+settings-no-opus-desc = Algunas canciones solo están en AAC.
+settings-no-opus-aac = Guardarla en AAC
+settings-no-opus-skip = Omitirla
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Red
 settings-backup-stream = Flujo alternativo cuando se detiene la música
 settings-backup-stream-desc = Con la sesión iniciada, si YouTube detiene una canción para verificar que no eres un bot (puede ocurrir con una VPN), permite reproducirla mediante un flujo que incluye vídeo. Consume más datos.
 settings-local-network = Buscar altavoces en tu red
-settings-local-network-desc = Busca altavoces AirPlay en tu red para que la música pueda sonar en ellos. El cortafuegos puede pedir una vez que dejes pasar la app.
+settings-local-network-desc = Busca altavoces AirPlay y Chromecast en tu red para reproducir música en ellos. Es posible que tu cortafuegos pregunte una vez si permite la aplicación.
 settings-local-network-hint = El cortafuegos puede pedir que dejes pasar la app
 settings-airplay-searching = Buscando altavoces…
 settings-speakers-searching-more = Buscando más…

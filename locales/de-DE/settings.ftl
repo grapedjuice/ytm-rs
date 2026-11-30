@@ -376,6 +376,13 @@ settings-home = Startseite
 settings-close-to-tray-desc-linux = Behält ein Symbol im Infobereich. × blendet das Fenster aus, während die Musik weiterspielt. Über das Symbolmenü kannst du es anzeigen, ausblenden oder die App beenden. Ein Klick auf den Titel in der Mediensteuerung zeigt es ebenfalls an. Strg+Q beendet die App.
 settings-close-to-tray-desc = Behält ein Symbol im Infobereich. × blendet das Fenster aus, während die Musik weiterspielt. Klicke auf das Symbol zum Anzeigen oder mit der rechten Maustaste, um es aus- oder einzublenden oder die App zu beenden.
 settings-close-to-tray = In den Infobereich schließen
+settings-autostart = Bei der Anmeldung öffnen
+settings-autostart-desc = Startet die App, wenn du dich am Computer anmeldest. „Im Infobereich“ aktiviert auch „In den Infobereich schließen“.
+settings-autostart-off = Aus
+settings-autostart-window = In einem Fenster
+settings-autostart-minimized = Minimiert
+settings-autostart-tray = Im Infobereich
+settings-autostart-failed = Autostart konnte nicht geändert werden: { $error }
 settings-tray-click-plays = Klick auf das Symbol spielt ab oder pausiert
 settings-tray-click-plays-desc = Ein Klick auf das Symbol startet oder pausiert die Wiedergabe kurz darauf, statt das Fenster anzuzeigen. Ein Doppelklick zeigt es an, ebenso ein Klick, wenn nichts zum Abspielen da ist.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = Heruntergeladene Titel enthalten den Liedtext, den d
 settings-file-lyrics-synced = Synchron
 settings-file-lyrics-plain = Nur Text
 settings-file-lyrics-off = Keiner
+settings-file-format = Dateiformat
+settings-file-format-desc = Für Titel, die du ab jetzt herunterlädst. AAC läuft fast überall. Opus klingt bei gleicher Größe etwas besser, aber manche Player und Geräte spielen es nicht ab.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Wenn ein Titel kein Opus hat
+settings-no-opus-desc = Einige Titel gibt es nur als AAC.
+settings-no-opus-aac = Als AAC speichern
+settings-no-opus-skip = Überspringen
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Netzwerk
 settings-backup-stream = Ersatzstream bei Wiedergabeabbrüchen
 settings-backup-stream-desc = Wenn du angemeldet bist und YouTube einen Song wegen einer Bot-Prüfung stoppt (etwa bei einer VPN-Verbindung), wird ein Stream mit Video verwendet. Verbraucht mehr Daten.
 settings-local-network = Lautsprecher im Netzwerk suchen
-settings-local-network-desc = Sucht AirPlay-Lautsprecher im Netzwerk, damit die Musik dort wiedergegeben werden kann. Die Firewall fragt vielleicht einmal, ob die App durchgelassen werden darf.
+settings-local-network-desc = Sucht nach AirPlay- und Chromecast-Lautsprechern in deinem Netzwerk, um Musik darauf abzuspielen. Deine Firewall fragt eventuell einmal nach, ob die App zugelassen werden soll.
 settings-local-network-hint = Die Firewall fragt vielleicht, ob die App durchgelassen werden darf
 settings-airplay-searching = Suche nach Lautsprechern…
 settings-speakers-searching-more = Suche nach weiteren…

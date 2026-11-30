@@ -376,6 +376,13 @@ settings-home = Ana Sayfa
 settings-close-to-tray-desc-linux = Tepside bir simge tutar. × öğesine tıklamak oradaki pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Simgenin menüsü onu geri getirir, gizler veya çıkar. Sistemin medya kontrollerinde şarkıya tıklamak da şarkıyı geri getirir ve Ctrl+Q sonlandırılır.
 settings-close-to-tray-desc = Tepside bir simge tutar. × öğesine tıklamak oradaki pencereyi gizler ve müziğin çalmaya devam etmesini sağlar. Geri getirmek için simgeye tıklayın veya gizlemek, göstermek veya çıkmak için sağ tıklayın.
 settings-close-to-tray = Kapatınca sistem tepsisine küçült
+settings-autostart = Oturum açıldığında aç
+settings-autostart-desc = Bilgisayarınızda oturum açtığınızda uygulamayı başlatır. Tepside seçeneği, Tepsiye küçült ayarını da açar.
+settings-autostart-off = Kapalı
+settings-autostart-window = Pencerede
+settings-autostart-minimized = Simge durumunda
+settings-autostart-tray = Tepside
+settings-autostart-failed = Bilgisayarla birlikte başlayanlar değiştirilemedi: { $error }
 settings-tray-click-plays = Oynatmak veya duraklatmak için tepsi simgesine tıklayın
 settings-tray-click-plays-desc = Simgeye tıklamak pencereyi öne getirmek yerine kısa bir an sonra oynatır veya duraklatır. Çift tıklama pencereyi öne getirir; çalacak bir şey yokken tıklamak da öyle.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -412,6 +419,14 @@ settings-file-lyrics-desc = İndirilen şarkılar, diğer çalarlar için görd�
 settings-file-lyrics-synced = Zamanlı
 settings-file-lyrics-plain = Yalnızca sözler
 settings-file-lyrics-off = Yok
+settings-file-format = Dosya biçimi
+settings-file-format-desc = Bundan sonra indirilen şarkılar için. AAC neredeyse her yerde çalar. Opus aynı boyutta biraz daha iyi duyulur, ancak bazı oynatıcılar ve cihazlar onu çalmaz.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Bir şarkının Opus'u yoksa
+settings-no-opus-desc = Bazı şarkılar yalnızca AAC olarak var.
+settings-no-opus-aac = AAC olarak kaydet
+settings-no-opus-skip = Atla
 
 ## Network
 
@@ -419,7 +434,7 @@ settings-network = Ağ
 settings-backup-stream = Şarkı durduğunda yedek akış kullan
 settings-backup-stream-desc = Oturum açıkken YouTube bot kontrolü nedeniyle bir şarkıyı durdurursa (VPN kullanırken olabilir), videoyu da içeren bir akıştan çalar. Daha fazla veri kullanır.
 settings-local-network = Ağınızdaki hoparlörleri bul
-settings-local-network-desc = Müziğin onlarda çalması için ağınızdaki AirPlay hoparlörlerini arar. Güvenlik duvarı uygulamayı bir kez geçirmeyi sorabilir.
+settings-local-network-desc = Müzik çalabilmek için ağınızdaki AirPlay ve Chromecast hoparlörlerini arar. Güvenlik duvarınız uygulama için bir kez izin isteyebilir.
 settings-local-network-hint = Güvenlik duvarı uygulamayı geçirmeyi sorabilir
 settings-airplay-searching = Hoparlörler aranıyor…
 settings-speakers-searching-more = Daha fazlası aranıyor…

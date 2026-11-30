@@ -520,13 +520,6 @@ pub fn all_listed(tracks: &[Track]) -> bool {
     tracks.iter().all(|t| listed_now(&st, &videos, t))
 }
 
-/// The songs not downloaded, as last looked (see `all_listed`).
-pub fn not_listed(tracks: &[Track]) -> Vec<Track> {
-    let st = STATE.read().unwrap();
-    let videos = song_versions(&st, tracks);
-    tracks.iter().filter(|t| !listed_now(&st, &videos, t)).cloned().collect()
-}
-
 /// Whether this song is downloaded (or, a music video, its song version), as last looked
 /// (see `all_listed`): for the mark on its row.
 pub fn is_listed(t: &Track) -> bool {
@@ -1325,7 +1318,6 @@ mod tests {
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
-        assert_eq!(not_listed(&[song("x", "X"), song("c", "C")]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["x"]);
         // A row's mark: the song itself, or a music video whose song version is downloaded.
         let video = |id: &str| Track { music_video: true, ..song(id, "V") };
         assert!(is_listed(&song("c", "C")) && is_listed(&video("vc")));

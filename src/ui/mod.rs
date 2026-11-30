@@ -335,7 +335,7 @@ enum Dialog {
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
     /// A large download (`count` songs to go) asked about before it starts.
-    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize },
+    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: bool },
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -564,10 +564,12 @@ pub struct App {
     /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
     /// that join them are downloaded too.
     kept_downloaded: Vec<String>,
-    /// The songs queued since launch for each list kept downloaded, by (list, song): each
-    /// once, so one that can't be downloaded doesn't fail on every load, and a song one
-    /// list didn't download (its large download declined) still goes for another.
-    kept_queued: HashSet<(String, String)>,
+    /// Kept downloads being checked before a run is accepted or confirmed.
+    kept_pending: HashMap<String, crate::backend::KeptDownload>,
+    /// Songs added while the list's check or confirmation was pending.
+    kept_followup: HashMap<String, Vec<Track>>,
+    /// Cancelled runs and declined prompts wait for an explicit re-enable.
+    kept_cancelled: HashSet<String>,
     ratings: ratings::Ratings,
     rating_settings: ratings::Settings,
     selection: Selection,
@@ -1085,7 +1087,9 @@ impl App {
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
             kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            kept_queued: HashSet::new(),
+            kept_pending: HashMap::new(),
+            kept_followup: HashMap::new(),
+            kept_cancelled: HashSet::new(),
             ratings: Default::default(),
             rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),

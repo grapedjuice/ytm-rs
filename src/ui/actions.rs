@@ -299,9 +299,12 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false });
+                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
-            Action::CancelDownload(key) => self.backend.cancel_downloads(&key),
+            Action::CancelDownload(key) => {
+                self.pause_kept_download(&key);
+                self.backend.cancel_downloads(&key);
+            }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if self.logged_in { self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new() }); }

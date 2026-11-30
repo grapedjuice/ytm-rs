@@ -374,12 +374,16 @@ impl App {
                 }
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
-            Resp::ConfirmDownload { target, title, tracks, count } => {
+            Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
+            Resp::ConfirmDownload { target, title, tracks, count, kept } => {
+                if kept.as_ref().is_some_and(|k| !self.kept_pending.get(&k.id).is_some_and(|p| p.same(k))) {
+                    return;
+                }
                 // Edit playlist's picked picture isn't shown any more.
                 if let Some(Dialog::EditPlaylist { cover: Some(super::NewCover::Picked(uri, _)), .. }) = &self.dialog {
                     ctx.forget_image(uri);
                 }
-                self.dialog = Some(Dialog::ConfirmDownload { target, title, tracks, count });
+                self.dialog = Some(Dialog::ConfirmDownload { target, title, tracks, count, kept: kept.is_some() });
             }
             Resp::Uploaded { done, failed } => {
                 self.toast(match (done, failed.len()) {
@@ -940,7 +944,9 @@ impl App {
             // Its load is dropped too, and the queue stops waiting for it.
             self.lists.forget(&id);
             // Kept downloaded, it would be loaded at every launch, and fail each time.
+            self.pause_kept_download(&id);
             self.kept_downloaded.retain(|k| *k != id);
+            self.kept_cancelled.remove(&id);
             if self.queue.fill.as_ref().is_some_and(|f| f.id == id) {
                 self.queue.fill = None;
             }
@@ -1042,6 +1048,14 @@ impl App {
         // The playlists kept downloaded are the last account's (or channel's), maybe its
         // private ones: they aren't loaded for this one. What's downloaded stays.
         self.kept_downloaded.clear();
+        for (_, pending) in self.kept_pending.drain() {
+            pending.cancel();
+        }
+        self.kept_cancelled.clear();
+        self.kept_followup.clear();
+        if matches!(self.dialog, Some(Dialog::ConfirmDownload { kept: true, .. })) {
+            self.dialog = None;
+        }
         self.queue.fill = None;
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.

@@ -191,7 +191,7 @@ impl App {
                         }
                         done |= cancel;
                     }
-                    Dialog::ConfirmDownload { target, title, tracks, count } => {
+                    Dialog::ConfirmDownload { target, title, tracks, count, kept } => {
                         let body = if target.is_some() {
                             crate::tr!("dialog-download-collection-body", title = title.as_str(), count = *count)
                         } else {
@@ -201,8 +201,13 @@ impl App {
                         ui.add_space(22.0);
                         let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
                         if ok {
-                            let (target, title, tracks) = (target.clone(), title.clone(), Some(std::mem::take(tracks)));
-                            self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: true });
+                            let tracks = std::mem::take(tracks);
+                            if let (true, Some(Target::Playlist(id))) = (*kept, target.as_ref()) {
+                                self.request_kept_download(id, title.clone(), tracks, true);
+                                *kept = false;
+                            } else {
+                                self.backend.request(Req::DownloadMany { target: target.clone(), title: title.clone(), tracks: Some(tracks), confirmed: true, kept: None });
+                            }
                         }
                         done = ok || cancel;
                     }
@@ -233,6 +238,8 @@ impl App {
             self.dialog = Some(dialog);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
+        } else if let Dialog::ConfirmDownload { target: Some(Target::Playlist(id)), kept: true, .. } = &dialog {
+            self.pause_kept_download(id);
         }
     }
 

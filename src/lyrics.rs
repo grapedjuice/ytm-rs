@@ -460,22 +460,47 @@ impl Client {
         unreachable!()
     }
 
-    /// NetEase Cloud Music: the recording `netease_match` picks, then its lyrics in every
+    /// NetEase Cloud Music: the recording `netease_matches` picks, then its lyrics in every
     /// timing it has, with its translation and romanization.
     async fn fetch_netease(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
         let (Some(duration), false) = (q.duration, q.main_artist.trim().is_empty()) else { return Ok(vec![]) };
         let duration = duration.saturating_mul(1000);
-        let query = format!("{} {}", q.bare_song, q.main_artist);
+        // Searched by the title before its translation: "孤勇者 - Warrior of the Darkness"
+        // finds nothing.
+        let query = format!("{} {}", netease_base(q.bare_song).as_deref().unwrap_or(q.bare_song), q.main_artist);
         let get = |path: &str| self.http.get(format!("{NETEASE}{path}")).header(reqwest::header::REFERER, NETEASE)
             .header(reqwest::header::USER_AGENT, "Mozilla/5.0").timeout(Duration::from_secs(4));
         // `cloudsearch` lists artists' and songs' other names too ("Jay Chou" for 周杰伦).
         let found: Value = get("/api/cloudsearch/pc").query(&[("s", query.as_str()), ("type", "1"), ("limit", "10")])
             .send().await?.error_for_status()?.json().await?;
-        let Some(id) = netease_match(&found["result"]["songs"], q.bare_song, q.main_artist, duration) else { return Ok(vec![]) };
-        let id = id.to_string();
-        let lyrics: Value = get("/api/song/lyric/v1").query(&[("id", id.as_str()), ("lv", "-1"), ("tv", "-1"), ("rv", "-1"), ("yv", "-1")])
-            .send().await?.error_for_status()?.json().await?;
-        Ok(netease_lyrics(&lyrics, duration.min(i32::MAX as u32) as i32))
+        let lyrics = |id: u64| async move {
+            let lyrics: Value = get("/api/song/lyric/v1").query(&[("id", id.to_string().as_str()), ("lv", "-1"), ("tv", "-1"), ("rv", "-1"), ("yv", "-1")])
+                .send().await?.error_for_status()?.json().await?;
+            anyhow::Ok(netease_lyrics(&lyrics, duration.min(i32::MAX as u32) as i32))
+        };
+        let mut ids = netease_matches(&found["result"]["songs"], q.bare_song, q.main_artist, duration).into_iter();
+        let Some(id) = ids.next() else { return Ok(vec![]) };
+        let mut first = lyrics(id).await?;
+        let word = |l: &Lyrics| l.provider == Provider::NeteaseWord;
+        // A single can have its lyrics line by line where the album has each word timed
+        // ("Lemon"): up to two more releases are asked for those, both at once. Only their
+        // word timing is taken, so this release's lines and translation stay.
+        if !first.iter().any(word) {
+            let (a, b) = (ids.next(), ids.next());
+            let ask = |id: Option<u64>| async move { if let Some(id) = id { Some(lyrics(id).await) } else { None } };
+            let (a, b) = tokio::join!(ask(a), ask(b));
+            for other in [a, b].into_iter().flatten() {
+                match other {
+                    Ok(other) if other.iter().any(word) => {
+                        first.extend(other.into_iter().filter(word));
+                        break;
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::info!("NetEase: another release's lyrics: {e:#}"),
+                }
+            }
+        }
+        Ok(first)
     }
 
     async fn fetch_unison(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
@@ -677,65 +702,90 @@ fn netease_names(v: &Value) -> Vec<String> {
     v["name"].as_str().into_iter().chain(other).map(netease_norm).filter(|n| !n.is_empty()).collect()
 }
 
-/// The names a title can match by: itself, and for "晴天 (Sunny Day)" the name before the
-/// translation too. A bracket naming a version ("(Live)", "(Slowed)") always stays.
-fn netease_titles(title: &str) -> Vec<String> {
+/// Latin letters, accented ones too.
+fn latin(s: &str) -> bool {
+    s.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_ascii() || matches!(c, '\u{C0}'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}'))
+}
+
+/// The title before its translation: "晴天" for "晴天 (Sunny Day)", "孤勇者" for "孤勇者 -
+/// Warrior of the Darkness", and for "孤勇者 (《英雄聯盟》主題曲) - Warrior of the Darkness"
+/// too, one at a time from the end. Only a title in another script has one, and a bracket
+/// or dash naming a version ("(Live)", "- Slowed") isn't a translation. After a dash it's
+/// Latin letters alone, as "A - B" can be all of a title.
+fn netease_base(title: &str) -> Option<String> {
     const VERSION_WORDS: &[&str] =
-        &["live", "remix", "mix", "edit", "slowed", "sped", "speed", "nightcore", "daycore", "reverb", "acoustic", "instrumental", "inst", "version", "ver", "cover", "demo", "karaoke"];
-    let mut out = vec![netease_norm(title)];
+        &["live", "remix", "mix", "edit", "slowed", "sped", "speed", "nightcore", "daycore", "reverb", "acoustic", "instrumental", "inst", "version", "ver", "cover", "demo", "karaoke", "remaster", "remastered"];
     // In one width, so "（Ｌｉｖｅ）" reads as "(Live)".
     let t: String = title.nfkc().collect();
     let t = t.trim_end();
-    if let Some(open) = t.rfind(['(', '['])
-        && t.ends_with([')', ']'])
-    {
-        let (base, inner) = (&t[..open], t[open..].to_lowercase());
-        let version = inner.split(|c: char| !c.is_alphanumeric()).any(|w| VERSION_WORDS.contains(&w))
-            || ["版", "现场", "現場", "伴奏", "翻唱"].iter().any(|w| inner.contains(w));
-        if !version && base.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
-            out.push(netease_norm(base));
-        }
-    }
-    out.retain(|n| !n.is_empty());
-    out
+    let (base, extra) = match t.rfind(['(', '[']) {
+        Some(open) if t.ends_with([')', ']']) => t.split_at(open),
+        _ => [" - ", " – ", " — "].into_iter().find_map(|dash| t.rsplit_once(dash)).filter(|(_, extra)| extra.chars().any(char::is_alphabetic) && latin(extra))?,
+    };
+    let extra = extra.to_lowercase();
+    let version = extra.split(|c: char| !c.is_alphanumeric()).any(|w| VERSION_WORDS.contains(&w))
+        || ["版", "现场", "現場", "伴奏", "翻唱"].iter().any(|w| extra.contains(w));
+    let base = (!version && base.chars().any(char::is_alphabetic) && !latin(base)).then(|| base.trim_end().to_owned())?;
+    Some(netease_base(&base).unwrap_or(base))
 }
 
-/// The NetEase recording that is this song: the same title or one of its other names,
-/// an artist going by the artist's name, and a length within 4 s. Slowed and sped-up
-/// releases say so in their titles, so they only match their own entry. When YouTube
-/// writes the artist in another script ("Kenshi Yonezu" for 米津玄師), the title has to
-/// match, the length be within a second, and every such hit be by the same artist.
-fn netease_match(hits: &Value, title: &str, artist: &str, duration: u32) -> Option<u64> {
-    let titles = netease_titles(title);
-    // Latin letters, accented ones too.
-    let latin = |s: &str| s.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_ascii() || matches!(c, '\u{C0}'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}'));
+/// The NetEase recordings that are this song, best first: the same title (or the title
+/// before its translation, or one of the hit's other names), an artist going by the
+/// artist's name, and a length within 4 s. Slowed and sped-up releases say so in their
+/// titles, so they only match their own entry. When YouTube writes the artist in another
+/// script ("Kenshi Yonezu" for 米津玄師), the title has to match, the length be within a
+/// second, and every such hit be by the same artist. A hit with the whole title beats one
+/// with the title before its translation. After the best come its other releases: the same
+/// name by the same artists, within a second of its length, whether or not NetEase gives
+/// them the artist's other name ("Lemon" on the album isn't by "Kenshi Yonezu").
+fn netease_matches(hits: &Value, title: &str, artist: &str, duration: u32) -> Vec<u64> {
+    struct Hit<'a> {
+        shortened: bool,
+        // Only another name of it ("Lemon (Live)", also known as "Lemon") is the title.
+        aliased: bool,
+        delta: u64,
+        id: u64,
+        length: u64,
+        name: String,
+        first: &'a str,
+        credits: Vec<String>,
+    }
+    let titles: Vec<String> = std::iter::once(title.to_owned()).chain(netease_base(title)).map(|t| netease_norm(&t)).filter(|t| !t.is_empty()).collect();
     let (artist_latin, artist) = (latin(artist), netease_norm(artist));
     if titles.is_empty() || artist.is_empty() {
-        return None;
+        return vec![];
     }
+    // Every hit with the title, and which of them are by the artist's name or by length.
+    let mut all = Vec::new();
     let mut named = Vec::new();
     let mut by_length = Vec::new();
-    for song in hits.as_array()? {
+    for song in hits.as_array().into_iter().flatten() {
         let (Some(id), Some(length)) = (song["id"].as_u64(), song["dt"].as_u64().or_else(|| song["duration"].as_u64())) else { continue };
         let delta = length.abs_diff(u64::from(duration));
         let artists = song["ar"].as_array().or_else(|| song["artists"].as_array()).map(Vec::as_slice).unwrap_or_default();
-        if delta > 4000 || !netease_names(song).iter().any(|n| titles.contains(n)) {
+        let names = netease_names(song);
+        if delta > 4000 || !names.iter().any(|n| titles.contains(n)) {
             continue;
         }
+        let first = artists.first().and_then(|a| a["name"].as_str()).unwrap_or_default();
+        let mut credits: Vec<String> = artists.iter().map(|a| netease_norm(a["name"].as_str().unwrap_or_default())).collect();
+        credits.sort();
+        let shortened = !names.contains(&titles[0]);
+        let name = netease_norm(song["name"].as_str().unwrap_or_default());
+        let hit = Hit { shortened, aliased: !titles.contains(&name), delta, id, length, name, first, credits };
         if artists.iter().any(|a| netease_names(a).contains(&artist)) {
-            named.push((delta, id));
-        } else if let Some(first) = artists.first().and_then(|a| a["name"].as_str())
-            && delta <= 1000
-            && latin(first) != artist_latin
-        {
-            by_length.push((delta, id, first));
+            named.push(all.len());
+        } else if !first.is_empty() && delta <= 1000 && latin(first) != artist_latin {
+            by_length.push(all.len());
         }
+        all.push(hit);
     }
-    if let Some(&(_, id)) = named.iter().min() {
-        return Some(id);
-    }
-    let one_artist = by_length.windows(2).all(|w| w[0].2 == w[1].2);
-    by_length.iter().filter(|_| one_artist).min().map(|&(_, id, _)| id)
+    // By length alone, only when every such hit is by one artist.
+    let picks = if !named.is_empty() || by_length.windows(2).any(|w| all[w[0]].first != all[w[1]].first) { named } else { by_length };
+    let Some(best) = picks.iter().map(|&i| &all[i]).min_by_key(|h| (h.shortened, h.aliased, h.delta, h.id)) else { return vec![] };
+    let mut same: Vec<&Hit> = all.iter().filter(|h| h.name == best.name && h.credits == best.credits && h.length.abs_diff(best.length) <= 1000).collect();
+    same.sort_by_key(|h| (h.id != best.id, h.delta, h.id));
+    same.iter().map(|h| h.id).collect()
 }
 
 /// Lines of NetEase's own that aren't lyrics: who holds the rights, and "pure music,
@@ -1909,6 +1959,63 @@ pub fn parse_ttml(text: &str, song_ms: i32) -> Ttml {
 mod netease_tests {
     use super::*;
     use serde_json::json;
+
+    fn netease_match(hits: &Value, title: &str, artist: &str, duration: u32) -> Option<u64> {
+        netease_matches(hits, title, artist, duration).first().copied()
+    }
+
+    #[test]
+    fn netease_searches_and_matches_by_the_title_before_its_translation() {
+        let found = json!([
+            {"name": "孤勇者", "ar": [{"name": "陈奕迅", "alias": ["Eason Chan"]}], "dt": 256000, "id": 1},
+            {"name": "孤勇者 (Live)", "ar": [{"name": "陈奕迅", "alias": ["Eason Chan"]}], "dt": 257000, "id": 2}
+        ]);
+        // YouTube's own title for it has both.
+        for title in ["孤勇者 - Warrior of the Darkness", "孤勇者 – Warrior of the Darkness", "孤勇者 (Warrior of the Darkness)", "孤勇者 (《英雄聯盟:雙城之戰》動畫劇集中文主題曲) - Warrior of the Darkness"] {
+            assert_eq!(netease_base(title).as_deref(), Some("孤勇者"), "{title}");
+            assert_eq!(netease_match(&found, title, "Eason Chan", 256000), Some(1), "{title}");
+            // Someone else's of another length isn't this one.
+            assert_eq!(netease_match(&found, title, "Someone Else", 258500), None, "{title}");
+        }
+        // A version, a title in Latin letters, and a dash with more of a title after it stay whole.
+        // A number after a dash, or a title in accented Latin letters, too.
+        for title in ["孤勇者 - Live", "孤勇者 - Remastered", "Love - Hate", "孤勇者 - 另一条路", "晴天 - 2", "Élan - Part II"] {
+            assert_eq!(netease_base(title), None, "{title}");
+        }
+        // Only a translation comes off: a version before it stays.
+        assert_eq!(netease_base("孤勇者 (Live) - Warrior of the Darkness").as_deref(), Some("孤勇者 (Live)"));
+        assert_eq!(netease_match(&found, "孤勇者 - Live", "Eason Chan", 257000), Some(2));
+        // The whole title beats the title before its translation, a little closer in length.
+        let both = json!([
+            {"name": "晴天", "ar": [{"name": "周杰伦", "alias": ["Jay Chou"]}], "dt": 180000, "id": 1},
+            {"name": "晴天 (Sunny Day)", "ar": [{"name": "周杰伦", "alias": ["Jay Chou"]}], "dt": 180500, "id": 2}
+        ]);
+        assert_eq!(netease_match(&both, "晴天 (Sunny Day)", "Jay Chou", 180000), Some(2));
+    }
+
+    /// The single's lyrics are line by line and the album's word by word: both are asked
+    /// for, the closest first. Another artist's, or another length's, isn't.
+    #[test]
+    fn netease_lists_other_releases_of_the_same_recording() {
+        let found = json!([
+            {"name": "Lemon", "ar": [{"name": "米津玄師"}], "dt": 256000, "id": 1},
+            {"name": "Lemon", "ar": [{"name": "米津玄師"}], "dt": 255883, "id": 2},
+            {"name": "Lemon", "ar": [{"name": "米津玄師"}], "dt": 254800, "id": 3},
+            {"name": "Lemon (Live)", "alia": ["Lemon"], "ar": [{"name": "米津玄師"}], "dt": 256100, "id": 4}
+        ]);
+        assert_eq!(netease_matches(&found, "Lemon", "Kenshi Yonezu", 256000), [1, 2]);
+        // As NetEase has it: the album's is 1.1 s off YouTube's length, too far to be matched
+        // by length alone, but it's the single's other release all the same.
+        assert_eq!(netease_matches(&found, "Lemon", "Kenshi Yonezu", 257000), [1, 2]);
+        let named = json!([
+            {"name": "Lemon", "ar": [{"name": "米津玄師", "alias": ["Kenshi Yonezu"]}], "dt": 256000, "id": 1},
+            {"name": "Lemon", "ar": [{"name": "Other", "alias": ["Kenshi Yonezu"]}], "dt": 256000, "id": 2},
+            {"name": "Lemon", "ar": [{"name": "米津玄師", "alias": ["Kenshi Yonezu"]}], "dt": 255500, "id": 3},
+            // With someone else as well: another recording.
+            {"name": "Lemon", "ar": [{"name": "米津玄師", "alias": ["Kenshi Yonezu"]}, {"name": "Other"}], "dt": 256300, "id": 5}
+        ]);
+        assert_eq!(netease_matches(&named, "Lemon", "Kenshi Yonezu", 256000), [1, 3]);
+    }
 
     #[test]
     fn netease_matches_title_artist_and_recording_length() {

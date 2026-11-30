@@ -192,18 +192,22 @@ fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
 }
 
 fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) {
+    release_card_row(ui, id, title, cards, acts, false);
+}
+
+fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
     if cards.is_empty() {
-        return;
+        return false;
     }
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, false))));
+    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
     h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
         }
-    });
+    }).1
 }
 
 /// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
@@ -1504,7 +1508,14 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         row_drag::carry(ui, drag, list);
     }
-    card_row(ui, &format!("a-albums-{id}"), crate::tr!("nav-albums-singles"), &a.albums, acts);
+    let more = !a.more_releases.is_empty() && !a.loading_releases;
+    let reached_end = release_card_row(ui, &format!("a-albums-{id}"), crate::tr!("nav-albums-singles"), &a.albums, acts, more);
+    let load_releases = if a.loading_releases {
+        ui.label(crate::tr!("ui-loading"));
+        false
+    } else {
+        more && (pill(ui, crate::tr!("nav-more-releases"), None, false).clicked() || reached_end)
+    };
     if !videos.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos);
     }
@@ -1523,6 +1534,10 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         if widgets::is_elided(&g, trimmed) {
             resp.on_hover_text(trimmed);
         }
+    }
+    if load_releases && let Some(a) = &mut app.artist && let Some(source) = a.more_releases.first().cloned() {
+        a.loading_releases = true;
+        app.backend.request(crate::backend::Req::ArtistReleases { id: a.id.clone(), asked: a.asked, source });
     }
 }
 

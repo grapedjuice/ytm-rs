@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use crate::backend::{ArtistPage, Collection};
+use crate::backend::{ArtistPage, ArtistReleaseSource, Collection};
 use crate::model::{Card, Chip, Link, Shelf, ShelfKind, Target, Thumb, Track};
 use crate::ytmapi::Api;
 
@@ -1094,6 +1094,8 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         top: Vec::new(),
         top_playlist: None,
         albums: Vec::new(),
+        more_releases: Vec::new(),
+        loading_releases: false,
         videos: Vec::new(),
         library: Vec::new(),
         playlists: Vec::new(),
@@ -1122,15 +1124,17 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         let title = text(&header["title"]).unwrap_or_default();
         // Release cards list the year, singles their kind before it ("Single • 2026", in
         // the language asked for); spell out the kind and artist like elsewhere.
-        let kind = if title.starts_with("Single") { "Single" } else { "Album" };
-        for card in arr(&carousel["contents"]).iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])) {
+        let cards = two_rows(arr(&carousel["contents"]));
+        let single = title.starts_with("Single");
+        if cards.iter().any(|c| matches!(c.target, Target::Album(_)))
+            && let Some(source) = artist_release_source(header, single)
+            && !page.more_releases.contains(&source)
+        {
+            page.more_releases.push(source);
+        }
+        for card in cards {
             match card.target {
-                Target::Album(_) => {
-                    let (kind, rest) = card.subtitle.split_once(" • ").unwrap_or((kind, &card.subtitle));
-                    let subtitle = [kind, me.name.as_str(), rest].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" • ");
-                    let links = if card.links.is_empty() { vec![me.clone()] } else { card.links.clone() };
-                    page.albums.push(Card { subtitle, links, ..card });
-                }
+                Target::Album(_) => page.albums.push(artist_release_card(card, &me, single)),
                 Target::Playlist(_) => page.playlists.push(card),
                 Target::Artist(_) => page.similar.push(card),
                 Target::Song(_) => page.videos.push(card),
@@ -1138,6 +1142,59 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         }
     }
     Some(page)
+}
+
+fn artist_release_source(header: &Value, single: bool) -> Option<ArtistReleaseSource> {
+    let endpoints = [
+        &header["moreContentButton"]["buttonRenderer"]["navigationEndpoint"],
+        &header["title"]["runs"][0]["navigationEndpoint"],
+    ];
+    endpoints.iter().find_map(|ep| {
+        let ep = &ep["browseEndpoint"];
+        Some(ArtistReleaseSource {
+            browse_id: ep["browseId"].as_str()?.to_owned(),
+            params: ep["params"].as_str()?.to_owned(),
+            continuation: None,
+            single,
+        })
+    })
+}
+
+pub fn artist_release_card(mut card: Card, artist: &Link, single: bool) -> Card {
+    let fallback = if single { "Single" } else { "Album" };
+    let (kind, rest) = card.subtitle.split_once(" • ").unwrap_or((fallback, &card.subtitle));
+    card.subtitle = [kind, artist.name.as_str(), rest].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
+    if card.links.is_empty() {
+        card.links = vec![artist.clone()];
+    }
+    card
+}
+
+pub async fn artist_releases(api: &Api, source: &ArtistReleaseSource, auth: bool) -> anyhow::Result<(Vec<Card>, Option<String>)> {
+    let mut body = json!({ "browseId": source.browse_id, "params": source.params });
+    if let Some(token) = &source.continuation {
+        body["continuation"] = json!(token);
+    }
+    let v = match api.call("browse", body.clone(), auth).await {
+        Err(err) if auth && crate::ytmapi::session_refused(&err) => api.call("browse", body, false).await?,
+        result => result?,
+    };
+    Ok(parse_artist_releases(&v, source.continuation.as_deref()))
+}
+
+fn parse_artist_releases(v: &Value, current: Option<&str>) -> (Vec<Card>, Option<String>) {
+    let (mut cards, next) = if current.is_some() {
+        grid_continuation(v)
+    } else {
+        let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
+        let mut cards = grid_cards(sections);
+        if cards.is_empty() {
+            cards = sections.iter().flat_map(|s| two_rows(arr(&s["musicCarouselShelfRenderer"]["contents"]))).collect();
+        }
+        (cards, sections.iter().find_map(|s| grid_next(&s["gridRenderer"])))
+    };
+    cards.retain(|c| matches!(c.target, Target::Album(_)));
+    (cards, next.filter(|next| Some(next.as_str()) != current))
 }
 
 // ------------------------------------------------------------- radio and explore
@@ -1749,6 +1806,8 @@ fn parse_upload_artist(v: &Value, id: &str) -> Option<(ArtistPage, Option<String
         top,
         top_playlist: None,
         albums: Vec::new(),
+        more_releases: Vec::new(),
+        loading_releases: false,
         videos: Vec::new(),
         library: Vec::new(),
         playlists: Vec::new(),
@@ -3434,6 +3493,46 @@ mod tests {
         assert_eq!(p.artists[0].id.as_deref(), Some("UC0"));
         assert_eq!(p.tracks.len(), 1);
         assert_eq!(token.as_deref(), Some("NEXT"));
+    }
+
+    #[test]
+    fn artist_release_shelf_keeps_the_browse_endpoint_and_pages_the_grid() {
+        let card = |id: &str| json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": id}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+            }}
+        }});
+        let carousel = json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {
+                "title": {"runs": [{"text": "Singles"}]},
+                "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {
+                    "browseEndpoint": {"browseId": "UCartist", "params": "singles-params"}
+                }}}
+            }},
+            "contents": [card("MPREbFIRST")]
+        }});
+        let response = |section: Value| json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [
+            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": [section]}}}}
+        ]}}});
+        let mut artist = response(carousel);
+        artist["header"] = json!({"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Artist"}]}}});
+        let artist = parse_artist(&artist, "UCartist").unwrap();
+        let source = &artist.more_releases[0];
+        assert_eq!((source.browse_id.as_str(), source.params.as_str(), source.single), ("UCartist", "singles-params", true));
+
+        let first = response(json!({"gridRenderer": {"items": [card("MPREbSECOND")],
+            "continuations": [{"nextContinuationData": {"continuation": "PAGE2"}}]
+        }}));
+        let (cards, next) = parse_artist_releases(&first, None);
+        assert!(matches!(&cards[..], [Card { target: Target::Album(id), .. }] if id == "MPREbSECOND"));
+        assert_eq!(next.as_deref(), Some("PAGE2"));
+        let next_response = json!({"continuationContents": {"gridContinuation": {"items": [card("MPREbTHIRD")],
+            "continuations": [{"nextContinuationData": {"continuation": "PAGE2"}}]
+        }}});
+        let (cards, next) = parse_artist_releases(&next_response, next.as_deref());
+        assert!(matches!(&cards[..], [Card { target: Target::Album(id), .. }] if id == "MPREbTHIRD"));
+        assert_eq!(next, None);
     }
 
     #[test]

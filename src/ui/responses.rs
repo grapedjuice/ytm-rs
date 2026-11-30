@@ -326,6 +326,26 @@ impl App {
                 }
                 self.artist = Some(a);
             }
+            Resp::ArtistReleases { id, asked, page } => {
+                let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
+                artist.loading_releases = false;
+                if let Some((cards, next)) = page {
+                    let mut source = artist.more_releases.remove(0);
+                    let link = crate::model::Link { name: artist.name.clone(), id: Some(id) };
+                    let mut seen: HashSet<String> = artist.albums.iter().filter_map(|c| match &c.target {
+                        Target::Album(id) => Some(id.clone()),
+                        _ => None,
+                    }).collect();
+                    artist.albums.extend(cards.into_iter().filter(|c| matches!(&c.target, Target::Album(id) if seen.insert(id.clone())))
+                        .map(|c| crate::ytm::artist_release_card(c, &link, source.single)));
+                    if next.is_some() {
+                        source.continuation = next;
+                        artist.more_releases.insert(0, source);
+                    }
+                } else {
+                    self.toast(crate::tr!("nav-load-failed"));
+                }
+            }
             Resp::Library(mut l) => {
                 // A half that didn't load keeps what was shown (or last launch's sidebar),
                 // rather than emptying it.

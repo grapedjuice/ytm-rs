@@ -787,6 +787,7 @@ pub struct App {
     // now playing
     np_open: bool,
     np_tab: NpTab,
+    related: related::State,
     queue_open: bool,
     /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
@@ -1273,6 +1274,7 @@ impl App {
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            related: Default::default(),
             queue_open: false,
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,

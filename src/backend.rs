@@ -94,7 +94,7 @@ pub enum Req {
     /// A song's first page of comments (now playing's Comments panel).
     Comments { video_id: String },
     /// Related songs, playlists, and artists for a song (now playing's Related panel).
-    Related { video_id: String },
+    Related { video_id: String, generation: u64, epoch: u64 },
     /// The next page of a comments list (more comments, a comment's replies, another
     /// sort), from its `next` continuation token.
     CommentsPage { token: String },
@@ -490,8 +490,8 @@ pub enum Resp {
     /// A comments response (`Req::Comments`, `CommentsPage` or `CommentAction`) by its tag;
     /// `None`: it failed.
     CommentsPage { token: String, page: Option<serde_json::Value> },
-    /// Related shelves for `video_id`; `None`: the request failed.
-    Related { video_id: String, shelves: Option<Vec<crate::model::Shelf>> },
+    /// Related shelves for this request generation and account epoch. `None` means it failed.
+    Related { generation: u64, epoch: u64, shelves: Option<Vec<crate::model::Shelf>> },
     /// Or why it can't be opened.
     Link { link: Link, to: LinkUse, found: Result<LinkTo, String> },
     /// What was asked to play (a `Req::PlayCollection`), its name, and its songs.
@@ -567,6 +567,7 @@ impl Resp {
                 | Resp::Artist(_)
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
+                | Resp::Related { .. }
         )
     }
 
@@ -1338,12 +1339,15 @@ impl Backend {
                     }
                     Resp::CommentsPage { token: format!("video:{video_id}"), page: page.ok() }
                 }
-                Req::Related { video_id } => {
+                Req::Related { video_id, generation, epoch } => {
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
                     let shelves = ytm::related(api, &video_id, me).await;
                     if let Err(e) = &shelves {
                         log::warn!("related for {video_id}: {e:#}");
                     }
-                    Resp::Related { video_id, shelves: shelves.ok() }
+                    Resp::Related { generation, epoch, shelves: shelves.ok() }
                 }
                 Req::CommentAction { endpoint, body, tag } => {
                     // As the account: only ever from a click (Comment, Reply, the thumb).

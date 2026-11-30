@@ -254,6 +254,7 @@ settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
 settings-centered-search-bar = Centered search bar
 settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
+settings-centered-search-bar-search-words = centred
 settings-animated-background = Animated background
 settings-animated-background-desc = The album art slowly drifts behind everything, in themes whose background moves.
 settings-background-speed = Background speed

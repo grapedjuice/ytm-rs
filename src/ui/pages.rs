@@ -1906,6 +1906,10 @@ fn words_match(words: &[String], section: &str, text: &str) -> bool {
     words.iter().all(|w| section.contains(w.as_str()) || text.contains(w.as_str()))
 }
 
+fn theme_matches(words: &[String], section: &str, preset: &crate::preset::Preset) -> bool {
+    words.is_empty() || words_match(words, section, &format!("{} {} {}", preset.name, preset.creators.join(" "), preset.blurb))
+}
+
 pub(super) fn filtering() -> bool {
     FILTER.with_borrow(|f| !f.words.is_empty())
 }
@@ -3031,7 +3035,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
     // Not a card of rows, so it's narrowed here: to the themes that match.
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
         f.section = tr!("settings-themes").to_owned();
-        crate::preset::all().iter().filter(|p| f.words.is_empty() || words_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
+        crate::preset::all().iter().filter(|p| theme_matches(&f.words, &f.section, p)).collect()
     });
     if !shown.is_empty() {
         FILTER.with_borrow_mut(|f| f.total += shown.len());
@@ -3056,9 +3060,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
         });
         divider(ui);
-        setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
-            toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
-        });
+        centered_search_bar_row(ui, &mut app.centered_search_bar);
         if crate::backdrop::supported() {
             divider(ui);
             settings_backdrop(app, ui);
@@ -3742,7 +3744,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         // The row only senses hover, so it's no extra Tab stop: the pill is the one for
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
-        let row = setting_row_response(ui, &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
+        let row = setting_row_response(ui, &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), "", 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -4657,12 +4659,19 @@ pub(super) fn setting_row(ui: &mut Ui, title: &str, desc: Option<&str>, control:
 
 /// A settings row whose controls take `control_w` rather than one control's 210.
 pub(super) fn setting_row_wide(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) {
-    setting_row_response(ui, title, desc, control_w, control);
+    setting_row_response(ui, title, desc, "", control_w, control);
+}
+
+fn centered_search_bar_row(ui: &mut Ui, centered: &mut bool) {
+    let title = tr!("settings-centered-search-bar");
+    setting_row_response(ui, title, Some(tr!("settings-centered-search-bar-desc")), tr!("settings-centered-search-bar-search-words"), 210.0, |ui| {
+        toggle(ui, centered, title);
+    });
 }
 
 /// A settings row, and its hover response; `None` when a search leaves it out.
-fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
-    if !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
+fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, search_words: &str, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
+    if !filter_show(ui, &format!("{title} {} {search_words}", desc.unwrap_or_default())) {
         return None;
     }
     let w = ui.available_width();
@@ -4928,6 +4937,25 @@ mod settings_search_tests {
     fn a_section_s_name_counts_for_its_rows() {
         assert!(words_match(&words("network"), "Network", "Test connection"));
         assert!(words_match(&words("network test"), "Network", "Test connection"));
+    }
+
+    #[test]
+    fn both_spellings_find_the_search_bar_setting_without_matching_themes() {
+        let ctx = egui::Context::default();
+        for query in ["centered", "centred", "centred search bar"] {
+            let words = words(query);
+            assert!(!crate::preset::all().iter().any(|p| theme_matches(&words, tr!("settings-themes"), p)), "{query}");
+            let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+                FILTER.set(SettingsFilter { words: words.clone(), section: tr!("settings-appearance").to_owned(), ..Default::default() });
+                centered_search_bar_row(ui, &mut false);
+                assert_eq!(FILTER.take().total, 1, "{query}");
+            });
+            output.textures_delta.clear();
+        }
+
+        let youtube_tv = crate::preset::get("youtube-tv-theme");
+        assert!(theme_matches(&words("youtube tv"), tr!("settings-themes"), youtube_tv));
+        assert!(theme_matches(&words("mukeenanyafiq transparent"), tr!("settings-themes"), youtube_tv));
     }
 
     /// Whether `control` ran for a row, and how much room the section took, while

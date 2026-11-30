@@ -231,6 +231,7 @@ settings-earlier = Plus tôt
 
 ## Lyrics sources
 
+settings-netease-source-desc = Recherche le titre sur NetEase Cloud Music par titre, artiste et durée. Très bon pour les chansons chinoises, avec souvent une traduction en chinois et une romanisation.
 settings-lyrics-sources = Sources des paroles
 settings-lyrics-sources-note = Les sources sont essayées dans cet ordre. Désactivez une source pour l’ignorer. La barre sous les paroles permet d’en choisir une autre pour un titre donné.
 settings-lower = Descendre
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Commandes en couleur d’accentuation
 settings-accent-coloured-controls-desc = Applique la couleur d’accentuation au bouton de lecture et au curseur de volume, comme à la barre de progression.
 settings-always-show-seek-knob = Toujours afficher le curseur de lecture
 settings-always-show-seek-knob-desc = Dans les thèmes qui en disposent, le curseur reste visible même sans survoler la barre de progression.
+settings-centered-search-bar = Barre de recherche centrée
+settings-centered-search-bar-desc = Place la zone de recherche au milieu de la barre supérieure, au lieu de l’afficher à côté des boutons de navigation.
 settings-animated-background = Arrière-plan animé
 settings-animated-background-desc = Dans les thèmes à fond animé, la pochette se déplace lentement en arrière-plan.
 settings-background-speed = Vitesse du fond
@@ -505,6 +508,7 @@ settings-search = Rechercher
 settings-shortcut-find-in-list = Rechercher dans une liste de titres
 settings-shift = Maj
 settings-lyrics-and-now-playing = Paroles et lecture en cours
+settings-shortcut-queue = Afficher / masquer la file d’attente
 settings-shortcut-full-screen = Plein écran pour les paroles ou la vidéo
 settings-shortcut-video-fill = Vidéo en plein écran : remplir ou ajuster
 settings-mini-player-on-off = Activer / désactiver le mini-lecteur

@@ -3,6 +3,7 @@
 status-upload-complete = Envio concluído ({ $count }). O YouTube Music pode levar um minuto para processar as faixas.
 status-upload-failed = Falha no envio: { $details }
 status-upload-partial = Enviadas: { $count }. Falhas: { $details }
+status-upload-duplicate = { $name } (já está nos seus envios)
 status-waiting-transfer = Aguardando a transferência concluir as curtidas…
 status-liking-progress = Curtindo: { $done } de { $total }…
 status-unliking-progress = Removendo curtidas: { $done } de { $total }…
@@ -42,6 +43,7 @@ status-episodes = { $count ->
     [one] { $count } episódio
    *[other] { $count } episódios
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } reprodução
    *[other] { $shown } reproduções

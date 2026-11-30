@@ -231,6 +231,7 @@ settings-earlier = ก่อนหน้านี้
 
 ## Lyrics sources
 
+settings-netease-source-desc = ค้นหาเพลงบน NetEase Cloud Music ตามชื่อ ศิลปิน และความยาว เด่นเรื่องเพลงจีน และมักมีคำแปลภาษาจีนกับคำอ่านอักษรโรมัน
 settings-lyrics-sources = แหล่งเนื้อเพลง
 settings-lyrics-sources-note = พยายามตามลำดับนี้ ปิดอันหนึ่งเพื่อข้ามไป แถบเครื่องมือใต้เนื้อเพลงจะเลือกอันอื่นสำหรับเพลงเดียว
 settings-lower = ต่ำลง
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = ส่วนควบคุมแบบเ�
 settings-accent-coloured-controls-desc = ปุ่มเล่นและแถบเลื่อนระดับเสียงเป็นสีเฉพาะจุด เช่น เส้นแสดงความคืบหน้า
 settings-always-show-seek-knob = แสดงปุ่มค้นหาเสมอ
 settings-always-show-seek-knob-desc = ปุ่มบนเส้นความคืบหน้าจะยังคงอยู่ในธีมที่มีปุ่มนั้น ไม่ใช่แค่เมื่อคุณชี้ไปที่มันเท่านั้น
+settings-centered-search-bar = แถบค้นหาอยู่ตรงกลาง
+settings-centered-search-bar-desc = วางช่องค้นหาไว้ตรงกลางแถบด้านบน แทนที่จะอยู่ข้างปุ่มนำทาง
 settings-animated-background = พื้นหลังแบบเคลื่อนไหว
 settings-animated-background-desc = ปกอัลบั้มค่อย ๆ ลอยอยู่เบื้องหลังทุกสิ่ง ในธีมที่พื้นหลังเคลื่อนไหว
 settings-background-speed = ความเร็วพื้นหลัง
@@ -505,6 +508,7 @@ settings-search = ค้นหา
 settings-shortcut-find-in-list = ค้นหาในรายการเพลง
 settings-shift = เลื่อน
 settings-lyrics-and-now-playing = เนื้อเพลงและตอนนี้กำลังเล่นอยู่
+settings-shortcut-queue = แสดง / ซ่อนคิว
 settings-shortcut-full-screen = กำลังเล่นแบบเต็มหน้าจอ: เนื้อเพลงหรือวิดีโอ
 settings-shortcut-video-fill = วิดีโอแบบเต็มหน้าจอ: เต็มหน้าจอหรือปรับให้พอดี
 settings-mini-player-on-off = เปิด/ปิดเครื่องเล่นขนาดเล็ก

@@ -3,6 +3,7 @@
 status-upload-complete = अपलोड पूर्ण ({ $count })। YouTube Music को ट्रैक संसाधित करने में एक मिनट लग सकता है।
 status-upload-failed = अपलोड विफल: { $details }
 status-upload-partial = अपलोड किया गया: { $count }। विफल: { $details }
+status-upload-duplicate = { $name } (पहले से आपके अपलोड में है)
 status-waiting-transfer = पसंदीदा संगीत में जोड़ने के लिए स्थानांतरण समाप्त होने की प्रतीक्षा की जा रही है...
 status-liking-progress = पसंद जोड़ना: { $total } में से { $done }…
 status-unliking-progress = पसंद हटाई जा रही है: { $total } में से { $done }…
@@ -39,6 +40,7 @@ status-songs = { $count ->
    *[other] { $count } गाने
 }
 status-episodes = { $count } एपिसोड
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } बार चला
    *[other] { $shown } बार चला

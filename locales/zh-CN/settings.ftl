@@ -231,6 +231,7 @@ settings-earlier = 早些时候
 
 ## Lyrics sources
 
+settings-netease-source-desc = 按歌名、艺人和时长在网易云音乐上查找歌曲。对中文歌曲表现出色，通常还提供中文翻译和罗马音。
 settings-lyrics-sources = 歌词来源
 settings-lyrics-sources-note = 按此顺序尝试。关闭其中一项即可跳过它；歌词下方的工具栏会为单首歌曲选择不同的歌词。
 settings-lower = 降低
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = 强调色控件
 settings-accent-coloured-controls-desc = 播放按钮和音量滑块采用强调色，就像进度线一样。
 settings-always-show-seek-knob = 始终显示搜索旋钮
 settings-always-show-seek-knob-desc = 进度线上的旋钮保持向上状态，不仅是当您指向它时，在有进度线上的主题中也是如此。
+settings-centered-search-bar = 居中搜索栏
+settings-centered-search-bar-desc = 将搜索框置于顶部栏中央，而不是导航按钮旁边。
 settings-animated-background = 动画背景
 settings-animated-background-desc = 专辑艺术在背景移动的主题中慢慢地漂移到一切后面。
 settings-background-speed = 背景速度
@@ -505,6 +508,7 @@ settings-search = 搜索
 settings-shortcut-find-in-list = 在歌曲列表中查找
 settings-shift = 转变
 settings-lyrics-and-now-playing = 歌词并正在播放
+settings-shortcut-queue = 显示 / 隐藏播放队列
 settings-shortcut-full-screen = 全屏正在播放：歌词或视频
 settings-shortcut-video-fill = 全屏视频：填满屏幕或适合屏幕
 settings-mini-player-on-off = 迷你播放器开/关

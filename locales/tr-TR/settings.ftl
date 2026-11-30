@@ -231,6 +231,7 @@ settings-earlier = Daha önce
 
 ## Lyrics sources
 
+settings-netease-source-desc = Şarkıyı başlık, sanatçı ve süreye göre NetEase Cloud Music’te bulur. Çince şarkılarda güçlüdür ve genellikle Çince çeviri ile romanizasyon içerir.
 settings-lyrics-sources = Şarkı sözü kaynakları
 settings-lyrics-sources-note = Bu sırayla denendi. Atlamak için birini kapatın; şarkı sözlerinin altındaki araç çubuğu tek bir şarkı için farklı bir şarkı seçer.
 settings-lower = Daha düşük
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Vurgu renkli kontroller
 settings-accent-coloured-controls-desc = İlerleme çizgisi gibi vurgu renginde oynat düğmesi ve ses düzeyi kaydırıcısı.
 settings-always-show-seek-knob = Her zaman arama düğmesini göster
 settings-always-show-seek-knob-desc = İlerleme çizgisi üzerindeki düğme, yalnızca ona işaret ettiğinizde değil, bu çizgiye sahip temalarda da yukarıda kalıyor.
+settings-centered-search-bar = Ortalanmış arama çubuğu
+settings-centered-search-bar-desc = Arama kutusunu gezinme düğmelerinin yanı yerine üst çubuğun ortasına yerleştirir.
 settings-animated-background = Animasyonlu arka plan
 settings-animated-background-desc = Albüm kapağı, arka planı hareket eden temalarda yavaş yavaş her şeyin arkasına sürükleniyor.
 settings-background-speed = Arka plan hızı
@@ -505,6 +508,7 @@ settings-search = Ara
 settings-shortcut-find-in-list = Şarkı listesinde bul
 settings-shift = Shift
 settings-lyrics-and-now-playing = Şarkı sözleri ve şimdi çalınıyor
+settings-shortcut-queue = Sırayı göster / gizle
 settings-shortcut-full-screen = Şu anda oynatılıyorken tam ekran: şarkı sözleri veya video
 settings-shortcut-video-fill = Tam ekran video: ekranı doldurun veya sığdırın
 settings-mini-player-on-off = Mini oynatıcı açık/kapalı

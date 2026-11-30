@@ -3,6 +3,7 @@
 status-upload-complete = 上传完成({ $count })。 YouTube Music 可能需要一分钟来处理曲目。
 status-upload-failed = 上传失败：{ $details }
 status-upload-partial = 已上传：{ $count }。失败：{ $details }
+status-upload-duplicate = { $name }（已在您的上传中）
 status-waiting-transfer = 正在等待传输完成添加到“喜欢的音乐”...
 status-liking-progress = 添加赞：{ $total } 的 { $done }…
 status-unliking-progress = 删除点赞：{ $total } 的 { $done }…
@@ -36,6 +37,7 @@ status-play-sign-in = 登录玩“{ $title }”
 status-age-restricted = 有年龄限制
 status-songs = { $count } 首歌曲
 status-episodes = { $count } 集
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $shown } 次播放
 status-subscribers = { $shown } 位订阅者
 status-download-quoted-title = “{ $title }”

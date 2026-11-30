@@ -231,6 +231,7 @@ settings-earlier = Trước đó
 
 ## Lyrics sources
 
+settings-netease-source-desc = Tìm bài hát trên NetEase Cloud Music theo tên, nghệ sĩ và thời lượng. Mạnh về nhạc Hoa và thường có bản dịch tiếng Trung cùng phiên âm Latinh.
 settings-lyrics-sources = Nguồn lời bài hát
 settings-lyrics-sources-note = Đã thử theo thứ tự này. Tắt một cái để bỏ qua nó; thanh công cụ bên dưới lời bài hát sẽ chọn một thanh công cụ khác cho một bài hát.
 settings-lower = Thấp hơn
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Điều khiển màu nhấn
 settings-accent-coloured-controls-desc = Nút phát và thanh trượt âm lượng có màu nhấn, giống như dòng tiến trình.
 settings-always-show-seek-knob = Luôn hiển thị núm tìm kiếm
 settings-always-show-seek-knob-desc = Núm trên dòng tiến trình vẫn giữ nguyên, không chỉ khi bạn trỏ vào nó, trong các chủ đề có một nút này.
+settings-centered-search-bar = Thanh tìm kiếm căn giữa
+settings-centered-search-bar-desc = Đặt ô tìm kiếm ở giữa thanh trên cùng thay vì bên cạnh các nút điều hướng.
 settings-animated-background = Nền hoạt hình
 settings-animated-background-desc = Hình ảnh album dần dần trôi về phía sau mọi thứ, trong các chủ đề có nền chuyển động.
 settings-background-speed = Tốc độ nền
@@ -505,6 +508,7 @@ settings-search = Tìm kiếm
 settings-shortcut-find-in-list = Tìm trong danh sách bài hát
 settings-shift = Chuyển đổi
 settings-lyrics-and-now-playing = Lời bài hát và hiện đang phát
+settings-shortcut-queue = Hiện / ẩn hàng đợi
 settings-shortcut-full-screen = Toàn màn hình đang phát: lời bài hát hoặc video
 settings-shortcut-video-fill = Video toàn màn hình: lấp đầy màn hình hoặc vừa với nó
 settings-mini-player-on-off = Bật/tắt trình phát mini

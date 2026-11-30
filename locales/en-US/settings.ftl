@@ -231,6 +231,7 @@ settings-earlier = Earlier
 
 ## Lyrics sources
 
+settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
 settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
 settings-lower = Lower
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Accent-coloured controls
 settings-accent-coloured-controls-desc = The play button and volume slider in the accent colour, like the progress line.
 settings-always-show-seek-knob = Always show the seek knob
 settings-always-show-seek-knob-desc = The knob on the progress line stays up, not only when you point at it, in themes that have one.
+settings-centered-search-bar = Centered search bar
+settings-centered-search-bar-desc = Put the search box in the middle of the top bar, instead of beside the navigation buttons.
 settings-animated-background = Animated background
 settings-animated-background-desc = The album art slowly drifts behind everything, in themes whose background moves.
 settings-background-speed = Background speed
@@ -505,6 +508,7 @@ settings-search = Search
 settings-shortcut-find-in-list = Find in a song list
 settings-shift = Shift
 settings-lyrics-and-now-playing = Lyrics and now playing
+settings-shortcut-queue = Show / hide the queue
 settings-shortcut-full-screen = Full screen in now playing: the lyrics, or a video
 settings-shortcut-video-fill = A full screen video: fill the screen, or fit it
 settings-mini-player-on-off = Mini player on / off

@@ -231,6 +231,7 @@ settings-earlier = Eerder
 
 ## Lyrics sources
 
+settings-netease-source-desc = Zoekt het nummer op NetEase Cloud Music op titel, artiest en duur. Sterk voor Chinese nummers, vaak met Chinese vertaling en romanisatie.
 settings-lyrics-sources = Bronnen voor songteksten
 settings-lyrics-sources-note = Bronnen worden in deze volgorde geprobeerd. Schakel er een uit om die over te slaan. In de balk onder de tekst kun je per nummer een andere bron kiezen.
 settings-lower = Omlaag
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Bedieningselementen in de accentkleur
 settings-accent-coloured-controls-desc = Geeft de afspeelknop en volumeregelaar dezelfde accentkleur als de voortgangsbalk.
 settings-always-show-seek-knob = Positieknop altijd tonen
 settings-always-show-seek-knob-desc = In thema’s met een positieknop blijft die zichtbaar, ook als je de voortgangsbalk niet aanwijst.
+settings-centered-search-bar = Gecentreerde zoekbalk
+settings-centered-search-bar-desc = Plaats het zoekvak in het midden van de bovenste balk in plaats van naast de navigatieknoppen.
 settings-animated-background = Geanimeerde achtergrond
 settings-animated-background-desc = In thema’s met bewegende achtergronden schuift de albumhoes langzaam op de achtergrond.
 settings-background-speed = Achtergrondsnelheid
@@ -505,6 +508,7 @@ settings-search = Zoeken
 settings-shortcut-find-in-list = Zoeken in een nummerlijst
 settings-shift = Shift
 settings-lyrics-and-now-playing = Songteksten en Speelt nu
+settings-shortcut-queue = Wachtrij tonen / verbergen
 settings-shortcut-full-screen = Songtekst of video op volledig scherm
 settings-shortcut-video-fill = Volledig scherm vullen of video passend maken
 settings-mini-player-on-off = Minispeler aan / uit

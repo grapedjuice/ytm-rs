@@ -3,6 +3,7 @@
 status-upload-complete = Завантажено: { $count }. Обробка в YouTube Music може тривати хвилину.
 status-upload-failed = Не вдалося завантажити: { $details }
 status-upload-partial = Завантажено: { $count }. Помилки: { $details }
+status-upload-duplicate = { $name } (уже є у ваших завантаженнях)
 status-waiting-transfer = Очікування завершення перенесення вподобаних треків…
 status-liking-progress = Додавання вподобайок: { $done } з { $total }…
 status-unliking-progress = Зняття вподобайок: { $done } з { $total }…
@@ -46,6 +47,7 @@ status-episodes = { $count ->
     [many] { $count } випусків
    *[other] { $count } випуску
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } відтворення
     [few] { $shown } відтворення

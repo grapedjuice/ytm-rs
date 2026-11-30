@@ -3,6 +3,7 @@
 status-upload-complete = Загружено: { $count }. Обработка в YouTube Music может занять минуту.
 status-upload-failed = Не удалось загрузить: { $details }
 status-upload-partial = Загружено: { $count }. Ошибки: { $details }
+status-upload-duplicate = { $name } (уже есть в ваших загрузках)
 status-waiting-transfer = Ожидание, пока перенос закончит добавление понравившихся…
 status-liking-progress = Добавление лайков: { $done } из { $total }…
 status-unliking-progress = Снятие лайков: { $done } из { $total }…
@@ -46,6 +47,7 @@ status-episodes = { $count ->
     [many] { $count } выпусков
    *[other] { $count } выпуска
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } прослушивание
     [few] { $shown } прослушивания

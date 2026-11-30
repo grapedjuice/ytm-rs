@@ -231,6 +231,7 @@ settings-earlier = مبكر
 
 ## Lyrics sources
 
+settings-netease-source-desc = يبحث عن الأغنية في NetEase Cloud Music حسب العنوان والفنان والمدة. قوي في الأغاني الصينية، وغالباً ما يتضمن ترجمة صينية ونطقاً بالحروف اللاتينية.
 settings-lyrics-sources = مصادر الكلمات
 settings-lyrics-sources-note = تُجرَّب بهذا الترتيب. أوقف تفعيل أي مصدر لتخطّيه؛ كما يتيح شريط الأدوات أسفل الكلمات اختيار مصدر مختلف لأغنية واحدة.
 settings-lower = لأسفل
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = عناصر تحكم باللون الممي�
 settings-accent-coloured-controls-desc = زر التشغيل وشريط مستوى الصوت باللون المميّز، مثل خط التقدّم.
 settings-always-show-seek-knob = إظهار مقبض التقديم دائمًا
 settings-always-show-seek-knob-desc = يبقى المقبض على خط التقدّم ظاهرًا، وليس فقط عند الإشارة إليه بالمؤشر، في السمات التي تتضمنه.
+settings-centered-search-bar = شريط بحث في المنتصف
+settings-centered-search-bar-desc = يضع مربع البحث في منتصف الشريط العلوي بدلاً من بجانب أزرار التنقل.
 settings-animated-background = خلفية متحركة
 settings-animated-background-desc = ينجرف غلاف الألبوم ببطء خلف كل شيء, في السمات ذات الخلفية المتحركة.
 settings-background-speed = سرعة الخلفية
@@ -505,6 +508,7 @@ settings-search = بحث
 settings-shortcut-find-in-list = البحث في قائمة أغانٍ
 settings-shift = Shift
 settings-lyrics-and-now-playing = كلمات الأغاني وشاشة قيد التشغيل الآن
+settings-shortcut-queue = إظهار / إخفاء قائمة الانتظار
 settings-shortcut-full-screen = ملء الشاشة في قيد التشغيل الآن: كلمات الأغاني أو الفيديو
 settings-shortcut-video-fill = فيديو بملء الشاشة: ملء الشاشة أو ملاءمتها
 settings-mini-player-on-off = تشغيل / إيقاف المشغّل المصغّر

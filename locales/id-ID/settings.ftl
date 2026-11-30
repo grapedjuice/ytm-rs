@@ -231,6 +231,7 @@ settings-earlier = Lebih cepat
 
 ## Lyrics sources
 
+settings-netease-source-desc = Mencari lagu di NetEase Cloud Music berdasarkan judul, artis, dan durasi. Unggul untuk lagu berbahasa Mandarin, dan sering menyertakan terjemahan bahasa Mandarin serta romanisasi.
 settings-lyrics-sources = Sumber lirik
 settings-lyrics-sources-note = Dicoba sesuai urutan ini. Nonaktifkan salah satu untuk melewatinya; bilah alat di bawah lirik dapat digunakan untuk memilih sumber lain untuk satu lagu.
 settings-lower = Turun
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Kontrol berwarna aksen
 settings-accent-coloured-controls-desc = Tombol putar dan slider volume pakai warna aksen, sama kayak garis progres.
 settings-always-show-seek-knob = Selalu tampilkan seek bar
 settings-always-show-seek-knob-desc = Kenop pada garis progres selalu ditampilkan, bukan hanya saat kursor diarahkan, pada tema yang memiliki kenop.
+settings-centered-search-bar = Bilah pencarian di tengah
+settings-centered-search-bar-desc = Letakkan kotak pencarian di tengah bilah atas, bukan di samping tombol navigasi.
 settings-animated-background = Latar belakang bergerak
 settings-animated-background-desc = Sampul album bergeser pelan di belakang semuanya, di tema yang latarnya bergerak.
 settings-background-speed = Kecepatan latar
@@ -505,6 +508,7 @@ settings-search = Cari
 settings-shortcut-find-in-list = Cari di daftar lagu
 settings-shift = Shift
 settings-lyrics-and-now-playing = Lirik dan sedang diputar
+settings-shortcut-queue = Tampilkan / sembunyikan antrean
 settings-shortcut-full-screen = Layar penuh di sedang diputar: liriknya, atau video
 settings-shortcut-video-fill = Video layar penuh: penuhi layar, atau sesuaikan dengan layar
 settings-mini-player-on-off = Mini player nyala / mati

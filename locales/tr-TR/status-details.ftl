@@ -3,6 +3,7 @@
 status-upload-complete = Yükleme tamamlandı ({ $count }). YouTube Music'nin parçaları işlemesi bir dakika sürebilir.
 status-upload-failed = Yükleme başarısız oldu: { $details }
 status-upload-partial = Yüklendi: { $count }. Başarısız: { $details }
+status-upload-duplicate = { $name } (zaten yüklemelerinizde var)
 status-waiting-transfer = Aktarımın Beğenilen Müzik'e eklenmesinin tamamlanması bekleniyor…
 status-liking-progress = Beğeniler ekleniyor: { $done } / { $total }…
 status-unliking-progress = Beğeniler kaldırılıyor: { $done } / { $total }…
@@ -36,6 +37,7 @@ status-play-sign-in = “{ $title }” oynamak için oturum açın
 status-age-restricted = yaş sınırlaması var
 status-songs = { $count } şarkı
 status-episodes = { $count } bölüm
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } çalma
    *[other] { $shown } çalma

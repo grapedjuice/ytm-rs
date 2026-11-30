@@ -18,8 +18,8 @@ settings-about = Über die App
 settings-content-and-ratings = Inhalte & Bewertungen
 settings-advanced = Erweitert
 # The headings the categories are grouped under, down the side.
-settings-group-listening = Wiedergabe
-settings-group-look = Darstellung
+settings-group-listening = Hören
+settings-group-look = Aussehen
 settings-group-accounts = Konten
 settings-group-app = App
 # Above the settings a search finds, where a category's name goes otherwise.
@@ -66,7 +66,7 @@ settings-crossfade-when-skipping-desc = Blendet auch beim Sprung zum nächsten T
 settings-skip-silence = Stille am Ende überspringen
 settings-skip-silence-desc = Wird ein Titel in seiner zweiten Hälfte für ein paar Sekunden still, geht es mit dem nächsten weiter. Überspringt lange stille Enden und versteckte Titel danach.
 settings-keep-screen-on = Bildschirm während der Musikwiedergabe eingeschaltet lassen
-settings-keep-screen-on-desc = Während ein Titel läuft, bittet die App das System, den Bildschirm eingeschaltet zu lassen, wie bei einem Musikvideo. So oder so hindert Musik den Computer am Einschlafen.
+settings-keep-screen-on-desc = Während ein Titel läuft, bittet die App das System, den Bildschirm eingeschaltet zu lassen, wie bei einem Musikvideo. In jedem Fall verhindert laufende Musik, dass der Computer in den Ruhezustand wechselt.
 settings-hide-explicit-songs = Explizite Titel ausblenden
 settings-hide-explicit-songs-desc = Blendet Titel mit E in Listen, Suche, Warteschlange und automatischer Wiedergabe aus. Laufende Titel werden zu Ende gespielt.
 settings-show-podcasts = Podcasts anzeigen
@@ -161,7 +161,7 @@ settings-0-db = 0 dB
 ## Playback speed
 
 settings-playback-speed = Wiedergabegeschwindigkeit
-settings-playback-speed-desc = Titel schneller oder langsamer oder in einer anderen Tonart abspielen, auch über eine Schaltfläche in der Wiedergabeleiste. Liedtexte bleiben im Takt. Bei jedem Start von ytm-rs wieder normal.
+settings-playback-speed-desc = Titel schneller oder langsamer oder in einer anderen Tonart abspielen, auch über eine Schaltfläche in der Playerleiste. Liedtexte bleiben synchron. Bei jedem Start von ytm-rs wieder normal.
 settings-speed = Geschwindigkeit
 settings-keep-pitch = Tonhöhe beibehalten
 settings-keep-pitch-desc = Schneller oder langsamer, ohne dass es höher oder tiefer klingt. Ausgeschaltet ändert sich die Tonhöhe mit der Geschwindigkeit, wie bei einer Schallplatte.
@@ -231,6 +231,7 @@ settings-earlier = Früher
 
 ## Lyrics sources
 
+settings-netease-source-desc = Sucht den Titel bei NetEase Cloud Music nach Titel, Interpret und Länge. Stark bei chinesischen Titeln und oft mit chinesischer Übersetzung und Umschrift.
 settings-lyrics-sources = Liedtextquellen
 settings-lyrics-sources-note = Die Quellen werden in dieser Reihenfolge geprüft. Deaktiviere eine, um sie zu überspringen. Für einzelne Titel kannst du in der Leiste unter dem Liedtext eine andere wählen.
 settings-lower = Nach unten
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Bedienelemente in Akzentfarbe
 settings-accent-coloured-controls-desc = Färbt Wiedergabeknopf und Lautstärkeregler wie die Fortschrittsleiste in der Akzentfarbe.
 settings-always-show-seek-knob = Positionsregler immer anzeigen
 settings-always-show-seek-knob-desc = In Designs mit Positionsregler bleibt dieser auch ohne Mauszeiger auf der Fortschrittsleiste sichtbar.
+settings-centered-search-bar = Zentrierte Suchleiste
+settings-centered-search-bar-desc = Platziert das Suchfeld in der Mitte der oberen Leiste statt neben den Navigationsschaltflächen.
 settings-animated-background = Animierter Hintergrund
 settings-animated-background-desc = In Designs mit bewegtem Hintergrund driftet das Albumcover langsam im Hintergrund.
 settings-background-speed = Tempo des Hintergrunds
@@ -262,7 +265,7 @@ settings-background-brightness-desc = Macht das Cover hinter der aktuellen Wiede
 settings-brighter = Heller
 settings-darker = Dunkler
 settings-animation-speed = Animationsgeschwindigkeit
-settings-animation-speed-desc = Wie schnell Seiten, Menüs und Bereiche sich bewegen und einblenden. Liedtexte bleiben im Takt des Titels. 100 % entspricht dem Design.
+settings-animation-speed-desc = Wie schnell Seiten, Menüs und Bereiche sich bewegen und einblenden. Liedtexte bleiben synchron zum Titel. 100 % ist die Geschwindigkeit des Designs.
 settings-smooth-scrolling = Sanftes Scrollen
 settings-smooth-scrolling-desc = Raststufen des Mausrads gleiten weich. Ausgeschaltet springt jede Stufe sofort. Touchpads scrollen in beiden Fällen gleich.
 settings-flat-background = Flacher Hintergrund
@@ -505,6 +508,7 @@ settings-search = Suchen
 settings-shortcut-find-in-list = In einer Titelliste suchen
 settings-shift = Umschalt
 settings-lyrics-and-now-playing = Liedtexte und aktuelle Wiedergabe
+settings-shortcut-queue = Warteschlange ein- / ausblenden
 settings-shortcut-full-screen = Vollbild für Liedtext oder Video
 settings-shortcut-video-fill = Vollbildvideo ausfüllen / einpassen
 settings-mini-player-on-off = Miniplayer ein / aus

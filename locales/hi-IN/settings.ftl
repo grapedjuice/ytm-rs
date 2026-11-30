@@ -231,6 +231,7 @@ settings-earlier = पहले
 
 ## Lyrics sources
 
+settings-netease-source-desc = शीर्षक, कलाकार और अवधि के आधार पर NetEase Cloud Music पर गाना खोजता है। चीनी गानों के लिए बेहतरीन, और अक्सर चीनी अनुवाद व रोमनाइज़ेशन भी मिलता है।
 settings-lyrics-sources = बोल के स्रोत
 settings-lyrics-sources-note = इसी क्रम में प्रयास किया गया। इसे छोड़ने के लिए एक को बंद कर दें; गीत के नीचे टूलबार एक गीत के लिए एक अलग गीत चुनता है।
 settings-lower = निचला
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = उच्चारण-रंगीन नि
 settings-accent-coloured-controls-desc = प्रगति रेखा की तरह उच्चारण रंग में प्ले बटन और वॉल्यूम स्लाइडर।
 settings-always-show-seek-knob = हमेशा सीक नॉब दिखाएं
 settings-always-show-seek-knob-desc = प्रगति रेखा पर घुंडी ऊपर रहती है, न केवल जब आप उस पर इशारा करते हैं, बल्कि उन विषयों में भी जिनमें एक होता है।
+settings-centered-search-bar = केंद्रित खोज बार
+settings-centered-search-bar-desc = खोज बॉक्स को नेविगेशन बटनों के बगल के बजाय शीर्ष बार के बीच में रखें।
 settings-animated-background = एनिमेटेड पृष्ठभूमि
 settings-animated-background-desc = एल्बम कला धीरे-धीरे हर चीज़ के पीछे चली जाती है, उन विषयों में जिनकी पृष्ठभूमि चलती है।
 settings-background-speed = पृष्ठभूमि की गति
@@ -505,6 +508,7 @@ settings-search = खोजें
 settings-shortcut-find-in-list = गीत सूची में खोजें
 settings-shift = शिफ्ट
 settings-lyrics-and-now-playing = गीत और अब चल रहा है
+settings-shortcut-queue = कतार दिखाएँ / छिपाएँ
 settings-shortcut-full-screen = अभी पूर्ण स्क्रीन चल रही है: गीत, या एक वीडियो
 settings-shortcut-video-fill = एक पूर्ण स्क्रीन वीडियो: स्क्रीन भरें, या इसे फिट करें
 settings-mini-player-on-off = मिनी प्लेयर चालू/बंद

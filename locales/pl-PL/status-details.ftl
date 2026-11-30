@@ -3,6 +3,7 @@
 status-upload-complete = Przesyłanie ukończone ({ $count }). Przetworzenie przez YouTube Music może zająć minutę.
 status-upload-failed = Przesyłanie nieudane: { $details }
 status-upload-partial = Przesłano: { $count }. Błędy: { $details }
+status-upload-duplicate = { $name } (już w Twoich przesłanych)
 status-waiting-transfer = Oczekiwanie na zakończenie przenoszenia polubień…
 status-liking-progress = Dodawanie polubień: { $done } z { $total }…
 status-unliking-progress = Cofanie polubień: { $done } z { $total }…
@@ -46,6 +47,7 @@ status-episodes = { $count ->
     [many] { $count } odcinków
    *[other] { $count } odcinka
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } odtworzenie
     [few] { $shown } odtworzenia

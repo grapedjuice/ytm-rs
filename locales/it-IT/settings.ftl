@@ -231,6 +231,7 @@ settings-earlier = Prima
 
 ## Lyrics sources
 
+settings-netease-source-desc = Cerca il brano su NetEase Cloud Music per titolo, artista e durata. Ottimo per i brani cinesi, spesso con traduzione in cinese e romanizzazione.
 settings-lyrics-sources = Fonti dei testi
 settings-lyrics-sources-note = Le fonti vengono provate in quest’ordine. Puoi disattivarne una per saltarla o sceglierne un’altra per un singolo brano dalla barra sotto il testo.
 settings-lower = Sposta in basso
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Comandi nel colore d’accento
 settings-accent-coloured-controls-desc = Applica il colore d’accento al pulsante di riproduzione e al cursore del volume, come nella barra di avanzamento.
 settings-always-show-seek-knob = Mostra sempre l’indicatore di avanzamento
 settings-always-show-seek-knob-desc = Nei temi che lo prevedono, l’indicatore resta visibile anche quando il puntatore non è sulla barra di avanzamento.
+settings-centered-search-bar = Barra di ricerca centrata
+settings-centered-search-bar-desc = Posiziona la casella di ricerca al centro della barra superiore, invece che accanto ai pulsanti di navigazione.
 settings-animated-background = Sfondo animato
 settings-animated-background-desc = Nei temi con sfondo animato, la copertina dell’album si sposta lentamente sullo sfondo.
 settings-background-speed = Velocità dello sfondo
@@ -505,6 +508,7 @@ settings-search = Cerca
 settings-shortcut-find-in-list = Cerca in un elenco di brani
 settings-shift = Maiusc
 settings-lyrics-and-now-playing = Testi e In riproduzione
+settings-shortcut-queue = Mostra / nascondi la coda
 settings-shortcut-full-screen = Testi o video a schermo intero
 settings-shortcut-video-fill = Riempi lo schermo o adatta il video
 settings-mini-player-on-off = Attiva / disattiva il mini lettore

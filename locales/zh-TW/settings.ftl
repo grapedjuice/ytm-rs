@@ -231,6 +231,7 @@ settings-earlier = 早些時候
 
 ## Lyrics sources
 
+settings-netease-source-desc = 依歌名、藝人與時長在網易雲音樂上搜尋歌曲。對中文歌曲表現出色，通常也提供中文翻譯與羅馬拼音。
 settings-lyrics-sources = 歌詞來源
 settings-lyrics-sources-note = 以此順序嘗試。關閉其中一項即可跳過它；歌詞下方的工具列會為單首歌曲選擇不同的歌詞。
 settings-lower = 降低
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = 強調色控件
 settings-accent-coloured-controls-desc = 播放按鈕和音量滑桿採用強調色，就像進度線一樣。
 settings-always-show-seek-knob = 始終顯示搜尋旋鈕
 settings-always-show-seek-knob-desc = 進度線上的旋鈕保持向上狀態，不僅是當您指向它時，在有進度線上的主題中也是如此。
+settings-centered-search-bar = 置中搜尋列
+settings-centered-search-bar-desc = 將搜尋框放在頂部列中央，而非導覽按鈕旁。
 settings-animated-background = 動畫背景
 settings-animated-background-desc = 專輯藝術在背景移動的主題中慢慢地漂移到一切後面。
 settings-background-speed = 背景速度
@@ -505,6 +508,7 @@ settings-search = 搜索
 settings-shortcut-find-in-list = 在歌曲清單中尋找
 settings-shift = 轉變
 settings-lyrics-and-now-playing = 歌詞並且正在播放
+settings-shortcut-queue = 顯示 / 隱藏播放佇列
 settings-shortcut-full-screen = 全螢幕正在播放：歌詞或視頻
 settings-shortcut-video-fill = 全螢幕影片：填滿螢幕或適合螢幕
 settings-mini-player-on-off = 迷你播放器開/關

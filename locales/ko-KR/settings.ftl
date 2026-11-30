@@ -231,6 +231,7 @@ settings-earlier = 더 일찍
 
 ## Lyrics sources
 
+settings-netease-source-desc = 제목, 아티스트, 길이로 NetEase Cloud Music에서 곡을 찾습니다. 중국어 곡에 강하며 중국어 번역과 로마자 표기가 있는 경우가 많습니다.
 settings-lyrics-sources = 가사 출처
 settings-lyrics-sources-note = 이 순서대로 시도했습니다. 건너뛰려면 하나를 끄세요. 가사 아래의 도구 모음은 단일 노래에 대해 다른 가사를 선택합니다.
 settings-lower = 하강
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = 악센트 색상의 컨트롤
 settings-accent-coloured-controls-desc = 진행 라인과 같은 강조 색상의 재생 버튼과 볼륨 슬라이더.
 settings-always-show-seek-knob = 항상 탐색 노브 표시
 settings-always-show-seek-knob-desc = 진행률 표시줄의 손잡이는 포인터를 가리킬 때뿐만 아니라 진행률 표시줄이 있는 테마에서도 계속 켜져 있습니다.
+settings-centered-search-bar = 가운데 정렬된 검색창
+settings-centered-search-bar-desc = 검색 상자를 탐색 버튼 옆이 아닌 상단 표시줄 가운데에 배치합니다.
 settings-animated-background = 애니메이션 배경
 settings-animated-background-desc = 앨범 아트는 배경이 움직이는 테마로 모든 것의 뒤를 천천히 표류합니다.
 settings-background-speed = 배경 속도
@@ -505,6 +508,7 @@ settings-search = 찾다
 settings-shortcut-find-in-list = 노래 목록에서 찾기
 settings-shift = 쉬프트
 settings-lyrics-and-now-playing = 가사가 있으며 지금 재생 중입니다.
+settings-shortcut-queue = 대기열 표시 / 숨기기
 settings-shortcut-full-screen = 지금 재생 중 전체 화면: 가사 또는 동영상
 settings-shortcut-video-fill = 전체 화면 비디오: 화면을 채우거나 맞춥니다.
 settings-mini-player-on-off = 미니 플레이어 켜기 / 끄기

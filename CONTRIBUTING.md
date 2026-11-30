@@ -14,6 +14,7 @@ Thanks for helping out! Bug reports, ideas, fixes, features and translations are
 - For anything large (a new feature, a new dependency, a change to how something works), it's worth opening an issue or commenting on the existing one first. That can save you work on something that might not fit.
 - Before you start, check the open pull requests and recent commits on main: someone may already be on it.
 - If you'd like to take an issue, say so on it, so two people don't build the same thing. An issue with someone assigned is taken.
+- **Two open pull requests at a time, at most.** Wait until one is merged or closed before you open another. A third may be closed unreviewed. Maintainers aren't counted.
 
 ## Building and checking
 
@@ -30,6 +31,7 @@ Then run the app and try what you changed. Mention what you tried in the pull re
 
 - **One pull request, one change.** A fix and an unrelated cleanup are two pull requests.
 - **Keep it small.** Reuse what's already in the code before adding something new, and say in the pull request why a new dependency is needed.
+- **American English** in text people see: "color", "center", "canceled", not "colour", "centre", "cancelled".
 - **Text people see goes through translations.** Use `tr!` with an id in `locales/en-US/`, rather than an English string in the code. Other languages fall back to English until they're translated.
 - **Tests help.** A new parser or calculation is easier to review with a small test next to it that fails if it breaks.
 - **Comments say why**, not what the next line does.

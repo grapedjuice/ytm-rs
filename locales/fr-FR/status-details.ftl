@@ -3,6 +3,7 @@
 status-upload-complete = Importation terminée ({ $count }). YouTube Music peut prendre une minute pour traiter les titres.
 status-upload-failed = Échec de l’importation : { $details }
 status-upload-partial = Importés : { $count }. Échecs : { $details }
+status-upload-duplicate = { $name } (déjà dans vos importations)
 status-waiting-transfer = En attente de la fin du transfert des titres aimés…
 status-liking-progress = Ajout de « J’aime » : { $done } sur { $total }…
 status-unliking-progress = Retrait des « J’aime » : { $done } sur { $total }…
@@ -42,6 +43,7 @@ status-episodes = { $count ->
     [one] { $count } épisode
    *[other] { $count } épisodes
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } lecture
    *[other] { $shown } lectures

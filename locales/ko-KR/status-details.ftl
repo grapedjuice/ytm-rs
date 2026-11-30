@@ -3,6 +3,7 @@
 status-upload-complete = 업로드가 완료되었습니다({ $count }). YouTube Music는 트랙을 처리하는 데 1분 정도 걸릴 수 있습니다.
 status-upload-failed = 업로드 실패: { $details }
 status-upload-partial = 업로드됨: { $count }. 실패: { $details }
+status-upload-duplicate = { $name } (이미 업로드됨)
 status-waiting-transfer = 좋아요 표시한 음악에 추가가 완료되기를 기다리는 중…
 status-liking-progress = 좋아요 추가하기: { $total }의 { $done }…
 status-unliking-progress = 좋아요 제거: { $total }의 { $done }…
@@ -36,6 +37,7 @@ status-play-sign-in = “{ $title }”를 플레이하려면 로그인하세요.
 status-age-restricted = 연령 제한이 있습니다
 status-songs = 노래 { $count }곡
 status-episodes = 에피소드 { $count }개
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $shown }회 재생
 status-subscribers = 구독자 { $shown }명
 status-download-quoted-title = “{ $title }”

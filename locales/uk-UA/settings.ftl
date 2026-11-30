@@ -231,6 +231,7 @@ settings-earlier = Раніше
 
 ## Lyrics sources
 
+settings-netease-source-desc = Шукає трек у NetEase Cloud Music за назвою, виконавцем і тривалістю. Добре працює для китайських пісень, часто має китайський переклад і романізацію.
 settings-lyrics-sources = Джерела текстів
 settings-lyrics-sources-note = Джерела перевіряються в цьому порядку. Вимкнені пропускаються. Для окремої пісні джерело можна вибрати на панелі під текстом.
 settings-lower = Нижче
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Колір акценту для елеме�
 settings-accent-coloured-controls-desc = Зафарбовує кнопку відтворення й регулятор гучності в колір акценту, як смугу поступу.
 settings-always-show-seek-knob = Завжди показувати повзунок відтворення
 settings-always-show-seek-knob-desc = У темах із повзунком його видно, навіть коли вказівник розташований за межами смуги поступу.
+settings-centered-search-bar = Рядок пошуку по центру
+settings-centered-search-bar-desc = Розміщує поле пошуку посередині верхньої панелі, а не поруч із кнопками навігації.
 settings-animated-background = Анімоване тло
 settings-animated-background-desc = У темах з анімованим тлом обкладинка альбому повільно рухається позаду.
 settings-background-speed = Швидкість тла
@@ -505,6 +508,7 @@ settings-search = Пошук
 settings-shortcut-find-in-list = Знайти у списку треків
 settings-shift = Shift
 settings-lyrics-and-now-playing = Текст і екран відтворення
+settings-shortcut-queue = Показати / приховати чергу
 settings-shortcut-full-screen = Текст або відео на весь екран
 settings-shortcut-video-fill = Заповнити екран відео / вписати відео
 settings-mini-player-on-off = Увімкнути / вимкнути мініпрогравач

@@ -231,6 +231,7 @@ settings-earlier = 早く
 
 ## Lyrics sources
 
+settings-netease-source-desc = タイトル、アーティスト、長さから NetEase Cloud Music で曲を検索します。中国語の曲に強く、中国語訳やローマ字表記があることも多いです。
 settings-lyrics-sources = 歌詞の配信元
 settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに選ぶには、歌詞の下のツールバーを使います。
 settings-lower = 下へ
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = コントロールにアクセント カラ�
 settings-accent-coloured-controls-desc = 再生ボタンと音量スライダーを、進行バーと同じアクセント カラーで表示します。
 settings-always-show-seek-knob = シークバーのつまみを常に表示
 settings-always-show-seek-knob-desc = シークバーにつまみがあるテーマで、ポインターを合わせていなくてもつまみを表示します。
+settings-centered-search-bar = 検索バーを中央に配置
+settings-centered-search-bar-desc = 検索ボックスをナビゲーションボタンの横ではなく、上部バーの中央に配置します。
 settings-animated-background = アニメーション背景
 settings-animated-background-desc = 背景が動くテーマでは、アルバムカバーが後ろをゆっくり漂います。
 settings-background-speed = 背景の速さ
@@ -505,6 +508,7 @@ settings-search = 検索
 settings-shortcut-find-in-list = 曲の一覧を検索
 settings-shift = Shift
 settings-lyrics-and-now-playing = 歌詞と再生中の画面
+settings-shortcut-queue = キューを表示 / 非表示
 settings-shortcut-full-screen = 歌詞または動画を全画面表示
 settings-shortcut-video-fill = 全画面の動画を拡大 / 画面内に収める
 settings-mini-player-on-off = ミニプレーヤーの切り替え

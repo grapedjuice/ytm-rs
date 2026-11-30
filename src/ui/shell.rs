@@ -942,6 +942,34 @@ fn refresh_button(ui: &mut Ui) -> egui::Response {
     resp
 }
 
+/// Leading space before the search box and its width: `(lead, width)`.
+///
+/// Off, the box sits beside the navigation controls. On, it centers in `row` (or within the
+/// capsule when `capsule_px` is set), clamped between `left_edge` and the right-side controls
+/// so nothing overlaps on narrow windows.
+fn search_box_layout(
+    row: egui::Rangef,
+    left_edge: f32,
+    reserve: f32,
+    width_range: (f32, f32),
+    capsule_px: Option<f32>,
+    centered: bool,
+) -> (f32, f32) {
+    let (narrowest, max_px) = width_range;
+    let widest = max_px.max(narrowest);
+    if !centered {
+        let avail = (row.max - left_edge).max(0.0);
+        return (0.0, (avail - reserve).clamp(narrowest, widest));
+    }
+    let span_max = capsule_px.map_or(row.max, |max| (row.min + max).min(row.max));
+    let right_limit = capsule_px.map_or(row.max - reserve, |max| (row.max - reserve).min(row.min + max - 16.0));
+    let width = (right_limit - left_edge).clamp(narrowest, widest);
+    let ideal_left = (row.min + span_max) * 0.5 - width * 0.5;
+    let max_left = (right_limit - width).max(left_edge);
+    let box_left = ideal_left.clamp(left_edge, max_left);
+    (box_left - left_edge, width)
+}
+
 pub fn top_bar(app: &mut App, ui: &mut Ui) {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
@@ -1030,7 +1058,17 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
         let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
-        let width = (ui.available_width() - reserve).clamp(narrowest, sl.max_px.max(narrowest));
+        let (lead, width) = search_box_layout(
+            ui.max_rect().x_range(),
+            ui.cursor().left(),
+            reserve,
+            (narrowest, sl.max_px),
+            tb.capsule_px,
+            app.centered_search_bar,
+        );
+        if lead > 0.0 {
+            ui.add_space(lead);
+        }
         // Anywhere on the pill focuses the box, not just on the text area inside it.
         let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
@@ -2224,7 +2262,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
-    if right_btn(ui, icon::LIST_MUSIC, crate::tr!("ui-queue"), app.queue_shown()).clicked() {
+    if right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
         app.toggle_queue();
     }
     // Not lit for a song without lyrics: now playing shows its artwork instead.
@@ -2447,11 +2485,11 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
                 app.queue_open = false;
             }
             // Left of Close, with more in the queue than the song playing.
-            if app.queue.tracks.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
+            if app.queue.entries.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
                 app.actions.push(Action::QueueClear);
             }
             // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
-            if app.logged_in && !app.queue.tracks.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
+            if app.logged_in && !app.queue.entries.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
                 app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
             }
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
@@ -2506,7 +2544,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
-    if app.queue.tracks.is_empty() {
+    if app.queue.entries.is_empty() {
         ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
         return;
     }
@@ -2529,8 +2567,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     area.show(ui, |ui| {
         let accent = app.accent_color();
-        let (queue_state, liked, acts, has_current, by, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &app.jam.by, &mut app.row_drag);
-        let queue = &queue_state.tracks;
+        let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
+        let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
         // by the host.
@@ -2539,14 +2577,15 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
         widgets::visible_rows_gap(ui, queue.len(), start, gap, |ui, i| {
-            let t = &queue[i];
+            let entry = &queue[i];
+            let t = &entry.track;
             let current = i == start && has_current;
             if movable && !current {
-                row_drag::grip(ui, drag, list, i, t);
+                row_drag::grip_entry(ui, drag, list, i, entry);
             }
             let queue_remove = (!current && drag.is_none()).then_some(i);
             // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match by.get(&t.id) {
+            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
@@ -2558,7 +2597,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         });
         let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
         if let Some(d) = row_drag::feedback(ui, drag, list, rows) {
-            acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id });
+            acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
         if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
             acts.push(Action::QueueInsert { gap, track });
@@ -2647,7 +2686,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout};
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).
@@ -2745,5 +2784,69 @@ mod tests {
         assert_eq!(load_anim_speed(Some(save_anim_speed(2.5))), 2.5);
         assert_eq!(load_anim_speed(Some("1000".into())), 4.0);
         assert_eq!(load_anim_speed(None), 1.0);
+    }
+
+    /// Off by default, the search box stays beside the navigation buttons with no leading gap.
+    #[test]
+    fn search_box_layout_defaults_to_left_aligned() {
+        let row = egui::Rangef::new(28.0, 1228.0);
+        let (lead, w) = search_box_layout(row, 168.0, 70.0, (240.0, 460.0), None, false);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 460.0);
+
+        let (lead, w) = search_box_layout(egui::Rangef::new(28.0, 528.0), 168.0, 70.0, (240.0, 460.0), None, false);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 290.0);
+    }
+
+    /// Centered on a wide row, the search box sits on the row's midpoint; on narrow rows it
+    /// clamps against left and right controls without overlapping either.
+    #[test]
+    fn centered_search_box_centers_when_wide_and_clamps_when_narrow() {
+        // Wide row: centered on (28 + 1228) / 2 = 628.
+        let row = egui::Rangef::new(28.0, 1228.0);
+        let left_edge = 168.0;
+        let reserve = 70.0;
+        let (lead, w) = search_box_layout(row, left_edge, reserve, (240.0, 460.0), None, true);
+        let box_left = left_edge + lead;
+        assert_eq!(w, 460.0);
+        assert_eq!(box_left + w * 0.5, 628.0);
+        assert!(box_left >= left_edge);
+        assert!(box_left + w <= row.max - reserve);
+
+        // Narrow row where ideal center would cross left controls: clamps to left_edge.
+        let narrow = egui::Rangef::new(0.0, 700.0);
+        let (lead, w) = search_box_layout(narrow, 160.0, 70.0, (240.0, 460.0), None, true);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 460.0);
+        assert!(160.0 + lead + w <= narrow.max - 70.0);
+
+        // Asymmetric right reserve (e.g. window buttons): clamps clear of the right reserve.
+        let row = egui::Rangef::new(0.0, 800.0);
+        let (lead, w) = search_box_layout(row, 140.0, 280.0, (240.0, 300.0), None, true);
+        let box_left = 140.0 + lead;
+        assert_eq!(w, 300.0);
+        assert!(box_left >= 140.0);
+        assert_eq!(box_left + w, row.max - 280.0);
+
+        // Cramped row narrower than narrowest: falls back to left_edge at narrowest width.
+        let cramped = egui::Rangef::new(0.0, 360.0);
+        let (lead, w) = search_box_layout(cramped, 140.0, 70.0, (240.0, 460.0), None, true);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 240.0);
+    }
+
+    /// With a capsule theme on a very wide window, the centered search box centers within the
+    /// capsule and stays inside its right edge.
+    #[test]
+    fn centered_search_box_stays_within_capsule() {
+        let row = egui::Rangef::new(28.0, 1828.0);
+        let left_edge = 168.0;
+        let (lead, w) = search_box_layout(row, left_edge, 70.0, (240.0, 460.0), Some(1400.0), true);
+        let box_left = left_edge + lead;
+        assert_eq!(w, 460.0);
+        // Capsule spans 28..=1428, midpoint 728.
+        assert_eq!(box_left + w * 0.5, 728.0);
+        assert!(box_left + w <= row.min + 1400.0 - 16.0);
     }
 }

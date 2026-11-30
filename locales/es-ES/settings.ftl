@@ -231,6 +231,7 @@ settings-earlier = Más temprano
 
 ## Lyrics sources
 
+settings-netease-source-desc = Busca la canción en NetEase Cloud Music por título, artista y duración. Destaca en canciones chinas y suele incluir traducción al chino y romanización.
 settings-lyrics-sources = Fuentes de letras
 settings-lyrics-sources-note = Se prueban en este orden. Desactiva una para omitirla; la barra bajo las letras elige otra para una sola canción.
 settings-lower = Más bajo
@@ -251,6 +252,8 @@ settings-accent-coloured-controls = Controles con color de acento
 settings-accent-coloured-controls-desc = El botón de reproducción y el control de volumen en el color de acento, como la línea de progreso.
 settings-always-show-seek-knob = Mostrar siempre el control de seek
 settings-always-show-seek-knob-desc = El control de la línea de progreso se queda visible, no solo al señalarlo, en temas que lo tienen.
+settings-centered-search-bar = Barra de búsqueda centrada
+settings-centered-search-bar-desc = Coloca el cuadro de búsqueda en el centro de la barra superior, en lugar de junto a los botones de navegación.
 settings-animated-background = Fondo animado
 settings-animated-background-desc = La portada del álbum se mueve despacio detrás de todo, en temas cuyo fondo se mueve.
 settings-background-speed = Velocidad del fondo
@@ -505,6 +508,7 @@ settings-search = Buscar
 settings-shortcut-find-in-list = Buscar en una lista de canciones
 settings-shift = Shift
 settings-lyrics-and-now-playing = Letras y reproduciendo ahora
+settings-shortcut-queue = Mostrar / ocultar la cola
 settings-shortcut-full-screen = Pantalla completa en reproduciendo ahora: las letras o un vídeo
 settings-shortcut-video-fill = Un vídeo a pantalla completa: llenar la pantalla o ajustarlo
 settings-mini-player-on-off = Mini reproductor activado / desactivado

@@ -1617,10 +1617,15 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
             let mut reverb = app.reverb as f32;
             tempo_slider(ui, crate::tr!("settings-reverb"), &p::reverb_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
             app.reverb = reverb.round() as u8;
+            // The room sizes share the sliders' width.
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                for room in crate::audio::reverb::RoomSize::ALL {
-                    if widgets::chip(ui, room.label(), room == app.reverb_room).clicked() {
+                let rooms = crate::audio::reverb::RoomSize::ALL;
+                let gap = 6.0;
+                ui.spacing_mut().item_spacing.x = gap;
+                let each = (ui.available_width() - pad - gap * (rooms.len() - 1) as f32) / rooms.len() as f32;
+                for room in rooms {
+                    if widgets::chip_at_least(ui, room.label(), room == app.reverb_room, each).clicked() {
                         app.reverb_room = room;
                     }
                 }

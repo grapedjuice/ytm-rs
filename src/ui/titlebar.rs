@@ -805,13 +805,14 @@ enum Strip {
 /// say whether something else extended the frame, so `windhawk` is whether Windhawk is in
 /// the process at all. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
 /// caption (as with Windhawk), `menu` the system menu instead (the animations stay, the
-/// Alt+Space menu goes), `off` neither for Windhawk.
+/// Alt+Space menu goes), `off` neither for Windhawk. `YTM_DROP_CAPTION=0` keeps the caption
+/// whatever this says, while `menu` keeps it anyway.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Option<&str>) -> Strip {
     match (fix, forced) {
-        (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
         (Some("menu"), _) => Strip::SystemMenu,
         (_, Some("0")) => Strip::Nothing,
+        (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
         _ if windhawk && fix != Some("off") => Strip::Caption,
         _ if gl_vendor.is_some_and(|v| v.to_ascii_lowercase().contains("intel")) => Strip::Caption,
         _ => Strip::Nothing,
@@ -1344,6 +1345,8 @@ mod tests {
         assert_eq!(strip(None, None, false, Some("menu")), Strip::SystemMenu);
         assert_eq!(strip(None, None, false, Some("caption")), Strip::Caption);
         assert_eq!(strip(None, None, false, Some("typo")), Strip::Nothing);
+        assert_eq!(strip(None, Some("0"), false, Some("caption")), Strip::Nothing);
+        assert_eq!(strip(None, Some("0"), false, Some("menu")), Strip::SystemMenu);
     }
 
     #[test]

@@ -2481,10 +2481,6 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
-    let resp = match tip {
-        Some(t) => resp.on_hover_text(t),
-        None => resp,
-    };
     let open = egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), opens && (resp.hovered() || open), 0.12);
     if h > 0.0 {
@@ -2493,9 +2489,21 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
     let arrow = if opens { 22.0 } else { 0.0 };
     let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
-    let label_w = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0 - (row.left() + 12.0);
-    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_w);
-    widgets::galley_tipped(ui, pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0), label_g, theme::text(), label);
+    let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
+    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
+    match tip {
+        // Over the label only, so the value keeps its own tip; laid out like the app's text,
+        // so right-to-left languages read in order.
+        Some(t) => {
+            ui.painter().galley(label_pos, label_g, theme::text());
+            let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
+            ui.interact(area, resp.id.with("tip"), Sense::hover()).on_hover_ui(|ui| {
+                ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
+            });
+        }
+        None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
+    }
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
     }

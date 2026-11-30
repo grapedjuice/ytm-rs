@@ -4,7 +4,7 @@
 # Not en-US: every feature with new text adds strings there.
 "area: translations":
   - changed-files:
-      - any-glob-to-any-file: ["locales/!(en-US)/**", TRANSLATING.md, crowdin.yml]
+      - any-glob-to-any-file: ["locales/!(en-US)/**", TRANSLATING.md]
 
 "area: packaging":
   - changed-files:

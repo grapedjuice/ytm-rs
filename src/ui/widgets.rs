@@ -1316,7 +1316,6 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
         && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
             acts.push(Action::Open(Target::Artist(id.to_owned())));
         }
-    // Songs, videos and uploads; not podcast feeds' episodes, which have no video id.
     if crate::jam::is_video_id(&t.id) && menu_action(ui, Some(icon::MUSIC), crate::tr!("ui-song-info")) {
         acts.push(Action::SongInfo(t.clone()));
     }

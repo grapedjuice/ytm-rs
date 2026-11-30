@@ -676,10 +676,7 @@ impl App {
                 if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
                     && track.id == video_id
                 {
-                    *credits = match found {
-                        Ok(c) => SongCredits::Loaded(c),
-                        Err(e) => SongCredits::Failed(e),
-                    };
+                    *credits = found.map_or(SongCredits::Failed, SongCredits::Loaded);
                 }
             }
             Resp::Collaboration(c) => {

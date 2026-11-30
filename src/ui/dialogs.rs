@@ -528,7 +528,7 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
     match credits {
         SongCredits::None => {}
         SongCredits::Loading => line(ui, crate::tr!("ui-loading"), theme::regular(14.0), theme::text_dim()),
-        SongCredits::Failed(e) => line(ui, &crate::tr!("dialog-credits-failed", error = e.as_str()), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Failed => line(ui, crate::tr!("dialog-credits-failed"), theme::regular(14.0), theme::text_dim()),
         SongCredits::Loaded(credits) if credits.is_empty() => line(ui, crate::tr!("dialog-no-credits"), theme::regular(14.0), theme::text_dim()),
         SongCredits::Loaded(credits) => {
             egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {

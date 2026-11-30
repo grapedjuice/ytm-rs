@@ -10,7 +10,7 @@ use crate::model::{Target, Track};
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::QueueFill;
 use super::undo::Undo;
-use super::{Action, App, Dialog, LibTab, NpTab, Page, Unlike, jam, palette, transfer};
+use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
 impl App {
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
@@ -376,9 +376,9 @@ impl App {
             Action::SongInfo(mut t) => {
                 // Some home feed songs have no length until they play: then the stream's.
                 if t.duration.is_none() && self.playing_id() == Some(t.id.as_str()) {
-                    t.duration = self.audio.status.duration().map(|d| d.as_secs() as u32);
+                    t.duration = self.audio.status.stream_duration(self.generation).map(|d| d.as_secs() as u32);
                 }
-                // Only YouTube Music's own songs and videos have credits, not uploads.
+                // Uploads have none to ask for.
                 let credits = if crate::ytm::upload_entity(&t.id).is_none() {
                     self.backend.request(Req::Credits(t.clone()));
                     SongCredits::Loading

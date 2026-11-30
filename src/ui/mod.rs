@@ -353,7 +353,7 @@ enum SongCredits {
     None,
     Loading,
     Loaded(Vec<crate::ytm::Credit>),
-    Failed(String),
+    Failed,
 }
 
 #[derive(Default, PartialEq, Eq)]

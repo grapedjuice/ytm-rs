@@ -309,7 +309,7 @@ impl App {
             if accepted {
                 self.request_kept_download(id, title, tracks, true);
             } else {
-                self.pause_kept_download(id);
+                self.keep_downloaded(id, false);
             }
         } else if accepted {
             self.backend.request(Req::DownloadMany { target, title, tracks: Some(tracks), confirmed: true, kept: None });

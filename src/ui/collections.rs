@@ -189,7 +189,7 @@ impl App {
     pub(super) fn collection_in(&mut self, load: u64, c: Collection, more: bool) {
         let id = c.id.clone();
         let mut keep = self.keep_lists();
-        if self.keeps_downloaded(&id) {
+        if self.wants_downloaded(&id) {
             keep.push(id.clone());
         }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
@@ -223,7 +223,7 @@ impl App {
     /// before all of it was in. An empty last one also ends a load that failed.
     pub(super) fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool) {
         let mut keep = self.keep_lists();
-        if self.keeps_downloaded(&id) {
+        if self.wants_downloaded(&id) {
             keep.push(id.clone());
         }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
@@ -248,7 +248,7 @@ impl App {
     /// failed before anything came leaves its page with the retry.
     fn load_done(&mut self, id: &str, done: Done) {
         match done {
-            Done::Kept if self.keeps_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
+            Done::Kept if self.wants_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}
             Done::Reload(s) => self.start_load(s),
             Done::NotKept => {
@@ -269,26 +269,52 @@ impl App {
         self.logged_in && if id == LIKED_MUSIC { self.download_liked } else { self.kept_downloaded.iter().any(|k| k == id) }
     }
 
+    /// Kept downloaded, or turned on and waiting for its first download to be checked.
+    pub(super) fn wants_downloaded(&self, id: &str) -> bool {
+        self.keeps_downloaded(id) || (self.logged_in && self.kept_asking.contains(id))
+    }
+
     /// Keep playlist `id` downloaded, or stop: its songs not downloaded yet go now, and
     /// each time it loads (at launch, and when it's opened or changed), those that joined
-    /// it since. Stopping keeps what's downloaded.
+    /// it since. Stopping keeps what's downloaded. Another playlist is kept once its first
+    /// download is checked: more than 100 songs to go ask first, and Cancel leaves it not
+    /// kept, as it does when its later downloads ask.
     pub(super) fn keep_downloaded(&mut self, id: &str, on: bool) {
+        let was = self.keeps_downloaded(id);
         self.cancel_kept_request(id);
-        self.kept_cancelled.remove(id);
+        self.kept_asking.remove(id);
         if id == LIKED_MUSIC {
             self.download_liked = on;
         } else {
             self.kept_downloaded.retain(|k| k != id);
             if on {
-                self.kept_downloaded.push(id.to_owned());
+                self.kept_asking.insert(id.to_owned());
             }
         }
         if on {
+            if id == LIKED_MUSIC {
+                self.toast(crate::tr!("status-kept-downloaded"));
+            }
             self.download_all_kept(id);
         } else {
             self.forget_offline_playlist(id);
+            if was {
+                self.toast(crate::tr!("status-not-kept-downloaded"));
+            }
         }
-        self.toast(if on { crate::tr!("status-kept-downloaded") } else { crate::tr!("status-not-kept-downloaded") });
+    }
+
+    /// A playlist turned on whose first download was checked (and confirmed) is kept now.
+    fn kept_now(&mut self, id: &str) {
+        if !self.kept_asking.remove(id) {
+            return;
+        }
+        self.kept_downloaded.push(id.to_owned());
+        if let Some(o) = self.lists.get(id).filter(|o| o.complete) {
+            let tracks = o.c.tracks.clone();
+            self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
+        }
+        self.toast(crate::tr!("status-kept-downloaded"));
     }
 
     /// The playlists kept downloaded other than Liked Music (which loads anyway), loaded at
@@ -305,13 +331,15 @@ impl App {
     /// A list kept downloaded: its songs not downloaded yet, once all of it is in (asked
     /// for when it isn't).
     pub(super) fn download_all_kept(&mut self, id: &str) {
-        if !self.keeps_downloaded(id) {
+        if !self.wants_downloaded(id) {
             return;
         }
         match self.lists.get(id).filter(|o| o.complete && !self.receiving(id)) {
             Some(o) => {
                 let tracks = o.c.tracks.clone();
-                self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
+                if self.keeps_downloaded(id) {
+                    self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
+                }
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),
@@ -319,14 +347,7 @@ impl App {
         }
     }
 
-    pub(super) fn pause_kept_download(&mut self, id: &str) {
-        self.cancel_kept_request(id);
-        if self.keeps_downloaded(id) {
-            self.kept_cancelled.insert(id.to_owned());
-        }
-    }
-
-    fn cancel_kept_request(&mut self, id: &str) {
+    pub(super) fn cancel_kept_request(&mut self, id: &str) {
         if let Some(pending) = self.kept_pending.remove(id) {
             pending.cancel();
         }
@@ -340,6 +361,7 @@ impl App {
             && !self.download_confirmations.contains_kept(id)
         {
             self.kept_pending.remove(id);
+            self.kept_now(id);
             if let Some(tracks) = self.kept_followup.remove(id) {
                 self.download_kept(id, &tracks);
             }
@@ -348,7 +370,11 @@ impl App {
 
     /// The backend checks its queue and the files before deciding what still needs to go.
     fn download_kept(&mut self, id: &str, tracks: &[Track]) {
-        if !self.keeps_downloaded(id) || self.kept_cancelled.contains(id) || tracks.is_empty() {
+        if !self.wants_downloaded(id) {
+            return;
+        }
+        if tracks.is_empty() {
+            self.kept_now(id);
             return;
         }
         if self.kept_pending.contains_key(id) {

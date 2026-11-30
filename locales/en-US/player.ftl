@@ -48,6 +48,13 @@ player-full-window = Full window
 player-more = More
 player-less = Less
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones =
+    { $count ->
+        [one] { $pitch } semitone
+       *[other] { $pitch } semitones
+    }
+player-reverb-amount = Reverb { $percent }%
 player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist

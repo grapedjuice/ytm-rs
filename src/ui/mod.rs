@@ -243,6 +243,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Track),
     Radio(Track),
+    /// Its length and credits, in a dialog.
+    SongInfo(Track),
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
@@ -344,6 +346,16 @@ enum Dialog {
     /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
+    /// A song's length and credits (`track`).
+    SongInfo { track: Track, credits: SongCredits },
+}
+
+/// Song info's credits: none to ask for (an upload), on their way, or as they came.
+enum SongCredits {
+    None,
+    Loading,
+    Loaded(Vec<crate::ytm::Credit>),
+    Failed,
 }
 
 #[derive(Default, PartialEq, Eq)]
@@ -789,6 +801,8 @@ pub struct App {
     /// A past search was removed during the current press: the rows below slide up
     /// under the held pointer, and must not go too.
     forget_held: bool,
+    /// A suggested song's or album's menu is open over the dropdown, which stays for it.
+    search_menu: bool,
     /// The past search being removed (its token) and when: it folds away first.
     forgetting: Option<(String, f64)>,
     /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
@@ -1293,6 +1307,7 @@ impl App {
             search_focused: false,
             search_refocus: false,
             forget_held: false,
+            search_menu: false,
             forgetting: None,
             wheel: wheel::Glide::default(),
             autoscroll: autoscroll::Autoscroll::default(),

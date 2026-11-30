@@ -1321,6 +1321,9 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
         && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
             acts.push(Action::Open(Target::Artist(id.to_owned())));
         }
+    if crate::jam::is_video_id(&t.id) && menu_action(ui, Some(icon::MUSIC), crate::tr!("ui-song-info")) {
+        acts.push(Action::SongInfo(t.clone()));
+    }
     if crate::ytm::upload_entity(&t.id).is_some() {
         menu_divider(ui);
         if menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-delete-upload")) {

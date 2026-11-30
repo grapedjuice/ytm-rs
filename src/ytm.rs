@@ -1176,6 +1176,31 @@ pub async fn lyrics(api: &Api, video_id: &str) -> anyhow::Result<Option<String>>
     Ok(Some(text).filter(|t| !t.trim().is_empty()))
 }
 
+/// The `browseId` of a song's Related tab (`MPTR…`) from a `next` response.
+fn related_browse_id(watch: &Value) -> Option<&str> {
+    let tabs = arr(&watch["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"]);
+    tabs.iter()
+        .filter_map(|t| {
+            let tr = &t["tabRenderer"];
+            let id = tr["endpoint"]["browseEndpoint"]["browseId"].as_str()?;
+            (id.starts_with("MPTR") || tr["title"] == "Related").then_some(id)
+        })
+        .next()
+}
+
+/// Parses shelves from a `browse` response for a song's Related tab.
+fn parse_related(page: &Value) -> Vec<Shelf> {
+    shelves(&page["contents"]["sectionListRenderer"]["contents"])
+}
+
+/// Related songs, playlists, and artists for `video_id`, from its Related tab (`MPTR…`).
+pub async fn related(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Vec<Shelf>> {
+    let watch = api.call("next", json!({ "videoId": video_id }), auth).await?;
+    let Some(id) = related_browse_id(&watch) else { return Ok(Vec::new()) };
+    let page = api.call("browse", json!({ "browseId": id }), auth).await?;
+    Ok(parse_related(&page))
+}
+
 /// What to look a song's lyrics up by where only names match (LRCLib): its title without
 /// what marks a music video, a leading "Artist - " or a closing "(feat. …)", and its first
 /// artist.
@@ -4036,5 +4061,103 @@ mod podcast_tests {
         assert!(show.tracks.iter().all(|t| t.duration.is_some()));
         set_podcasts(false);
         assert!(home(&api, None, false).await.unwrap().chips.iter().all(|c| c.title != "Podcasts"));
+    }
+
+    #[test]
+    fn related_tab_finds_mptr_browse_id_regardless_of_language() {
+        let watch = json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                {"tabRenderer": {"title": "Up next", "content": {"musicQueueRenderer": {}}}},
+                                {"tabRenderer": {"title": "Paroles", "endpoint": {"browseEndpoint": {"browseId": "MPLYt_abc"}}}},
+                                {"tabRenderer": {"title": "Similaires", "endpoint": {"browseEndpoint": {"browseId": "MPTRt_xyz"}}}}
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(related_browse_id(&watch), Some("MPTRt_xyz"));
+    }
+
+    #[test]
+    fn parse_related_extracts_song_playlist_and_artist_shelves() {
+        let page = json!({
+            "contents": {
+                "sectionListRenderer": {
+                    "contents": [
+                        {
+                            "musicCarouselShelfRenderer": {
+                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "You might also like"}]}}},
+                                "contents": [
+                                    {
+                                        "musicResponsiveListItemRenderer": {
+                                            "playlistItemData": {"videoId": "vid1"},
+                                            "flexColumns": [
+                                                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Track One"}]}}},
+                                                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist A", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartistA"}}}]}}}
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "musicCarouselShelfRenderer": {
+                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Recommended playlists"}]}}},
+                                "contents": [
+                                    {
+                                        "musicTwoRowItemRenderer": {
+                                            "title": {"runs": [{"text": "Chill Mix"}]},
+                                            "subtitle": {"runs": [{"text": "YouTube Music"}]},
+                                            "navigationEndpoint": {
+                                                "browseEndpoint": {
+                                                    "browseId": "VLPL123",
+                                                    "browseEndpointContextSupportedConfigs": {
+                                                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "musicCarouselShelfRenderer": {
+                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Similar artists"}]}}},
+                                "contents": [
+                                    {
+                                        "musicTwoRowItemRenderer": {
+                                            "title": {"runs": [{"text": "Artist B"}]},
+                                            "subtitle": {"runs": [{"text": "1.2M monthly audience"}]},
+                                            "navigationEndpoint": {
+                                                "browseEndpoint": {
+                                                    "browseId": "UCartistB",
+                                                    "browseEndpointContextSupportedConfigs": {
+                                                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        let shelves = parse_related(&page);
+        assert_eq!(shelves.len(), 3);
+        assert_eq!(shelves[0].title, "You might also like");
+        assert!(matches!(&shelves[0].kind, ShelfKind::Songs { tracks, .. } if tracks.len() == 1 && tracks[0].id == "vid1"));
+        assert_eq!(shelves[1].title, "Recommended playlists");
+        assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
+        assert_eq!(shelves[2].title, "Similar artists");
+        assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
     }
 }

@@ -63,7 +63,7 @@ impl Prefs {
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
             };
-            order.insert(at, (*p, true));
+            order.insert(at, (*p, !p.is_netease()));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         Self {
@@ -132,6 +132,7 @@ impl Prefs {
     /// lyrics follow them. Only the song's own timing: the global offset and trims suit
     /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
     pub fn share(&self) {
+        crate::lyrics::set_netease_enabled(self.order.iter().any(|(p, on)| p.is_netease() && *on));
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
 
@@ -243,6 +244,15 @@ mod tests {
         let i = |q: Provider| p.order.iter().position(|(x, _)| *x == q).unwrap();
         assert!(i(Provider::LrclibSynced) < i(Provider::BLyricsRich));
         assert!(!p.order[i(Provider::BLyricsRich)].1);
+    }
+
+    #[test]
+    fn netease_starts_off_whether_or_not_an_order_was_saved() {
+        let saved = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,legato-synced,lrclib-plain".to_owned());
+        for p in [Prefs::load(&|_| None), Prefs::load(&saved)] {
+            assert!(p.order.iter().filter(|(x, _)| x.is_netease()).count() == 3);
+            assert!(p.order.iter().all(|(x, on)| *on != x.is_netease()));
+        }
     }
 
     #[test]

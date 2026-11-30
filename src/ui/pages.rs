@@ -1533,6 +1533,19 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library);
+        // The shelf's songs as one queue: the cards only play one each.
+        let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
+        if !songs.is_empty() {
+            ui.push_id(("a-lib-play", id), |ui| ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
+                    acts.push(Action::Play(songs.clone(), 0));
+                }
+                if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    acts.push(Action::Shuffle(songs));
+                }
+            }));
+        }
     }
     card_row(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts);
     card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);

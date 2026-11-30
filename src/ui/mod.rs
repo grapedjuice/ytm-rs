@@ -586,8 +586,9 @@ pub struct App {
     kept_pending: HashMap<String, crate::backend::KeptDownload>,
     /// Songs added while the list's check or confirmation was pending.
     kept_followup: HashMap<String, Vec<Track>>,
-    /// Cancelled runs and declined prompts wait for an explicit re-enable.
-    kept_cancelled: HashSet<String>,
+    /// Playlists just turned on, kept once their first download is checked (and, when
+    /// it's large, confirmed): until then they aren't saved as kept.
+    kept_asking: HashSet<String>,
     ratings: ratings::Ratings,
     rating_settings: ratings::Settings,
     selection: Selection,
@@ -1123,7 +1124,7 @@ impl App {
             kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             kept_pending: HashMap::new(),
             kept_followup: HashMap::new(),
-            kept_cancelled: HashSet::new(),
+            kept_asking: HashSet::new(),
             ratings: Default::default(),
             rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),

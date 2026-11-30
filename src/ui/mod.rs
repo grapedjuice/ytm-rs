@@ -12,6 +12,7 @@ mod bar_swipe;
 mod collections;
 mod colorpick;
 mod comments;
+mod related;
 mod dev;
 mod dialogs;
 mod find;
@@ -134,6 +135,7 @@ impl LibTab {
 pub enum NpTab {
     Lyrics,
     UpNext,
+    Related,
     Comments,
     /// Neither panel: just the artwork.
     Art,
@@ -1384,6 +1386,7 @@ impl App {
         // Dev hook: YTM_NP_TAB=comments|upnext|art opens that panel.
         match std::env::var("YTM_NP_TAB").as_deref() {
             Ok("comments") => app.np_tab = NpTab::Comments,
+            Ok("related") => app.np_tab = NpTab::Related,
             Ok("upnext") => app.np_tab = NpTab::UpNext,
             Ok("art") => app.np_tab = NpTab::Art,
             _ => {}

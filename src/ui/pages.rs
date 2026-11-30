@@ -629,7 +629,7 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
 }
 
 /// Translate standard browse labels while keeping YouTube's titles and filter params intact.
-fn browse_label(title: &str) -> &str {
+pub(super) fn browse_label(title: &str) -> &str {
     match title {
         "Moods & genres" => tr!("nav-mood-genres"),
         "Podcasts" => tr!("nav-podcasts"),

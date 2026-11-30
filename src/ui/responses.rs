@@ -416,6 +416,7 @@ impl App {
                 }
             }
             Resp::CommentsPage { token, page } => super::comments::on_page(&token, page),
+            Resp::Related { video_id, shelves } => super::related::on_page(&video_id, shelves),
             Resp::ArtistPicture { id, pic } => {
                 self.artist_pics.insert(id, pic);
             }

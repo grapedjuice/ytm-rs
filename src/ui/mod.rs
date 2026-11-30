@@ -239,6 +239,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Track),
     Radio(Track),
+    /// An album's, playlist's or artist's own mix: its first song, then the mix.
+    Mix(Track, String),
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),

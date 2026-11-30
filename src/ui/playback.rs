@@ -171,6 +171,36 @@ impl App {
         self.start_queue(played);
     }
 
+    /// A radio after `t`, which plays first; `mix`: a list's own mix (`Action::Mix`) rather
+    /// than `t`'s radio.
+    pub(super) fn start_radio(&mut self, t: Track, mix: Option<String>) {
+        if self.explicit_hidden(&t) {
+            return;
+        }
+        // Taken before the song starts: its autoplay top-up would ask for the song's own
+        // radio, and this one, a list's mix, wouldn't be asked for.
+        let pending = std::mem::replace(&mut self.radio_pending, true);
+        // Radio from the song playing: it goes on playing, and the radio replaces what
+        // was to come, as YouTube Music's Start radio does. Clicking its card (which
+        // starts a song's radio) does the same rather than starting it over.
+        let seed = if self.playing_song().is(&t.id) {
+            let Some(cur) = self.queue.keep_current() else {
+                self.radio_pending = pending;
+                return;
+            };
+            super::jam::queue_replaced(self, true);
+            self.queue_source = None;
+            cur
+        } else {
+            self.queue_source = None;
+            self.play_for_radio(t.clone());
+            t
+        };
+        if !pending {
+            self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix });
+        }
+    }
+
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
     pub(super) fn play_shuffled(&mut self, tracks: Vec<Track>, fill: Option<QueueFill>) {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|t| t.explicit);
@@ -193,7 +223,7 @@ impl App {
         }
         let Some(t) = self.current().cloned() else { return };
         self.smart_seed = Some(t.id.clone());
-        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true });
+        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None });
     }
 
     /// The queue was replaced (`played`): its song starts.
@@ -589,7 +619,7 @@ impl App {
             && let Some(t) = self.current().cloned()
         {
             self.radio_pending = true;
-            self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false });
+            self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false, mix: None });
         }
     }
 

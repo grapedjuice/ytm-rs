@@ -90,7 +90,8 @@ pub enum Req {
     Art { key: String, url: Option<String> },
     /// Radio seeded from a track (`seed`, its id); appended to the queue. `song_of`: the
     /// track, when it's a music video to play as its song: the song's radio is asked for.
-    Radio { seed: String, song_of: Option<Track>, smart: bool },
+    /// `mix`: a list's own mix to take the radio from instead of the seed's (see `ytm::radio`).
+    Radio { seed: String, song_of: Option<Track>, smart: bool, mix: Option<String> },
     /// A song's first page of comments (now playing's Comments panel).
     Comments { video_id: String },
     /// The next page of a comments list (more comments, a comment's replies, another
@@ -278,6 +279,8 @@ pub struct Collection {
     pub is_album: bool,
     /// Album's playlist ID for saving it to the account library.
     pub save_id: Option<String>,
+    /// The list's own mix, which its Radio button plays (see `ytm::radio`).
+    pub mix: Option<String>,
     pub title: String,
     pub subtitle: String,
     /// Album artists / playlist owner named in the subtitle, clickable.
@@ -374,6 +377,8 @@ pub struct ArtistPage {
     pub subscribed: bool,
     /// What subscribing takes; it isn't always the page's id.
     pub channel_id: Option<String>,
+    /// The artist's own mix, which its Radio button plays (see `ytm::radio`).
+    pub mix: Option<String>,
     /// When it was asked for: a subscribe change answered since outranks `subscribed`.
     pub asked: std::time::Instant,
     pub description: Option<String>,
@@ -1208,6 +1213,27 @@ impl Backend {
         });
     }
 
+    /// `from`'s radio, or the list's `mix`, without `from`, which plays already.
+    async fn radio(&self, from: &str, mix: Option<&str>, me: bool) -> anyhow::Result<Vec<Track>> {
+        let api = &self.api;
+        // Signed in, the account's own radio, as music.youtube.com plays it: it
+        // follows what the account listens to, so it isn't the same list each time.
+        let mut tracks = if me {
+            ytm::radio(api, from, mix, true, 50).await.unwrap_or_else(|e| {
+                log::info!("radio for {from}: signed in failed ({e:#}); asking signed out");
+                Vec::new()
+            })
+        } else {
+            Vec::new()
+        };
+        tracks.retain(|t| t.id != from);
+        if tracks.is_empty() {
+            tracks = ytm::radio(api, from, mix, false, 50).await?;
+            tracks.retain(|t| t.id != from);
+        }
+        Ok(tracks)
+    }
+
     /// The name of what's asked to play, and its songs.
     async fn tracks_of(&self, target: &Target, me: bool) -> anyhow::Result<(String, Vec<Track>)> {
         let api = &self.api;
@@ -1264,7 +1290,7 @@ impl Backend {
                 Req::Home(params) => Resp::Home(ytm::home(api, params.as_deref(), me).await?),
                 Req::HomeMore(token) => Resp::HomeMore(ytm::home_more(api, &token, me).await?),
                 Req::MoreQuickPicks(seed) => {
-                    let tracks = ytm::radio(api, &seed, me, 0).await?;
+                    let tracks = ytm::radio(api, &seed, None, me, 0).await?;
                     Resp::QuickPicksMore { seed, tracks }
                 }
                 Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
@@ -1390,28 +1416,24 @@ impl Backend {
                     });
                     Resp::Art { key, art }
                 }
-                Req::Radio { seed, song_of, smart } => {
+                Req::Radio { seed, song_of, smart, mix } => {
                     // A music video's radio is music videos; its song's is songs, as from the
                     // song itself. The lookup is shared with its play's (one per video).
                     let song = self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
                     let from = song.as_ref().map_or(&seed, |s| &s.id);
-                    // Signed in, the account's own radio, as music.youtube.com plays it: it
-                    // follows what the account listens to, so it isn't the same list each time.
-                    let mut tracks = if me {
-                        ytm::radio(api, from, true, 50).await.unwrap_or_else(|e| {
-                            log::info!("radio for {from}: signed in failed ({e:#}); asking signed out");
+                    // A list's mix it won't make (a private playlist signed out): the song's radio.
+                    let mut tracks = match mix.as_deref() {
+                        Some(mix) => self.radio(from, Some(mix), me).await.unwrap_or_else(|e| {
+                            log::info!("mix {mix}: {e:#}; playing {from}'s radio");
                             Vec::new()
-                        })
-                    } else {
-                        Vec::new()
+                        }),
+                        None => Vec::new(),
                     };
-                    // The radio starts with its seed, which is playing already.
-                    tracks.retain(|t| t.id != *from);
+                    let mix = mix.filter(|_| !tracks.is_empty());
                     if tracks.is_empty() {
-                        tracks = ytm::radio(api, from, false, 50).await?;
-                        tracks.retain(|t| t.id != *from);
+                        tracks = self.radio(from, None, me).await?;
                     }
-                    log::info!("radio for {from}: {} songs", tracks.len());
+                    log::info!("radio for {from}{}: {} songs", mix.map(|m| format!(" from {m}")).unwrap_or_default(), tracks.len());
                     Resp::Radio { seed, tracks, smart }
                 }
                 Req::Link { link, to } => {

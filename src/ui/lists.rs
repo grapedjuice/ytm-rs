@@ -738,6 +738,7 @@ mod tests {
             id: id.into(),
             is_album: false,
             save_id: None,
+            mix: None,
             title: String::new(),
             subtitle: String::new(),
             artists: vec![],

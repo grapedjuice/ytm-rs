@@ -416,6 +416,9 @@ impl App {
                 }
             }
             Resp::CommentsPage { token, page } => super::comments::on_page(&token, page),
+            Resp::Related { generation, epoch, shelves } => {
+                self.related.on_page(generation, epoch, self.backend.api().epoch(), shelves);
+            }
             Resp::ArtistPicture { id, pic } => {
                 self.artist_pics.insert(id, pic);
             }
@@ -1014,6 +1017,7 @@ impl App {
         }
         self.toast_after_unlike = None;
         self.ratings.reset();
+        self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
         self.channels = None;
         self.channels_asked = None;

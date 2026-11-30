@@ -93,6 +93,8 @@ pub enum Req {
     Radio { seed: String, song_of: Option<Track>, smart: bool },
     /// A song's first page of comments (now playing's Comments panel).
     Comments { video_id: String },
+    /// Related songs, playlists, and artists for a song (now playing's Related panel).
+    Related { video_id: String, generation: u64, epoch: u64 },
     /// The next page of a comments list (more comments, a comment's replies, another
     /// sort), from its `next` continuation token.
     CommentsPage { token: String },
@@ -181,6 +183,7 @@ impl Req {
             Req::Art { .. } => crate::tr!("discord-album-art"),
             Req::Radio { .. } => crate::tr!("ui-radio"),
             Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } => crate::tr!("player-comments"),
+            Req::Related { .. } => crate::tr!("player-related"),
             Req::Link { .. } => crate::tr!("link-open"),
             Req::PlayCollection { .. } => crate::tr!("settings-playback"),
             Req::Play { .. } => crate::tr!("settings-playback"),
@@ -210,7 +213,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
     }
 }
 
@@ -487,6 +490,8 @@ pub enum Resp {
     /// A comments response (`Req::Comments`, `CommentsPage` or `CommentAction`) by its tag;
     /// `None`: it failed.
     CommentsPage { token: String, page: Option<serde_json::Value> },
+    /// Related shelves for this request generation and account epoch. `None` means it failed.
+    Related { generation: u64, epoch: u64, shelves: Option<Vec<crate::model::Shelf>> },
     /// Or why it can't be opened.
     Link { link: Link, to: LinkUse, found: Result<LinkTo, String> },
     /// What was asked to play (a `Req::PlayCollection`), its name, and its songs.
@@ -562,6 +567,7 @@ impl Resp {
                 | Resp::Artist(_)
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
+                | Resp::Related { .. }
         )
     }
 
@@ -1332,6 +1338,16 @@ impl Backend {
                         log::warn!("comments for {video_id}: {e:#}");
                     }
                     Resp::CommentsPage { token: format!("video:{video_id}"), page: page.ok() }
+                }
+                Req::Related { video_id, generation, epoch } => {
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    let shelves = ytm::related(api, &video_id, me).await;
+                    if let Err(e) = &shelves {
+                        log::warn!("related for {video_id}: {e:#}");
+                    }
+                    Resp::Related { generation, epoch, shelves: shelves.ok() }
                 }
                 Req::CommentAction { endpoint, body, tag } => {
                     // As the account: only ever from a click (Comment, Reply, the thumb).

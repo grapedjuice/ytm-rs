@@ -760,6 +760,10 @@ pub struct App {
     /// Transpose, in semitones, from the speed button's card: the pitch without the
     /// tempo (not saved: 0 each launch, like the speed).
     transpose: i32,
+    /// The reverb, 0 (off) to 100: not saved either, so it's never left on unnoticed
+    /// for every song. Its room is saved, as a taste.
+    reverb: u8,
+    reverb_room: crate::audio::reverb::RoomSize,
     /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
     /// The sleep timer, when it's set (not saved).
@@ -1275,6 +1279,8 @@ impl App {
             speed: 1.0,
             keep_pitch: get("keep_pitch").is_none_or(|v| v == "1"),
             transpose: 0,
+            reverb: 0,
+            reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
             segment_skipped: f64::NEG_INFINITY,
             ab_loop: None,
@@ -2545,6 +2551,7 @@ impl eframe::App for App {
         storage.set_string("balance", self.stereo.balance.to_string());
         storage.set_string("tempo", b(self.tempo_on));
         storage.set_string("keep_pitch", b(self.keep_pitch));
+        storage.set_string("reverb_room", self.reverb_room.key().to_owned());
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("show_trans", b(self.show_trans));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));

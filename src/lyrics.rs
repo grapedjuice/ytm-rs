@@ -668,12 +668,15 @@ fn netease_titles(title: &str) -> Vec<String> {
     const VERSION_WORDS: &[&str] =
         &["live", "remix", "mix", "edit", "slowed", "sped", "speed", "nightcore", "daycore", "reverb", "acoustic", "instrumental", "inst", "version", "ver", "cover", "demo", "karaoke"];
     let mut out = vec![netease_norm(title)];
-    let t = title.trim_end();
-    if let Some(open) = t.rfind(['(', '[', '（'])
-        && t.ends_with([')', ']', '）'])
+    // In one width, so "（Ｌｉｖｅ）" reads as "(Live)".
+    let t: String = title.nfkc().collect();
+    let t = t.trim_end();
+    if let Some(open) = t.rfind(['(', '['])
+        && t.ends_with([')', ']'])
     {
         let (base, inner) = (&t[..open], t[open..].to_lowercase());
-        let version = inner.split(|c: char| !c.is_alphanumeric()).any(|w| VERSION_WORDS.contains(&w));
+        let version = inner.split(|c: char| !c.is_alphanumeric()).any(|w| VERSION_WORDS.contains(&w))
+            || ["版", "现场", "現場", "伴奏", "翻唱"].iter().any(|w| inner.contains(w));
         if !version && base.chars().any(|c| c.is_alphabetic() && !c.is_ascii()) {
             out.push(netease_norm(base));
         }
@@ -689,7 +692,8 @@ fn netease_titles(title: &str) -> Vec<String> {
 /// match, the length be within a second, and every such hit be by the same artist.
 fn netease_match(hits: &Value, title: &str, artist: &str, duration: u32) -> Option<u64> {
     let titles = netease_titles(title);
-    let latin = |s: &str| s.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_ascii());
+    // Latin letters, accented ones too.
+    let latin = |s: &str| s.chars().filter(|c| c.is_alphabetic()).all(|c| c.is_ascii() || matches!(c, '\u{C0}'..='\u{24F}' | '\u{1E00}'..='\u{1EFF}'));
     let (artist_latin, artist) = (latin(artist), netease_norm(artist));
     if titles.is_empty() || artist.is_empty() {
         return None;
@@ -734,11 +738,17 @@ fn netease_songwriters(text: &str) -> Vec<String> {
     dedup(credits.flat_map(|c| writers_on(&c)).chain(lrc_songwriters(text)).collect())
 }
 
+/// A `yrc` time in ms, if a song could have it (up to a day).
+fn yrc_ms(s: &str) -> Option<i32> {
+    s.trim().parse().ok().filter(|ms| (0..=86_400_000).contains(ms))
+}
+
 /// `(start,dur,0)`: a `yrc` word's timing in ms, and what follows it.
 fn yrc_stamp(s: &str) -> Option<(i32, i32, &str)> {
     let (inner, after) = s.strip_prefix('(')?.split_once(')')?;
-    let mut n = inner.split(',').map(|n| n.trim().parse::<i32>());
-    let (Some(Ok(start)), Some(Ok(dur)), Some(Ok(_)), None) = (n.next(), n.next(), n.next(), n.next()) else { return None };
+    let mut n = inner.split(',');
+    let (Some(start), Some(dur), Some(flag), None) = (n.next().and_then(yrc_ms), n.next().and_then(yrc_ms), n.next(), n.next()) else { return None };
+    flag.trim().parse::<i32>().ok()?;
     Some((start, dur, after))
 }
 
@@ -747,7 +757,7 @@ fn parse_yrc(text: &str, song_ms: i32) -> Vec<Line> {
     let mut lines = Vec::new();
     for raw in text.lines() {
         let Some((head, mut rest)) = raw.trim().strip_prefix('[').and_then(|r| r.split_once(']')) else { continue };
-        let Some((Ok(start), Ok(dur))) = head.split_once(',').map(|(s, d)| (s.trim().parse::<i32>(), d.trim().parse::<i32>())) else { continue };
+        let Some((Some(start), Some(dur))) = head.split_once(',').map(|(s, d)| (yrc_ms(s), yrc_ms(d))) else { continue };
         let mut parts: Vec<Part> = Vec::new();
         while let Some(c) = rest.chars().next() {
             if let Some((start, dur, after)) = yrc_stamp(rest) {
@@ -769,52 +779,68 @@ fn parse_yrc(text: &str, song_ms: i32) -> Vec<Line> {
     insert_instrumentals(lines, song_ms)
 }
 
-/// The line of `lines` nearest `at`, if one starts within `within` ms of it.
-fn nearest(lines: &[Line], at: i32, within: u32) -> Option<&Line> {
-    lines.iter().filter(|l| l.start.abs_diff(at) <= within).min_by_key(|l| l.start.abs_diff(at))
+/// A line with words to sing.
+fn sung(l: &Line) -> bool {
+    !l.instrumental && !l.text.trim().is_empty()
+}
+
+/// Puts each line of a translation (or with `roman`, a romanization) on the sung line
+/// starting nearest it, within 80 ms. A line takes one, and the nearest line gets it.
+fn attach_extras(lines: &mut [Line], extras: &[Line], roman: bool) {
+    for e in extras {
+        let near = lines.iter().enumerate().filter(|(_, l)| sung(l) && l.start.abs_diff(e.start) <= 80).min_by_key(|(_, l)| l.start.abs_diff(e.start));
+        let Some(i) = near.map(|(i, _)| i) else { continue };
+        let line = &mut lines[i];
+        if line.text == e.text {
+            continue;
+        }
+        if roman {
+            line.romanization.get_or_insert_with(|| e.text.clone());
+        } else if line.translations.is_empty() {
+            line.translations.push(("zh-Hans".to_owned(), e.text.clone()));
+        }
+    }
 }
 
 /// NetEase's lyrics in every timing it has: word-timed (`yrc`), by line (`lrc`), or as
 /// plain text when its `lrc` has no times. Its translation (`tlyric`, into Chinese) and
-/// romanization (`romalrc`) are LRC tracks of their own, stamped like `lrc`'s lines.
+/// romanization (`romalrc`) are LRC tracks of their own, stamped like `lrc`'s lines;
+/// `ytlrc` and `yromalrc` are the same, stamped like `yrc`'s.
 fn netease_lyrics(value: &Value, song_ms: i32) -> Vec<Lyrics> {
     let text = |k: &str| value[k]["lyric"].as_str().unwrap_or_default();
     // The credit lines are JSON; the rest is LRC.
     let lrc_only = |t: &str| t.lines().filter(|l| !l.trim_start().starts_with('{')).collect::<Vec<_>>().join("\n");
     let extra = |k: &str| parse_lrc(&lrc_only(text(k)), song_ms).into_iter().filter(|l| !l.text.trim().is_empty()).collect::<Vec<_>>();
-    let (translation, roman) = (extra("tlyric"), extra("romalrc"));
     let writers = netease_songwriters(&format!("{}\n{}", text("lrc"), text("yrc")));
     let mut lines = parse_lrc(&lrc_only(text("lrc")), song_ms);
     lines.retain(|l| !netease_notice(&l.text));
-    for line in lines.iter_mut().filter(|l| !l.instrumental && !l.text.trim().is_empty()) {
-        if let Some(t) = nearest(&translation, line.start, 80)
-            && t.text != line.text
-        {
-            line.translations.push(("zh-Hans".to_owned(), t.text.clone()));
-        }
-        if let Some(r) = nearest(&roman, line.start, 80)
-            && r.text != line.text
-        {
-            line.romanization = Some(r.text.clone());
-        }
-    }
+    attach_extras(&mut lines, &extra("tlyric"), false);
+    attach_extras(&mut lines, &extra("romalrc"), true);
     let mut out = Vec::new();
-    // `yrc` lines are timed a little differently from `lrc`'s: when both have as many sung
-    // lines, they're the same lines in order; otherwise the nearest within a second.
     let mut words = parse_yrc(text("yrc"), song_ms);
-    let sung = |l: &Line| !l.instrumental && !l.text.trim().is_empty();
+    attach_extras(&mut words, &extra("ytlrc"), false);
+    attach_extras(&mut words, &extra("yromalrc"), true);
+    // Without those, a `yrc` line takes the extras of `lrc`'s line with the same words: in
+    // order when both have the same lines, else the nearest within a second, as `yrc` is
+    // timed a little differently.
+    let same = |a: &Line, b: &Line| netease_norm(&a.text) == netease_norm(&b.text);
     let by_line: Vec<&Line> = lines.iter().filter(|l| sung(l)).collect();
-    let in_order = by_line.len() == words.iter().filter(|l| sung(l)).count();
-    for (i, line) in words.iter_mut().filter(|l| sung(l)).enumerate() {
-        let from = if in_order { Some(by_line[i]) } else { nearest(&lines, line.start, 1000) };
-        if let Some(from) = from {
+    let word_lines: Vec<&mut Line> = words.iter_mut().filter(|l| sung(l)).collect();
+    let in_order = by_line.len() == word_lines.len() && by_line.iter().zip(&word_lines).all(|(a, b)| same(a, b));
+    for (i, line) in word_lines.into_iter().enumerate() {
+        let near = || by_line.iter().copied().filter(|l| same(l, line) && l.start.abs_diff(line.start) <= 1000).min_by_key(|l| l.start.abs_diff(line.start));
+        let Some(from) = (if in_order { Some(by_line[i]) } else { near() }) else { continue };
+        if line.translations.is_empty() {
             line.translations = from.translations.clone();
+        }
+        if line.romanization.is_none() {
             line.romanization = from.romanization.clone();
         }
     }
     out.extend(Lyrics::new(Provider::NeteaseWord, words, None, writers.clone()));
     // An untimed `lrc` comes as bare lines, or every line at one time.
-    if lines.windows(2).any(|w| w[0].start != w[1].start) || (lines.len() == 1 && lines[0].start > 0) {
+    let starts: Vec<i32> = lines.iter().filter(|l| sung(l)).map(|l| l.start).collect();
+    if starts.windows(2).any(|w| w[0] != w[1]) || (starts.len() == 1 && starts[0] > 0) {
         out.extend(Lyrics::new(Provider::NeteaseSynced, lines, None, writers));
     } else {
         let plain = if lines.is_empty() { parse_plain(&lrc_only(text("lrc"))) } else { lines.into_iter().map(|l| Line { text: l.text, ..Default::default() }).collect() };
@@ -1867,6 +1893,45 @@ mod netease_tests {
         assert_eq!(plain[0].lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>(), ["First line", "Second line"]);
         assert!(netease_lyrics(&json!({"lrc": {"lyric": "[00:00.00] 纯音乐，请欣赏\n"}}), 5000).is_empty());
         assert!(netease_lyrics(&json!({"nolyric": true}), 5000).is_empty());
+        // A closing empty stamp doesn't make lines all at one time synced.
+        let one_time = netease_lyrics(&json!({"lrc": {"lyric": "[00:00.00]First\n[00:00.00]Second\n[00:30.00]"}}), 40000);
+        assert_eq!(one_time.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::NeteasePlain]);
+    }
+
+    #[test]
+    fn netease_versions_and_artists_in_the_same_script_stay_apart() {
+        let found = json!([{"name": "晴天", "ar": [{"name": "周杰伦", "alias": ["Jay Chou"]}], "dt": 269000, "id": 1}]);
+        assert_eq!(netease_match(&found, "晴天 (Ｓｌｏｗｅｄ)", "Jay Chou", 269000), None);
+        assert_eq!(netease_match(&found, "晴天（现场版）", "Jay Chou", 269000), None);
+        let lemon = json!([{"name": "Lemon", "ar": [{"name": "Béatrice"}], "dt": 256000, "id": 1}]);
+        assert_eq!(netease_match(&lemon, "Lemon", "Alice", 256000), None);
+    }
+
+    #[test]
+    fn netease_extras_go_on_one_line_each() {
+        let document = json!({
+            "lrc": {"lyric": "[00:01.000]Yes\n[00:01.060]No\n[00:03.000]Maybe"},
+            "tlyric": {"lyric": "[00:01.000]是"}
+        });
+        let lines = &netease_lyrics(&document, 5000)[0].lines;
+        assert_eq!(lines.iter().map(|l| l.translations.len()).collect::<Vec<_>>(), [1, 0, 0]);
+    }
+
+    #[test]
+    fn netease_word_timed_lines_take_extras_only_from_the_same_line() {
+        let document = json!({
+            "lrc": {"lyric": "[00:01.00]A\n[00:02.00]B\n[00:03.00]C"},
+            "tlyric": {"lyric": "[00:01.00]甲\n[00:02.00]乙\n[00:03.00]丙"},
+            "yrc": {"lyric": "[1000,500](1000,500,0)A\n[3000,500](3000,500,0)C\n[4000,500](4000,500,0)D\n[2147483647,1](2147483647,1,0)x"}
+        });
+        let words = &netease_lyrics(&document, 6000)[0];
+        assert_eq!(words.provider, Provider::NeteaseWord);
+        let got: Vec<(&str, Option<&str>)> = words.lines.iter().filter(|l| sung(l)).map(|l| (l.text.as_str(), l.translations.first().map(|t| t.1.as_str()))).collect();
+        assert_eq!(got, [("A", Some("甲")), ("C", Some("丙")), ("D", None)]);
+        // Its own timed translation comes first.
+        let mut own = document.clone();
+        own["ytlrc"] = json!({"lyric": "[00:01.00]子"});
+        assert_eq!(netease_lyrics(&own, 6000)[0].lines.iter().find(|l| l.text == "A").unwrap().translations[0].1, "子");
     }
 
 }

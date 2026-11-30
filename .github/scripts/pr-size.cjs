@@ -10,7 +10,7 @@ const SIZES = [
   ['size: XXL', Infinity],
 ];
 
-// Lines nobody reviews by hand: lockfiles, translations synced from Crowdin
+// Lines nobody reviews by hand: lockfiles, translations into other languages
 // (en-US is written by hand, so it counts), and the site's vendored scripts.
 function skipped(path) {
   return (

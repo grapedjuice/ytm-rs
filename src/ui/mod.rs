@@ -243,6 +243,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Track),
     Radio(Track),
+    /// Its length and credits, in a dialog.
+    SongInfo(Track),
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
@@ -344,6 +346,16 @@ enum Dialog {
     /// `info` until it loads; `busy` while a change is on its way; `confirm_off` asks
     /// before turning collaboration off (that removes the collaborators).
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
+    /// A song's length and credits (`track`).
+    SongInfo { track: Track, credits: SongCredits },
+}
+
+/// Song info's credits: none to ask for (an upload), on their way, or as they came.
+enum SongCredits {
+    None,
+    Loading,
+    Loaded(Vec<crate::ytm::Credit>),
+    Failed,
 }
 
 #[derive(Default, PartialEq, Eq)]

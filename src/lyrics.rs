@@ -405,7 +405,7 @@ impl Client {
             }
             form.push(("alwaysFetchMetadata", "false".to_owned()));
             form.push(("token", jwt.clone()));
-            let resp = self.http.post(format!("{API}v2/lyrics")).form(&form).timeout(Duration::from_secs(20)).send().await?;
+            let resp = self.http.post(format!("{API}v2/lyrics")).header(reqwest::header::USER_AGENT, concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/ytm-rs)")).form(&form).timeout(Duration::from_secs(20)).send().await?;
             if resp.status() == reqwest::StatusCode::FORBIDDEN && attempt == 0 {
                 jwt = self.token(true).await?;
                 continue;

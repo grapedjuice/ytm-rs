@@ -188,7 +188,10 @@ impl App {
     /// counts: one from before a sign-in change or a deletion is dropped.
     pub(super) fn collection_in(&mut self, load: u64, c: Collection, more: bool) {
         let id = c.id.clone();
-        let keep = self.keep_lists();
+        let mut keep = self.keep_lists();
+        if self.keeps_downloaded(&id) {
+            keep.push(id.clone());
+        }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
         if self.page_list() == Some(id.as_str()) {
@@ -218,8 +221,11 @@ impl App {
 
     /// A playlist's next page: onto the kept copy, and onto the queue when that was played
     /// before all of it was in. An empty last one also ends a load that failed.
-    pub(super) fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
-        let keep = self.keep_lists();
+    pub(super) fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool) {
+        let mut keep = self.keep_lists();
+        if self.keeps_downloaded(&id) {
+            keep.push(id.clone());
+        }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
         if id == LIKED_MUSIC {
@@ -227,6 +233,9 @@ impl App {
                 self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
             }
             log::debug!("hearts: {} liked", self.liked.len());
+        }
+        if failed {
+            self.lists.load_failed(&id, load);
         }
         self.fill_queue(&id, load, page.tracks, more);
         if let Some(done) = page.done {
@@ -239,7 +248,7 @@ impl App {
     /// failed before anything came leaves its page with the retry.
     fn load_done(&mut self, id: &str, done: Done) {
         match done {
-            Done::Kept if self.keeps_downloaded(id) => self.download_all_kept(id),
+            Done::Kept if self.keeps_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}
             Done::Reload(s) => self.start_load(s),
             Done::NotKept => {
@@ -264,6 +273,8 @@ impl App {
     /// each time it loads (at launch, and when it's opened or changed), those that joined
     /// it since. Stopping keeps what's downloaded.
     pub(super) fn keep_downloaded(&mut self, id: &str, on: bool) {
+        self.cancel_kept_request(id);
+        self.kept_cancelled.remove(id);
         if id == LIKED_MUSIC {
             self.download_liked = on;
         } else {
@@ -274,6 +285,8 @@ impl App {
         }
         if on {
             self.download_all_kept(id);
+        } else {
+            self.forget_offline_playlist(id);
         }
         self.toast(if on { crate::tr!("status-kept-downloaded") } else { crate::tr!("status-not-kept-downloaded") });
     }
@@ -292,9 +305,13 @@ impl App {
     /// A list kept downloaded: its songs not downloaded yet, once all of it is in (asked
     /// for when it isn't).
     pub(super) fn download_all_kept(&mut self, id: &str) {
-        match self.lists.get(id).filter(|_| !self.receiving(id)) {
+        if !self.keeps_downloaded(id) {
+            return;
+        }
+        match self.lists.get(id).filter(|o| o.complete && !self.receiving(id)) {
             Some(o) => {
                 let tracks = o.c.tracks.clone();
+                self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),
@@ -302,27 +319,61 @@ impl App {
         }
     }
 
-    /// Download `tracks` of the list `id` kept downloaded (just liked, or all of it) as its
-    /// run: those not downloaded yet and not queued for it since launch.
+    pub(super) fn pause_kept_download(&mut self, id: &str) {
+        self.cancel_kept_request(id);
+        if self.keeps_downloaded(id) {
+            self.kept_cancelled.insert(id.to_owned());
+        }
+    }
+
+    fn cancel_kept_request(&mut self, id: &str) {
+        if let Some(pending) = self.kept_pending.remove(id) {
+            pending.cancel();
+        }
+        self.download_confirmations.cancel_kept(id);
+        self.kept_followup.remove(id);
+    }
+
+    pub(super) fn kept_download_checked(&mut self, kept: crate::backend::KeptDownload) {
+        let id = &kept.id;
+        if self.kept_pending.get(id).is_some_and(|p| p.same(&kept))
+            && !self.download_confirmations.contains_kept(id)
+        {
+            self.kept_pending.remove(id);
+            if let Some(tracks) = self.kept_followup.remove(id) {
+                self.download_kept(id, &tracks);
+            }
+        }
+    }
+
+    /// The backend checks its queue and the files before deciding what still needs to go.
     fn download_kept(&mut self, id: &str, tracks: &[Track]) {
-        if !self.keeps_downloaded(id) {
+        if !self.keeps_downloaded(id) || self.kept_cancelled.contains(id) || tracks.is_empty() {
             return;
         }
-        let todo: Vec<Track> = crate::downloads::not_listed(tracks).into_iter().filter(|t| self.kept_queued.insert((id.to_owned(), t.id.clone()))).collect();
-        if todo.is_empty() {
+        if self.kept_pending.contains_key(id) {
+            self.kept_followup.entry(id.to_owned()).or_default().extend_from_slice(tracks);
             return;
         }
+        let mut check = self.kept_followup.remove(id).unwrap_or_default();
+        check.extend_from_slice(tracks);
         // Its own title, as when it's downloaded from its page: the same folder, with that setting on.
         let title = match self.lists.get(id) {
             Some(o) => o.c.title.clone(),
             None if id == LIKED_MUSIC => crate::tr!("nav-liked-songs").to_owned(),
             None => String::new(),
         };
-        log::info!("download {id}, kept downloaded: {} to download", todo.len());
+        log::debug!("download {id}, kept downloaded: checking {} tracks", tracks.len());
         // Another playlist asks first when it's a large download, as from its page; the few
         // songs that join it later don't. Liked Music's setting is the asking.
         let confirmed = id == LIKED_MUSIC;
-        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(todo), confirmed });
+        self.request_kept_download(id, title, check, confirmed);
+    }
+
+    pub(super) fn request_kept_download(&mut self, id: &str, title: String, tracks: Vec<Track>, confirmed: bool) {
+        let kept = crate::backend::KeptDownload::new(id);
+        self.kept_pending.insert(id.to_owned(), kept.clone());
+        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(tracks), confirmed, kept: Some(kept) });
     }
 
     /// The kept albums and playlists not to drop for room: the page on screen and what's playing.

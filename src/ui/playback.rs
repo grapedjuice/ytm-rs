@@ -523,7 +523,7 @@ impl App {
         // A carried song version goes with its music video, which plays if the song won't.
         let song_of = if carried.is_none() && (at.is_zero() || swap) { self.song_of(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at, report, song_of, song: carried });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(at);

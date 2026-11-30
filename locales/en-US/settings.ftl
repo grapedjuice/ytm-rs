@@ -508,6 +508,7 @@ settings-search = Search
 settings-shortcut-find-in-list = Find in a song list
 settings-shift = Shift
 settings-lyrics-and-now-playing = Lyrics and now playing
+settings-shortcut-queue = Show / hide the queue
 settings-shortcut-full-screen = Full screen in now playing: the lyrics, or a video
 settings-shortcut-video-fill = A full screen video: fill the screen, or fit it
 settings-mini-player-on-off = Mini player on / off

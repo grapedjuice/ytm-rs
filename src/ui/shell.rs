@@ -1571,6 +1571,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     player_bar(app, &mut bar, now);
 }
 
+/// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones".
 fn tempo_parts(speed: f32, transpose: i32) -> impl Iterator<Item = String> {
     use super::pages as p;
     [
@@ -1579,17 +1580,16 @@ fn tempo_parts(speed: f32, transpose: i32) -> impl Iterator<Item = String> {
     ].into_iter().flatten()
 }
 
-/// Opens the speed and transpose sliders. The same offsets light the icon and fill its tooltip.
+/// The player bar's speed button: an icon, lit (with the dot under it) when the speed or
+/// pitch isn't normal, and its tooltip says what's set. Opens sliders for both.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
-    let (speed, transpose) = if jam { (1.0, 0) } else { (app.speed, app.transpose) };
-    let mut parts = tempo_parts(speed, transpose).peekable();
-    let changed = parts.peek().is_some();
+    let changed = !jam && app.tempo_changed();
     let name = crate::tr!("settings-speed-pitch");
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
             if changed {
-                let details = parts.collect::<Vec<_>>().join(" · ");
+                let details = tempo_parts(app.speed, app.transpose).collect::<Vec<_>>().join(" · ");
                 ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
             } else {
                 ui.label(name);
@@ -1602,7 +1602,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
     }
     widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
     let color = theme::with_alpha(if changed { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
-    super::vector::lucide(ui, super::vector::SLIDERS, r.center(), size, color);
+    super::vector::lucide(ui, super::vector::SLIDERS_HORIZONTAL, r.center(), size, color);
     if changed {
         ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
     }
@@ -1622,14 +1622,14 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             ui.add_space(6.0);
         }
         ui.add_enabled_ui(!jam, |ui| {
-            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(speed), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
+            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(app.speed), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
             let mut transpose = app.transpose as f32;
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
             app.transpose = transpose.round() as i32;
             // Always there, so the card keeps its size while the sliders move.
             widgets::menu_divider(ui);
-            let normal = tempo_parts(app.speed, app.transpose).next().is_none();
+            let normal = !app.tempo_changed();
             ui.add_enabled_ui(!normal, |ui| {
                 if normal {
                     ui.multiply_opacity(0.4);

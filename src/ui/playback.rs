@@ -630,6 +630,11 @@ impl App {
         self.audio.set_pitch(if normal { 0 } else { self.transpose });
     }
 
+    /// Speed or transpose moved off normal.
+    pub(super) fn tempo_changed(&self) -> bool {
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0
+    }
+
     pub(crate) fn set_crossfade(&mut self) {
         if self.crossfade {
             self.clear_staged();

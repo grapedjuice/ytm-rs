@@ -5,7 +5,7 @@
 //! Each mode keeps its own place: the full window goes back to exactly where it was
 //! (maximized again if it was), and the strip reopens where it was last moved. Places
 //! are kept in physical pixels with the monitor's scale, so they survive moving between
-//! monitors with different scaling. Launching always opens the full window: closed in
+//! monitors with different scaling. The full window is the default at launch: closed in
 //! the mini player, the app saves the full window's place for next time.
 //!
 //! On Windows the app draws the strip's window buttons itself (see `titlebar`). Elsewhere
@@ -46,6 +46,17 @@ const CREDIT_SECS: f64 = 6.0;
 /// would take the clicks meant for what's around the pill.
 const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
+const HOVER_REST: Vec2 = vec2(176.0, 42.0);
+const HOVER_OPEN: f64 = 0.22;
+const HOVER_CLOSE: f64 = 0.28;
+
+type Taskbar = Box<dyn Fn(bool) + Send + Sync>;
+static TASKBAR: std::sync::OnceLock<Taskbar> = std::sync::OnceLock::new();
+
+#[cfg(windows)]
+pub fn set_taskbar_callback(callback: impl Fn(bool) + Send + Sync + 'static) {
+    let _ = TASKBAR.set(Box::new(callback));
+}
 const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;
 /// As wide as the open pill, so it only grows up or down.
@@ -274,9 +285,37 @@ pub fn pill_active() -> bool {
 /// The pill `width` wide in the window `r`, set against its right edge so it grows to the
 /// left and stays in the corner it's placed in. `low`: at the window's bottom, which a card
 /// opening upwards has lifted.
-fn pill_rect(r: Rect, width: f32, low: bool) -> Rect {
+fn pill_rect(r: Rect, size: Vec2, low: bool, centered: bool) -> Rect {
     let top = if low { r.bottom() - 1.0 - PILL_HEIGHT } else { r.top() + 1.0 };
-    Rect::from_min_size(pos2(r.right() - 1.0 - width, top), vec2(width, PILL_HEIGHT))
+    let x = if centered { r.center().x - size.x / 2.0 } else { r.right() - 1.0 - size.x };
+    let y = top + (PILL_HEIGHT - size.y) / 2.0;
+    Rect::from_min_size(pos2(x, y), size)
+}
+
+#[derive(Default)]
+struct HoverCard {
+    since: Option<f64>,
+    blocked: bool,
+}
+
+impl HoverCard {
+    fn tick(&mut self, now: f64, over: bool, open: bool) -> Option<f64> {
+        if !over {
+            self.blocked = false;
+        }
+        if over == open || self.blocked {
+            self.since = None;
+            return None;
+        }
+        let since = *self.since.get_or_insert(now);
+        let delay = if open { HOVER_CLOSE } else { HOVER_OPEN };
+        Some((since + delay - now).max(0.0))
+    }
+
+    fn dismiss(&mut self) {
+        self.since = None;
+        self.blocked = true;
+    }
 }
 
 /// The card in the window `r` (the card's window).
@@ -469,6 +508,10 @@ pub struct Mini {
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
+    pub hover_card: bool,
+    pub start_in_pill: bool,
+    startup_pill: bool,
+    hover: HoverCard,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
@@ -550,8 +593,15 @@ pub struct Mini {
 
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let hover_card = CARD && get("mini_hover_card").is_some_and(|v| v == "1");
+        let start_in_pill = get("mini_start_in_pill").is_some_and(|v| v == "1");
+        let key = if pill_active() && hover_card { "mini_hover_window" } else { place_key() };
         Mini {
             on: false,
+            hover_card,
+            start_in_pill,
+            startup_pill: pill_active() && start_in_pill,
+            hover: HoverCard::default(),
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
@@ -571,10 +621,12 @@ impl Mini {
             lyric_h: 0.0,
             volume_at: f64::NEG_INFINITY,
             chrome_at: f64::NEG_INFINITY,
-            place: get(place_key()).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
+            place: get(key).and_then(|v| serde_json::from_str::<Place>(&v).ok()).map(|p| {
                 // A pill saved narrower (before it had the card's button) keeps its right
                 // edge, so one in the corner doesn't reopen partly off the screen.
-                let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
+                let x = if pill_active() {
+                    p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom * if hover_card { 0.5 } else { 1.0 }
+                } else { p.x };
                 clamp_size(Place { x, ..p })
             }),
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
@@ -673,6 +725,7 @@ impl Mini {
     /// for which [`Mini::lift`] moves the window up once it's grown.
     fn set_card(&mut self, ctx: &egui::Context, on: bool) {
         self.card = on;
+        self.hover.since = None;
         if on {
             self.card_at = ctx.input(|i| i.time);
         }
@@ -683,6 +736,27 @@ impl Mini {
         self.tall = true;
         self.limits(ctx, true);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(CARD_WINDOW));
+    }
+
+    fn dismiss_card(&mut self, ctx: &egui::Context) {
+        self.hover.dismiss();
+        self.set_card(ctx, false);
+    }
+
+    pub fn set_hover_card(&mut self, on: bool) {
+        self.hover_card = on;
+        if pill_active() {
+            self.place = None;
+        }
+    }
+
+    pub fn start_if_requested(&mut self, ctx: &egui::Context, visible: bool) {
+        if self.startup_pill && (!visible || Place::current(ctx).is_some()) {
+            self.startup_pill = false;
+            if visible {
+                self.request(true);
+            }
+        }
     }
 
     /// Whether the card would open upwards from the pill's window where it is now: unless
@@ -724,6 +798,8 @@ impl Mini {
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
+        storage.set_string("mini_hover_card", if self.hover_card { "1" } else { "0" }.into());
+        storage.set_string("mini_start_in_pill", if self.start_in_pill { "1" } else { "0" }.into());
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
@@ -731,7 +807,7 @@ impl Mini {
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
-        let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
+        let strip_key = if pill_active() && self.hover_card { "mini_hover_window" } else { place_key() };
         for (key, place) in [(strip_key, &self.place), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
                 storage.set_string(key, serde_json::to_string(p).unwrap_or_default());
@@ -839,6 +915,7 @@ impl Mini {
         // The window's title follows (`App::sync_title`).
         let mut step = Step::Resize;
         self.card = false;
+        self.hover = HoverCard::default();
         if to_mini {
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
@@ -944,6 +1021,11 @@ impl Mini {
         // The pill has no frame of its own, on any system.
         let frame = if to_mini && pill_now() { Vec2::ZERO } else { frame };
         if pill_now() {
+            if self.hover_card && std::env::var_os("YTM_BACKGROUND").is_none()
+                && let Some(set) = TASKBAR.get()
+            {
+                set(to_mini);
+            }
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
@@ -963,7 +1045,13 @@ impl Mini {
                     let area = (self.screens.work_area)()
                         .or_else(|| here.map(|h| h.rect_px(frame)))
                         .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
-                    corner_place(area, frame, scale, ctx.zoom_factor())
+                    if pill_now() && self.hover_card {
+                        let mut p = centered(area, PILL_WINDOW, frame, scale, ctx.zoom_factor());
+                        p.y = (area.top() + MARGIN * scale).round();
+                        p
+                    } else {
+                        corner_place(area, frame, scale, ctx.zoom_factor())
+                    }
                 }
             };
             set_level(ctx, self.pinned);
@@ -1223,7 +1311,24 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
     if app.mini.card && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
-        app.mini.set_card(&ctx, false);
+        app.mini.dismiss_card(&ctx);
+    }
+    let hover_card = app.mini.hover_card && CARD;
+    if hover_card {
+        let active_rect = if app.mini.card {
+            card_rect(r).union(pill_rect(r, HOVER_REST, app.mini.lifted, true))
+        } else {
+            pill_rect(r, HOVER_REST, app.mini.lifted, true)
+        };
+        let over = ctx.input(|i| i.pointer.hover_pos().is_some_and(|p| active_rect.contains(p)));
+        let held = app.mini.card && (ctx.input(|i| i.pointer.any_down()) || now < app.mini.card_at + 0.35);
+        if let Some(wait) = app.mini.hover.tick(now, over || held, app.mini.card) {
+            if wait == 0.0 {
+                app.mini.set_card(&ctx, !app.mini.card);
+            } else {
+                ctx.request_repaint_after(Duration::from_secs_f64(wait));
+            }
+        }
     }
     let card_on = app.mini.card;
     // A seek dragged in the card ends with it; the arrow keys' (`seek_wheel`) goes on.
@@ -1258,8 +1363,9 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let low = app.mini.lifted;
     let width_id = egui::Id::unique("pill-width");
-    let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low).contains(p));
+    let rest = if hover_card { HOVER_REST } else { vec2(PILL_REST, PILL_HEIGHT) };
+    let was = ctx.data(|d| d.get_temp::<Vec2>(width_id)).unwrap_or(rest);
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low, hover_card).contains(p));
     // The keyboard opens it too, or Tab would land on buttons nobody can see.
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
@@ -1275,11 +1381,11 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let credit = app.mini.lyrics && pill_credit(app).is_some();
     let open = theme::anim_bool(&ctx, "pill-open", active || toast.is_some() || extended || credit, 0.18);
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
-    let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
-    ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, low), card_rect(r));
+    let size = rest + (vec2(PILL_OPEN, PILL_HEIGHT) - rest) * open;
+    ctx.data_mut(|d| d.insert_temp(width_id, size));
+    let (small, card) = (pill_rect(r, size, low, hover_card), card_rect(r));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
-    let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
+    let radius = egui::lerp(size.y / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
 
     // Only once it has settled: a quick second click on More or Less mustn't land on what's
@@ -1300,7 +1406,9 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     if named(drag, &name).double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(rect, radius, super::shell::base_color(app));
+    let base = super::shell::base_color(app);
+    let tint = if hover_card && app.current().is_some() { (1.0 - grow) * 0.15 } else { 0.0 };
+    ui.painter().rect_filled(rect, radius, theme::lerp_color(base, app.accent_color(), tint));
     // The cover, full-bleed under everything the card draws: cropped to fill, dimmed the
     // theme's way so the normal lyrics and controls keep their colours over it. The blur
     // index blends the sharp cover with the app's blurred cover art.
@@ -1346,7 +1454,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::lerp_color(theme::glass(0.18), app.accent_color(), tint)), egui::StrokeKind::Inside);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1491,7 +1599,8 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
                 "prev" if enabled => app.prev(),
                 "next" if enabled => app.next(),
                 "lyrics" => app.mini.lyrics = !app.mini.lyrics,
-                "card" => app.mini.set_card(&ctx, !in_card),
+                "card" if in_card => app.mini.dismiss_card(&ctx),
+                "card" => app.mini.set_card(&ctx, true),
                 "close" => close_window(app, &ctx),
                 _ => {}
             }
@@ -1798,7 +1907,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         // window and back to the pill beside it.
         let head = top + 30.0 - (1.0 - chrome) * HEADER_H;
         if button(ui, pos2(rt - 8.0, head), if app.mini.up { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, 16.0, crate::tr!("player-less"), false) {
-            app.mini.set_card(&ctx, false);
+            app.mini.dismiss_card(&ctx);
         }
         if button(ui, pos2(rt - 42.0, head), icon::MAXIMIZE_2, 14.0, &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false) {
             app.actions.push(Action::Mini(false));
@@ -2291,9 +2400,35 @@ mod tests {
     }
 
     #[test]
+    fn a_hover_card_waits_for_the_pointer_and_respects_a_manual_collapse() {
+        let mut hover = HoverCard::default();
+        assert!(hover.tick(1.0, true, false).is_some_and(|wait| wait > 0.2));
+        assert_eq!(hover.tick(1.24, true, false), Some(0.0));
+        assert_eq!(hover.tick(1.25, true, true), None);
+        assert!(hover.tick(2.0, false, true).is_some_and(|wait| wait > 0.25));
+        assert_eq!(hover.tick(2.16, true, true), None);
+        assert!(hover.tick(2.3, false, true).is_some_and(|wait| wait > 0.25));
+        assert_eq!(hover.tick(2.6, false, true), Some(0.0));
+
+        hover.dismiss();
+        assert_eq!(hover.tick(3.0, true, false), None);
+        assert_eq!(hover.tick(3.2, false, false), None);
+        assert!(hover.tick(3.3, true, false).is_some_and(|wait| wait > 0.2));
+    }
+
+    #[test]
+    fn the_compact_hover_pill_grows_about_its_center() {
+        let window = Rect::from_min_size(Pos2::ZERO, PILL_WINDOW);
+        let compact = pill_rect(window, HOVER_REST, false, true);
+        let open = pill_rect(window, vec2(PILL_OPEN, PILL_HEIGHT), false, true);
+        assert_eq!(compact.size(), HOVER_REST);
+        assert_eq!(compact.center(), open.center());
+    }
+
+    #[test]
     fn the_pill_grows_from_the_windows_right_edge() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
-        let shape = |w: f32| region(pill_rect(win, w, false), PILL_HEIGHT / 2.0, ppp);
+        let shape = |w: f32| region(pill_rect(win, vec2(w, PILL_HEIGHT), false, false), PILL_HEIGHT / 2.0, ppp);
         let (rest, open) = (shape(PILL_REST), shape(PILL_OPEN));
         assert_eq!(rest.2, open.2);
         assert!(open.0 < rest.0);
@@ -2303,7 +2438,7 @@ mod tests {
         let tall = Rect::from_min_size(Pos2::ZERO, CARD_WINDOW);
         let c = region(card_rect(tall), CARD_RADIUS, ppp);
         assert_eq!(c, (0, 0, (CARD_WINDOW.x * ppp).ceil() as i32, (CARD_WINDOW.y * ppp).ceil() as i32, c.4));
-        let (top, low) = (pill_rect(tall, PILL_OPEN, false), pill_rect(tall, PILL_OPEN, true));
+        let (top, low) = (pill_rect(tall, vec2(PILL_OPEN, PILL_HEIGHT), false, false), pill_rect(tall, vec2(PILL_OPEN, PILL_HEIGHT), true, false));
         assert_eq!(low.top() - top.top(), CARD_TRAVEL);
     }
 

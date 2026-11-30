@@ -426,13 +426,22 @@ fn search_field(ui: &mut Ui, query: &mut String) -> bool {
 
 /// A labelled text box on a glass fill, like the jam and transfer pages' inputs.
 pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline: bool, hint: &str) -> egui::Response {
+    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text) };
+    styled_text_field(ui, label, edit, multiline, hint)
+}
+
+pub(super) fn password_field(ui: &mut Ui, label: &str, text: &mut String, hint: &str) -> egui::Response {
+    styled_text_field(ui, label, egui::TextEdit::singleline(text).password(true), false, hint)
+}
+
+fn styled_text_field(ui: &mut Ui, label: &str, edit: egui::TextEdit<'_>, multiline: bool, hint: &str) -> egui::Response {
     use egui::{Sense, vec2};
     field_label(ui, label);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if multiline { 96.0 } else { 42.0 }), Sense::hover());
     // Painted first, so the text box draws over it.
     let bg = ui.painter().add(egui::Shape::Noop);
     let inner = rect.shrink2(vec2(14.0, if multiline { 10.0 } else { 4.0 }));
-    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER) };
+    let edit = if multiline { edit } else { edit.align(egui::Align2::LEFT_CENTER) };
     let resp = ui.put(
         inner,
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),

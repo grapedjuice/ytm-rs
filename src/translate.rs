@@ -90,19 +90,7 @@ impl Client {
         let mut complete = true;
         let contextual = if let Some(ai) = ai {
             match ai.translate(&ordered, lang, target).await {
-                Ok(mut result) => {
-                    for (line, out) in ordered.iter().zip(&mut result) {
-                        if line.is_empty() || *line == "♪" || out.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(line)) {
-                            *out = None;
-                        }
-                        if let Some(text) = out
-                            && let Some(i) = uniq.iter().position(|l| l == line)
-                        {
-                            trans[i].get_or_insert_with(|| text.clone());
-                        }
-                    }
-                    Some(result)
-                }
+                Ok(result) => Some(result),
                 Err(err) => {
                     // A provider outage, bad key or malformed response uses the ordinary
                     // fallback for this play without caching it as that provider's answer.
@@ -115,12 +103,22 @@ impl Client {
             None
         };
 
-        let fallback_needed = uniq.iter().enumerate().any(|(i, line)| trans[i].is_none() || non_latin(line));
+        let mut needs_translation = vec![contextual.is_none(); uniq.len()];
+        if let Some(rows) = &contextual {
+            for (line, row) in ordered.iter().zip(rows) {
+                if *row == ai::LineTranslation::Fallback
+                    && let Some(i) = uniq.iter().position(|l| l == line)
+                {
+                    needs_translation[i] = true;
+                }
+            }
+        }
+        let fallback_needed = uniq.iter().enumerate().any(|(i, line)| needs_translation[i] || non_latin(line));
         if fallback_needed {
             match self.unison(&uniq, lang, target).await {
                 Ok(rows) => {
                     for (i, (t, r)) in rows.into_iter().enumerate() {
-                        if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
+                        if needs_translation[i] && let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
                             trans[i].get_or_insert(t);
                         }
                         if let Some(r) = r.filter(|r| non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
@@ -149,7 +147,7 @@ impl Client {
                 }
             }
         }
-        let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| trans[i].is_none()).collect();
+        let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| needs_translation[i] && trans[i].is_none()).collect();
         if !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
             // Non-Latin lines first, like the extension, so one language leads detection.
             let mut order = need_trans.clone();
@@ -171,8 +169,12 @@ impl Client {
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
         let e = Extras {
             roman: lines.iter().map(|l| pick(&roman, l)).collect(),
-            trans: lines.iter().enumerate().map(|(i, l)| {
-                contextual.as_ref().and_then(|rows| rows[i].clone()).or_else(|| pick(&trans, l))
+            trans: lines.iter().enumerate().map(|(i, line)| {
+                match contextual.as_ref().map(|rows| &rows[i]) {
+                    Some(ai::LineTranslation::Text(text)) if !line.trim().is_empty() && line.trim() != "♪" && !text.eq_ignore_ascii_case(line.trim()) => Some(text.clone()),
+                    Some(ai::LineTranslation::Text(_) | ai::LineTranslation::Unchanged) => None,
+                    Some(ai::LineTranslation::Fallback) | None => pick(&trans, line),
+                }
             }).collect(),
         };
         if complete {

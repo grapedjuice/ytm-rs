@@ -4,6 +4,7 @@ use egui::Ui;
 
 use super::pages::setting_row;
 use super::widgets::pill;
+use super::dialogs::password_field;
 use super::{App, text_field};
 use crate::backend::Backend;
 use crate::translate::{AiConfig, AiDetails, AiProvider};
@@ -55,7 +56,7 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         if details.provider == AiProvider::Compatible {
             text_field(ui, tr!("settings-ai-endpoint"), &mut details.endpoint, false, "https://example.com/v1/chat/completions");
         }
-        text_field(ui, tr!("settings-ai-api-key"), &mut form.key, true, tr!("settings-ai-api-key-hint"));
+        password_field(ui, tr!("settings-ai-api-key"), &mut form.key, tr!("settings-ai-api-key-hint"));
         ui.horizontal(|ui| {
             let config = AiConfig::new(details, &form.key);
             ui.add_enabled_ui(config.is_some(), |ui| {

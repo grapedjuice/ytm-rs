@@ -768,12 +768,41 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 /// opaque, so it never shows. Anything else winit decides (the work area when maximized)
 /// stays as it is.
 ///
-/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws: see [`drop_caption`].
+/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws.
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
     if custom() {
-        frame::init(hwnd, drop_caption(gl_vendor, std::env::var("YTM_DROP_CAPTION").ok().as_deref()));
+        let fix = std::env::var("YTM_CAPTION_FIX").ok();
+        let legacy = std::env::var("YTM_DROP_CAPTION").ok();
+        frame::init(hwnd, CaptionFix::choose(fix.as_deref(), legacy.as_deref(), gl_vendor));
+    }
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum CaptionFix {
+    KeepStyles,
+    DropCaption,
+    DropSystemMenu,
+}
+
+#[cfg(any(windows, test))]
+impl CaptionFix {
+    /// `off` restores the Intel OpenGL workaround. Without a mode, an explicit legacy
+    /// opt-out still keeps the styles, and otherwise the caption is dropped.
+    fn choose(fix: Option<&str>, legacy: Option<&str>, gl_vendor: Option<&str>) -> Self {
+        match fix {
+            Some("off") => {
+                if drop_caption(gl_vendor, legacy) { Self::DropCaption } else { Self::KeepStyles }
+            }
+            Some("a" | "auto") => Self::DropCaption,
+            Some("b") => Self::DropSystemMenu,
+            _ if legacy == Some("0") => Self::KeepStyles,
+            // Frame extensions can be applied at any time and DWM exposes no way to read
+            // their margins. Keep its caption off even when no backdrop is reported.
+            _ => Self::DropCaption,
+        }
     }
 }
 
@@ -783,9 +812,8 @@ pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
 /// where a captioned window's drawable area would start, a caption's height lower than
 /// the window's, while the pointer lands where it should. Full screen, which drops the
 /// style, and the system title bar, whose drawable area does start below a caption,
-/// show it in place. Dropping the style costs only those animations, so it's for
-/// Intel's OpenGL alone. `YTM_DROP_CAPTION=1` drops it anywhere, `=0` keeps it.
-#[cfg_attr(not(windows), allow(dead_code))]
+/// show it in place. `YTM_DROP_CAPTION=1` drops it anywhere, `=0` keeps it.
+#[cfg(any(windows, test))]
 fn drop_caption(gl_vendor: Option<&str>, forced: Option<&str>) -> bool {
     match forced {
         Some("1") => true,
@@ -928,14 +956,12 @@ mod frame {
         GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
         WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION,
+        WS_CAPTION, WS_SYSMENU,
     };
 
-    /// See `super::drop_caption`.
-    static NO_CAPTION: AtomicBool = AtomicBool::new(false);
+    use super::CaptionFix;
 
-    /// Windows 11, whose snap layouts show over the area a window says is its maximize
-    /// button. Windows 10 has none, and its window is left as it was.
+    /// Windows 11 shows snap layouts over the area a window says is its maximize button.
     static SNAP_LAYOUTS: AtomicBool = AtomicBool::new(false);
 
     /// The maximize button as Windows sees it: where it is (in the window's pixels, None
@@ -953,22 +979,26 @@ mod frame {
 
     static SNAP: Mutex<SnapButton> = Mutex::new(SnapButton { rect: None, drawn: false, hovered: false, down: false, clicked: false, ctx: None });
 
-    pub fn init(hwnd: *mut std::ffi::c_void, no_caption: bool) {
+    pub(super) fn init(hwnd: *mut std::ffi::c_void, fix: CaptionFix) {
         let hwnd = HWND(hwnd);
-        NO_CAPTION.store(no_caption, Ordering::Relaxed);
+        let remove = match fix {
+            CaptionFix::KeepStyles => 0,
+            CaptionFix::DropCaption => WS_CAPTION.0,
+            CaptionFix::DropSystemMenu => WS_SYSMENU.0,
+        };
         SNAP_LAYOUTS.store(crate::backdrop::windows_build().is_some_and(|build| build >= 22000), Ordering::Relaxed);
         // SAFETY: the app's own window, on the thread that made it (still hidden: eframe
         // shows it after the first frame); the subclass lives as long as the window.
         unsafe {
-            if !SetWindowSubclass(hwnd, Some(proc), 1, 0).as_bool() {
+            if !SetWindowSubclass(hwnd, Some(proc), 1, remove as usize).as_bool() {
                 log::warn!("title bar: couldn't subclass the window");
                 return;
             }
             let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS { cxLeftWidth: 0, cxRightWidth: 0, cyTopHeight: 0, cyBottomHeight: 1 });
-            if no_caption {
-                // The subclass keeps it off when winit sets the style again.
-                log::info!("title bar: window without the caption style");
-                SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(WS_CAPTION.0 as i32));
+            if remove != 0 {
+                // The subclass keeps the chosen style off when winit sets the styles again.
+                log::info!("title bar: {fix:?}");
+                SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) & !(remove as i32));
             }
             // Have Windows ask for the window's areas again.
             let _ = SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
@@ -1089,7 +1119,8 @@ mod frame {
         }
     }
 
-    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
+    unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, remove: usize) -> LRESULT {
+        let remove = remove as u32;
         // SAFETY: called by Windows with the window's own message; for WM_NCCALCSIZE with
         // wparam set, lparam points at an NCCALCSIZE_PARAMS; for WM_STYLECHANGING, at a
         // STYLESTRUCT; for WM_WINDOWPOSCHANGING, at a WINDOWPOS.
@@ -1099,12 +1130,12 @@ mod frame {
             {
                 return result;
             }
-            if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 && NO_CAPTION.load(Ordering::Relaxed) {
-                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !WS_CAPTION.0;
+            if msg == WM_STYLECHANGING && wparam.0 as i32 == GWL_STYLE.0 && remove != 0 {
+                (*(lparam.0 as *mut STYLESTRUCT)).styleNew &= !remove;
             }
             // Without the caption style, as GLFW's frameless windows (#196): maximized to
             // the work area, and no old-style title bar drawn on activation or a new title.
-            if NO_CAPTION.load(Ordering::Relaxed) {
+            if remove == WS_CAPTION.0 {
                 if msg == WM_GETMINMAXINFO {
                     let result = DefSubclassProc(hwnd, msg, wparam, lparam);
                     to_work_area(hwnd, &mut *(lparam.0 as *mut MINMAXINFO));
@@ -1266,7 +1297,7 @@ mod frame {
 mod tests {
     use egui::{Rect, pos2, vec2};
 
-    use super::{Choice, NOTCH_BUTTON, NOTCH_H, NOTCH_PAD_EDGE, NOTCH_TOP, window_button_hit};
+    use super::{CaptionFix, Choice, NOTCH_BUTTON, NOTCH_H, NOTCH_PAD_EDGE, NOTCH_TOP, window_button_hit};
 
     #[test]
     fn close_button_hit_reaches_top_right_corner() {
@@ -1282,14 +1313,26 @@ mod tests {
     }
 
     #[test]
-    fn only_intel_opengl_drops_the_caption_style_unless_forced() {
-        use super::drop_caption;
-        assert!(drop_caption(Some("Intel"), None));
-        assert!(!drop_caption(Some("NVIDIA Corporation"), None));
-        assert!(!drop_caption(None, None));
-        assert!(drop_caption(None, Some("1")));
-        assert!(!drop_caption(Some("Intel"), Some("0")));
-        assert!(!drop_caption(Some("ATI Technologies Inc."), Some("")));
+    fn caption_fix_off_uses_the_previous_style_rules() {
+        let off = |legacy, vendor| CaptionFix::choose(Some("off"), legacy, vendor);
+        assert_eq!(off(None, Some("Intel")), CaptionFix::DropCaption);
+        assert_eq!(off(None, Some("NVIDIA Corporation")), CaptionFix::KeepStyles);
+        assert_eq!(off(None, None), CaptionFix::KeepStyles);
+        assert_eq!(off(Some("1"), None), CaptionFix::DropCaption);
+        assert_eq!(off(Some("0"), Some("Intel")), CaptionFix::KeepStyles);
+        assert_eq!(off(Some(""), Some("ATI Technologies Inc.")), CaptionFix::KeepStyles);
+    }
+
+    #[test]
+    fn caption_fix_prefers_an_explicit_mode_and_defaults_to_dropping_the_caption() {
+        use CaptionFix::{DropCaption, DropSystemMenu, KeepStyles};
+        assert_eq!(CaptionFix::choose(None, None, None), DropCaption);
+        assert_eq!(CaptionFix::choose(None, Some("0"), Some("Intel")), KeepStyles);
+        assert_eq!(CaptionFix::choose(None, Some("1"), None), DropCaption);
+        assert_eq!(CaptionFix::choose(Some("a"), Some("0"), None), DropCaption);
+        assert_eq!(CaptionFix::choose(Some("b"), Some("1"), Some("Intel")), DropSystemMenu);
+        assert_eq!(CaptionFix::choose(Some("auto"), Some("0"), None), DropCaption);
+        assert_eq!(CaptionFix::choose(Some("typo"), None, None), DropCaption);
     }
 
     #[test]

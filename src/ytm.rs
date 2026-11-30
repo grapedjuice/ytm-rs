@@ -2298,10 +2298,8 @@ fn shelf(s: &Value) -> Option<Shelf> {
 
 /// The album a menu's Go to album opens: a song card's only mention of its album.
 fn menu_album(menu: &Value) -> Option<String> {
-    arr(&menu["menuRenderer"]["items"]).iter().find_map(|i| {
-        let to = &i["menuNavigationItemRenderer"]["navigationEndpoint"];
-        (page_type(to) == Some("MUSIC_PAGE_TYPE_ALBUM")).then(|| to["browseEndpoint"]["browseId"].as_str().map(str::to_owned)).flatten()
-    })
+    // Read as a row's album link is: the item carries its navigation as a text run does.
+    arr(&menu["menuRenderer"]["items"]).iter().map(|i| &i["menuNavigationItemRenderer"]).find(|i| page_type(i) == Some("MUSIC_PAGE_TYPE_ALBUM")).and_then(browse_id)
 }
 
 /// A square/round card (album, playlist, artist, or a song shown as a card).

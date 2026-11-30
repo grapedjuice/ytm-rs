@@ -1571,13 +1571,30 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     player_bar(app, &mut bar, now);
 }
 
-/// The player bar's speed button: the speed it's at, lit (with the dot under it) when
-/// it isn't 1× (or it's transposed). Opens sliders for the speed and the transpose.
-fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32, dot_floor: f32) {
+fn tempo_parts(speed: f32, transpose: i32) -> impl Iterator<Item = String> {
+    use super::pages as p;
+    [
+        ((speed - 1.0).abs() > 0.001).then(|| p::times(speed)),
+        (transpose != 0).then(|| crate::tr!("player-pitch-semitones", pitch = p::semitones(transpose), count = transpose.abs())),
+    ].into_iter().flatten()
+}
+
+/// Opens the speed and transpose sliders. The same offsets light the icon and fill its tooltip.
+fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
-    let changed = !jam && app.tempo_changed();
-    let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), crate::tr!("settings-speed-pitch"))
-        .on_hover_text(crate::tr!("settings-speed-pitch"))
+    let (speed, transpose) = if jam { (1.0, 0) } else { (app.speed, app.transpose) };
+    let mut parts = tempo_parts(speed, transpose).peekable();
+    let changed = parts.peek().is_some();
+    let name = crate::tr!("settings-speed-pitch");
+    let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
+        .on_hover_ui(|ui| {
+            if changed {
+                let details = parts.collect::<Vec<_>>().join(" · ");
+                ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
+            } else {
+                ui.label(name);
+            }
+        })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     if h > 0.0 {
@@ -1585,11 +1602,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
     }
     widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
     let color = theme::with_alpha(if changed { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
-    let speed = if jam { 1.0 } else { app.speed };
-    // The speed when it's off 1×; else the transpose when there is one.
-    let label = if !jam && (speed - 1.0).abs() < 0.001 && app.transpose != 0 { super::pages::semitones(app.transpose) } else { super::pages::times(speed) };
-    let g = widgets::galley(ui, &label, theme::semibold(13.0), color, 60.0);
-    ui.painter().galley(r.center() - g.size() / 2.0, g, color);
+    super::vector::lucide(ui, super::vector::SLIDERS, r.center(), size, color);
     if changed {
         ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
     }
@@ -1616,7 +1629,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
             app.transpose = transpose.round() as i32;
             // Always there, so the card keeps its size while the sliders move.
             widgets::menu_divider(ui);
-            let normal = !app.tempo_changed();
+            let normal = tempo_parts(app.speed, app.transpose).next().is_none();
             ui.add_enabled_ui(!normal, |ui| {
                 if normal {
                     ui.multiply_opacity(0.4);
@@ -1875,8 +1888,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         });
         (plain, album)
     });
-    // The speed button, when shown, takes 44 px.
-    let speed_w = if app.tempo_on { 44.0 } else { 0.0 };
+    let right_button_step = 40.0;
+    let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // Where the song goes with its text `song_text` wide: (art's middle, text's left, room for
     // it with the song in the middle, where its buttons end).
     let place = |song_text: f32| {
@@ -2242,11 +2255,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Right: time, volume, lyrics, queue, expand
     let mut rx = row.right();
+    let size = 18.0 * bar_scale;
+    // The button is the icon's size plus 16: centred, whatever the theme scales it to.
+    let button_rect = |x| Rect::from_center_size(pos2(x - 18.0, cy), Vec2::splat(size + 16.0));
     let mut right_btn = |ui: &mut Ui, glyph: char, name: &str, active: bool| -> egui::Response {
-        // The button is the icon's size plus 16: centred, whatever the theme scales it to.
-        let size = 18.0 * bar_scale;
-        let r = Rect::from_center_size(pos2(rx - 18.0, cy), Vec2::splat(size + 16.0));
-        rx -= 40.0;
+        let r = button_rect(rx);
+        rx -= right_button_step;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         child.multiply_opacity(bar_rest);
         let resp = icon_button(&mut child, glyph, size, name, active);
@@ -2305,8 +2319,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     super::pages::play_on_menu(app, opened, popup, 320.0);
     if app.tempo_on {
-        tempo_button(app, ui, Rect::from_center_size(pos2(rx - 20.0, cy), vec2(40.0, 18.0 * bar_scale + 16.0)), bar_rest, accent, dot_floor);
-        rx -= 44.0;
+        tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
+        rx -= right_button_step;
     }
     // Volume: a slider beside its icon, or in a narrow window the icon alone with the
     // slider in a small popup above it while the pointer is over either. A theme that
@@ -2686,7 +2700,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, tempo_parts};
+
+    #[test]
+    fn tempo_tooltip_only_lists_changes_from_normal() {
+        assert!(tempo_parts(1.0, 0).next().is_none());
+        assert_eq!(tempo_parts(1.25, 0).collect::<Vec<_>>(), ["1.25×"]);
+        assert_eq!(tempo_parts(1.0, -1).collect::<Vec<_>>(), ["−1 semitone"]);
+        assert_eq!(tempo_parts(1.25, 2).collect::<Vec<_>>(), ["1.25×", "+2 semitones"]);
+    }
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).

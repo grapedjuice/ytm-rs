@@ -379,6 +379,9 @@ pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
     lucide(ui, PENCIL, center, size, color);
 }
 
+/// Lucide 0.460's vertical sliders (ISC), shared by the player bar and Settings.
+pub const SLIDERS: &str = "M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M2 14h4M10 8h4M18 16h4";
+
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {
     use std::collections::HashMap;

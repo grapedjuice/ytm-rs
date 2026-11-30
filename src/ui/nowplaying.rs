@@ -2474,6 +2474,16 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Available inner width and maximum label width for [`submenu_row`], so `label`,
+/// the optional `dot`, and `value` never overlap.
+fn submenu_row_budgets(row_width: f32, has_dot: bool, opens: bool, value_natural_w: f32) -> (f32, f32) {
+    let arrow = if opens { 22.0 } else { 0.0 };
+    let dot_gap = if has_dot { 20.0 } else { 8.0 };
+    let avail = (row_width - 24.0 - arrow - dot_gap).max(20.0);
+    let label_max = (avail - value_natural_w.min(avail * 0.45)).max(10.0);
+    (avail, label_max)
+}
+
 /// A row naming something and what it's at (`value`, after `dot` when there is one); when
 /// `opens`, an arrow, and `contents` beside the menu on hover or click.
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, opens: bool, contents: impl FnOnce(&mut Ui)) {
@@ -2484,9 +2494,14 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
     if h > 0.0 {
         ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let arrow = if opens { 22.0 } else { 0.0 };
-    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
+    let value_natural = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width()).size().x;
+    let (avail, label_max) = submenu_row_budgets(row.width(), dot.is_some(), opens, value_natural);
+    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_max);
+    let value_max = (avail - label_g.size().x).max(10.0);
+    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), value_max);
+    let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
+    widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
@@ -2663,5 +2678,36 @@ mod tests {
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));
+    }
+
+    #[test]
+    fn submenu_row_never_overlaps_long_lyrics_source_names() {
+        let ctx = egui::Context::default();
+        let mut checked = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let row_w = 244.0_f32;
+            for label in ["Lyrics source", "Only lyrics source", "A very long translated lyrics source label"] {
+                for value in ["Better Lyrics Portato", "Better Lyrics Legato", "LRCLib"] {
+                    for opens in [true, false] {
+                        let value_natural = super::widgets::galley(ui, value, super::theme::regular(13.0), super::theme::text_dim(), row_w).size().x;
+                        let (avail, label_max) = super::submenu_row_budgets(row_w, true, opens, value_natural);
+                        let label_g = super::widgets::galley(ui, label, super::theme::regular(14.0), super::theme::text(), label_max);
+                        let value_max = (avail - label_g.size().x).max(10.0);
+                        let value_g = super::widgets::galley(ui, value, super::theme::regular(13.0), super::theme::text_dim(), value_max);
+                        let arrow = if opens { 22.0 } else { 0.0 };
+                        let label_right = 12.0 + label_g.size().x;
+                        let value_x = row_w - 12.0 - arrow - value_g.size().x;
+                        let dot_left = value_x - 12.0;
+                        assert!(
+                            label_right < dot_left,
+                            "overlap for {label:?} / {value:?} (opens={opens}): label_right={label_right}, dot_left={dot_left}"
+                        );
+                    }
+                }
+            }
+            checked = true;
+        });
+        out.textures_delta.clear();
+        assert!(checked);
     }
 }

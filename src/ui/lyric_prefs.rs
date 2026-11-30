@@ -241,6 +241,21 @@ mod tests {
         assert!(!p.order[i(Provider::BLyricsRich)].1);
     }
 
+    #[test]
+    fn dropped_sources_in_a_stored_order_and_picks_go() {
+        // Saved while Musixmatch was a source: it goes, the rest keep their order and picks.
+        let get = |k: &str| match k {
+            "lyric_providers" => Some("musixmatch-richsync,lrclib-synced,d_musixmatch-synced,d_bLyrics-richsynced".to_owned()),
+            "lyric_pins" => Some(r#"{"a":"musixmatch-synced","b":"lrclib-synced"}"#.to_owned()),
+            _ => None,
+        };
+        let p = Prefs::load(&get);
+        assert_eq!(p.order.len(), Provider::ALL.len());
+        assert_eq!(p.order[0], (Provider::LrclibSynced, true));
+        assert!(p.order.contains(&(Provider::BLyricsRich, false)));
+        assert_eq!(p.pins, HashMap::from([("b".to_owned(), Provider::LrclibSynced)]));
+    }
+
     fn set(of: &[Provider]) -> LyricsSet {
         use crate::lyrics::{Lyrics, Sync};
         let line = Line { start: 1000, dur: 1000, text: "la".into(), ..Default::default() };
@@ -251,11 +266,11 @@ mod tests {
     fn falls_back_through_the_order() {
         let p = Prefs::load(&|_| None);
         // The best source failed: the next one in order shows.
-        let s = set(&[Provider::MusixmatchRich, Provider::LrclibSynced]);
-        assert_eq!(p.choose("v", &s), Some(Provider::MusixmatchRich));
+        let s = set(&[Provider::PortatoRich, Provider::LrclibSynced]);
+        assert_eq!(p.choose("v", &s), Some(Provider::PortatoRich));
         // A source switched off is skipped.
         let mut p2 = Prefs::load(&|_| None);
-        p2.order.iter_mut().find(|(x, _)| *x == Provider::MusixmatchRich).unwrap().1 = false;
+        p2.order.iter_mut().find(|(x, _)| *x == Provider::PortatoRich).unwrap().1 = false;
         assert_eq!(p2.choose("v", &s), Some(Provider::LrclibSynced));
         // Lyrics with nothing sung don't count.
         let mut s2 = set(&[Provider::BLyricsRich, Provider::LrclibSynced]);
@@ -267,14 +282,14 @@ mod tests {
     #[test]
     fn a_pick_wins_while_it_has_lyrics() {
         let mut p = Prefs::load(&|_| None);
-        let s = set(&[Provider::BLyricsRich, Provider::LrclibSynced, Provider::MusixmatchSynced]);
-        p.pick("v", &s, Provider::MusixmatchSynced);
-        assert_eq!(p.choose("v", &s), Some(Provider::MusixmatchSynced));
+        let s = set(&[Provider::BLyricsRich, Provider::LrclibSynced, Provider::LegatoSynced]);
+        p.pick("v", &s, Provider::LegatoSynced);
+        assert_eq!(p.choose("v", &s), Some(Provider::LegatoSynced));
         // Picking the first choice again needs no pin.
         p.pick("v", &s, Provider::BLyricsRich);
         assert!(p.pins.is_empty());
         // A pick whose lyrics failed this time falls back.
-        p.pick("v", &s, Provider::MusixmatchSynced);
+        p.pick("v", &s, Provider::LegatoSynced);
         let without = set(&[Provider::BLyricsRich, Provider::LrclibSynced]);
         assert_eq!(p.choose("v", &without), Some(Provider::BLyricsRich));
     }

@@ -315,9 +315,8 @@ impl App {
             return;
         }
         self.kept_downloaded.push(id.to_owned());
-        if let Some(o) = self.lists.get(id).filter(|o| o.complete) {
-            let tracks = o.c.tracks.clone();
-            self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
+        if self.lists.get(id).is_some_and(|o| o.complete) {
+            self.remember_offline_playlist(id);
         }
         self.toast(crate::tr!("status-kept-downloaded"));
     }
@@ -343,7 +342,7 @@ impl App {
             Some(o) => {
                 let tracks = o.c.tracks.clone();
                 if self.keeps_downloaded(id) {
-                    self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
+                    self.remember_offline_playlist(id);
                 }
                 self.download_kept(id, &tracks);
             }

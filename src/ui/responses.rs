@@ -326,24 +326,11 @@ impl App {
                 }
                 self.artist = Some(a);
             }
-            Resp::ArtistReleases { id, asked, page } => {
+            Resp::ArtistReleases { id, asked, shelf, page } => {
                 let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
-                artist.loading_releases = false;
-                if let Some((cards, next)) = page {
-                    let mut source = artist.more_releases.remove(0);
+                if let Some(shelf) = artist.releases.get_mut(shelf) {
                     let link = crate::model::Link { name: artist.name.clone(), id: Some(id) };
-                    let mut seen: HashSet<String> = artist.albums.iter().filter_map(|c| match &c.target {
-                        Target::Album(id) => Some(id.clone()),
-                        _ => None,
-                    }).collect();
-                    artist.albums.extend(cards.into_iter().filter(|c| matches!(&c.target, Target::Album(id) if seen.insert(id.clone())))
-                        .map(|c| crate::ytm::artist_release_card(c, &link, source.single)));
-                    if next.is_some() {
-                        source.continuation = next;
-                        artist.more_releases.insert(0, source);
-                    }
-                } else {
-                    self.toast(crate::tr!("nav-load-failed"));
+                    shelf.finish(page, &link);
                 }
             }
             Resp::Library(mut l) => {

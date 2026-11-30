@@ -51,7 +51,7 @@ pub enum Req {
     /// `load` comes back with the album, so an older answer can't replace a newer one.
     Album { id: String, load: u64 },
     Artist(String),
-    ArtistReleases { id: String, asked: std::time::Instant, source: ArtistReleaseSource },
+    ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, source: ArtistReleaseSource },
     /// `stream`: send the first page as soon as it's in and the rest as they come,
     /// rather than all of it at the end.
     Playlist { id: String, load: u64, stream: bool },
@@ -374,6 +374,50 @@ pub struct ArtistReleaseSource {
     pub single: bool,
 }
 
+pub type ArtistReleasePage = (Vec<Card>, Option<String>);
+
+pub enum ArtistReleaseLoad {
+    Ready(ArtistReleaseSource),
+    Loading(ArtistReleaseSource),
+    Failed(ArtistReleaseSource),
+    Exhausted,
+}
+
+pub struct ArtistReleaseShelf {
+    pub title: String,
+    pub cards: Vec<Card>,
+    pub load: ArtistReleaseLoad,
+}
+
+impl ArtistReleaseShelf {
+    pub fn start(&mut self) -> Option<ArtistReleaseSource> {
+        let source = match &self.load {
+            ArtistReleaseLoad::Ready(source) | ArtistReleaseLoad::Failed(source) => source.clone(),
+            _ => return None,
+        };
+        self.load = ArtistReleaseLoad::Loading(source.clone());
+        Some(source)
+    }
+
+    pub fn finish(&mut self, page: Option<ArtistReleasePage>, artist: &model::Link) {
+        let ArtistReleaseLoad::Loading(source) = &self.load else { return };
+        let Some((cards, next)) = page else {
+            self.load = ArtistReleaseLoad::Failed(source.clone());
+            return;
+        };
+        let mut seen: HashSet<String> = self.cards.iter().filter_map(|c| match &c.target {
+            Target::Album(id) => Some(id.clone()),
+            _ => None,
+        }).collect();
+        self.cards.extend(cards.into_iter().filter(|c| matches!(&c.target, Target::Album(id) if seen.insert(id.clone())))
+            .map(|c| ytm::artist_release_card(c, artist, source.single)));
+        self.load = match next {
+            Some(next) => ArtistReleaseLoad::Ready(ArtistReleaseSource { continuation: Some(next), ..source.clone() }),
+            None => ArtistReleaseLoad::Exhausted,
+        };
+    }
+}
+
 pub struct ArtistPage {
     pub id: String,
     pub name: String,
@@ -389,9 +433,7 @@ pub struct ArtistPage {
     pub top: Vec<Track>,
     /// "Top songs" playlist behind the shelf's Show all button.
     pub top_playlist: Option<String>,
-    pub albums: Vec<Card>,
-    pub more_releases: Vec<ArtistReleaseSource>,
-    pub loading_releases: bool,
+    pub releases: Vec<ArtistReleaseShelf>,
     pub videos: Vec<Card>,
     /// Their songs in your library ("From your library"); signed in only.
     pub library: Vec<Card>,
@@ -462,7 +504,7 @@ pub enum Resp {
     /// The next page of a playlist sent as `Collection` with the same `load`.
     CollectionMore { id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool },
     Artist(ArtistPage),
-    ArtistReleases { id: String, asked: std::time::Instant, page: Option<(Vec<Card>, Option<String>)> },
+    ArtistReleases { id: String, asked: std::time::Instant, shelf: usize, page: Option<ArtistReleasePage> },
     Library(Library),
     History(Vec<Track>),
     Uploads(Vec<Track>),
@@ -1160,6 +1202,10 @@ impl Backend {
             Req::SearchMore { query, scope, section, token } => Some((query.clone(), *scope, *section, token.clone())),
             _ => None,
         };
+        let artist_releases = match &req {
+            Req::ArtistReleases { id, asked, shelf, .. } => Some((id.clone(), *asked, *shelf)),
+            _ => None,
+        };
         // A subscribe always answers as `Resp::Subscribed`, which lets the next one go.
         let subscribe = match &req {
             Req::Subscribe { channel_id, on } => Some((channel_id.clone(), *on)),
@@ -1210,6 +1256,13 @@ impl Backend {
                 && !matches!(resp, Some(Resp::SearchMore { .. }))
             {
                 let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
+            }
+            // A dropped answer still lets its release shelf stop waiting and retry.
+            if let Some((id, asked, shelf)) = artist_releases
+                && !matches!(resp, Some(Resp::ArtistReleases { .. }))
+            {
+                let _ = this.tx.send(Resp::ArtistReleases { id, asked, shelf, page: None });
+                this.wake();
             }
             if let Some(resp) = resp {
                 let _ = this.tx.send(resp);
@@ -1300,12 +1353,12 @@ impl Backend {
                 Req::Playlist { id, load, stream: false } => Resp::Collection { load, c: ytm::playlist(api, &id, me, None).await?, more: false },
                 Req::Playlist { id, load, stream: true } => self.stream_playlist(id, load, me).await?,
                 Req::Artist(id) => Resp::Artist(ytm::artist(api, &id, me).await?),
-                Req::ArtistReleases { id, asked, source } => {
+                Req::ArtistReleases { id, asked, shelf, source } => {
                     let page = ytm::artist_releases(api, &source, me).await;
                     if let Err(err) = &page {
                         log::warn!("artist {id} releases: {err:#}");
                     }
-                    Resp::ArtistReleases { id, asked, page: page.ok() }
+                    Resp::ArtistReleases { id, asked, shelf, page: page.ok() }
                 },
                 Req::Library => self.library().await?,
                 Req::History => Resp::History(ytm::history(api).await?),

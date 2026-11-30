@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
@@ -1388,7 +1388,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
-    let Some(a) = &app.artist else { return };
+    let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
     let drag = &mut app.row_drag;
@@ -1508,14 +1508,24 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         row_drag::carry(ui, drag, list);
     }
-    let more = !a.more_releases.is_empty() && !a.loading_releases;
-    let reached_end = release_card_row(ui, &format!("a-albums-{id}"), crate::tr!("nav-albums-singles"), &a.albums, acts, more);
-    let load_releases = if a.loading_releases {
-        ui.label(crate::tr!("ui-loading"));
-        false
-    } else {
-        more && (pill(ui, crate::tr!("nav-more-releases"), None, false).clicked() || reached_end)
-    };
+    for (i, shelf) in a.releases.iter_mut().enumerate() {
+        let row_id = format!("a-releases-{id}-{i}");
+        let title = if shelf.title.is_empty() { crate::tr!("nav-albums-singles") } else { &shelf.title };
+        let more = matches!(shelf.load, ArtistReleaseLoad::Ready(_));
+        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
+        let clicked = ui.push_id(&row_id, |ui| match shelf.load {
+            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked() || reached_end,
+            ArtistReleaseLoad::Loading(_) => {
+                ui.label(crate::tr!("ui-loading"));
+                false
+            }
+            ArtistReleaseLoad::Failed(_) => pill(ui, crate::tr!("ui-try-again"), None, false).on_hover_text(crate::tr!("nav-load-failed")).clicked(),
+            ArtistReleaseLoad::Exhausted => false,
+        }).inner;
+        if clicked && let Some(source) = shelf.start() {
+            app.backend.request(crate::backend::Req::ArtistReleases { id: a.id.clone(), asked: a.asked, shelf: i, source });
+        }
+    }
     if !videos.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos);
     }
@@ -1534,10 +1544,6 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         if widgets::is_elided(&g, trimmed) {
             resp.on_hover_text(trimmed);
         }
-    }
-    if load_releases && let Some(a) = &mut app.artist && let Some(source) = a.more_releases.first().cloned() {
-        a.loading_releases = true;
-        app.backend.request(crate::backend::Req::ArtistReleases { id: a.id.clone(), asked: a.asked, source });
     }
 }
 

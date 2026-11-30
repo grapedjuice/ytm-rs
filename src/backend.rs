@@ -226,8 +226,6 @@ pub enum LinkUse {
     Queue,
     /// Its song shows under the search box.
     Preview,
-    /// Its song's album opens: for a song listed without one.
-    Album,
 }
 
 /// What a link turned out to be.
@@ -3353,7 +3351,7 @@ mod artist_pic_tests {
 
     fn artist(name: &str, id: &str, url: &str) -> Card {
         let thumbs = vec![Thumb { url: url.into(), width: 120, height: 120 }];
-        Card { title: name.into(), subtitle: String::new(), thumbs, target: Target::Artist(id.into()), round: true, links: Vec::new() , album: None }
+        Card { title: name.into(), subtitle: String::new(), thumbs, target: Target::Artist(id.into()), round: true, links: Vec::new(), album: None }
     }
 
     #[test]

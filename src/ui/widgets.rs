@@ -1292,15 +1292,10 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
     });
 }
 
-/// What Go to album does for `t`: its album when it names one, or the one `card` (a song
-/// card's) names. Without either, the song is looked up when it's picked. Nothing for a
-/// video, which has no album, or an upload, whose album is the account's own.
-fn go_to_album(t: &Track, card: Option<&str>) -> Option<Action> {
-    match t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned)) {
-        Some(id) => Some(Action::Open(Target::Album(id))),
-        None if !t.video && crate::ytm::upload_entity(&t.id).is_none() => Some(Action::OpenAlbumOf(t.clone())),
-        None => None,
-    }
+/// The album Go to album opens for `t`: its own, or the one `card` (a song card's) names.
+/// Neither, and the menu has no Go to album.
+fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
+    t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
 }
 
 /// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
@@ -1319,10 +1314,10 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, acts: &mut
     if album.is_some() || t.first_artist_id().is_some() {
         menu_divider(ui);
     }
-    if let Some(go) = album
+    if let Some(id) = album
         && menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
     {
-        acts.push(go);
+        acts.push(Action::Open(Target::Album(id)));
     }
     if let Some(id) = t.first_artist_id()
         && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
@@ -2692,30 +2687,24 @@ mod time_tests {
 
 #[cfg(test)]
 mod go_to_album_tests {
-    use super::{Action, go_to_album};
-    use crate::model::{Link, Target, Track};
+    use super::go_to_album;
+    use crate::model::{Link, Track};
 
     #[test]
-    fn a_song_naming_its_album_opens_it() {
+    fn a_song_naming_its_album_goes_to_it() {
         let t = Track { id: "aBhrEv5Z7uc".into(), album: Some(Link { name: "Odyssey".into(), id: Some("MPREb_83fMW9gQPxu".into()) }), ..Default::default() };
-        assert!(matches!(go_to_album(&t, None), Some(Action::Open(Target::Album(id))) if id == "MPREb_83fMW9gQPxu"));
+        assert_eq!(go_to_album(&t, None).as_deref(), Some("MPREb_83fMW9gQPxu"));
     }
 
     #[test]
-    fn a_song_card_without_one_looks_it_up() {
+    fn a_song_card_goes_to_the_album_its_menu_names() {
         let t = Track { id: "ccOWvt_7Xig".into(), ..Default::default() };
-        assert!(matches!(go_to_album(&t, None), Some(Action::OpenAlbumOf(s)) if s.id == "ccOWvt_7Xig"));
+        assert_eq!(go_to_album(&t, Some("MPREb_ZVsoTQ0vbS4")).as_deref(), Some("MPREb_ZVsoTQ0vbS4"));
     }
 
     #[test]
-    fn a_song_card_naming_its_album_in_its_menu_opens_it() {
-        let t = Track { id: "ccOWvt_7Xig".into(), ..Default::default() };
-        assert!(matches!(go_to_album(&t, Some("MPREb_ZVsoTQ0vbS4")), Some(Action::Open(Target::Album(id))) if id == "MPREb_ZVsoTQ0vbS4"));
-    }
-
-    #[test]
-    fn a_video_has_no_album_to_go_to() {
-        let t = Track { id: "F9apex1lPEw".into(), video: true, music_video: true, ..Default::default() };
-        assert!(go_to_album(&t, None).is_none());
+    fn without_an_album_there_is_no_go_to_album() {
+        let t = Track { id: "F9apex1lPEw".into(), video: true, ..Default::default() };
+        assert_eq!(go_to_album(&t, None), None);
     }
 }

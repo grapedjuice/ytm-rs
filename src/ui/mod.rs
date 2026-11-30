@@ -238,9 +238,6 @@ pub enum Action {
     PlayCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
     Open(Target),
-    /// Go to album, for a song listed without its album (a song card): the song is looked
-    /// up first.
-    OpenAlbumOf(Track),
     /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
     OpenLink(Link, bool),
     PlayNext(Track),

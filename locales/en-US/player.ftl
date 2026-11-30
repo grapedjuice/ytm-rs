@@ -27,6 +27,7 @@ player-sync-none = Not synced
 player-lyrics-source = Lyrics source
 player-only-lyrics-source = Lyrics source · only one found
 player-lyrics-source-name = Lyrics source: { $name }
+player-lyrics-original-retimed = Timed from the original
 player-lyrics-from-unison = Lyrics from Unison
 player-lyrics-submitted-by = submitted by { $name }
 # Under the lyrics, who wrote the song.

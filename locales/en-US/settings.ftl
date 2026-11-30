@@ -572,3 +572,18 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+settings-ai-lyrics = AI lyric translation
+settings-ai-lyrics-desc = Optionally translate with your own AI provider. Unison and Google Translate are available as fallbacks.
+settings-ai-lyrics-active = Using { $provider } when lyrics need translating.
+settings-ai-configure = Configure
+settings-ai-send-lyrics = When Translation is on, lyrics that need translating are sent to the selected provider using your key. The provider may charge for requests.
+settings-ai-provider = Provider
+settings-ai-compatible = Other compatible provider
+settings-ai-model = Model
+settings-ai-model-hint = Model ID from your provider
+settings-ai-endpoint = Chat completions URL
+settings-ai-api-key = API key
+settings-ai-api-key-hint = Enter a key for this provider
+settings-ai-enable = Save and enable
+settings-ai-save-error = Couldn’t save the AI lyric provider in the credential store.

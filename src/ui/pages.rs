@@ -2721,6 +2721,8 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.show_trans, tr!("settings-translation"));
         });
         divider(ui);
+        super::ai_translation::settings(app, ui);
+        divider(ui);
         setting_row(ui, tr!("settings-translate-into"), None, |ui| {
             let current = crate::i18n::lyrics_name(&app.lyric_prefs.target);
             if let Some(Some(code)) = language_picker(ui, &current, tr!("settings-translate-into"), Some(&app.lyric_prefs.target), None, |lang| lang.lyrics) {

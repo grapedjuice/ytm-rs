@@ -6,6 +6,10 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::sync::RwLock;
+
+mod ai;
+pub use ai::{Config as AiConfig, Details as AiDetails, Provider as AiProvider};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,19 +34,44 @@ pub struct Extras {
 pub struct Client {
     http: reqwest::Client,
     dir: PathBuf,
+    ai: RwLock<(u64, Option<AiConfig>)>,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        Self { http, dir: data_dir.join("translations"), ai: RwLock::new((0, AiConfig::load(data_dir))) }
+    }
+
+    pub fn ai_details(&self) -> Option<AiDetails> {
+        self.ai.read().unwrap().1.as_ref().map(AiConfig::details)
+    }
+
+    pub fn ai_revision(&self) -> Option<u64> {
+        let state = self.ai.read().unwrap();
+        state.1.as_ref().map(|_| state.0)
+    }
+
+    pub fn set_ai(&self, config: Option<AiConfig>, data_dir: &Path) -> anyhow::Result<()> {
+        let mut state = self.ai.write().unwrap();
+        AiConfig::save(config.as_ref(), data_dir)?;
+        *state = (state.0.wrapping_add(1), config);
+        Ok(())
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
-        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, ai_revision: Option<u64>) -> Option<Extras> {
+        let ai = {
+            let state = self.ai.read().unwrap();
+            (ai_revision == Some(state.0)).then(|| state.1.clone()).flatten()
+        };
+        // The model sees the lines in their song order, including a repeated chorus.
+        let ordered: Vec<&str> = lines.iter().map(|line| line.trim()).collect();
+        let cache_key = format!("{cache_key}_{target}");
+        let cache_key = ai.as_ref().map_or(cache_key.clone(), |ai| format!("{cache_key}_{}", ai.cache_key(&ordered)));
+        let file = self.dir.join(format!("{}.json", safe_name(&cache_key)));
         if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
-            && e.roman.len() == lines.len()
+            && e.roman.len() == lines.len() && e.trans.len() == lines.len()
         {
             return Some(e);
         }
@@ -59,19 +88,48 @@ impl Client {
         let mut roman: Vec<Option<String>> = vec![None; uniq.len()];
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
-
-        match self.unison(&uniq, lang, target).await {
-            Ok(rows) => {
-                for (i, (t, r)) in rows.into_iter().enumerate() {
-                    if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
-                        trans[i] = Some(t);
+        let contextual = if let Some(ai) = ai {
+            match ai.translate(&ordered, lang, target).await {
+                Ok(mut result) => {
+                    for (line, out) in ordered.iter().zip(&mut result) {
+                        if line.is_empty() || *line == "♪" || out.as_ref().is_some_and(|t| t.eq_ignore_ascii_case(line)) {
+                            *out = None;
+                        }
+                        if let Some(text) = out
+                            && let Some(i) = uniq.iter().position(|l| l == line)
+                        {
+                            trans[i].get_or_insert_with(|| text.clone());
+                        }
                     }
-                    if let Some(r) = r.filter(|r| non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
-                        roman[i] = Some(r);
-                    }
+                    Some(result)
+                }
+                Err(err) => {
+                    // A provider outage, bad key or malformed response uses the ordinary
+                    // fallback for this play without caching it as that provider's answer.
+                    log::info!("AI lyrics translation: {err:#}");
+                    complete = false;
+                    None
                 }
             }
-            Err(e) => log::info!("unison translate: {e:#}"),
+        } else {
+            None
+        };
+
+        let fallback_needed = uniq.iter().enumerate().any(|(i, line)| trans[i].is_none() || non_latin(line));
+        if fallback_needed {
+            match self.unison(&uniq, lang, target).await {
+                Ok(rows) => {
+                    for (i, (t, r)) in rows.into_iter().enumerate() {
+                        if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
+                            trans[i].get_or_insert(t);
+                        }
+                        if let Some(r) = r.filter(|r| non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
+                            roman[i] = Some(r);
+                        }
+                    }
+                }
+                Err(e) => log::info!("unison translate: {e:#}"),
+            }
         }
 
         // Google for the rest.
@@ -111,7 +169,12 @@ impl Client {
         }
 
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect() };
+        let e = Extras {
+            roman: lines.iter().map(|l| pick(&roman, l)).collect(),
+            trans: lines.iter().enumerate().map(|(i, l)| {
+                contextual.as_ref().and_then(|rows| rows[i].clone()).or_else(|| pick(&trans, l))
+            }).collect(),
+        };
         if complete {
             let _ = std::fs::create_dir_all(&self.dir);
             let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());

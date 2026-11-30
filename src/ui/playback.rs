@@ -39,7 +39,10 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
+        let ai_revision = self.show_trans.then(|| self.backend.ai_translation_revision()).flatten().filter(|_| {
+            l.lines.iter().any(|line| !line.instrumental && !line.text.trim().is_empty() && lyric_prefs::shipped_translation(line, &target).is_none())
+        });
+        let want = (id.clone(), l.provider.key().to_owned(), target.clone(), ai_revision);
         if self.extras_asked.as_ref() == Some(&want) {
             return;
         }
@@ -55,6 +58,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            ai_revision,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {

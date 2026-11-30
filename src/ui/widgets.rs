@@ -981,7 +981,7 @@ pub fn download_veil(ui: &Ui, img: Rect, radius: f32, id: &str) {
 /// A card's menu. `pin`: whether the playlist is pinned, where pinning it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, liked, None, acts),
+        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
@@ -1184,13 +1184,13 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 }
 
 /// `remove`: the song's row in the open playlist, when it's yours and the song can come out.
-pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, liked, remove, acts);
+    song_actions(ui, t, album, liked, remove, acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
-pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
@@ -1221,7 +1221,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
         }
     }
     menu_divider(ui);
-    song_actions_rest(ui, t, acts);
+    song_actions_rest(ui, t, album, acts);
 }
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
@@ -1292,11 +1292,11 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
     });
 }
 
-/// What Go to album does for `t`: its album when it names one. A song card names none, so
-/// the song is looked up when it's picked. Nothing for a video, which has no album, or an
-/// upload, whose album is the account's own.
-fn go_to_album(t: &Track) -> Option<Action> {
-    match t.album.as_ref().and_then(|a| a.id.clone()) {
+/// What Go to album does for `t`: its album when it names one, or the one `card` (a song
+/// card's) names. Without either, the song is looked up when it's picked. Nothing for a
+/// video, which has no album, or an upload, whose album is the account's own.
+fn go_to_album(t: &Track, card: Option<&str>) -> Option<Action> {
+    match t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned)) {
         Some(id) => Some(Action::Open(Target::Album(id))),
         None if !t.video && crate::ytm::upload_entity(&t.id).is_none() => Some(Action::OpenAlbumOf(t.clone())),
         None => None,
@@ -1305,7 +1305,7 @@ fn go_to_album(t: &Track) -> Option<Action> {
 
 /// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
 /// the album and artist.
-pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
+pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, acts: &mut Vec<Action>) {
     if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
         acts.push(Action::PlayNext(t.clone()));
     }
@@ -1315,7 +1315,7 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
     if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
     }
-    let album = go_to_album(t);
+    let album = go_to_album(t, album);
     if album.is_some() || t.first_artist_id().is_some() {
         menu_divider(ui);
     }
@@ -1768,14 +1768,14 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let open_id = more_id.with("open");
     if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
+        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove, acts));
         if rl.hover_menu {
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
     }
     // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
+    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove, acts));
     resp
 }
 
@@ -2698,18 +2698,24 @@ mod go_to_album_tests {
     #[test]
     fn a_song_naming_its_album_opens_it() {
         let t = Track { id: "aBhrEv5Z7uc".into(), album: Some(Link { name: "Odyssey".into(), id: Some("MPREb_83fMW9gQPxu".into()) }), ..Default::default() };
-        assert!(matches!(go_to_album(&t), Some(Action::Open(Target::Album(id))) if id == "MPREb_83fMW9gQPxu"));
+        assert!(matches!(go_to_album(&t, None), Some(Action::Open(Target::Album(id))) if id == "MPREb_83fMW9gQPxu"));
     }
 
     #[test]
     fn a_song_card_without_one_looks_it_up() {
         let t = Track { id: "ccOWvt_7Xig".into(), ..Default::default() };
-        assert!(matches!(go_to_album(&t), Some(Action::OpenAlbumOf(s)) if s.id == "ccOWvt_7Xig"));
+        assert!(matches!(go_to_album(&t, None), Some(Action::OpenAlbumOf(s)) if s.id == "ccOWvt_7Xig"));
+    }
+
+    #[test]
+    fn a_song_card_naming_its_album_in_its_menu_opens_it() {
+        let t = Track { id: "ccOWvt_7Xig".into(), ..Default::default() };
+        assert!(matches!(go_to_album(&t, Some("MPREb_ZVsoTQ0vbS4")), Some(Action::Open(Target::Album(id))) if id == "MPREb_ZVsoTQ0vbS4"));
     }
 
     #[test]
     fn a_video_has_no_album_to_go_to() {
         let t = Track { id: "F9apex1lPEw".into(), video: true, music_video: true, ..Default::default() };
-        assert!(go_to_album(&t).is_none());
+        assert!(go_to_album(&t, None).is_none());
     }
 }

@@ -25,6 +25,7 @@ mod mini;
 mod notes;
 mod presence;
 mod nowplaying;
+mod offline_playlists;
 mod pace;
 mod pages;
 mod palette;
@@ -229,6 +230,7 @@ pub enum Action {
     /// The songs a list was narrowed to: they stay the whole queue, however much more of
     /// the list comes in.
     PlayFound(Vec<Track>, usize),
+    PlayOffline(Vec<Track>, usize),
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
@@ -548,6 +550,9 @@ pub struct App {
     downloads: Option<Vec<Track>>,
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
+    offline_playlists: offline_playlists::Snapshots,
+    offline_playlist_scope: Option<(String, String)>,
+    offline_playlist: Option<String>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Whether a collection's songs are all downloaded, by its id, as its page last
@@ -961,6 +966,8 @@ impl App {
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
+        let offline_playlist_scope = backend.playlist_cache_scope();
+        let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
         // Updates reinstall the shortcuts with the classic icon.
@@ -1078,6 +1085,9 @@ impl App {
             uploads: None,
             downloads: None,
             downloads_seen: 0,
+            offline_playlists,
+            offline_playlist_scope,
+            offline_playlist: None,
             download_runs: Vec::new(),
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),

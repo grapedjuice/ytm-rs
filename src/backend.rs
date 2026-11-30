@@ -2993,6 +2993,11 @@ impl Backend {
         Ok(resp)
     }
 
+    pub fn playlist_cache_scope(&self) -> Option<(String, String)> {
+        let account = self.api.account()?;
+        Some((account.cache_id().to_owned(), account.channel().unwrap_or_default().to_owned()))
+    }
+
     pub fn is_logged_in(&self) -> bool {
         self.api.account().is_some()
     }

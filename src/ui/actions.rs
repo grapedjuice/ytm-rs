@@ -89,6 +89,11 @@ impl App {
                 self.queue_source = self.page_source();
                 self.play_list(tracks, i);
             }
+            Action::PlayOffline(tracks, i) => {
+                self.queue_source = None;
+                self.queue.clear_shuffle();
+                self.play_list(tracks, i);
+            }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 let fill = self.page_fill(&tracks);

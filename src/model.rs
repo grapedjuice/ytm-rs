@@ -60,6 +60,10 @@ pub struct Track {
     /// as the song YouTube Music matched it to, and the like is the video's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands_for: Option<String>,
+    /// Attribution travels with this occurrence as the playback queue is reordered.
+    /// A room sends it separately from the song, and local saved queues omit it.
+    #[serde(skip)]
+    pub jam_entry: Option<std::sync::Arc<crate::jam::QueueEntry>>,
 }
 
 impl Track {

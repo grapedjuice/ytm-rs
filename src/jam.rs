@@ -63,6 +63,20 @@ pub struct Member {
     pub name: String,
 }
 
+/// An added occurrence of a song in the room's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct QueueEntry {
+    pub id: String,
+    pub owner: String,
+    pub by: Option<String>,
+}
+
+impl QueueEntry {
+    pub fn new(owner: String, by: Option<String>) -> Self {
+        Self { id: uuid::Uuid::new_v4().to_string(), owner, by }
+    }
+}
+
 /// The host's queue and playback, as sent to guests.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RoomState {
@@ -74,6 +88,9 @@ pub struct RoomState {
     /// Which member added which song (video ID → member ID), for the per-guest cap.
     #[serde(default)]
     pub owner: HashMap<String, String>,
+    /// Occurrence metadata aligned with queue rows. The maps are for older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Option<QueueEntry>>,
     pub vid: String,
     /// Position in ms at `ts`.
     pub pos: u64,
@@ -266,11 +283,35 @@ impl In {
 }
 
 impl RoomState {
+    pub fn into_queue(mut self) -> Vec<Track> {
+        if self.entries.len() == self.queue.len() {
+            for (track, entry) in self.queue.iter_mut().zip(self.entries) {
+                track.jam_entry = entry.map(Arc::new);
+            }
+        } else {
+            // Older hosts only provided one attribution per song.
+            for track in &mut self.queue {
+                let by = self.by.get(&track.id).cloned();
+                let owner = self.owner.get(&track.id).cloned();
+                if by.is_some() || owner.is_some() {
+                    track.jam_entry = Some(Arc::new(QueueEntry::new(owner.unwrap_or_default(), by)));
+                }
+            }
+        }
+        self.queue
+    }
+
     fn checked(mut self) -> Option<Self> {
         if !self.vid.is_empty() && !is_video_id(&self.vid) {
             return None;
         }
         self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
+        if !self.entries.is_empty() {
+            let mut ids = std::collections::HashSet::new();
+            if self.entries.len() != self.queue.len() || !self.entries.iter().flatten().all(|e| !e.id.is_empty() && ids.insert(&e.id)) {
+                return None;
+            }
+        }
         Some(self)
     }
 }
@@ -564,6 +605,32 @@ mod tests {
         let req = |track| In::Req { from: "a".into(), name: "Sam".into(), cmd: Cmd::Add { track } };
         assert!(req(song("../../x", ok)).checked().is_none());
         assert!(req(song("dQw4w9WgXcQ", ok)).checked().is_some());
+    }
+
+    #[test]
+    fn room_state_keeps_each_occurrence_and_reads_legacy_hosts() {
+        let song = Track { id: "dQw4w9WgXcQ".into(), ..Default::default() };
+        let a = QueueEntry::new("a".into(), Some("Alice".into()));
+        let b = QueueEntry::new("b".into(), Some("Bob".into()));
+        let state = RoomState {
+            queue: vec![song.clone(); 3],
+            by: HashMap::from([(song.id.clone(), "Bob".into())]),
+            owner: HashMap::from([(song.id.clone(), "b".into())]),
+            entries: vec![Some(a.clone()), None, Some(b.clone())],
+            ..Default::default()
+        };
+        let wire = serde_json::to_vec(&state).unwrap();
+        let received: RoomState = serde_json::from_slice(&wire).unwrap();
+        let queue = received.checked().unwrap().into_queue();
+        assert_eq!(queue[0].jam_entry.as_deref(), Some(&a));
+        assert!(queue[1].jam_entry.is_none());
+        assert_eq!(queue[2].jam_entry.as_deref(), Some(&b));
+        assert_ne!(a.id, b.id);
+        assert!(serde_json::to_value(&queue[0]).unwrap().get("jam_entry").is_none());
+
+        let legacy = RoomState { entries: vec![], ..state };
+        let queue = legacy.checked().unwrap().into_queue();
+        assert!(queue.iter().all(|t| t.jam_entry.as_ref().is_some_and(|e| e.owner == "b")));
     }
 
     #[test]

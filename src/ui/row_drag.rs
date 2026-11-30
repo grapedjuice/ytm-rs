@@ -32,6 +32,7 @@ pub struct Dropped {
     pub from: usize,
     pub gap: usize,
     pub id: String,
+    pub entry: Option<String>,
 }
 
 /// Where a list's rows are. Rows are counted the list's own way, and only part of the
@@ -131,8 +132,8 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
     let gap = over.map(|p| rows.gap_at(p.y, h));
     let moves = gap.filter(|&g| g != from && g != from + 1);
     if !down {
-        *drag = None;
-        return moves.map(|gap| Dropped { from, gap, id });
+        let entry = drag.take().and_then(|d| d.track.jam_entry.as_ref().map(|entry| entry.id.clone()));
+        return moves.map(|gap| Dropped { from, gap, id, entry });
     }
     if let Some(g) = moves {
         line(ui, rows.gap_y(g, h, ui.spacing().item_spacing.y), width, rows.accent);
@@ -201,7 +202,7 @@ pub enum Over {
     /// A song is held over it.
     Held,
     /// This song was let go on it.
-    Dropped(Track),
+    Dropped(Box<Track>),
 }
 
 /// For a place that takes dragged songs, such as a playlist in the sidebar: whether a song
@@ -218,7 +219,7 @@ pub fn target(ui: &Ui, drag: &mut Option<RowDrag>, rect: Rect) -> Option<Over> {
     if down {
         return Some(Over::Held);
     }
-    drag.take().map(|d| Over::Dropped(d.track))
+    drag.take().map(|d| Over::Dropped(Box::new(d.track)))
 }
 
 /// Inside a scroll area of drop targets: scrolls it while a song is held near its top or

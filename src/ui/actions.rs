@@ -32,7 +32,7 @@ impl App {
                 let send = Req::Like { video_id: track.id.clone(), like: false };
                 self.unlike_soon(vec![track], send);
             }
-            Unlike::Versions(song, video) => self.unlike_versions(song, video),
+            Unlike::Versions(song, video) => self.unlike_versions(song, *video),
             Unlike::Selection(tracks) => self.set_many_likes(tracks, false),
             Unlike::Rating(track) => {
                 let send = Req::RemoveRating { video_id: track.id.clone(), was_disliked: false };
@@ -140,10 +140,10 @@ impl App {
             Action::Open(Target::Artist(id)) => self.go(Page::Artist(id)),
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
-            Action::PlayNext(t) => {
-                let id = t.id.clone();
+            Action::PlayNext(mut t) => {
+                super::jam::host_add_entry(self, &mut t, true);
                 let start = self.queue.play_next(t);
-                super::jam::host_added(self, &id, true);
+                super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
                 if start {
                     self.play_current();
@@ -151,10 +151,10 @@ impl App {
                     self.prefetch_next();
                 }
             }
-            Action::Enqueue(t) => {
-                let id = t.id.clone();
+            Action::Enqueue(mut t) => {
+                super::jam::host_add_entry(self, &mut t, false);
                 let start = self.queue.enqueue(t);
-                super::jam::host_added(self, &id, false);
+                super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
@@ -184,17 +184,17 @@ impl App {
                 }
             }
             Action::Undo => self.undo(),
-            Action::QueueInsert { gap, track } => {
+            Action::QueueInsert { gap, mut track } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                let id = track.id.clone();
+                super::jam::host_add_entry(self, &mut track, false);
                 self.queue.insert_at(gap, track);
-                super::jam::host_added(self, &id, false);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
             }
-            Action::QueueMove { from, gap, id } => {
-                if self.queue.tracks.get(from).is_some_and(|t| t.id == id) && self.queue.move_track(from, gap) {
+            Action::QueueMove { from, gap, id, entry } => {
+                let same_row = self.queue.tracks.get(from).is_some_and(|t| t.id == id && t.jam_entry.as_ref().map(|e| &e.id) == entry.as_ref());
+                if same_row && self.queue.move_track(from, gap) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -262,7 +262,7 @@ impl App {
                     return self.undo();
                 }
                 match video.filter(|_| !like) {
-                    Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
+                    Some(video) => self.request_unlike(Unlike::Versions(heard, Box::new(video))),
                     _ => self.apply(Action::Like(heard, like)),
                 }
             }

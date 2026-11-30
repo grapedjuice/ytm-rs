@@ -248,7 +248,7 @@ pub enum Action {
     Undo,
     /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
     /// song `id` is still at `from`.
-    QueueMove { from: usize, gap: usize, id: String },
+    QueueMove { from: usize, gap: usize, id: String, entry: Option<String> },
     /// A song dragged in from another list, let go at the gap between songs `gap` (see
     /// `Queue::insert_at`).
     QueueInsert { gap: usize, track: Track },
@@ -310,7 +310,7 @@ pub enum Action {
 
 enum Unlike {
     Track(Track),
-    Versions(Track, Track),
+    Versions(Track, Box<Track>),
     Selection(Vec<Track>),
     Rating(Track),
 }

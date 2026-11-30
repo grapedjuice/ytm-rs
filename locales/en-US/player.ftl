@@ -54,6 +54,7 @@ player-pitch-semitones =
         [one] { $pitch } semitone
        *[other] { $pitch } semitones
     }
+player-reverb-amount = Reverb { $percent }%
 player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist

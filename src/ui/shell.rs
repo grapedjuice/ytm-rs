@@ -1598,25 +1598,26 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     player_bar(app, &mut bar, now);
 }
 
-/// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones".
-fn tempo_parts(speed: f32, transpose: i32) -> impl Iterator<Item = String> {
+/// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%".
+fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = String> {
     use super::pages as p;
     [
         ((speed - 1.0).abs() > 0.001).then(|| p::times(speed)),
         (transpose != 0).then(|| crate::tr!("player-pitch-semitones", pitch = p::semitones(transpose), count = transpose.abs())),
+        (reverb > 0).then(|| crate::tr!("player-reverb-amount", percent = reverb)),
     ].into_iter().flatten()
 }
 
-/// The player bar's speed button: an icon, lit (with the dot under it) when the speed or
-/// pitch isn't normal, and its tooltip says what's set. Opens sliders for both.
+/// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
+/// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
 fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
-    let name = crate::tr!("settings-speed-pitch");
+    let name = crate::tr!("settings-playback-speed");
     let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
         .on_hover_ui(|ui| {
             if changed {
-                let details = tempo_parts(app.speed, app.transpose).collect::<Vec<_>>().join(" · ");
+                let details = tempo_parts(app.speed, app.transpose, app.reverb).collect::<Vec<_>>().join(" · ");
                 ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
             } else {
                 ui.label(name);
@@ -1633,7 +1634,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
     if changed {
         ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
     }
-    // A small card over the button: the speed and the transpose, each a slider.
+    // A small card over the button: the speed, the transpose and the reverb, each a slider.
     let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         use super::pages as p;
@@ -1654,6 +1655,23 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
             app.transpose = transpose.round() as i32;
+            let mut reverb = app.reverb as f32;
+            tempo_slider(ui, crate::tr!("settings-reverb"), &p::reverb_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
+            app.reverb = reverb.round() as u8;
+            // The room sizes share the sliders' width.
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                let rooms = crate::audio::reverb::RoomSize::ALL;
+                let gap = 6.0;
+                ui.spacing_mut().item_spacing.x = gap;
+                let each = (ui.available_width() - pad - gap * (rooms.len() - 1) as f32) / rooms.len() as f32;
+                for room in rooms {
+                    if widgets::chip_at_least(ui, room.label(), room == app.reverb_room, each).clicked() {
+                        app.reverb_room = room;
+                    }
+                }
+            });
+            ui.add_space(4.0);
             // Always there, so the card keeps its size while the sliders move.
             widgets::menu_divider(ui);
             let normal = !app.tempo_changed();
@@ -1662,7 +1680,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                     ui.multiply_opacity(0.4);
                 }
                 if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
-                    (app.speed, app.transpose) = (1.0, 0);
+                    (app.speed, app.transpose, app.reverb) = (1.0, 0, 0);
                 }
             });
         });
@@ -2732,10 +2750,10 @@ mod tests {
 
     #[test]
     fn tempo_tooltip_only_lists_changes_from_normal() {
-        assert!(tempo_parts(1.0, 0).next().is_none());
-        assert_eq!(tempo_parts(1.25, 0).collect::<Vec<_>>(), ["1.25×"]);
-        assert_eq!(tempo_parts(1.0, -1).collect::<Vec<_>>(), ["−1 semitone"]);
-        assert_eq!(tempo_parts(1.25, 2).collect::<Vec<_>>(), ["1.25×", "+2 semitones"]);
+        assert!(tempo_parts(1.0, 0, 0).next().is_none());
+        assert_eq!(tempo_parts(1.25, 0, 0).collect::<Vec<_>>(), ["1.25×"]);
+        assert_eq!(tempo_parts(1.0, -1, 0).collect::<Vec<_>>(), ["−1 semitone"]);
+        assert_eq!(tempo_parts(1.25, 2, 40).collect::<Vec<_>>(), ["1.25×", "+2 semitones", "Reverb 40%"]);
     }
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the

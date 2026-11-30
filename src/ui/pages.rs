@@ -4366,6 +4366,25 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                 step_slider(ui, &mut v, (-max, max, 1.0), Some(0.0), |v| semitones(v.round() as i32), tr!("settings-transpose"));
                 app.transpose = v.round() as i32;
             });
+            divider(ui);
+            setting_row_wide(ui, tr!("settings-reverb"), Some(tr!("settings-reverb-desc")), SLIDER_W, |ui| {
+                let mut v = app.reverb as f32;
+                step_slider(ui, &mut v, (0.0, 100.0, 5.0), Some(0.0), |v| reverb_amount(v.round() as u8), tr!("settings-reverb"));
+                app.reverb = v.round() as u8;
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-reverb-room-size"), None, |ui| {
+                let btn = dropdown_button(ui, app.reverb_room.label(), 120.0, tr!("settings-reverb-room-size"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 120.0);
+                    for room in crate::audio::reverb::RoomSize::ALL {
+                        if option_row(ui, room.label(), room == app.reverb_room).clicked() {
+                            app.reverb_room = room;
+                            ui.close();
+                        }
+                    }
+                });
+            });
         });
     });
 }
@@ -4377,6 +4396,11 @@ pub(super) fn tempo_in_jam() -> &'static str {
 /// A speed as it's shown: 1×, 1.5×, 1.25×.
 pub(super) fn times(v: f32) -> String {
     format!("{}×", (v * 100.0).round() / 100.0)
+}
+
+/// A reverb amount as it's shown: Off, 40%.
+pub(super) fn reverb_amount(n: u8) -> String {
+    if n == 0 { tr!("ui-off").to_owned() } else { format!("{n}%") }
 }
 
 /// A transpose as it's shown: 0, +2, −3.

@@ -311,7 +311,7 @@ impl App {
         match self.lists.get(id).filter(|o| o.complete && !self.receiving(id)) {
             Some(o) => {
                 let tracks = o.c.tracks.clone();
-                self.remember_offline_playlist(id, o.c.title.clone(), &tracks);
+                self.remember_offline_playlist(id);
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),

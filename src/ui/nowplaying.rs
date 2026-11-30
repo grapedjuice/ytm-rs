@@ -2409,7 +2409,7 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
         Some(Sleep::At(at)) => minutes(at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)),
     };
     let mut pick = None;
-    submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, true, |ui| {
+    submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, None, true, |ui| {
         widgets::menu_body(ui, 200.0);
         if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), app.sleep.is_none()) {
             pick = Some(None);
@@ -2436,8 +2436,9 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     let n = available.len();
     let mut pick = None;
     // One row, the source shown on it; the others open beside the menu.
-    let label = if n > 1 { crate::tr!("player-lyrics-source") } else { crate::tr!("player-only-lyrics-source") };
-    submenu_row(ui, label, shown.name(), Some(sync_color(shown.sync())), n > 1, |ui| {
+    // With only one, the row says so in its tip, so the label stays short.
+    let tip = (n == 1).then(|| crate::tr!("player-only-lyrics-source"));
+    submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
         widgets::menu_body(ui, 300.0);
         for p in &available {
             if source_row(ui, p.name(), p.sync(), *p == shown) {
@@ -2475,8 +2476,9 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 }
 
 /// A row naming something and what it's at (`value`, after `dot` when there is one); when
-/// `opens`, an arrow, and `contents` beside the menu on hover or click.
-fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, opens: bool, contents: impl FnOnce(&mut Ui)) {
+/// `opens`, an arrow, and `contents` beside the menu on hover or click. The value keeps up
+/// to half the row and the label what's left, each cut short (full text on hover) to fit.
+fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id));
@@ -2484,10 +2486,24 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
     if h > 0.0 {
         ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let arrow = if opens { 22.0 } else { 0.0 };
     let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
+    let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
+    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
+    match tip {
+        // Over the label only, so the value keeps its own tip; laid out like the app's text,
+        // so right-to-left languages read in order.
+        Some(t) => {
+            ui.painter().galley(label_pos, label_g, theme::text());
+            let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
+            ui.interact(area, resp.id.with("tip"), Sense::hover()).on_hover_ui(|ui| {
+                ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
+            });
+        }
+        None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
+    }
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
     }
@@ -2545,7 +2561,9 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
     let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
-    ui.painter().circle_filled(knob, 7.0, Color32::WHITE);
+    // On a pale accent a white knob would vanish into its track (as in Settings' toggles).
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    ui.painter().circle_filled(knob, 7.0, if pale && t >= 0.5 { Color32::from_gray(24) } else { Color32::WHITE });
 }
 
 /// A small icon button (24 × 24).

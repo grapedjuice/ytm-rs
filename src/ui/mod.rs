@@ -724,6 +724,8 @@ pub struct App {
     smooth_scroll: bool,
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
+    /// Center the search box in the top bar when there is room.
+    centered_search_bar: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1234,6 +1236,7 @@ impl App {
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
+            centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -2502,6 +2505,7 @@ impl eframe::App for App {
         storage.set_string("dim_bright", b(self.dim_bright));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
+        storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));

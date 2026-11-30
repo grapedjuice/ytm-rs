@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
@@ -192,18 +192,22 @@ fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
 }
 
 fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) {
+    release_card_row(ui, id, title, cards, acts, false);
+}
+
+fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
     if cards.is_empty() {
-        return;
+        return false;
     }
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, false))));
+    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
     h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
         }
-    });
+    }).1
 }
 
 /// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
@@ -1384,7 +1388,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
-    let Some(a) = &app.artist else { return };
+    let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
     let drag = &mut app.row_drag;
@@ -1504,7 +1508,24 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         row_drag::carry(ui, drag, list);
     }
-    card_row(ui, &format!("a-albums-{id}"), crate::tr!("nav-albums-singles"), &a.albums, acts);
+    for (i, shelf) in a.releases.iter_mut().enumerate() {
+        let row_id = format!("a-releases-{id}-{i}");
+        let title = if shelf.title.is_empty() { crate::tr!("nav-albums-singles") } else { &shelf.title };
+        let more = matches!(shelf.load, ArtistReleaseLoad::Ready(_));
+        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
+        let clicked = ui.push_id(&row_id, |ui| match shelf.load {
+            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked() || reached_end,
+            ArtistReleaseLoad::Loading(_) => {
+                ui.label(crate::tr!("ui-loading"));
+                false
+            }
+            ArtistReleaseLoad::Failed(_) => pill(ui, crate::tr!("ui-try-again"), None, false).on_hover_text(crate::tr!("nav-load-failed")).clicked(),
+            ArtistReleaseLoad::Exhausted => false,
+        }).inner;
+        if clicked && let Some(source) = shelf.start() {
+            app.backend.request(crate::backend::Req::ArtistReleases { id: a.id.clone(), asked: a.asked, shelf: i, source });
+        }
+    }
     if !videos.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos);
     }

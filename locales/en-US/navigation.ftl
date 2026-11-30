@@ -47,6 +47,7 @@ nav-no-upload-results = No results in your uploads
 nav-songs = Songs
 nav-videos = Videos
 nav-more-songs = More songs
+nav-more-releases = More releases
 nav-episodes = Episodes
 nav-top-result = Top result
 nav-show-all = Show all

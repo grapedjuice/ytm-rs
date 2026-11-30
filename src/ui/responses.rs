@@ -322,6 +322,13 @@ impl App {
                 }
                 self.artist = Some(a);
             }
+            Resp::ArtistReleases { id, asked, shelf, page } => {
+                let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
+                if let Some(shelf) = artist.releases.get_mut(shelf) {
+                    let link = crate::model::Link { name: artist.name.clone(), id: Some(id) };
+                    shelf.finish(page, &link);
+                }
+            }
             Resp::Library(mut l) => {
                 // A half that didn't load keeps what was shown (or last launch's sidebar),
                 // rather than emptying it.

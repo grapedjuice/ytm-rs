@@ -78,9 +78,14 @@ impl App {
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
         // question after "Add to playlist") would otherwise get the stale, taller rect
-        // and draw with a large empty gap below its buttons.
+        // and draw with a large empty gap below its buttons. Song info's height goes with
+        // its song's credits, so each song gets its own.
         let modal_id = egui::Id::unique((
             "playlist-dialog",
+            match &dialog {
+                Dialog::SongInfo { track, .. } => track.id.as_str(),
+                _ => "",
+            },
             match &dialog {
                 Dialog::PickPlaylist { .. } => 0,
                 Dialog::NewPlaylist { .. } => 1,

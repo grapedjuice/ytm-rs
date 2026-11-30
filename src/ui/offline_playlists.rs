@@ -174,7 +174,7 @@ fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) ->
     let art = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(40.0));
     widgets::paint_cover(ui, art, &playlist.thumbs, theme::thumb_radius().min(6.0), 1.0);
     let x = art.right() + 12.0;
-    let w = r.right() - x - 12.0;
+    let w = (r.right() - x - 12.0).max(0.0);
     if playlist.author.is_empty() {
         widgets::text_at(ui, pos2(x, r.center().y - 9.0), &playlist.title, theme::semibold(14.0), theme::text(), w);
     } else {
@@ -198,7 +198,8 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     let gap = ui.spacing().item_spacing.x;
     let room = ui.available_width();
     let columns = ((room + gap) / (240.0 + gap)).floor().max(1.0);
-    let width = ((room + gap) / columns - gap).min(320.0);
+    // In whole points, so rounding never takes a row past the edge or onto the next line.
+    let width = ((room + gap) / columns - gap).min(320.0).floor().max(0.0);
     ui.horizontal_wrapped(|ui| {
         for (id, playlist) in playlists {
             ui.push_id(id, |ui| {

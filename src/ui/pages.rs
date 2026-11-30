@@ -2842,7 +2842,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let mut enabled = on;
             let toggle = toggle(&mut row, &mut enabled, p.name());
-            let toggle = if p == crate::lyrics::Provider::NeteaseSynced {
+            let toggle = if p.is_netease() {
                 toggle.on_hover_text(tr!("settings-netease-source-desc"))
             } else {
                 toggle
@@ -2850,7 +2850,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             if toggle.changed() {
                 entry.1 = enabled;
                 changed = true;
-                netease_enabled = p == crate::lyrics::Provider::NeteaseSynced && enabled;
+                netease_enabled |= p.is_netease() && enabled;
             }
             row.add_space(10.0);
             let kind = match p.sync() {

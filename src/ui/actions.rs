@@ -303,9 +303,12 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false });
+                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
-            Action::CancelDownload(key) => self.backend.cancel_downloads(&key),
+            Action::CancelDownload(key) => {
+                self.pause_kept_download(&key);
+                self.backend.cancel_downloads(&key);
+            }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if self.logged_in { self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new() }); }
@@ -493,7 +496,8 @@ impl App {
         // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();
-        let backup_prompt_open = self.backup_prompt == super::BackupPrompt::Open && self.dialog.is_none();
+        let dialog_open = self.dialog.is_some() || !self.download_confirmations.is_empty();
+        let backup_prompt_open = self.backup_prompt == super::BackupPrompt::Open && !dialog_open;
         let i = ctx.input(|i| {
             // Once per press, and not with Ctrl+F and the like, which mean something else.
             let k = |key: egui::Key| {
@@ -531,7 +535,7 @@ impl App {
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
-        let covered = self.palette.is_open() || self.dialog.is_some() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+        let covered = self.palette.is_open() || dialog_open || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
         if !typing && !covered {
             let seeks: Vec<(bool, bool)> = ctx.input(|i| {
                 i.events

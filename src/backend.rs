@@ -7,7 +7,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossbeam_channel::Sender;
 use tokio::runtime::Runtime;
@@ -77,7 +77,7 @@ pub enum Req {
     /// is `None`) or of a selection (`target` `None`). Songs already downloaded are
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
     /// unless `confirmed`.
-    DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool },
+    DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
@@ -472,7 +472,9 @@ pub enum Resp {
     Downloads(Vec<DownloadRun>),
     /// More than `LARGE_DOWNLOAD` songs (`count`) aren't downloaded yet: asked before
     /// sending the same `Req::DownloadMany` again, `confirmed`.
-    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize },
+    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: Option<KeptDownload> },
+    /// A kept-list check ended, even when there was nothing to queue.
+    KeptDownloadChecked(KeptDownload),
     /// Every source's lyrics for a song (empty when nobody has them).
     Lyrics { video_id: String, lyrics: LyricsSet },
     /// Who submitted a song's saved Unison lyrics, found after they were shown crediting
@@ -753,6 +755,32 @@ pub async fn like_many(
 /// Songs of an album or playlist downloaded at once (each over `stream::WORKERS`
 /// connections, behind the playing song).
 const DOWNLOADS_AT_ONCE: usize = 2;
+
+/// One automatic download request, until the backend queues it or asks for confirmation.
+#[derive(Clone)]
+pub struct KeptDownload {
+    pub id: String,
+    cancelled: Arc<AtomicBool>,
+}
+
+impl KeptDownload {
+    pub fn new(id: &str) -> Self {
+        Self { id: id.to_owned(), cancelled: Arc::default() }
+    }
+
+    pub fn same(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.cancelled, &other.cancelled)
+    }
+
+    pub fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
+
+    fn cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Relaxed)
+    }
+}
+
 /// More songs than this to download in one go are asked about first.
 pub const LARGE_DOWNLOAD: usize = 100;
 
@@ -854,6 +882,12 @@ impl DownloadQueue {
             None => self.runs.push(DownloadRun { key: key.clone(), title, total: added + skipped, done: skipped, skipped, folder, ..Default::default() }),
         }
         (key, queued)
+    }
+
+    /// Tracks that still need to be requested by this run. A track queued by a different
+    /// run still needs this run added as a listener to its job.
+    fn count_new(&self, key: Option<&str>, tracks: &[Track]) -> usize {
+        tracks.iter().filter(|t| key.is_none_or(|key| !self.wanted.get(&t.id).is_some_and(|keys| keys.iter().any(|k| k == key)))).count()
     }
 
     /// The folder a song waiting or downloading goes in: that of the first run that
@@ -1158,6 +1192,10 @@ impl Backend {
             Req::Play { generation, .. } => Some(*generation),
             _ => None,
         };
+        let kept = match &req {
+            Req::DownloadMany { kept, .. } => kept.clone(),
+            _ => None,
+        };
         let collection = match &req {
             Req::Album { id, load } | Req::Playlist { id, load, .. } => Some((id.clone(), *load)),
             _ => None,
@@ -1218,8 +1256,13 @@ impl Backend {
             {
                 let _ = this.tx.send(Resp::SearchMore { query, scope, section, token, tracks: Vec::new(), continuation: None });
             }
-            if let Some(resp) = resp {
-                let _ = this.tx.send(resp);
+            if resp.is_some() || kept.is_some() {
+                if let Some(resp) = resp {
+                    let _ = this.tx.send(resp);
+                }
+                if let Some(kept) = kept {
+                    let _ = this.tx.send(Resp::KeptDownloadChecked(kept));
+                }
                 this.wake();
             }
             if this.api.take_signed_out() {
@@ -1475,7 +1518,7 @@ impl Backend {
                     });
                     Resp::Downloaded { title: t.title, path }
                 }
-                Req::DownloadMany { target, title, tracks, confirmed } => match self.queue_downloads(target, title, tracks, confirmed, me).await? {
+                Req::DownloadMany { target, title, tracks, confirmed, kept } => match self.queue_downloads(target, title, tracks, confirmed, me, kept).await? {
                     Some(r) => r,
                     None => return Ok(None),
                 },
@@ -2548,7 +2591,7 @@ impl Backend {
     /// Queue the songs of an album, playlist or selection that aren't downloaded yet (see
     /// `Req::DownloadMany`) and start downloading them. Every run as it stands goes to the
     /// UI from here, in order with the workers' updates; a large one is asked about first.
-    async fn queue_downloads(&self, target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, me: bool) -> anyhow::Result<Option<Resp>> {
+    async fn queue_downloads(&self, target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, me: bool, kept: Option<KeptDownload>) -> anyhow::Result<Option<Resp>> {
         let (title, tracks) = match (tracks, &target) {
             (Some(tracks), _) => (title, tracks),
             (None, Some(Target::Album(id))) => ytm::album(&self.api, id).await.map(|c| (c.title, c.tracks))?,
@@ -2572,16 +2615,6 @@ impl Backend {
             (listed, todo)
         })
         .await?;
-        if !confirmed {
-            // Those on their way for this run already aren't asked about again.
-            let new = {
-                let q = self.batch.lock().unwrap();
-                todo.iter().filter(|t| key.as_ref().is_none_or(|k| !q.wanted.get(&t.id).is_some_and(|ks| ks.contains(k)))).count()
-            };
-            if new > LARGE_DOWNLOAD {
-                return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed }));
-            }
-        }
         let skipped = listed.len() - todo.len();
         // An album or playlist of its own, not a selection, with the setting on.
         let folder = key.as_ref().filter(|_| crate::downloads::per_list()).map(|id| crate::downloads::ListFolder {
@@ -2589,6 +2622,18 @@ impl Backend {
             name: crate::downloads::list_name(&title, matches!(target, Some(Target::Album(_))), &listed),
         });
         let mut q = self.batch.lock().unwrap();
+        if kept.as_ref().is_some_and(KeptDownload::cancelled) {
+            return Ok(None);
+        }
+        // The queue owns deduplication. Refreshes can retry failures while sharing
+        // any in-flight job with the other playlists that still want it.
+        let new = q.count_new(key.as_deref(), &todo);
+        if kept.is_some() && new == 0 {
+            return Ok(None);
+        }
+        if !confirmed && new > LARGE_DOWNLOAD {
+            return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
+        }
         let (key, queued) = q.add(key, title, listed.len(), todo, folder);
         log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
         for _ in 0..q.more_workers() {
@@ -3264,6 +3309,32 @@ mod download_queue_tests {
 
     fn waiting(q: &DownloadQueue) -> Vec<&str> {
         q.waiting.iter().map(|t| t.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_kept_run_can_retry_after_failure_or_cancellation() {
+        let mut q = DownloadQueue::default();
+        let tracks = songs(&["1", "2"]);
+        let declined = KeptDownload::new("A");
+        declined.cancel();
+        let retry = KeptDownload::new("A");
+        assert!(declined.cancelled() && !retry.cancelled() && !retry.same(&declined));
+        assert_eq!(q.count_new(Some("A"), &tracks), 2);
+
+        q.add(Some("A".into()), "A".into(), 2, tracks.clone(), None);
+        q.add(Some("B".into()), "B".into(), 1, songs(&["2"]), None);
+        assert_eq!(q.count_new(Some("A"), &tracks), 0);
+        let first = q.next().unwrap();
+        q.finish(&first, &Err::<bool, _>(()));
+        assert_eq!(q.count_new(Some("A"), &tracks), 1);
+        assert!(q.cancel("A"));
+        assert_eq!(q.count_new(Some("A"), &tracks), 2);
+        assert_eq!(q.count_new(Some("B"), &songs(&["2"])), 0);
+        assert_eq!(waiting(&q), ["2"]);
+
+        assert_eq!(q.add(Some("A".into()), "A".into(), 2, tracks, None).1, 2);
+        assert_eq!(waiting(&q), ["2", "1"]);
+        assert_eq!(q.wanted["2"], ["B", "A"]);
     }
 
     #[test]

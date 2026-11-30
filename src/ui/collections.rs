@@ -273,6 +273,8 @@ impl App {
     /// each time it loads (at launch, and when it's opened or changed), those that joined
     /// it since. Stopping keeps what's downloaded.
     pub(super) fn keep_downloaded(&mut self, id: &str, on: bool) {
+        self.cancel_kept_request(id);
+        self.kept_cancelled.remove(id);
         if id == LIKED_MUSIC {
             self.download_liked = on;
         } else {
@@ -317,27 +319,61 @@ impl App {
         }
     }
 
-    /// Download `tracks` of the list `id` kept downloaded (just liked, or all of it) as its
-    /// run: those not downloaded yet and not queued for it since launch.
+    pub(super) fn pause_kept_download(&mut self, id: &str) {
+        self.cancel_kept_request(id);
+        if self.keeps_downloaded(id) {
+            self.kept_cancelled.insert(id.to_owned());
+        }
+    }
+
+    fn cancel_kept_request(&mut self, id: &str) {
+        if let Some(pending) = self.kept_pending.remove(id) {
+            pending.cancel();
+        }
+        self.download_confirmations.cancel_kept(id);
+        self.kept_followup.remove(id);
+    }
+
+    pub(super) fn kept_download_checked(&mut self, kept: crate::backend::KeptDownload) {
+        let id = &kept.id;
+        if self.kept_pending.get(id).is_some_and(|p| p.same(&kept))
+            && !self.download_confirmations.contains_kept(id)
+        {
+            self.kept_pending.remove(id);
+            if let Some(tracks) = self.kept_followup.remove(id) {
+                self.download_kept(id, &tracks);
+            }
+        }
+    }
+
+    /// The backend checks its queue and the files before deciding what still needs to go.
     fn download_kept(&mut self, id: &str, tracks: &[Track]) {
-        if !self.keeps_downloaded(id) {
+        if !self.keeps_downloaded(id) || self.kept_cancelled.contains(id) || tracks.is_empty() {
             return;
         }
-        let todo: Vec<Track> = crate::downloads::not_listed(tracks).into_iter().filter(|t| self.kept_queued.insert((id.to_owned(), t.id.clone()))).collect();
-        if todo.is_empty() {
+        if self.kept_pending.contains_key(id) {
+            self.kept_followup.entry(id.to_owned()).or_default().extend_from_slice(tracks);
             return;
         }
+        let mut check = self.kept_followup.remove(id).unwrap_or_default();
+        check.extend_from_slice(tracks);
         // Its own title, as when it's downloaded from its page: the same folder, with that setting on.
         let title = match self.lists.get(id) {
             Some(o) => o.c.title.clone(),
             None if id == LIKED_MUSIC => crate::tr!("nav-liked-songs").to_owned(),
             None => String::new(),
         };
-        log::info!("download {id}, kept downloaded: {} to download", todo.len());
+        log::debug!("download {id}, kept downloaded: checking {} tracks", tracks.len());
         // Another playlist asks first when it's a large download, as from its page; the few
         // songs that join it later don't. Liked Music's setting is the asking.
         let confirmed = id == LIKED_MUSIC;
-        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(todo), confirmed });
+        self.request_kept_download(id, title, check, confirmed);
+    }
+
+    pub(super) fn request_kept_download(&mut self, id: &str, title: String, tracks: Vec<Track>, confirmed: bool) {
+        let kept = crate::backend::KeptDownload::new(id);
+        self.kept_pending.insert(id.to_owned(), kept.clone());
+        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(tracks), confirmed, kept: Some(kept) });
     }
 
     /// The kept albums and playlists not to drop for room: the page on screen and what's playing.

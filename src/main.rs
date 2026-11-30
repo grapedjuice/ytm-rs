@@ -290,7 +290,7 @@ fn main() -> eframe::Result {
                 if let Some(window) = cc.winit_window().map(Arc::downgrade) {
                     #[cfg(windows)]
                     {
-                        use eframe::egui_winit::winit::platform::windows::WindowExtWindows;
+                        use winit::platform::windows::WindowExtWindows;
                         let window = window.clone();
                         ui::set_mini_taskbar_callback(move |skip| {
                             if let Some(window) = window.upgrade() {

@@ -4,7 +4,7 @@
 
 use std::collections::HashMap;
 
-use crate::lyrics::{Line, LyricsSet, Provider};
+use crate::lyrics::{Line, LyricsSet, Provider, SyncKind};
 use crate::preset::{LyricStyle, Preset, Weight};
 
 /// Offsets are seconds taken off the lyrics clock: positive shows lyrics later.
@@ -53,12 +53,16 @@ impl Prefs {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
             }
-            let at = Provider::ALL[..di]
-                .iter()
-                .rev()
-                .find_map(|prev| order.iter().position(|(q, _)| q == prev).map(|i| i + 1))
-                .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
-                .unwrap_or(order.len());
+            let at = if *p == Provider::OriginalRetimed {
+                order.iter().position(|(q, _)| q.sync() == SyncKind::Unsynced).unwrap_or(order.len())
+            } else {
+                Provider::ALL[..di]
+                    .iter()
+                    .rev()
+                    .find_map(|prev| order.iter().position(|(q, _)| q == prev).map(|i| i + 1))
+                    .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
+                    .unwrap_or(order.len())
+            };
             order.insert(at, (*p, !p.is_netease()));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
@@ -249,6 +253,19 @@ mod tests {
             assert!(p.order.iter().filter(|(x, _)| x.is_netease()).count() == 3);
             assert!(p.order.iter().all(|(x, on)| *on != x.is_netease()));
         }
+    }
+
+    #[test]
+    fn retimed_original_is_enabled_between_synced_and_plain_sources() {
+        let get = |k: &str| (k == "lyric_providers").then(|| "musixmatch-synced,lrclib-synced,d_yt-lyrics,unison-plain".to_owned());
+        for p in [Prefs::load(&|_| None), Prefs::load(&get)] {
+            let i = p.order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap();
+            assert!(p.order[i].1);
+            assert!(p.order[..i].iter().all(|(q, _)| q.sync() != SyncKind::Unsynced));
+            assert!(p.order[i + 1..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced));
+        }
+        let get = |k: &str| (k == "lyric_providers").then(|| "d_original-retimed".to_owned());
+        assert!(Prefs::load(&get).order.contains(&(Provider::OriginalRetimed, false)));
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

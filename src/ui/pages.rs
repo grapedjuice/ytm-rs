@@ -2835,14 +2835,22 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         let n = app.lyric_prefs.order.len();
         let mut swap: Option<(usize, usize)> = None;
         let mut changed = false;
+        let mut netease_enabled = false;
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let mut enabled = on;
-            if toggle(&mut row, &mut enabled, p.name()).changed() {
+            let toggle = toggle(&mut row, &mut enabled, p.name());
+            let toggle = if p == crate::lyrics::Provider::NeteaseSynced {
+                toggle.on_hover_text(tr!("settings-netease-source-desc"))
+            } else {
+                toggle
+            };
+            if toggle.changed() {
                 entry.1 = enabled;
                 changed = true;
+                netease_enabled = p == crate::lyrics::Provider::NeteaseSynced && enabled;
             }
             row.add_space(10.0);
             let kind = match p.sync() {
@@ -2869,6 +2877,9 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         // Downloaded files' lyrics follow the new order the next time each song plays.
         if changed {
             app.lyric_prefs.share();
+        }
+        if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
+            app.backend.request(crate::backend::Req::Lyrics(track));
         }
         ui.add_space(6.0);
     });

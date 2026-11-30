@@ -14,14 +14,22 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use unicode_normalization::UnicodeNormalization;
 
 const API: &str = "https://lyrics.api.dacubeking.com/";
 const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
+const NETEASE: &str = "https://music.163.com";
+static NETEASE_ENABLED: AtomicBool = AtomicBool::new(false);
+
+pub fn set_netease_enabled(enabled: bool) {
+    NETEASE_ENABLED.store(enabled, Ordering::Relaxed);
+}
 
 /// One source of lyrics, in the extension's default priority order (its
 /// `PROVIDER_CONFIGS`, with YouTube Music's own plain lyrics last instead of its two
@@ -39,6 +47,7 @@ pub enum Provider {
     BinimumSynced,
     LrclibSynced,
     LegatoSynced,
+    NeteaseSynced,
     MusixmatchSynced,
     UnisonPlain,
     LrclibPlain,
@@ -55,7 +64,7 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 15] = [
+    pub const ALL: [Provider; 16] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
@@ -67,6 +76,7 @@ impl Provider {
         Provider::BinimumSynced,
         Provider::LrclibSynced,
         Provider::LegatoSynced,
+        Provider::NeteaseSynced,
         Provider::MusixmatchSynced,
         Provider::UnisonPlain,
         Provider::LrclibPlain,
@@ -87,6 +97,7 @@ impl Provider {
             Provider::BinimumSynced => "binimum-synced",
             Provider::LrclibSynced => "lrclib-synced",
             Provider::LegatoSynced => "legato-synced",
+            Provider::NeteaseSynced => "netease-synced",
             Provider::MusixmatchSynced => "musixmatch-synced",
             Provider::UnisonPlain => "unison-plain",
             Provider::LrclibPlain => "lrclib-plain",
@@ -109,6 +120,7 @@ impl Provider {
             Provider::MusixmatchRich | Provider::MusixmatchSynced => "Musixmatch",
             Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
             Provider::LegatoSynced => "KuGou (Legato)",
+            Provider::NeteaseSynced => "NetEase Cloud Music",
             Provider::YoutubePlain => "YouTube Music",
         }
     }
@@ -126,6 +138,7 @@ impl Provider {
             | Provider::BinimumSynced
             | Provider::LrclibSynced
             | Provider::LegatoSynced
+            | Provider::NeteaseSynced
             | Provider::MusixmatchSynced => SyncKind::Line,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
@@ -314,7 +327,7 @@ pub struct Client {
     /// every new song doesn't start another WebView2.
     challenge_failed: std::sync::Mutex<Option<std::time::Instant>>,
     /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, LyricsSet)>>,
+    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
 }
 
 const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
@@ -349,10 +362,14 @@ impl Client {
     /// (YouTube Music's own, from `ytm::lyrics`) together, then LRCLib directly if the
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
-        if let Some((_, l)) = self.recent.lock().unwrap().iter().find(|(id, _)| id == q.video_id) {
+        let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
+        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
             return Ok(l.clone());
         }
-        let (stream, unison, youtube) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube);
+        let netease = async {
+            if netease_on { self.fetch_netease(q).await } else { Ok(None) }
+        };
+        let (stream, unison, youtube, netease) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease);
         let mut sources = Vec::new();
         match stream {
             Ok(s) => sources.extend(s),
@@ -365,6 +382,10 @@ impl Client {
         match youtube {
             Ok(text) => sources.extend(text.and_then(|t| Lyrics::new(Provider::YoutubePlain, parse_plain(&t), None, vec![]))),
             Err(e) => log::info!("youtube lyrics: {e:#}"),
+        }
+        match netease {
+            Ok(source) => sources.extend(source),
+            Err(err) => log::info!("NetEase lyrics: {err:#}"),
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
@@ -383,7 +404,7 @@ impl Client {
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((q.video_id.to_owned(), set.clone()));
+        recent.push_back((q.video_id.to_owned(), netease_on, set.clone()));
         Ok(set)
     }
 
@@ -414,6 +435,20 @@ impl Client {
             return Ok(from_stream(&body, q));
         }
         unreachable!()
+    }
+
+    async fn fetch_netease(&self, q: &Query<'_>) -> anyhow::Result<Option<Lyrics>> {
+        let (Some(duration), false) = (q.duration, q.main_artist.trim().is_empty()) else { return Ok(None) };
+        let duration = duration.saturating_mul(1000);
+        let query = format!("{} {}", q.bare_song, q.main_artist);
+        let get = |path: &str| self.http.get(format!("{NETEASE}{path}")).header(reqwest::header::REFERER, NETEASE)
+            .header(reqwest::header::USER_AGENT, "Mozilla/5.0").timeout(Duration::from_secs(4));
+        let found: Value = get("/api/search/get").query(&[("s", query.as_str()), ("type", "1"), ("limit", "10")])
+            .send().await?.error_for_status()?.json().await?;
+        let Some(id) = netease_match(&found["result"]["songs"], q.bare_song, q.main_artist, duration) else { return Ok(None) };
+        let lyrics: Value = get("/api/song/lyric").query(&[("id", id.to_string()), ("lv", "-1".into()), ("tv", "-1".into())])
+            .send().await?.error_for_status()?.json().await?;
+        Ok(netease_lyrics(&lyrics, duration.min(i32::MAX as u32) as i32))
     }
 
     async fn fetch_unison(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
@@ -597,6 +632,46 @@ pub fn from_stream(body: &str, q: &Query) -> Vec<Lyrics> {
         }
     }
     out
+}
+
+/// Search by the bare title and verify the artist and duration before using a recording.
+fn netease_match(hits: &Value, title: &str, artist: &str, duration: u32) -> Option<u64> {
+    let norm = |name: &str| name.nfkc().filter(|c| c.is_alphanumeric()).flat_map(char::to_lowercase).collect::<String>();
+    let title = norm(title);
+    let artist = norm(artist);
+    if title.is_empty() || artist.is_empty() {
+        return None;
+    }
+    hits.as_array()?.iter().filter_map(|song| {
+        let name = song["name"].as_str()?;
+        let artists = song["artists"].as_array().or_else(|| song["ar"].as_array())?;
+        if norm(name) != title || !artists.iter().any(|a| a["name"].as_str().is_some_and(|n| norm(n) == artist)) {
+            return None;
+        }
+        let delta = song["duration"].as_u64().or_else(|| song["dt"].as_u64())?.abs_diff(u64::from(duration));
+        (delta <= 4000).then_some((delta, song["id"].as_u64()?))
+    }).min_by_key(|&(delta, _)| delta).map(|(_, id)| id)
+}
+
+/// NetEase's `tlyric` is a second LRC track. Its lines can omit timestamps, so
+/// match by time and let the ordinary translation fallback fill any gaps.
+fn netease_lyrics(value: &Value, duration: i32) -> Option<Lyrics> {
+    let original = value["lrc"]["lyric"].as_str()?;
+    let translation = value["tlyric"]["lyric"].as_str()?;
+    let mut lines = parse_lrc(original, duration);
+    let mut translated = parse_lrc(translation, duration).into_iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).peekable();
+    for line in lines.iter_mut().filter(|l| !l.instrumental && !l.text.trim().is_empty()) {
+        while translated.next_if(|t| t.start < line.start.saturating_sub(80)).is_some() {}
+        if let Some(t) = translated.next_if(|t| t.start.abs_diff(line.start) <= 80)
+            && t.text != line.text
+        {
+            line.translations.push(("zh-Hans".to_owned(), t.text));
+        }
+    }
+    if lines.iter().all(|line| line.translations.is_empty()) {
+        return None;
+    }
+    Lyrics::new(Provider::NeteaseSynced, lines, None, lrc_songwriters(original))
 }
 
 /// The best of LRCLib's search hits for a song `dur_ms` long.
@@ -1529,6 +1604,38 @@ pub fn parse_ttml(text: &str, song_ms: i32) -> Ttml {
         dedup(n)
     };
     Ttml { lines: insert_instrumentals(lines, song), word_synced, language, songwriters }
+}
+
+#[cfg(test)]
+mod netease_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn netease_matches_title_artist_and_recording_length() {
+        let found = json!([
+            {"name": "Song", "artists": [{"name": "Cover Artist"}], "duration": 180000, "id": 1},
+            {"name": "Song (Live)", "artists": [{"name": "Artist"}], "duration": 180000, "id": 2},
+            {"name": "Song", "artists": [{"name": "Artist"}], "duration": 189000, "id": 3},
+            {"name": "Ｓｏｎｇ", "artists": [{"name": "Artist"}], "duration": 181000, "id": 4}
+        ]);
+        assert_eq!(netease_match(&found, "Song", "artist", 180000), Some(4));
+        assert_eq!(netease_match(&found, "Song", "Al", 180000), None);
+    }
+
+    #[test]
+    fn netease_keeps_translations_on_their_timestamps_even_if_a_line_is_missing() {
+        let document = json!({
+            "lrc": {"lyric": "[00:01.00]First\n[00:02.00]Second\n[00:03.00]Third"},
+            "tlyric": {"lyric": "[00:01.02]第一\n[00:03.00]第三"}
+        });
+        let lyrics = netease_lyrics(&document, 5000).unwrap();
+        assert_eq!(lyrics.provider, Provider::NeteaseSynced);
+        assert_eq!(lyrics.lines[0].translations[0], ("zh-Hans".into(), "第一".into()));
+        assert!(lyrics.lines[1].translations.is_empty());
+        assert_eq!(lyrics.lines[2].translations[0], ("zh-Hans".into(), "第三".into()));
+        assert!(netease_lyrics(&json!({"lrc": document["lrc"]}), 5000).is_none());
+    }
 }
 
 #[cfg(test)]

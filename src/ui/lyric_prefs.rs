@@ -59,7 +59,7 @@ impl Prefs {
                 .find_map(|prev| order.iter().position(|(q, _)| q == prev).map(|i| i + 1))
                 .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                 .unwrap_or(order.len());
-            order.insert(at, (*p, true));
+            order.insert(at, (*p, *p != Provider::NeteaseSynced));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         Self {
@@ -128,6 +128,7 @@ impl Prefs {
     /// lyrics follow them. Only the song's own timing: the global offset and trims suit
     /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
     pub fn share(&self) {
+        crate::lyrics::set_netease_enabled(self.order.iter().any(|(p, on)| *p == Provider::NeteaseSynced && *on));
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
 

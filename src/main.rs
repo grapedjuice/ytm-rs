@@ -288,6 +288,16 @@ fn main() -> eframe::Result {
                 // Weak: a strong hold kept the window from closing, and eframe ends its loop
                 // only once it has, so Quit from the tray left the process running (#153).
                 if let Some(window) = cc.winit_window().map(Arc::downgrade) {
+                    #[cfg(windows)]
+                    {
+                        use eframe::egui_winit::winit::platform::windows::WindowExtWindows;
+                        let window = window.clone();
+                        ui::set_mini_taskbar_callback(move |skip| {
+                            if let Some(window) = window.upgrade() {
+                                window.set_skip_taskbar(skip);
+                            }
+                        });
+                    }
                     fullscreen::set_drag(move || window.upgrade().is_some_and(|w| w.has_focus() && w.drag_window().is_ok()));
                 }
                 ui::set_titlebar_hwnd(h, gl_vendor.as_deref());

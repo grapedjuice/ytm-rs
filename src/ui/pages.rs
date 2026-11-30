@@ -3727,6 +3727,18 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                     log::warn!("mini player: couldn't save the style: {e}");
                 }
             });
+            if opengl && mini::pill_saved(&dir) {
+                if cfg!(windows) {
+                    divider(ui);
+                    setting_row(ui, tr!("settings-mini-hover-card"), Some(tr!("settings-mini-hover-card-desc")), |ui| {
+                        toggle(ui, &mut app.mini.hover_card, tr!("settings-mini-hover-card"));
+                    });
+                }
+                divider(ui);
+                setting_row(ui, tr!("settings-mini-start-in-pill"), Some(tr!("settings-mini-start-in-pill-desc")), |ui| {
+                    toggle(ui, &mut app.mini.start_in_pill, tr!("settings-mini-start-in-pill"));
+                });
+            }
             divider(ui);
             setting_row(ui, tr!("settings-mini-autohide"), Some(tr!("settings-mini-autohide-desc")), |ui| {
                 toggle(ui, &mut app.mini.lyrics_autohide, tr!("settings-mini-autohide"));

@@ -13,6 +13,7 @@ use crate::ytm::{HomePage, Scope};
 
 use crate::remote::{Cmd, RepeatMode};
 
+use super::dialogs::DownloadConfirmation;
 use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, dev_var};
 
 impl App {
@@ -26,7 +27,7 @@ impl App {
             m.set_cover(&file);
         }
         while let Ok(r) = self.ch.resp_rx.try_recv() {
-            self.on_resp(ctx, r, now);
+            self.on_resp(r, now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
@@ -209,7 +210,7 @@ impl App {
         }
     }
 
-    fn on_resp(&mut self, ctx: &egui::Context, r: Resp, now: f64) {
+    fn on_resp(&mut self, r: Resp, now: f64) {
         match r {
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {
@@ -379,11 +380,7 @@ impl App {
                 if kept.as_ref().is_some_and(|k| !self.kept_pending.get(&k.id).is_some_and(|p| p.same(k))) {
                     return;
                 }
-                // Edit playlist's picked picture isn't shown any more.
-                if let Some(Dialog::EditPlaylist { cover: Some(super::NewCover::Picked(uri, _)), .. }) = &self.dialog {
-                    ctx.forget_image(uri);
-                }
-                self.dialog = Some(Dialog::ConfirmDownload { target, title, tracks, count, kept: kept.is_some() });
+                self.download_confirmations.push(DownloadConfirmation { target, title, tracks, count, kept: kept.is_some(), manual: kept.is_none() });
             }
             Resp::Uploaded { done, failed } => {
                 self.toast(match (done, failed.len()) {
@@ -737,7 +734,7 @@ impl App {
                         // with the same channels: only which one is used changed.
                         let channels = self.channels.take().map(|c| crate::backend::Channels { current: page_id, epoch, ..c });
                         let asked = self.channels_asked;
-                        self.on_resp(ctx, Resp::LoggedIn(true), now);
+                        self.on_resp(Resp::LoggedIn(true), now);
                         (self.channels, self.channels_asked) = (channels, asked);
                         self.toast(crate::tr!("status-switched-channel", name = name.as_str()));
                     }
@@ -1053,9 +1050,7 @@ impl App {
         }
         self.kept_cancelled.clear();
         self.kept_followup.clear();
-        if matches!(self.dialog, Some(Dialog::ConfirmDownload { kept: true, .. })) {
-            self.dialog = None;
-        }
+        self.download_confirmations.clear_kept();
         self.queue.fill = None;
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.

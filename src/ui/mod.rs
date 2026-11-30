@@ -334,8 +334,6 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
-    /// A large download (`count` songs to go) asked about before it starts.
-    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: bool },
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -564,7 +562,7 @@ pub struct App {
     /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
     /// that join them are downloaded too.
     kept_downloaded: Vec<String>,
-    /// Kept downloads being checked before a run is accepted or confirmed.
+    /// Kept downloads being checked or waiting for confirmation.
     kept_pending: HashMap<String, crate::backend::KeptDownload>,
     /// Songs added while the list's check or confirmation was pending.
     kept_followup: HashMap<String, Vec<Track>>,
@@ -928,6 +926,7 @@ pub struct App {
     sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
+    download_confirmations: dialogs::DownloadConfirmations,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
@@ -1317,6 +1316,7 @@ impl App {
             undo: None,
             actions: Vec::new(),
             dialog: None,
+            download_confirmations: Default::default(),
             share_pending: None,
             smoke: None,
             zoom: 1.0,

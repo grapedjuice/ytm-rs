@@ -315,23 +315,17 @@ impl App {
         if let Some(pending) = self.kept_pending.remove(id) {
             pending.cancel();
         }
-        if self.kept_confirmation_open(id) {
-            self.dialog = None;
-        }
+        self.download_confirmations.cancel_kept(id);
         self.kept_followup.remove(id);
-    }
-
-    fn kept_confirmation_open(&self, id: &str) -> bool {
-        matches!(&self.dialog, Some(super::Dialog::ConfirmDownload { target: Some(Target::Playlist(list)), kept: true, .. }) if list == id)
     }
 
     pub(super) fn kept_download_checked(&mut self, kept: crate::backend::KeptDownload) {
         let id = &kept.id;
-        if self.kept_pending.get(id).is_some_and(|p| p.same(&kept)) {
+        if self.kept_pending.get(id).is_some_and(|p| p.same(&kept))
+            && !self.download_confirmations.contains_kept(id)
+        {
             self.kept_pending.remove(id);
-            if !self.kept_confirmation_open(id)
-                && let Some(tracks) = self.kept_followup.remove(id)
-            {
+            if let Some(tracks) = self.kept_followup.remove(id) {
                 self.download_kept(id, &tracks);
             }
         }
@@ -342,7 +336,7 @@ impl App {
         if !self.keeps_downloaded(id) || self.kept_cancelled.contains(id) || tracks.is_empty() {
             return;
         }
-        if self.kept_pending.contains_key(id) || self.kept_confirmation_open(id) {
+        if self.kept_pending.contains_key(id) {
             self.kept_followup.entry(id.to_owned()).or_default().extend_from_slice(tracks);
             return;
         }

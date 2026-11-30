@@ -379,6 +379,10 @@ pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
     lucide(ui, PENCIL, center, size, color);
 }
 
+/// Lucide 0.460's sliders-horizontal (ISC): the player bar's speed and effects button,
+/// told apart from the equalizer's upright sliders.
+pub const SLIDERS_HORIZONTAL: &str = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4";
+
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {
     use std::collections::HashMap;

@@ -1137,7 +1137,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let downloaded = all_downloaded(app, id);
     let run = app.download_runs.iter().find(|r| r.key == id).map(|r| (r.done, r.total, r.cancelled));
     // A playlist can be kept downloaded, signed in; an album doesn't change, so its Download is enough.
-    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.keeps_downloaded(id));
+    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.wants_downloaded(id));
     let Some(o) = app.lists.get(id) else { return };
     // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
@@ -1900,10 +1900,22 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// Every word is in `text` or the name of its section. `words` are lowercase.
+/// Every word is in `text` or the name of its section, as it's spelt there or in either
+/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
+/// lowercase.
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
     let (section, text) = (section.to_lowercase(), text.to_lowercase());
-    words.iter().all(|w| section.contains(w.as_str()) || text.contains(w.as_str()))
+    let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
+    words.iter().all(|w| {
+        let one = one_spelling(w);
+        [&section, &text].iter().any(|s| s.contains(w.as_str())) || [&section_one, &text_one].iter().any(|s| s.contains(one.as_str()))
+    })
+}
+
+/// British and American spellings as one, so "centred" finds "Centered" and "color"
+/// finds "Colours".
+fn one_spelling(s: &str) -> String {
+    s.replace("centred", "centered").replace("centre", "center").replace("colour", "color")
 }
 
 pub(super) fn filtering() -> bool {
@@ -4354,6 +4366,25 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                 step_slider(ui, &mut v, (-max, max, 1.0), Some(0.0), |v| semitones(v.round() as i32), tr!("settings-transpose"));
                 app.transpose = v.round() as i32;
             });
+            divider(ui);
+            setting_row_wide(ui, tr!("settings-reverb"), Some(tr!("settings-reverb-desc")), SLIDER_W, |ui| {
+                let mut v = app.reverb as f32;
+                step_slider(ui, &mut v, (0.0, 100.0, 5.0), Some(0.0), |v| reverb_amount(v.round() as u8), tr!("settings-reverb"));
+                app.reverb = v.round() as u8;
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-reverb-room-size"), None, |ui| {
+                let btn = dropdown_button(ui, app.reverb_room.label(), 120.0, tr!("settings-reverb-room-size"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 120.0);
+                    for room in crate::audio::reverb::RoomSize::ALL {
+                        if option_row(ui, room.label(), room == app.reverb_room).clicked() {
+                            app.reverb_room = room;
+                            ui.close();
+                        }
+                    }
+                });
+            });
         });
     });
 }
@@ -4365,6 +4396,11 @@ pub(super) fn tempo_in_jam() -> &'static str {
 /// A speed as it's shown: 1×, 1.5×, 1.25×.
 pub(super) fn times(v: f32) -> String {
     format!("{}×", (v * 100.0).round() / 100.0)
+}
+
+/// A reverb amount as it's shown: Off, 40%.
+pub(super) fn reverb_amount(n: u8) -> String {
+    if n == 0 { tr!("ui-off").to_owned() } else { format!("{n}%") }
 }
 
 /// A transpose as it's shown: 0, +2, −3.
@@ -4917,6 +4953,17 @@ mod settings_search_tests {
 
     fn words(q: &str) -> Vec<String> {
         q.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn either_spelling_finds_the_search_bar_and_no_theme() {
+        for q in ["centered", "centred", "centred search bar"] {
+            assert!(words_match(&words(q), "Appearance", "Centered search bar"), "{q}");
+            assert!(!crate::preset::all().iter().any(|p| words_match(&words(q), "Themes", &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))), "{q}");
+        }
+        assert!(words_match(&words("color"), "Appearance", "Accent colour"));
+        // Half typed, as it's spelt there.
+        assert!(words_match(&words("colou"), "Themes", "Album-art colours"));
     }
 
     #[test]

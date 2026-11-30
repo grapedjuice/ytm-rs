@@ -14,7 +14,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -678,6 +678,13 @@ impl App {
                     self.start_load(s);
                 }
             }
+            Resp::Credits { video_id, credits: found } => {
+                if let Some(Dialog::SongInfo { track, credits }) = &mut self.dialog
+                    && track.id == video_id
+                {
+                    *credits = found.map_or(SongCredits::Failed, SongCredits::Loaded);
+                }
+            }
             Resp::Collaboration(c) => {
                 if let Some(Dialog::Collaborate { id, info, busy, .. }) = &mut self.dialog
                     && *id == c.playlist_id
@@ -946,9 +953,9 @@ impl App {
             // Its load is dropped too, and the queue stops waiting for it.
             self.lists.forget(&id);
             // Kept downloaded, it would be loaded at every launch, and fail each time.
-            self.pause_kept_download(&id);
+            self.cancel_kept_request(&id);
             self.kept_downloaded.retain(|k| *k != id);
-            self.kept_cancelled.remove(&id);
+            self.kept_asking.remove(&id);
             if self.queue.fill.as_ref().is_some_and(|f| f.id == id) {
                 self.queue.fill = None;
             }
@@ -1056,7 +1063,7 @@ impl App {
         for (_, pending) in self.kept_pending.drain() {
             pending.cancel();
         }
-        self.kept_cancelled.clear();
+        self.kept_asking.clear();
         self.kept_followup.clear();
         self.download_confirmations.clear_kept();
         self.queue.fill = None;

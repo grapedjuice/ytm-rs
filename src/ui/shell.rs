@@ -697,7 +697,14 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             let mut dropped = None;
             for i in super::collections::pinned_first(&app.pinned, playlists, 0..playlists.len()) {
                 let c = &playlists[i];
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+                // A long name goes on to a second line, the row growing to fit (#480). On the
+                // rail, where names don't show, the rows shrink back as it collapses.
+                let text_w = full_w - 58.0;
+                let title_font = theme::semibold(13.5);
+                let one_line = ui.fonts_mut(|f| f.row_height(&title_font));
+                let title = widgets::galley_wrapped(ui, &c.title, title_font, Color32::PLACEHOLDER, text_w, 2);
+                let extra = (title.size().y - one_line).max(0.0) * (1.0 - t);
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0 + extra), Sense::click());
                 if !ui.is_rect_visible(rect) {
                     continue;
                 }
@@ -734,17 +741,22 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     widgets::icon_turned(ui, at, icon::PIN, 10.0, Color32::WHITE, PIN_TILT);
                 }
                 if a > 0.0 {
-                    let w = full_w - 58.0;
                     // The one the queue was started from, while it plays from it: in the accent,
                     // as the playing song's row is (#486).
-                    let title_col = if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() };
-                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
+                    let title_col = theme::with_alpha(if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() }, a);
+                    let title_at = pos2(img.right() + 10.0, rect.top() + 7.0);
+                    // Its full name on hover only past two lines, and not while it's fading.
+                    if title_col.a() >= 16 {
+                        widgets::galley_tipped(ui, title_at, title, title_col, &c.title);
+                    } else {
+                        ui.painter().galley(title_at, title, title_col);
+                    }
                     // A playlist kept downloaded: marked at the start of its subtitle.
                     let mark_w = if widgets::kept_downloaded(ui, &c.target) { widgets::DOWNLOAD_MARK_W } else { 0.0 };
                     if mark_w > 0.0 {
-                        widgets::download_mark(ui, img.right() + 10.0, rect.top() + 33.0, a);
+                        widgets::download_mark(ui, img.right() + 10.0, rect.top() + 33.0 + extra, a);
                     }
-                    text_at(ui, pos2(img.right() + 10.0 + mark_w, rect.top() + 26.0), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w - mark_w);
+                    text_at(ui, pos2(img.right() + 10.0 + mark_w, rect.top() + 26.0 + extra), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), text_w - mark_w);
                 }
                 // The first click opens it; a double click plays it too, as its menu's Play does.
                 // Only if the first click was on it: the list can change between the two. The

@@ -12,9 +12,9 @@ use crate::model::Track;
 /// Shuffle `v`, which plays after `before`. No two songs by one artist in a row, nor the
 /// first by the artist that ends `before`, where any order can manage that; where none
 /// can (mostly one artist), as few in a row as can be.
-pub fn shuffle(v: &mut [Track], before: &[Track]) {
+pub fn shuffle<T: Default>(v: &mut [T], before: &[T], track: impl Fn(&T) -> &Track) {
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64);
-    spread(v, before, &mut Rng::new(seed));
+    spread(v, before, &mut Rng::new(seed), track);
 }
 
 /// A list about to play shuffled in place of `q`'s: after its song playing, which doesn't
@@ -27,19 +27,19 @@ pub fn shuffle_to_play(t: &mut [Track], q: &Queue) {
         shown = t.iter().filter(|t| !t.explicit).count();
     }
     let current = q.current();
-    shuffle(&mut t[..shown], current.map_or(&[][..], std::slice::from_ref));
+    shuffle(&mut t[..shown], current.map_or(&[][..], std::slice::from_ref), |t| t);
     if shown > 1 && current.is_some_and(|c| c.id == t[0].id) {
         t.swap(0, 1);
     }
 }
 
-fn spread(v: &mut [Track], before: &[Track], rng: &mut Rng) {
-    let artists = groups(v.iter().enumerate().map(|(i, t)| (i, artist(t))));
+fn spread<T: Default>(v: &mut [T], before: &[T], rng: &mut Rng, track: impl Fn(&T) -> &Track) {
+    let artists = groups(v.iter().enumerate().map(|(i, t)| (i, artist(track(t)))));
     // Each artist's songs in order: their albums taking turns, each album's songs shuffled.
     let songs: Vec<Vec<usize>> = artists
         .iter()
         .map(|songs| {
-            let mut albums = groups(songs.iter().map(|&i| (i, key(v[i].album.as_ref().map(|a| a.name.as_str())))));
+            let mut albums = groups(songs.iter().map(|&i| (i, key(track(&v[i]).album.as_ref().map(|a| a.name.as_str())))));
             for a in &mut albums {
                 for j in (1..a.len()).rev() {
                     a.swap(j, rng.below(j + 1));
@@ -49,12 +49,12 @@ fn spread(v: &mut [Track], before: &[Track], rng: &mut Rng) {
         })
         .collect();
     // The artist that ends `before`, and how many of theirs in a row it ends with.
-    let last = before.last().and_then(artist).and_then(|k| {
-        let g = artists.iter().position(|s| artist(&v[s[0]]).as_ref() == Some(&k))?;
-        Some((g, before.iter().rev().take_while(|t| artist(t).as_ref() == Some(&k)).count()))
+    let last = before.last().map(&track).and_then(artist).and_then(|k| {
+        let g = artists.iter().position(|s| artist(track(&v[s[0]])).as_ref() == Some(&k))?;
+        Some((g, before.iter().rev().take_while(|t| artist(track(t)).as_ref() == Some(&k)).count()))
     });
     let order = merge(&songs, last, rng);
-    let mut old: Vec<Track> = v.iter_mut().map(std::mem::take).collect();
+    let mut old: Vec<T> = v.iter_mut().map(std::mem::take).collect();
     for (slot, i) in order.into_iter().enumerate() {
         v[slot] = std::mem::take(&mut old[i]);
     }
@@ -223,7 +223,7 @@ mod tests {
 
     fn shuffled(songs: &[&str], before: &[&str], seed: u64) -> Vec<Track> {
         let mut v = tracks(songs);
-        spread(&mut v, &tracks(before), &mut Rng::new(seed));
+        spread(&mut v, &tracks(before), &mut Rng::new(seed), |t| t);
         let (mut a, mut b): (Vec<String>, Vec<String>) = (v.iter().map(|t| t.id.clone()).collect(), songs.iter().map(|s| s.to_string()).collect());
         a.sort();
         b.sort();
@@ -231,8 +231,8 @@ mod tests {
         v
     }
 
-    fn artists(v: &[Track]) -> Vec<String> {
-        v.iter().map(|t| t.artists.first().map_or(String::new(), |a| a.name.clone())).collect()
+    fn artists<'a>(v: impl IntoIterator<Item = &'a Track>) -> Vec<String> {
+        v.into_iter().map(|t| t.artists.first().map_or(String::new(), |a| a.name.clone())).collect()
     }
 
     fn repeats(v: &[Track]) -> usize {
@@ -337,7 +337,7 @@ mod tests {
             let mut played = Queue::new(Repeat::Off);
             played.hide_explicit = true;
             played.replace(t, 0, None);
-            assert_eq!(artists(&played.tracks), ["a", "b", "a"]);
+            assert_eq!(artists(played.entries.iter().map(|e| &e.track)), ["a", "b", "a"]);
         }
         // Nor does the song playing go first.
         let mut q = Queue::new(Repeat::Off);

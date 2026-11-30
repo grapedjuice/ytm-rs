@@ -13,6 +13,7 @@ use crate::ytm::{HomePage, Scope};
 
 use crate::remote::{Cmd, RepeatMode};
 
+use super::dialogs::DownloadConfirmation;
 use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, dev_var};
 
 impl App {
@@ -26,7 +27,7 @@ impl App {
             m.set_cover(&file);
         }
         while let Ok(r) = self.ch.resp_rx.try_recv() {
-            self.on_resp(ctx, r, now);
+            self.on_resp(r, now);
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
@@ -209,7 +210,7 @@ impl App {
         }
     }
 
-    fn on_resp(&mut self, ctx: &egui::Context, r: Resp, now: f64) {
+    fn on_resp(&mut self, r: Resp, now: f64) {
         match r {
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {
@@ -305,12 +306,7 @@ impl App {
                 }
             }
             Resp::CollectionMore { id, load, tracks, set_ids, more, failed } => {
-                let failed = failed.then(|| id.clone());
-                self.collection_more(id, load, tracks, set_ids, more);
-                // Afterwards: its ending counted it as all there.
-                if let Some(id) = failed {
-                    self.lists.load_failed(&id, load);
-                }
+                self.collection_more(id, load, tracks, set_ids, more, failed);
             }
             Resp::Artist(mut a) => {
                 // A slow answer for an artist left meanwhile doesn't replace the one on screen.
@@ -325,6 +321,13 @@ impl App {
                     a.subscribed = self.subscriptions.shown(channel, a.subscribed, a.asked);
                 }
                 self.artist = Some(a);
+            }
+            Resp::ArtistReleases { id, asked, shelf, page } => {
+                let Some(artist) = self.artist.as_mut().filter(|a| a.id == id && a.asked == asked) else { return };
+                if let Some(shelf) = artist.releases.get_mut(shelf) {
+                    let link = crate::model::Link { name: artist.name.clone(), id: Some(id) };
+                    shelf.finish(page, &link);
+                }
             }
             Resp::Library(mut l) => {
                 // A half that didn't load keeps what was shown (or last launch's sidebar),
@@ -387,12 +390,12 @@ impl App {
                 }
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
-            Resp::ConfirmDownload { target, title, tracks, count } => {
-                // Edit playlist's picked picture isn't shown any more.
-                if let Some(Dialog::EditPlaylist { cover: Some(super::NewCover::Picked(uri, _)), .. }) = &self.dialog {
-                    ctx.forget_image(uri);
+            Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
+            Resp::ConfirmDownload { target, title, tracks, count, kept } => {
+                if kept.as_ref().is_some_and(|k| !self.kept_pending.get(&k.id).is_some_and(|p| p.same(k))) {
+                    return;
                 }
-                self.dialog = Some(Dialog::ConfirmDownload { target, title, tracks, count });
+                self.download_confirmations.push(DownloadConfirmation { target, title, tracks, count, kept: kept.is_some(), manual: kept.is_none() });
             }
             Resp::Uploaded { done, failed } => {
                 self.toast(match (done, failed.len()) {
@@ -429,6 +432,9 @@ impl App {
                 }
             }
             Resp::CommentsPage { token, page } => super::comments::on_page(&token, page),
+            Resp::Related { generation, epoch, shelves } => {
+                self.related.on_page(generation, epoch, self.backend.api().epoch(), shelves);
+            }
             Resp::ArtistPicture { id, pic } => {
                 self.artist_pics.insert(id, pic);
             }
@@ -471,13 +477,13 @@ impl App {
             Resp::Radio { seed, tracks, smart: false } => {
                 self.radio_pending = false;
                 // For a queue since replaced: the one playing now gets its own.
-                if !self.queue.tracks.iter().any(|t| t.id == seed) {
+                if !self.queue.entries.iter().any(|e| e.track.id == seed) {
                     self.top_up();
                     return;
                 }
-                let had = self.queue.tracks.len();
+                let had = self.queue.entries.len();
                 self.queue.add_radio(&seed, tracks);
-                let grew = self.queue.tracks.len() > had;
+                let grew = self.queue.entries.len() > had;
                 if std::mem::take(&mut self.ended) && grew {
                     // The track ended while radio was loading: continue now.
                     self.next();
@@ -746,7 +752,7 @@ impl App {
                         // with the same channels: only which one is used changed.
                         let channels = self.channels.take().map(|c| crate::backend::Channels { current: page_id, epoch, ..c });
                         let asked = self.channels_asked;
-                        self.on_resp(ctx, Resp::LoggedIn(true), now);
+                        self.on_resp(Resp::LoggedIn(true), now);
                         (self.channels, self.channels_asked) = (channels, asked);
                         self.toast(crate::tr!("status-switched-channel", name = name.as_str()));
                     }
@@ -953,11 +959,14 @@ impl App {
             // Its load is dropped too, and the queue stops waiting for it.
             self.lists.forget(&id);
             // Kept downloaded, it would be loaded at every launch, and fail each time.
+            self.pause_kept_download(&id);
             self.kept_downloaded.retain(|k| *k != id);
+            self.kept_cancelled.remove(&id);
             if self.queue.fill.as_ref().is_some_and(|f| f.id == id) {
                 self.queue.fill = None;
             }
             self.leave_playlist(&id);
+            self.forget_offline_playlist(&id);
         } else {
             if change == PlaylistChange::Removed {
                 self.lists.edits.confirm_removal(&id);
@@ -1027,7 +1036,9 @@ impl App {
         }
         self.toast_after_unlike = None;
         self.ratings.reset();
+        self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
+        self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;
         // Recent searches belong to the account.
@@ -1055,6 +1066,12 @@ impl App {
         // The playlists kept downloaded are the last account's (or channel's), maybe its
         // private ones: they aren't loaded for this one. What's downloaded stays.
         self.kept_downloaded.clear();
+        for (_, pending) in self.kept_pending.drain() {
+            pending.cancel();
+        }
+        self.kept_cancelled.clear();
+        self.kept_followup.clear();
+        self.download_confirmations.clear_kept();
         self.queue.fill = None;
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.

@@ -12,6 +12,7 @@ mod bar_swipe;
 mod collections;
 mod colorpick;
 mod comments;
+mod related;
 mod dev;
 mod dialogs;
 mod find;
@@ -25,6 +26,7 @@ mod mini;
 mod notes;
 mod presence;
 mod nowplaying;
+mod offline_playlists;
 mod pace;
 mod pages;
 mod palette;
@@ -134,6 +136,7 @@ impl LibTab {
 pub enum NpTab {
     Lyrics,
     UpNext,
+    Related,
     Comments,
     /// Neither panel: just the artwork.
     Art,
@@ -229,6 +232,7 @@ pub enum Action {
     /// The songs a list was narrowed to: they stay the whole queue, however much more of
     /// the list comes in.
     PlayFound(Vec<Track>, usize),
+    PlayOffline(Vec<Track>, usize),
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
@@ -247,8 +251,8 @@ pub enum Action {
     /// Take back what the toast up now says was done.
     Undo,
     /// A song to come dragged to the gap between songs (see `Queue::move_track`), if the
-    /// song `id` is still at `from`.
-    QueueMove { from: usize, gap: usize, id: String },
+    /// song and its room occurrence, if any, are still at `from`.
+    QueueMove { from: usize, gap: usize, id: String, entry: Option<String> },
     /// A song dragged in from another list, let go at the gap between songs `gap` (see
     /// `Queue::insert_at`).
     QueueInsert { gap: usize, track: Track },
@@ -334,8 +338,6 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
-    /// A large download (`count` songs to go) asked about before it starts.
-    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize },
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },
@@ -550,6 +552,10 @@ pub struct App {
     downloads: Option<Vec<Track>>,
     /// How many of this session's saves `downloads` has (`downloads::saved_since`).
     downloads_seen: usize,
+    offline_playlists: offline_playlists::Snapshots,
+    offline_playlist_scope: Option<(String, String)>,
+    offline_playlist: Option<String>,
+    offline_play_pending: Option<offline_playlists::PendingPlay>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Whether a collection's songs are all downloaded, by its id, as its page last
@@ -566,10 +572,12 @@ pub struct App {
     /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
     /// that join them are downloaded too.
     kept_downloaded: Vec<String>,
-    /// The songs queued since launch for each list kept downloaded, by (list, song): each
-    /// once, so one that can't be downloaded doesn't fail on every load, and a song one
-    /// list didn't download (its large download declined) still goes for another.
-    kept_queued: HashSet<(String, String)>,
+    /// Kept downloads being checked or waiting for confirmation.
+    kept_pending: HashMap<String, crate::backend::KeptDownload>,
+    /// Songs added while the list's check or confirmation was pending.
+    kept_followup: HashMap<String, Vec<Track>>,
+    /// Cancelled runs and declined prompts wait for an explicit re-enable.
+    kept_cancelled: HashSet<String>,
     ratings: ratings::Ratings,
     rating_settings: ratings::Settings,
     selection: Selection,
@@ -726,6 +734,8 @@ pub struct App {
     smooth_scroll: bool,
     /// The progress line's knob shown all the time, not only on hover.
     seek_knob_always: bool,
+    /// Center the search box in the top bar when there is room.
+    centered_search_bar: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -787,6 +797,7 @@ pub struct App {
     // now playing
     np_open: bool,
     np_tab: NpTab,
+    related: related::State,
     queue_open: bool,
     /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
@@ -928,6 +939,7 @@ pub struct App {
     sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
+    download_confirmations: dialogs::DownloadConfirmations,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
@@ -963,6 +975,8 @@ impl App {
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
+        let offline_playlist_scope = backend.playlist_cache_scope();
+        let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
         // Updates reinstall the shortcuts with the classic icon.
@@ -1082,6 +1096,10 @@ impl App {
             uploads: None,
             downloads: None,
             downloads_seen: 0,
+            offline_playlists,
+            offline_playlist_scope,
+            offline_playlist: None,
+            offline_play_pending: None,
             download_runs: Vec::new(),
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),
@@ -1089,7 +1107,9 @@ impl App {
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
             kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
-            kept_queued: HashSet::new(),
+            kept_pending: HashMap::new(),
+            kept_followup: HashMap::new(),
+            kept_cancelled: HashSet::new(),
             ratings: Default::default(),
             rating_settings: ratings::Settings::load(get),
             selection: Selection::default(),
@@ -1238,6 +1258,7 @@ impl App {
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
+            centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -1275,6 +1296,7 @@ impl App {
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
+            related: Default::default(),
             queue_open: false,
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
@@ -1317,6 +1339,7 @@ impl App {
             undo: None,
             actions: Vec::new(),
             dialog: None,
+            download_confirmations: Default::default(),
             share_pending: None,
             smoke: None,
             zoom: 1.0,
@@ -1392,6 +1415,7 @@ impl App {
         // Dev hook: YTM_NP_TAB=comments|upnext|art opens that panel.
         match std::env::var("YTM_NP_TAB").as_deref() {
             Ok("comments") => app.np_tab = NpTab::Comments,
+            Ok("related") => app.np_tab = NpTab::Related,
             Ok("upnext") => app.np_tab = NpTab::UpNext,
             Ok("art") => app.np_tab = NpTab::Art,
             _ => {}
@@ -1534,6 +1558,7 @@ impl App {
     /// each visit (things change outside the app: likes, other devices, new releases),
     /// showing the cached copy meanwhile.
     fn page_loaded(&mut self) {
+        self.offline_play_pending = None;
         self.page_changed = -1.0; // stamped with the frame time on the next pass
         // Its marker was over the page that went.
         self.autoscroll.cancel();
@@ -1885,6 +1910,7 @@ impl eframe::App for App {
             self.apply(a);
         }
         jam::tick(self);
+        self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
         jam::dev_script(self, ctx, now);
         self.dev_skip(ctx, now);
@@ -2513,6 +2539,7 @@ impl eframe::App for App {
         storage.set_string("dim_bright", b(self.dim_bright));
         storage.set_string("smooth_scroll", b(self.smooth_scroll));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
+        storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));

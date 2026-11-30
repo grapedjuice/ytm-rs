@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
@@ -192,18 +192,22 @@ fn play_all(find: &ListFind, page: &Page, tracks: &[Track]) -> Action {
 }
 
 fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) {
+    release_card_row(ui, id, title, cards, acts, false);
+}
+
+fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
     if cards.is_empty() {
-        return;
+        return false;
     }
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, false))));
+    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
     h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
         }
-    });
+    }).1
 }
 
 /// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
@@ -629,7 +633,7 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
 }
 
 /// Translate standard browse labels while keeping YouTube's titles and filter params intact.
-fn browse_label(title: &str) -> &str {
+pub(super) fn browse_label(title: &str) -> &str {
     match title {
         "Moods & genres" => tr!("nav-mood-genres"),
         "Podcasts" => tr!("nav-podcasts"),
@@ -1384,7 +1388,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     let rows = Rows::new(app, now);
     let accent = app.accent_color();
-    let Some(a) = &app.artist else { return };
+    let Some(a) = &mut app.artist else { return };
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
     let drag = &mut app.row_drag;
@@ -1504,7 +1508,24 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         row_drag::carry(ui, drag, list);
     }
-    card_row(ui, &format!("a-albums-{id}"), crate::tr!("nav-albums-singles"), &a.albums, acts);
+    for (i, shelf) in a.releases.iter_mut().enumerate() {
+        let row_id = format!("a-releases-{id}-{i}");
+        let title = if shelf.title.is_empty() { crate::tr!("nav-albums-singles") } else { &shelf.title };
+        let more = matches!(shelf.load, ArtistReleaseLoad::Ready(_));
+        let reached_end = release_card_row(ui, &row_id, title, &shelf.cards, acts, more);
+        let clicked = ui.push_id(&row_id, |ui| match shelf.load {
+            ArtistReleaseLoad::Ready(_) => pill(ui, crate::tr!("nav-more-releases"), None, false).clicked() || reached_end,
+            ArtistReleaseLoad::Loading(_) => {
+                ui.label(crate::tr!("ui-loading"));
+                false
+            }
+            ArtistReleaseLoad::Failed(_) => pill(ui, crate::tr!("ui-try-again"), None, false).on_hover_text(crate::tr!("nav-load-failed")).clicked(),
+            ArtistReleaseLoad::Exhausted => false,
+        }).inner;
+        if clicked && let Some(source) = shelf.start() {
+            app.backend.request(crate::backend::Req::ArtistReleases { id: a.id.clone(), asked: a.asked, shelf: i, source });
+        }
+    }
     if !videos.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos);
     }
@@ -1608,6 +1629,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
         }
         LibTab::Downloads => {
+            if super::offline_playlists::draw(app, ui, &rows) {
+                return;
+            }
             let Some(songs) = &app.downloads else { return };
             ui.horizontal(|ui| {
                 if !songs.is_empty() {
@@ -2665,8 +2689,9 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-download-liked"), Some(tr!("settings-download-liked-desc")), |ui| {
-            if toggle(ui, &mut app.download_liked, tr!("settings-download-liked")).changed() && app.download_liked {
-                app.download_all_kept(super::lists::LIKED_MUSIC);
+            let mut on = app.download_liked;
+            if toggle(ui, &mut on, tr!("settings-download-liked")).changed() {
+                app.keep_downloaded(super::lists::LIKED_MUSIC, on);
             }
         });
         divider(ui);
@@ -2886,14 +2911,22 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         let n = app.lyric_prefs.order.len();
         let mut swap: Option<(usize, usize)> = None;
         let mut changed = false;
+        let mut netease_enabled = false;
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
             let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
             let mut enabled = on;
-            if toggle(&mut row, &mut enabled, p.name()).changed() {
+            let toggle = toggle(&mut row, &mut enabled, p.name());
+            let toggle = if p.is_netease() {
+                toggle.on_hover_text(tr!("settings-netease-source-desc"))
+            } else {
+                toggle
+            };
+            if toggle.changed() {
                 entry.1 = enabled;
                 changed = true;
+                netease_enabled |= p.is_netease() && enabled;
             }
             row.add_space(10.0);
             let kind = match p.sync() {
@@ -2920,6 +2953,9 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         // Downloaded files' lyrics follow the new order the next time each song plays.
         if changed {
             app.lyric_prefs.share();
+        }
+        if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
+            app.backend.request(crate::backend::Req::Lyrics(track));
         }
         ui.add_space(6.0);
     });
@@ -3069,6 +3105,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-appearance"), None, None, |ui| {
         setting_row(ui, tr!("settings-always-show-seek-knob"), Some(tr!("settings-always-show-seek-knob-desc")), |ui| {
             toggle(ui, &mut app.seek_knob_always, tr!("settings-always-show-seek-knob"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
+            toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
         });
         if crate::backdrop::supported() {
             divider(ui);

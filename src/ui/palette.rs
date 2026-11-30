@@ -131,7 +131,7 @@ pub(super) fn shortcut(app: &mut App, ctx: &egui::Context) {
     let p = &mut app.palette;
     // The mini player has no room for it, and a dialog or the release notes come first.
     let other_modal = ctx.memory(|m| m.top_modal_layer()).is_some_and(|l| l.id != id());
-    if app.mini.busy() || app.dialog.is_some() || other_modal {
+    if app.mini.busy() || app.dialog.is_some() || !app.download_confirmations.is_empty() || other_modal {
         p.open = false;
         return;
     }

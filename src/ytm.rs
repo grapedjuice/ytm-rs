@@ -6,7 +6,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 
-use crate::backend::{ArtistPage, Collection};
+use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
 use crate::model::{Card, Chip, Link, Shelf, ShelfKind, Target, Thumb, Track};
 use crate::ytmapi::Api;
 
@@ -1107,7 +1107,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         description: text(&h["description"]),
         top: Vec::new(),
         top_playlist: None,
-        albums: Vec::new(),
+        releases: Vec::new(),
         videos: Vec::new(),
         library: Vec::new(),
         playlists: Vec::new(),
@@ -1136,22 +1136,94 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         let title = text(&header["title"]).unwrap_or_default();
         // Release cards list the year, singles their kind before it ("Single • 2026", in
         // the language asked for); spell out the kind and artist like elsewhere.
-        let kind = if title.starts_with("Single") { "Single" } else { "Album" };
-        for card in arr(&carousel["contents"]).iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])) {
+        let cards = two_rows(arr(&carousel["contents"]));
+        let single = title.starts_with("Single");
+        let mut releases = Vec::new();
+        for card in cards {
             match card.target {
-                Target::Album(_) => {
-                    let (kind, rest) = card.subtitle.split_once(" • ").unwrap_or((kind, &card.subtitle));
-                    let subtitle = [kind, me.name.as_str(), rest].iter().filter(|s| !s.is_empty()).copied().collect::<Vec<_>>().join(" • ");
-                    let links = if card.links.is_empty() { vec![me.clone()] } else { card.links.clone() };
-                    page.albums.push(Card { subtitle, links, ..card });
-                }
+                Target::Album(_) => releases.push(artist_release_card(card, &me, single)),
                 Target::Playlist(_) => page.playlists.push(card),
                 Target::Artist(_) => page.similar.push(card),
                 Target::Song(_) => page.videos.push(card),
             }
         }
+        if !releases.is_empty() {
+            let source = artist_release_source(header, single);
+            let existing = source.as_ref().and_then(|source| page.releases.iter_mut().find(|shelf| {
+                matches!(&shelf.load, ArtistReleaseLoad::Ready(existing) if existing == source)
+            }));
+            if let Some(shelf) = existing {
+                shelf.cards.extend(releases);
+            } else {
+                let load = source.map_or(ArtistReleaseLoad::Exhausted, ArtistReleaseLoad::Ready);
+                page.releases.push(ArtistReleaseShelf { title, cards: releases, load });
+            }
+        }
     }
     Some(page)
+}
+
+fn artist_release_source(header: &Value, single: bool) -> Option<ArtistReleaseSource> {
+    let endpoints = [
+        &header["moreContentButton"]["buttonRenderer"]["navigationEndpoint"],
+        &header["title"]["runs"][0]["navigationEndpoint"],
+    ];
+    endpoints.iter().find_map(|ep| {
+        let ep = &ep["browseEndpoint"];
+        Some(ArtistReleaseSource {
+            browse_id: ep["browseId"].as_str()?.to_owned(),
+            params: ep["params"].as_str()?.to_owned(),
+            continuation: None,
+            single,
+        })
+    })
+}
+
+pub fn artist_release_card(mut card: Card, artist: &Link, single: bool) -> Card {
+    let fallback = if single { "Single" } else { "Album" };
+    let (kind, rest) = card.subtitle.split_once(" • ").unwrap_or((fallback, &card.subtitle));
+    card.subtitle = [kind, artist.name.as_str(), rest].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
+    if card.links.is_empty() {
+        card.links = vec![artist.clone()];
+    }
+    card
+}
+
+pub async fn artist_releases(api: &Api, source: &ArtistReleaseSource, auth: bool) -> anyhow::Result<ArtistReleasePage> {
+    let mut body = json!({ "browseId": source.browse_id, "params": source.params });
+    if let Some(token) = &source.continuation {
+        body["continuation"] = json!(token);
+    }
+    let v = match api.call("browse", body.clone(), auth).await {
+        Err(err) if auth && crate::ytmapi::session_refused(&err) => api.call("browse", body, false).await?,
+        result => result?,
+    };
+    parse_artist_releases(&v, source.continuation.as_deref())
+}
+
+fn parse_artist_releases(v: &Value, current: Option<&str>) -> anyhow::Result<ArtistReleasePage> {
+    let sections = arr(&v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"]);
+    let mut pages: Vec<_> = if current.is_some() {
+        grid_continuation_items(v).into_iter().collect()
+    } else {
+        sections.iter().filter_map(|s| {
+            let grid = &s["gridRenderer"];
+            Some((grid["items"].as_array()?.as_slice(), grid_next(grid)))
+        }).collect()
+    };
+    let mut cards: Vec<Card> = pages.iter().flat_map(|(items, _)| two_rows(items)).collect();
+    if current.is_none() && cards.is_empty() {
+        for items in sections.iter().filter_map(|s| s["musicCarouselShelfRenderer"]["contents"].as_array()) {
+            cards.extend(two_rows(items));
+            pages.push((items.as_slice(), item_token(items)));
+        }
+    }
+    let next = pages.iter_mut().find_map(|(_, next)| next.take());
+    cards.retain(|c| matches!(c.target, Target::Album(_)));
+    let empty = !pages.is_empty() && pages.iter().all(|(items, _)| items.is_empty());
+    anyhow::ensure!(empty || !cards.is_empty() || next.is_some(), "unrecognised artist releases page");
+    anyhow::ensure!(!next.as_deref().is_some_and(|token| token.is_empty() || Some(token) == current), "invalid artist releases continuation");
+    Ok((cards, next))
 }
 
 // ------------------------------------------------------------- radio and explore
@@ -1188,6 +1260,31 @@ pub async fn lyrics(api: &Api, video_id: &str) -> anyhow::Result<Option<String>>
         .filter_map(|r| r["text"].as_str())
         .collect();
     Ok(Some(text).filter(|t| !t.trim().is_empty()))
+}
+
+/// The `browseId` of a song's Related tab (`MPTR…`) from a `next` response.
+fn related_browse_id(watch: &Value) -> Option<&str> {
+    let tabs = arr(&watch["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"]);
+    tabs.iter()
+        .filter_map(|t| {
+            let tr = &t["tabRenderer"];
+            let id = tr["endpoint"]["browseEndpoint"]["browseId"].as_str()?;
+            (id.starts_with("MPTR") || tr["title"] == "Related").then_some(id)
+        })
+        .next()
+}
+
+/// Parses shelves from a `browse` response for a song's Related tab.
+fn parse_related(page: &Value) -> Vec<Shelf> {
+    shelves(&page["contents"]["sectionListRenderer"]["contents"])
+}
+
+/// Related songs, playlists, and artists for `video_id`, from its Related tab (`MPTR…`).
+pub async fn related(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Vec<Shelf>> {
+    let watch = api.call("next", json!({ "videoId": video_id }), auth).await?;
+    let Some(id) = related_browse_id(&watch) else { return Ok(Vec::new()) };
+    let page = api.call("browse", json!({ "browseId": id }), auth).await?;
+    Ok(parse_related(&page))
 }
 
 /// What to look a song's lyrics up by where only names match (LRCLib): its title without
@@ -1247,6 +1344,37 @@ fn first_string(v: &Value, key: &str) -> Option<String> {
         Value::Array(a) => a.iter().find_map(|x| first_string(x, key)),
         _ => None,
     }
+}
+
+/// One line of a song's credits: a role as YouTube Music names it ("Written by", in the
+/// song info language) and who.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Credit {
+    pub role: String,
+    pub names: Vec<String>,
+}
+
+/// A song's credits, as YouTube Music's "View song credits" shows them. Empty when it has
+/// none: music videos and other uploads don't, only songs.
+pub async fn credits(api: &Api, video_id: &str) -> anyhow::Result<Vec<Credit>> {
+    match api.call("browse", json!({ "browseId": format!("MPTC{video_id}") }), false).await {
+        // What it has no credits page for, YouTube Music says isn't there.
+        Err(e) if e.downcast_ref::<crate::ytmapi::ApiError>().is_some_and(|a| a.status == 404) => Ok(Vec::new()),
+        r => Ok(parse_credits(&r?)),
+    }
+}
+
+/// The credits dialog's sections, each a role and its names, one per line.
+fn parse_credits(v: &Value) -> Vec<Credit> {
+    let Some(dialog) = find_key(v, "dismissableDialogRenderer") else { return Vec::new() };
+    arr(&dialog["sections"])
+        .iter()
+        .filter_map(|s| {
+            let s = &s["dismissableDialogContentSectionRenderer"];
+            let names: Vec<String> = text(&s["subtitle"])?.lines().map(str::trim).filter(|n| !n.is_empty()).map(str::to_owned).collect();
+            (!names.is_empty()).then(|| Credit { role: text(&s["title"]).unwrap_or_default(), names })
+        })
+        .collect()
 }
 
 /// A song's radio, or with `mix` a list's own (an album's, playlist's or artist's, from
@@ -1418,12 +1546,16 @@ async fn saved(api: &Api, token: &str) -> anyhow::Result<Vec<Card>> {
 
 /// The cards of a grid's next page, and the token for the page after it.
 fn grid_continuation(v: &Value) -> (Vec<Card>, Option<String>) {
+    grid_continuation_items(v).map(|(items, next)| (two_rows(items), next)).unwrap_or_default()
+}
+
+fn grid_continuation_items(v: &Value) -> Option<(&[Value], Option<String>)> {
     let items = &v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"];
-    if !items.is_null() {
-        return (two_rows(arr(items)), item_token(arr(items)));
+    if let Some(items) = items.as_array() {
+        return Some((items, item_token(items)));
     }
     let grid = &v["continuationContents"]["gridContinuation"];
-    (two_rows(arr(&grid["items"])), grid_next(grid))
+    Some((grid["items"].as_array()?.as_slice(), grid_next(grid)))
 }
 
 /// A grid's next-page token: in its continuations, or as a trailing continuation item.
@@ -1770,7 +1902,7 @@ fn parse_upload_artist(v: &Value, id: &str) -> Option<(ArtistPage, Option<String
         description: None,
         top,
         top_playlist: None,
-        albums: Vec::new(),
+        releases: Vec::new(),
         videos: Vec::new(),
         library: Vec::new(),
         playlists: Vec::new(),
@@ -3460,6 +3592,144 @@ mod tests {
         assert_eq!(token.as_deref(), Some("NEXT"));
     }
 
+    fn release_grid_card(id: &str) -> Value {
+        json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": id}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+            }}
+        }})
+    }
+
+    fn release_carousel(title: &str, params: &str, id: &str) -> Value {
+        json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {
+                    "browseEndpoint": {"browseId": "UCartist", "params": params}
+                }}}
+            }},
+            "contents": [release_grid_card(id)]
+        }})
+    }
+
+    fn release_sections(sections: Vec<Value>) -> Value {
+        json!({"contents": {"singleColumnBrowseResultsRenderer": {"tabs": [
+            {"tabRenderer": {"content": {"sectionListRenderer": {"contents": sections}}}}
+        ]}}})
+    }
+
+    fn release_artist() -> ArtistPage {
+        let mut artist = release_sections(vec![
+            release_carousel("Albums", "albums-params", "MPREbALBUM"),
+            release_carousel("Singles & EPs", "singles-params", "MPREbSINGLE"),
+        ]);
+        artist["header"] = json!({"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Artist"}]}}});
+        parse_artist(&artist, "UCartist").unwrap()
+    }
+
+    #[test]
+    fn artist_release_shelf_keeps_the_browse_endpoint_and_pages_the_grid() {
+        let mut artist = release_artist();
+        let source = artist.releases[1].start().unwrap();
+        assert_eq!((source.browse_id.as_str(), source.params.as_str(), source.single), ("UCartist", "singles-params", true));
+
+        let first = release_sections(vec![json!({"gridRenderer": {"items": [release_grid_card("MPREbSECOND")],
+            "continuations": [{"nextContinuationData": {"continuation": "PAGE2"}}]
+        }})]);
+        let (cards, next) = parse_artist_releases(&first, None).unwrap();
+        assert!(matches!(&cards[..], [Card { target: Target::Album(id), .. }] if id == "MPREbSECOND"));
+        assert_eq!(next.as_deref(), Some("PAGE2"));
+        let carousel = release_sections(vec![json!({"gridRenderer": {"items": []}}),
+            release_carousel("Singles & EPs", "singles-params", "MPREbSECOND")]);
+        let (cards, end) = parse_artist_releases(&carousel, None).unwrap();
+        assert!(matches!(&cards[..], [Card { target: Target::Album(id), .. }] if id == "MPREbSECOND"));
+        assert_eq!(end, None);
+        let mut next_response = json!({"continuationContents": {"gridContinuation": {"items": [release_grid_card("MPREbTHIRD")]}}});
+        let (cards, end) = parse_artist_releases(&next_response, next.as_deref()).unwrap();
+        assert!(matches!(&cards[..], [Card { target: Target::Album(id), .. }] if id == "MPREbTHIRD"));
+        assert_eq!(end, None);
+        next_response["continuationContents"]["gridContinuation"]["continuations"] = json!([
+            {"nextContinuationData": {"continuation": "PAGE2"}}
+        ]);
+        assert!(parse_artist_releases(&next_response, next.as_deref()).is_err());
+    }
+
+    #[test]
+    fn a_failed_album_page_does_not_block_singles_or_a_retry() {
+        let mut artist = release_artist();
+        let link = Link { name: artist.name.clone(), id: Some(artist.id.clone()) };
+        let albums = artist.releases[0].start().unwrap();
+        assert!(artist.releases[0].start().is_none());
+        let singles = artist.releases[1].start().unwrap();
+        assert_ne!(albums.params, singles.params);
+        artist.releases[0].finish(None, &link);
+        assert!(matches!(artist.releases[0].load, ArtistReleaseLoad::Failed(_)));
+        assert!(matches!(artist.releases[1].load, ArtistReleaseLoad::Loading(_)));
+
+        let singles_page = release_sections(vec![json!({"gridRenderer": {"items": [
+            release_grid_card("MPREbSINGLE"), release_grid_card("MPREbANOTHER")
+        ]}})]);
+        artist.releases[1].finish(Some(parse_artist_releases(&singles_page, None).unwrap()), &link);
+        assert!(matches!(&artist.releases[1].cards[..], [_, Card { target: Target::Album(id), .. }] if id == "MPREbANOTHER"));
+        assert!(artist.releases[1].start().is_none());
+        assert_eq!(artist.releases[0].cards.len(), 1);
+        assert_eq!(artist.releases[0].start(), Some(albums));
+    }
+
+    #[test]
+    fn an_unrecognised_release_response_keeps_the_same_page_retryable() {
+        let mut artist = release_artist();
+        let link = Link { name: artist.name.clone(), id: Some(artist.id.clone()) };
+        let shelf = &mut artist.releases[0];
+        let initial = shelf.start().unwrap();
+        let unexpected = json!({"responseContext": {}});
+        let reply = parse_artist_releases(&unexpected, None);
+        assert!(reply.is_err());
+        shelf.finish(reply.ok(), &link);
+        assert_eq!(shelf.start(), Some(initial));
+
+        shelf.finish(Some((Vec::new(), Some("PAGE2".to_owned()))), &link);
+        let continuation = shelf.start().unwrap();
+        let unexpected = json!({"continuationContents": {"gridContinuation": {"items": [{}]}}});
+        let reply = parse_artist_releases(&unexpected, continuation.continuation.as_deref());
+        assert!(reply.is_err());
+        shelf.finish(reply.ok(), &link);
+        assert_eq!(shelf.start(), Some(continuation));
+
+        let last = json!({"onResponseReceivedActions": [{"appendContinuationItemsAction": {"continuationItems": []}}]});
+        shelf.finish(Some(parse_artist_releases(&last, Some("PAGE2")).unwrap()), &link);
+        assert!(matches!(shelf.load, ArtistReleaseLoad::Exhausted));
+        assert!(shelf.start().is_none());
+    }
+
+    #[test]
+    fn song_credits() {
+        let section = |title: &str, names: &[&str]| {
+            let mut runs = Vec::new();
+            for (i, n) in names.iter().enumerate() {
+                if i > 0 {
+                    runs.push(json!({"text": "\n"}));
+                }
+                runs.push(json!({"text": n}));
+            }
+            json!({"dismissableDialogContentSectionRenderer": {"title": {"runs": [{"text": title}]}, "subtitle": {"runs": runs}}})
+        };
+        let v = json!({"onResponseReceivedActions": [{"openPopupAction": {"popup": {"dismissableDialogRenderer": {
+            "title": "Song credits",
+            "metadata": {"musicMultiRowListItemRenderer": {"title": {"runs": [{"text": "Hello"}]}}},
+            "sections": [section("Performed by", &["Oasis"]), section("Written by", &["Gary Glitter", "Mike Leander", "Noel Gallagher"]), section("Empty", &[])]
+        }}}}]});
+        assert_eq!(parse_credits(&v), vec![
+            Credit { role: "Performed by".into(), names: vec!["Oasis".into()] },
+            Credit { role: "Written by".into(), names: vec!["Gary Glitter".into(), "Mike Leander".into(), "Noel Gallagher".into()] },
+        ]);
+        // A music video's dialog: the video, and no sections.
+        let video = json!({"onResponseReceivedActions": [{"openPopupAction": {"popup": {"dismissableDialogRenderer": {"title": "Song credits"}}}}]});
+        assert!(parse_credits(&video).is_empty());
+        assert!(parse_credits(&json!({})).is_empty());
+    }
+
     #[test]
     fn lists_and_artists_have_their_own_mix() {
         // A playlist's or album's header menu: Shuffle play (the list itself), Share, Start mix.
@@ -3580,7 +3850,7 @@ mod tests {
         // Video shelves land in `videos`, leaving library/albums/playlists/similar separate.
         assert_eq!(page.videos.len(), 1);
         assert_eq!(page.videos[0].title, "A video");
-        assert!(page.albums.is_empty() && page.playlists.is_empty() && page.similar.is_empty());
+        assert!(page.releases.is_empty() && page.playlists.is_empty() && page.similar.is_empty());
         // Signed out there's no such shelf.
         let mut out = v.clone();
         out["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"].as_array_mut().unwrap().pop();
@@ -4089,5 +4359,103 @@ mod podcast_tests {
         assert!(show.tracks.iter().all(|t| t.duration.is_some()));
         set_podcasts(false);
         assert!(home(&api, None, false).await.unwrap().chips.iter().all(|c| c.title != "Podcasts"));
+    }
+
+    #[test]
+    fn related_tab_finds_mptr_browse_id_regardless_of_language() {
+        let watch = json!({
+            "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                    "tabbedRenderer": {
+                        "watchNextTabbedResultsRenderer": {
+                            "tabs": [
+                                {"tabRenderer": {"title": "Up next", "content": {"musicQueueRenderer": {}}}},
+                                {"tabRenderer": {"title": "Paroles", "endpoint": {"browseEndpoint": {"browseId": "MPLYt_abc"}}}},
+                                {"tabRenderer": {"title": "Similaires", "endpoint": {"browseEndpoint": {"browseId": "MPTRt_xyz"}}}}
+                            ]
+                        }
+                    }
+                }
+            }
+        });
+        assert_eq!(related_browse_id(&watch), Some("MPTRt_xyz"));
+    }
+
+    #[test]
+    fn parse_related_extracts_song_playlist_and_artist_shelves() {
+        let page = json!({
+            "contents": {
+                "sectionListRenderer": {
+                    "contents": [
+                        {
+                            "musicCarouselShelfRenderer": {
+                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "You might also like"}]}}},
+                                "contents": [
+                                    {
+                                        "musicResponsiveListItemRenderer": {
+                                            "playlistItemData": {"videoId": "vid1"},
+                                            "flexColumns": [
+                                                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Track One"}]}}},
+                                                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Artist A", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartistA"}}}]}}}
+                                            ]
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "musicCarouselShelfRenderer": {
+                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Recommended playlists"}]}}},
+                                "contents": [
+                                    {
+                                        "musicTwoRowItemRenderer": {
+                                            "title": {"runs": [{"text": "Chill Mix"}]},
+                                            "subtitle": {"runs": [{"text": "YouTube Music"}]},
+                                            "navigationEndpoint": {
+                                                "browseEndpoint": {
+                                                    "browseId": "VLPL123",
+                                                    "browseEndpointContextSupportedConfigs": {
+                                                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        },
+                        {
+                            "musicCarouselShelfRenderer": {
+                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Similar artists"}]}}},
+                                "contents": [
+                                    {
+                                        "musicTwoRowItemRenderer": {
+                                            "title": {"runs": [{"text": "Artist B"}]},
+                                            "subtitle": {"runs": [{"text": "1.2M monthly audience"}]},
+                                            "navigationEndpoint": {
+                                                "browseEndpoint": {
+                                                    "browseId": "UCartistB",
+                                                    "browseEndpointContextSupportedConfigs": {
+                                                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                ]
+                            }
+                        }
+                    ]
+                }
+            }
+        });
+        let shelves = parse_related(&page);
+        assert_eq!(shelves.len(), 3);
+        assert_eq!(shelves[0].title, "You might also like");
+        assert!(matches!(&shelves[0].kind, ShelfKind::Songs { tracks, .. } if tracks.len() == 1 && tracks[0].id == "vid1"));
+        assert_eq!(shelves[1].title, "Recommended playlists");
+        assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
+        assert_eq!(shelves[2].title, "Similar artists");
+        assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
     }
 }

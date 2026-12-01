@@ -520,17 +520,99 @@ pub fn all_listed(tracks: &[Track]) -> bool {
     tracks.iter().all(|t| listed_now(&st, &videos, t))
 }
 
-/// The songs not downloaded, as last looked (see `all_listed`).
-pub fn not_listed(tracks: &[Track]) -> Vec<Track> {
-    let st = STATE.read().unwrap();
-    let videos = song_versions(&st, tracks);
-    tracks.iter().filter(|t| !listed_now(&st, &videos, t)).cloned().collect()
-}
-
 /// Whether this song is downloaded (or, a music video, its song version), as last looked
 /// (see `all_listed`): for the mark on its row.
 pub fn is_listed(t: &Track) -> bool {
     entry_for(&STATE.read().unwrap(), t).is_some()
+}
+
+pub struct PlaybackFile {
+    pub song: Option<Track>,
+    path: PathBuf,
+    duration_ms: u64,
+    loudness_db: Option<f32>,
+}
+
+/// Playback prefers the listed upload, then a downloaded song version if allowed.
+/// The check uses either the last known availability or the file itself. Copy only
+/// the candidates so a disk check never holds the index lock.
+fn resolve_playback(id: &str, allow_song: bool, clean: bool, mut here: impl FnMut(&str, &Path, bool) -> bool) -> Option<PlaybackFile> {
+    let candidates = {
+        let st = STATE.read().unwrap();
+        let file = |id: &str, e: &Entry, song| (id.to_owned(), !st.gone.contains(id), PlaybackFile {
+            song, path: e.path.clone(), duration_ms: e.duration_ms, loudness_db: e.loudness_db,
+        });
+        let own = st.index.get(id).map(|e| file(id, e, None));
+        let songs = st.by_video.get(id).filter(|_| allow_song).into_iter().flatten().filter_map(|id| {
+            let e = st.index.get(id)?;
+            let song = e.song.as_ref().or(e.track.as_ref()).filter(|t| !(clean && t.explicit))?;
+            Some(file(id, e, Some(song.clone())))
+        });
+        own.into_iter().chain(songs).collect::<Vec<_>>()
+    };
+    candidates.into_iter().find_map(|(id, listed, file)| here(&id, &file.path, listed).then_some(file))
+}
+
+/// A kept playlist row's playability as last checked, without touching the disk.
+pub fn can_play(t: &Track, allow_song: bool, clean: bool) -> bool {
+    resolve_playback(&t.id, allow_song && t.music_video, clean, |_, _, listed| listed).is_some()
+}
+
+/// The downloaded file playback can use. Disk work.
+pub fn playback_file(id: &str, allow_song: bool, clean: bool) -> Option<PlaybackFile> {
+    resolve_playback(id, allow_song, clean, |_, path, _| path.is_file())
+}
+
+#[derive(Default)]
+pub struct CheckedPlaylist {
+    pub queue: Option<(Vec<Track>, usize)>,
+    pub missing: HashSet<String>,
+}
+
+/// Check only the files these rows could play, and keep each occurrence in order.
+pub fn check_playback_queue(tracks: Vec<Track>, picked: Option<usize>, allow_song: bool, clean: bool) -> CheckedPlaylist {
+    let since = saves();
+    let mut checked = HashMap::new();
+    let mut queue = Vec::new();
+    let mut start = picked.is_none().then_some(0);
+    for (i, t) in tracks.into_iter().enumerate() {
+        let file = resolve_playback(&t.id, allow_song && t.music_video, clean, |id, path, _| {
+            if let Some((checked_path, here)) = checked.get(id)
+                && checked_path == path
+            {
+                return *here;
+            }
+            let here = path.is_file();
+            checked.insert(id.to_owned(), (path.to_path_buf(), here));
+            here
+        });
+        if file.is_some() {
+            if picked == Some(i) {
+                start = Some(queue.len());
+            }
+            queue.push(t);
+        }
+    }
+    // Apply only these observations, leaving alone files saved again during the check.
+    let mut st = STATE.write().unwrap();
+    let saved: HashSet<_> = st.saved.get(since..).unwrap_or_default().iter().cloned().collect();
+    let mut missing = HashSet::new();
+    let mut changed = false;
+    for (id, (path, here)) in checked {
+        if !saved.contains(&id) && st.index.get(&id).is_some_and(|e| e.path == path) {
+            if here {
+                changed |= st.gone.remove(&id);
+            } else {
+                changed |= st.gone.insert(id.clone());
+                missing.insert(id);
+            }
+        }
+    }
+    if changed {
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let queue = start.filter(|_| !queue.is_empty()).map(|i| (queue, i));
+    CheckedPlaylist { queue, missing }
 }
 
 /// Whether any of these songs are downloaded, as last looked (see `all_listed`).
@@ -905,10 +987,10 @@ fn tag_text(set: &LyricsSet, source: Option<Provider>, mode: FileLyrics, shift_m
 
 /// A downloaded song's audio, as a complete stream buffer for playback.
 pub fn open(video_id: &str) -> Option<Arc<Shared>> {
-    let entry = STATE.read().unwrap().index.get(video_id).cloned()?;
-    let data = std::fs::read(&entry.path).ok()?;
+    let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
+    let data = std::fs::read(&file.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, entry.duration_ms, entry.loudness_db))
+    Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
 }
 
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
@@ -1268,7 +1350,7 @@ mod tests {
     /// The only test that sets up `STATE`: saving, linking videos and what Library ›
     /// Downloads takes on, in a folder of its own.
     #[test]
-    fn saves_link_videos_and_are_taken_on() {
+    fn saved_files_are_linked_listed_and_playable() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-downloads-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
@@ -1325,7 +1407,6 @@ mod tests {
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
-        assert_eq!(not_listed(&[song("x", "X"), song("c", "C")]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["x"]);
         // A row's mark: the song itself, or a music video whose song version is downloaded.
         let video = |id: &str| Track { music_video: true, ..song(id, "V") };
         assert!(is_listed(&song("c", "C")) && is_listed(&video("vc")));
@@ -1352,6 +1433,39 @@ mod tests {
         assert_eq!(o, music.join("O.opus"));
         assert_eq!((read_tags(&o).unwrap().title.as_deref(), cover("o").as_deref()), (Some("O"), Some(&png[..])));
         assert_eq!(open("o").map(|s| crate::stream::decoder(s, true).unwrap().count()), Some(48_480 * 2));
+
+        // Kept playlists and playback agree about a video whose song alone was saved.
+        let vc = video("vc");
+        assert!(can_play(&vc, true, false));
+        assert!(!can_play(&vc, false, false));
+        assert_eq!(playback_file(&vc.id, true, false).and_then(|f| f.song).map(|t| t.id), Some("a".into()));
+        assert!(playback_file(&vc.id, false, false).is_none());
+        assert!(open(&vc.id).is_none());
+
+        // The check keeps the picked occurrence, even when it skips a deleted file or
+        // a version the playback setting doesn't allow.
+        assert!(can_play(&song("c", "C"), true, false));
+        std::fs::remove_file(&c).unwrap();
+        let c = song("c", "C");
+        let a = song("a", "Same");
+        let tracks = vec![a.clone(), c.clone(), vc.clone(), a];
+        for (allow_song, ids) in [(true, &["a", "vc", "a"][..]), (false, &["a", "a"][..])] {
+            let result = check_playback_queue(tracks.clone(), Some(3), allow_song, false);
+            let (queue, start) = result.queue.unwrap();
+            assert_eq!(queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ids);
+            assert_eq!(start, ids.len() - 1);
+            assert_eq!(result.missing, HashSet::from(["c".to_owned()]));
+        }
+        assert!(!can_play(&c, true, false));
+        assert!(check_playback_queue(tracks.clone(), Some(1), true, false).queue.is_none());
+        assert!(check_playback_queue(tracks, Some(2), false, false).queue.is_none());
+
+        save(&vc, b"not mp4", 0, None, None, None, None).unwrap();
+        for allow_song in [true, false] {
+            assert!(can_play(&vc, allow_song, false));
+            assert!(playback_file(&vc.id, allow_song, false).is_some_and(|f| f.song.is_none()));
+        }
+        assert!(open(&vc.id).is_some());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

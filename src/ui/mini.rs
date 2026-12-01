@@ -27,7 +27,7 @@ use crate::theme::{self, icon};
 // Decisions that are easy to change.
 
 /// The strip when first opened. It leaves a little room under the artists before the
-/// controls; its sides and bottom resize it.
+/// controls; its sides resize it, and its bottom too while lyrics are on.
 pub const SIZE: Vec2 = vec2(400.0, 128.0);
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
@@ -335,13 +335,15 @@ fn width_limits() -> (f32, f32) {
     }
 }
 
-fn height_limits() -> (f32, f32) {
+fn height_limits(lyrics: bool) -> (f32, f32) {
     if video_active() {
         (VIDEO_MIN.y, VIDEO_MAX.y)
     } else if pill_active() {
         (PILL_WINDOW.y, PILL_WINDOW.y)
-    } else {
+    } else if lyrics {
         (SIZE.y, MAX_H)
+    } else {
+        (SIZE.y, SIZE.y)
     }
 }
 
@@ -439,8 +441,8 @@ struct Screens {
 const SYSTEM: Screens = Screens { on_a_monitor: crate::fullscreen::on_a_monitor, work_area: crate::fullscreen::work_area };
 
 /// A remembered strip size, within the limits (they may have changed since).
-fn clamp_size(p: Place) -> Place {
-    let ((min, max), (min_h, max_h)) = (width_limits(), height_limits());
+fn clamp_size(p: Place, lyrics: bool) -> Place {
+    let ((min, max), (min_h, max_h)) = (width_limits(), height_limits(lyrics));
     Place { w: p.w.clamp(min, max), h: p.h.clamp(min_h, max_h), ..p }
 }
 
@@ -566,10 +568,11 @@ pub struct Mini {
 
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let lyrics = get("mini_lyrics").is_some_and(|v| v == "1");
         Mini {
             on: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
-            lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
+            lyrics,
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
@@ -594,7 +597,7 @@ impl Mini {
                 // A pill saved narrower (before it had the card's button) keeps its right
                 // edge, so one in the corner doesn't reopen partly off the screen.
                 let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                clamp_size(Place { x, ..p })
+                clamp_size(Place { x, ..p }, lyrics)
             }),
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
@@ -739,7 +742,7 @@ impl Mini {
     /// Where the pill is, for its window at `p`: lower down while the card has lifted it.
     fn pill_place(&self, p: Place, ppp: f32) -> Place {
         let y = if self.lifted { p.y + travel(ppp) } else { p.y };
-        clamp_size(Place { y, ..p })
+        clamp_size(Place { y, ..p }, self.lyrics)
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
@@ -805,9 +808,9 @@ impl Mini {
 
     fn set_place(&mut self, p: Place) {
         if video_active() {
-            self.video_place = Some(clamp_size(p));
+            self.video_place = Some(clamp_size(p, self.lyrics));
         } else {
-            self.place = Some(clamp_size(p));
+            self.place = Some(clamp_size(p, self.lyrics));
         }
     }
 
@@ -873,6 +876,24 @@ impl Mini {
         self.pinned = on;
         if self.active() {
             set_level(ctx, on);
+        }
+    }
+
+    pub fn set_lyrics(&mut self, ctx: &egui::Context, on: bool) {
+        if self.lyrics == on {
+            return;
+        }
+        self.lyrics = on;
+        if let Some(p) = self.place {
+            self.place = Some(clamp_size(p, on));
+        }
+        if !self.on || self.switch.is_some() || self.tall {
+            return;
+        }
+        self.limits(ctx, true);
+        if !on {
+            let width = ctx.content_rect().width();
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(width, SIZE.y)));
         }
     }
 
@@ -973,7 +994,7 @@ impl Mini {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
                     let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
-                    clamp_size(Place { w, h: mini_size().y, ..here })
+                    clamp_size(Place { w, h: mini_size().y, ..here }, self.lyrics)
                 }
                 (Some(p), _) if self.visible(p, frame) => p,
                 (_, here) => {
@@ -1048,7 +1069,7 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
             let (min, max) = width_limits();
-            let (min_h, max_h) = if self.tall { (CARD_WINDOW.y, CARD_WINDOW.y) } else { height_limits() };
+            let (min_h, max_h) = if self.tall { (CARD_WINDOW.y, CARD_WINDOW.y) } else { height_limits(self.lyrics) };
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, min_h)));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, max_h)));
         } else {
@@ -1189,7 +1210,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         app.mini.set_pinned(&ctx, !pinned);
     }
     if top_btn(ui, icon::MIC_VOCAL, "lyrics", crate::tr!("settings-lyrics"), false, lyrics_on) {
-        app.mini.lyrics = !lyrics_on;
+        app.mini.set_lyrics(&ctx, !lyrics_on);
     }
 
     // One group, centred under the text: like, dislike, previous, play, next, volume.
@@ -1559,7 +1580,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             match key {
                 "prev" if enabled => app.prev(),
                 "next" if enabled => app.next(),
-                "lyrics" => app.mini.lyrics = !app.mini.lyrics,
+                "lyrics" => app.mini.set_lyrics(&ctx, !app.mini.lyrics),
                 "card" => app.mini.set_card(&ctx, !in_card),
                 "close" => close_window(app, &ctx),
                 _ => {}
@@ -1977,7 +1998,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let lyrics = app.mini.lyrics;
         let mic = pos2(rt - 110.0, head);
         if button(ui, mic, icon::MIC_VOCAL, 14.0, crate::tr!("settings-lyrics"), lyrics) && enabled {
-            app.mini.lyrics = !lyrics;
+            app.mini.set_lyrics(&ctx, !lyrics);
         }
         let head_w = rt - 134.0 - l;
         // A toast ("Only the host can shuffle the jam", "Sign in to like songs") takes the header's place while
@@ -2487,9 +2508,12 @@ mod tests {
     #[test]
     fn remembered_sizes_stay_in_limits() {
         let p = Place { x: 5.0, y: 6.0, w: 2000.0, h: 1000.0, scale: 1.25, zoom: 1.0 };
-        assert_eq!(clamp_size(p), Place { w: MAX_W, h: MAX_H, ..p });
-        assert_eq!(clamp_size(Place { h: 20.0, ..p }).h, SIZE.y);
-        assert_eq!(clamp_size(Place { w: 10.0, ..p }).w, MIN_W);
+        assert_eq!(clamp_size(p, true), Place { w: MAX_W, h: MAX_H, ..p });
+        assert_eq!(clamp_size(Place { h: 20.0, ..p }, true).h, SIZE.y);
+        assert_eq!(clamp_size(p, false).h, SIZE.y);
+        assert_eq!(clamp_size(Place { w: 10.0, ..p }, true).w, MIN_W);
+        assert_eq!(height_limits(false), (SIZE.y, SIZE.y));
+        assert_eq!(height_limits(true), (SIZE.y, MAX_H));
     }
 
     #[test]

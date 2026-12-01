@@ -3292,7 +3292,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
     };
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
         setting_row(ui, tr!("settings-mini-lyrics"), Some(tr!("settings-mini-lyrics-desc")), |ui| {
-            toggle(ui, &mut app.mini.lyrics, tr!("settings-mini-lyrics"));
+            let mut on = app.mini.lyrics;
+            if toggle(ui, &mut on, tr!("settings-mini-lyrics")).changed() {
+                app.mini.set_lyrics(ui.ctx(), on);
+            }
         });
         divider(ui);
         ui.add_enabled_ui(opengl, |ui| {

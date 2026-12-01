@@ -178,7 +178,7 @@ pub fn leave(app: &mut App) {
         forget_queue_actions(app);
     }
     // A guest's queue was the host's: hidden explicit songs leave it.
-    app.queue.drop_explicit();
+    app.queue.drop_filtered();
 }
 
 /// Dev hooks: YTM_JAM_HOST=<code> starts a room with that code, YTM_JAM_JOIN=<code> joins one.
@@ -299,7 +299,7 @@ fn on_event(app: &mut App, e: Event) {
             if promoted {
                 s.sent_sig = 0;
                 // The queue is ours now: hidden explicit songs leave it.
-                app.queue.drop_explicit();
+                app.queue.drop_filtered();
                 app.toast(crate::tr!("jam-became-host"));
             }
         }
@@ -441,6 +441,10 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             app.toast(crate::tr!("jam-explicit-skipped", name = name.as_str()));
             return;
         }
+        if app.queue.soundproof.blocks(track) {
+            app.toast(crate::tr!("status-soundproof-skipped"));
+            return;
+        }
         // Their app checks this too; two adds can cross the latest state, though.
         if waiting(app, &from) >= GUEST_WAITING && from != app.jam.you {
             log::info!("jam: {name} already has {GUEST_WAITING} songs waiting");
@@ -486,7 +490,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Jump { index } => {
             if let Some(i) = jump_target(app.jam.sent_from, index, app.queue.entries.len()) {
                 app.queue.index = Some(i);
-                app.queue.drop_explicit();
+                app.queue.drop_filtered();
                 app.play_current();
             }
         }

@@ -557,6 +557,8 @@ pub struct App {
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
+    soundproof_loading: bool,
+    soundproof_stale: bool,
     uploads: Option<Vec<Track>>,
     /// Library › Downloads, read from the download index when the tab opens.
     downloads: Option<Vec<Track>>,
@@ -1108,6 +1110,8 @@ impl App {
             library: None,
             library_requested: std::time::Instant::now(),
             history: None,
+            soundproof_loading: false,
+            soundproof_stale: false,
             uploads: None,
             downloads: None,
             downloads_seen: 0,
@@ -1364,6 +1368,10 @@ impl App {
             home_mood: false,
         };
         app.queue.hide_explicit = hide_explicit;
+        app.queue.soundproof.enabled = get("soundproof_enabled").is_some_and(|s| s == "1");
+        app.queue.soundproof.minimum = get("soundproof_minimum").and_then(|s| s.parse::<u32>().ok()).unwrap_or(2).clamp(1, 100);
+        app.queue.soundproof.percent = get("soundproof_percent").and_then(|s| s.parse::<u32>().ok()).unwrap_or(75).clamp(50, 100);
+        app.request_soundproof(false);
         app.find.hide_explicit = hide_explicit;
         app.find.sorts = get("list_sorts").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
         app.request_liked(false);
@@ -2470,6 +2478,9 @@ impl eframe::App for App {
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
         storage.set_string("hide_explicit", b(self.hide_explicit));
+        storage.set_string("soundproof_enabled", b(self.queue.soundproof.enabled));
+        storage.set_string("soundproof_minimum", self.queue.soundproof.minimum.to_string());
+        storage.set_string("soundproof_percent", self.queue.soundproof.percent.to_string());
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());

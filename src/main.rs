@@ -48,6 +48,7 @@ mod preset;
 mod recognize;
 mod remote;
 mod shader;
+mod soundproof;
 mod sponsorblock;
 mod stream;
 mod theme;

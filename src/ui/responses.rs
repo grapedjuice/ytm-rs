@@ -354,6 +354,19 @@ impl App {
                 }
                 self.loading = false;
             }
+            Resp::SoundProof(loaded) => {
+                self.soundproof_loading = false;
+                if let Some(loaded) = loaded {
+                    self.queue.soundproof.index = Some(loaded.index);
+                    self.soundproof_stale = loaded.stale;
+                    self.apply_soundproof();
+                } else if self.queue.soundproof.enabled {
+                    self.soundproof_stale = self.queue.soundproof.index.is_some();
+                    if !self.soundproof_stale {
+                        self.toast(crate::tr!("status-soundproof-unavailable"));
+                    }
+                }
+            }
             Resp::History(h) => {
                 self.history = Some(h);
                 self.loading = false;

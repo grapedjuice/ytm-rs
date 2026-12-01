@@ -1917,12 +1917,33 @@ thread_local! {
 /// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
 /// lowercase.
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
+    words_in(words, section, text, false)
+}
+
+/// [`words_match`] for a theme's card. Its description is prose, which has a short word
+/// inside a longer one often ("mini" in "Minimal"), so there a short word must be a
+/// whole one.
+fn theme_match(words: &[String], section: &str, text: &str) -> bool {
+    words_in(words, section, text, true)
+}
+
+fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
     let (section, text) = (section.to_lowercase(), text.to_lowercase());
     let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
-    words.iter().all(|w| {
-        let one = one_spelling(w);
-        [&section, &text].iter().any(|s| s.contains(w.as_str())) || [&section_one, &text_one].iter().any(|s| s.contains(one.as_str()))
+    words.iter().enumerate().all(|(i, w)| {
+        let (one, last) = (one_spelling(w), i + 1 == words.len());
+        let found = |s: &&String, w: &str| if whole { word_in(s, w, last) } else { s.contains(w) };
+        [&section, &text].iter().any(|s| found(s, w)) || [&section_one, &text_one].iter().any(|s| found(s, &one))
     })
+}
+
+/// Whether `w` is in `s`, a short word as a whole one there, or with an "s", unless it's
+/// the `last` word, which may be half typed: then as the start of one.
+fn word_in(s: &str, w: &str, last: bool) -> bool {
+    if w.len() > 4 || !w.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return s.contains(w);
+    }
+    s.split(|c: char| !c.is_alphanumeric()).any(|t| if last { t.starts_with(w) } else { t == w || t.strip_suffix('s') == Some(w) })
 }
 
 /// British and American spellings as one, so "centred" finds "Centered" and "color"
@@ -3056,7 +3077,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
     // Not a card of rows, so it's narrowed here: to the themes that match.
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
         f.section = tr!("settings-themes").to_owned();
-        crate::preset::all().iter().filter(|p| f.words.is_empty() || words_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
+        crate::preset::all().iter().filter(|p| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
     });
     if !shown.is_empty() {
         FILTER.with_borrow_mut(|f| f.total += shown.len());
@@ -4977,6 +4998,21 @@ mod settings_search_tests {
         assert!(words_match(&words("color"), "Appearance", "Accent colour"));
         // Half typed, as it's spelt there.
         assert!(words_match(&words("colou"), "Themes", "Album-art colours"));
+    }
+
+    /// "mini" isn't found inside "Minimal" in a theme's description, unless it's the word
+    /// still being typed. A setting's name still has words inside others.
+    #[test]
+    fn a_short_word_is_a_whole_word_in_a_theme() {
+        let q = words("pill mini player");
+        assert!(words_match(&q, "Window", "Pill mini player"));
+        assert!(!crate::preset::all().iter().any(|p| theme_match(&q, "Themes", &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))));
+        assert!(theme_match(&words("pill mini"), "Themes", "Minimal dark skin with a pill player bar"));
+        assert!(theme_match(&words("tab bar"), "Themes", "Tabs in the top bar"));
+        assert!(!theme_match(&words("tab bar"), "Themes", "Table in the top bar"));
+        assert!(words_match(&words("auto play"), "Playback", "Autoplay"));
+        assert!(words_match(&words("fade length"), "Playback", "Crossfade length"));
+        assert!(words_match(&words("速度"), "再生", "再生速度"));
     }
 
     #[test]

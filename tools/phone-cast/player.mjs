@@ -10,6 +10,12 @@ const LIMIT = 200;
 const ECHO_WINDOW_MS = 8000;
 // Phone queue messages that react to the desktop's queue rather than edit it.
 export const phoneEchoes = new WeakSet();
+// Picking a song can pass the desktop queue through brief in-between states (one
+// song, then the radio). Each published queue makes the phone redraw its list.
+const QUEUE_SETTLE_MS = 1500;
+// The phone adds its own autoplay songs after a queue. When the desktop is this
+// close to its end with autoplay on, it plays those too, so both continue alike.
+const ADOPT_BELOW_REMAINING = 10;
 // On connecting, the phone sends its last-known queue and song as setPlaylist.
 const CONNECT_WINDOW_MS = 10000;
 const validId = id => typeof id === 'string' && /^[A-Za-z0-9_-]{11}$/.test(id);
@@ -33,7 +39,18 @@ export function compareQueues(incoming, sent) {
   while (prefix < a.length && a[prefix] === b[prefix]) prefix++;
   const known = new Set(b);
   const shared = a.filter(id => known.has(id)).length;
-  return `prefix ${prefix}/${b.length} same, ${shared}/${a.length} known`;
+  const start = a.indexOf(b[0]);
+  const intact = start !== -1 && b.every((id, i) => a[start + i] === id);
+  // Runs of songs we sent (K) and didn't (U), in the phone's order.
+  const runs = [];
+  for (const id of a) {
+    const kind = known.has(id) ? 'K' : 'U';
+    if (runs.at(-1)?.kind === kind) runs.at(-1).count++;
+    else runs.push({ kind, count: 1 });
+  }
+  const layout = runs.slice(0, 8).map(run => run.kind + run.count).join(' ') + (runs.length > 8 ? ' …' : '');
+  return `prefix ${prefix}/${b.length} same, ${shared}/${a.length} known, `
+    + `sent queue ${intact ? `intact at ${start}, ${start} before and ${a.length - start - b.length} after` : 'not intact'}, layout ${layout}`;
 }
 
 export function summarizeBatch(batch) {
@@ -46,7 +63,7 @@ export function summarizeBatch(batch) {
 }
 
 const debug = process.env.PHONE_CAST_DEBUG === '1'
-  ? message => console.log(`[phone-cast] ${message}`)
+  ? message => console.log(`[phone-cast] ${new Date().toISOString().slice(11, 23)} ${message}`)
   : () => {};
 
 // Per phone session: what it was last told, so a queue is announced only when it changes.
@@ -55,7 +72,7 @@ function sessionState(states, session) {
   if (!state) {
     state = {
       announced: undefined, // [listId, videoIds] last sent as playlistModified
-      lastSent: undefined, // { listId, videoIds, at } of that announcement
+      lastSent: undefined, // { listId, videoIds, at, messages } of that announcement
       reasserted: undefined, // videoIds already re-sent once after an echo
       exact: undefined, // { videoIds, listId } of the last published queue
       revision: 0, // newer sends make an older queue publication stale
@@ -67,8 +84,8 @@ function sessionState(states, session) {
 }
 
 // Version 2.1.0 only notifies the sender that the selected song changed. Receivers
-// announce replacement queues separately, before the now-playing message.
-export async function installPlaylistNotifications(publisherOverride) {
+// announce a replacement queue's contents separately, as playlistModified.
+export async function installPlaylistNotifications(publisherOverride, { settleMs = QUEUE_SETTLE_MS } = {}) {
   const entry = import.meta.resolve('yt-cast-receiver');
   const [{ default: Message }, { default: Session }, { default: BindParams }] = await Promise.all([
     import(new URL('./lib/app/Message.js', entry)),
@@ -101,10 +118,12 @@ export async function installPlaylistNotifications(publisherOverride) {
         if (message.payload?.videoIds === sent.videoIds) continue;
         phoneEchoes.add(message);
         // Show the phone the desktop's queue again, once per desktop queue, so
-        // the two can't keep answering each other.
+        // the two can't keep answering each other. Sent from here: the library
+        // doesn't always reply to the phone's message with the current state.
         if (state.reasserted !== sent.videoIds) {
           state.reasserted = sent.videoIds;
-          state.announced = undefined;
+          debug(`send(reassert): ${summarizeBatch(sent.messages)}`);
+          send.call(this, sent.messages).catch(error => console.error('Could not update the phone:', error.message));
         }
       }
       if (incoming.length > 0) {
@@ -127,23 +146,31 @@ export async function installPlaylistNotifications(publisherOverride) {
     const cached = state.exact;
     let listId = playing.synchronizedId ?? (cached?.videoIds === playing.videoIds ? cached.listId : null);
     if (!listId) {
-      const songChanged = state.videoId !== playing.payload.videoId;
-      const { listId: _listId, currentIndex: _currentIndex, ...stateOnly } = playing.payload;
-      // A stale list or index here would make the phone load that list instead.
-      const immediate = songChanged
-        ? batch.map(message => message === playing ? new Message(playing.AID, 'nowPlaying', stateOnly) : message)
-        : batch.filter(message => message !== playing);
+      // The new song waits for its queue: told about a song alone, the phone adds it
+      // to the queue it already shows, then merges the real queue into that.
+      const immediate = batch.filter(message => message !== playing);
       if (immediate.length > 0) {
-        if (songChanged) state.videoId = playing.payload.videoId;
         // Queue publication can take a few round trips. Playback state and the
-        // command reply go out immediately, even if the queue can't be published.
+        // command reply go out immediately.
         debug(`send(immediate): ${summarizeBatch(immediate)}`);
         await send.call(this, immediate, defer);
+      }
+      if (settleMs > 0) {
+        await new Promise(resolve => setTimeout(resolve, settleMs));
+        // A newer queue or song arrived meanwhile; that send publishes instead.
+        if (state.revision !== revision) return;
       }
       try {
         listId = await publisher.setQueue({ ...playing.payload, videoIds: playing.videoIds });
       } catch (error) {
         console.error('The phone could not get an exact Cast queue:', error.message);
+        if (state.revision !== revision || state.videoId === playing.payload.videoId) return;
+        // Without a queue, at least show the song. A stale list or index here
+        // would make the phone load that list instead.
+        const { listId: _listId, currentIndex: _currentIndex, ...songOnly } = playing.payload;
+        state.videoId = playing.payload.videoId;
+        debug('send(song only): nowPlaying(list=none)');
+        await send.call(this, new Message(playing.AID, 'nowPlaying', songOnly), defer);
         return;
       }
       state.exact = { videoIds: playing.videoIds, listId };
@@ -160,25 +187,30 @@ export async function installPlaylistNotifications(publisherOverride) {
     const outgoing = [];
     let changed;
     for (const message of batch) {
+      outgoing.push(message);
       if (message.name === 'nowPlaying' && typeof message.videoIds === 'string') {
         const { videoIds } = message;
         const { videoId, currentIndex } = message.payload;
         const signature = JSON.stringify([listId, videoIds]);
         if ((changed ?? state.announced) !== signature) {
           changed = signature;
+          // After nowPlaying: the phone applies a queue's contents exactly only to
+          // the list it has open, and merges them into the old one otherwise.
           outgoing.push(new Message(message.AID, 'playlistModified', {
             listId, videoIds, firstVideoId: videoIds.split(',', 1)[0], videoId, currentIndex,
           }));
         }
       }
-      outgoing.push(message);
     }
     if (!changed) {
       debug(`send(cached): ${summarizeBatch(batch)}`);
       return send.call(this, messages, defer);
     }
     state.announced = changed;
-    state.lastSent = { listId, videoIds: playing.videoIds, at: Date.now() };
+    state.lastSent = {
+      listId, videoIds: playing.videoIds, at: Date.now(),
+      messages: outgoing.filter(message => message.name === 'playlistModified' || message.name === 'nowPlaying'),
+    };
     debug(`send(exact): ${summarizeBatch(outgoing)}`);
     return send.call(this, outgoing, defer).catch(error => {
       if (state.announced === changed) state.announced = undefined;
@@ -207,6 +239,26 @@ export class PlaylistNeighbors extends PlaylistRequestHandler {
   }
 }
 
+// The server keeps each song once in a published queue, so a queue with repeats
+// would come back different and never be confirmed. Keep each song's first
+// appearance, except the current one, which stays where it is.
+export function withoutRepeats(ids, index) {
+  const current = ids[index];
+  const seen = new Set([current]);
+  const kept = [];
+  let keptIndex = 0;
+  ids.forEach((id, i) => {
+    if (i === index) {
+      keptIndex = kept.length;
+      kept.push(id);
+    } else if (!seen.has(id)) {
+      seen.add(id);
+      kept.push(id);
+    }
+  });
+  return { ids: kept, index: keptIndex };
+}
+
 export class DesktopPlayer extends Player {
   #socket;
   #snapshot;
@@ -228,8 +280,12 @@ export class DesktopPlayer extends Player {
           return;
         }
       }
-      // Keep the library's copy in step with the phone; the desktop queue stays as it is.
-      if (phoneEchoes.has(message)) return update(message, client);
+      // Keep the library's copy in step with the phone; the desktop queue stays as it
+      // is, apart from taking the phone's autoplay songs near its end.
+      if (phoneEchoes.has(message)) {
+        this.#adoptPhoneAutoplay(message);
+        return update(message, client);
+      }
       const previousId = this.queue.current?.id;
       const previousIndex = this.queue.current?.context?.index;
       await update(message, client);
@@ -244,6 +300,34 @@ export class DesktopPlayer extends Player {
         }
       }
     };
+  }
+
+  #adoptedFor;
+
+  #adoptPhoneAutoplay(message) {
+    const { ids: queued, index: queuedIndex } = this.#snapshot?.phone_queue ?? {};
+    if (!this.#snapshot?.autoplay || queuedIndex == null || queued[queuedIndex] !== this.#snapshot.video_id) return;
+    const { ids: sent, index } = withoutRepeats(queued, queuedIndex);
+    if (sent.length - 1 - index >= ADOPT_BELOW_REMAINING) return;
+    const key = sent.join(',');
+    if (this.#adoptedFor === key) return;
+    const echoed = typeof message.payload?.videoIds === 'string' ? message.payload.videoIds.split(',') : [];
+    // Only the phone's songs straight after the desktop's whole queue, in order;
+    // a list that mixes them in with older songs says nothing about autoplay.
+    const start = echoed.indexOf(sent[0]);
+    if (start === -1 || !sent.every((id, i) => echoed[start + i] === id)) return;
+    const added = new Set(sent);
+    const tail = [];
+    for (const id of echoed.slice(start + sent.length)) {
+      if (!validId(id) || added.has(id)) break;
+      added.add(id);
+      tail.push(id);
+    }
+    if (tail.length === 0) return;
+    this.#adoptedFor = key;
+    const ids = [...sent, ...tail].slice(0, LIMIT);
+    debug(`desktop takes the phone's autoplay: update_queue(items=${ids.length}, index=${index}, added=${ids.length - sent.length})`);
+    this.#send('update_queue', { ids, index });
   }
 
   // Call when a phone connects; its first setPlaylist then doesn't take over playback.
@@ -278,8 +362,9 @@ export class DesktopPlayer extends Player {
     if (!this.#snapshot?.video_id || this.#phonePlay && this.#phonePlay.id !== this.#snapshot.video_id) {
       return state;
     }
-    const { ids, index, playlist_id } = this.#snapshot.phone_queue ?? {};
-    if (ids?.[index] !== this.#snapshot.video_id) return state;
+    const { ids: queued, index: queuedIndex, playlist_id } = this.#snapshot.phone_queue ?? {};
+    if (queued?.[queuedIndex] !== this.#snapshot.video_id) return state;
+    const { ids, index } = withoutRepeats(queued, queuedIndex);
     const phoneQueue = this.queue.videoIds;
     const sameQueue = phoneQueue.length === ids.length && ids.every((id, i) => id === phoneQueue[i]);
     const listId = playlist_id ?? (sameQueue ? this.queue.id : null);

@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { Constants } from 'yt-cast-receiver';
-import { DesktopPlayer, installPlaylistNotifications, phoneEchoes, PlaylistNeighbors, summarizeBatch } from './player.mjs';
+import { DesktopPlayer, installPlaylistNotifications, phoneEchoes, PlaylistNeighbors, summarizeBatch, withoutRepeats } from './player.mjs';
 
 const a = 'aaaaaaaaaaa';
 const b = 'bbbbbbbbbbb';
@@ -38,7 +38,7 @@ async function hooks(t, setQueue) {
     sent.push(messages);
     return messages;
   };
-  const uninstall = await installPlaylistNotifications({ setQueue });
+  const uninstall = await installPlaylistNotifications({ setQueue }, { settleMs: 0 });
   t.after(async () => {
     await uninstall();
     Session.prototype.sendMessage = original;
@@ -46,7 +46,7 @@ async function hooks(t, setQueue) {
   return { Message, sent, session: Object.create(Session.prototype) };
 }
 
-test('switching playlists announces the new queue before now playing', async t => {
+test('switching playlists sends now playing, then the new queue\'s contents', async t => {
   const published = [];
   const { Message, sent, session } = await hooks(t, async payload => {
     published.push(payload.videoIds);
@@ -64,15 +64,13 @@ test('switching playlists announces the new queue before now playing', async t =
   assert.notEqual(current.queue.id, previous.queue.id);
   const nowPlaying = new Message.NowPlaying(null, current);
   const messages = await session.sendMessage(nowPlaying);
-  assert.deepEqual(messages.map(message => message.name), ['playlistModified', 'nowPlaying']);
-  assert.deepEqual(messages[0].payload, {
+  assert.deepEqual(messages.map(message => message.name), ['nowPlaying', 'playlistModified']);
+  assert.deepEqual(messages[1].payload, {
     listId: 'RQverified', videoIds: [a, c, b].join(','), firstVideoId: a, videoId: a, currentIndex: 0,
   });
-  assert.equal(messages[1].payload.listId, 'RQverified');
-  assert.deepEqual(sent[0].map(message => message.name), ['nowPlaying']);
-  assert.equal(sent[0][0].payload.videoIds, undefined);
-  assert.equal(sent[0][0].payload.listId, undefined);
-  assert.equal(sent[0][0].payload.currentIndex, undefined);
+  assert.equal(messages[0].payload.listId, 'RQverified');
+  // The song isn't sent ahead of its queue: the first send carries both.
+  assert.deepEqual(sent[0].map(message => message.name), ['nowPlaying', 'playlistModified']);
   assert.deepEqual(published, [[a, c, b].join(',')]);
   assert.equal(await session.sendMessage(nowPlaying), nowPlaying);
   event = once(player, 'state');
@@ -85,7 +83,7 @@ test('switching playlists announces the new queue before now playing', async t =
   assert.deepEqual(await command, [{ cmd: 'next' }]);
 });
 
-test('first queue replacement strips stale listId and currentIndex from immediate nowPlaying', async t => {
+test('a new queue goes out once, with its song, and moving within it sends only the position', async t => {
   const published = [];
   const { Message, sent, session } = await hooks(t, async payload => {
     published.push({ videoIds: payload.videoIds, videoId: payload.videoId, currentIndex: payload.currentIndex });
@@ -99,18 +97,16 @@ test('first queue replacement strips stale listId and currentIndex from immediat
   const [{ current }] = await event;
 
   const messages = await session.sendMessage(new Message.NowPlaying(null, current));
-  assert.deepEqual(sent[0].map(m => m.name), ['nowPlaying']);
+  assert.equal(sent.length, 1);
+  assert.deepEqual(sent[0].map(m => m.name), ['nowPlaying', 'playlistModified']);
   assert.equal(sent[0][0].payload.videoId, b);
-  assert.equal(sent[0][0].payload.videoIds, undefined);
-  assert.equal(sent[0][0].payload.listId, undefined);
-  assert.equal(sent[0][0].payload.currentIndex, undefined);
 
-  assert.deepEqual(messages.map(m => m.name), ['playlistModified', 'nowPlaying']);
-  assert.equal(messages[0].payload.listId, 'RQfirst');
-  assert.equal(messages[0].payload.currentIndex, 1);
-  assert.equal(messages[0].payload.videoIds, [a, b, c].join(','));
+  assert.deepEqual(messages.map(m => m.name), ['nowPlaying', 'playlistModified']);
   assert.equal(messages[1].payload.listId, 'RQfirst');
   assert.equal(messages[1].payload.currentIndex, 1);
+  assert.equal(messages[1].payload.videoIds, [a, b, c].join(','));
+  assert.equal(messages[0].payload.listId, 'RQfirst');
+  assert.equal(messages[0].payload.currentIndex, 1);
   assert.deepEqual(published, [{ videoIds: [a, b, c].join(','), videoId: b, currentIndex: 1 }]);
 
   event = once(player, 'state');
@@ -122,15 +118,15 @@ test('first queue replacement strips stale listId and currentIndex from immediat
   assert.equal(secondResult.payload.currentIndex, 2);
   assert.equal(published.length, 1);
 
-  // Expanding the queue on the same song should not send an immediate nowPlaying(list=none).
+  // Expanding the queue on the same song sends the new queue, and nothing before it.
   event = once(player, 'state');
   player.acceptSnapshot(snapshot([a, b, c, 'ddddddddddd'], 2));
   const [{ current: expanded }] = await event;
   const sentBeforeExpand = sent.length;
   const expandedResult = await session.sendMessage(new Message.NowPlaying(null, expanded));
   assert.equal(sent.length, sentBeforeExpand + 1);
-  assert.deepEqual(expandedResult.map(m => m.name), ['playlistModified', 'nowPlaying']);
-  assert.equal(expandedResult[0].payload.currentIndex, 2);
+  assert.deepEqual(expandedResult.map(m => m.name), ['nowPlaying', 'playlistModified']);
+  assert.equal(expandedResult[1].payload.currentIndex, 2);
 });
 
 test('receiver stop and disconnect do not pause the desktop, but Pause does', async () => {
@@ -173,7 +169,7 @@ test('incoming queue messages are logged without track IDs', () => {
 });
 
 test('the phone re-sending its own version of a new queue does not replace the desktop queue', async t => {
-  const { Message, session } = await hooks(t, async () => 'RQdesktop');
+  const { Message, sent, session } = await hooks(t, async () => 'RQdesktop');
   const { socket, player } = fixture();
   const commands = [];
   socket.on('command', command => commands.push(command));
@@ -182,23 +178,25 @@ test('the phone re-sending its own version of a new queue does not replace the d
   player.acceptSnapshot(snapshot([a, b], 0));
   const [{ current }] = await event;
   const first = await session.sendMessage(new Message.NowPlaying(null, current));
-  assert.deepEqual(first.map(m => m.name), ['playlistModified', 'nowPlaying']);
+  assert.deepEqual(first.map(m => m.name), ['nowPlaying', 'playlistModified']);
 
+  const before = sent.length;
   const echo = { name: 'updatePlaylist', payload: { listId: 'RQphone', videoIds: [c, a, b].join(',') } };
   session.emit('messages', [echo], session);
+  assert.equal(sent.length, before + 1);
   assert.ok(phoneEchoes.has(echo));
   await player.queue.updateByMessage(echo, client);
   assert.deepEqual(commands, []);
 
-  // The phone is shown the desktop's queue again, once.
-  event = player.getState();
-  const again = await session.sendMessage(new Message.NowPlaying(null, await event));
-  assert.deepEqual(again.map(m => m.name), ['playlistModified', 'nowPlaying']);
-  assert.equal(again[0].payload.videoIds, [a, b].join(','));
+  // The phone is shown the desktop's queue again, once, without waiting for
+  // the library to reply (it doesn't when it has no current song).
+  const again = sent.at(-1);
+  assert.deepEqual(again.map(m => m.name), ['nowPlaying', 'playlistModified']);
+  assert.equal(again[1].payload.videoIds, [a, b].join(','));
+  const count = sent.length;
   const echo2 = { name: 'updatePlaylist', payload: { listId: 'RQphone2', videoIds: [c, a, b].join(',') } };
   session.emit('messages', [echo2], session);
-  const third = await session.sendMessage(new Message.NowPlaying(null, await player.getState()));
-  assert.equal(third.name, 'nowPlaying');
+  assert.equal(sent.length, count);
 });
 
 test('the last song reports a next song when desktop autoplay will add more', async () => {
@@ -245,4 +243,127 @@ test('uninstalling puts the receiver library back as it was', async () => {
   assert.notDeepEqual([Message.NowPlaying, Session.prototype.emit, Session.prototype.sendMessage], before);
   await uninstall();
   assert.deepEqual([Message.NowPlaying, Session.prototype.emit, Session.prototype.sendMessage], before);
+});
+
+test('a desktop queue with repeats reaches the phone with each song once', async () => {
+  const d = 'ddddddddddd';
+  // The current song (c, index 3) also appears earlier and later.
+  assert.deepEqual(withoutRepeats([a, c, b, c, a, d, c], 3), { ids: [a, b, c, d], index: 2 });
+  assert.deepEqual(withoutRepeats([a, b], 1), { ids: [a, b], index: 1 });
+
+  const { player } = fixture();
+  const event = once(player, 'state');
+  player.acceptSnapshot(snapshot([a, b, a, c, b], 3));
+  await event;
+  const { queue } = await player.getState();
+  assert.deepEqual(queue.videoIds, [a, b, c]);
+  assert.equal(queue.current.id, c);
+  assert.equal(queue.current.context.index, 2);
+});
+
+test('a queue that changes again within the settle time is published once', async t => {
+  const entry = import.meta.resolve('yt-cast-receiver');
+  const { default: Message } = await import(new URL('./lib/app/Message.js', entry));
+  const { default: Session } = await import(new URL('./lib/app/Session.js', entry));
+  const original = Session.prototype.sendMessage;
+  Session.prototype.sendMessage = async messages => messages;
+  const published = [];
+  const uninstall = await installPlaylistNotifications({
+    async setQueue(payload) { published.push(payload.videoIds); return 'RQsettled'; },
+  }, { settleMs: 30 });
+  t.after(async () => {
+    await uninstall();
+    Session.prototype.sendMessage = original;
+  });
+  const session = Object.create(Session.prototype);
+  const { player } = fixture();
+  let event = once(player, 'state');
+  player.acceptSnapshot(snapshot([a], 0));
+  const [{ current: brief }] = await event;
+  event = once(player, 'state');
+  player.acceptSnapshot(snapshot([a, b, c], 0));
+  const [{ current: full }] = await event;
+  const first = session.sendMessage(new Message.NowPlaying(null, brief));
+  const second = session.sendMessage(new Message.NowPlaying(null, full));
+  assert.equal(await first, undefined);
+  assert.deepEqual((await second).map(m => m.name), ['nowPlaying', 'playlistModified']);
+  assert.deepEqual(published, [[a, b, c].join(',')]);
+});
+
+test('near the end of its queue with autoplay on, the desktop takes the phone\'s autoplay songs', async t => {
+  const d = 'ddddddddddd';
+  const e = 'eeeeeeeeeee';
+  const { Message, session } = await hooks(t, async () => 'RQshort');
+  const { socket, player } = fixture();
+  const commands = [];
+  socket.on('command', command => commands.push(command));
+  const client = Constants.CLIENTS.YTMUSIC;
+  const event = once(player, 'state');
+  player.acceptSnapshot({ ...snapshot([a, b, c], 0), autoplay: true });
+  await session.sendMessage(new Message.NowPlaying(null, (await event)[0].current));
+
+  // The phone's version: something earlier, our three, then its own autoplay.
+  const echo = { name: 'updatePlaylist', payload: { listId: 'RQphone', videoIds: [e, a, b, c, d, e].join(',') } };
+  session.emit('messages', [echo], session);
+  await player.queue.updateByMessage(echo, client);
+  assert.deepEqual(commands, [{ cmd: 'update_queue', value: { ids: [a, b, c, d, e], index: 0 } }]);
+
+  // Only once for the same desktop queue.
+  const again = { name: 'updatePlaylist', payload: { listId: 'RQphone2', videoIds: [a, b, c, d].join(',') } };
+  session.emit('messages', [again], session);
+  await player.queue.updateByMessage(again, client);
+  assert.equal(commands.length, 1);
+});
+
+test('with autoplay off, the desktop keeps its own queue', async t => {
+  const { Message, session } = await hooks(t, async () => 'RQkeep');
+  const { socket, player } = fixture();
+  const commands = [];
+  socket.on('command', command => commands.push(command));
+  const client = Constants.CLIENTS.YTMUSIC;
+  const event = once(player, 'state');
+  player.acceptSnapshot({ ...snapshot([a, b, c], 0), autoplay: false });
+  await session.sendMessage(new Message.NowPlaying(null, (await event)[0].current));
+  const echo = { name: 'updatePlaylist', payload: { listId: 'RQphone', videoIds: [a, b, c, 'ddddddddddd'].join(',') } };
+  session.emit('messages', [echo], session);
+  await player.queue.updateByMessage(echo, client);
+  assert.deepEqual(commands, []);
+});
+
+test('if the queue can\'t be published, the phone still gets the new song without a stale list', async t => {
+  const { Message, sent, session } = await hooks(t, async () => { throw Error('no queue ID'); });
+  const { player } = fixture();
+  const first = snapshot([a, b, c], 1);
+  first.phone_queue.playlist_id = 'RDTMAK5uy_example';
+  const event = once(player, 'state');
+  player.acceptSnapshot(first);
+  const [{ current }] = await event;
+  const errors = [];
+  const error = console.error;
+  console.error = (...args) => errors.push(args);
+  t.after(() => { console.error = error; });
+  assert.equal(await session.sendMessage(new Message.NowPlaying(null, current)), undefined);
+  assert.equal(errors.length, 1);
+  const songOnly = sent.at(-1);
+  assert.equal(songOnly.name, 'nowPlaying');
+  assert.equal(songOnly.payload.videoId, b);
+  assert.equal(songOnly.payload.listId, undefined);
+  assert.equal(songOnly.payload.currentIndex, undefined);
+});
+
+test('a jumbled list from the phone is not taken as autoplay', async t => {
+  const d = 'ddddddddddd';
+  const e = 'eeeeeeeeeee';
+  const { Message, session } = await hooks(t, async () => 'RQjumbled');
+  const { socket, player } = fixture();
+  const commands = [];
+  socket.on('command', command => commands.push(command));
+  const event = once(player, 'state');
+  player.acceptSnapshot({ ...snapshot([a, b, c], 0), autoplay: true });
+  await session.sendMessage(new Message.NowPlaying(null, (await event)[0].current));
+  // The desktop's songs are there, but with others between them.
+  const echo = { name: 'updatePlaylist', payload: { listId: 'RQphone', videoIds: [a, d, b, c, e].join(',') } };
+  session.emit('messages', [echo], session);
+  await player.queue.updateByMessage(echo, Constants.CLIENTS.YTMUSIC);
+  assert.deepEqual(commands, []);
 });

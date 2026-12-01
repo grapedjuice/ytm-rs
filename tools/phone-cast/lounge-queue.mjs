@@ -78,6 +78,18 @@ export class LoungeQueuePublisher {
           && payload.videoIds === pending.videoIds && payload.videoId === pending.videoId
           && Number(payload.currentIndex) === pending.index;
       }) : -1;
+      if (pending && index === -1 && process.env.PHONE_CAST_DEBUG === '1') {
+        for (const { name, payload } of messages) {
+          if (name !== 'setPlaylist') continue;
+          const echoed = typeof payload?.videoIds === 'string' ? payload.videoIds.split(',') : [];
+          const sent = pending.videoIds.split(',');
+          const known = new Set(echoed);
+          console.log(`[phone-cast] queue echo did not match: list ${validQueueId(payload?.listId) ? 'RQ' : 'other'}, `
+            + `${echoed.length} echoed vs ${sent.length} sent, ${sent.filter(id => !known.has(id)).length} missing, `
+            + `same order ${payload?.videoIds === pending.videoIds}, same song ${payload?.videoId === pending.videoId}, `
+            + `index ${payload?.currentIndex} vs ${pending.index}`);
+        }
+      }
       // This is our own queue update reflected back to the receiver. Let ytm-rs
       // keep playing at its current position instead of treating it as Play.
       if (index !== -1) pending.resolve(messages.splice(index, 1)[0].payload.listId);

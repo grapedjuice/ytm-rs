@@ -883,8 +883,19 @@ impl App {
         let mut notes = Vec::new();
         for r in &runs {
             if r.finished() {
+                // A playlist kept downloaded catching up says so when it saved songs or one
+                // failed for the first time, not each time it tries the same few again.
+                if r.quiet {
+                    let mut news = r.saved > 0;
+                    for id in &r.failed_ids {
+                        news |= self.kept_failed.insert(id.clone());
+                    }
+                    if !news {
+                        continue;
+                    }
+                }
                 notes.push(download_summary(r, &r.title));
-            } else if !self.download_runs.iter().any(|o| o.key == r.key) {
+            } else if !r.quiet && !self.download_runs.iter().any(|o| o.key == r.key) {
                 let count = r.total - r.done;
                 notes.push(if r.title.is_empty() {
                     crate::tr!("status-download-batch", count = count)

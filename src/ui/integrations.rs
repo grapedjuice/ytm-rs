@@ -169,6 +169,7 @@ impl App {
             if self.remote.is_running() {
                 self.remote.stop();
             }
+            self.phone_queue_load = None;
             return;
         }
         if !self.remote.is_running() {
@@ -178,6 +179,8 @@ impl App {
         let up_next = self.remote.up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         let track = self.playing_track();
         self.remote.publish(crate::remote::Snapshot {
+            video_id: self.current_id().filter(|_| self.audio.status.started(self.generation)).map(str::to_owned),
+            phone_queue: self.phone_queue_state(),
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
             album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
@@ -191,6 +194,7 @@ impl App {
                 super::Repeat::One => crate::remote::RepeatMode::One,
             },
             shuffle: self.queue.shuffled(),
+            autoplay: self.autoplay && !self.jam.guest(),
             volume: (self.audio.volume() * 100.0).round() / 100.0,
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),

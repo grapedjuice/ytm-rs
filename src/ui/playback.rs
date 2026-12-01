@@ -343,6 +343,7 @@ impl App {
 
     /// Whatever was about to play doesn't: something else does.
     pub(super) fn drop_pending_play(&mut self) {
+        self.phone_queue_load = None;
         self.play_pending = None;
         self.offline_play_pending = None;
         self.link_pending.take_if(|l| matches!(l, Link::Song { .. }));

@@ -25,6 +25,20 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 pub const PORT: u16 = 26540;
 
 const MAX_MESSAGE: usize = 4096;
+pub const PHONE_QUEUE_LIMIT: usize = 200;
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct PhoneQueueState {
+    pub ids: Vec<String>,
+    pub index: Option<usize>,
+    pub playlist_id: Option<String>,
+}
+
+#[derive(Debug, PartialEq, serde::Deserialize)]
+pub struct PhoneQueue {
+    pub ids: Vec<String>,
+    pub index: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -37,6 +51,8 @@ pub enum RepeatMode {
 /// What a client is told, as one JSON text frame, on connect and whenever it changes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
+    pub video_id: Option<String>,
+    pub phone_queue: PhoneQueueState,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -46,6 +62,8 @@ pub struct Snapshot {
     pub disliked: bool,
     pub repeat: RepeatMode,
     pub shuffle: bool,
+    /// Whether songs are added after the queue's last one.
+    pub autoplay: bool,
     /// 0.0–1.0.
     pub volume: f32,
     pub position: u64,
@@ -101,6 +119,8 @@ struct UpNext {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
+            video_id: None,
+            phone_queue: PhoneQueueState::default(),
             title: String::new(),
             artist: String::new(),
             album: None,
@@ -110,6 +130,7 @@ impl Default for Snapshot {
             disliked: false,
             repeat: RepeatMode::Off,
             shuffle: false,
+            autoplay: false,
             volume: 1.0,
             position: 0,
             duration: 0,
@@ -121,6 +142,10 @@ impl Default for Snapshot {
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
     Toggle,
+    PlayVideo(String),
+    PhoneQueue { queue: PhoneQueue, play: bool },
+    Pause,
+    Resume,
     Next,
     Prev,
     VolumeUp,
@@ -393,6 +418,22 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
     let value = v.get("value");
     Some(match cmd {
         "toggle" => Cmd::Toggle,
+        "play_video" => {
+            let id = value?.as_str()?;
+            if !video_id(id) {
+                return None;
+            }
+            Cmd::PlayVideo(id.to_owned())
+        }
+        "play_queue" | "update_queue" => {
+            let queue: PhoneQueue = serde_json::from_value(value?.clone()).ok()?;
+            if queue.index >= queue.ids.len() || queue.ids.len() > PHONE_QUEUE_LIMIT || !queue.ids.iter().all(|id| video_id(id)) {
+                return None;
+            }
+            Cmd::PhoneQueue { queue, play: cmd == "play_queue" }
+        }
+        "pause" => Cmd::Pause,
+        "resume" => Cmd::Resume,
         "next" => Cmd::Next,
         "prev" => Cmd::Prev,
         "volume_up" => Cmd::VolumeUp,
@@ -435,6 +476,10 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
     })
 }
 
+pub fn video_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -442,6 +487,14 @@ mod tests {
     #[test]
     fn commands_parse() {
         assert_eq!(parse_cmd(r#"{"cmd":"toggle"}"#), Some(Cmd::Toggle));
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"play_video","value":"dQw4w9WgXcQ"}"#),
+            Some(Cmd::PlayVideo("dQw4w9WgXcQ".into()))
+        );
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"update_queue","value":{"ids":["dQw4w9WgXcQ"],"index":0}}"#),
+            Some(Cmd::PhoneQueue { queue: PhoneQueue { ids: vec!["dQw4w9WgXcQ".into()], index: 0 }, play: false })
+        );
         assert_eq!(parse_cmd(r#"{"cmd":"next"}"#), Some(Cmd::Next));
         assert_eq!(parse_cmd(r#"{"cmd":"prev"}"#), Some(Cmd::Prev));
         assert_eq!(parse_cmd(r#"{"cmd":"jump","value":7}"#), Some(Cmd::Jump { index: 7, id: None }));
@@ -481,6 +534,11 @@ mod tests {
             "nope",
             "{}",
             r#"{"cmd":"fly"}"#,
+            r#"{"cmd":"play_video","value":"not/a/video"}"#,
+            r#"{"cmd":"play_video","value":"short"}"#,
+            r#"{"cmd":"play_queue","value":{"ids":["dQw4w9WgXcQ"],"index":1}}"#,
+            r#"{"cmd":"update_queue","value":{"ids":["not/a/video"],"index":0}}"#,
+            r#"{"cmd":"seek","value":-1}"#,
             r#"{"cmd":"like","value":"yes"}"#,
             r#"{"cmd":"dislike","value":"no"}"#,
             r#"{"cmd":"set_volume"}"#,
@@ -574,6 +632,7 @@ mod tests {
         assert_eq!(v["disliked"], false);
         assert_eq!(v["repeat"], "off");
         assert_eq!(v["shuffle"], false);
+        assert_eq!(v["autoplay"], false);
         assert!(v["album"].is_null());
     }
 

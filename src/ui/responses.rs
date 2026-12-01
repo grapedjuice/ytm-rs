@@ -131,6 +131,7 @@ impl App {
         for cmd in self.remote.drain() {
             self.on_remote(cmd);
         }
+        self.finish_phone_queue();
         // Playing here (not at a jam host's position): where it's left is noted.
         if self.left_from.is_none() && !self.jam.guest() && self.audio.status.started(self.generation) {
             self.left_from = self.current().map(|t| t.id.clone());
@@ -188,6 +189,13 @@ impl App {
     fn on_remote(&mut self, cmd: Cmd) {
         match cmd {
             Cmd::Toggle => self.toggle(),
+            Cmd::PlayVideo(id) => {
+                self.phone_queue_load = None;
+                self.apply(Action::OpenLink(Link::Song { id, list: None, start: None }, false));
+            }
+            Cmd::PhoneQueue { queue, play } => self.load_phone_queue(queue, play),
+            Cmd::Pause => self.audio.send(AudioCmd::Pause),
+            Cmd::Resume => self.audio.send(AudioCmd::Resume),
             Cmd::Next => self.next(),
             Cmd::Prev => self.prev(),
             Cmd::VolumeUp => self.nudge_volume(true),

@@ -1535,6 +1535,12 @@ fn byline_credits(byline: &Value) -> Vec<Link> {
         .collect()
 }
 
+/// A phone sends video IDs for its queue; look up those the desktop doesn't already have.
+pub async fn queue_songs(api: &Api, ids: &[&str], auth: bool) -> anyhow::Result<Vec<Track>> {
+    let value = api.call("music/get_queue", json!({ "videoIds": ids }), auth).await?;
+    Ok(arr(&value["queueDatas"]).iter().filter_map(|item| panel_item(&item["content"]["playlistPanelVideoRenderer"])).collect())
+}
+
 /// The page a music.youtube.com address stands for: an artist's `@handle`, an album's list.
 pub async fn resolve(api: &Api, url: &str) -> anyhow::Result<Option<Target>> {
     let v = api.call("navigation/resolve_url", json!({ "url": url }), false).await?;

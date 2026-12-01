@@ -1,0 +1,13 @@
+{
+  "name": "ytm-rs-phone-cast-prototype",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node receiver.mjs",
+    "test": "node --test player.test.mjs"
+  },
+  "dependencies": {
+    "ws": "8.18.3",
+    "yt-cast-receiver": "2.1.0"
+  }
+}

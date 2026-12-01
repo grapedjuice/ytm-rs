@@ -6,26 +6,37 @@
   outputs =
     { self, nixpkgs }:
     let
-      supportedSystems = [
-        "x86_64-linux"
-        "aarch64-linux"
-      ];
+      # The dev shell builds the source, which cross-compiles on both Linux
+      # arches. The packaged app wraps the prebuilt release binary, which the
+      # Release workflow publishes for x86_64 Linux only (a single
+      # ytm-rs-<version>-linux-x86_64 tarball), so it's offered on x86_64 only.
+      devSystems = [ "x86_64-linux" "aarch64-linux" ];
+      releaseSystems = [ "x86_64-linux" ];
 
-      forAllSystems = fn: nixpkgs.lib.genAttrs supportedSystems (system: fn system);
+      # The prebuilt Linux binary the flake wraps. .github/workflows/update-flake.yml
+      # bumps these to the newest release automatically.
+      version = "0.4.0";
+      tarballSha256 = "2bd7fbee6d5267715f1e169b54d3a0b62712761d6c12cfa2e6b66cd1fa427fab";
+
+      forSystems = systems: fn: nixpkgs.lib.genAttrs systems (system: fn system);
       pkgs = system: nixpkgs.legacyPackages.${system};
     in
     {
-      packages = forAllSystems (system: {
-        ytm-rs = (pkgs system).callPackage ./linux/package.nix { };
+      packages = forSystems releaseSystems (system: {
+        # The prebuilt release binary, wrapped with its GTK/WebKit runtime.
+        ytm-rs = (pkgs system).callPackage ./linux/release.nix {
+          version = version;
+          sha256 = tarballSha256;
+        };
         default = self.packages.${system}.ytm-rs;
       });
-      apps = forAllSystems (system: {
+      apps = forSystems releaseSystems (system: {
         default = {
           type = "app";
           program = "${self.packages.${system}.default}/bin/ytm-rs";
         };
       });
-      devShells = forAllSystems (system: {
+      devShells = forSystems devSystems (system: {
         default = (pkgs system).mkShell {
           packages = with (pkgs system); [
             stdenv

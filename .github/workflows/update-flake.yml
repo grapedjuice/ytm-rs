@@ -1,0 +1,113 @@
+name: Update flake
+
+# The flake wraps the prebuilt Linux release binary and pins two values in flake.nix:
+# the release version and the tarball's sha256. When a new stable release is
+# published, bump those to the newest release and open a pull request, so the flake
+# tracks the releases without a human touching it. Prerelease nightlies don't.
+on:
+  # A published release (the event that carries the new assets).
+  release:
+    types: [published]
+  # Or, on a lull, to catch up to whatever the latest stable release is.
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  update:
+    # Only the upstream repository opens a pull request, not a fork's.
+    if: github.repository == 'grapedjuice/ytm-rs'
+    runs-on: ubuntu-latest
+    env:
+      REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v5
+
+      # Work out the version to pin and the tarball's sha256.
+      #
+      # On a release event, use that release — but skip it if it's a prerelease
+      # nightly. On a manual run, use the latest stable release. Either way the
+      # tarball is downloaded and hashed: the release API's digest can lag, and the
+      # download also proves the asset is really there.
+      - name: Resolve version and sha256
+        id: v
+        run: |
+          echo "skip=true" >> "$GITHUB_OUTPUT"
+
+          if [ "$EVENT_NAME" = "release" ]; then
+            prerelease=$(jq -r '.prerelease' "$GITHUB_EVENT_PATH")
+            [ "$prerelease" = "false" ] || { echo "Prerelease; not updating the flake."; exit 0; }
+            tag=$(jq -r '.tag_name' "$GITHUB_EVENT_PATH")
+          else
+            tag=$(gh api "repos/$REPO/releases/latest" --jq .tag_name)
+          fi
+
+          version="${tag#v}"
+          asset="ytm-rs-${version}-linux-x86_64.tar.gz"
+          url="https://github.com/$REPO/releases/download/v${version}/${asset}"
+
+          echo "Updating to ${version}"
+          curl -fsSL "$url" -o ytm.tar.gz
+          sha256=$(sha256sum ytm.tar.gz | cut -d' ' -f1)
+
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "sha256=${sha256}" >> "$GITHUB_OUTPUT"
+          echo "skip=false" >> "$GITHUB_OUTPUT"
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GH_TOKEN: ${{ github.token }}
+
+      - name: Update flake.nix
+        id: updateflake
+        if: steps.v.outputs.skip == 'false'
+        run: |
+          version="${{ steps.v.outputs.version }}"
+          sha256="${{ steps.v.outputs.sha256 }}"
+          # Keep the existing indentation (group one) so the Nix stays formatted.
+          sed -Ei "s/^([[:space:]]*)version = \"[^\"]*\";/\1version = \"${version}\";/" flake.nix
+          sed -Ei "s/^([[:space:]]*)tarballSha256 = \"[^\"]*\";/\1tarballSha256 = \"${sha256}\";/" flake.nix
+          # The substitutions only count if they actually happened.
+          grep -qF "version = \"${version}\";" flake.nix
+          grep -qF "tarballSha256 = \"${sha256}\";" flake.nix
+          if git diff --quiet -- flake.nix; then
+            echo "flake.nix already pins ${version}; nothing to do."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            git diff -- flake.nix
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Check the flake still builds
+        if: steps.updateflake.outputs.changed == 'true'
+        # Installs Nix, then builds the package: it re-fetches the tarball and
+        # verifies the pinned sha256, so a bad value fails here. Soft: a broken
+        # check shouldn't block the pull request from opening.
+        continue-on-error: true
+        run: |
+          set -e
+          curl -fsSL https://nixos.org/nix/install -o /tmp/nix-install.sh
+          sh /tmp/nix-install.sh --no-daemon --no-sharp-nix-path
+          source "$HOME/.nix-profile/etc/profile.d/nix.sh"
+          nix build .#ytm-rs
+
+      - name: Open a pull request
+        if: steps.updateflake.outputs.changed == 'true'
+        run: |
+          version="${{ steps.v.outputs.version }}"
+          branch="flake-update-ytm-rs-${version}"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add flake.nix
+          git commit -m "flake: pin the ytm-rs ${version} release binary"
+          git push -f origin "$branch"
+          # Don't stack a duplicate pull request on top of one already open.
+          if gh pr list --head "$branch" --json number -q 'length' | grep -q 1; then
+            echo "A pull request for ${branch} is already open."
+          else
+            gh pr create --fill --base main --head "$branch"
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}

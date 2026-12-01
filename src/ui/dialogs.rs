@@ -1,24 +1,106 @@
 //! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
 
+use std::collections::VecDeque;
+
 use egui::{Color32, Ui};
 
 use crate::backend::{CoverChange, Req};
-use crate::model::Target;
+use crate::model::{Target, Track};
 use crate::theme;
 use crate::ytm::Duplicates;
 
-use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, notes, pages, widgets};
+use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, SongCredits, notes, pages, widgets};
+
+/// A large download asked about before it starts, even while another dialog is open.
+pub(super) struct DownloadConfirmation {
+    pub target: Option<Target>,
+    pub title: String,
+    pub tracks: Vec<Track>,
+    pub count: usize,
+    pub kept: bool,
+    /// A manual request also waiting for this answer, independently of Keep downloaded.
+    pub manual: bool,
+}
+
+impl DownloadConfirmation {
+    fn kept_id(&self) -> Option<&str> {
+        match &self.target {
+            Some(Target::Playlist(id)) if self.kept => Some(id),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DownloadConfirmations(VecDeque<DownloadConfirmation>);
+
+impl DownloadConfirmations {
+    pub(super) fn push(&mut self, prompt: DownloadConfirmation) {
+        if matches!(prompt.target, Some(Target::Playlist(_)))
+            && let Some(queued) = self.0.iter_mut().find(|p| p.target == prompt.target)
+        {
+            // A manual download covers the whole playlist; a kept check can be for new songs only.
+            if !queued.manual && prompt.manual {
+                *queued = DownloadConfirmation { kept: queued.kept || prompt.kept, ..prompt };
+            } else {
+                queued.kept |= prompt.kept;
+            }
+        } else {
+            self.0.push_back(prompt);
+        }
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub(super) fn contains_kept(&self, id: &str) -> bool {
+        self.0.iter().any(|p| p.kept_id() == Some(id))
+    }
+
+    pub(super) fn cancel_kept(&mut self, id: &str) {
+        self.0.retain_mut(|p| {
+            if p.kept_id() == Some(id) {
+                p.kept = false;
+            }
+            p.kept || p.manual
+        });
+    }
+
+    pub(super) fn clear_kept(&mut self) {
+        self.0.retain_mut(|p| {
+            p.kept = false;
+            p.manual
+        });
+    }
+
+    fn ask(&mut self, show: impl FnOnce(&DownloadConfirmation) -> Option<bool>) -> Option<(DownloadConfirmation, bool)> {
+        let accepted = show(self.0.front()?)?;
+        self.0.pop_front().map(|prompt| (prompt, accepted))
+    }
+}
 
 impl App {
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
-        if self.dialog.is_none() && self.backup_prompt == BackupPrompt::Open {
-            if self.backup_stream {
-                self.backup_prompt = BackupPrompt::Hidden;
-            } else {
-                self.backup_stream_dialog(ctx);
-                return;
+        if self.dialog.is_none() {
+            if !self.download_confirmations.is_empty() {
+                self.draw_download_confirmation(ctx);
+            } else if self.backup_prompt == BackupPrompt::Open {
+                if self.backup_stream {
+                    self.backup_prompt = BackupPrompt::Hidden;
+                } else {
+                    self.backup_stream_dialog(ctx);
+                }
             }
+            return;
         }
+        self.draw_active_dialog(ctx);
+        if self.dialog.is_none() && !self.download_confirmations.is_empty() {
+            ctx.request_repaint();
+        }
+    }
+
+    fn draw_active_dialog(&mut self, ctx: &egui::Context) {
         if let Some(Dialog::ConfirmClearCache) = &self.dialog {
             let body = match self.storage.known() {
                 Some(n) => crate::tr!("dialog-cache-freed-size", size = crate::cache::size_text(n)),
@@ -70,23 +152,28 @@ impl App {
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
-            Dialog::ConfirmDownload { .. } => crate::tr!("settings-download"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
+            Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
         };
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
         // question after "Add to playlist") would otherwise get the stale, taller rect
-        // and draw with a large empty gap below its buttons.
+        // and draw with a large empty gap below its buttons. Song info's height goes with
+        // its song's credits, so each song gets its own.
         let modal_id = egui::Id::unique((
             "playlist-dialog",
+            match &dialog {
+                Dialog::SongInfo { track, .. } => track.id.as_str(),
+                _ => "",
+            },
             match &dialog {
                 Dialog::PickPlaylist { .. } => 0,
                 Dialog::NewPlaylist { .. } => 1,
                 Dialog::EditPlaylist { .. } => 2,
                 Dialog::ConfirmAddDuplicates { .. } => 3,
-                Dialog::ConfirmDownload { .. } => 4,
                 Dialog::Collaborate { .. } => 5,
+                Dialog::SongInfo { .. } => 7,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
@@ -191,21 +278,6 @@ impl App {
                         }
                         done |= cancel;
                     }
-                    Dialog::ConfirmDownload { target, title, tracks, count } => {
-                        let body = if target.is_some() {
-                            crate::tr!("dialog-download-collection-body", title = title.as_str(), count = *count)
-                        } else {
-                            crate::tr!("dialog-download-body", count = *count)
-                        };
-                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
-                        ui.add_space(22.0);
-                        let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
-                        if ok {
-                            let (target, title, tracks) = (target.clone(), title.clone(), Some(std::mem::take(tracks)));
-                            self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: true });
-                        }
-                        done = ok || cancel;
-                    }
                     Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
                         let body = duplicates_body(playlist_title, duplicates);
                         ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
@@ -224,6 +296,7 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
+                    Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
@@ -234,6 +307,22 @@ impl App {
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
         }
+    }
+
+    fn draw_download_confirmation(&mut self, ctx: &egui::Context) {
+        let accent = self.accent_color();
+        let Some((prompt, accepted)) = self.download_confirmations.ask(|prompt| download_confirmation(ctx, prompt, accent)) else { return };
+        let DownloadConfirmation { target, title, tracks, kept, .. } = prompt;
+        if let (true, Some(Target::Playlist(id))) = (kept, &target) {
+            if accepted {
+                self.request_kept_download(id, title, tracks, true);
+            } else {
+                self.keep_downloaded(id, false);
+            }
+        } else if accepted {
+            self.backend.request(Req::DownloadMany { target, title, tracks: Some(tracks), confirmed: true, kept: None });
+        }
+        ctx.request_repaint();
     }
 
     fn backup_stream_dialog(&mut self, ctx: &egui::Context) {
@@ -508,6 +597,44 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
     (ok, middle_clicked, cancel)
 }
 
+/// Song info: the song, its length, then each credited role with its names, one per line.
+fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
+    let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
+        ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
+    };
+    line(ui, &track.title, theme::semibold(15.0), theme::text());
+    ui.add_space(2.0);
+    line(ui, &track.artist_line(), theme::regular(13.0), theme::text_dim());
+    ui.add_space(18.0);
+    if let Some(d) = track.duration {
+        field_label(ui, crate::tr!("ui-duration"));
+        line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
+    match credits {
+        SongCredits::None => {}
+        SongCredits::Loading => line(ui, crate::tr!("ui-loading"), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Failed => line(ui, crate::tr!("dialog-credits-failed"), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Loaded(credits) if credits.is_empty() => line(ui, crate::tr!("dialog-no-credits"), theme::regular(14.0), theme::text_dim()),
+        SongCredits::Loaded(credits) => {
+            egui::ScrollArea::vertical().max_height(360.0).auto_shrink([false, true]).show(ui, |ui| {
+                for (i, c) in credits.iter().enumerate() {
+                    if i > 0 {
+                        ui.add_space(14.0);
+                    }
+                    field_label(ui, &c.role);
+                    for name in &c.names {
+                        line(ui, name, theme::regular(14.0), theme::text());
+                        ui.add_space(4.0);
+                    }
+                }
+            });
+        }
+    }
+    ui.add_space(24.0);
+    done_button(ui)
+}
+
 /// A lone right-aligned Done for a dialog whose changes apply as they're made.
 fn done_button(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
@@ -532,6 +659,37 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     let x = art.right() + 14.0;
     widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), rect.right() - x - 10.0);
     resp.clicked()
+}
+
+fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, accent: Color32) -> Option<bool> {
+    let DownloadConfirmation { target, title, count, .. } = prompt;
+    let body = if target.is_some() {
+        crate::tr!("dialog-download-collection-body", title = title.as_str(), count = *count)
+    } else {
+        crate::tr!("dialog-download-body", count = *count)
+    };
+    let id = egui::Id::unique("confirm-download");
+    widgets::modal_extras(ctx, id);
+    let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
+        ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
+        egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
+            ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+            ui.label(egui::RichText::new(crate::tr!("settings-download")).font(theme::bold(22.0)).color(theme::text()));
+            ui.add_space(18.0);
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+            ui.add_space(22.0);
+            let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
+            (ok, cancel)
+        }).inner
+    });
+    let (ok, cancel) = modal.inner;
+    if ok {
+        Some(true)
+    } else if cancel || modal.should_close() {
+        Some(false)
+    } else {
+        None
+    }
 }
 
 /// A question like "Delete playlist?" as a modal card, its answer in red: Some(true)
@@ -569,4 +727,60 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
         answer = Some(false);
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DownloadConfirmation, DownloadConfirmations, Target};
+
+    fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {
+        DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), count, kept, manual: !kept }
+    }
+
+    #[test]
+    fn two_kept_download_confirmations_are_answered_in_order() {
+        let mut confirmations = DownloadConfirmations::default();
+        confirmations.push(playlist("A", true, 101));
+        confirmations.push(playlist("B", true, 102));
+        confirmations.push(playlist("A", true, 101));
+        assert!(confirmations.contains_kept("A") && confirmations.contains_kept("B"));
+        assert!(confirmations.ask(|prompt| {
+            assert_eq!(prompt.kept_id(), Some("A"));
+            None
+        }).is_none());
+
+        for id in ["A", "B"] {
+            let (prompt, accepted) = confirmations.ask(|prompt| {
+                assert_eq!(prompt.kept_id(), Some(id));
+                Some(true)
+            }).unwrap();
+            assert!(accepted);
+            assert_eq!(prompt.kept_id(), Some(id));
+            assert!(!confirmations.contains_kept(id));
+        }
+        assert!(confirmations.is_empty());
+    }
+
+    #[test]
+    fn cancelling_a_queued_kept_download_preserves_the_other_prompts() {
+        let mut confirmations = DownloadConfirmations::default();
+        confirmations.push(playlist("A", true, 101));
+        confirmations.push(playlist("B", true, 102));
+        confirmations.push(playlist("C", true, 103));
+        confirmations.push(playlist("A", false, 104));
+        confirmations.push(playlist("C", false, 105));
+        confirmations.cancel_kept("B");
+        confirmations.cancel_kept("C");
+
+        let (first, accepted) = confirmations.ask(|_| Some(false)).unwrap();
+        assert!(!accepted);
+        assert_eq!(first.kept_id(), Some("A"));
+        assert_eq!(first.count, 104);
+        let (next, accepted) = confirmations.ask(|_| Some(true)).unwrap();
+        assert!(accepted);
+        assert_eq!(next.title, "C");
+        assert_eq!(next.count, 105);
+        assert_eq!(next.kept_id(), None);
+        assert!(confirmations.is_empty());
+    }
 }

@@ -611,10 +611,15 @@ pub fn more_pill(ui: &mut Ui, name: &str) -> Response {
 
 /// Selectable chip (home moods, library tabs).
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
+    chip_at_least(ui, label, selected, 0.0)
+}
+
+/// A chip at least `width` wide, its label in the middle: a row of them sharing a width.
+pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Response {
     let chips = &crate::preset::active().app.chip_look;
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
-    let (rect, resp) = ui.allocate_exact_size(vec2(text.size().x + 28.0, chips.height), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), chips.height), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
@@ -1316,6 +1321,9 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
         && menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist")) {
             acts.push(Action::Open(Target::Artist(id.to_owned())));
         }
+    if crate::jam::is_video_id(&t.id) && menu_action(ui, Some(icon::MUSIC), crate::tr!("ui-song-info")) {
+        acts.push(Action::SongInfo(t.clone()));
+    }
     if crate::ytm::upload_entity(&t.id).is_some() {
         menu_divider(ui);
         if menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-delete-upload")) {

@@ -10,7 +10,7 @@ use crate::model::{Target, Track};
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::QueueFill;
 use super::undo::Undo;
-use super::{Action, App, Dialog, LibTab, NpTab, Page, Unlike, jam, palette, transfer};
+use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
 impl App {
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
@@ -89,6 +89,10 @@ impl App {
                 self.queue_source = self.page_source();
                 self.play_list(tracks, i);
             }
+            Action::PlayOffline(tracks, i) => {
+                self.queue_source = None;
+                self.play_offline_list(tracks, i);
+            }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 let fill = self.page_fill(&tracks);
@@ -118,7 +122,7 @@ impl App {
             // starts a song's radio) does the same rather than starting it over.
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
                 let Some(cur) = self.queue.keep_current() else { return };
-                super::jam::queue_replaced(self, true);
+                super::jam::queue_replaced(self);
                 self.queue_source = None;
                 if !self.radio_pending {
                     self.radio_pending = true;
@@ -141,9 +145,9 @@ impl App {
             Action::OpenLink(link, queue) => self.open_link(link, queue),
             Action::PlayNext(t) | Action::Enqueue(t) | Action::QueueInsert { track: t, .. } if self.explicit_hidden(&t) => {}
             Action::PlayNext(t) => {
-                let id = t.id.clone();
-                let start = self.queue.play_next(t);
-                super::jam::host_added(self, &id, true);
+                let entry = super::jam::host_entry(self, t, true);
+                let start = self.queue.play_next(entry);
+                super::jam::reorder(self);
                 self.toast(crate::tr!("status-playing-next"));
                 if start {
                     self.play_current();
@@ -152,9 +156,9 @@ impl App {
                 }
             }
             Action::Enqueue(t) => {
-                let id = t.id.clone();
-                let start = self.queue.enqueue(t);
-                super::jam::host_added(self, &id, false);
+                let entry = super::jam::host_entry(self, t, false);
+                let start = self.queue.enqueue(entry);
+                super::jam::reorder(self);
                 self.toast(crate::tr!("status-added-queue"));
                 if start {
                     self.play_current();
@@ -163,7 +167,7 @@ impl App {
             Action::Go(p) => self.go(p),
             Action::QueueJump(i) => {
                 // Its row may be gone: the queue changed since it was clicked.
-                if i >= self.queue.tracks.len() {
+                if i >= self.queue.entries.len() {
                     return;
                 }
                 self.drop_pending_play();
@@ -187,14 +191,14 @@ impl App {
             Action::QueueInsert { gap, track } => {
                 // Dropped where the host wants it: As added, so By listener doesn't move it.
                 self.jam.order = super::jam::Order::Added;
-                let id = track.id.clone();
-                self.queue.insert_at(gap, track);
-                super::jam::host_added(self, &id, false);
+                let entry = super::jam::host_entry(self, track, false);
+                self.queue.insert_at(gap, entry);
                 self.toast(crate::tr!("status-added-queue"));
                 self.prefetch_next();
             }
-            Action::QueueMove { from, gap, id } => {
-                if self.queue.tracks.get(from).is_some_and(|t| t.id == id) && self.queue.move_track(from, gap) {
+            Action::QueueMove { from, gap, id, entry } => {
+                let same_row = self.queue.entries.get(from).is_some_and(|e| e.track.id == id && e.jam_id() == entry.as_deref());
+                if same_row && self.queue.move_track(from, gap) {
                     // The host's own order, which By listener would undo.
                     self.jam.order = super::jam::Order::Added;
                     self.prefetch_next();
@@ -299,9 +303,15 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false });
+                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
-            Action::CancelDownload(key) => self.backend.cancel_downloads(&key),
+            Action::CancelDownload(key) => {
+                // Kept downloaded, it would start again at the next launch.
+                if self.wants_downloaded(&key) {
+                    self.keep_downloaded(&key, false);
+                }
+                self.backend.cancel_downloads(&key);
+            }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if self.logged_in { self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new() }); }
@@ -372,6 +382,20 @@ impl App {
                     self.backend.request(Req::Collaboration(id.clone()));
                     self.dialog = Some(Dialog::Collaborate { id, info: None, busy: true, confirm_off: false });
                 }
+            }
+            Action::SongInfo(mut t) => {
+                // Some home feed songs have no length until they play: then the stream's.
+                if t.duration.is_none() && self.playing_id() == Some(t.id.as_str()) {
+                    t.duration = self.audio.status.stream_duration(self.generation).map(|d| d.as_secs() as u32);
+                }
+                // Uploads have none to ask for.
+                let credits = if crate::ytm::upload_entity(&t.id).is_none() {
+                    self.backend.request(Req::Credits(t.clone()));
+                    SongCredits::Loading
+                } else {
+                    SongCredits::None
+                };
+                self.dialog = Some(Dialog::SongInfo { track: t, credits });
             }
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {
@@ -489,7 +513,8 @@ impl App {
         // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();
-        let backup_prompt_open = self.backup_prompt == super::BackupPrompt::Open && self.dialog.is_none();
+        let dialog_open = self.dialog.is_some() || !self.download_confirmations.is_empty();
+        let backup_prompt_open = self.backup_prompt == super::BackupPrompt::Open && !dialog_open;
         let i = ctx.input(|i| {
             // Once per press, and not with Ctrl+F and the like, which mean something else.
             let k = |key: egui::Key| {
@@ -506,6 +531,7 @@ impl App {
                 ctrl(egui::Key::ArrowRight),
                 ctrl(egui::Key::ArrowLeft),
                 k(egui::Key::L),
+                k(egui::Key::Q),
                 k(egui::Key::F) || k(egui::Key::F11),
                 i.key_pressed(egui::Key::Escape),
                 ctrl(egui::Key::ArrowUp),
@@ -523,11 +549,11 @@ impl App {
                 !editing && i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
             )
         });
-        let (space, back, fwd, next, prev, lyr, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
+        let (space, back, fwd, next, prev, lyr, queue, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
-        let covered = self.palette.is_open() || self.dialog.is_some() || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+        let covered = self.palette.is_open() || dialog_open || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
         if !typing && !covered {
             let seeks: Vec<(bool, bool)> = ctx.input(|i| {
                 i.events
@@ -555,8 +581,8 @@ impl App {
         }
         // The mini player has no pages or now playing to go to, nor does a window on
         // its way back until it's there.
-        let (back, fwd, lyr, full, esc, refresh) =
-            if self.mini.busy() { (false, false, false, false, false, false) } else { (back, fwd, lyr, full, esc, refresh) };
+        let (back, fwd, lyr, queue, full, esc, refresh) =
+            if self.mini.busy() { (false, false, false, false, false, false, false) } else { (back, fwd, lyr, queue, full, esc, refresh) };
         if refresh {
             self.refresh();
         }
@@ -577,6 +603,9 @@ impl App {
         }
         if lyr {
             self.toggle_lyrics();
+        }
+        if queue {
+            self.toggle_queue();
         }
         if full && self.np_open {
             self.toggle_fullscreen(ctx);

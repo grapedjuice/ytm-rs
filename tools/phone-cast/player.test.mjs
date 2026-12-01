@@ -3,7 +3,7 @@ import { EventEmitter, once } from 'node:events';
 import test from 'node:test';
 import WebSocket from 'ws';
 import { Constants } from 'yt-cast-receiver';
-import { DesktopPlayer, installPlaylistNotifications, phoneEchoes, PlaylistNeighbors, summarizeBatch, withoutRepeats } from './player.mjs';
+import { DesktopPlayer, fieldShape, installPlaylistNotifications, phoneEchoes, PlaylistNeighbors, summarizeBatch, withoutRepeats } from './player.mjs';
 
 const a = 'aaaaaaaaaaa';
 const b = 'bbbbbbbbbbb';
@@ -366,4 +366,10 @@ test('a jumbled list from the phone is not taken as autoplay', async t => {
   session.emit('messages', [echo], session);
   await player.queue.updateByMessage(echo, Constants.CLIENTS.YTMUSIC);
   assert.deepEqual(commands, []);
+});
+
+test('field logging names fields without their values', () => {
+  const shape = fieldShape({ videoId: a, params: 'secretParams', ctt: 'tok', listId: 'RQx' });
+  assert.equal(shape, 'ctt(3)|listId|params(12)|videoId');
+  assert.ok(!shape.includes('secret') && !shape.includes(a));
 });

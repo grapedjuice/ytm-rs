@@ -53,6 +53,12 @@ export function compareQueues(incoming, sent) {
     + `sent queue ${intact ? `intact at ${start}, ${start} before and ${a.length - start - b.length} after` : 'not intact'}, layout ${layout}`;
 }
 
+// Field names, with lengths for the opaque ones, but no values.
+export function fieldShape(payload) {
+  return Object.keys(payload ?? {}).sort()
+    .map(key => ['params', 'ctt'].includes(key) ? `${key}(${String(payload[key]).length})` : key).join('|');
+}
+
 export function summarizeBatch(batch) {
   return batch.map(message => {
     if (!QUEUE_MESSAGES.has(message.name)) return message.name;
@@ -129,7 +135,8 @@ export async function installPlaylistNotifications(publisherOverride, { settleMs
       if (incoming.length > 0) {
         const detail = incoming
           .filter(message => message.name === 'setPlaylist' || message.name === 'updatePlaylist')
-          .map(message => `${message.name} ${message.payload?.listId === sent?.listId ? 'same' : 'other'} list, `
+          .map(message => `${message.name} fields ${fieldShape(message.payload)}, `
+            + `${message.payload?.listId === sent?.listId ? 'same' : 'other'} list, `
             + `${compareQueues(message.payload?.videoIds, sent?.videoIds)}${phoneEchoes.has(message) ? ', echo: ignored' : ''}`);
         debug(`received: ${summarizeBatch(incoming)}${detail.length ? ` [${detail.join('; ')}]` : ''}`);
       }

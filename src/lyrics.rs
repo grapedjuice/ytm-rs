@@ -54,6 +54,10 @@ pub enum Provider {
     LrclibPlain,
     NeteasePlain,
     YoutubePlain,
+    /// Musixmatch lyrics a downloaded song kept from when it was a source. Never asked
+    /// for, and not in the listener's order: shown after every source that is.
+    #[serde(alias = "MusixmatchRich", alias = "MusixmatchSynced")]
+    MusixmatchSaved,
 }
 
 /// How finely a provider's lyrics are timed.
@@ -106,6 +110,7 @@ impl Provider {
             Provider::LrclibPlain => "lrclib-plain",
             Provider::NeteasePlain => "netease-plain",
             Provider::YoutubePlain => "yt-lyrics",
+            Provider::MusixmatchSaved => "musixmatch-saved",
         }
     }
 
@@ -126,6 +131,7 @@ impl Provider {
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
+            Provider::MusixmatchSaved => "Musixmatch",
         }
     }
 
@@ -148,7 +154,8 @@ impl Provider {
             | Provider::LrclibSynced
             | Provider::LegatoSynced
             | Provider::NeteaseSynced
-            | Provider::OriginalRetimed => SyncKind::Line,
+            | Provider::OriginalRetimed
+            | Provider::MusixmatchSaved => SyncKind::Line,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::NeteasePlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }
@@ -255,8 +262,8 @@ pub struct LyricsSet {
     pub sources: Vec<Lyrics>,
 }
 
-/// A downloaded song's saved lyrics without the sources since dropped (Musixmatch):
-/// the rest of the song's lyrics still read.
+/// A downloaded song's saved lyrics without any source the app can't read: the rest of
+/// the song's lyrics still do.
 fn known_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Lyrics>, D::Error> {
     let all = Vec::<Value>::deserialize(d)?;
     Ok(all.into_iter().filter_map(|l| serde_json::from_value(l).ok()).collect())
@@ -282,9 +289,10 @@ pub fn usable(l: &Lyrics) -> bool {
 }
 
 /// Sources that have lyrics for a song, in the listener's `order` (switched-off ones
-/// left out).
+/// left out), then Musixmatch lyrics a download kept.
 pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
-    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).collect()
+    let saved = Some(Provider::MusixmatchSaved).filter(|p| set.get(*p).is_some_and(usable));
+    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).chain(saved).collect()
 }
 
 /// The source a song's lyrics come from: its pick when that has lyrics, else the first
@@ -2146,17 +2154,22 @@ Two");
     }
 
     #[test]
-    fn saved_lyrics_read_without_dropped_sources() {
-        // A song downloaded while Musixmatch was a source: its other lyrics still read.
+    fn saved_lyrics_keep_musixmatch_and_skip_unknown_sources() {
+        // A song downloaded while Musixmatch was a source keeps its lyrics from there, after
+        // every source still asked; one the app doesn't know is skipped, the rest read.
         let line = r#"{"start":1000,"dur":1000,"text":"la","parts":[],"agent":null,"instrumental":false,"translations":[],"romanization":null,"timed_roman":[]}"#;
         let source = |p: &str| format!(r#"{{"lines":[{line}],"sync":"Line","provider":"{p}","language":null,"songwriters":[]}}"#);
-        let saved = format!(r#"{{"sources":[{},{}]}}"#, source("MusixmatchRich"), source("LrclibSynced"));
+        let saved = format!(r#"{{"sources":[{},{},{}]}}"#, source("MusixmatchRich"), source("Gone"), source("LrclibSynced"));
         let set: LyricsSet = serde_json::from_str(&saved).unwrap();
-        assert_eq!(set.sources.len(), 1);
-        assert_eq!(set.sources[0].provider, Provider::LrclibSynced);
+        assert_eq!(set.sources.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::MusixmatchSaved, Provider::LrclibSynced]);
+        let order: Vec<_> = Provider::ALL.iter().map(|p| (*p, true)).collect();
+        assert_eq!(available(&order, &set), [Provider::LrclibSynced, Provider::MusixmatchSaved]);
+        // Musixmatch alone still shows.
+        let only: LyricsSet = serde_json::from_str(&format!(r#"{{"sources":[{}]}}"#, source("MusixmatchSynced"))).unwrap();
+        assert_eq!(choose(&order, &HashMap::new(), "v", &only), Some(Provider::MusixmatchSaved));
         // And what's saved reads back as it was written.
         let again: LyricsSet = serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
-        assert_eq!(again.sources.len(), 1);
+        assert_eq!(again.sources.len(), 2);
     }
 
     #[test]

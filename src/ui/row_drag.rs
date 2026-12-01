@@ -5,6 +5,7 @@
 
 use egui::{Id, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
+use super::queue::Entry;
 use super::widgets::{paint_cover, row_height, text_at};
 use crate::model::Track;
 use crate::theme;
@@ -21,6 +22,7 @@ pub struct RowDrag {
     /// The row picked up.
     from: usize,
     track: Track,
+    entry: Option<String>,
     /// The frame its list last showed it: a list that went away ended the drag.
     seen: u64,
 }
@@ -32,6 +34,7 @@ pub struct Dropped {
     pub from: usize,
     pub gap: usize,
     pub id: String,
+    pub entry: Option<String>,
 }
 
 /// Where a list's rows are. Rows are counted the list's own way, and only part of the
@@ -72,6 +75,14 @@ impl Rows {
 /// stay on top and clicks still reach them; only a real drag lands here. Not for a
 /// finger, where dragging scrolls (see `finger`).
 pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track) {
+    grip_track(ui, drag, list, i, t, None);
+}
+
+pub fn grip_entry(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, entry: &Entry) {
+    grip_track(ui, drag, list, i, &entry.track, entry.jam_id());
+}
+
+fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Track, entry: Option<&str>) {
     let id = list.with(("grip", i));
     let finger = finger(ui);
     let rect = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), row_height(ui)));
@@ -86,7 +97,7 @@ pub fn grip(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &Tra
         let grip = ui.interact(rect, id, Sense::DRAG);
         let held = drag.as_ref().is_some_and(|d| d.list == list && d.from == i);
         if grip.dragged_by(egui::PointerButton::Primary) && !held && ui.input(|input| input.pointer.is_decidedly_dragging()) {
-            *drag = Some(RowDrag { list, from: i, track: t.clone(), seen: ui.ctx().cumulative_frame_nr() });
+            *drag = Some(RowDrag { list, from: i, track: t.clone(), entry: entry.map(str::to_owned), seen: ui.ctx().cumulative_frame_nr() });
         }
     }
     // The picked-up row stays dimmed in its old place.
@@ -131,8 +142,8 @@ pub fn feedback(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, rows: Rows) -
     let gap = over.map(|p| rows.gap_at(p.y, h));
     let moves = gap.filter(|&g| g != from && g != from + 1);
     if !down {
-        *drag = None;
-        return moves.map(|gap| Dropped { from, gap, id });
+        let entry = drag.take().and_then(|d| d.entry);
+        return moves.map(|gap| Dropped { from, gap, id, entry });
     }
     if let Some(g) = moves {
         line(ui, rows.gap_y(g, h, ui.spacing().item_spacing.y), width, rows.accent);
@@ -491,7 +502,7 @@ mod tests {
     #[test]
     fn a_drag_left_behind_by_another_list_doesnt_block_a_new_one() {
         let mut l = List::new(40);
-        l.drag = Some(RowDrag { list: egui::Id::unique("gone"), from: 0, track: song(0), seen: 0 });
+        l.drag = Some(RowDrag { list: egui::Id::unique("gone"), from: 0, track: song(0), entry: None, seen: 0 });
         l.pick_up(1, 300.0);
         l.glide_to(l.on_row(5, 300.0));
         l.button(false);

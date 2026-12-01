@@ -770,6 +770,34 @@ mod tests {
     }
 
     #[test]
+    fn liking_a_guests_queue_entry_keeps_only_the_song() {
+        use super::super::queue::{Entry, Queue, Repeat};
+        use crate::jam::QueueEntry;
+
+        let song = track("guest-song");
+        let mut queue = Queue::new(Repeat::Off);
+        queue.enqueue(Entry::new(song.clone(), Some(QueueEntry::new("guest".into(), Some("Alice".into())))));
+
+        let mut lists = Lists::default();
+        let load = start(&mut lists, LIKED_MUSIC);
+        lists.arrived(load, collection(LIKED_MUSIC, &[]), false, &[]).unwrap();
+        lists.set_liked(std::slice::from_ref(queue.current().unwrap()), true);
+        let liked = &lists.get(LIKED_MUSIC).unwrap().c.tracks;
+        assert_eq!(liked.as_slice(), std::slice::from_ref(&song));
+
+        let (saved, index) = queue.saved().unwrap();
+        assert_eq!(saved, *liked);
+        assert_eq!(queue.songs_once(), *liked);
+        let saved = serde_json::to_string(&saved).unwrap();
+        assert_eq!(saved, serde_json::to_string(&[song]).unwrap());
+
+        queue.adopt(serde_json::from_str(&saved).unwrap(), index, None);
+        assert!(queue.current_entry().unwrap().jam.is_none());
+        assert!(queue.replace(liked.clone(), 0, None));
+        assert!(queue.current_entry().unwrap().jam.is_none());
+    }
+
+    #[test]
     fn rows_put_back_go_where_they_were_and_loads_list_them_again() {
         let mut lists = Lists::default();
         let load = start(&mut lists, "PL1");

@@ -158,16 +158,21 @@ settings-prevent-clipping = Prevent clipping
 settings-prevent-clipping-desc = Turn everything down by as much as the bands boost, so loud songs are less likely to crackle.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Playback speed
-settings-playback-speed-desc = Play songs faster or slower, or in another key, also from a button in the player bar. Lyrics stay in time. Back to normal each time ytm-rs starts.
+settings-playback-speed = Speed and effects
+settings-playback-speed-desc = Play songs faster or slower, in another key or with reverb, also from a button in the player bar. Lyrics stay in time. Back to normal each time ytm-rs starts.
 settings-speed = Speed
 settings-keep-pitch = Keep the pitch
 settings-keep-pitch-desc = Faster or slower without sounding higher or lower. Off, the pitch changes with the speed, like a record.
-settings-speed-pitch = Speed and pitch
 settings-transpose = Transpose
 settings-transpose-desc = Higher or lower by semitones, at the same speed. 12 is an octave.
+settings-reverb = Reverb
+settings-reverb-desc = Songs sound as if played in a room or a hall. Only you hear it: downloads don't get it.
+settings-reverb-room-size = Room size
+settings-reverb-room = Room
+settings-reverb-hall = Hall
+settings-reverb-big-hall = Big hall
 settings-playback-speed-jam-note = Back to normal while you're in a jam, so everyone hears the same song.
 
 ## Music videos
@@ -231,6 +236,7 @@ settings-earlier = Earlier
 
 ## Lyrics sources
 
+settings-netease-source-desc = Finds the song on NetEase Cloud Music by its title, artist and length. Strong on Chinese songs, and often has a Chinese translation and romanization.
 settings-lyrics-sources = Lyrics sources
 settings-lyrics-sources-note = Tried in this order. Switch one off to skip it; the toolbar under the lyrics picks a different one for a single song.
 settings-lower = Lower
@@ -507,6 +513,7 @@ settings-search = Search
 settings-shortcut-find-in-list = Find in a song list
 settings-shift = Shift
 settings-lyrics-and-now-playing = Lyrics and now playing
+settings-shortcut-queue = Show / hide the queue
 settings-shortcut-full-screen = Full screen in now playing: the lyrics, or a video
 settings-shortcut-video-fill = A full screen video: fill the screen, or fit it
 settings-mini-player-on-off = Mini player on / off

@@ -863,6 +863,9 @@ pub struct DownloadRun {
     /// Their ids, in the same order: queued again, the run tries them again.
     pub failed_ids: Vec<String>,
     pub cancelled: bool,
+    /// Only a playlist kept downloaded catching up wants it, not the listener: it starts
+    /// without a word, and ends with one only when there's news (see `on_download_runs`).
+    pub quiet: bool,
     /// The album's or playlist's own folder its songs go in (the setting's on).
     pub folder: Option<crate::downloads::ListFolder>,
 }
@@ -903,8 +906,9 @@ impl DownloadQueue {
     /// already downloads for this one too; one on its way for this run isn't queued
     /// twice. Queued again, a run takes on just the songs it didn't have, and tries again
     /// the ones that failed (they're its songs already: not counted twice). Returns the
-    /// run's key and how many songs were queued for it.
-    fn add(&mut self, key: Option<String>, title: String, listed: usize, todo: Vec<Track>, folder: Option<crate::downloads::ListFolder>) -> (String, usize) {
+    /// run's key and how many songs were queued for it. `quiet`: for a playlist kept
+    /// downloaded catching up; a run the listener asked for too isn't.
+    fn add(&mut self, key: Option<String>, title: String, listed: usize, todo: Vec<Track>, folder: Option<crate::downloads::ListFolder>, quiet: bool) -> (String, usize) {
         let skipped = listed.saturating_sub(todo.len());
         let key = key.unwrap_or_else(|| {
             self.selections += 1;
@@ -939,8 +943,9 @@ impl DownloadQueue {
                 run.total += added;
                 run.cancelled = false;
                 run.folder = folder;
+                run.quiet &= quiet;
             }
-            None => self.runs.push(DownloadRun { key: key.clone(), title, total: added + skipped, done: skipped, skipped, folder, ..Default::default() }),
+            None => self.runs.push(DownloadRun { key: key.clone(), title, total: added + skipped, done: skipped, skipped, folder, quiet, ..Default::default() }),
         }
         (key, queued)
     }
@@ -2721,7 +2726,7 @@ impl Backend {
         if !confirmed && new > LARGE_DOWNLOAD {
             return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
         }
-        let (key, queued) = q.add(key, title, listed.len(), todo, folder);
+        let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept.is_some());
         log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
         for _ in 0..q.more_workers() {
             let this = self.clone();
@@ -3408,8 +3413,8 @@ mod download_queue_tests {
         assert!(declined.cancelled() && !retry.cancelled() && !retry.same(&declined));
         assert_eq!(q.count_new(Some("A"), &tracks), 2);
 
-        q.add(Some("A".into()), "A".into(), 2, tracks.clone(), None);
-        q.add(Some("B".into()), "B".into(), 1, songs(&["2"]), None);
+        q.add(Some("A".into()), "A".into(), 2, tracks.clone(), None, false);
+        q.add(Some("B".into()), "B".into(), 1, songs(&["2"]), None, false);
         assert_eq!(q.count_new(Some("A"), &tracks), 0);
         let first = q.next().unwrap();
         q.finish(&first, &Err::<bool, _>(()));
@@ -3419,7 +3424,7 @@ mod download_queue_tests {
         assert_eq!(q.count_new(Some("B"), &songs(&["2"])), 0);
         assert_eq!(waiting(&q), ["2"]);
 
-        assert_eq!(q.add(Some("A".into()), "A".into(), 2, tracks, None).1, 2);
+        assert_eq!(q.add(Some("A".into()), "A".into(), 2, tracks, None, false).1, 2);
         assert_eq!(waiting(&q), ["2", "1"]);
         assert_eq!(q.wanted["2"], ["B", "A"]);
     }
@@ -3427,8 +3432,8 @@ mod download_queue_tests {
     #[test]
     fn a_song_two_runs_want_downloads_once_for_both() {
         let mut q = DownloadQueue::default();
-        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None), ("A".to_owned(), 2));
-        assert_eq!(q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), None), ("B".to_owned(), 2));
+        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None, false), ("A".to_owned(), 2));
+        assert_eq!(q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), None, false), ("B".to_owned(), 2));
         assert_eq!(waiting(&q), ["1", "2", "3"]);
         let (a, b) = (run(&q, "A"), run(&q, "B"));
         assert_eq!((a.total, a.done, a.skipped), (3, 1, 1));
@@ -3443,8 +3448,8 @@ mod download_queue_tests {
     #[test]
     fn queued_again_a_run_takes_on_only_what_it_lacks() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), None);
-        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None).1, 1);
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), None, false);
+        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false).1, 1);
         assert_eq!(waiting(&q), ["1", "2", "3"]);
         assert_eq!(run(&q, "A").total, 3);
     }
@@ -3452,14 +3457,14 @@ mod download_queue_tests {
     #[test]
     fn queued_again_a_failed_song_is_retried_not_counted_twice() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false);
         let one = q.next().unwrap();
         q.finish(&one, &Err::<bool, _>(()));
         assert_eq!((run(&q, "A").done, run(&q, "A").failed.clone()), (1, vec!["1".to_owned()]));
 
         // Queued again from the card's menu while 2 and 3 are still to go: 1 failed, so
         // it isn't downloaded and comes back; 2 and 3 are on their way already.
-        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None).1, 1);
+        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false).1, 1);
         let a = run(&q, "A");
         assert_eq!((a.total, a.done), (3, 0));
         assert!(a.failed.is_empty() && a.failed_ids.is_empty());
@@ -3480,8 +3485,8 @@ mod download_queue_tests {
     #[test]
     fn cancelling_drops_only_the_songs_no_other_run_wants() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None);
-        q.add(Some("B".into()), "B".into(), 1, songs(&["3"]), None);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false);
+        q.add(Some("B".into()), "B".into(), 1, songs(&["3"]), None, false);
         // 1 is on its way: it finishes.
         let one = q.next().unwrap();
         assert!(q.cancel("A"));
@@ -3502,8 +3507,8 @@ mod download_queue_tests {
     #[test]
     fn selections_get_keys_of_their_own_and_workers_are_capped() {
         let mut q = DownloadQueue::default();
-        assert_eq!(q.add(None, String::new(), 1, songs(&["1"]), None).0, "selection-1");
-        assert_eq!(q.add(None, String::new(), 2, songs(&["2", "3"]), None).0, "selection-2");
+        assert_eq!(q.add(None, String::new(), 1, songs(&["1"]), None, false).0, "selection-1");
+        assert_eq!(q.add(None, String::new(), 2, songs(&["2", "3"]), None, false).0, "selection-2");
         assert_eq!(q.more_workers(), DOWNLOADS_AT_ONCE.min(3));
         assert_eq!(q.more_workers(), 0);
         while q.next().is_some() {}
@@ -3514,15 +3519,29 @@ mod download_queue_tests {
     fn a_song_goes_in_the_folder_of_the_first_run_that_wants_it() {
         let mut q = DownloadQueue::default();
         let folder = |id: &str| Some(crate::downloads::ListFolder { id: id.into(), name: id.into() });
-        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), folder("A"));
-        q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), folder("B"));
-        q.add(None, String::new(), 1, songs(&["4"]), None);
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), folder("A"), false);
+        q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), folder("B"), false);
+        q.add(None, String::new(), 1, songs(&["4"]), None, false);
         assert_eq!(q.folder_for("2"), folder("A"));
         assert_eq!(q.folder_for("3"), folder("B"));
         assert_eq!(q.folder_for("4"), None);
         // A's waiting songs dropped: B's is the folder now.
         q.cancel("A");
         assert_eq!(q.folder_for("2"), folder("B"));
+    }
+
+    #[test]
+    fn a_kept_run_is_quiet_until_the_listener_asks_for_it_too() {
+        let mut q = DownloadQueue::default();
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1"]), None, true);
+        assert!(run(&q, "A").quiet);
+        // Caught up again: still nobody's asked.
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None, true);
+        assert!(run(&q, "A").quiet);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false);
+        assert!(!run(&q, "A").quiet);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["3"]), None, true);
+        assert!(!run(&q, "A").quiet);
     }
 }
 

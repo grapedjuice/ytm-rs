@@ -158,16 +158,21 @@ settings-prevent-clipping = क्लिपिंग रोकें
 settings-prevent-clipping-desc = जितना बैंड बज रहा हो उतना सब कुछ धीमा कर दें, ताकि तेज़ गाने बजने की संभावना कम हो।
 settings-0-db = 0 डीबी
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = प्लेबैक गति
-settings-playback-speed-desc = गानों को तेज़ या धीमा, या किसी अन्य स्वर में चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। ytm-rs हर बार शुरू होने पर सामान्य हो जाता है।
+settings-playback-speed = गति और प्रभाव
+settings-playback-speed-desc = गानों को तेज़ या धीमा, किसी अन्य स्वर में या रिवर्ब के साथ चलाएँ, प्लेयर बार के बटन से भी। बोल समय के साथ सिंक रहते हैं। ytm-rs हर बार शुरू होने पर सामान्य हो जाता है।
 settings-speed = गति
 settings-keep-pitch = पिच बनाए रखें
 settings-keep-pitch-desc = तेज़ या धीमा, बिना ऊँचा या नीचा सुनाई दिए। बंद होने पर पिच गति के साथ बदलती है, रिकॉर्ड की तरह।
-settings-speed-pitch = गति और पिच
 settings-transpose = ट्रांसपोज़
 settings-transpose-desc = उसी गति पर सेमीटोन से ऊपर या नीचे। 12 एक ऑक्टेव है।
+settings-reverb = रिवर्ब
+settings-reverb-desc = गाने ऐसे लगते हैं जैसे कमरे या हॉल में बज रहे हों। केवल आप सुनते हैं: डाउनलोड में यह नहीं जुड़ता।
+settings-reverb-room-size = कमरे का आकार
+settings-reverb-room = कमरा
+settings-reverb-hall = हॉल
+settings-reverb-big-hall = बड़ा हॉल
 settings-playback-speed-jam-note = जब आप जाम में हों तो वापस सामान्य हो जाएं, ताकि हर कोई एक ही गाना सुन सके।
 
 ## Music videos
@@ -564,7 +569,7 @@ settings-copy-version-tip = संस्करण कॉपी करने क�
 settings-version-copied = संस्करण कॉपी हो गया
 settings-log-files = लॉग फ़ाइलें
 settings-log-files-desc = बग रिपोर्ट के साथ संलग्न करने के लिए इस सत्र की ytm-rs.log और पिछले सत्र की ytm-rs.prev.log फ़ाइल।
-settings-about-lyrics-sources = Better Lyrics API: म्यूसिक्समैच, LRCLIB, QQ, KuGou और Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou और Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics थीम स्टोर से अनुकूलित; प्रत्येक कार्ड अपने रचनाकारों को श्रेय देता है
 settings-background = पृष्ठभूमि
 settings-about-background-credit = Kawarp का एक बंदरगाह, एमआईटी © Better Lyrics

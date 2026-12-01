@@ -10,7 +10,7 @@ use crate::model::{Target, Track};
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::QueueFill;
 use super::undo::Undo;
-use super::{Action, App, Dialog, LibTab, NpTab, Page, Unlike, jam, palette, transfer};
+use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
 impl App {
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
@@ -116,27 +116,8 @@ impl App {
                     target => self.backend.request(Req::PlayCollection { target }),
                 }
             }
-            Action::Open(Target::Song(t)) | Action::Radio(t) if self.explicit_hidden(&t) => {}
-            // Radio from the song playing: it goes on playing, and the radio replaces what
-            // was to come, as YouTube Music's Start radio does. Clicking its card (which
-            // starts a song's radio) does the same rather than starting it over.
-            Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
-                let Some(cur) = self.queue.keep_current() else { return };
-                super::jam::queue_replaced(self);
-                self.queue_source = None;
-                if !self.radio_pending {
-                    self.radio_pending = true;
-                    self.backend.request(Req::Radio { song_of: self.song_of(&cur), seed: cur.id, smart: false });
-                }
-            }
-            Action::Open(Target::Song(t)) | Action::Radio(t) => {
-                self.queue_source = None;
-                self.play_for_radio(t.clone());
-                if !self.radio_pending {
-                    self.radio_pending = true;
-                    self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false });
-                }
-            }
+            Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
+            Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
             // Library › Songs is a tab, not a playlist page.
             Action::Open(Target::Playlist(id)) if id == LIBRARY_SONGS => self.go(Page::Library(LibTab::Saved)),
@@ -306,7 +287,10 @@ impl App {
                 self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
             Action::CancelDownload(key) => {
-                self.pause_kept_download(&key);
+                // Kept downloaded, it would start again at the next launch.
+                if self.wants_downloaded(&key) {
+                    self.keep_downloaded(&key, false);
+                }
                 self.backend.cancel_downloads(&key);
             }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
@@ -379,6 +363,20 @@ impl App {
                     self.backend.request(Req::Collaboration(id.clone()));
                     self.dialog = Some(Dialog::Collaborate { id, info: None, busy: true, confirm_off: false });
                 }
+            }
+            Action::SongInfo(mut t) => {
+                // Some home feed songs have no length until they play: then the stream's.
+                if t.duration.is_none() && self.playing_id() == Some(t.id.as_str()) {
+                    t.duration = self.audio.status.stream_duration(self.generation).map(|d| d.as_secs() as u32);
+                }
+                // Uploads have none to ask for.
+                let credits = if crate::ytm::upload_entity(&t.id).is_none() {
+                    self.backend.request(Req::Credits(t.clone()));
+                    SongCredits::Loading
+                } else {
+                    SongCredits::None
+                };
+                self.dialog = Some(Dialog::SongInfo { track: t, credits });
             }
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {

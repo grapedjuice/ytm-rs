@@ -158,16 +158,21 @@ settings-prevent-clipping = Предотвращать клиппинг
 settings-prevent-clipping-desc = Снижает общий уровень на величину усиления полос, чтобы уменьшить искажения на громких треках.
 settings-0-db = 0 дБ
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Скорость воспроизведения
-settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, либо в другой тональности — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске ytm-rs.
+settings-playback-speed = Скорость и эффекты
+settings-playback-speed-desc = Воспроизводите треки быстрее или медленнее, в другой тональности или с реверберацией — также с кнопки на панели плеера. Текст остаётся синхронизированным. Сбрасывается при каждом запуске ytm-rs.
 settings-speed = Скорость
 settings-keep-pitch = Сохранять высоту тона
 settings-keep-pitch-desc = Быстрее или медленнее, без повышения и понижения тона. Выключено — высота меняется вместе со скоростью, как у пластинки.
-settings-speed-pitch = Скорость и тональность
 settings-transpose = Транспонирование
 settings-transpose-desc = Выше или ниже по полутонам с той же скоростью. 12 — это октава.
+settings-reverb = Реверберация
+settings-reverb-desc = Треки звучат так, будто их играют в комнате или зале. Слышите только вы: в загрузки эффект не попадает.
+settings-reverb-room-size = Размер помещения
+settings-reverb-room = Комната
+settings-reverb-hall = Зал
+settings-reverb-big-hall = Большой зал
 settings-playback-speed-jam-note = При совместном прослушивании скорость возвращается к обычной, чтобы все слышали одну и ту же песню.
 
 ## Music videos
@@ -566,7 +571,7 @@ settings-copy-version-tip = Дважды нажмите, чтобы скопир
 settings-version-copied = Версия скопирована
 settings-log-files = Файлы журнала
 settings-log-files-desc = ytm-rs.log этого запуска и ytm-rs.prev.log предыдущего — чтобы приложить к сообщению об ошибке.
-settings-about-lyrics-sources = API Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou и Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou и Better Lyrics TTML
 settings-about-themes-credit = Адаптировано из магазина тем Better Lyrics. Авторы указаны на карточках тем.
 settings-background = Фон
 settings-about-background-credit = Порт Kawarp, MIT © Better Lyrics

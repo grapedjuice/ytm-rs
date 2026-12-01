@@ -66,6 +66,7 @@ ui-close = Kapat
 ui-copy-link = Bağlantıyı kopyala
 ui-create = Oluştur
 ui-collaborate = İşbirliği yapın
+ui-song-info = Şarkı bilgisi
 ui-subscribe = Abone ol
 ui-subscribed = Abone olundu
 ui-loading = Yükleniyor…

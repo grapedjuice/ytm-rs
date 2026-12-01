@@ -158,16 +158,21 @@ settings-prevent-clipping = Oversturing voorkomen
 settings-prevent-clipping-desc = Verlaagt het totale volume met de versterking van de banden, zodat luide nummers minder vervormen.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Afspeelsnelheid
-settings-playback-speed-desc = Speel nummers sneller of langzamer af, of in een andere toonsoort, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer ytm-rs start weer normaal.
+settings-playback-speed = Snelheid en effecten
+settings-playback-speed-desc = Speel nummers sneller of langzamer af, in een andere toonsoort of met galm, ook via een knop in de spelersbalk. Songteksten blijven synchroon. Telkens wanneer ytm-rs start weer normaal.
 settings-speed = Snelheid
 settings-keep-pitch = Toonhoogte behouden
 settings-keep-pitch-desc = Sneller of langzamer zonder hoger of lager te klinken. Uit volgt de toonhoogte de snelheid, zoals bij een plaat.
-settings-speed-pitch = Snelheid en toonhoogte
 settings-transpose = Transponeren
 settings-transpose-desc = Hoger of lager in halve tonen, op dezelfde snelheid. 12 is een octaaf.
+settings-reverb = Galm
+settings-reverb-desc = Nummers klinken alsof ze in een kamer of zaal worden gespeeld. Alleen jij hoort het: downloads krijgen het niet.
+settings-reverb-room-size = Kamergrootte
+settings-reverb-room = Kamer
+settings-reverb-hall = Zaal
+settings-reverb-big-hall = Grote zaal
 settings-playback-speed-jam-note = Bij Samen luisteren geldt de normale snelheid, zodat iedereen hetzelfde nummer hoort.
 
 ## Music videos
@@ -564,7 +569,7 @@ settings-copy-version-tip = Dubbelklik om de versie te kopiëren
 settings-version-copied = Versie gekopieerd
 settings-log-files = Logbestanden
 settings-log-files-desc = ytm-rs.log van deze sessie en ytm-rs.prev.log van de vorige sessie, om bij een bugrapport te voegen.
-settings-about-lyrics-sources = Better Lyrics-API: Musixmatch, LRCLIB, QQ, KuGou en Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou en Better Lyrics TTML
 settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op elke kaart staan de makers.
 settings-background = Achtergrond
 settings-about-background-credit = Een port van Kawarp, MIT © Better Lyrics

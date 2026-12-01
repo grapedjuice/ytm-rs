@@ -158,16 +158,21 @@ settings-prevent-clipping = Éviter l’écrêtage
 settings-prevent-clipping-desc = Réduit le niveau général en fonction de l’amplification des bandes pour limiter la distorsion des titres forts.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Vitesse de lecture
-settings-playback-speed-desc = Lisez les titres plus vite ou plus lentement, ou dans une autre tonalité, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage de ytm-rs.
+settings-playback-speed = Vitesse et effets
+settings-playback-speed-desc = Lisez les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage de ytm-rs.
 settings-speed = Vitesse
 settings-keep-pitch = Garder la hauteur
 settings-keep-pitch-desc = Plus vite ou plus lentement sans monter ni descendre. Désactivé, la hauteur suit la vitesse, comme un disque.
-settings-speed-pitch = Vitesse et hauteur
 settings-transpose = Transposer
 settings-transpose-desc = Plus aigu ou plus grave par demi-tons, à la même vitesse. 12 correspond à une octave.
+settings-reverb = Réverbération
+settings-reverb-desc = Les titres sonnent comme s’ils étaient joués dans une pièce ou une salle. Vous seul l’entendez : les téléchargements ne l’incluent pas.
+settings-reverb-room-size = Taille de la pièce
+settings-reverb-room = Pièce
+settings-reverb-hall = Salle
+settings-reverb-big-hall = Grande salle
 settings-playback-speed-jam-note = En écoute collective, la vitesse redevient normale pour que tout le monde entende le même titre.
 
 ## Music videos
@@ -564,7 +569,7 @@ settings-copy-version-tip = Double-cliquez pour copier la version
 settings-version-copied = Version copiée
 settings-log-files = Fichiers journaux
 settings-log-files-desc = Le fichier ytm-rs.log de cette session et ytm-rs.prev.log de la précédente, à joindre à un rapport de bogue.
-settings-about-lyrics-sources = API Better Lyrics : Musixmatch, LRCLIB, QQ, KuGou et Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API : LRCLIB, QQ, KuGou et Better Lyrics TTML
 settings-about-themes-credit = Adaptés du catalogue Better Lyrics. Chaque carte indique les auteurs du thème.
 settings-background = Arrière-plan
 settings-about-background-credit = Portage de Kawarp, MIT © Better Lyrics

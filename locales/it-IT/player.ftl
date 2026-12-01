@@ -48,6 +48,12 @@ player-full-window = Finestra completa
 player-more = Altro
 player-less = Meno
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } semitono
+   *[other] { $pitch } semitoni
+}
+player-reverb-amount = Riverbero { $percent }%
 player-playing-playlist = Riproduzione dalla playlist
 player-playing-album = Riproduzione dall’album
 player-playing-artist = Riproduzione dalla pagina artista

@@ -48,6 +48,16 @@ player-full-window = ملء النافذة
 player-more = المزيد
 player-less = أقل
 player-volume-level = مستوى الصوت { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [zero] { $pitch } نصف درجة
+    [one] { $pitch } نصف درجة
+    [two] { $pitch } نصف درجة
+    [few] { $pitch } أنصاف درجات
+    [many] { $pitch } نصف درجة
+   *[other] { $pitch } نصف درجة
+}
+player-reverb-amount = الصدى { $percent }%
 player-playing-playlist = التشغيل من قائمة التشغيل
 player-playing-album = التشغيل من الألبوم
 player-playing-artist = التشغيل من الفنّان

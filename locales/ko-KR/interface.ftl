@@ -66,6 +66,7 @@ ui-close = 닫기
 ui-copy-link = 링크 복사
 ui-create = 생성
 ui-collaborate = 협력하다
+ui-song-info = 곡 정보
 ui-subscribe = 구독
 ui-subscribed = 구독함
 ui-loading = 로드 중…

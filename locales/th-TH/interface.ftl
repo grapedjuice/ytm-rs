@@ -66,6 +66,7 @@ ui-close = ปิด
 ui-copy-link = คัดลอกลิงก์
 ui-create = สร้าง
 ui-collaborate = ร่วมมือกัน
+ui-song-info = ข้อมูลเพลง
 ui-subscribe = สมัครสมาชิก
 ui-subscribed = สมัครสมาชิกแล้ว
 ui-loading = กำลังโหลด...

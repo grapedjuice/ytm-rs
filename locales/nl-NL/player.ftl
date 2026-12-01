@@ -48,6 +48,12 @@ player-full-window = Volledig venster
 player-more = Meer
 player-less = Minder
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } halve toon
+   *[other] { $pitch } halve tonen
+}
+player-reverb-amount = Galm { $percent }%
 player-playing-playlist = Speelt uit de afspeellijst
 player-playing-album = Speelt uit het album
 player-playing-artist = Speelt van de artiestenpagina

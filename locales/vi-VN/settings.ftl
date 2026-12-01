@@ -158,16 +158,21 @@ settings-prevent-clipping = Ngăn chặn việc cắt
 settings-prevent-clipping-desc = Giảm mọi thứ xuống mức tối đa khi ban nhạc tăng cường, để các bài hát lớn sẽ ít bị rè rè hơn.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Tốc độ phát lại
-settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, hoặc ở tông khác, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở ytm-rs.
+settings-playback-speed = Tốc độ và hiệu ứng
+settings-playback-speed-desc = Phát bài hát nhanh hoặc chậm hơn, ở tông khác hoặc với tiếng vang, cũng có thể chỉnh từ nút trên thanh phát nhạc. Lời bài hát vẫn khớp nhịp. Trở về bình thường mỗi khi mở ytm-rs.
 settings-speed = Tốc độ
 settings-keep-pitch = Giữ cao độ
 settings-keep-pitch-desc = Nhanh hơn hoặc chậm hơn mà không cao giọng hay trầm hơn. Tắt thì cao độ đổi theo tốc độ, như đĩa than.
-settings-speed-pitch = Tốc độ và cao độ
 settings-transpose = Chuyển tông
 settings-transpose-desc = Cao hơn hoặc thấp hơn theo nửa cung với cùng tốc độ. 12 là một quãng tám.
+settings-reverb = Tiếng vang
+settings-reverb-desc = Bài hát nghe như đang phát trong phòng hoặc hội trường. Chỉ bạn nghe được: bản tải xuống không có hiệu ứng này.
+settings-reverb-room-size = Kích thước phòng
+settings-reverb-room = Phòng
+settings-reverb-hall = Hội trường
+settings-reverb-big-hall = Hội trường lớn
 settings-playback-speed-jam-note = Trở lại bình thường khi bạn đang gặp khó khăn, nên mọi người đều nghe cùng một bài hát.
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = Nhấp đúp để sao chép phiên bản
 settings-version-copied = Đã sao chép phiên bản
 settings-log-files = Tệp nhật ký
 settings-log-files-desc = ytm-rs.log của lần chạy này và ytm-rs.prev.log của lần chạy trước, để đính kèm vào báo cáo lỗi.
-settings-about-lyrics-sources = API Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou và Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou và Better Lyrics TTML
 settings-about-themes-credit = Được chuyển thể từ kho chủ đề Better Lyrics; mỗi thẻ ghi công cho người tạo ra nó
 settings-background = Bối cảnh
 settings-about-background-credit = Một cổng của Kawarp, MIT © Better Lyrics

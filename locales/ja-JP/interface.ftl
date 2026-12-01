@@ -66,6 +66,7 @@ ui-close = 閉じる
 ui-copy-link = リンクをコピー
 ui-create = 作成
 ui-collaborate = 共同編集
+ui-song-info = 曲情報
 ui-subscribe = 登録
 ui-subscribed = 登録済み
 ui-loading = 読み込み中…

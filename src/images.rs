@@ -34,6 +34,9 @@ fn is_http(uri: &str) -> bool {
     uri.starts_with("https://") || uri.starts_with("http://")
 }
 
+/// A downloaded song's cover, read from its file: this and the song's id.
+pub const FILE_COVER: &str = "song-cover://";
+
 pub struct HttpImages {
     backend: Backend,
     cache: Arc<Mutex<HashMap<String, Entry>>>,
@@ -108,7 +111,7 @@ impl BytesLoader for HttpImages {
     }
 
     fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        if !is_http(uri) {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) {
             return Err(LoadError::NotSupported);
         }
         let mut cache = self.cache.lock().unwrap();
@@ -132,6 +135,16 @@ impl BytesLoader for HttpImages {
         let turns = self.turns.clone();
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
+            // From the song's file, which is kept anyway: not copied to the disk cache.
+            if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
+                let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await {
+                    Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), None),
+                    _ => Entry::Failed("no cover in the file".into(), Instant::now()),
+                };
+                store(&cache, &uri, entry);
+                backend.wake();
+                return;
+            }
             if let Ok(bytes) = std::fs::read(&file) {
                 // Touch it, so trimming drops pictures that aren't used any more.
                 let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
@@ -231,7 +244,7 @@ impl TextureLoader for Textures {
     fn load(&self, ctx: &egui::Context, uri: &str, options: TextureOptions, size_hint: SizeHint) -> TextureLoadResult {
         // Also the bundled theme covers and icon previews: egui's own loader would keep
         // each one decoded, as well as its texture, until the app closes.
-        if !is_http(uri) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
             return Err(LoadError::NotSupported);
         }
         {

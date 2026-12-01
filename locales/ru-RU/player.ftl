@@ -48,6 +48,14 @@ player-full-window = Полное окно
 player-more = Больше
 player-less = Меньше
 player-volume-level = Громкость { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } полутон
+    [few] { $pitch } полутона
+    [many] { $pitch } полутонов
+   *[other] { $pitch } полутона
+}
+player-reverb-amount = Реверберация { $percent }%
 player-playing-playlist = Из плейлиста
 player-playing-album = Из альбома
 player-playing-artist = Со страницы исполнителя

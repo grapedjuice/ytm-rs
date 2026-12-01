@@ -66,6 +66,7 @@ ui-close = बंद करें
 ui-copy-link = लिंक कॉपी करें
 ui-create = बनाएं
 ui-collaborate = सहयोग करें
+ui-song-info = गाने की जानकारी
 ui-subscribe = सदस्यता लें
 ui-subscribed = सदस्यता ली गई
 ui-loading = लोड हो रहा है...

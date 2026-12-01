@@ -66,6 +66,7 @@ ui-close = Đóng
 ui-copy-link = Sao chép liên kết
 ui-create = Tạo
 ui-collaborate = Cộng tác
+ui-song-info = Thông tin bài hát
 ui-subscribe = Đăng ký
 ui-subscribed = Đã đăng ký
 ui-loading = Đang tải…

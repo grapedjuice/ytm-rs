@@ -1128,6 +1128,16 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
 
 // ------------------------------------------------------------------ album / playlist
 
+/// An album's, playlist's or artist's Radio button: its own mix, as YouTube Music's
+/// Start mix plays, starting with its first song. Without one (Liked Music, uploads),
+/// the first song's radio.
+fn radio(first: &Track, mix: &Option<String>) -> Action {
+    match mix {
+        Some(mix) => Action::Mix(first.clone(), mix.clone()),
+        None => Action::Radio(first.clone()),
+    }
+}
+
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.opened(id).is_none() {
         placeholder(app, ui, now, 1, 232.0);
@@ -1137,7 +1147,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let downloaded = all_downloaded(app, id);
     let run = app.download_runs.iter().find(|r| r.key == id).map(|r| (r.done, r.total, r.cancelled));
     // A playlist can be kept downloaded, signed in; an album doesn't change, so its Download is enough.
-    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.keeps_downloaded(id));
+    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.wants_downloaded(id));
     let Some(o) = app.lists.get(id) else { return };
     // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
@@ -1231,7 +1241,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     }
                     if let Some(first) = tracks.first()
                         && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                            acts.push(Action::Radio(first.clone()));
+                            acts.push(radio(first, &c.mix));
                         }
                     if !tracks.is_empty() {
                         select_pill(ui, selection, page);
@@ -1454,7 +1464,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         if let Some(first) = header_tracks.first()
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                acts.push(Action::Radio(first.clone()));
+                acts.push(radio(first, &a.mix));
             }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
         if a.channel_id.is_some()
@@ -1533,6 +1543,19 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library);
+        // The shelf's songs as one queue: the cards only play one each.
+        let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
+        if !songs.is_empty() {
+            ui.push_id(("a-lib-play", id), |ui| ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
+                    acts.push(Action::Play(songs.clone(), 0));
+                }
+                if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                    acts.push(Action::Shuffle(songs));
+                }
+            }));
+        }
     }
     card_row(ui, &format!("a-pl-{id}"), crate::tr!("nav-featured-on"), &a.playlists, acts);
     card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);
@@ -1900,10 +1923,43 @@ thread_local! {
     static FILTER: RefCell<SettingsFilter> = RefCell::default();
 }
 
-/// Every word is in `text` or the name of its section. `words` are lowercase.
+/// Every word is in `text` or the name of its section, as it's spelt there or in either
+/// spelling. As spelt, so a word half typed ("colou") still finds "colours". `words` are
+/// lowercase.
 fn words_match(words: &[String], section: &str, text: &str) -> bool {
+    words_in(words, section, text, false)
+}
+
+/// [`words_match`] for a theme's card. Its description is prose, which has a short word
+/// inside a longer one often ("mini" in "Minimal"), so there a short word must be a
+/// whole one.
+fn theme_match(words: &[String], section: &str, text: &str) -> bool {
+    words_in(words, section, text, true)
+}
+
+fn words_in(words: &[String], section: &str, text: &str, whole: bool) -> bool {
     let (section, text) = (section.to_lowercase(), text.to_lowercase());
-    words.iter().all(|w| section.contains(w.as_str()) || text.contains(w.as_str()))
+    let (section_one, text_one) = (one_spelling(&section), one_spelling(&text));
+    words.iter().enumerate().all(|(i, w)| {
+        let (one, last) = (one_spelling(w), i + 1 == words.len());
+        let found = |s: &&String, w: &str| if whole { word_in(s, w, last) } else { s.contains(w) };
+        [&section, &text].iter().any(|s| found(s, w)) || [&section_one, &text_one].iter().any(|s| found(s, &one))
+    })
+}
+
+/// Whether `w` is in `s`, a short word as a whole one there, or with an "s", unless it's
+/// the `last` word, which may be half typed: then as the start of one.
+fn word_in(s: &str, w: &str, last: bool) -> bool {
+    if w.len() > 4 || !w.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return s.contains(w);
+    }
+    s.split(|c: char| !c.is_alphanumeric()).any(|t| if last { t.starts_with(w) } else { t == w || t.strip_suffix('s') == Some(w) })
+}
+
+/// British and American spellings as one, so "centred" finds "Centered" and "color"
+/// finds "Colours".
+fn one_spelling(s: &str) -> String {
+    s.replace("centred", "centered").replace("centre", "center").replace("colour", "color")
 }
 
 pub(super) fn filtering() -> bool {
@@ -3031,7 +3087,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
     // Not a card of rows, so it's narrowed here: to the themes that match.
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
         f.section = tr!("settings-themes").to_owned();
-        crate::preset::all().iter().filter(|p| f.words.is_empty() || words_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
+        crate::preset::all().iter().filter(|p| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
     });
     if !shown.is_empty() {
         FILTER.with_borrow_mut(|f| f.total += shown.len());
@@ -4354,6 +4410,25 @@ fn settings_tempo(app: &mut App, ui: &mut Ui) {
                 step_slider(ui, &mut v, (-max, max, 1.0), Some(0.0), |v| semitones(v.round() as i32), tr!("settings-transpose"));
                 app.transpose = v.round() as i32;
             });
+            divider(ui);
+            setting_row_wide(ui, tr!("settings-reverb"), Some(tr!("settings-reverb-desc")), SLIDER_W, |ui| {
+                let mut v = app.reverb as f32;
+                step_slider(ui, &mut v, (0.0, 100.0, 5.0), Some(0.0), |v| reverb_amount(v.round() as u8), tr!("settings-reverb"));
+                app.reverb = v.round() as u8;
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-reverb-room-size"), None, |ui| {
+                let btn = dropdown_button(ui, app.reverb_room.label(), 120.0, tr!("settings-reverb-room-size"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 120.0);
+                    for room in crate::audio::reverb::RoomSize::ALL {
+                        if option_row(ui, room.label(), room == app.reverb_room).clicked() {
+                            app.reverb_room = room;
+                            ui.close();
+                        }
+                    }
+                });
+            });
         });
     });
 }
@@ -4365,6 +4440,11 @@ pub(super) fn tempo_in_jam() -> &'static str {
 /// A speed as it's shown: 1×, 1.5×, 1.25×.
 pub(super) fn times(v: f32) -> String {
     format!("{}×", (v * 100.0).round() / 100.0)
+}
+
+/// A reverb amount as it's shown: Off, 40%.
+pub(super) fn reverb_amount(n: u8) -> String {
+    if n == 0 { tr!("ui-off").to_owned() } else { format!("{n}%") }
 }
 
 /// A transpose as it's shown: 0, +2, −3.
@@ -4917,6 +4997,32 @@ mod settings_search_tests {
 
     fn words(q: &str) -> Vec<String> {
         q.to_lowercase().split_whitespace().map(str::to_owned).collect()
+    }
+
+    #[test]
+    fn either_spelling_finds_the_search_bar_and_no_theme() {
+        for q in ["centered", "centred", "centred search bar"] {
+            assert!(words_match(&words(q), "Appearance", "Centered search bar"), "{q}");
+            assert!(!crate::preset::all().iter().any(|p| words_match(&words(q), "Themes", &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))), "{q}");
+        }
+        assert!(words_match(&words("color"), "Appearance", "Accent colour"));
+        // Half typed, as it's spelt there.
+        assert!(words_match(&words("colou"), "Themes", "Album-art colours"));
+    }
+
+    /// "mini" isn't found inside "Minimal" in a theme's description, unless it's the word
+    /// still being typed. A setting's name still has words inside others.
+    #[test]
+    fn a_short_word_is_a_whole_word_in_a_theme() {
+        let q = words("pill mini player");
+        assert!(words_match(&q, "Window", "Pill mini player"));
+        assert!(!crate::preset::all().iter().any(|p| theme_match(&q, "Themes", &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))));
+        assert!(theme_match(&words("pill mini"), "Themes", "Minimal dark skin with a pill player bar"));
+        assert!(theme_match(&words("tab bar"), "Themes", "Tabs in the top bar"));
+        assert!(!theme_match(&words("tab bar"), "Themes", "Table in the top bar"));
+        assert!(words_match(&words("auto play"), "Playback", "Autoplay"));
+        assert!(words_match(&words("fade length"), "Playback", "Crossfade length"));
+        assert!(words_match(&words("速度"), "再生", "再生速度"));
     }
 
     #[test]

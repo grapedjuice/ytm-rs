@@ -158,16 +158,21 @@ settings-prevent-clipping = Kırpmayı önle
 settings-prevent-clipping-desc = Grubun gücü arttıkça her şeyi kısın, böylece yüksek sesli şarkıların cızırtısı daha az olur.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Oynatma hızı
-settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş ya da başka bir tonda çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. ytm-rs her başladığında normale döner.
+settings-playback-speed = Hız ve efektler
+settings-playback-speed-desc = Şarkıları daha hızlı veya daha yavaş, başka bir tonda veya yankıyla çalın; oynatıcı çubuğundaki düğmeden de erişilebilir. Şarkı sözleri senkronize kalır. ytm-rs her başladığında normale döner.
 settings-speed = Hız
 settings-keep-pitch = Perdeyi koru
 settings-keep-pitch-desc = Daha tiz veya daha pes olmadan hızlanır ya da yavaşlar. Kapalıyken perde hıza göre değişir, plak gibi.
-settings-speed-pitch = Hız ve perde
 settings-transpose = Transpoze
 settings-transpose-desc = Aynı hızda yarım tonlarla daha tiz veya daha pes. 12 bir oktavdır.
+settings-reverb = Yankı
+settings-reverb-desc = Şarkılar bir odada veya salonda çalınıyormuş gibi duyulur. Yalnızca siz duyarsınız: indirmelere eklenmez.
+settings-reverb-room-size = Oda boyutu
+settings-reverb-room = Oda
+settings-reverb-hall = Salon
+settings-reverb-big-hall = Büyük salon
 settings-playback-speed-jam-note = Sıkışıklık içindeyken normale dönün, böylece herkes aynı şarkıyı duyar.
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = Sürümü kopyalamak için çift tıklayın
 settings-version-copied = Sürüm kopyalandı
 settings-log-files = Günlük dosyaları
 settings-log-files-desc = Bir hata raporuna eklemek için bu oturumun ytm-rs.log ve önceki oturumun ytm-rs.prev.log dosyaları.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou ve Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ve Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics tema mağazasından uyarlanmıştır; her kart yaratıcılarına kredi verir
 settings-background = Arkaplan
 settings-about-background-credit = Kawarp limanı, MIT © Better Lyrics

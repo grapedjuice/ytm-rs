@@ -158,16 +158,21 @@ settings-prevent-clipping = Evitar clipping
 settings-prevent-clipping-desc = Baja todo tanto como las bandas suben, para que las canciones fuertes tengan menos probabilidad de chirriar.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Velocidad de reproducción
-settings-playback-speed-desc = Reproduce canciones más rápido o más despacio, o en otra tonalidad, también desde un botón en la barra del reproductor. Las letras siguen sincronizadas. Vuelve a la normalidad cada vez que se inicia ytm-rs.
+settings-playback-speed = Velocidad y efectos
+settings-playback-speed-desc = Reproduce canciones más rápido o más despacio, en otra tonalidad o con reverberación, también desde un botón en la barra del reproductor. Las letras siguen sincronizadas. Vuelve a la normalidad cada vez que se inicia ytm-rs.
 settings-speed = Velocidad
 settings-keep-pitch = Mantener el tono
 settings-keep-pitch-desc = Más rápido o más lento sin sonar más agudo o más grave. Desactivado, el tono cambia con la velocidad, como un disco.
-settings-speed-pitch = Velocidad y tono
 settings-transpose = Transponer
 settings-transpose-desc = Más agudo o más grave por semitonos, a la misma velocidad. 12 es una octava.
+settings-reverb = Reverberación
+settings-reverb-desc = Las canciones suenan como si se tocaran en una habitación o una sala. Solo tú la oyes: las descargas no la incluyen.
+settings-reverb-room-size = Tamaño de la sala
+settings-reverb-room = Habitación
+settings-reverb-hall = Sala
+settings-reverb-big-hall = Sala grande
 settings-playback-speed-jam-note = Vuelve a lo normal mientras estás en un jam, para que todos oigan la misma canción.
 
 ## Music videos
@@ -564,7 +569,7 @@ settings-copy-version-tip = Haz doble clic para copiar la versión
 settings-version-copied = Versión copiada
 settings-log-files = Archivos de registro
 settings-log-files-desc = El ytm-rs.log de esta sesión y el ytm-rs.prev.log de la anterior, para adjuntar a un informe de error.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou y Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou y Better Lyrics TTML
 settings-about-themes-credit = Adaptado de la tienda de temas Better Lyrics; cada tarjeta acredita a sus creadores
 settings-background = Fondo
 settings-about-background-credit = Un port de Kawarp, MIT © Better Lyrics

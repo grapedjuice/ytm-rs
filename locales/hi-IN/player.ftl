@@ -48,6 +48,12 @@ player-full-window = पूर्ण विंडो
 player-more = और अधिक
 player-less = कम
 player-volume-level = वॉल्यूम { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } सेमीटोन
+   *[other] { $pitch } सेमीटोन
+}
+player-reverb-amount = रिवर्ब { $percent }%
 player-playing-playlist = प्लेलिस्ट से चलाया जा रहा है
 player-playing-album = एल्बम से चलाया जा रहा है
 player-playing-artist = कलाकार से बजाना

@@ -187,6 +187,40 @@ impl App {
         self.start_queue(played, Start::Usual);
     }
 
+    /// A radio after `t`, which plays first; `mix`: a list's own mix (`Action::Mix`) rather
+    /// than `t`'s radio.
+    pub(super) fn start_radio(&mut self, t: Track, mix: Option<String>) {
+        if self.explicit_hidden(&t) {
+            return;
+        }
+        // Radio from the song playing: it goes on playing, and the radio replaces what
+        // was to come, as YouTube Music's Start radio does. Clicking its card (which
+        // starts a song's radio) does the same rather than starting it over.
+        let seed = if self.playing_song().is(&t.id) {
+            let Some(cur) = self.queue.keep_current() else { return };
+            super::jam::queue_replaced(self);
+            self.queue_source = None;
+            cur
+        } else {
+            self.queue_source = None;
+            // Marked before the song starts, so its autoplay top-up doesn't ask for the
+            // song's own radio in place of a list's mix.
+            self.radio_pending = Some(self.radio_asks + 1);
+            self.play_for_radio(t.clone());
+            t
+        };
+        // Asked for even with a top-up still on its way, whose answer is then dropped: it
+        // was for the queue this one replaces, and may be the song's radio, not the mix.
+        self.ask_radio(seed, mix);
+    }
+
+    /// Ask for `seed`'s radio (or `mix`'s) for the queue, as the one now awaited.
+    fn ask_radio(&mut self, seed: Track, mix: Option<String>) {
+        self.radio_asks += 1;
+        self.radio_pending = Some(self.radio_asks);
+        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
+    }
+
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
     pub(super) fn play_shuffled(&mut self, tracks: Vec<Track>, fill: Option<QueueFill>) {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|t| t.explicit);
@@ -209,7 +243,7 @@ impl App {
         }
         let Some(t) = self.current().cloned() else { return };
         self.smart_seed = Some(t.id.clone());
-        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true });
+        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
     }
 
     /// The queue was replaced (`played`): its song starts.
@@ -605,11 +639,10 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && !self.radio_pending && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
-            self.radio_pending = true;
-            self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false });
+            self.ask_radio(t, None);
         }
     }
 
@@ -618,7 +651,8 @@ impl App {
     }
 
     /// Every frame: a jam starting or ending changes it too. Normal in a jam, where
-    /// everyone hears the same song at the same moment. Fast with the pitch kept, the
+    /// everyone hears the same song at the same moment (and no reverb, which is only
+    /// for here: downloads don't get it either). Fast with the pitch kept, the
     /// transpose can only go so low; it's held there, so what's shown is what's heard.
     pub(super) fn sync_tempo(&mut self) {
         let normal = self.jam.active() || !self.tempo_on;
@@ -628,11 +662,12 @@ impl App {
         self.audio.set_speed(if normal { 1.0 } else { self.speed });
         self.audio.set_keep_pitch(self.keep_pitch);
         self.audio.set_pitch(if normal { 0 } else { self.transpose });
+        self.audio.set_reverb(if normal { 0 } else { self.reverb }, self.reverb_room);
     }
 
-    /// Speed or transpose moved off normal.
+    /// Speed, transpose or reverb moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0
+        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
     }
 
     pub(crate) fn set_crossfade(&mut self) {

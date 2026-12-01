@@ -158,16 +158,21 @@ settings-prevent-clipping = クリッピングを防ぐ
 settings-prevent-clipping-desc = ブースト量に応じて全体の音量を下げ、大きな音の歪みを抑えます。
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = 再生速度
-settings-playback-speed-desc = 曲を速くまたは遅く、あるいは別のキーで再生します。プレーヤーバーのボタンからも操作できます。歌詞は同期したままです。ytm-rs を起動するたびに通常に戻ります。
+settings-playback-speed = 速度とエフェクト
+settings-playback-speed-desc = 曲を速くまたは遅く、別のキーで、またはリバーブ付きで再生します。プレーヤーバーのボタンからも操作できます。歌詞は同期したままです。ytm-rs を起動するたびに通常に戻ります。
 settings-speed = 速度
 settings-keep-pitch = 音程を保つ
 settings-keep-pitch-desc = 高くも低くもならずに速く、または遅くします。オフだとレコードのように速さと一緒に音程が変わります。
-settings-speed-pitch = 速度とピッチ
 settings-transpose = トランスポーズ
 settings-transpose-desc = 速度を変えずに半音単位で高くまたは低くします。12 で 1 オクターブです。
+settings-reverb = リバーブ
+settings-reverb-desc = 部屋やホールで演奏しているような響きになります。聞こえるのはあなただけで、ダウンロードには含まれません。
+settings-reverb-room-size = 部屋の大きさ
+settings-reverb-room = 部屋
+settings-reverb-hall = ホール
+settings-reverb-big-hall = 大きなホール
 settings-playback-speed-jam-note = 一緒に聴くセッション中は通常の速度に戻り、全員が同じ曲を同じ速度で聴きます。
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = ダブルクリックでバージョンをコピー
 settings-version-copied = バージョンをコピーしました
 settings-log-files = ログファイル
 settings-log-files-desc = バグ報告に添付するための、今回の ytm-rs.log と前回の ytm-rs.prev.log。
-settings-about-lyrics-sources = Better Lyrics API：Musixmatch、LRCLIB、QQ、KuGou、Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB、QQ、KuGou、Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics のテーマ ストアから移植。各カードに作者を記載しています。
 settings-background = 背景
 settings-about-background-credit = Kawarp の移植版、MIT © Better Lyrics

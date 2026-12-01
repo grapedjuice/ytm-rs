@@ -158,16 +158,21 @@ settings-prevent-clipping = Cegah clipping
 settings-prevent-clipping-desc = Seluruh suara diturunkan sebesar penguatan pada pita frekuensi, sehingga memperkecil kemungkinan audio pecah pada lagu yang bervolume tinggi.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Kecepatan putar
-settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, juga dapat diakses dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali ke 1× setiap kali ytm-rs dijalankan.
+settings-playback-speed = Kecepatan dan efek
+settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali ytm-rs dimulai.
 settings-speed = Kecepatan
 settings-keep-pitch = Jaga nada
 settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
-settings-speed-pitch = Kecepatan dan nada
 settings-transpose = Transposisi
 settings-transpose-desc = Menaikkan atau menurunkan nada per semitone dengan kecepatan tetap. 12 adalah satu oktaf.
+settings-reverb = Reverb
+settings-reverb-desc = Lagu terdengar seolah diputar di ruangan atau aula. Hanya Anda yang mendengarnya: unduhan tidak mendapatkannya.
+settings-reverb-room-size = Ukuran ruangan
+settings-reverb-room = Ruangan
+settings-reverb-hall = Aula
+settings-reverb-big-hall = Aula besar
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = Klik ganda untuk menyalin versi
 settings-version-copied = Versi disalin
 settings-log-files = Berkas log
 settings-log-files-desc = ytm-rs.log sesi ini dan ytm-rs.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
-settings-about-lyrics-sources = API lirik: Musixmatch, LRCLIB, QQ, KuGou, dan Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
 settings-about-themes-credit = Diadaptasi dari toko tema Better Lyrics; tiap kartu mencantumkan pembuatnya
 settings-background = Latar belakang
 settings-about-background-credit = Port dari Kawarp, MIT © Better Lyrics

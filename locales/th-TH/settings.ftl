@@ -158,16 +158,21 @@ settings-prevent-clipping = ป้องกันการตัดภาพ
 settings-prevent-clipping-desc = ลดทุกอย่างลงให้มากที่สุดเท่าที่วงดนตรีจะดังขึ้น เพลงที่ดังจึงไม่น่าจะแตก
 settings-0-db = 0 เดซิเบล
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = ความเร็วในการเล่น
-settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง หรือเปลี่ยนคีย์ได้ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม ytm-rs
+settings-playback-speed = ความเร็วและเอฟเฟกต์
+settings-playback-speed-desc = เล่นเพลงให้เร็วขึ้นหรือช้าลง ในคีย์อื่น หรือพร้อมรีเวิร์บ รวมถึงจากปุ่มบนแถบเครื่องเล่น เนื้อเพลงยังคงตรงจังหวะ กลับเป็นปกติทุกครั้งที่เริ่ม ytm-rs
 settings-speed = ความเร็ว
 settings-keep-pitch = คงระดับเสียง
 settings-keep-pitch-desc = เร็วขึ้นหรือช้าลงโดยไม่สูงหรือต่ำลง เมื่อปิด ระดับเสียงจะเปลี่ยนตามความเร็ว เหมือนแผ่นเสียง
-settings-speed-pitch = ความเร็วและระดับเสียง
 settings-transpose = เปลี่ยนคีย์
 settings-transpose-desc = สูงขึ้นหรือต่ำลงเป็นครึ่งเสียงด้วยความเร็วเดิม 12 คือหนึ่งอ็อกเทฟ
+settings-reverb = รีเวิร์บ
+settings-reverb-desc = เพลงจะฟังเหมือนเล่นในห้องหรือหอประชุม มีเฉพาะคุณที่ได้ยิน: การดาวน์โหลดจะไม่รวมเอฟเฟกต์นี้
+settings-reverb-room-size = ขนาดห้อง
+settings-reverb-room = ห้อง
+settings-reverb-hall = หอประชุม
+settings-reverb-big-hall = หอประชุมใหญ่
 settings-playback-speed-jam-note = กลับมาเป็นปกติในขณะที่คุณติดขัด ทุกคนจึงได้ยินเพลงเดียวกัน
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = ดับเบิลคลิกเพื่อค�
 settings-version-copied = คัดลอกเวอร์ชันแล้ว
 settings-log-files = ไฟล์บันทึก
 settings-log-files-desc = ytm-rs.log ของรอบนี้ และ ytm-rs.prev.log ของรอบก่อนหน้า สำหรับแนบไปกับรายงานข้อผิดพลาด
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou และ Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou และ Better Lyrics TTML
 settings-about-themes-credit = ดัดแปลงมาจากที่เก็บธีม Better Lyrics การ์ดแต่ละใบให้เครดิตผู้สร้าง
 settings-background = พื้นหลัง
 settings-about-background-credit = พอร์ตของ Kawarp, MIT © Better Lyrics

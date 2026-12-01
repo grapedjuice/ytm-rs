@@ -158,16 +158,21 @@ settings-prevent-clipping = منع التشويش
 settings-prevent-clipping-desc = خفض مستوى الصوت بمقدار الرفع في النطاقات نفسها، لتقليل احتمالية حدوث فرقعة في الأغاني ذات الصوت المرتفع.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = سرعة التشغيل
-settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها ytm-rs.
+settings-playback-speed = السرعة والتأثيرات
+settings-playback-speed-desc = شغّل الأغاني بشكل أسرع أو أبطأ، أو بطبقة صوت أخرى أو مع صدى، أيضاً من زر في شريط المشغّل. تبقى الكلمات متزامنة. يعود إلى الوضع العادي كل مرة يبدأ فيها ytm-rs.
 settings-speed = السرعة
 settings-keep-pitch = الحفاظ على طبقة الصوت
 settings-keep-pitch-desc = أسرع أو أبطأ دون أن يصبح الصوت أعلى أو أخفض طبقةً. عند إيقافه، تتغير الطبقة مع السرعة، مثل الأسطوانة.
-settings-speed-pitch = السرعة وطبقة الصوت
 settings-transpose = تغيير الطبقة
 settings-transpose-desc = أعلى أو أخفض بأنصاف درجات، بنفس السرعة. 12 يساوي أوكتافاً.
+settings-reverb = الصدى
+settings-reverb-desc = تبدو الأغاني كما لو كانت تُشغَّل في غرفة أو قاعة. تسمعه أنت فقط: لا يُضاف إلى التنزيلات.
+settings-reverb-room-size = حجم الغرفة
+settings-reverb-room = غرفة
+settings-reverb-hall = قاعة
+settings-reverb-big-hall = قاعة كبيرة
 settings-playback-speed-jam-note = تعود إلى الوضع الطبيعي أثناء وجودك في جلسة مشتركة، حتى يسمع الجميع الأغنية نفسها.
 
 ## Music videos
@@ -568,7 +573,7 @@ settings-copy-version-tip = انقر نقراً مزدوجاً لنسخ الإص
 settings-version-copied = تم نسخ الإصدار
 settings-log-files = ملفات السجل
 settings-log-files-desc = ملف ytm-rs.log لهذا التشغيل وملف ytm-rs.prev.log للتشغيل السابق، لإرفاقهما بتقرير خطأ.
-settings-about-lyrics-sources = واجهة برمجة تطبيقات Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou و Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB وQQ وKuGou وBetter Lyrics TTML
 settings-about-themes-credit = مقتبس من متجر سمات Better Lyrics؛ وتنسب كل بطاقة الفضل إلى منشئيها
 settings-background = الخلفية
 settings-about-background-credit = منفذ منقول من Kawarp، رخصة MIT © Better Lyrics

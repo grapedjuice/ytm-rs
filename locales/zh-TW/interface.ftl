@@ -66,6 +66,7 @@ ui-close = 關閉
 ui-copy-link = 複製鏈接
 ui-create = 創建
 ui-collaborate = 合作
+ui-song-info = 歌曲資訊
 ui-subscribe = 訂閱
 ui-subscribed = 已訂閱
 ui-loading = 載入中...

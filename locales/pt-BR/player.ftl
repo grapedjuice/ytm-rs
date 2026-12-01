@@ -48,6 +48,12 @@ player-full-window = Janela completa
 player-more = Mais
 player-less = Menos
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } semitom
+   *[other] { $pitch } semitons
+}
+player-reverb-amount = Reverb { $percent }%
 player-playing-playlist = Tocando da playlist
 player-playing-album = Tocando do álbum
 player-playing-artist = Tocando da página do artista

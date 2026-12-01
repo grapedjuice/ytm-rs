@@ -66,6 +66,7 @@ ui-close = Fermer
 ui-copy-link = Copier le lien
 ui-create = Créer
 ui-collaborate = Collaborer
+ui-song-info = Infos du titre
 ui-subscribe = S’abonner
 ui-subscribed = Abonné
 ui-loading = Chargement…

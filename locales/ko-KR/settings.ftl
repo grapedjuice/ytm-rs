@@ -158,16 +158,21 @@ settings-prevent-clipping = 클리핑 방지
 settings-prevent-clipping-desc = 밴드가 부스트되는 만큼 모든 것을 낮추어 시끄러운 노래에서 딱딱거리는 현상이 줄어들도록 합니다.
 settings-0-db = 0dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = 재생 속도
-settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 또는 다른 키로 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. ytm-rs를 시작할 때마다 기본값으로 돌아갑니다.
+settings-playback-speed = 속도 및 효과
+settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. ytm-rs를 시작할 때마다 기본값으로 돌아갑니다.
 settings-speed = 속도
 settings-keep-pitch = 음정 유지
 settings-keep-pitch-desc = 더 높거나 낮아지지 않고 빠르게 또는 느리게 재생합니다. 끄면 레코드처럼 속도에 따라 음정이 바뀝니다.
-settings-speed-pitch = 속도 및 음높이
 settings-transpose = 조옮김
 settings-transpose-desc = 같은 속도로 반음 단위로 높이거나 낮춥니다. 12는 한 옥타브입니다.
+settings-reverb = 리버브
+settings-reverb-desc = 곡이 방이나 홀에서 연주되는 것처럼 들립니다. 본인만 들으며, 다운로드에는 포함되지 않습니다.
+settings-reverb-room-size = 공간 크기
+settings-reverb-room = 방
+settings-reverb-hall = 홀
+settings-reverb-big-hall = 큰 홀
 settings-playback-speed-jam-note = 잼 중에도 정상으로 돌아가서 모두가 같은 노래를 듣게 됩니다.
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = 더블클릭하여 버전 복사
 settings-version-copied = 버전이 복사되었습니다
 settings-log-files = 로그 파일
 settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 ytm-rs.log와 이전 실행의 ytm-rs.prev.log입니다.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou 및 Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou 및 Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었습니다. 각 카드는 제작자에게 크레딧을 제공합니다.
 settings-background = 배경
 settings-about-background-credit = Kawarp 포트, MIT © Better Lyrics

@@ -158,16 +158,21 @@ settings-prevent-clipping = 防止削波
 settings-prevent-clipping-desc = 将所有声音调低到乐队增强的程度，这样大声的歌曲就不太可能发出噼啪声。
 settings-0-db = 0 分贝
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = 播放速度
-settings-playback-speed-desc = 加快、放慢或变调播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。每次启动 ytm-rs 时恢复正常。
+settings-playback-speed = 速度与效果
+settings-playback-speed-desc = 加快、放慢、变调或加入混响播放歌曲，也可通过播放栏中的按钮调整。歌词保持同步。每次启动 ytm-rs 时恢复正常。
 settings-speed = 速度
 settings-keep-pitch = 保持音高
 settings-keep-pitch-desc = 加快或放慢，但不会变高或变低。关闭后，音高会随速度变化，像唱片一样。
-settings-speed-pitch = 速度与音高
 settings-transpose = 变调
 settings-transpose-desc = 在保持相同速度的情况下按半音升高或降低音调。12 为一个八度。
+settings-reverb = 混响
+settings-reverb-desc = 歌曲听起来像在房间或大厅中演奏。只有您能听到：下载文件不会包含该效果。
+settings-reverb-room-size = 空间大小
+settings-reverb-room = 房间
+settings-reverb-hall = 大厅
+settings-reverb-big-hall = 大礼堂
 settings-playback-speed-jam-note = 当你陷入困境时恢复正常，这样每个人都会听到同一首歌。
 
 ## Music videos
@@ -561,7 +566,7 @@ settings-copy-version-tip = 双击以复制版本
 settings-version-copied = 已复制版本
 settings-log-files = 日志文件
 settings-log-files-desc = 本次运行的 ytm-rs.log 和上次运行的 ytm-rs.prev.log，可用于附在错误报告中。
-settings-about-lyrics-sources = Better Lyrics API：Musixmatch、LRCLIB、QQ、酷狗和 Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou 和 Better Lyrics TTML
 settings-about-themes-credit = 改编自Better Lyrics主题商店；每张卡都归功于其创造者
 settings-background = 背景
 settings-about-background-credit = Kawarp 的端口，麻省理工学院 © Better Lyrics

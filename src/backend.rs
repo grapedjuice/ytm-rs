@@ -2064,7 +2064,7 @@ impl Backend {
             video_id: &t.id,
             song: &t.title,
             artist: &artist,
-            album: t.album.as_ref().map(|a| a.name.as_str()),
+            album: t.album_name(),
             duration: match t.duration.or_else(|| crate::downloads::duration(&t.id)) {
                 Some(d) => Some(d),
                 None => self.stream_duration(&t.id).await,

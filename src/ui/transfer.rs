@@ -863,8 +863,8 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
                 widgets::play_triangle(ui, img.center(), 7.0, Color32::WHITE);
             }
             text_at(ui, pos2(img.right() + 10.0, rect.top() + 9.0), &t.title, theme::semibold(13.5), theme::text(), yw - 48.0);
-            let meta = match &t.album {
-                Some(a) => format!("{} • {}", t.artist_line(), a.name),
+            let meta = match t.album_name() {
+                Some(a) => format!("{} • {a}", t.artist_line()),
                 None => t.artist_line(),
             };
             text_at(ui, pos2(img.right() + 10.0, rect.top() + 29.0), &meta, theme::regular(12.0), theme::text_dim(), yw - 48.0);
@@ -1236,8 +1236,8 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     let tw = right - x - 8.0;
     text_at(ui, pos2(x, rect.top() + 7.0), &t.title, theme::semibold(14.5), theme::text(), tw);
     let mut meta = t.artist_line();
-    if let Some(a) = &t.album {
-        meta = format!("{meta} • {}", a.name);
+    if let Some(a) = t.album_name() {
+        meta = format!("{meta} • {a}");
     } else if let Some(p) = t.plays {
         meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::backend::compact(p)));
     }

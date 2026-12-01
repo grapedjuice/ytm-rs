@@ -41,7 +41,7 @@ impl App {
                 (label, opened.map(|o| o.c.title.clone()).or_else(played).or_else(sidebar)?)
             }
             Target::Album(id) => {
-                let from_song = || current?.album.as_ref().filter(|a| a.id.as_deref() == Some(id.as_str())).map(|a| a.name.clone());
+                let from_song = || current?.album.as_ref().filter(|a| a.id.as_deref() == Some(id.as_str()) && !a.name.trim().is_empty()).map(|a| a.name.clone());
                 (crate::tr!("player-playing-album"), self.opened(id).map(|o| o.c.title.clone()).or_else(played).or_else(from_song)?)
             }
             Target::Artist(id) => {

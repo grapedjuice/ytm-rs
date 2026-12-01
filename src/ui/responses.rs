@@ -702,7 +702,7 @@ impl App {
                     let shown = match song {
                         // The song keeps the listed track's album and art when it has none.
                         Some(song) => {
-                            let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
+                            let song = Track { album: Track::merge_album(song.album, track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
                             self.playing_as = Some(PlayingAs { generation, listed: track.id.clone(), song: song.clone() });
                             song
                         }

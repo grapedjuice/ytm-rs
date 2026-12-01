@@ -1678,7 +1678,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
     }
-    if let (Some(ax), Some(album)) = (album_x, &t.album) {
+    if let (Some(ax), Some(album)) = (album_x, &t.album)
+        && !album.name.trim().is_empty()
+    {
         let w = plays_x.unwrap_or(text_right) - ax - 10.0;
         let album_color = theme::with_alpha(theme::text_dim(), opacity);
         let g = galley(ui, &album.name, theme::regular(13.5), album_color, w);

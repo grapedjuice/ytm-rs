@@ -39,7 +39,7 @@ fn spread<T: Default>(v: &mut [T], before: &[T], rng: &mut Rng, track: impl Fn(&
     let songs: Vec<Vec<usize>> = artists
         .iter()
         .map(|songs| {
-            let mut albums = groups(songs.iter().map(|&i| (i, key(track(&v[i]).album.as_ref().map(|a| a.name.as_str())))));
+            let mut albums = groups(songs.iter().map(|&i| (i, key(track(&v[i]).album_name()))));
             for a in &mut albums {
                 for j in (1..a.len()).rev() {
                     a.swap(j, rng.below(j + 1));

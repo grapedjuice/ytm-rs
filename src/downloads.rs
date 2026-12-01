@@ -1174,8 +1174,8 @@ fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
     if let Some(a) = t.artists.first() {
         tag.set_album_artist(&a.name);
     }
-    if let Some(album) = &t.album {
-        tag.set_album(&album.name);
+    if let Some(album) = t.album_name() {
+        tag.set_album(album);
     }
     if let Some(n) = t.track_nr {
         tag.set_track_number(n);
@@ -1208,8 +1208,8 @@ fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()
     if let Some(a) = t.artists.first() {
         tag.insert(ALBUM_ARTIST.to_owned(), a.name.clone());
     }
-    if let Some(album) = &t.album {
-        tag.insert(ALBUM.to_owned(), album.name.clone());
+    if let Some(album) = t.album_name() {
+        tag.insert(ALBUM.to_owned(), album.to_owned());
     }
     if let Some(n) = t.track_nr {
         tag.insert(TRACK_NUMBER.to_owned(), n.to_string());

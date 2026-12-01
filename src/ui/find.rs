@@ -261,7 +261,7 @@ fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
             let t = &tracks[i];
             let by = match sort {
                 Sort::Artist => t.artists.first().map(|a| fold(&a.name)),
-                Sort::Album => t.album.as_ref().map(|a| fold(&a.name)),
+                Sort::Album => t.album_name().map(fold),
                 _ => None,
             };
             (sort != Sort::Title && by.is_none(), by, fold(&t.title))
@@ -297,7 +297,7 @@ pub(super) fn has_words(text: &str, query: &str) -> bool {
 fn matches(t: &Track, words: &[&str]) -> bool {
     let title = fold(&t.title);
     let artists: Vec<String> = t.artists.iter().map(|a| fold(&a.name)).collect();
-    let album = t.album.as_ref().map(|a| fold(&a.name));
+    let album = t.album_name().map(fold);
     words.iter().all(|w| title.contains(w) || artists.iter().any(|a| a.contains(w)) || album.as_ref().is_some_and(|a| a.contains(w)))
 }
 

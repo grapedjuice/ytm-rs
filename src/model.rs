@@ -76,6 +76,22 @@ impl Track {
     pub fn first_artist_id(&self) -> Option<&str> {
         self.artists.iter().find_map(|a| a.id.as_deref())
     }
+
+    /// Album title when known (some shelf cards and rows only carry the album's browse id
+    /// from their menu, with an empty name).
+    pub fn album_name(&self) -> Option<&str> {
+        self.album.as_ref().map(|a| a.name.trim()).filter(|n| !n.is_empty())
+    }
+
+    /// Prefer an album link that carries a title, filling in the browse id from the other
+    /// when available.
+    pub fn merge_album(primary: Option<Link>, fallback: Option<Link>) -> Option<Link> {
+        match (primary, fallback) {
+            (Some(a), Some(b)) if !a.name.trim().is_empty() => Some(Link { name: a.name, id: a.id.or(b.id) }),
+            (Some(a), Some(b)) if !b.name.trim().is_empty() => Some(Link { name: b.name, id: a.id.or(b.id) }),
+            (a, b) => a.or(b),
+        }
+    }
 }
 
 /// Smallest thumbnail at least `min_px` wide (falls back to the largest).

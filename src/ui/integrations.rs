@@ -37,7 +37,7 @@ impl App {
             artist: t.artist_line(),
             // Not an uploaded song's artist or album: only its uploader can open those.
             artist_id: t.first_artist_id().filter(|id| !crate::ytm::uploaded(id)).map(str::to_owned),
-            album: t.album.as_ref().map(|a| a.name.clone()),
+            album: t.album_name().map(str::to_owned),
             album_id: t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !crate::ytm::uploaded(id)),
             art: backend::art_url(t),
             artist_pic: t.first_artist_id().and_then(|id| self.artist_pics.get(id).cloned().flatten()),
@@ -179,7 +179,7 @@ impl App {
         self.remote.publish(crate::remote::Snapshot {
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
-            album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
+            album: track.and_then(|t| t.album_name().map(str::to_owned)),
             cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
@@ -243,7 +243,7 @@ impl App {
         let play = crate::lastfm::Scrobble {
             artist: t.artists.first().map(|a| a.name.clone()).unwrap_or_default(),
             track: t.title.clone(),
-            album: t.album.as_ref().map(|a| a.name.clone()),
+            album: t.album_name().map(str::to_owned),
             duration: (!dur.is_zero()).then_some(dur.as_secs() as u32),
             // When it started, in real time.
             timestamp: now - (pos.as_secs_f64() / self.audio.status.speed() as f64) as i64,

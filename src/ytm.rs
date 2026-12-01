@@ -845,7 +845,9 @@ fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link) ->
     if t.artists.is_empty() {
         t.artists = artists.to_vec();
     }
-    t.album.get_or_insert_with(|| album.clone());
+    if t.album_name().is_none() {
+        t.album = Some(album.clone());
+    }
     t
 }
 
@@ -2338,7 +2340,7 @@ fn two_row(r: &Value) -> Option<Card> {
             id: video_id.to_owned(),
             title: title.clone(),
             artists: artist_links(&r["subtitle"]),
-            album: None,
+            album: menu_album(&r["menu"]),
             duration: None,
             thumbs: thumbs.clone(),
             track_nr: None,
@@ -2545,7 +2547,22 @@ fn list_item(r: &Value) -> Option<Track> {
     }
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
+    let album = album.or_else(|| menu_album(&r["menu"]));
     Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
+}
+
+/// The album a song's 3-dot menu links to ("Go to album"), for shelf cards and rows whose
+/// visible text omits the album. The menu item's label is the action, not the album's
+/// title, so the link carries only its browse id.
+fn menu_album(menu: &Value) -> Option<Link> {
+    arr(&menu["menuRenderer"]["items"]).iter().find_map(|i| {
+        let item = &i["menuNavigationItemRenderer"];
+        let is_album = matches!(
+            upload_page(item).or_else(|| page_type(item)),
+            Some("MUSIC_PAGE_TYPE_ALBUM" | "MUSIC_PAGE_TYPE_AUDIOBOOK")
+        );
+        is_album.then(|| browse_id(item)).flatten().map(|id| Link { name: String::new(), id: Some(id) })
+    })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -2574,7 +2591,8 @@ fn panel_item(r: &Value) -> Option<Track> {
     }
     let album = runs(byline)
         .find(|run| page_type(run) == Some("MUSIC_PAGE_TYPE_ALBUM"))
-        .map(|run| Link { name: run["text"].as_str().unwrap_or_default().to_owned(), id: browse_id(run) });
+        .map(|run| Link { name: run["text"].as_str().unwrap_or_default().to_owned(), id: browse_id(run) })
+        .or_else(|| menu_album(&r["menu"]));
     Some(Track {
         id,
         title,
@@ -4404,5 +4422,89 @@ mod podcast_tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
         assert_eq!(shelves[2].title, "Similar artists");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
+    }
+
+    #[test]
+    fn recommended_song_cards_and_rows_read_album_from_menu() {
+        let menu = json!({
+            "menuRenderer": {
+                "items": [
+                    {
+                        "menuNavigationItemRenderer": {
+                            "text": {"runs": [{"text": "Go to artist"}]},
+                            "navigationEndpoint": {
+                                "browseEndpoint": {
+                                    "browseId": "UCheadhunterz",
+                                    "browseEndpointContextSupportedConfigs": {
+                                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                                    }
+                                }
+                            }
+                        }
+                    },
+                    {
+                        "menuNavigationItemRenderer": {
+                            "text": {"runs": [{"text": "Go to album"}]},
+                            "navigationEndpoint": {
+                                "browseEndpoint": {
+                                    "browseId": "MPREb_dragonborn",
+                                    "browseEndpointContextSupportedConfigs": {
+                                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                ]
+            }
+        });
+
+        let card_json = json!({
+            "title": {"runs": [{"text": "Dragonborn"}]},
+            "subtitle": {"runs": [
+                {"text": "Song"},
+                {"text": " • "},
+                {"text": "Headhunterz", "navigationEndpoint": {
+                    "browseEndpoint": {
+                        "browseId": "UCheadhunterz",
+                        "browseEndpointContextSupportedConfigs": {
+                            "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                        }
+                    }
+                }}
+            ]},
+            "navigationEndpoint": {"watchEndpoint": {"videoId": "dQw4w9WgXcQ"}},
+            "menu": menu
+        });
+        let card = two_row(&card_json).expect("song card");
+        let Target::Song(t) = card.target else { panic!("expected song target") };
+        assert_eq!(t.album.as_ref().and_then(|a| a.id.as_deref()), Some("MPREb_dragonborn"));
+        assert_eq!(t.album_name(), None);
+
+        let row_json = json!({
+            "playlistItemData": {"videoId": "dQw4w9WgXcQ"},
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Dragonborn"}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Headhunterz"}]}}}
+            ],
+            "menu": menu
+        });
+        let row = list_item(&row_json).expect("song row");
+        assert_eq!(row.album.as_ref().and_then(|a| a.id.as_deref()), Some("MPREb_dragonborn"));
+        assert_eq!(row.album_name(), None);
+
+        let panel_json = json!({
+            "videoId": "dQw4w9WgXcQ",
+            "title": {"runs": [{"text": "Dragonborn"}]},
+            "longBylineText": {"runs": [{"text": "Headhunterz"}]},
+            "menu": menu
+        });
+        let panel = panel_item(&panel_json).expect("panel item");
+        assert_eq!(panel.album.as_ref().and_then(|a| a.id.as_deref()), Some("MPREb_dragonborn"));
+        assert_eq!(panel.album_name(), None);
+
+        let full = album_song(row, &[], &[], &Link { name: "Origins".into(), id: Some("MPREb_dragonborn".into()) });
+        assert_eq!(full.album_name(), Some("Origins"));
+        assert_eq!(full.album.as_ref().and_then(|a| a.id.as_deref()), Some("MPREb_dragonborn"));
     }
 }

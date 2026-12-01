@@ -1936,8 +1936,8 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), &t.title, t.explicit, theme::semibold(15.0), theme::text(), text_w);
             named(ui.interact(tr, ui.scope_id().with("card-title"), Sense::hover()), &widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
             text_at(ui, pos2(x0, art.top() + 27.0), &t.artist_line(), theme::regular(12.5), theme::text_dim(), text_w);
-            if let Some(album) = &t.album {
-                text_at(ui, pos2(x0, art.top() + 45.0), &album.name, theme::regular(12.0), theme::text_faint(), text_w);
+            if let Some(album) = t.album_name() {
+                text_at(ui, pos2(x0, art.top() + 45.0), album, theme::regular(12.0), theme::text_faint(), text_w);
             }
         }
         None => {

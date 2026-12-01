@@ -585,7 +585,7 @@ impl App {
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
         let art = backend::art_url(&track);
-        m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
+        m.set_track(&shown.title, &shown.artist_line(), shown.album_name(), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {
             self.fetch_media_cover(track.id.clone(), url);
         }
@@ -769,7 +769,7 @@ impl App {
         let track = self.current().cloned().unwrap_or(staged.track);
         let shown = match staged.song {
             Some(song) => {
-                let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
+                let song = Track { album: Track::merge_album(song.album, track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
                 self.playing_as = Some(PlayingAs { generation, listed: track.id.clone(), song: song.clone() });
                 song
             }

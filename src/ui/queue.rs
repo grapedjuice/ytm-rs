@@ -361,6 +361,14 @@ impl Queue {
         true
     }
 
+    /// The entry is the current song, the one before it played and what was to come
+    /// still after it.
+    pub fn play_now(&mut self, entry: impl Into<Entry>) {
+        if !self.play_next(entry) {
+            self.index = self.index.map(|i| i + 1);
+        }
+    }
+
     /// Add the entry at the end: true when nothing was playing, so it starts now.
     pub fn enqueue(&mut self, entry: impl Into<Entry>) -> bool {
         let entry = entry.into();
@@ -772,6 +780,17 @@ mod tests {
         let saved: Vec<String> = q.songs_once().into_iter().map(|t| t.id).collect();
         assert_eq!(saved, ["a", "b", "c", "d"]);
         assert!(Queue::new(Repeat::Off).songs_once().is_empty());
+    }
+
+    /// What was to come stays after a song played at once, empty or not.
+    #[test]
+    fn a_song_played_now_keeps_the_queue() {
+        let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
+        q.play_now(track("x"));
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "x", "c"], Some(2)));
+        let mut q = Queue::new(Repeat::Off);
+        q.play_now(track("x"));
+        assert_eq!((ids(&q), q.index), (vec!["x"], Some(0)));
     }
 
     fn track(id: &str) -> Track {

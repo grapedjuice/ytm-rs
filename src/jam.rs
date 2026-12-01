@@ -63,6 +63,20 @@ pub struct Member {
     pub name: String,
 }
 
+/// An added occurrence of a song in the room's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct QueueEntry {
+    pub id: String,
+    pub owner: String,
+    pub by: Option<String>,
+}
+
+impl QueueEntry {
+    pub fn new(owner: String, by: Option<String>) -> Self {
+        Self { id: uuid::Uuid::new_v4().to_string(), owner, by }
+    }
+}
+
 /// The host's queue and playback, as sent to guests.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RoomState {
@@ -74,6 +88,9 @@ pub struct RoomState {
     /// Which member added which song (video ID → member ID), for the per-guest cap.
     #[serde(default)]
     pub owner: HashMap<String, String>,
+    /// Occurrence metadata aligned with queue rows. The maps are for older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Option<QueueEntry>>,
     pub vid: String,
     /// Position in ms at `ts`.
     pub pos: u64,
@@ -271,6 +288,12 @@ impl RoomState {
             return None;
         }
         self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
+        if !self.entries.is_empty() {
+            let mut ids = std::collections::HashSet::new();
+            if self.entries.len() != self.queue.len() || !self.entries.iter().flatten().all(|e| !e.id.is_empty() && ids.insert(&e.id)) {
+                return None;
+            }
+        }
         Some(self)
     }
 }

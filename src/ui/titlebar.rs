@@ -802,8 +802,8 @@ enum Strip {
 /// Windhawk's Mica and translucency mods extend the window's frame over all of it, and
 /// Windows then draws its own minimize, maximize and close buttons over the app's. It
 /// draws none on a window without the caption or the system menu style. Windows can't
-/// say whether something else extended the frame, so `windhawk` is whether Windhawk is in
-/// the process at all. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
+/// say whether something else extended the frame, so `windhawk` is whether a Windhawk mod
+/// is in the process. `YTM_CAPTION_FIX` tries the ways out anywhere: `caption` drops the
 /// caption (as with Windhawk), `menu` the system menu instead (the animations stay, the
 /// Alt+Space menu goes), `off` neither for Windhawk. `YTM_DROP_CAPTION=0` keeps the caption
 /// whatever this says, while `menu` keeps it anyway.
@@ -963,10 +963,11 @@ mod frame {
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
 
-    /// Whether Windhawk is in the process: it loads its engine into each program it mods.
+    /// Whether a Windhawk mod is in the process. Windhawk loads its engine into every
+    /// program, mods or not, but only a mod brings its C++ library, `libc++.whl`.
     pub fn windhawk() -> bool {
         // SAFETY: only asks whether a module is loaded, by a name that's a string constant.
-        unsafe { GetModuleHandleW(w!("windhawk.dll")).is_ok() }
+        unsafe { GetModuleHandleW(w!("libc++.whl")).is_ok() }
     }
 
     /// Windows 11, whose snap layouts show over the area a window says is its maximize

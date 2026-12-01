@@ -143,6 +143,8 @@ pub enum NpTab {
 }
 
 pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
+#[cfg(windows)]
+pub use mini::set_taskbar_callback as set_mini_taskbar_callback;
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
@@ -1965,6 +1967,7 @@ impl eframe::App for App {
                 }
             }
         }
+        self.mini.start_if_requested(ctx, self.start_hidden.is_none() && std::env::var_os("YTM_BACKGROUND").is_none());
         if let Some(on) = self.mini.take_request() {
             self.set_mini(ctx, on, now);
         }

@@ -8161,6 +8161,7 @@ dependencies = [
  "uuid 1.27.0",
  "wgpu",
  "windows 0.62.2",
+ "winit",
  "winresource",
  "wry",
  "zip",

@@ -1034,6 +1034,16 @@ async fn reuse_download(song_id: &str, for_video: Option<String>) -> Option<Path
     tokio::task::spawn_blocking(move || crate::downloads::reuse(&id, for_video.as_deref())).await.ok().flatten()
 }
 
+/// A lookup's answer, if it came within `wait`. Running out of time or the task stopping
+/// is an error, so it isn't taken for "there's none".
+async fn within<T>(wait: std::time::Duration, task: tokio::task::JoinHandle<anyhow::Result<T>>) -> anyhow::Result<T> {
+    match tokio::time::timeout(wait, task).await {
+        Ok(Ok(found)) => found,
+        Ok(Err(e)) => Err(anyhow::anyhow!("lookup stopped: {e}")),
+        Err(_) => Err(anyhow::anyhow!("not found in {wait:?}")),
+    }
+}
+
 /// Downloaded already: the song, or a music video's song version.
 pub fn is_downloaded(t: &Track) -> bool {
     crate::downloads::path(&t.id).is_some() || (t.music_video && crate::downloads::song_for(&t.id).is_some())
@@ -2465,11 +2475,17 @@ impl Backend {
     /// is downloaded (that file plays, offline too). A failed lookup isn't remembered,
     /// so the next play tries again.
     async fn song_version(&self, listed: &str, song_of: Option<&Track>, wait: std::time::Duration) -> Option<Track> {
-        let video = song_of.filter(|t| t.id == listed && t.music_video)?;
+        self.find_song_version(listed, song_of, wait).await.inspect_err(|e| log::debug!("song version of {listed}: {e:#}")).ok().flatten()
+    }
+
+    /// `song_version`, but a lookup that failed or didn't finish within `wait` is an error,
+    /// not `None`: a download saves a music video's own sound only when it has no song.
+    async fn find_song_version(&self, listed: &str, song_of: Option<&Track>, wait: std::time::Duration) -> anyhow::Result<Option<Track>> {
+        let Some(video) = song_of.filter(|t| t.id == listed && t.music_video) else { return Ok(None) };
         let clean = self.clean.load(Ordering::Relaxed);
         let id = listed.to_owned();
         if let Ok(Some(file)) = tokio::task::spawn_blocking(move || crate::downloads::playback_file(&id, true, clean)).await {
-            return file.song;
+            return Ok(file.song);
         }
         let start = std::time::Instant::now();
         // Premium gets YouTube's own pair; a search needs the video's length to be sure.
@@ -2484,7 +2500,7 @@ impl Backend {
             None => false,
         };
         if !premium && (video.duration.is_none() || video.artists.is_empty()) {
-            return None;
+            return Ok(None);
         }
         let cell = {
             let mut songs = self.songs.lock().unwrap();
@@ -2515,21 +2531,7 @@ impl Backend {
             .await
             .cloned()
         });
-        match tokio::time::timeout(wait.saturating_sub(start.elapsed()), lookup).await {
-            Ok(Ok(Ok(found))) => found,
-            Ok(Ok(Err(e))) => {
-                log::debug!("song version of {listed}: {e:#}");
-                None
-            }
-            Ok(Err(e)) => {
-                log::debug!("song version of {listed}: lookup stopped: {e}");
-                None
-            }
-            Err(_) => {
-                log::debug!("song version of {listed}: not found in {wait:?}, playing the music video");
-                None
-            }
-        }
+        within(wait.saturating_sub(start.elapsed()), lookup).await
     }
 
     /// clean: only a song that isn't explicit.
@@ -2765,11 +2767,16 @@ impl Backend {
     }
 
     /// One song of a run, behind the playing song, unless it's downloaded by now. A music
-    /// video saves its song version (with none found it isn't downloaded). True once saved.
-    /// `folder`: its album's or playlist's own, to save it in.
+    /// video saves its song version, or its own sound when it has none, as its Download
+    /// button does. A lookup that fails or runs out of time fails the song, so the next
+    /// catch-up asks again. True once saved. `folder`: its album's or playlist's own, to
+    /// save it in.
     async fn download_listed(&self, t: &Track, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<bool> {
         let (song, for_video) = match t.music_video {
-            true => (self.song_version(&t.id, Some(t), PREFETCH_SONG_WAIT).await.ok_or_else(|| anyhow::anyhow!("no song version of this music video"))?, Some(t.id.clone())),
+            true => match self.find_song_version(&t.id, Some(t), PREFETCH_SONG_WAIT).await.map_err(|e| e.context("its song version"))? {
+                Some(song) => (song, Some(t.id.clone())),
+                None => (t.clone(), None),
+            },
             false => (t.clone(), None),
         };
         // Its song is downloaded already: the video plays that file too.
@@ -3661,5 +3668,24 @@ mod compact_tests {
         assert_eq!(compact(999_960_000), "1B");
         assert_eq!(compact(3_600_000_000), "3.6B");
         assert_eq!(compact(1_234_000_000_000), "1234B");
+    }
+}
+
+#[cfg(test)]
+mod song_lookup_tests {
+    use super::within;
+    use std::time::Duration;
+
+    #[tokio::test]
+    async fn a_lookup_that_fails_or_runs_out_of_time_isnt_taken_for_none() {
+        let wait = Duration::from_secs(5);
+        assert_eq!(within(wait, tokio::spawn(async { anyhow::Ok(None::<u8>) })).await.unwrap(), None);
+        assert_eq!(within(wait, tokio::spawn(async { anyhow::Ok(Some(1u8)) })).await.unwrap(), Some(1));
+        assert!(within(wait, tokio::spawn(async { Err::<Option<u8>, _>(anyhow::anyhow!("offline")) })).await.is_err());
+        let slow = tokio::spawn(std::future::pending::<anyhow::Result<Option<u8>>>());
+        assert!(within(Duration::ZERO, slow).await.is_err());
+        let stopped = tokio::spawn(std::future::pending::<anyhow::Result<Option<u8>>>());
+        stopped.abort();
+        assert!(within(wait, stopped).await.is_err());
     }
 }

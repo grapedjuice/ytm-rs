@@ -193,28 +193,26 @@ impl App {
         if self.explicit_hidden(&t) {
             return;
         }
-        // Taken before the song starts: its autoplay top-up would ask for the song's own
-        // radio, and this one, a list's mix, wouldn't be asked for.
-        let pending = std::mem::replace(&mut self.radio_pending, true);
         // Radio from the song playing: it goes on playing, and the radio replaces what
         // was to come, as YouTube Music's Start radio does. Clicking its card (which
         // starts a song's radio) does the same rather than starting it over.
         let seed = if self.playing_song().is(&t.id) {
-            let Some(cur) = self.queue.keep_current() else {
-                self.radio_pending = pending;
-                return;
-            };
+            let Some(cur) = self.queue.keep_current() else { return };
             super::jam::queue_replaced(self);
             self.queue_source = None;
             cur
         } else {
             self.queue_source = None;
+            // Marked before the song starts, so its autoplay top-up doesn't ask for the
+            // song's own radio in place of a list's mix.
+            self.radio_pending = Some((t.id.clone(), mix.clone()));
             self.play_for_radio(t.clone());
             t
         };
-        if !pending {
-            self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix });
-        }
+        // Asked for even with a top-up still on its way, whose answer is then dropped: it
+        // was for the queue this one replaces, and may be the song's radio, not the mix.
+        self.radio_pending = Some((seed.id.clone(), mix.clone()));
+        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix });
     }
 
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
@@ -635,10 +633,10 @@ impl App {
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
     /// coming in goes first.
     pub(super) fn top_up(&mut self) {
-        if self.autoplay && !self.radio_pending && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
+        if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
-            self.radio_pending = true;
+            self.radio_pending = Some((t.id.clone(), None));
             self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false, mix: None });
         }
     }

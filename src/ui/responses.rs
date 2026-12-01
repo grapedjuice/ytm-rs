@@ -453,7 +453,7 @@ impl App {
             }
             // Smart shuffle's: only the latest one asked for, while the queue is still
             // shuffled with that song playing. Never autoplay's, which adds to the end.
-            Resp::Radio { seed, tracks, smart: true } => {
+            Resp::Radio { seed, tracks, smart: true, .. } => {
                 if self.smart_seed.as_ref() == Some(&seed) {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
@@ -461,8 +461,12 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, tracks, smart: false } => {
-                self.radio_pending = false;
+            Resp::Radio { seed, tracks, smart: false, mix } => {
+                // A radio asked for since (`start_radio`) replaced this one.
+                if self.radio_pending.as_ref().is_none_or(|(s, m)| *s != seed || *m != mix) {
+                    return;
+                }
+                self.radio_pending = None;
                 // For a queue since replaced: the one playing now gets its own.
                 if !self.queue.entries.iter().any(|e| e.track.id == seed) {
                     self.top_up();
@@ -1107,7 +1111,7 @@ impl App {
         self.load_failed |= self.page_waiting();
         self.loading = false;
         self.home_loading = false;
-        self.radio_pending = false;
+        self.radio_pending = None;
         if let Some(h) = &mut self.home {
             h.loading_more = None;
             h.picks_loading = false;

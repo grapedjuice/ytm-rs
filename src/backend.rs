@@ -550,7 +550,8 @@ pub enum Resp {
     /// `None`: there's no cover to take colours from (the song has none, or it couldn't
     /// be fetched).
     Art { key: String, art: Option<Art> },
-    Radio { seed: String, tracks: Vec<Track>, smart: bool },
+    /// `mix`: the one asked for, whether or not it was made.
+    Radio { seed: String, tracks: Vec<Track>, smart: bool, mix: Option<String> },
     /// A comments response (`Req::Comments`, `CommentsPage` or `CommentAction`) by its tag;
     /// `None`: it failed.
     CommentsPage { token: String, page: Option<serde_json::Value> },
@@ -1581,12 +1582,12 @@ impl Backend {
                         }),
                         None => Vec::new(),
                     };
-                    let mix = mix.filter(|_| !tracks.is_empty());
+                    let made = mix.as_ref().filter(|_| !tracks.is_empty());
+                    log::info!("radio for {from}{}: {} songs", made.map(|m| format!(" from {m}")).unwrap_or_default(), tracks.len());
                     if tracks.is_empty() {
                         tracks = self.radio(from, None, me).await?;
                     }
-                    log::info!("radio for {from}{}: {} songs", mix.map(|m| format!(" from {m}")).unwrap_or_default(), tracks.len());
-                    Resp::Radio { seed, tracks, smart }
+                    Resp::Radio { seed, tracks, smart, mix }
                 }
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {

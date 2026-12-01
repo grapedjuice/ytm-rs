@@ -92,7 +92,8 @@ pub enum Req {
     /// Radio seeded from a track (`seed`, its id); appended to the queue. `song_of`: the
     /// track, when it's a music video to play as its song: the song's radio is asked for.
     /// `mix`: a list's own mix to take the radio from instead of the seed's (see `ytm::radio`).
-    Radio { seed: String, song_of: Option<Track>, smart: bool, mix: Option<String> },
+    /// `ask`: which ask it is, given back with the answer (`Resp::Radio`, `RadioFailed`).
+    Radio { seed: String, song_of: Option<Track>, smart: bool, mix: Option<String>, ask: u64 },
     /// A song's first page of comments (now playing's Comments panel).
     Comments { video_id: String },
     /// Related songs, playlists, and artists for a song (now playing's Related panel).
@@ -550,8 +551,11 @@ pub enum Resp {
     /// `None`: there's no cover to take colours from (the song has none, or it couldn't
     /// be fetched).
     Art { key: String, art: Option<Art> },
-    /// `mix`: the one asked for, whether or not it was made.
-    Radio { seed: String, tracks: Vec<Track>, smart: bool, mix: Option<String> },
+    /// `ask`: the request's (`Req::Radio`).
+    Radio { seed: String, tracks: Vec<Track>, smart: bool, ask: u64 },
+    /// The radio asked for as `ask` (not a smart shuffle's) failed, or its answer was
+    /// dropped: sent after the error, so autoplay may ask again.
+    RadioFailed { ask: u64 },
     /// A comments response (`Req::Comments`, `CommentsPage` or `CommentAction`) by its tag;
     /// `None`: it failed.
     CommentsPage { token: String, page: Option<serde_json::Value> },
@@ -1276,6 +1280,10 @@ impl Backend {
             Req::ArtistReleases { id, asked, shelf, .. } => Some((id.clone(), *asked, *shelf)),
             _ => None,
         };
+        let radio_ask = match &req {
+            Req::Radio { smart: false, ask, .. } => Some(*ask),
+            _ => None,
+        };
         // A subscribe always answers as `Resp::Subscribed`, which lets the next one go.
         let subscribe = match &req {
             Req::Subscribe { channel_id, on } => Some((channel_id.clone(), *on)),
@@ -1334,9 +1342,13 @@ impl Backend {
                 let _ = this.tx.send(Resp::ArtistReleases { id, asked, shelf, page: None });
                 this.wake();
             }
-            if resp.is_some() || kept.is_some() {
+            let radio_failed = radio_ask.filter(|_| !matches!(resp, Some(Resp::Radio { .. })));
+            if resp.is_some() || kept.is_some() || radio_failed.is_some() {
                 if let Some(resp) = resp {
                     let _ = this.tx.send(resp);
+                }
+                if let Some(ask) = radio_failed {
+                    let _ = this.tx.send(Resp::RadioFailed { ask });
                 }
                 if let Some(kept) = kept {
                     let _ = this.tx.send(Resp::KeptDownloadChecked(kept));
@@ -1569,7 +1581,7 @@ impl Backend {
                     });
                     Resp::Art { key, art }
                 }
-                Req::Radio { seed, song_of, smart, mix } => {
+                Req::Radio { seed, song_of, smart, mix, ask } => {
                     // A music video's radio is music videos; its song's is songs, as from the
                     // song itself. The lookup is shared with its play's (one per video).
                     let song = self.song_version(&seed, song_of.as_ref(), PREFETCH_SONG_WAIT).await;
@@ -1587,7 +1599,7 @@ impl Backend {
                     if tracks.is_empty() {
                         tracks = self.radio(from, None, me).await?;
                     }
-                    Resp::Radio { seed, tracks, smart, mix }
+                    Resp::Radio { seed, tracks, smart, ask }
                 }
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {

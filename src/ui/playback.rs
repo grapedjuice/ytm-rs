@@ -205,14 +205,20 @@ impl App {
             self.queue_source = None;
             // Marked before the song starts, so its autoplay top-up doesn't ask for the
             // song's own radio in place of a list's mix.
-            self.radio_pending = Some((t.id.clone(), mix.clone()));
+            self.radio_pending = Some(self.radio_asks + 1);
             self.play_for_radio(t.clone());
             t
         };
         // Asked for even with a top-up still on its way, whose answer is then dropped: it
         // was for the queue this one replaces, and may be the song's radio, not the mix.
-        self.radio_pending = Some((seed.id.clone(), mix.clone()));
-        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix });
+        self.ask_radio(seed, mix);
+    }
+
+    /// Ask for `seed`'s radio (or `mix`'s) for the queue, as the one now awaited.
+    fn ask_radio(&mut self, seed: Track, mix: Option<String>) {
+        self.radio_asks += 1;
+        self.radio_pending = Some(self.radio_asks);
+        self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
     }
 
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
@@ -237,7 +243,7 @@ impl App {
         }
         let Some(t) = self.current().cloned() else { return };
         self.smart_seed = Some(t.id.clone());
-        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None });
+        self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
     }
 
     /// The queue was replaced (`played`): its song starts.
@@ -636,8 +642,7 @@ impl App {
         if self.autoplay && self.radio_pending.is_none() && !self.jam.guest() && self.queue.fill.is_none() && self.queue.at_end() && self.queue.repeat != Repeat::All
             && let Some(t) = self.current().cloned()
         {
-            self.radio_pending = Some((t.id.clone(), None));
-            self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false, mix: None });
+            self.ask_radio(t, None);
         }
     }
 

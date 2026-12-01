@@ -461,9 +461,9 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, tracks, smart: false, mix } => {
+            Resp::Radio { seed, tracks, smart: false, ask } => {
                 // A radio asked for since (`start_radio`) replaced this one.
-                if self.radio_pending.as_ref().is_none_or(|(s, m)| *s != seed || *m != mix) {
+                if self.radio_pending != Some(ask) {
                     return;
                 }
                 self.radio_pending = None;
@@ -481,6 +481,10 @@ impl App {
                 } else if !self.buffering {
                     self.prefetch_next();
                 }
+            }
+            // Its error is shown already.
+            Resp::RadioFailed { ask } => {
+                self.radio_pending.take_if(|p| *p == ask);
             }
             Resp::Link { link, to: LinkUse::Preview, found } => {
                 if crate::link::parse(&self.search_text).as_ref() == Some(&link) {
@@ -1111,7 +1115,6 @@ impl App {
         self.load_failed |= self.page_waiting();
         self.loading = false;
         self.home_loading = false;
-        self.radio_pending = None;
         if let Some(h) = &mut self.home {
             h.loading_more = None;
             h.picks_loading = false;

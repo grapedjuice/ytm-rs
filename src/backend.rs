@@ -2760,11 +2760,14 @@ impl Backend {
     }
 
     /// One song of a run, behind the playing song, unless it's downloaded by now. A music
-    /// video saves its song version (with none found it isn't downloaded). True once saved.
-    /// `folder`: its album's or playlist's own, to save it in.
+    /// video saves its song version, or with none found its own sound, as its Download
+    /// button does. True once saved. `folder`: its album's or playlist's own, to save it in.
     async fn download_listed(&self, t: &Track, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<bool> {
         let (song, for_video) = match t.music_video {
-            true => (self.song_version(&t.id, Some(t), PREFETCH_SONG_WAIT).await.ok_or_else(|| anyhow::anyhow!("no song version of this music video"))?, Some(t.id.clone())),
+            true => match self.song_version(&t.id, Some(t), PREFETCH_SONG_WAIT).await {
+                Some(song) => (song, Some(t.id.clone())),
+                None => (t.clone(), None),
+            },
             false => (t.clone(), None),
         };
         // Its song is downloaded already: the video plays that file too.

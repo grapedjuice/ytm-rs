@@ -1708,15 +1708,6 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 /// How far above the player bar's progress line, along its top edge, a press still grabs it.
 const SEEK_LIP: f32 = 6.0;
 
-/// The part of the strip above the progress line that the narrow window's floating queue
-/// leaves showing: the wider side of it, None if it's all covered.
-fn visible_lip(lip: Rect, queue: Option<Rect>) -> Option<Rect> {
-    let Some(q) = queue.filter(|q| q.intersects(lip)) else { return Some(lip) };
-    let left = Rect::from_min_max(lip.min, pos2(q.left().min(lip.right()), lip.bottom()));
-    let right = Rect::from_min_max(pos2(q.right().max(lip.left()), lip.top()), lip.max);
-    [left, right].into_iter().filter(|r| r.width() > 0.0).max_by(|a, b| a.width().total_cmp(&b.width()))
-}
-
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
@@ -1817,12 +1808,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Neither is kept on screen: egui would move the area up to fit its first guess at a size,
     // and it would go on covering the page that far above (see `widgets::pointer_on`).
     let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP), pos2(track_rect.right(), edge_y));
-    let lip_resp = (!above && !at_bottom && total > 0.0).then(|| visible_lip(lip, app.queue_float)).flatten().map(|lip| {
+    let lip_resp = (!above && !at_bottom && total > 0.0).then(|| {
         let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
-        // Over now playing the bar has a layer of its own, kept above the sheet: so is this,
-        // or the sheet would take the press.
+        // Kept above what can be over the page there, or it would take the press: now playing
+        // (the bar has a layer of its own over it then, kept above the sheet), or the narrow
+        // window's floating queue, whose bottom edge is empty padding above the bar.
         if ui.layer_id().order == egui::Order::Middle {
             ui.ctx().set_sublayer(super::nowplaying::layer(), area.response.layer_id);
+        } else if app.queue_float.is_some() {
+            ui.ctx().set_sublayer(super::queue_float_layer(), area.response.layer_id);
         }
         area.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
@@ -2893,22 +2887,6 @@ mod tests {
         assert_eq!(load_anim_speed(Some(save_anim_speed(2.5))), 2.5);
         assert_eq!(load_anim_speed(Some("1000".into())), 4.0);
         assert_eq!(load_anim_speed(None), 1.0);
-    }
-
-    /// The narrow window's queue over part of the strip above the progress line leaves the
-    /// rest of it: the wider side, none when it's all covered.
-    #[test]
-    fn the_queue_trims_the_strip_above_the_line_to_what_shows() {
-        use egui::{Rect, pos2};
-        let lip = Rect::from_min_max(pos2(0.0, 534.0), pos2(800.0, 540.0));
-        assert_eq!(super::visible_lip(lip, None), Some(lip));
-        // Elsewhere on screen: untouched.
-        assert_eq!(super::visible_lip(lip, Some(Rect::from_min_max(pos2(500.0, 0.0), pos2(800.0, 500.0)))), Some(lip));
-        // Over its right end, down to the bar.
-        let queue = Rect::from_min_max(pos2(560.0, 60.0), pos2(800.0, 538.0));
-        assert_eq!(super::visible_lip(lip, Some(queue)), Some(Rect::from_min_max(pos2(0.0, 534.0), pos2(560.0, 540.0))));
-        // All of it.
-        assert_eq!(super::visible_lip(lip, Some(Rect::from_min_max(pos2(-10.0, 0.0), pos2(900.0, 560.0)))), None);
     }
 
     /// Off by default, the search box stays beside the navigation buttons with no leading gap.

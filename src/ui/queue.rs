@@ -526,15 +526,14 @@ impl Queue {
 
     /// Radio songs for `seed` join the end, without the seed or songs already queued.
     /// Returns whether the song playing was the last one.
-    /// The album a song names when asked, for its copies in the queue that have none: one
-    /// from its card, whose menus then had no Go to album.
-    pub fn name_album(&mut self, id: &str, album: crate::model::Link) {
-        for e in self.entries.iter_mut().filter(|e| e.track.id == id && e.track.album.is_none()) {
-            e.track.album = Some(album.clone());
-        }
-    }
-
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
+        // The radio names its seed's album: a song started from its card had none, so its
+        // menus had no Go to album, and nothing showed it.
+        if let Some(album) = tracks.iter().find(|t| t.id == seed).and_then(|t| t.album.clone()) {
+            for e in self.entries.iter_mut().filter(|e| e.track.id == seed && e.track.album.is_none()) {
+                e.track.album = Some(album.clone());
+            }
+        }
         let have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
         let was_at_end = self.at_end();
         let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
@@ -1050,16 +1049,19 @@ mod tests {
     }
 
     #[test]
-    fn a_song_without_an_album_takes_the_one_it_names_when_asked() {
+    fn radio_gives_its_seed_the_album_a_song_card_left_out() {
         use crate::model::Link;
-        let link = |name: &str, id: &str| Link { name: name.into(), id: Some(id.into()) };
         let mut q = queue(&["seed", "a"], 0, Repeat::Off);
-        q.name_album("seed", link("Odyssey", "MPREb_83fMW9gQPxu"));
-        assert_eq!(q.current().unwrap().album, Some(link("Odyssey", "MPREb_83fMW9gQPxu")));
-        assert_eq!(q.entries[1].track.album, None);
+        let mut seed = track("seed");
+        seed.album = Some(Link { name: "Odyssey".into(), id: Some("MPREb_83fMW9gQPxu".into()) });
+        q.add_radio("seed", vec![seed, track("b")]);
+        assert_eq!(q.current().unwrap().album.as_ref().and_then(|a| a.id.as_deref()), Some("MPREb_83fMW9gQPxu"));
+        assert_eq!(ids(&q), ["seed", "a", "b"]);
         // An album it already had stays.
-        q.name_album("seed", link("Other", "MPREb_other"));
-        assert_eq!(q.current().unwrap().album, Some(link("Odyssey", "MPREb_83fMW9gQPxu")));
+        let mut other = track("seed");
+        other.album = Some(Link { name: "Other".into(), id: Some("MPREb_other".into()) });
+        q.add_radio("seed", vec![other]);
+        assert_eq!(q.current().unwrap().album.as_ref().map(|a| a.name.as_str()), Some("Odyssey"));
     }
 
     #[test]

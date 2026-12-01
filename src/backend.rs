@@ -69,8 +69,6 @@ pub enum Req {
     /// The queue another device left off with (YouTube Music's own cross-device queue).
     ServerQueue,
     SongRating { video_id: String, round: u64 },
-    /// The album of a song playing without one (one from its card), as the song names it.
-    SongAlbum(String),
     /// Upload audio files to the account's library.
     Upload(Vec<PathBuf>),
     /// Save a song's audio to the downloads folder. `for_video`: the music video it's the
@@ -177,7 +175,6 @@ impl Req {
             Req::SwitchChannel { .. } => crate::tr!("backend-channel-switch"),
             Req::ServerQueue => crate::tr!("ui-queue"),
             Req::SongRating { .. } => crate::tr!("backend-rating"),
-            Req::SongAlbum(_) => crate::tr!("player-go-to-album"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
             Req::Lyrics(_) => crate::tr!("settings-lyrics"),
@@ -217,7 +214,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::SongAlbum(_) | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
     }
 }
 
@@ -560,8 +557,6 @@ pub enum Resp {
     Disliked { video_id: String, skip_generation: Option<u64>, ok: bool },
     RatingRemoved { video_id: String, was_disliked: bool, ok: bool },
     SongRating { video_id: String, round: u64, rating: Option<ytm::SongRating> },
-    /// `Req::SongAlbum`'s answer: `None` when the song names none, or it couldn't be asked.
-    SongAlbum { id: String, album: Option<model::Link> },
     /// A run of likes or unlikes: `taken` just went through, `done` of `total` tried.
     LikeProgress { taken: Vec<String>, done: usize, total: usize, like: bool },
     /// The songs YouTube Music took, and the ones it refused.
@@ -1461,16 +1456,6 @@ impl Backend {
                         Err(_) => None,
                     };
                     Resp::SongRating { video_id, round, rating }
-                }
-                Req::SongAlbum(id) => {
-                    let album = match ytm::song(api, &id, me).await {
-                        Ok(song) => song.and_then(|s| s.album).filter(|a| a.id.is_some()),
-                        Err(e) => {
-                            log::debug!("album of {id}: {e:#}");
-                            None
-                        }
-                    };
-                    Resp::SongAlbum { id, album }
                 }
                 Req::Upload(files) => self.upload(&files).await?,
                 Req::Lyrics(track) => {

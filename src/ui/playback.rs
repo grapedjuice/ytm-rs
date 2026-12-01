@@ -581,12 +581,6 @@ impl App {
     /// with the listed track's art (what the app shows too).
     pub(super) fn show_in_media(&mut self, shown: &Track) {
         let Some(track) = self.current().cloned() else { return };
-        // Every song that starts comes through here. One without an album (from its card,
-        // which names none) has it asked for, for its menus' Go to album and these controls.
-        // Not a video's or an upload's: those have none to find.
-        if track.album.is_none() && !track.video && crate::ytm::upload_entity(&track.id).is_none() {
-            self.backend.request(Req::SongAlbum(track.id.clone()));
-        }
         let Some(m) = &mut self.media else { return };
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);

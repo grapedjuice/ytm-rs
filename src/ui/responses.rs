@@ -576,16 +576,6 @@ impl App {
                 }
             }
             Resp::SongRating { video_id, round, rating } => self.ratings.finish(video_id, round, rating, now),
-            Resp::SongAlbum { id, album: Some(album) } => {
-                self.queue.name_album(&id, album);
-                // The media controls show the album too, now there is one.
-                if self.current_id() == Some(id.as_str())
-                    && let Some(t) = self.current().cloned()
-                {
-                    self.show_in_media(&t);
-                }
-            }
-            Resp::SongAlbum { album: None, .. } => {}
             Resp::QuickPicksMore { seed, tracks } => {
                 if let Some(h) = &mut self.home {
                     h.picks_loading = false;

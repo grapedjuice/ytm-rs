@@ -834,17 +834,19 @@ struct Grab {
 }
 
 /// How far a playlist's name at `width` runs past one line in the sidebar: none, or a
-/// second line's height. Kept per name until the width changes, since the sidebar sizes
-/// every playlist's row each frame, even the ones scrolled out of sight. A theme with
-/// another font has its own.
+/// second line's height. Kept per name until the width, the font or the screen's scale
+/// changes, since the sidebar sizes every playlist's row each frame, even the ones
+/// scrolled out of sight.
 fn title_extra(ui: &Ui, title: &str, width: f32) -> f32 {
-    type Extras = (u32, std::collections::HashMap<String, f32>);
+    type Extras = ((u32, u32, u32), std::collections::HashMap<String, f32>);
     let font = theme::semibold(13.5);
     let id = egui::Id::unique("sidebar-title-extra").with(&font);
+    let key = (width.to_bits(), ui.pixels_per_point().to_bits(), theme::fonts_generation());
     let known = ui.data_mut(|d| {
-        let (w, extras) = d.get_temp_mut_or_default::<Extras>(id);
-        if *w != width.to_bits() {
-            *w = width.to_bits();
+        let (k, extras) = d.get_temp_mut_or_default::<Extras>(id);
+        // Names since renamed or removed are let go now and then.
+        if *k != key || extras.len() > 1000 {
+            *k = key;
             extras.clear();
         }
         extras.get(title).copied()

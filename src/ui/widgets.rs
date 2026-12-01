@@ -135,8 +135,10 @@ pub fn galley_wrapped_based(
     // letters (لا is two letters in one glyph), so cutting the text by them split words.
     let measure = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x);
     // A word too wide for a row of its own is cut short, as one line is (`rtl_fit`),
-    // rather than running past the edge.
-    let rows_text: Vec<String> = wrap_rows(text, width, rows, measure).into_iter().map(|r| if measure(&r) > width { rtl_fit(ui, &r, &font, width) } else { r }).collect();
+    // rather than running past the edge. Not where every row shows (lyrics): there it
+    // stays whole.
+    let fit = |r: String| if rows != usize::MAX && measure(&r) > width { rtl_fit(ui, &r, &font, width) } else { r };
+    let rows_text: Vec<String> = wrap_rows(text, width, rows, measure).into_iter().map(fit).collect();
     let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
     ui.fonts_mut(|f| f.layout_job(crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))))
 }

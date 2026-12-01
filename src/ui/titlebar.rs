@@ -804,7 +804,8 @@ pub fn set_view(ns_view: *mut std::ffi::c_void) {
 mod mac {
     use std::sync::atomic::{AtomicPtr, Ordering};
 
-    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2::{MainThreadMarker, Message};
     use objc2::runtime::{AnyClass, NSObjectProtocol};
     use objc2_app_kit::{NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
     use objc2_foundation::{NSClassFromString, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
@@ -873,7 +874,7 @@ mod mac {
             // ended up inside the window — the window's top edge showing above it as a
             // dark gap, and the strip's own top edge reading as the bright hairline
             // through the app's top row (#383).
-            return move_lights(&holder, dx, down) > 0;
+            return move_lights(&holder, dx, down);
         }
         // The buttons' bar and what holds it, moved as one: the buttons' highlight while
         // the pointer is over them moves with them. Moving the buttons inside it left
@@ -884,9 +885,7 @@ mod mac {
         true
     }
 
-    /// The macOS major version, e.g. 26 on Tahoe. Foundation's `NSProcessInfo` isn't
-    /// asked for in this crate's dependencies, but its bindings are here all the same:
-    /// another dependency enables the Foundation feature they come with.
+    /// The macOS major version, e.g. 26 on Tahoe.
     fn macos_major() -> isize {
         NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
     }
@@ -896,40 +895,59 @@ mod mac {
     /// that holds them. The bar and the container above it stay at the window's top
     /// edge, where macOS laid them out: moving the whole chrome displaced the strip
     /// into the window, leaving the window's top edge showing, and the strip's own
-    /// top read as the bright hairline there (#383). The widgets are matched by their
-    /// exact classes — a match on "ThemeWidget" alone would catch the hosted view
-    /// inside each of them too ("…ThemeWidgetView…"), which must not move with them.
-    /// How many moved.
-    fn move_lights(holder: &NSView, dx: f64, down: f64) -> usize {
+    /// top read as the bright hairline there (#383). All three move or none do: with
+    /// one missing they'd never line up, so the others would move again on every sync.
+    /// Whether they moved.
+    fn move_lights(holder: &NSView, dx: f64, down: f64) -> bool {
         let names = ["_NSThemeCloseWidget", "_NSThemeWidget", "_NSThemeZoomWidget"];
         let classes: Vec<&AnyClass> = names.iter().filter_map(|name| NSClassFromString(&NSString::from_str(name))).collect();
-        if classes.len() != names.len() {
+        let mut widgets = Vec::new();
+        let lights = match classes[..] {
+            [close, mini, zoom] => {
+                find_lights(holder, &classes, &mut widgets);
+                let pick = |f: &dyn Fn(&NSView) -> bool| widgets.iter().find(|w| f(w));
+                // Minimize's class may be the other two's superclass: it's the one that's neither.
+                [
+                    pick(&|w| w.isKindOfClass(close)),
+                    pick(&|w| w.isKindOfClass(mini) && !w.isKindOfClass(close) && !w.isKindOfClass(zoom)),
+                    pick(&|w| w.isKindOfClass(zoom)),
+                ]
+            }
+            _ => [None; 3],
+        };
+        let [Some(close), Some(mini), Some(zoom)] = lights else {
             // Once: a macOS that renamed these classes must not spam the log on every sync while mispositioned.
-            WARN_ONCE.call_once(|| log::warn!("title bar: {} of the traffic lights' {} classes found", classes.len(), names.len()));
+            WARN_ONCE.call_once(|| log::warn!("title bar: the traffic lights weren't all found, so they stay where macOS put them"));
+            return false;
+        };
+        for light in [close, mini, zoom] {
+            move_light(light, dx, down);
         }
-        move_lights_below(holder, &classes, dx, down)
+        true
     }
 
-    /// Move every traffic light at or below `view`, counting them.
-    fn move_lights_below(view: &NSView, classes: &[&AnyClass], dx: f64, down: f64) -> usize {
-        let mut moved = 0;
+    /// The traffic lights' widgets at or below `view`, the outermost match only: a view
+    /// inside a widget that matches too (one of its own hosted views) would move twice.
+    fn find_lights(view: &NSView, classes: &[&AnyClass], out: &mut Vec<Retained<NSView>>) {
         if classes.iter().any(|class| view.isKindOfClass(class)) {
-            // SAFETY: AppKit's own views, kept alive by the window for as long as this runs.
-            if let Some(bar) = unsafe { view.superview() } {
-                let f = view.frame();
-                // Down counts from the top, but the frame's y runs whichever way the
-                // bar's own coordinates do.
-                let h = bar.frame().size.height;
-                let top = if bar.isFlipped() { f.origin.y } else { h - f.origin.y - f.size.height } + down;
-                let y = if bar.isFlipped() { top } else { h - f.size.height - top };
-                view.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
-                moved = 1;
-            }
+            out.push(view.retain());
+            return;
         }
         for sub in view.subviews().iter() {
-            moved += move_lights_below(&sub, classes, dx, down);
+            find_lights(&sub, classes, out);
         }
-        moved
+    }
+
+    fn move_light(view: &NSView, dx: f64, down: f64) {
+        // SAFETY: AppKit's own views, kept alive by the window for as long as this runs.
+        let Some(bar) = (unsafe { view.superview() }) else { return };
+        let f = view.frame();
+        // Down counts from the top, but the frame's y runs whichever way the bar's own
+        // coordinates do.
+        let h = bar.frame().size.height;
+        let top = if bar.isFlipped() { f.origin.y } else { h - f.origin.y - f.size.height } + down;
+        let y = if bar.isFlipped() { top } else { h - f.size.height - top };
+        view.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
     }
 
     /// Change the window's style, the app's area kept the size it was: the strip coming

@@ -942,6 +942,34 @@ fn refresh_button(ui: &mut Ui) -> egui::Response {
     resp
 }
 
+/// Leading space before the search box and its width: `(lead, width)`.
+///
+/// Off, the box sits beside the navigation controls. On, it centers in `row` (or within the
+/// capsule when `capsule_px` is set), clamped between `left_edge` and the right-side controls
+/// so nothing overlaps on narrow windows.
+fn search_box_layout(
+    row: egui::Rangef,
+    left_edge: f32,
+    reserve: f32,
+    width_range: (f32, f32),
+    capsule_px: Option<f32>,
+    centered: bool,
+) -> (f32, f32) {
+    let (narrowest, max_px) = width_range;
+    let widest = max_px.max(narrowest);
+    if !centered {
+        let avail = (row.max - left_edge).max(0.0);
+        return (0.0, (avail - reserve).clamp(narrowest, widest));
+    }
+    let span_max = capsule_px.map_or(row.max, |max| (row.min + max).min(row.max));
+    let right_limit = capsule_px.map_or(row.max - reserve, |max| (row.max - reserve).min(row.min + max - 16.0));
+    let width = (right_limit - left_edge).clamp(narrowest, widest);
+    let ideal_left = (row.min + span_max) * 0.5 - width * 0.5;
+    let max_left = (right_limit - width).max(left_edge);
+    let box_left = ideal_left.clamp(left_edge, max_left);
+    (box_left - left_edge, width)
+}
+
 pub fn top_bar(app: &mut App, ui: &mut Ui) {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
@@ -1030,7 +1058,17 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
         let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
-        let width = (ui.available_width() - reserve).clamp(narrowest, sl.max_px.max(narrowest));
+        let (lead, width) = search_box_layout(
+            ui.max_rect().x_range(),
+            ui.cursor().left(),
+            reserve,
+            (narrowest, sl.max_px),
+            tb.capsule_px,
+            app.centered_search_bar,
+        );
+        if lead > 0.0 {
+            ui.add_space(lead);
+        }
         // Anywhere on the pill focuses the box, not just on the text area inside it.
         let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
@@ -1226,9 +1264,10 @@ fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, rad
 pub fn suggestions(app: &mut App, ctx: &egui::Context) {
     let Some(rect) = app.search_rect else { return };
     // Through a press on a remove button too: its release briefly takes the box's focus.
-    let show = (app.search_focused || app.forget_held) && suggesting_any(app) && !app.np_open;
+    let show = (app.search_focused || app.forget_held || app.search_menu) && suggesting_any(app) && !app.np_open;
     let t = theme::anim_bool(ctx, "suggest-open", show, 0.15);
     if t <= 0.0 {
+        app.search_menu = false;
         return;
     }
     let sl = &app.look().app.search_look;
@@ -1282,6 +1321,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         Some(s) => _ = d.insert_temp(shown, s),
                         None => _ = d.remove_temp::<(usize, i32)>(shown),
                     });
+                    // Until a suggested row's menu shows it's open.
+                    app.search_menu = false;
                     // Each query's list starts at its top.
                     egui::ScrollArea::vertical().id_salt(("suggestions", app.search_text.trim())).max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                         if let Some(link) = link::parse(&app.search_text) {
@@ -1335,7 +1376,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                 icon_at(ui, x.center(), icon::TRASH_2, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), xh));
                                 // On the press, and one per press: the next row's button slides
                                 // under the held pointer.
-                                if (xr.is_pointer_button_down_on() || xr.clicked()) && !app.forget_held {
+                                if pick(&xr) && !app.forget_held {
                                     app.forget_held = true;
                                     // One still folding away is done.
                                     if let Some((t, _)) = app.forgetting.take() {
@@ -1349,8 +1390,7 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     app.backend.request(crate::backend::Req::ForgetSearch(token));
                                 }
                             }
-                            // Pointer-down, not click: the text box loses focus (hiding this) first.
-                            if resp.is_pointer_button_down_on() || resp.clicked() {
+                            if pick(&resp) {
                                 app.suggestions = Default::default();
                                 app.search_focused = false;
                                 app.actions.push(Action::Go(Page::Search(term)));
@@ -1416,11 +1456,16 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
             named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand)
         }
     };
-    // Pointer-down, as for the terms: the text box loses focus (hiding this) first.
-    if resp.is_pointer_button_down_on() || resp.clicked() {
+    if pick(&resp) {
         app.search_focused = false;
         app.actions.push(Action::OpenLink(link, ui.input(|i| i.modifiers.shift)));
     }
+}
+
+/// Whether a row of the dropdown is picked: on the main button's press, not its click, as the
+/// text box loses its focus (hiding this) on the release first. A right-click picks nothing.
+fn pick(resp: &egui::Response) -> bool {
+    resp.clicked() || (resp.is_pointer_button_down_on() && resp.ctx.input(|i| i.pointer.primary_down()))
 }
 
 /// A row of the dropdown: a card's art and title, with `line` under it.
@@ -1441,7 +1486,8 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
 }
 
 /// Under the search terms, the songs, videos, artists and albums the typed words most
-/// likely mean, with their art: a song or video plays, an artist or album opens.
+/// likely mean, with their art: a song or video plays, an artist or album opens. A right-click
+/// opens the menu its card has.
 fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     let hits = app.suggestions.2.clone();
     if hits.is_empty() {
@@ -1454,18 +1500,37 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 9.0), Sense::hover());
         ui.painter().hline(r.x_range().shrink(12.0), r.center().y, egui::Stroke::new(1.0, theme::glass(0.08)));
     }
+    // Whether a pick from a row's menu opens a page or a dialog.
+    let mut acted = None;
     for (j, c) in hits.into_iter().enumerate() {
         let resp = hit_row(ui, item_radius, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
-        // Pointer-down, as for the terms: the text box loses focus (hiding this) first.
-        if resp.is_pointer_button_down_on() || resp.clicked() {
+        if pick(&resp) {
             app.suggestions = Default::default();
             app.search_focused = false;
             app.actions.push(Action::Open(c.target));
             break;
         }
+        let liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+        let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
+        let before = app.actions.len();
+        app.search_menu |= widgets::right_click_menu(&resp).close_behavior(behavior).show(|ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
+        if app.actions.len() > before {
+            acted = Some(app.actions[before..].iter().any(|a| matches!(a, Action::Open(_) | Action::Go(_) | Action::AddToPlaylist(_))));
+        }
+    }
+    match acted {
+        // As a pick from the list would.
+        Some(true) => {
+            app.suggestions = Default::default();
+            app.search_focused = false;
+            app.search_menu = false;
+        }
+        // The click on the menu was outside the box, which took its focus: the list stays.
+        Some(false) => app.search_refocus = true,
+        None => {}
     }
 }
 
@@ -1533,13 +1598,31 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     player_bar(app, &mut bar, now);
 }
 
-/// The player bar's speed button: the speed it's at, lit (with the dot under it) when
-/// it isn't 1× (or it's transposed). Opens sliders for the speed and the transpose.
-fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32, dot_floor: f32) {
+/// What's off normal, as the tooltip lists it: "1.25×", "+2 semitones", "Reverb 40%".
+fn tempo_parts(speed: f32, transpose: i32, reverb: u8) -> impl Iterator<Item = String> {
+    use super::pages as p;
+    [
+        ((speed - 1.0).abs() > 0.001).then(|| p::times(speed)),
+        (transpose != 0).then(|| crate::tr!("player-pitch-semitones", pitch = p::semitones(transpose), count = transpose.abs())),
+        (reverb > 0).then(|| crate::tr!("player-reverb-amount", percent = reverb)),
+    ].into_iter().flatten()
+}
+
+/// The player bar's speed button: an icon, lit (with the dot under it) when the speed,
+/// pitch or reverb isn't normal, and its tooltip says what's set. Opens sliders for them.
+fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accent: Color32, dot_floor: f32) {
     let jam = app.jam.active();
     let changed = !jam && app.tempo_changed();
-    let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), crate::tr!("settings-speed-pitch"))
-        .on_hover_text(crate::tr!("settings-speed-pitch"))
+    let name = crate::tr!("settings-playback-speed");
+    let resp = named(ui.interact(r, ui.scope_id().with("tempo"), Sense::click()), name)
+        .on_hover_ui(|ui| {
+            if changed {
+                let details = tempo_parts(app.speed, app.transpose, app.reverb).collect::<Vec<_>>().join(" · ");
+                ui.label(crate::tr!("player-speed-pitch-details", name = name, details = details));
+            } else {
+                ui.label(name);
+            }
+        })
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     if h > 0.0 {
@@ -1547,15 +1630,11 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
     }
     widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
     let color = theme::with_alpha(if changed { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) }, rest);
-    let speed = if jam { 1.0 } else { app.speed };
-    // The speed when it's off 1×; else the transpose when there is one.
-    let label = if !jam && (speed - 1.0).abs() < 0.001 && app.transpose != 0 { super::pages::semitones(app.transpose) } else { super::pages::times(speed) };
-    let g = widgets::galley(ui, &label, theme::semibold(13.0), color, 60.0);
-    ui.painter().galley(r.center() - g.size() / 2.0, g, color);
+    super::vector::lucide(ui, super::vector::SLIDERS_HORIZONTAL, r.center(), size, color);
     if changed {
         ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
     }
-    // A small card over the button: the speed and the transpose, each a slider.
+    // A small card over the button: the speed, the transpose and the reverb, each a slider.
     let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         use super::pages as p;
@@ -1571,11 +1650,28 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
             ui.add_space(6.0);
         }
         ui.add_enabled_ui(!jam, |ui| {
-            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(speed), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
+            tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
             let mut transpose = app.transpose as f32;
             let max = MAX_SEMITONES as f32;
             tempo_slider(ui, crate::tr!("settings-transpose"), &p::semitones(app.transpose), &mut transpose, (-max, max, 1.0), 0.0);
             app.transpose = transpose.round() as i32;
+            let mut reverb = app.reverb as f32;
+            tempo_slider(ui, crate::tr!("settings-reverb"), &p::reverb_amount(app.reverb), &mut reverb, (0.0, 100.0, 5.0), 0.0);
+            app.reverb = reverb.round() as u8;
+            // The room sizes share the sliders' width.
+            ui.horizontal(|ui| {
+                ui.add_space(pad);
+                let rooms = crate::audio::reverb::RoomSize::ALL;
+                let gap = 6.0;
+                ui.spacing_mut().item_spacing.x = gap;
+                let each = (ui.available_width() - pad - gap * (rooms.len() - 1) as f32) / rooms.len() as f32;
+                for room in rooms {
+                    if widgets::chip_at_least(ui, room.label(), room == app.reverb_room, each).clicked() {
+                        app.reverb_room = room;
+                    }
+                }
+            });
+            ui.add_space(4.0);
             // Always there, so the card keeps its size while the sliders move.
             widgets::menu_divider(ui);
             let normal = !app.tempo_changed();
@@ -1584,7 +1680,7 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32,
                     ui.multiply_opacity(0.4);
                 }
                 if widgets::menu_action(ui, Some(icon::HISTORY), crate::tr!("ui-back-normal")) {
-                    (app.speed, app.transpose) = (1.0, 0);
+                    (app.speed, app.transpose, app.reverb) = (1.0, 0, 0);
                 }
             });
         });
@@ -1878,8 +1974,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         });
         (plain, album)
     });
-    // The speed button, when shown, takes 44 px.
-    let speed_w = if app.tempo_on { 44.0 } else { 0.0 };
+    let right_button_step = 40.0;
+    let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // Where the song goes with its text `song_text` wide: (art's middle, text's left, room for
     // it with the song in the middle, where its buttons end).
     let place = |song_text: f32| {
@@ -2245,11 +2341,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Right: time, volume, lyrics, queue, expand
     let mut rx = row.right();
+    let size = 18.0 * bar_scale;
+    // The button is the icon's size plus 16: centred, whatever the theme scales it to. No
+    // wider than the step to the next, so a big icon doesn't take the next one's clicks.
+    let button_rect = |x| Rect::from_center_size(pos2(x - 18.0, cy), vec2((size + 16.0).min(right_button_step), size + 16.0));
     let mut right_btn = |ui: &mut Ui, glyph: char, name: &str, active: bool| -> egui::Response {
-        // The button is the icon's size plus 16: centred, whatever the theme scales it to.
-        let size = 18.0 * bar_scale;
-        let r = Rect::from_center_size(pos2(rx - 18.0, cy), Vec2::splat(size + 16.0));
-        rx -= 40.0;
+        let r = button_rect(rx);
+        rx -= right_button_step;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         child.multiply_opacity(bar_rest);
         let resp = icon_button(&mut child, glyph, size, name, active);
@@ -2265,7 +2363,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
-    if right_btn(ui, icon::LIST_MUSIC, crate::tr!("ui-queue"), app.queue_shown()).clicked() {
+    if right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
         app.toggle_queue();
     }
     // Not lit for a song without lyrics: now playing shows its artwork instead.
@@ -2308,8 +2406,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
     super::pages::play_on_menu(app, opened, popup, 320.0);
     if app.tempo_on {
-        tempo_button(app, ui, Rect::from_center_size(pos2(rx - 20.0, cy), vec2(40.0, 18.0 * bar_scale + 16.0)), bar_rest, accent, dot_floor);
-        rx -= 44.0;
+        tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
+        rx -= right_button_step;
     }
     // Volume: a slider beside its icon, or in a narrow window the icon alone with the
     // slider in a small popup above it while the pointer is over either. A theme that
@@ -2488,11 +2586,11 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
                 app.queue_open = false;
             }
             // Left of Close, with more in the queue than the song playing.
-            if app.queue.tracks.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
+            if app.queue.entries.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
                 app.actions.push(Action::QueueClear);
             }
             // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
-            if app.logged_in && !app.queue.tracks.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
+            if app.logged_in && !app.queue.entries.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
                 app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
             }
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
@@ -2547,7 +2645,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
-    if app.queue.tracks.is_empty() {
+    if app.queue.entries.is_empty() {
         ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
         return;
     }
@@ -2570,8 +2668,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     area.show(ui, |ui| {
         let accent = app.accent_color();
-        let (queue_state, liked, acts, has_current, by, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &app.jam.by, &mut app.row_drag);
-        let queue = &queue_state.tracks;
+        let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
+        let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
         // by the host.
@@ -2580,14 +2678,15 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         // The songs below the current one are `gap` lower.
         let top = ui.cursor().top();
         widgets::visible_rows_gap(ui, queue.len(), start, gap, |ui, i| {
-            let t = &queue[i];
+            let entry = &queue[i];
+            let t = &entry.track;
             let current = i == start && has_current;
             if movable && !current {
-                row_drag::grip(ui, drag, list, i, t);
+                row_drag::grip_entry(ui, drag, list, i, entry);
             }
             let queue_remove = (!current && drag.is_none()).then_some(i);
             // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match by.get(&t.id) {
+            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
@@ -2599,7 +2698,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         });
         let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
         if let Some(d) = row_drag::feedback(ui, drag, list, rows) {
-            acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id });
+            acts.push(Action::QueueMove { from: d.from, gap: d.gap, id: d.id, entry: d.entry });
         }
         if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
             acts.push(Action::QueueInsert { gap, track });
@@ -2688,7 +2787,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, tempo_parts};
+
+    #[test]
+    fn tempo_tooltip_only_lists_changes_from_normal() {
+        assert!(tempo_parts(1.0, 0, 0).next().is_none());
+        assert_eq!(tempo_parts(1.25, 0, 0).collect::<Vec<_>>(), ["1.25×"]);
+        assert_eq!(tempo_parts(1.0, -1, 0).collect::<Vec<_>>(), ["−1 semitone"]);
+        assert_eq!(tempo_parts(1.25, 2, 40).collect::<Vec<_>>(), ["1.25×", "+2 semitones", "Reverb 40%"]);
+    }
 
     /// A theme with the app's name in the top bar shows it there only beside the rail: the
     /// open sidebar has it at its top already (#414).
@@ -2802,5 +2909,69 @@ mod tests {
         assert_eq!(super::visible_lip(lip, Some(queue)), Some(Rect::from_min_max(pos2(0.0, 534.0), pos2(560.0, 540.0))));
         // All of it.
         assert_eq!(super::visible_lip(lip, Some(Rect::from_min_max(pos2(-10.0, 0.0), pos2(900.0, 560.0)))), None);
+    }
+
+    /// Off by default, the search box stays beside the navigation buttons with no leading gap.
+    #[test]
+    fn search_box_layout_defaults_to_left_aligned() {
+        let row = egui::Rangef::new(28.0, 1228.0);
+        let (lead, w) = search_box_layout(row, 168.0, 70.0, (240.0, 460.0), None, false);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 460.0);
+
+        let (lead, w) = search_box_layout(egui::Rangef::new(28.0, 528.0), 168.0, 70.0, (240.0, 460.0), None, false);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 290.0);
+    }
+
+    /// Centered on a wide row, the search box sits on the row's midpoint; on narrow rows it
+    /// clamps against left and right controls without overlapping either.
+    #[test]
+    fn centered_search_box_centers_when_wide_and_clamps_when_narrow() {
+        // Wide row: centered on (28 + 1228) / 2 = 628.
+        let row = egui::Rangef::new(28.0, 1228.0);
+        let left_edge = 168.0;
+        let reserve = 70.0;
+        let (lead, w) = search_box_layout(row, left_edge, reserve, (240.0, 460.0), None, true);
+        let box_left = left_edge + lead;
+        assert_eq!(w, 460.0);
+        assert_eq!(box_left + w * 0.5, 628.0);
+        assert!(box_left >= left_edge);
+        assert!(box_left + w <= row.max - reserve);
+
+        // Narrow row where ideal center would cross left controls: clamps to left_edge.
+        let narrow = egui::Rangef::new(0.0, 700.0);
+        let (lead, w) = search_box_layout(narrow, 160.0, 70.0, (240.0, 460.0), None, true);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 460.0);
+        assert!(160.0 + lead + w <= narrow.max - 70.0);
+
+        // Asymmetric right reserve (e.g. window buttons): clamps clear of the right reserve.
+        let row = egui::Rangef::new(0.0, 800.0);
+        let (lead, w) = search_box_layout(row, 140.0, 280.0, (240.0, 300.0), None, true);
+        let box_left = 140.0 + lead;
+        assert_eq!(w, 300.0);
+        assert!(box_left >= 140.0);
+        assert_eq!(box_left + w, row.max - 280.0);
+
+        // Cramped row narrower than narrowest: falls back to left_edge at narrowest width.
+        let cramped = egui::Rangef::new(0.0, 360.0);
+        let (lead, w) = search_box_layout(cramped, 140.0, 70.0, (240.0, 460.0), None, true);
+        assert_eq!(lead, 0.0);
+        assert_eq!(w, 240.0);
+    }
+
+    /// With a capsule theme on a very wide window, the centered search box centers within the
+    /// capsule and stays inside its right edge.
+    #[test]
+    fn centered_search_box_stays_within_capsule() {
+        let row = egui::Rangef::new(28.0, 1828.0);
+        let left_edge = 168.0;
+        let (lead, w) = search_box_layout(row, left_edge, 70.0, (240.0, 460.0), Some(1400.0), true);
+        let box_left = left_edge + lead;
+        assert_eq!(w, 460.0);
+        // Capsule spans 28..=1428, midpoint 728.
+        assert_eq!(box_left + w * 0.5, 728.0);
+        assert!(box_left + w <= row.min + 1400.0 - 16.0);
     }
 }

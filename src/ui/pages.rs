@@ -1128,6 +1128,16 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
 
 // ------------------------------------------------------------------ album / playlist
 
+/// An album's, playlist's or artist's Radio button: its own mix, as YouTube Music's
+/// Start mix plays, starting with its first song. Without one (Liked Music, uploads),
+/// the first song's radio.
+fn radio(first: &Track, mix: &Option<String>) -> Action {
+    match mix {
+        Some(mix) => Action::Mix(first.clone(), mix.clone()),
+        None => Action::Radio(first.clone()),
+    }
+}
+
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.opened(id).is_none() {
         placeholder(app, ui, now, 1, 232.0);
@@ -1231,7 +1241,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     }
                     if let Some(first) = tracks.first()
                         && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                            acts.push(Action::Radio(first.clone()));
+                            acts.push(radio(first, &c.mix));
                         }
                     if !tracks.is_empty() {
                         select_pill(ui, selection, page);
@@ -1454,7 +1464,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         if let Some(first) = header_tracks.first()
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
-                acts.push(Action::Radio(first.clone()));
+                acts.push(radio(first, &a.mix));
             }
         // Greyed out while a subscribe or unsubscribe runs: a click then wouldn't count.
         if a.channel_id.is_some()

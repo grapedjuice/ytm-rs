@@ -243,6 +243,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Track),
     Radio(Track),
+    /// An album's, playlist's or artist's own mix: its first song, then the mix.
+    Mix(Track, String),
     /// Its length and credits, in a dialog.
     SongInfo(Track),
     Go(Page),
@@ -697,7 +699,11 @@ pub struct App {
     /// The language picked in Settings (`None`: the system's), saved; this run shows
     /// [`crate::i18n::current`] until the next start.
     language: Option<String>,
-    radio_pending: bool,
+    /// The radio asked for and not answered yet, by its ask (`Req::Radio`). An answer for
+    /// any other is for a queue since replaced.
+    radio_pending: Option<u64>,
+    /// How many radios have been asked for: the last one's ask.
+    radio_asks: u64,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -1245,7 +1251,8 @@ impl App {
             proxy_test: Default::default(),
             restart_app: false,
             media_cover: Default::default(),
-            radio_pending: false,
+            radio_pending: None,
+            radio_asks: 0,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,

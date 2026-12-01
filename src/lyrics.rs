@@ -118,6 +118,17 @@ impl Provider {
         Self::ALL.into_iter().find(|p| p.key() == key)
     }
 
+    /// [`Self::from_key`], also for the saved Musixmatch lyrics a song was pinned to or
+    /// timed for, under its key now or either it had as a source.
+    pub fn from_pin_key(key: &str) -> Option<Self> {
+        Self::from_key(key).or_else(|| Self::saved_key(key).then_some(Provider::MusixmatchSaved))
+    }
+
+    /// Whether `key` is the saved Musixmatch lyrics', now or from when it was a source.
+    pub fn saved_key(key: &str) -> bool {
+        matches!(key, "musixmatch-saved" | "musixmatch-richsync" | "musixmatch-synced")
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Provider::BLyricsRich | Provider::BLyricsSynced => "Better Lyrics",
@@ -266,7 +277,18 @@ pub struct LyricsSet {
 /// the song's lyrics still do.
 fn known_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Lyrics>, D::Error> {
     let all = Vec::<Value>::deserialize(d)?;
-    Ok(all.into_iter().filter_map(|l| serde_json::from_value(l).ok()).collect())
+    let mut sources: Vec<Lyrics> = all.into_iter().filter_map(|l| serde_json::from_value(l).ok()).collect();
+    // Musixmatch's word and line timed lyrics both read as the one saved source: the first
+    // with words sung is kept.
+    let saved = |l: &Lyrics| l.provider == Provider::MusixmatchSaved;
+    if let Some(keep) = sources.iter().position(|l| saved(l) && usable(l)).or_else(|| sources.iter().position(saved)) {
+        let mut i = 0;
+        sources.retain(|l| {
+            i += 1;
+            !saved(l) || i - 1 == keep
+        });
+    }
+    Ok(sources)
 }
 
 impl LyricsSet {
@@ -2164,6 +2186,16 @@ Two");
         assert_eq!(set.sources.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::MusixmatchSaved, Provider::LrclibSynced]);
         let order: Vec<_> = Provider::ALL.iter().map(|p| (*p, true)).collect();
         assert_eq!(available(&order, &set), [Provider::LrclibSynced, Provider::MusixmatchSaved]);
+        // Rich and synced both kept: the one with words sung is shown.
+        let empty = r#"{"lines":[],"sync":"Line","provider":"MusixmatchRich","language":null,"songwriters":[]}"#;
+        let both: LyricsSet = serde_json::from_str(&format!(r#"{{"sources":[{empty},{}]}}"#, source("MusixmatchSynced"))).unwrap();
+        assert_eq!(both.sources.len(), 1);
+        assert!(usable(&both.sources[0]));
+        // A pin on either, or the saved lyrics, still holds.
+        for k in ["musixmatch-richsync", "musixmatch-synced", "musixmatch-saved"] {
+            assert_eq!(Provider::from_pin_key(k), Some(Provider::MusixmatchSaved));
+        }
+        assert_eq!(Provider::from_key("musixmatch-saved"), None);
         // Musixmatch alone still shows.
         let only: LyricsSet = serde_json::from_str(&format!(r#"{{"sources":[{}]}}"#, source("MusixmatchSynced"))).unwrap();
         assert_eq!(choose(&order, &HashMap::new(), "v", &only), Some(Provider::MusixmatchSaved));

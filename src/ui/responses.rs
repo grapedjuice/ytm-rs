@@ -453,7 +453,7 @@ impl App {
             }
             // Smart shuffle's: only the latest one asked for, while the queue is still
             // shuffled with that song playing. Never autoplay's, which adds to the end.
-            Resp::Radio { seed, tracks, smart: true } => {
+            Resp::Radio { seed, tracks, smart: true, .. } => {
                 if self.smart_seed.as_ref() == Some(&seed) {
                     self.smart_seed = None;
                     if self.smart_shuffle && self.current_id() == Some(seed.as_str()) {
@@ -461,8 +461,12 @@ impl App {
                     }
                 }
             }
-            Resp::Radio { seed, tracks, smart: false } => {
-                self.radio_pending = false;
+            Resp::Radio { seed, tracks, smart: false, ask } => {
+                // A radio asked for since (`start_radio`) replaced this one.
+                if self.radio_pending != Some(ask) {
+                    return;
+                }
+                self.radio_pending = None;
                 // For a queue since replaced: the one playing now gets its own.
                 if !self.queue.entries.iter().any(|e| e.track.id == seed) {
                     self.top_up();
@@ -477,6 +481,10 @@ impl App {
                 } else if !self.buffering {
                     self.prefetch_next();
                 }
+            }
+            // Its error is shown already.
+            Resp::RadioFailed { ask } => {
+                self.radio_pending.take_if(|p| *p == ask);
             }
             Resp::Link { link, to: LinkUse::Preview, found } => {
                 if crate::link::parse(&self.search_text).as_ref() == Some(&link) {
@@ -883,8 +891,19 @@ impl App {
         let mut notes = Vec::new();
         for r in &runs {
             if r.finished() {
+                // A playlist kept downloaded catching up says so when it saved songs or one
+                // failed for the first time, not each time it tries the same few again.
+                if r.quiet {
+                    let mut news = r.saved > 0;
+                    for id in &r.failed_ids {
+                        news |= self.kept_failed.insert(id.clone());
+                    }
+                    if !news {
+                        continue;
+                    }
+                }
                 notes.push(download_summary(r, &r.title));
-            } else if !self.download_runs.iter().any(|o| o.key == r.key) {
+            } else if !r.quiet && !self.download_runs.iter().any(|o| o.key == r.key) {
                 let count = r.total - r.done;
                 notes.push(if r.title.is_empty() {
                     crate::tr!("status-download-batch", count = count)
@@ -1107,7 +1126,6 @@ impl App {
         self.load_failed |= self.page_waiting();
         self.loading = false;
         self.home_loading = false;
-        self.radio_pending = false;
         if let Some(h) = &mut self.home {
             h.loading_more = None;
             h.picks_loading = false;

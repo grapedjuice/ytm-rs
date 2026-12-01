@@ -243,6 +243,8 @@ pub enum Action {
     PlayNext(Track),
     Enqueue(Track),
     Radio(Track),
+    /// An album's, playlist's or artist's own mix: its first song, then the mix.
+    Mix(Track, String),
     /// Its length and credits, in a dialog.
     SongInfo(Track),
     Go(Page),
@@ -568,6 +570,9 @@ pub struct App {
     offline_play_pending: Option<offline_playlists::PendingPlay>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
+    /// Songs a playlist kept downloaded couldn't download as it caught up, this session:
+    /// said once, not each time it tries them again.
+    kept_failed: HashSet<String>,
     /// Whether a collection's songs are all downloaded, by its id, as its page last
     /// found (with how many songs it had then); cleared when a download finishes.
     all_downloaded: HashMap<String, (u64, bool)>,
@@ -694,7 +699,11 @@ pub struct App {
     /// The language picked in Settings (`None`: the system's), saved; this run shows
     /// [`crate::i18n::current`] until the next start.
     language: Option<String>,
-    radio_pending: bool,
+    /// The radio asked for and not answered yet, by its ask (`Req::Radio`). An answer for
+    /// any other is for a queue since replaced.
+    radio_pending: Option<u64>,
+    /// How many radios have been asked for: the last one's ask.
+    radio_asks: u64,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -1116,6 +1125,7 @@ impl App {
             offline_playlist: None,
             offline_play_pending: None,
             download_runs: Vec::new(),
+            kept_failed: HashSet::new(),
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
@@ -1241,7 +1251,8 @@ impl App {
             proxy_test: Default::default(),
             restart_app: false,
             media_cover: Default::default(),
-            radio_pending: false,
+            radio_pending: None,
+            radio_asks: 0,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,

@@ -466,7 +466,7 @@ settings-whats-new-in = { $version }'deki yenilikler
 ## About
 
 settings-about-tagline = Hızlı, yerel bir YouTube Music istemcisi.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou ve Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ve Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics tema mağazasından uyarlanmıştır; her kart yaratıcılarına kredi verir
 settings-background = Arkaplan
 settings-about-background-credit = Kawarp limanı, MIT © Better Lyrics

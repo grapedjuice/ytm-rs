@@ -466,7 +466,7 @@ settings-whats-new-in = { $version } có gì mới
 ## About
 
 settings-about-tagline = Máy khách YouTube Music gốc, nhanh chóng.
-settings-about-lyrics-sources = API Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou và Better Lyrics TTML
+settings-about-lyrics-sources = API Better Lyrics: LRCLIB, QQ, KuGou và Better Lyrics TTML
 settings-about-themes-credit = Được chuyển thể từ kho chủ đề Better Lyrics; mỗi thẻ ghi công cho người tạo ra nó
 settings-background = Bối cảnh
 settings-about-background-credit = Một cổng của Kawarp, MIT © Better Lyrics

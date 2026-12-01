@@ -715,22 +715,31 @@ fn steady_url(ctx: &egui::Context, base: &str, px: u32) -> String {
 
 /// Paint a cover image (square-cropped, CDN-resized) with a placeholder underneath.
 pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) {
+    cover_shown(ui, rect, thumbs, radius, zoom);
+}
+
+/// [`paint_cover`], false when there's none to show: no thumbnail, or it couldn't be had.
+fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) -> bool {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
-    paint_cover_px(ui, rect, thumbs, radius, zoom, px);
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px)
 }
 
 /// [`paint_cover`] fetching the image at `px` rather than the drawn size. A cover that
 /// animates in size must ask for one fixed size: every new size is a new download,
 /// blank until it arrives.
 pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px);
+}
+
+fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
     if !ui.is_rect_visible(rect) {
-        return;
+        return true;
     }
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
         icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
-        return;
+        return false;
     };
     let mut uv = t.square_uv();
     if zoom > 1.0 {
@@ -740,7 +749,7 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
         uv = Rect::from_center_size(c, half * 2.0);
     }
     let url = steady_url(ui.ctx(), &t.url, px);
-    paint_remote(ui, &url, rect, radius, uv, Color32::WHITE);
+    let shown = remote_shown(ui, &url, rect, radius, uv, Color32::WHITE);
     // A video's thumbnail is listed at most 480 tall, a square of 480 from it: a bigger
     // cover gets YouTube's 720 one once it's there.
     if px > t.height
@@ -750,6 +759,7 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
         let wide = Thumb { url: String::new(), width: 1280, height: 720 }.square_uv();
         paint_when_ready(ui, &big, rect, radius, if zoom > 1.0 { Rect::from_center_size(wide.center(), wide.size() / zoom) } else { wide });
     }
+    shown
 }
 
 /// `url` over what's painted at `rect`, once it has loaded: nothing meanwhile, nor if it
@@ -1616,7 +1626,10 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     } else {
         let img = Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px));
         let tr = rl.thumb_radius.unwrap_or_else(theme::thumb_radius);
-        paint_cover(ui, img, &t.thumbs, tr, 1.0 + rl.image_zoom * h);
+        // A downloaded song whose cover can't be fetched, as offline, shows the one in its file.
+        if !cover_shown(ui, img, &t.thumbs, tr, 1.0 + rl.image_zoom * h) && crate::downloads::is_listed(t) {
+            paint_remote(ui, &format!("{}{}", crate::images::FILE_COVER, t.id), img, tr, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+        }
         if dimmed {
             ui.painter().rect_filled(img, tr, theme::panel(1.0 - opacity));
         }
@@ -2113,6 +2126,11 @@ pub fn shimmer_band(ui: &Ui, r: Rect, radius: f32, time: f64) {
 /// Paint a remote image into `rect`: the skeleton's shimmer while it downloads (not
 /// egui's spinner), then a quick fade-in. One already loaded just shows.
 pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Color32) {
+    remote_shown(ui, url, rect, radius, uv, tint);
+}
+
+/// [`paint_remote`], false when the image couldn't be had.
+fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Color32) -> bool {
     let fade = 0.22 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
@@ -2144,8 +2162,9 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
             ctx.request_repaint_after(std::time::Duration::from_millis(66));
         }
         // A failed image keeps its plain placeholder.
-        Err(_) => {}
+        Err(_) => return false,
     }
+    true
 }
 
 /// A picture in a squircle: a fan with a soft edge.

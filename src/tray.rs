@@ -161,11 +161,14 @@ impl Icon {
         }
         let _ = self.icon.set_tooltip(Some(tooltip(now.song.as_deref())));
         let badge = now.song.is_some().then_some(if now.playing { Badge::Playing } else { Badge::Paused });
-        if self.badge.replace(badge) != badge {
+        if self.badge.get() != badge {
             let img = badge.map_or_else(|| self.base.clone(), |b| badged(&self.base, b));
             let (w, h) = img.dimensions();
-            if let Ok(icon) = tray_icon::Icon::from_rgba(img.into_raw(), w, h) {
-                let _ = self.icon.set_icon(Some(icon));
+            // Kept only once it's on the panel, so a picture that didn't take is tried again.
+            if let Ok(icon) = tray_icon::Icon::from_rgba(img.into_raw(), w, h)
+                && self.icon.set_icon(Some(icon)).is_ok()
+            {
+                self.badge.set(badge);
             }
         }
     }
@@ -219,11 +222,14 @@ fn badged(base: &image::RgbaImage, badge: Badge) -> image::RgbaImage {
             }
             let n = (N * N) as f32;
             let (disc, white) = (disc / n, white / n);
+            // The badge over the icon, which may be see-through there itself.
             let p = img.get_pixel_mut(px, py);
+            let under = f32::from(p.0[3]) / 255.0 * (1.0 - disc);
+            let alpha = under + disc;
             for c in p.0.iter_mut().take(3) {
-                *c = (f32::from(*c) * (1.0 - disc) + DARK * (disc - white) + 255.0 * white).round() as u8;
+                *c = ((f32::from(*c) * under + DARK * (disc - white) + 255.0 * white) / alpha).round() as u8;
             }
-            p.0[3] = (f32::from(p.0[3]) * (1.0 - disc) + 255.0 * disc).round() as u8;
+            p.0[3] = (alpha * 255.0).round() as u8;
         }
     }
     img
@@ -506,6 +512,16 @@ mod tests {
         assert_ne!(play, pause);
         // Where the pause sign has its gap, the play sign is white.
         assert!(pause.get_pixel(24, 24).0[0] < 100 && play.get_pixel(24, 24).0[0] > 150);
+    }
+
+    /// Over a see-through icon, the badge's soft edge is its own white rim, part see-through,
+    /// not darkened by the clear pixels it covers.
+    #[test]
+    fn a_badge_edge_keeps_its_color_over_nothing() {
+        let img = badged(&image::RgbaImage::new(32, 32), Badge::Playing);
+        let edge = img.get_pixel(24, 16).0;
+        assert!(edge[3] > 0 && edge[3] < 255, "{edge:?}");
+        assert!(edge[0] > 240, "{edge:?}");
     }
 
     /// `gtk_thread::APPINDICATOR` is libappindicator-sys 0.9.0's list of names: another

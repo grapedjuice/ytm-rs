@@ -527,13 +527,6 @@ impl Queue {
     /// Radio songs for `seed` join the end, without the seed or songs already queued.
     /// Returns whether the song playing was the last one.
     pub fn add_radio(&mut self, seed: &str, tracks: Vec<Track>) -> bool {
-        // The radio names its seed's album: a song started from its card had none, so its
-        // menus had no Go to album, and nothing showed it.
-        if let Some(album) = tracks.iter().find(|t| t.id == seed).and_then(|t| t.album.clone()) {
-            for e in self.entries.iter_mut().filter(|e| e.track.id == seed && e.track.album.is_none()) {
-                e.track.album = Some(album.clone());
-            }
-        }
         let have: std::collections::HashSet<String> = self.entries.iter().map(|e| e.track.id.clone()).collect();
         let was_at_end = self.at_end();
         let added: Vec<Track> = tracks.into_iter().filter(|t| t.id != seed && !have.contains(&t.id) && !(self.hide_explicit && t.explicit)).collect();
@@ -1046,22 +1039,6 @@ mod tests {
         assert!(q.add_radio("seed", vec![track("seed"), track("a"), track("b"), track("c")]));
         assert_eq!(ids(&q), ["seed", "a", "b", "c"]);
         assert!(!q.add_radio("seed", vec![track("d")]));
-    }
-
-    #[test]
-    fn radio_gives_its_seed_the_album_a_song_card_left_out() {
-        use crate::model::Link;
-        let mut q = queue(&["seed", "a"], 0, Repeat::Off);
-        let mut seed = track("seed");
-        seed.album = Some(Link { name: "Odyssey".into(), id: Some("MPREb_83fMW9gQPxu".into()) });
-        q.add_radio("seed", vec![seed, track("b")]);
-        assert_eq!(q.current().unwrap().album.as_ref().and_then(|a| a.id.as_deref()), Some("MPREb_83fMW9gQPxu"));
-        assert_eq!(ids(&q), ["seed", "a", "b"]);
-        // An album it already had stays.
-        let mut other = track("seed");
-        other.album = Some(Link { name: "Other".into(), id: Some("MPREb_other".into()) });
-        q.add_radio("seed", vec![other]);
-        assert_eq!(q.current().unwrap().album.as_ref().map(|a| a.name.as_str()), Some("Odyssey"));
     }
 
     #[test]

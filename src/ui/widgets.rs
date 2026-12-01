@@ -40,6 +40,19 @@ pub fn galley_based(ui: &Ui, text: &str, font: egui::FontId, color: Color32, wid
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
+/// [`galley`] for one line that may not fit: cut at `width` ending in "…", so a name too
+/// long for its room reads as shortened rather than as a word cut in half.
+pub fn galley_elided(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
+    let width = width.max(10.0);
+    if crate::bidi::has_rtl(text) {
+        return galley_based(ui, text, font, color, width, None);
+    }
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    job.wrap.overflow_character = Some('…');
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
 /// Right-to-left `text`, shortened at its logical end with "…" until it fits `width`
 /// (egui would cut the right side, the start of the line).
 fn rtl_fit(ui: &Ui, text: &str, font: &egui::FontId, width: f32) -> String {
@@ -2670,6 +2683,22 @@ mod time_tests {
         out.textures_delta.clear();
     }
 
+    #[test]
+    fn a_line_too_long_for_its_room_ends_in_an_ellipsis() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(13.0);
+            let cut = super::galley_elided(ui, "Better Lyrics Portato", font.clone(), egui::Color32::WHITE, 60.0);
+            let drawn: String = cut.rows[0].glyphs.iter().map(|g| g.chr).collect();
+            assert!(drawn.ends_with('…'), "{drawn:?}");
+            let whole = super::galley_elided(ui, "Unison", font, egui::Color32::WHITE, 200.0);
+            let drawn: String = whole.rows[0].glyphs.iter().map(|g| g.chr).collect();
+            assert_eq!(drawn, "Unison");
+        });
+        out.textures_delta.clear();
+    }
+
     /// Up next in Arabic, too long for its room beside the window buttons, keeps its start.
     #[test]
     fn right_to_left_text_is_cut_at_its_end() {
@@ -2685,3 +2714,4 @@ mod time_tests {
         out.textures_delta.clear();
     }
 }
+

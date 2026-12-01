@@ -2484,9 +2484,22 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The gap between a submenu row's label and its value.
+const SUBMENU_GAP: f32 = 8.0;
+
+/// How a submenu row's `total` width is shared: the label's room and the value's after it.
+/// The label keeps its own width when that still leaves the value room (a short label like
+/// "Lyrics source" never cuts a long source name in half), and between 34 % and 60 % of the
+/// row otherwise.
+fn submenu_room(total: f32, label: f32) -> (f32, f32) {
+    let label = label.min(total * 0.6).max(total * 0.34);
+    (label, total - label - SUBMENU_GAP)
+}
+
 /// A row naming something and what it's at (`value`, after `dot` when there is one); when
-/// `opens`, an arrow, and `contents` beside the menu on hover or click. The value keeps up
-/// to half the row and the label what's left, each cut short (full text on hover) to fit.
+/// `opens`, an arrow, and `contents` beside the menu on hover or click. The label keeps its
+/// own width when the row has room to spare, the value the rest; each cut short with "…"
+/// (full text on hover) to fit.
 fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
@@ -2496,10 +2509,16 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
         ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
     let arrow = if opens { 22.0 } else { 0.0 };
-    let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
-    let value_x = row.right() - 12.0 - arrow - value_g.size().x;
-    let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
-    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    // A row with a dot keeps room for it between the label and the value.
+    let dot_w = if dot.is_some() { 15.0 } else { 0.0 };
+    let (left, right) = (row.left() + 12.0, row.right() - 12.0 - arrow);
+    let total = (right - left - dot_w).max(20.0);
+    let label_full = widgets::galley(ui, label, theme::regular(14.0), theme::text(), total).size().x;
+    let (_, value_room) = submenu_room(total, label_full);
+    let value_g = widgets::galley_elided(ui, value, theme::regular(13.0), theme::text_dim(), (value_room - 1.0).max(10.0));
+    let value_x = right - value_g.size().x;
+    let label_end = value_x - dot_w - SUBMENU_GAP;
+    let label_g = widgets::galley_elided(ui, label, theme::regular(14.0), theme::text(), (label_end - left).max(10.0));
     let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
     match tip {
         // Over the label only, so the value keeps its own tip; laid out like the app's text,
@@ -2610,6 +2629,20 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 mod tests {
     use super::{is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
+
+    /// Song menu › Lyrics source, whose label is short and whose value is a provider's name.
+    #[test]
+    fn a_short_label_does_not_cut_its_value_in_half() {
+        // A row of the menu's own width, its padding and arrow taken off.
+        let total = 266.0;
+        let (label, value) = super::submenu_room(total, 96.0);
+        assert_eq!(label, 96.0);
+        assert!(value > total / 2.0 + 20.0, "the value keeps {value} of {total}");
+        // A label as long as the row keeps the larger share, and both fit beside their gap.
+        let (label, value) = super::submenu_room(total, total);
+        assert!(label > value);
+        assert!(label + value + super::SUBMENU_GAP <= total + 0.01);
+    }
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
     /// player bar taken off. Snapped sizes leave out a 48-point taskbar.

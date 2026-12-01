@@ -1280,6 +1280,14 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
+                        if !tracks.is_empty() {
+                            if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
+                                acts.push(Action::QueueCollection(target.clone(), true));
+                            }
+                            if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
+                                acts.push(Action::QueueCollection(target.clone(), false));
+                            }
+                        }
                         if super::actions::shareable(&target) && widgets::menu_action(ui, Some(icon::LINK), crate::tr!("ui-share")) {
                             acts.push(Action::Share(target.clone()));
                         }

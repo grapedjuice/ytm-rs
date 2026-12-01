@@ -361,6 +361,23 @@ impl Queue {
         true
     }
 
+    /// Entries after the current song (`next`), in their order, or at the end: true when
+    /// nothing was playing, so the first starts now.
+    pub fn add_many(&mut self, entries: Vec<Entry>, next: bool) -> bool {
+        if next && self.index.is_some() {
+            // Each goes in right after the current song, so the last first.
+            for e in entries.into_iter().rev() {
+                self.play_next(e);
+            }
+            return false;
+        }
+        let mut start = false;
+        for e in entries {
+            start |= self.enqueue(e);
+        }
+        start
+    }
+
     /// Add the entry at the end: true when nothing was playing, so it starts now.
     pub fn enqueue(&mut self, entry: impl Into<Entry>) -> bool {
         let entry = entry.into();
@@ -772,6 +789,24 @@ mod tests {
         let saved: Vec<String> = q.songs_once().into_iter().map(|t| t.id).collect();
         assert_eq!(saved, ["a", "b", "c", "d"]);
         assert!(Queue::new(Repeat::Off).songs_once().is_empty());
+    }
+
+    /// An album's songs go next in their order, or at the end; into an empty queue, the
+    /// first plays.
+    #[test]
+    fn a_collection_goes_next_or_last_in_its_order() {
+        let album = || ["x", "y", "z"].map(|id| super::Entry::from(track(id))).to_vec();
+        let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
+        assert!(!q.add_many(album(), true));
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "x", "y", "z", "c"], Some(1)));
+        let mut q = queue(&["a", "b", "c"], 1, Repeat::Off);
+        assert!(!q.add_many(album(), false));
+        assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "x", "y", "z"], Some(1)));
+        for next in [true, false] {
+            let mut q = Queue::new(Repeat::Off);
+            assert!(q.add_many(album(), next));
+            assert_eq!((ids(&q), q.index), (vec!["x", "y", "z"], Some(0)));
+        }
     }
 
     fn track(id: &str) -> Track {

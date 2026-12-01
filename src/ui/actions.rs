@@ -108,6 +108,8 @@ impl App {
             // Kept already: at once. A playlist that isn't starts with its first page.
             Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
             Action::PlayCollection(target, shuffle) => {
+                // Its answer plays it, and doesn't also queue it for a request of before that failed.
+                self.queue_pending.retain(|(p, _)| *p != target);
                 self.toast(crate::tr!("status-starting-playback"));
                 self.drop_pending_play();
                 self.play_pending = Some((target.clone(), shuffle));
@@ -115,6 +117,17 @@ impl App {
                     Target::Playlist(id) => self.load_list(&id, false, false),
                     target => self.backend.request(Req::PlayCollection { target }),
                 }
+            }
+            // All of it here already: at once. Otherwise its songs are fetched in full first.
+            Action::QueueCollection(Target::Album(id) | Target::Playlist(id), next) if self.opened(&id).is_some_and(|o| o.complete) => {
+                let tracks = self.opened(&id).map(|o| o.c.tracks.clone()).unwrap_or_default();
+                self.queue_tracks(tracks, next);
+            }
+            Action::QueueCollection(target, next) => {
+                // One answer each: an ask whose answer never came (it failed) gives way.
+                self.queue_pending.retain(|(p, _)| *p != target);
+                self.queue_pending.push((target.clone(), next));
+                self.backend.request(Req::PlayCollection { target });
             }
             Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
             Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
@@ -471,6 +484,25 @@ impl App {
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
+    }
+
+    /// An album's or playlist's songs after the current one (`next`), in their order, or at
+    /// the end of the queue. Nothing playing, they start.
+    pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
+        let hidden = self.hide_explicit;
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
+        if tracks.is_empty() {
+            return;
+        }
+        let entries: Vec<_> = tracks.into_iter().map(|t| jam::host_entry(self, t, false)).collect();
+        let start = self.queue.add_many(entries, next);
+        jam::reorder(self);
+        self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
+        if start {
+            self.play_current();
+        } else if next {
+            self.prefetch_next();
+        }
     }
 
     /// The song of a link: as from its card, but one that's on and paused goes on too.

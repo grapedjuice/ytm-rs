@@ -236,6 +236,8 @@ pub enum Action {
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
+    /// An album's or playlist's songs after the current one (`true`), or at the end of the queue.
+    QueueCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
     Open(Target),
     /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
@@ -485,6 +487,9 @@ pub struct App {
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,
+    /// Albums and playlists asked to go next (`true`) or into the queue before their songs
+    /// are here (`Req::PlayCollection`), in the order asked.
+    queue_pending: Vec<(Target, bool)>,
     /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
     link_pending: Option<Link>,
     /// The last song link in the search box that was looked up: its song, or why there's none.
@@ -1079,6 +1084,7 @@ impl App {
             queue_source: None,
             played_title: None,
             play_pending: None,
+            queue_pending: Vec::new(),
             link_pending: None,
             link_preview: None,
             bg,

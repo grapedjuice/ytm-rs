@@ -517,6 +517,10 @@ impl App {
             }
             // Unless something else was asked to play meanwhile; shuffled as last asked.
             Resp::PlayQueue { target, title, tracks } => {
+                if let Some(i) = self.queue_pending.iter().position(|(p, _)| *p == target) {
+                    let (_, next) = self.queue_pending.remove(i);
+                    self.queue_tracks(tracks.clone(), next);
+                }
                 if let Some((p, shuffled)) = &self.play_pending
                     && *p == target
                 {
@@ -1090,6 +1094,7 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.play_pending = None;
+        self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);
         if self.page_list().is_some() || matches!(self.page, Page::Artist(_)) {
             self.refresh();

@@ -134,7 +134,9 @@ pub fn galley_wrapped_based(
     // rows are worked out here by measuring: a shaped row's glyphs don't count its
     // letters (لا is two letters in one glyph), so cutting the text by them split words.
     let measure = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x);
-    let rows_text = wrap_rows(text, width, rows, measure);
+    // A word too wide for a row of its own is cut short, as one line is (`rtl_fit`),
+    // rather than running past the edge.
+    let rows_text: Vec<String> = wrap_rows(text, width, rows, measure).into_iter().map(|r| if measure(&r) > width { rtl_fit(ui, &r, &font, width) } else { r }).collect();
     let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
     ui.fonts_mut(|f| f.layout_job(crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))))
 }
@@ -205,9 +207,9 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
     if g.elided {
         return true;
     }
-    let Some(last) = g.text().lines().last() else { return false };
-    let orig_last = text.lines().last().unwrap_or(text);
-    (last.starts_with('…') && !orig_last.starts_with('…')) || (last.ends_with('…') && !orig_last.ends_with('…'))
+    // Any row, not just the last: a word too wide for its row is cut short there.
+    let cut = |l: &str| l.starts_with('…') || l.ends_with('…');
+    g.text().lines().filter(|l| cut(l)).count() > text.lines().filter(|l| cut(l)).count()
 }
 
 /// Show `text` in a hover tooltip when `g` was truncated to fit `rect`.

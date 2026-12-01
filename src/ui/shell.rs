@@ -700,10 +700,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 // A long name goes on to a second line, the row growing to fit (#480). On the
                 // rail, where names don't show, the rows shrink back as it collapses.
                 let text_w = full_w - 58.0;
-                let title_font = theme::semibold(13.5);
-                let one_line = ui.fonts_mut(|f| f.row_height(&title_font));
-                let title = widgets::galley_wrapped(ui, &c.title, title_font, Color32::PLACEHOLDER, text_w, 2);
-                let extra = (title.size().y - one_line).max(0.0) * (1.0 - t);
+                let extra = title_extra(ui, &c.title, text_w) * (1.0 - t);
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0 + extra), Sense::click());
                 if !ui.is_rect_visible(rect) {
                     continue;
@@ -745,6 +742,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     // as the playing song's row is (#486).
                     let title_col = theme::with_alpha(if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() }, a);
                     let title_at = pos2(img.right() + 10.0, rect.top() + 7.0);
+                    let title = widgets::galley_wrapped(ui, &c.title, theme::semibold(13.5), Color32::PLACEHOLDER, text_w, 2);
                     // Its full name on hover only past two lines, and not while it's fading.
                     if title_col.a() >= 16 {
                         widgets::galley_tipped(ui, title_at, title, title_col, &c.title);
@@ -833,6 +831,30 @@ struct Grab {
     last: f32,
     /// The width changed for it, so it's kept once let go.
     changed: bool,
+}
+
+/// How far a playlist's name at `width` runs past one line in the sidebar: none, or a
+/// second line's height. Kept per name until the width changes, since the sidebar sizes
+/// every playlist's row each frame, even the ones scrolled out of sight. A theme with
+/// another font has its own.
+fn title_extra(ui: &Ui, title: &str, width: f32) -> f32 {
+    type Extras = (u32, std::collections::HashMap<String, f32>);
+    let font = theme::semibold(13.5);
+    let id = egui::Id::unique("sidebar-title-extra").with(&font);
+    let known = ui.data_mut(|d| {
+        let (w, extras) = d.get_temp_mut_or_default::<Extras>(id);
+        if *w != width.to_bits() {
+            *w = width.to_bits();
+            extras.clear();
+        }
+        extras.get(title).copied()
+    });
+    known.unwrap_or_else(|| {
+        let one_line = ui.fonts_mut(|f| f.row_height(&font));
+        let extra = (widgets::galley_wrapped(ui, title, font, Color32::PLACEHOLDER, width, 2).size().y - one_line).max(0.0);
+        ui.data_mut(|d| d.get_temp_mut_or_default::<Extras>(id).1.insert(title.to_owned(), extra));
+        extra
+    })
 }
 
 fn sidebar_grab_id() -> egui::Id {

@@ -810,6 +810,7 @@ mod mac {
     use objc2_foundation::{NSClassFromString, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 
     static VIEW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static WARN_ONCE: std::sync::Once = std::sync::Once::new();
 
     pub fn init(ns_view: *mut std::ffi::c_void) {
         VIEW.store(ns_view, Ordering::Relaxed);
@@ -903,7 +904,8 @@ mod mac {
         let names = ["_NSThemeCloseWidget", "_NSThemeWidget", "_NSThemeZoomWidget"];
         let classes: Vec<&AnyClass> = names.iter().filter_map(|name| NSClassFromString(&NSString::from_str(name))).collect();
         if classes.len() != names.len() {
-            log::warn!("title bar: {} of the traffic lights' {} classes found", classes.len(), names.len());
+            // Once: a macOS that renamed these classes must not spam the log on every sync while mispositioned.
+            WARN_ONCE.call_once(|| log::warn!("title bar: {} of the traffic lights' {} classes found", classes.len(), names.len()));
         }
         move_lights_below(holder, &classes, dx, down)
     }

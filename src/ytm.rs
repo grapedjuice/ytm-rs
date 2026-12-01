@@ -2299,7 +2299,12 @@ fn shelf(s: &Value) -> Option<Shelf> {
 /// The album a menu's Go to album opens: a song card's only mention of its album.
 fn menu_album(menu: &Value) -> Option<String> {
     // Read as a row's album link is: the item carries its navigation as a text run does.
-    arr(&menu["menuRenderer"]["items"]).iter().map(|i| &i["menuNavigationItemRenderer"]).find(|i| page_type(i) == Some("MUSIC_PAGE_TYPE_ALBUM")).and_then(browse_id)
+    // The first album item with an id wins, so a broken one ahead of it doesn't hide it.
+    arr(&menu["menuRenderer"]["items"])
+        .iter()
+        .map(|i| &i["menuNavigationItemRenderer"])
+        .filter(|i| page_type(i) == Some("MUSIC_PAGE_TYPE_ALBUM"))
+        .find_map(|i| browse_id(i).filter(|id| !id.is_empty()))
 }
 
 /// A square/round card (album, playlist, artist, or a song shown as a card).
@@ -4160,6 +4165,17 @@ mod tests {
         // A video's menu has no Go to album.
         card["menu"]["menuRenderer"]["items"].as_array_mut().unwrap().remove(1);
         assert_eq!(two_row(&card).unwrap().album, None);
+    }
+
+    /// An album item with no id, or an empty one, doesn't hide a good one after it.
+    #[test]
+    fn a_menu_album_skips_a_broken_album_item() {
+        let album = |id: Value| json!({"menuNavigationItemRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": id,
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}}}}});
+        let menu = |items: Vec<Value>| json!({"menuRenderer": {"items": items}});
+        assert_eq!(menu_album(&menu(vec![album(json!("")), album(json!("MPREb_good"))])).as_deref(), Some("MPREb_good"));
+        assert_eq!(menu_album(&menu(vec![album(Value::Null), album(json!("MPREb_good"))])).as_deref(), Some("MPREb_good"));
+        assert_eq!(menu_album(&menu(vec![album(json!(""))])), None);
     }
 
     /// A signed-out search for the music videos of a few songs. Run alone:

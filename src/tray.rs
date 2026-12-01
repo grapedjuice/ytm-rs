@@ -289,11 +289,54 @@ mod gtk_thread {
     const APPINDICATOR: [&std::ffi::CStr; 4] =
         [c"libayatana-appindicator3.so.1", c"libappindicator3.so.1", c"libayatana-appindicator3.so", c"libappindicator3.so"];
 
+    /// Transitive libraries bundled beside the AppImage / tarball binary in `lib/`, in
+    /// bottom-up load order so `libayatana-appindicator3.so.1` resolves them without
+    /// setting `LD_LIBRARY_PATH` (which would leak into child processes like `yt-dlp`).
+    const BUNDLED_APPINDICATOR: [&str; 5] = [
+        "libdbusmenu-glib.so.4",
+        "libdbusmenu-gtk3.so.4",
+        "libayatana-ido3-0.4.so.0",
+        "libayatana-indicator3.so.7",
+        "libayatana-appindicator3.so.1",
+    ];
+
+    /// Load bundled AppIndicator libraries from `dir` (typically `<exe_dir>/lib`) in
+    /// dependency order with `RTLD_GLOBAL`. Once `libayatana-appindicator3.so.1` is in
+    /// the process's link map, libappindicator-sys's own `dlopen("libayatana-appindicator3.so.1")`
+    /// resolves to the already-loaded handle.
+    pub(super) fn load_bundled_appindicator(dir: &std::path::Path) -> Result<(), String> {
+        use std::os::unix::ffi::OsStrExt;
+        if !dir.join("libayatana-appindicator3.so.1").is_file() {
+            return Err(format!("no bundled libayatana-appindicator3.so.1 in {}", dir.display()));
+        }
+        for name in BUNDLED_APPINDICATOR {
+            let path = dir.join(name);
+            if !path.is_file() {
+                continue;
+            }
+            let c_path = std::ffi::CString::new(path.as_os_str().as_bytes()).map_err(|e| e.to_string())?;
+            // SAFETY: `c_path` is a NUL-terminated path to a bundled shared library; the
+            // handle is intentionally kept loaded for the lifetime of the process.
+            if unsafe { libc::dlopen(c_path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) }.is_null() {
+                // SAFETY: dlerror's message is a C string valid until the next dl* call on this thread.
+                let e = unsafe { libc::dlerror() };
+                let msg = if e.is_null() {
+                    path.display().to_string()
+                } else {
+                    unsafe { std::ffi::CStr::from_ptr(e) }.to_string_lossy().into_owned()
+                };
+                return Err(msg);
+            }
+        }
+        Ok(())
+    }
+
     /// Load the AppIndicator library before tray-icon does: libappindicator-sys panics if
-    /// it can't, and that panic, on GTK's thread, would end the app. Loaded the same way
-    /// (same names, order and flags, from the same executable), so its own load then finds
-    /// this one, which stays loaded. A failure isn't remembered: installing the library
-    /// and turning the setting on again tries again.
+    /// it can't, and that panic, on GTK's thread, would end the app. Tries the system's
+    /// library first (same names, order and flags as libappindicator-sys), then falls
+    /// back to the copy bundled beside the binary in `lib/` (AppImage and tarballs). A
+    /// failure isn't remembered: installing the library and turning the setting on again
+    /// tries again.
     fn load_appindicator() -> Result<(), String> {
         static LOADED: AtomicBool = AtomicBool::new(false);
         if LOADED.load(Ordering::Relaxed) {
@@ -310,6 +353,15 @@ mod gtk_thread {
             // SAFETY: dlerror's message is a C string, valid until the next dl* call on this thread.
             let e = unsafe { libc::dlerror() };
             errors.push(if e.is_null() { name.to_string_lossy().into_owned() } else { unsafe { std::ffi::CStr::from_ptr(e) }.to_string_lossy().into_owned() });
+        }
+        if let Some(lib_dir) = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("lib"))) {
+            match load_bundled_appindicator(&lib_dir) {
+                Ok(()) => {
+                    LOADED.store(true, Ordering::Relaxed);
+                    return Ok(());
+                }
+                Err(e) => errors.push(e),
+            }
         }
         Err(errors.join("; "))
     }
@@ -425,5 +477,12 @@ mod tests {
         let lock: Vec<&str> = include_str!("../Cargo.lock").lines().map(str::trim).collect();
         let versions: Vec<&str> = lock.windows(2).filter(|w| w[0] == "name = \"libappindicator-sys\"").map(|w| w[1]).collect();
         assert_eq!(versions, ["version = \"0.9.0\""]);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn bundled_appindicator_reports_missing_dir_cleanly() {
+        let missing = std::env::temp_dir().join("ytm-rs-nonexistent-appindicator-dir");
+        assert!(gtk_thread::load_bundled_appindicator(&missing).is_err());
     }
 }

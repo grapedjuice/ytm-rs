@@ -54,6 +54,12 @@ chmod 755 "$lib/ytm-rs.new"
 mv -f "$lib/ytm-rs.new" "$lib/ytm-rs"
 cp "$here/install.sh" "$lib/install.sh"
 chmod 755 "$lib/install.sh"
+if [ -d "$here/lib" ]; then
+    rm -rf "$lib/lib.new"
+    cp -R "$here/lib" "$lib/lib.new"
+    rm -rf "$lib/lib"
+    mv "$lib/lib.new" "$lib/lib"
+fi
 echo "Installed by install.sh. This file lets ytm-rs update itself." > "$lib/install.txt"
 ln -sf "$lib/ytm-rs" "$bin/ytm-rs"
 sed "s|^Exec=ytm-rs|Exec=$lib/ytm-rs|" "$here/ytm-rs.desktop" > "$desktop"
@@ -67,7 +73,7 @@ command -v update-desktop-database >/dev/null || missing="${missing}desktop-file
 # (Loaded at run time, so ldd doesn't list it. ldconfig is in /sbin, off a user's PATH on Debian.)
 ldconfig=$(command -v ldconfig || echo /sbin/ldconfig)
 appindicator=$("$ldconfig" -p 2>/dev/null | grep -c 'libayatana-appindicator3\|libappindicator3' || true)
-if [ "$appindicator" = 0 ]; then
+if [ "$appindicator" = 0 ] && [ ! -f "$lib/lib/libayatana-appindicator3.so.1" ]; then
     missing="${missing}libayatana-appindicator3.so.1 (the tray icon) "
 fi
 if [ -n "$missing" ]; then

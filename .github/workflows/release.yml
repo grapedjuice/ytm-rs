@@ -175,11 +175,13 @@ jobs:
           mkdir -p "out/$dir"
           cp target/release/ytm-rs linux/install.sh linux/ytm-rs.desktop README.md LICENSE linux/LICENSE-openssl.txt "out/$dir/"
           cp assets/icon/icon.png "out/$dir/ytm-rs.png"
+          sh linux/bundle-appindicator.sh "out/$dir/lib" "out/$dir"
           chmod 755 "out/$dir/ytm-rs" "out/$dir/install.sh"
           tar -czf "out/$dir.tar.gz" -C out "$dir"
           dir="ytm-rs-portable-$VERSION-linux-x86_64"
           mkdir -p "out/$dir"
           cp target/release/ytm-rs linux/portable.txt README.md LICENSE linux/LICENSE-openssl.txt "out/$dir/"
+          sh linux/bundle-appindicator.sh "out/$dir/lib" "out/$dir"
           chmod 755 "out/$dir/ytm-rs"
           tar -czf "out/$dir.tar.gz" -C out "$dir"
 

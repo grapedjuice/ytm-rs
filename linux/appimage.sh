@@ -27,6 +27,7 @@ trap 'rm -rf "$work"' EXIT
 app=$work/ytm-rs.AppDir
 
 install -Dm755 "$bin" "$app/usr/lib/ytm-rs/ytm-rs"
+sh "$root/linux/bundle-appindicator.sh" "$app/usr/lib/ytm-rs/lib" "$app/usr/share/licenses/ytm-rs"
 install -Dm644 "$root/LICENSE" "$app/usr/share/licenses/ytm-rs/LICENSE"
 install -Dm644 "$root/linux/LICENSE-openssl.txt" "$app/usr/share/licenses/ytm-rs/LICENSE-openssl.txt"
 {

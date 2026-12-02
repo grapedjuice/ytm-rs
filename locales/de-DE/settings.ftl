@@ -562,7 +562,7 @@ settings-another-copy-desc = ytm-rs wurde auch über { $kind } installiert. Befe
 # { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = das .deb-Paket
 settings-another-copy-arch = das Arch-Paket
-settings-another-copy-rpm = das .rpm
+settings-another-copy-rpm = das .rpm-Paket
 settings-whats-new = Neuerungen
 settings-whats-new-in = Neu in { $version }
 

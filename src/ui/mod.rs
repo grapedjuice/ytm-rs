@@ -1942,10 +1942,10 @@ impl eframe::App for App {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
         }
-        for code in crate::deeplink::take() {
+        for link in crate::deeplink::take() {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
-            jam::open_link(self, code);
+            self.actions.push(Action::OpenLink(link, false));
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);

@@ -483,7 +483,7 @@ impl App {
             (Link::Page(target), _) => return self.apply(Action::Open(target.clone())),
             (Link::Jam(code), _) => return jam::open_link(self, code.clone()),
             (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t)),
-            (Link::Song { list: None, .. }, Some(t)) => return self.play_linked(t),
+            (Link::Song { list: None, .. }, Some(t)) => return self.play_from_link(&link, |app| app.play_linked(t)),
             (Link::Song { .. }, _) if queue => return self.backend.request(Req::Link { link, to: LinkUse::Queue }),
             (Link::Song { list, .. }, _) => {
                 // A whole playlist takes a moment.
@@ -496,6 +496,43 @@ impl App {
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
+    }
+
+    /// Play what `link` led to with `play`, its song starting where the link says (#597).
+    pub(super) fn play_from_link(&mut self, link: &Link, play: impl FnOnce(&mut Self)) {
+        // Someone else's jam plays at the host's position.
+        if let Link::Song { id, start: Some(s), .. } = link
+            && !self.jam.guest()
+        {
+            self.link_start = Some((id.clone(), Duration::from_secs((*s).into())));
+            // Last session's song, not loaded yet: it starts there, not where it was left
+            // (a seek once it starts would come before there's anything to seek).
+            if self.resume_at.is_some() {
+                self.seek_to_link_start();
+            }
+        }
+        play(self);
+        // Not started over, as it was on already: it goes there instead.
+        self.seek_to_link_start();
+        self.link_start = None;
+    }
+
+    fn seek_to_link_start(&mut self) {
+        if let Some((id, _)) = &self.link_start
+            && self.playing_song().is(id)
+        {
+            let (id, length) = (id.clone(), self.playing_track().and_then(|t| t.duration));
+            if let Some(at) = self.link_start(&id, length) {
+                self.seek_to(at);
+            }
+        }
+    }
+
+    /// Where song `id` starts, if a link playing it says and that's within its `length`:
+    /// past its end, or with no length known, it plays from the start.
+    pub(super) fn link_start(&mut self, id: &str, length: Option<u32>) -> Option<Duration> {
+        let (_, at) = self.link_start.take_if(|(linked, _)| linked == id)?;
+        length.is_some_and(|d| at < Duration::from_secs(d.into())).then_some(at)
     }
 
     /// An album's or playlist's songs after the current one (`next`), in their order, or at

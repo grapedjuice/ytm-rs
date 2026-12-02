@@ -498,6 +498,9 @@ pub struct App {
     queue_pending: Vec<(Target, bool)>,
     /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
     link_pending: Option<Link>,
+    /// The song a link is playing and where in it the link starts it, while it's started
+    /// (`play_from_link`).
+    link_start: Option<(String, Duration)>,
     /// The last song link in the search box that was looked up: its song, or why there's none.
     link_preview: Option<(Link, Result<Track, String>)>,
     bg: Option<Background>,
@@ -1092,6 +1095,7 @@ impl App {
             play_pending: None,
             queue_pending: Vec::new(),
             link_pending: None,
+            link_start: None,
             link_preview: None,
             bg,
             page: Page::Home,

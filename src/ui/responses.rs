@@ -506,13 +506,13 @@ impl App {
                 match found {
                     Err(e) => self.toast(e),
                     Ok(LinkTo::Page(target)) => self.apply(Action::Open(target)),
-                    Ok(LinkTo::Song(t)) => self.play_linked(t),
+                    Ok(LinkTo::Song(t)) => self.play_from_link(&link, |app| app.play_linked(t)),
                     // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
-                    Ok(LinkTo::InList(source, tracks, i)) => {
-                        self.queue_source = Some(source);
-                        self.play_list(tracks, i);
-                    }
+                    Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
+                        app.queue_source = Some(source);
+                        app.play_list(tracks, i);
+                    }),
                 }
             }
             // Unless something else was asked to play meanwhile; shuffled as last asked. A Play

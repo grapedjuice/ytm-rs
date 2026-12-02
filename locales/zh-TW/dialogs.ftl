@@ -9,6 +9,7 @@ dialog-delete-upload-title = 刪除上傳內容？
 dialog-delete-upload = 刪除上傳內容
 dialog-name = 名稱
 dialog-my-playlist = 我的播放清單
+dialog-search-playlists = 搜尋你的播放清單
 dialog-private-desc = 私人 · 只有你看得到
 dialog-playlist-name = 播放清單名稱
 dialog-description = 簡介
@@ -31,9 +32,25 @@ dialog-invite-instructions = 將連結傳送給你想邀請的人。他們將透
 dialog-invites-off = 新協作者無法加入。請開啟「允許新協作者」以取得邀請連結。
 dialog-collaborators = 協作者
 dialog-no-collaborators = 尚未有人加入。
+dialog-no-credits = YouTube Music 沒有這首的製作名單。只有歌曲有，影片沒有。
+dialog-credits-failed = 無法載入製作名單。
 dialog-delete-playlist-body = 「{ $title }」將從您的媒體庫中移除。此操作無法復原。
 dialog-delete-upload-body = 「{ $title }」將從您上傳的音樂中刪除。此操作無法復原。
 dialog-download-count = 下載 ({ $count })
 dialog-edit-playlist = 編輯播放清單
+dialog-picture = 圖片
+dialog-change-picture = 更換圖片
+dialog-remove-picture = 移除
 dialog-download-body = 還有 { $count } 首曲目待下載。下載將在背景執行，並從目前的曲目開始。
 dialog-download-collection-body = 從「{ $title }」待下載的曲目還有：{ $count } 首。下載將在背景執行，並從目前的曲目開始。
+dialog-add-duplicates-title = 已在播放清單中
+dialog-add-duplicates-some = 部分歌曲已在「{ $title }」中。仍要加入嗎？
+dialog-add-duplicates-body =
+    { $count ->
+       *[other] { $more ->
+            [0] 這 { $count } 首歌曲已在「{ $title }」中：{ $songs }。仍要加入嗎？
+           *[other] 這 { $count } 首歌曲已在「{ $title }」中：{ $songs } 等另 { $more } 首。仍要加入嗎？
+        }
+    }
+dialog-add-anyway = 仍要加入
+dialog-skip-duplicates = 略過重複項目

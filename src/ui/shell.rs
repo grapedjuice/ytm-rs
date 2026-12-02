@@ -1705,6 +1705,9 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
     });
 }
 
+/// How far above the player bar's progress line, along its top edge, a press still grabs it.
+const SEEK_LIP: f32 = 6.0;
+
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
@@ -1796,19 +1799,40 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let knob_rect = Rect::from_center_size(knob_at, chrome.progress_thumb_pill.map_or(Vec2::splat(2.0 * chrome.progress_thumb_px), |[w, h]| vec2(w, h)));
     let always = progress_thumb && app.seek_knob_always && total > 0.0 && !app.queue_float.is_some_and(|q| q.intersects(knob_rect));
     let knob_resp = always.then(|| {
-        let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
+        let knob = egui::Area::new(ui.scope_id().with("seek-knob-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(knob_rect.min).show(ui.ctx(), |ui| ui.allocate_rect(knob_rect, Sense::click_and_drag()));
         ui.ctx().move_to_top(knob.response.layer_id);
         knob.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
     });
-    // The two targets on two layers, as one.
-    let any = |f: fn(&egui::Response) -> bool| f(&resp) || knob_resp.as_ref().is_some_and(f);
-    let at = |f: fn(&egui::Response) -> Option<egui::Pos2>| f(&resp).or_else(|| knob_resp.as_ref().and_then(f));
+    // A line along the bar's top edge can be grabbed from a little above it too, over the
+    // page: aimed at, a thin line is easy to miss on that side. Its own target, as the knob's.
+    // Neither is kept on screen: egui would move the area up to fit its first guess at a size,
+    // and it would go on covering the page that far above (see `widgets::pointer_on`).
+    let lip = Rect::from_min_max(pos2(track_rect.left(), edge_y - SEEK_LIP), pos2(track_rect.right(), edge_y));
+    let lip_resp = (!above && !at_bottom && total > 0.0).then(|| {
+        let area = egui::Area::new(ui.scope_id().with("seek-lip-hit")).order(egui::Order::Middle).constrain(false).fixed_pos(lip.min).show(ui.ctx(), |ui| ui.allocate_rect(lip, Sense::click_and_drag()));
+        // Kept above what can be over the page there, or it would take the press: now playing
+        // (the bar has a layer of its own over it then, kept above the sheet), or the narrow
+        // window's floating queue, whose bottom edge is empty padding above the bar.
+        if ui.layer_id().order == egui::Order::Middle {
+            ui.ctx().set_sublayer(super::nowplaying::layer(), area.response.layer_id);
+        } else if app.queue_float.is_some() {
+            ui.ctx().set_sublayer(super::queue_float_layer(), area.response.layer_id);
+        }
+        area.inner.on_hover_cursor(egui::CursorIcon::PointingHand)
+    });
+    // The targets on their layers, as one.
+    let any = |f: fn(&egui::Response) -> bool| f(&resp) || knob_resp.as_ref().is_some_and(f) || lip_resp.as_ref().is_some_and(f);
+    let at = |f: fn(&egui::Response) -> Option<egui::Pos2>| f(&resp).or_else(|| knob_resp.as_ref().and_then(f)).or_else(|| lip_resp.as_ref().and_then(f));
     // Pointed at, the wheel seeks (see `seek_wheel`).
     app.seek_wheel.hover(&resp);
     if let Some(k) = &knob_resp {
         app.seek_wheel.hover(k);
         // Right on the knob, the same menu as on the line.
         super::ab_loop::loop_menu(app, ui, k, track_rect, total, pos);
+    }
+    if let Some(l) = &lip_resp {
+        app.seek_wheel.hover(l);
+        super::ab_loop::loop_menu(app, ui, l, track_rect, total, pos);
     }
     let h = theme::anim_bool(ui.ctx(), "progress-h", any(egui::Response::hovered) || any(egui::Response::dragged), 0.15);
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
@@ -1894,6 +1918,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             app.seek_drag = None;
             app.actions.push(Action::Seek(t));
         }
+    }
+    // A drag here whose target went away under it (the knob or the strip, as the queue opens
+    // over them) ends with no drag stopped: seek to where it got to, rather than leave the
+    // line there. Only this line's drag: now playing's and the mini player's set the same.
+    let dragging = any(|r| r.dragged_by(egui::PointerButton::Primary));
+    let was_id = ui.scope_id().with("seek-was-dragged");
+    if ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default::<bool>(was_id), dragging))
+        && !dragging
+        && let Some(t) = app.seek_drag.take()
+    {
+        app.actions.push(Action::Seek(t));
     }
 
     let [pad_x, pad_top] = chrome.bar_pad.unwrap_or([16.0, 6.0]);

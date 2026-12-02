@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
 
 use super::pages::{divider, page_title, section_label, setting_row, settings_card, toggle};
-use super::queue::Entry;
+use super::queue::{Entry, Queue};
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
@@ -361,6 +361,7 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
         entry.jam.hash(&mut h);
     }
     (index - from).hash(&mut h);
+    app.queue.index.is_some().hash(&mut h);
     vid.hash(&mut h);
     playing.hash(&mut h);
     app.generation.hash(&mut h);
@@ -564,8 +565,10 @@ pub fn queue_replaced(app: &mut App) {
 fn forget_queue_actions(app: &mut App) {
     app.jam.next = None;
     // An undo of the queue from before would bring back songs no one added now.
-    if matches!(app.undo, Some(super::undo::Undo::Queue(_))) {
-        app.undo = None;
+    match &mut app.undo {
+        Some(super::undo::Undo::Queue(_)) => app.undo = None,
+        Some(super::undo::Undo::Removal { queue, .. }) => *queue = None,
+        _ => {}
     }
 }
 
@@ -656,18 +659,30 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.clear_shuffle();
     app.play_pending = None;
     app.queue_pending.clear();
-    if state.queue.is_empty() {
-        app.queue.entries.clear();
-        app.queue.index = None;
+    let stopped = apply_room_queue(&mut app.queue, state);
+    if stopped {
         app.jam.loaded = None;
-        app.audio.send(AudioCmd::Stop);
         app.jam.last = None;
+        app.resume_at = None;
+        app.buffering = false;
+        app.audio.send(AudioCmd::Stop);
+        if let Some(m) = &mut app.media {
+            m.clear();
+        }
         return;
     }
-    app.queue.index = Some(state.index.min(state.queue.len() - 1));
-    app.queue.entries = room_entries(state);
     app.jam.last = Some((tick, at));
     sync(app);
+}
+
+/// Apply the host's room queue snapshot to a guest queue. Returns `true` when playback
+/// has stopped with no active song (`queue` empty or `vid` empty).
+fn apply_room_queue(queue: &mut Queue, state: RoomState) -> bool {
+    let stopped = state.queue.is_empty() || state.vid.is_empty();
+    let index = state.index;
+    queue.entries = room_entries(state);
+    queue.index = (!stopped).then(|| index.min(queue.entries.len() - 1));
+    stopped
 }
 
 fn room_entries(state: RoomState) -> Vec<Entry> {
@@ -802,7 +817,7 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
         Action::PlayNext(t) => request(app, Cmd::Next { track: t }),
         Action::PlayCollection(..) | Action::QueueCollection(..) | Action::Shuffle(_) => app.toast(crate::tr!("jam-add-one")),
         Action::QueueJump(i) => request(app, Cmd::Jump { index: i }),
-        Action::QueueRemove(_) => app.toast(crate::tr!("jam-host-only-queue")),
+        Action::QueueRemove(_) | Action::RemoveQueueFromPlaylist { .. } => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueClear => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueMove { .. } => app.toast(crate::tr!("jam-host-only-queue")),
         Action::Seek(secs) => request(app, Cmd::Seek { pos: (secs.max(0.0) * 1000.0) as u64 }),
@@ -1016,6 +1031,43 @@ mod order_tests {
         assert_eq!(waiting_entries(&queue.entries[2..], "a"), 1);
         assert_eq!(waiting_entries(&queue.entries[2..], "b"), 0);
         assert!(queue.entries[3].jam.is_none());
+    }
+
+    #[test]
+    fn guest_stops_and_keeps_remaining_entries_when_host_has_no_active_track() {
+        let song = |id: &str| Track { id: id.into(), ..Default::default() };
+        let mut queue = super::Queue::new(super::super::queue::Repeat::Off);
+        assert!(queue.replace(vec![song("a"), song("b")], 1, None));
+
+        // Host removed the last playing track B: queue still holds A, vid is empty.
+        let state = RoomState {
+            queue: vec![song("a")],
+            index: 0,
+            vid: String::new(),
+            pos: 0,
+            playing: false,
+            by: Default::default(),
+            owner: Default::default(),
+            entries: vec![None],
+        };
+        assert!(super::apply_room_queue(&mut queue, state));
+        assert_eq!(queue.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["a"]);
+        assert_eq!(queue.index, None);
+
+        // Host Undo restores B at index 1 with a non-empty vid.
+        let restored = RoomState {
+            queue: vec![song("a"), song("b")],
+            index: 1,
+            vid: "b".into(),
+            pos: 0,
+            playing: true,
+            by: Default::default(),
+            owner: Default::default(),
+            entries: vec![None, None],
+        };
+        assert!(!super::apply_room_queue(&mut queue, restored));
+        assert_eq!(queue.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(queue.index, Some(1));
     }
 
     #[test]

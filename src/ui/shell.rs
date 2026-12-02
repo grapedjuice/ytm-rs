@@ -2022,11 +2022,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // With the song on the left, its buttons end before the shuffle button.
         let room = if song_middle { middle_room } else { row.center().x - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
+        // Keyed on the listed queue entry so open menus close if the playing song advances
+        // under them instead of acting on the next song.
+        let listed_id = t.id.clone();
+        let menu_key = (app.queue.index, listed_id.as_str());
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
         let song_area = Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()));
-        let song_menu = ui.interact(song_area, ui.scope_id().with("song-menu"), Sense::click());
+        let song_menu = ui.interact(song_area, ui.scope_id().with(("song-menu", menu_key)), Sense::click());
         // Between the art, the title and the artists, a click is on the bar's empty space.
         if song_menu.clicked() {
             app.actions.push(Action::OpenNowPlaying(!app.np_open));
@@ -2046,7 +2050,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             ui.painter().circle_filled(c, art.height() * 0.14, progress_color);
             ui.painter().circle_filled(dot, 1.6, theme::glass(0.5));
         }
-        let ar = ui.interact(art, ui.scope_id().with("np-art"), Sense::click());
+        let ar = ui.interact(art, ui.scope_id().with(("np-art", menu_key)), Sense::click());
         // Like the corner's button: opens now playing, or closes it while it's open.
         let np_open = app.np_open;
         let ar = named(ar, if np_open { crate::tr!("ui-close-now-playing") } else { crate::tr!("ui-open-now-playing") }).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2078,7 +2082,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             app.actions.push(Action::OpenNowPlaying(!np_open));
         }
         let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, theme::weighted(chrome.bar_title_weight, chrome.bar_title_px), theme::text(), w);
-        let tresp = ui.interact(tr, ui.scope_id().with("np-title"), Sense::click());
+        let tresp = ui.interact(tr, ui.scope_id().with(("np-title", menu_key)), Sense::click());
         menu_on.push(tresp.clone());
         let tresp = named(tresp, &widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
         let tresp = if title_elided { tresp.on_hover_text(&t.title) } else { tresp };
@@ -2112,7 +2116,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 hgradient(&clip, Rect::from_min_max(pos2(byline_area.right() - f, byline_area.top()), byline_area.max), Color32::TRANSPARENT, edge);
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
-            let resp = named(ui.interact(byline_area, ui.scope_id().with("byline"), Sense::click()), &t.artist_line()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let resp = named(ui.interact(byline_area, ui.scope_id().with(("byline", menu_key)), Sense::click()), &t.artist_line()).on_hover_cursor(egui::CursorIcon::PointingHand);
             menu_on.push(resp.clone());
             if resp.clicked()
                 && let Some(id) = t.artists.first().and_then(|a| a.id.clone())
@@ -2129,7 +2133,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let clipped = elided || (i + 1 < t.artists.len() && r.right() > x + w);
                 cut |= clipped;
                 if let Some(id) = &a.id {
-                    let resp = ui.interact(r, ui.scope_id().with(("artist", i)), Sense::click());
+                    let resp = ui.interact(r, ui.scope_id().with(("artist", i, menu_key)), Sense::click());
                     let resp = named(resp, &a.name).on_hover_cursor(egui::CursorIcon::PointingHand);
                     let resp = if clipped { resp.on_hover_text(&full_artists) } else { resp };
                     menu_on.push(resp.clone());
@@ -2157,7 +2161,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     ui.painter().text(pos2(ax, cy + 2.0), Align2::LEFT_TOP, sep, byline_font.clone(), byline_color);
                     let (r, elided) = widgets::text_at_elided(ui, pos2(ax + sep_w, cy + 2.0), &album.name, byline_font.clone(), byline_color, room);
                     if let Some(id) = &album.id {
-                        let resp = ui.interact(r, ui.scope_id().with("album"), Sense::click());
+                        let resp = ui.interact(r, ui.scope_id().with(("album", menu_key)), Sense::click());
                         let resp = named(resp, &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
                         let resp = if elided { resp.on_hover_text(&album.name) } else { resp };
                         menu_on.push(resp.clone());
@@ -2189,8 +2193,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let block = Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(kr.right() + 4.0, art.bottom() + 4.0));
             ui.painter().set(slot, egui::epaint::RectShape::filled(block, r, theme::glass(a)));
         }
+        let remove = app.removable_queue_entry(app.queue.index).map(|i| widgets::PlaylistRemove::QueueEntry(i, listed_id.clone()));
         for r in &menu_on {
-            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
+            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
         }
         let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
         let lresp = named(lresp, if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") }).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2218,12 +2223,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
         }
         // Hidden at rest with the heart in the same themes; kept while its menu is open.
-        let kid = ui.scope_id().with("song-more");
+        let kid = ui.scope_id().with(("song-more", menu_key));
         let open_id = kid.with("open");
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options"));
             // Up from the bar: below it is the window's edge.
-            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
+            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
@@ -2657,6 +2662,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     area.show(ui, |ui| {
         let accent = app.accent_color();
+        let playlist = super::collections::playing_playlist_collection(app.logged_in, app.jam.guest(), app.queue_source.as_ref(), |id| app.deleting_soon(id), &app.lists);
         let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
         let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
@@ -2670,20 +2676,26 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let entry = &queue[i];
             let t = &entry.track;
             let current = i == start && has_current;
-            if movable && !current {
-                row_drag::grip_entry(ui, drag, list, i, entry);
-            }
-            let queue_remove = (!current && drag.is_none()).then_some(i);
-            // A jam's songs say who added them, and Smart shuffle's say so.
-            let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
-                Some(name) => Some(crate::tr!("player-added-by", name = name)),
-                None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
-            };
-            let o = widgets::RowOpts { current, added, queue_remove, ..rows.opts(liked, t, None, false) };
-            if widgets::track_row(ui, t, &o, acts).clicked() {
-                // The playing row pauses/resumes instead of doing nothing.
-                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
-            }
+            // Keyed on the song as well as the place: an open menu closes when rows shift
+            // under it instead of turning into another song's.
+            ui.push_id((&t.id, entry.jam_id()), |ui| {
+                if movable && !current {
+                    row_drag::grip_entry(ui, drag, list, i, entry);
+                }
+                let queue_remove = (!current && drag.is_none()).then_some(i);
+                // A jam's songs say who added them, and Smart shuffle's say so.
+                let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
+                    Some(name) => Some(crate::tr!("player-added-by", name = name)),
+                    None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
+                };
+                let remove = super::collections::queue_entry_removable(queue_state, playlist, i)
+                    .then(|| widgets::PlaylistRemove::QueueEntry(i, t.id.clone()));
+                let o = widgets::RowOpts { current, added, remove, queue_remove, ..rows.opts(liked, t, None, false) };
+                if widgets::track_row(ui, t, &o, acts).clicked() {
+                    // The playing row pauses/resumes instead of doing nothing.
+                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+                }
+            });
         });
         let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
         if let Some(d) = row_drag::feedback(ui, drag, list, rows) {

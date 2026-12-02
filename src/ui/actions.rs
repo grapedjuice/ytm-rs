@@ -350,8 +350,9 @@ impl App {
                 self.lists.edits.remove(&playlist, &items);
                 self.sync_card_count(&playlist);
                 self.selection.clear();
-                self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id: playlist, rows: taken });
+                self.toast_undo(crate::tr!("status-removed-playlist"), Undo::Removal { id: playlist, rows: taken, queue: None });
             }
+            Action::RemoveQueueFromPlaylist { index, id } => self.remove_queue_from_playlist(index, &id),
             Action::PlaylistMove { from, gap, id } => {
                 // A load that started during the drag would answer with the old order.
                 if self.page_list().is_some_and(|p| self.lists.loading(p)) {

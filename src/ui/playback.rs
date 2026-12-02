@@ -1000,6 +1000,30 @@ impl App {
         }
     }
 
+    /// Stop playback after the playing song itself was taken out of the queue and nothing
+    /// follows it yet.
+    pub(super) fn stop_removed_current(&mut self) {
+        self.drop_pending_play();
+        self.note_where_left();
+        self.left_from = None;
+        self.clear_staged();
+        self.generation = self.alloc_generation();
+        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.status.duration_ms.store(0, Ordering::Relaxed);
+        self.audio.send(AudioCmd::Stop);
+        self.buffering = false;
+        self.playing_as = None;
+        self.seek_drag = None;
+        self.ab_loop = None;
+        self.resume_at = None;
+        self.resume_counts = false;
+        self.radio_pending = None;
+        self.ended = false;
+        if let Some(m) = &mut self.media {
+            m.clear();
+        }
+    }
+
     pub(super) fn prev(&mut self) {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Prev);
@@ -1054,7 +1078,7 @@ impl App {
         self.queue.toggle_shuffle();
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.
-        if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {
+        if self.queue.index.is_some() && !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {
             return self.next();
         }
         // Off can leave the song playing last, so autoplay's songs are wanted now.

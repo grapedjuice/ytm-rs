@@ -63,8 +63,8 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
         .arg(&profile_dir)
         .arg(crate::i18n::current())
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
         .output()?;
+    crate::login::log_stderr("lyrics verification window", &out.stderr);
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().last().unwrap_or_default();
     if let Some(t) = line.strip_prefix("token ") {

@@ -92,12 +92,12 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
                     .arg(&profile_dir)
                     .arg(crate::i18n::current())
                     .stdin(std::process::Stdio::null())
-                    .stderr(std::process::Stdio::null())
                     .output()
             });
             done(match res {
                 Err(e) => Outcome::Failed(format!("could not start sign-in window: {e}")),
                 Ok(out) => {
+                    log_stderr("sign-in window", &out.stderr);
                     let text = String::from_utf8_lossy(&out.stdout);
                     let line = text.lines().last().unwrap_or_default();
                     if let Some(c) = line.strip_prefix("cookie ") {
@@ -113,6 +113,34 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
             })
         })
         .expect("spawn login thread");
+}
+
+/// What a webview window's process wrote to stderr, in the log: WebKitGTK, GTK and
+/// GStreamer say there why a page hangs or stays blank ("GStreamer element
+/// autoaudiosink not found", #625), which nothing else shows.
+pub fn log_stderr(window: &str, stderr: &[u8]) {
+    for line in stderr_lines(&String::from_utf8_lossy(stderr)) {
+        log::info!("{window}: {line}");
+    }
+}
+
+/// The lines worth logging, each once. One with an address goes: the page's own
+/// addresses can carry a sign-in's tokens.
+fn stderr_lines(stderr: &str) -> Vec<String> {
+    const MOST: usize = 20;
+    let mut out: Vec<String> = Vec::new();
+    let mut left_out = 0;
+    for line in stderr.lines().map(str::trim).filter(|l| !l.is_empty()) {
+        if line.contains("://") {
+            left_out += 1;
+        } else if out.len() < MOST && !out.iter().any(|o| o == line) {
+            out.push(line.chars().take(300).collect());
+        }
+    }
+    if left_out > 0 {
+        out.push(format!("{left_out} line(s) with an address, not shown: they can carry a sign-in's tokens"));
+    }
+    out
 }
 
 /// For a webview window's process. WebKitGTK's DMA-BUF renderer draws nothing at all
@@ -275,6 +303,23 @@ fn run(site: Site, profile_dir: PathBuf) -> anyhow::Result<Outcome> {
 #[cfg(test)]
 mod tests {
     use super::domain_matches;
+
+    #[test]
+    fn the_window_process_stderr_is_logged_without_addresses() {
+        let stderr = "GStreamer element autoaudiosink not found. Please install it\n\n\
+            (WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance\n\
+            (WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance\n\
+            Failed to load https://accounts.google.com/x?token=secret\n";
+        assert_eq!(
+            super::stderr_lines(stderr),
+            [
+                "GStreamer element autoaudiosink not found. Please install it",
+                "(WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance",
+                "1 line(s) with an address, not shown: they can carry a sign-in's tokens",
+            ]
+        );
+        assert!(super::stderr_lines("").is_empty());
+    }
 
     #[test]
     fn parent_domain_cookies_go_to_subdomains() {

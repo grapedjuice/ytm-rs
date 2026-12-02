@@ -905,7 +905,7 @@ pub struct App {
     /// When the last automatic update check ran (app time, s).
     update_checked: Option<f64>,
     update_announced: bool,
-    /// The last version the .deb copy said was out, so it says so once per version.
+    /// The last version a packaged copy said was out, so it says so once per version.
     update_seen: Option<String>,
     /// Release notes dialog (update ready, or "See all notes").
     notes_dialog: Option<notes::NotesDialog>,
@@ -2827,9 +2827,9 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
 }
 
-/// Whether this is the installed or the portable app, or the .deb, the Arch package or
-/// a Flatpak (which only say a new version is out): updates only apply there. It
-/// can't change while running, and the check touches the disk, so it runs once.
+/// Whether this is the installed or the portable app, or the .deb, the .rpm, the Arch
+/// package or a Flatpak (which only say a new version is out): updates only apply there.
+/// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())

@@ -477,7 +477,8 @@ mod shortcuts {
 /// Linux: GNOME and KDE show the icon of the app's .desktop file, not the window's
 /// (a Wayland window has none), so the chosen icon goes there (#146): into the user's
 /// own ytm-rs.desktop, install.sh's, or else a copy of the system's (the .deb's, the
-/// Arch package's) that goes again for Classic. Only an entry that launches this exe.
+/// .rpm's, the Arch package's) that goes again for Classic. Only an entry that launches
+/// this exe.
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod desktop {
     use std::path::{Path, PathBuf};

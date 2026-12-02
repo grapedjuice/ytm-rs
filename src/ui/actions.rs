@@ -492,9 +492,19 @@ impl App {
             && !self.jam.guest()
         {
             self.link_start = Some((id.clone(), Duration::from_secs((*s).into())));
+            // Last session's song, not loaded yet: it starts there, not where it was left
+            // (a seek once it starts would come before there's anything to seek).
+            if self.resume_at.is_some() {
+                self.seek_to_link_start();
+            }
         }
         play(self);
         // Not started over, as it was on already: it goes there instead.
+        self.seek_to_link_start();
+        self.link_start = None;
+    }
+
+    fn seek_to_link_start(&mut self) {
         if let Some((id, _)) = &self.link_start
             && self.playing_song().is(id)
         {
@@ -503,7 +513,6 @@ impl App {
                 self.seek_to(at);
             }
         }
-        self.link_start = None;
     }
 
     /// Where song `id` starts, if a link playing it says and that's within its `length`:

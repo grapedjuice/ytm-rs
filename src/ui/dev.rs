@@ -134,7 +134,7 @@ pub(super) fn dev_screenshot(ctx: &egui::Context, now: f64) {
 
 /// Dev hook: `YTM_SCRIPT="<secs>:<step>;…"` drives a test window that has no mouse or
 /// keyboard, with seconds from the first frame. Steps: `m:x,y` moves the pointer, `c:x,y`
-/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, and so on), `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
+/// clicks, `d:x,y` and `u:x,y` press and let go there (a drag, with moves between), `md:x,y` and `mu:x,y` the same with the middle button, `r:w,h` resizes, `t:text` types, `k:esc` presses Esc (`k:f` F, `k:enter` Enter, `k:ArrowLeft` ←, and so on), `w:n` scrolls n lines (down), `f:n` flicks a touchpad n pixels (down) over 0.1 s, as Wayland sends it, `s:name` saves `<YTM_SCRIPT_DIR>/name.png`, `q` quits.
 pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
     use std::sync::OnceLock;
     use std::time::Instant;
@@ -169,10 +169,7 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
                 ("u" | "mu", Some(p)) => steps.extend([(at, Step::Move(p)), (at, Step::Press(p, button(kind), false))]),
                 ("r", Some(p)) => steps.push((at, Step::Resize(p))),
                 ("t", _) => steps.push((at, Step::Text(value))),
-                ("k", _) if egui::Key::from_name(&value.to_uppercase()).is_some() || value == "esc" => {
-                    let key = if value == "esc" { egui::Key::Escape } else { egui::Key::from_name(&value.to_uppercase()).unwrap_or(egui::Key::Escape) };
-                    steps.push((at, Step::Key(key)));
-                }
+                ("k", _) if let Some(key) = script_key(value) => steps.push((at, Step::Key(key))),
                 ("w", _) if value.parse::<f32>().is_ok() => steps.push((at, Step::Wheel(value.parse().unwrap_or(0.0)))),
                 ("f", _) if value.parse::<f32>().is_ok() => {
                     // 6 moves 20 ms apart, then the fingers lift (Wayland's axis stop).
@@ -238,6 +235,14 @@ pub(super) fn dev_script(ctx: &egui::Context, raw: &mut egui::RawInput) {
 /// `YTM_SCRIPT`'s `s:<name>`, as a file: `.png` added unless it's there already (#362).
 fn shot_file(name: &str) -> String {
     if name.ends_with(".png") { name.to_owned() } else { format!("{name}.png") }
+}
+
+/// `YTM_SCRIPT`'s `k:<key>`: a key by egui's name for it, the first letter in either case.
+/// Uppercasing the whole name found letters but no longer "Enter", "Tab" or the arrows.
+fn script_key(name: &str) -> Option<egui::Key> {
+    let mut chars = name.chars();
+    let first = chars.next()?;
+    egui::Key::from_name(name).or_else(|| egui::Key::from_name(&format!("{}{}", first.to_uppercase(), chars.as_str())))
 }
 
 /// A `YTM_*` dev hook, read once: several are checked every frame.
@@ -328,4 +333,24 @@ fn process_memory() -> String {
         .map(|(k, v)| format!("{k} {}", v.trim()))
         .collect();
     if fields.is_empty() { String::new() } else { format!("; {}", fields.join(", ")) }
+}
+
+#[cfg(test)]
+mod script_key_tests {
+    use super::script_key;
+    use egui::Key;
+
+    #[test]
+    fn a_key_is_found_by_its_name_in_either_case() {
+        assert_eq!(script_key("f"), Some(Key::F));
+        assert_eq!(script_key("esc"), Some(Key::Escape));
+        assert_eq!(script_key("enter"), Some(Key::Enter));
+        assert_eq!(script_key("Enter"), Some(Key::Enter));
+        assert_eq!(script_key("tab"), Some(Key::Tab));
+        assert_eq!(script_key("space"), Some(Key::Space));
+        assert_eq!(script_key("ArrowLeft"), Some(Key::ArrowLeft));
+        assert_eq!(script_key("F11"), Some(Key::F11));
+        assert_eq!(script_key("nope"), None);
+        assert_eq!(script_key(""), None);
+    }
 }

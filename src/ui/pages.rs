@@ -2340,16 +2340,17 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
     let clearable = !app.settings_query.is_empty();
     let end = rect.right() - if clearable { 32.0 } else { 34.0 };
     let inner = Rect::from_min_max(pos2(rect.left() + 31.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
+    let hint = tr!("settings-search-box");
     let edit = ui.put(
         inner,
         egui::TextEdit::singleline(&mut app.settings_query)
             .id(egui::Id::unique("settings-search"))
-            .hint_text(widgets::ui_text(tr!("settings-search-box"), egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
+            .hint_text(widgets::ui_text(hint, egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
             .font(theme::regular(13.5))
             .frame(egui::Frame::NONE)
             .align(Align2::LEFT_CENTER)
             .desired_width(inner.width()),
-    );
+    ).accessible_name(hint);
     if clearable {
         let x = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), Vec2::splat(24.0));
         let resp = named(ui.interact(x, ui.scope_id().with("settings-clear"), Sense::click()), tr!("settings-clear")).on_hover_cursor(egui::CursorIcon::PointingHand);

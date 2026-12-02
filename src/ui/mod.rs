@@ -485,6 +485,7 @@ pub struct App {
     /// device has played since. When the cross-device queue was last asked for (`now`).
     listened_at: u64,
     queue_checked: Option<f64>,
+    pick_up_queue: bool,
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
@@ -1089,6 +1090,7 @@ impl App {
             listenbrainz_busy: Default::default(),
             listenbrainz_result: Default::default(),
             queue_checked: None,
+            pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
             was_focused: false,
             queue_source: None,
             played_title: None,
@@ -2486,6 +2488,7 @@ impl eframe::App for App {
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
+        storage.set_string("pick_up_queue", b(self.pick_up_queue));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));

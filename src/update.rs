@@ -11,7 +11,8 @@
 //! place of its own as it closes. A copy from the Linux .deb (a `deb.txt` beside the
 //! binary, in /usr/lib/ytm-rs) can't replace itself: it only says a new version is out
 //! ([`State::Available`]), and the new .deb installs over it. The Arch package (a
-//! `pacman.txt` there instead) does the same with the new package. The AppImage (an
+//! `pacman.txt` there instead) and the .rpm (an `rpm.txt`) do the same with the new
+//! package. The AppImage (an
 //! `appimage.txt` beside the binary inside it) downloads the new AppImage and puts it in
 //! place of the file it was started from (`$APPIMAGE`) as it closes. A Flatpak (which
 //! always has `/.flatpak-info`) only says so too, and is updated through Flatpak. Every platform has a portable build too (a
@@ -84,7 +85,7 @@ pub enum State {
     /// `installer` is the setup exe, or for the portable build the new ytm-rs.exe.
     Ready { version: String, installer: PathBuf },
     /// A newer version is out, for a copy that can't install it itself (the .deb, the
-    /// Arch package, a Flatpak): `url` is its package (for a Flatpak, the release's page,
+    /// Arch package, the .rpm, a Flatpak): `url` is its package (for a Flatpak, the release's page,
     /// unused).
     Available { version: String, url: String },
     /// GitHub's API turned the check down for its rate limit, until then.
@@ -156,6 +157,13 @@ pub fn pacman() -> bool {
     *PACMAN.get_or_init(|| cfg!(target_os = "linux") && std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("pacman.txt").exists())).unwrap_or(false))
 }
 
+/// Whether this copy was installed from the .rpm, which marks it with `rpm.txt` beside
+/// the binary. Dnf or zypper owns it, so like the .deb it never replaces itself.
+pub fn rpm() -> bool {
+    static RPM: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *RPM.get_or_init(|| cfg!(target_os = "linux") && std::env::current_exe().ok().and_then(|e| Some(e.parent()?.join("rpm.txt").exists())).unwrap_or(false))
+}
+
 /// Whether this copy runs from the AppImage, which marks it with `appimage.txt` beside
 /// the binary inside it.
 pub fn appimage() -> bool {
@@ -208,10 +216,10 @@ fn in_flatpak(info: &Path, pretend: bool) -> bool {
     pretend || info.is_file()
 }
 
-/// Whether a package manager owns this copy (the .deb, the Arch package or a Flatpak),
-/// or it's an AppImage with no file to replace: it only says a new version is out.
+/// Whether a package manager owns this copy (the .deb, the Arch package, the .rpm or a
+/// Flatpak), or it's an AppImage with no file to replace: it only says a new version is out.
 pub fn packaged() -> bool {
-    flatpak() || deb() || pacman() || (appimage() && appimage_file().is_none())
+    flatpak() || deb() || pacman() || rpm() || (appimage() && appimage_file().is_none())
 }
 
 /// What to do with the new version, for a copy a package manager owns. A Flatpak
@@ -221,6 +229,8 @@ pub fn package_step() -> &'static str {
         crate::tr!("window-package-flatpak")
     } else if pacman() {
         crate::tr!("window-package-instructions")
+    } else if rpm() {
+        crate::tr!("window-package-rpm")
     } else if appimage() {
         crate::tr!("window-package-appimage")
     } else {
@@ -229,7 +239,7 @@ pub fn package_step() -> &'static str {
 }
 
 /// On Linux, another copy installed the other way (one from install.sh beside the
-/// .deb's or the Arch package's, or the other way round), which would otherwise be left
+/// .deb's, the Arch package's or the .rpm's, or the other way round), which would otherwise be left
 /// behind: the menu and the `ytm-rs` command open the install.sh one. What it's from,
 /// and the command that removes it.
 pub fn other_copy() -> Option<(&'static str, &'static str)> {
@@ -244,8 +254,10 @@ pub fn other_copy() -> Option<(&'static str, &'static str)> {
         None
     } else if Path::new("/usr/lib/ytm-rs/deb.txt").exists() {
         Some((crate::tr!("settings-another-copy-deb"), "sudo apt remove ytm-rs"))
+    } else if Path::new("/usr/lib/ytm-rs/pacman.txt").exists() {
+        Some((crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"))
     } else {
-        Path::new("/usr/lib/ytm-rs/pacman.txt").exists().then(|| (crate::tr!("settings-another-copy-arch"), "sudo pacman -R ytm-rs"))
+        Path::new("/usr/lib/ytm-rs/rpm.txt").exists().then(|| (crate::tr!("settings-another-copy-rpm"), "sudo rpm -e ytm-rs"))
     }
 }
 
@@ -263,6 +275,13 @@ fn pacman_package(version: &str, arch: &str) -> String {
     format!("ytm-rs-{}-1-{arch}.pkg.tar.zst", version.replace('-', "."))
 }
 
+/// The .rpm's file, as linux/rpm.sh names it: a nightly (`0.4.1-nightly.20261126`) as
+/// `0.4.1.nightly.20261126`, as the Arch package's. Inside, its version is
+/// `0.4.1~nightly.20261126`, which rpm puts before 0.4.1.
+fn rpm_package(version: &str, arch: &str) -> String {
+    format!("ytm-rs-{}-1.{arch}.rpm", version.replace('-', "."))
+}
+
 /// The `.app` bundle a binary is in (`X.app/Contents/MacOS/ytm-rs`).
 pub(crate) fn bundle_of(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|a| a.extension().is_some_and(|x| x == "app"))
@@ -274,6 +293,9 @@ fn asset_name(version: &str) -> String {
     let arch = std::env::consts::ARCH;
     if cfg!(target_os = "linux") && pacman() {
         return pacman_package(version, arch);
+    }
+    if cfg!(target_os = "linux") && rpm() {
+        return rpm_package(version, arch);
     }
     if cfg!(target_os = "linux") && appimage() {
         return format!("ytm-rs-{version}-linux-{arch}.AppImage");
@@ -1055,7 +1077,7 @@ fn client() -> anyhow::Result<reqwest::Client> {
 
 #[cfg(test)]
 mod tests {
-    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, newer, pacman_package, pick_release, rate_limit_wait, wanted};
+    use super::{asset_sha256, deb_version, file_sha256, in_flatpak, newer, pacman_package, pick_release, rate_limit_wait, rpm_package, wanted};
     use reqwest::{StatusCode, header::HeaderMap};
     use serde_json::json;
     use std::time::{Duration, UNIX_EPOCH};
@@ -1125,6 +1147,15 @@ name=io.github.grapedjuice.ytm-rs
         assert_eq!(pacman_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1-x86_64.pkg.tar.zst");
         assert_eq!(pacman_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1-x86_64.pkg.tar.zst");
         assert_eq!(pacman_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1-x86_64.pkg.tar.zst");
+    }
+
+    /// The names linux/rpm.sh gives the .rpm, which the rpm copy looks for (the version
+    /// in it, `0.4.1~nightly.*`, is rpm.sh's).
+    #[test]
+    fn rpm_packages() {
+        assert_eq!(rpm_package("0.4.1", "x86_64"), "ytm-rs-0.4.1-1.x86_64.rpm");
+        assert_eq!(rpm_package("0.4.1-nightly.20261126", "x86_64"), "ytm-rs-0.4.1.nightly.20261126-1.x86_64.rpm");
+        assert_eq!(rpm_package("0.4.1-nightly.20261126.2", "x86_64"), "ytm-rs-0.4.1.nightly.20261126.2-1.x86_64.rpm");
     }
 
     #[test]

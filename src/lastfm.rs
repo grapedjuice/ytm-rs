@@ -311,11 +311,16 @@ fn persist_queue(st: &State) {
 }
 
 /// Error 9: the session was revoked on last.fm, or was made with an older API key. Sign
-/// out and tell the UI, unless a newer session took its place meanwhile.
+/// out and tell the UI, unless a newer session took its place meanwhile. Unlike signing
+/// out by hand, the queue file stays: it names the account, so signing in again as it
+/// sends the plays, and signing in as someone else discards them.
 fn revoked(st: &mut State, session: &Arc<Session>) {
     if is_current(st, session) {
         log::warn!("last.fm: session no longer valid; signing out");
-        disconnect(st);
+        persist_queue(st);
+        st.queue.clear();
+        st.session = None;
+        st.credentials.delete(VAULT, &st.data_dir);
         REVOKED.store(true, Ordering::Relaxed);
     }
 }
@@ -403,6 +408,32 @@ mod tests {
         h.update("api_keykeymethodauth.getTokensecret");
         let want = format!("{:x}", h.finalize());
         assert_eq!(sig, want);
+    }
+
+    #[tokio::test]
+    async fn a_revoked_session_keeps_its_plays_for_the_same_account() {
+        use crate::scrobble_tests::{MemoryCredentials, Profile};
+        let play = Scrobble { artist: "Artist".into(), track: "Track".into(), album: None, duration: None, timestamp: 1 };
+        for (again, kept) in [("alice", true), ("bob", false)] {
+            let profile = Profile::new();
+            let credentials = Arc::new(MemoryCredentials::default());
+            let mut st = load_state(&profile.0, credentials.clone());
+            let login = |st: &mut State, name: &str| {
+                let session = Session { name: name.into(), key: "k".into() };
+                let queue = save_session(&st.data_dir, st.credentials.as_ref(), &session).unwrap();
+                use_session(st, session, queue);
+            };
+            login(&mut st, "alice");
+            let state = Mutex::new(st);
+            scrobble_with(&state, &tokio::sync::Mutex::new(()), play.clone(), |_, _| {
+                std::future::ready(Err(ApiError(9, "Invalid session key".into()).into()))
+            })
+            .await;
+            let mut st = state.into_inner().unwrap();
+            assert!(st.session.is_none() && credentials.get(VAULT, &profile.0).is_none());
+            login(&mut st, again);
+            assert_eq!(st.queue, if kept { vec![play.clone()] } else { vec![] });
+        }
     }
 
     #[test]

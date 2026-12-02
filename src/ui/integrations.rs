@@ -217,7 +217,8 @@ impl App {
                 Err(e) => self.toast(crate::tr!("backend-error", operation = "Last.fm", error = e.to_string())),
             }
         }
-        if crate::lastfm::take_revoked() && self.lastfm_user.take().is_some() {
+        // Wait until the window shows, so the notice isn't spent in the tray.
+        if !self.window_hidden && crate::lastfm::take_revoked() && self.lastfm_user.take().is_some() {
             self.toast(crate::tr!("settings-lastfm-signed-out"));
         }
         let result = self.listenbrainz_result.lock().unwrap().take();

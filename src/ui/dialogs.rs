@@ -199,9 +199,17 @@ impl App {
                         let changed = search_field(ui, query);
                         ui.add_space(6.0);
                         let mut shown = 0;
-                        // As tall as the list, up to 340: the modal's last size caps the room
-                        // the list gets, so without a floor it stays one row high after a search.
-                        let mut list = egui::ScrollArea::vertical().max_height(340.0).min_scrolled_height(340.0).auto_shrink([false, true]);
+                        // A press that started before YouTube said which have the song was
+                        // on a box that wasn't ticked yet: its release doesn't untick.
+                        let down = ui.input(|i| i.pointer.any_down());
+                        if ticks.known == Membership::Asking {
+                            ticks.held = down;
+                        }
+                        // As tall as the list, up to 340 and leaving room for the rest of the
+                        // dialog in a short window: the modal's last size caps the room the
+                        // list gets, so without a floor it stays one row high after a search.
+                        let tall = (ctx.content_rect().height() - 300.0).clamp(120.0, 340.0);
+                        let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
                         if changed { list = list.vertical_scroll_offset(0.0); }
                         list.show(ui, |ui| {
                             for card in order.into_iter().map(|i| &cards[i]) {
@@ -214,9 +222,17 @@ impl App {
                                     if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title, Some(tick))).inner {
                                         match tick {
                                             Tick::Off | Tick::Unknown => {
-                                                self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
+                                                // Ticked again while its untick can be undone:
+                                                // that's the Undo (an add would find it there
+                                                // and the removal would still go).
+                                                if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
+                                                    self.undo();
+                                                } else {
+                                                    self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
+                                                }
                                                 ticks.on.insert(id.clone());
                                             }
+                                            Tick::On if ticks.held => {}
                                             Tick::On => {
                                                 ticks.on.remove(id);
                                                 self.untick(id.clone(), &tracks[0]);
@@ -227,6 +243,7 @@ impl App {
                                 }
                             }
                         });
+                        ticks.held &= down;
                         if shown == 0 && !query.trim().is_empty() {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
@@ -658,6 +675,8 @@ fn done_button(ui: &mut Ui) -> bool {
 pub(super) struct Ticks {
     pub on: HashSet<String>,
     known: Membership,
+    /// The pointer went down while YouTube was being asked, and hasn't come up.
+    held: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -684,7 +703,15 @@ enum Tick {
 
 impl Ticks {
     pub fn new(known: Membership) -> Self {
-        Ticks { on: HashSet::new(), known }
+        Ticks { on: HashSet::new(), known, held: false }
+    }
+
+    /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
+    /// Only where unticks take songs out, one song's, YouTube having said which have it.
+    pub fn put_back(&mut self, id: &str) {
+        if self.known == Membership::Known {
+            self.on.insert(id.to_owned());
+        }
     }
 
     /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't

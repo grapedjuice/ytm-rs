@@ -86,9 +86,10 @@ impl App {
 
     /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
     /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
-    /// The playlist not kept here, or the song not in what's kept, it goes by the song.
+    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
     pub(super) fn untick(&mut self, id: String, track: &Track) {
-        let taken = match self.lists.collection_mut(&id) {
+        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
+        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
             Some(c) => {
                 let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
                 let taken = super::lists::taken(c, &rows);
@@ -131,7 +132,9 @@ impl App {
         // there being the question; for one, it's ticked, and that says it's there.
         match &self.dialog {
             None => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
-            Some(Dialog::PickPlaylist { tracks: picked, .. }) if picked.len() > 1 => {
+            Some(Dialog::PickPlaylist { tracks: picked, .. })
+                if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
+            {
                 self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
             }
             Some(_) => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),

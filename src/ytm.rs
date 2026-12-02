@@ -2121,11 +2121,14 @@ pub async fn add_videos(api: &Api, playlist_id: &str, video_ids: &[String], dupl
     Ok(true)
 }
 
-/// The account's playlists that have the song, as YouTube Music's own "Save to playlist"
-/// ticks them: one request for all of them.
+/// The account's playlists that have the song, as youtube.com's "Save to playlist" ticks
+/// them: one request for all of them. YouTube Music's own answer lists the playlists but
+/// not which have the song; youtube.com's says, for the same account and playlists. It
+/// catches up with an edit some seconds after it's made.
 pub async fn playlists_with(api: &Api, video_id: &str) -> anyhow::Result<HashSet<String>> {
-    let value = api.call_signed_in("playlist/get_add_to_playlist", json!({"videoIds": [video_id]})).await?;
-    playlists_holding(&value).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't list the playlists"))
+    let body = json!({"videoIds": [video_id], "excludeWatchLater": true});
+    let value = api.call_youtube_signed_in("playlist/get_add_to_playlist", body).await?;
+    playlists_holding(&value).ok_or_else(|| anyhow::anyhow!("YouTube didn't list the playlists"))
 }
 
 /// The playlists `playlist/get_add_to_playlist` ticks, by id (no "VL"); `None` when it

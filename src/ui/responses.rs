@@ -655,8 +655,14 @@ impl App {
                 self.request_library();
                 self.toast(error);
             }
-            Resp::RemoveFailed { id, error } => {
-                // Its songs are still there: they come back with a reload.
+            Resp::RemoveFailed { id, video_ids, error } => {
+                // Its songs are still there: they come back with a reload, and the song's
+                // tick in the Add to playlist dialog with them.
+                if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && tracks.first().is_some_and(|t| video_ids.contains(&t.id))
+                {
+                    ticks.put_back(&id);
+                }
                 self.removal_failed(&id);
                 if self.lists.known(&id) {
                     self.load_list(&id, false, true);

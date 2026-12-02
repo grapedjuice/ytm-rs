@@ -171,6 +171,11 @@ impl App {
         }
     }
 
+    /// Whether the Undo standing is for song `video_id` taken out of playlist `id`.
+    pub(super) fn removal_pending(&self, id: &str, video_id: &str) -> bool {
+        matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if p == id && rows.iter().any(|r| r.track.id == video_id))
+    }
+
     /// Settled before playlist `id` changes order: rows put back go by the rows near them.
     pub(super) fn settle_removal(&mut self, id: &str) {
         if matches!(&self.undo, Some(Undo::Removal { id: p, .. }) if p == id) {
@@ -215,9 +220,9 @@ impl App {
                 self.toast = None;
                 // Unticked in the Add to playlist dialog, still open: ticked again.
                 if let Some(super::Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
-                    && rows.iter().any(|t| tracks.iter().any(|x| x.id == t.track.id))
+                    && tracks.first().is_some_and(|x| rows.iter().any(|t| t.track.id == x.id))
                 {
-                    ticks.on.insert(id.clone());
+                    ticks.put_back(&id);
                 }
                 self.lists.put_back(&id, rows);
                 self.after_put_back(&id);

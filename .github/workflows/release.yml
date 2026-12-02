@@ -227,7 +227,7 @@ jobs:
             sh -c 'dnf install -yq rpm-build && sh linux/rpm.sh target/release/ytm-rs "$0" rpm-out' "$VERSION"
           docker run --rm -v "$PWD/rpm-out:/out:ro" fedora:latest \
             sh -c 'dnf install -yq /out/*.rpm && libs=$(ldd /usr/lib/ytm-rs/ytm-rs) && ! echo "$libs" | grep "not found"'
-          mv rpm-out/ytm-rs-*.x86_64.rpm out/
+          cp rpm-out/ytm-rs-*.x86_64.rpm out/
 
       - uses: actions/upload-artifact@v5
         with:

@@ -67,14 +67,14 @@ settings-skip-silence = 略過結尾的靜音
 settings-skip-silence-desc = 歌曲後半段安靜幾秒就直接下一首。會略過很長的靜音結尾，以及藏在後面的隱藏曲目。
 settings-keep-screen-on = 播音樂時保持螢幕開啟
 settings-keep-screen-on-desc = 播歌時請系統保持螢幕開啟，就像播音樂影片時一樣。反正音樂本來就會請電腦不要睡著。
-settings-hide-explicit-songs = 隱藏露骨歌曲
+settings-hide-explicit-songs = 隱藏兒童不宜歌曲
 settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待播清單和自動播放。已經在播的會播完。
 settings-show-podcasts = 顯示 Podcast
 settings-show-podcasts-desc = Podcast 節目和單集：首頁的 Podcast 篩選、搜尋結果，還有你存在媒體庫裡的。
 settings-show-comments = 顯示留言
 settings-show-comments-desc = 正在播放裡「接下來」和「歌詞」旁邊的「留言」分頁：大家對這首歌說了什麼，有熱門和最新留言，還有回覆。登入後你也可以留言、回覆和按喜歡。
 settings-use-youtubes-restricted-mode = 使用 YouTube 受限模式
-settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它覺得成熟的其他內容，不只露骨歌曲。只對之後載入的頁面有效。
+settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它覺得成熟的其他內容，不只兒童不宜歌曲。只對之後載入的頁面有效。
 
 ## Song ratings
 
@@ -192,8 +192,6 @@ settings-hide-videos-in-search = 在搜尋裡隱藏影片
 settings-hide-videos-in-search-desc = 搜尋結果只留歌曲、專輯、藝人和播放清單。
 settings-skip-non-music-parts = 略過非音樂段落
 settings-skip-non-music-parts-desc = 照 SponsorBlock 社群標的，把音樂影片裡的聊天、短劇和業配跳掉。專輯裡的歌本來就沒有。
-settings-hide-explicit-songs = 隱藏露骨歌曲
-settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待播清單和自動播放。已經在播的會播完。
 
 ## Lyrics
 

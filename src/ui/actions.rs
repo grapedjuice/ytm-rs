@@ -129,6 +129,18 @@ impl App {
                 self.queue_pending.push((target.clone(), next));
                 self.backend.request(Req::PlayCollection { target });
             }
+            Action::Open(Target::Song(t)) | Action::Radio(t) if self.explicit_hidden(&t) => {}
+            // Hosting a jam, a song clicked plays now and what people queued stays after it.
+            // Its Radio button and Start radio still put a radio in the queue's place.
+            Action::Open(Target::Song(t)) if self.jam.is_host() => {
+                if self.playing_song().is(&t.id) {
+                    return;
+                }
+                let entry = super::jam::host_entry(self, t, false);
+                self.queue.play_now(entry);
+                super::jam::reorder(self);
+                self.play_current();
+            }
             Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
             Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),

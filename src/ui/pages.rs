@@ -238,7 +238,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
         }
     });
     if let Some(i) = picked {
-        acts.push(Action::Radio(Track::clone(tracks[i])));
+        acts.push(Action::Open(Target::Song(Track::clone(tracks[i]))));
     }
     reached_end
 }
@@ -816,6 +816,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 target: Target::Song(t.clone()),
                 round: false,
                 links: t.artists.clone(),
+                album: None,
             };
             top_result(ui, &c, liked.contains(&t.id), pick, acts);
         }
@@ -921,7 +922,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 if track_row(ui, t, &o, acts).clicked() {
                     // An episode plays alone: a radio from it would queue songs after it.
                     acts.push(match play(t) {
-                        Action::Radio(t) => Action::Play(vec![t], 0),
+                        Action::Open(Target::Song(t)) => Action::Play(vec![t], 0),
                         other => other,
                     });
                 }
@@ -945,7 +946,7 @@ fn search_play(t: &Track, pick: bool, current: &widgets::PlayingSong) -> Action 
     } else if current.is(&t.id) {
         Action::TogglePlay
     } else {
-        Action::Radio(t.clone())
+        Action::Open(Target::Song(t.clone()))
     }
 }
 
@@ -1090,7 +1091,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let w = ui.available_width().clamp(260.0, TOP_RESULT_W);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 236.0), Sense::click());
         let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer(), 0.2);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
         ui.painter().rect_filled(rect, 14.0, theme::glass(0.07 + 0.05 * h));
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
         paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
@@ -1114,7 +1115,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         if p.clicked() {
             acts.push(match &c.target {
                 _ if active.is_some() => Action::TogglePlay,
-                Target::Song(t) => Action::Radio(t.clone()),
+                Target::Song(t) => Action::Open(Target::Song(t.clone())),
                 t => Action::PlayCollection(t.clone(), false),
             });
         } else if resp.clicked() {

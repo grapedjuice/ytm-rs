@@ -8,6 +8,13 @@ use crate::model::{Card, Link, Target, Thumb, Track, pick_thumb, sized};
 use crate::theme::{self, icon};
 use crate::ytm::SongRating;
 
+/// The pointer is over `resp` with no other layer on top there. egui's own `contains_pointer`
+/// looks past the edge of a thin target on a higher layer (the progress line's, just above
+/// the player bar), so whatever's under it would light up as if pointed at.
+pub fn pointer_on(resp: &Response) -> bool {
+    resp.contains_pointer() && resp.ctx.input(|i| i.pointer.latest_pos()).and_then(|p| resp.ctx.layer_id_at(p)).is_none_or(|l| l == resp.layer_id)
+}
+
 pub fn named(resp: Response, name: &str) -> Response {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
     resp
@@ -847,9 +854,9 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
         return;
     }
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
-    // contains_pointer, not hovered: the play button on top takes the hover, and the
+    // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer(), 0.22);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
     let look = &crate::preset::active().app;
     let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
@@ -930,7 +937,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     if play_hit {
         match &c.target {
             _ if active.is_some() => acts.push(Action::TogglePlay),
-            Target::Song(t) => acts.push(Action::Radio(t.clone())),
+            Target::Song(t) => acts.push(Action::Open(Target::Song(t.clone()))),
             t => acts.push(Action::PlayCollection(t.clone(), false)),
         }
     } else if resp.clicked() && !more.clicked() {
@@ -996,7 +1003,7 @@ pub fn download_veil(ui: &Ui, img: Rect, radius: f32, id: &str) {
 /// A card's menu. `pin`: whether the playlist is pinned, where pinning it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, liked, None, acts),
+        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
@@ -1207,13 +1214,13 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 }
 
 /// `remove`: the song's row in the open playlist, when it's yours and the song can come out.
-pub fn song_menu(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, liked, remove, acts);
+    song_actions(ui, t, album, liked, remove, acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
-pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<usize>, acts: &mut Vec<Action>) {
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
@@ -1244,7 +1251,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, liked: bool, remove: Option<usize>, 
         }
     }
     menu_divider(ui);
-    song_actions_rest(ui, t, acts);
+    song_actions_rest(ui, t, album, acts);
 }
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
@@ -1315,9 +1322,15 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
     });
 }
 
+/// The album Go to album opens for `t`: its own, or the one `card` (a song card's) names.
+/// Neither, and the menu has no Go to album.
+fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
+    t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
+}
+
 /// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
 /// the album and artist.
-pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
+pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, acts: &mut Vec<Action>) {
     if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
         acts.push(Action::PlayNext(t.clone()));
     }
@@ -1327,10 +1340,11 @@ pub fn song_actions_rest(ui: &mut Ui, t: &Track, acts: &mut Vec<Action>) {
     if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
     }
-    if t.album.as_ref().and_then(|a| a.id.as_ref()).is_some() || t.first_artist_id().is_some() {
+    let album = go_to_album(t, album);
+    if album.is_some() || t.first_artist_id().is_some() {
         menu_divider(ui);
     }
-    if let Some(id) = t.album.as_ref().and_then(|a| a.id.clone())
+    if let Some(id) = album
         && menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
     {
         acts.push(Action::Open(Target::Album(id)));
@@ -1573,7 +1587,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         return base;
     }
     // While dragging, only the drop place should show.
-    let hovered = base.contains_pointer() && ui.ctx().dragged_id().is_none();
+    let hovered = pointer_on(&base) && ui.ctx().dragged_id().is_none();
     let like_on_hover = !o.pick && o.selected.is_none();
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
@@ -1761,7 +1775,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     // Not `hovered`: the queue's drag grip counts as dragged from the press, which would hide
     // the × before the click lands. The queue leaves it out once a drag has really started.
-    match o.queue_remove.filter(|_| base.contains_pointer()) {
+    match o.queue_remove.filter(|_| pointer_on(&base)) {
         Some(i) => {
             let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(28.0));
             let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), crate::tr!("ui-remove-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1785,14 +1799,14 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let open_id = more_id.with("open");
     if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
+        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove, acts));
         if rl.hover_menu {
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
     }
     // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, o.liked, o.remove, acts));
+    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove, acts));
     resp
 }
 
@@ -2710,5 +2724,73 @@ mod time_tests {
             assert!(cut.starts_with("التالي") && cut.ends_with('…'), "{cut}");
         });
         out.textures_delta.clear();
+    }
+}
+
+#[cfg(test)]
+mod pointer_on_tests {
+    use egui::{Area, CentralPanel, Event, Order, Pos2, RawInput, Rect, Sense, pos2, vec2};
+
+    /// A card on the page, and a thin target on a layer above along its bottom edge, as the
+    /// progress line's over the page, at the bottom of the window: (egui's contains_pointer,
+    /// `pointer_on`) for the card, and the target's layer's rect.
+    fn card_with_pointer_at(y: f32) -> (bool, bool, Rect) {
+        let ctx = egui::Context::default();
+        let card = Rect::from_min_max(pos2(0.0, 400.0), pos2(200.0, 540.0));
+        let strip = Rect::from_min_max(pos2(0.0, 534.0), pos2(800.0, 540.0));
+        let (mut seen, mut layer) = ((false, false), Rect::NOTHING);
+        for i in 0..5 {
+            // Moving a little every frame: egui forgets a pointer that sends nothing.
+            let events = if i == 0 { vec![] } else { vec![Event::PointerMoved(pos2(100.0 + i as f32 * 0.1, y))] };
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 560.0))), time: Some(f64::from(i) / 10.0), predicted_dt: 1.0 / 60.0, events, ..Default::default() };
+            let mut out = ctx.run_ui(raw, |ui| {
+                CentralPanel::default().show(ui, |ui| {
+                    let resp = ui.interact(card, egui::Id::unique("card"), Sense::click());
+                    seen = (resp.contains_pointer(), super::pointer_on(&resp));
+                });
+                layer = Area::new(egui::Id::unique("strip")).order(Order::Middle).constrain(false).fixed_pos(strip.min).show(ui.ctx(), |ui| ui.allocate_rect(strip, Sense::click_and_drag())).response.rect;
+            });
+            out.textures_delta.clear();
+        }
+        (seen.0, seen.1, layer)
+    }
+
+    #[test]
+    fn a_card_under_a_thin_target_on_top_isnt_pointed_at() {
+        // egui alone counts the card as pointed at through the strip.
+        assert_eq!(card_with_pointer_at(537.0), (true, false, Rect::from_min_max(pos2(0.0, 534.0), pos2(800.0, 540.0))));
+    }
+
+    #[test]
+    fn a_card_with_nothing_on_top_is_pointed_at() {
+        // Just above the strip too: its area covers only the strip, not as far up as egui
+        // would have moved it to keep it on screen.
+        for y in [470.0, 531.0] {
+            assert!(card_with_pointer_at(y).1, "at {y}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod go_to_album_tests {
+    use super::go_to_album;
+    use crate::model::{Link, Track};
+
+    #[test]
+    fn a_song_naming_its_album_goes_to_it() {
+        let t = Track { id: "aBhrEv5Z7uc".into(), album: Some(Link { name: "Odyssey".into(), id: Some("MPREb_83fMW9gQPxu".into()) }), ..Default::default() };
+        assert_eq!(go_to_album(&t, None).as_deref(), Some("MPREb_83fMW9gQPxu"));
+    }
+
+    #[test]
+    fn a_song_card_goes_to_the_album_its_menu_names() {
+        let t = Track { id: "ccOWvt_7Xig".into(), ..Default::default() };
+        assert_eq!(go_to_album(&t, Some("MPREb_ZVsoTQ0vbS4")).as_deref(), Some("MPREb_ZVsoTQ0vbS4"));
+    }
+
+    #[test]
+    fn without_an_album_there_is_no_go_to_album() {
+        let t = Track { id: "F9apex1lPEw".into(), video: true, ..Default::default() };
+        assert_eq!(go_to_album(&t, None), None);
     }
 }

@@ -829,11 +829,14 @@ pub fn set_view(ns_view: *mut std::ffi::c_void) {
 mod mac {
     use std::sync::atomic::{AtomicPtr, Ordering};
 
-    use objc2::MainThreadMarker;
+    use objc2::rc::Retained;
+    use objc2::{MainThreadMarker, Message};
+    use objc2::runtime::{AnyClass, NSObjectProtocol};
     use objc2_app_kit::{NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
-    use objc2_foundation::{NSPoint, NSString, NSUserDefaults};
+    use objc2_foundation::{NSClassFromString, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 
     static VIEW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
+    static WARN_ONCE: std::sync::Once = std::sync::Once::new();
 
     pub fn init(ns_view: *mut std::ffi::c_void) {
         VIEW.store(ns_view, Ordering::Relaxed);
@@ -876,11 +879,10 @@ mod mac {
             window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
         }
         let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return false };
-        // The buttons' bar and what holds it, moved as one: the buttons' highlight while
-        // the pointer is over them moves with them. Moving the buttons inside it left
-        // that where it was (winit#4466).
+        // The lights' widget, the buttons' bar, what holds the bar, and what holds that.
         // SAFETY: AppKit's own views, kept alive by the window for as long as this runs.
-        let Some(holder) = (unsafe { close.superview() }).and_then(|bar| unsafe { bar.superview() }) else { return false };
+        let Some(bar) = (unsafe { close.superview() }) else { return false };
+        let Some(holder) = (unsafe { bar.superview() }) else { return false };
         let Some(frame_view) = (unsafe { holder.superview() }) else { return false };
         // In the window's own coordinates: from its bottom left, up.
         let at = close.convertRect_toView(close.bounds(), None);
@@ -890,10 +892,87 @@ mod mac {
         if dx.abs() < 0.5 && down.abs() < 0.5 {
             return false;
         }
+        if macos_major() >= 26 {
+            // Tahoe's lights are SwiftUI-hosted views that draw their own highlight, so
+            // each widget moves on its own, within the bar (see `move_lights`): what the
+            // older move displaced here was the whole chrome, the strip included, which
+            // ended up inside the window — the window's top edge showing above it as a
+            // dark gap, and the strip's own top edge reading as the bright hairline
+            // through the app's top row (#383).
+            return move_lights(&holder, dx, down);
+        }
+        // The buttons' bar and what holds it, moved as one: the buttons' highlight while
+        // the pointer is over them moves with them. Moving the buttons inside it left
+        // that where it was (winit#4466).
         let o = holder.frame().origin;
         let dy = if frame_view.isFlipped() { down } else { -down };
         holder.setFrameOrigin(NSPoint::new(o.x + dx, o.y + dy));
         true
+    }
+
+    /// The macOS major version, e.g. 26 on Tahoe.
+    fn macos_major() -> isize {
+        NSProcessInfo::processInfo().operatingSystemVersion().majorVersion
+    }
+
+    /// Move the traffic lights themselves: the close, minimize and zoom widget views,
+    /// each by (`dx`, `down`) — `down` towards the window's bottom — inside the bar
+    /// that holds them. The bar and the container above it stay at the window's top
+    /// edge, where macOS laid them out: moving the whole chrome displaced the strip
+    /// into the window, leaving the window's top edge showing, and the strip's own
+    /// top read as the bright hairline there (#383). All three move or none do: with
+    /// one missing they'd never line up, so the others would move again on every sync.
+    /// Whether they moved.
+    fn move_lights(holder: &NSView, dx: f64, down: f64) -> bool {
+        let names = ["_NSThemeCloseWidget", "_NSThemeWidget", "_NSThemeZoomWidget"];
+        let classes: Vec<&AnyClass> = names.iter().filter_map(|name| NSClassFromString(&NSString::from_str(name))).collect();
+        let mut widgets = Vec::new();
+        let lights = match classes[..] {
+            [close, mini, zoom] => {
+                find_lights(holder, &classes, &mut widgets);
+                let pick = |f: &dyn Fn(&NSView) -> bool| widgets.iter().find(|w| f(w));
+                // Minimize's class may be the other two's superclass: it's the one that's neither.
+                [
+                    pick(&|w| w.isKindOfClass(close)),
+                    pick(&|w| w.isKindOfClass(mini) && !w.isKindOfClass(close) && !w.isKindOfClass(zoom)),
+                    pick(&|w| w.isKindOfClass(zoom)),
+                ]
+            }
+            _ => [None; 3],
+        };
+        let [Some(close), Some(mini), Some(zoom)] = lights else {
+            // Once: a macOS that renamed these classes must not spam the log on every sync while mispositioned.
+            WARN_ONCE.call_once(|| log::warn!("title bar: the traffic lights weren't all found, so they stay where macOS put them"));
+            return false;
+        };
+        for light in [close, mini, zoom] {
+            move_light(light, dx, down);
+        }
+        true
+    }
+
+    /// The traffic lights' widgets at or below `view`, the outermost match only: a view
+    /// inside a widget that matches too (one of its own hosted views) would move twice.
+    fn find_lights(view: &NSView, classes: &[&AnyClass], out: &mut Vec<Retained<NSView>>) {
+        if classes.iter().any(|class| view.isKindOfClass(class)) {
+            out.push(view.retain());
+            return;
+        }
+        for sub in view.subviews().iter() {
+            find_lights(&sub, classes, out);
+        }
+    }
+
+    fn move_light(view: &NSView, dx: f64, down: f64) {
+        // SAFETY: AppKit's own views, kept alive by the window for as long as this runs.
+        let Some(bar) = (unsafe { view.superview() }) else { return };
+        let f = view.frame();
+        // Down counts from the top, but the frame's y runs whichever way the bar's own
+        // coordinates do.
+        let h = bar.frame().size.height;
+        let top = if bar.isFlipped() { f.origin.y } else { h - f.origin.y - f.size.height } + down;
+        let y = if bar.isFlipped() { top } else { h - f.size.height - top };
+        view.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
     }
 
     /// Change the window's style, the app's area kept the size it was: the strip coming

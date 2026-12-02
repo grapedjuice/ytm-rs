@@ -2363,12 +2363,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Not lit for a song without lyrics: now playing shows its artwork instead.
     let lyrics_on = app.np_open && app.np_tab == NpTab::Lyrics && !app.no_lyrics();
     if right_btn(ui, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
-        if lyrics_on {
-            app.np_tab = NpTab::Art;
-        } else {
-            app.np_tab = NpTab::Lyrics;
-            app.actions.push(Action::OpenNowPlaying(true));
-        }
+        app.toggle_lyrics();
     }
     // Where the music plays: network speakers' kind, its name saying which, lit only while
     // the music goes (or is on its way) to them. Not found yet, or let go of while nothing

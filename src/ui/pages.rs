@@ -238,7 +238,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
         }
     });
     if let Some(i) = picked {
-        acts.push(Action::Radio(Track::clone(tracks[i])));
+        acts.push(Action::Open(Target::Song(Track::clone(tracks[i]))));
     }
     reached_end
 }
@@ -816,6 +816,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 target: Target::Song(t.clone()),
                 round: false,
                 links: t.artists.clone(),
+                album: None,
             };
             top_result(ui, &c, liked.contains(&t.id), pick, acts);
         }
@@ -921,7 +922,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 if track_row(ui, t, &o, acts).clicked() {
                     // An episode plays alone: a radio from it would queue songs after it.
                     acts.push(match play(t) {
-                        Action::Radio(t) => Action::Play(vec![t], 0),
+                        Action::Open(Target::Song(t)) => Action::Play(vec![t], 0),
                         other => other,
                     });
                 }
@@ -945,7 +946,7 @@ fn search_play(t: &Track, pick: bool, current: &widgets::PlayingSong) -> Action 
     } else if current.is(&t.id) {
         Action::TogglePlay
     } else {
-        Action::Radio(t.clone())
+        Action::Open(Target::Song(t.clone()))
     }
 }
 
@@ -1090,7 +1091,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let w = ui.available_width().clamp(260.0, TOP_RESULT_W);
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 236.0), Sense::click());
         let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer(), 0.2);
+        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
         ui.painter().rect_filled(rect, 14.0, theme::glass(0.07 + 0.05 * h));
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
         paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
@@ -1114,7 +1115,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         if p.clicked() {
             acts.push(match &c.target {
                 _ if active.is_some() => Action::TogglePlay,
-                Target::Song(t) => Action::Radio(t.clone()),
+                Target::Song(t) => Action::Open(Target::Song(t.clone())),
                 t => Action::PlayCollection(t.clone(), false),
             });
         } else if resp.clicked() {
@@ -1280,6 +1281,14 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
+                        if !tracks.is_empty() {
+                            if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
+                                acts.push(Action::QueueCollection(target.clone(), true));
+                            }
+                            if widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
+                                acts.push(Action::QueueCollection(target.clone(), false));
+                            }
+                        }
                         if super::actions::shareable(&target) && widgets::menu_action(ui, Some(icon::LINK), crate::tr!("ui-share")) {
                             acts.push(Action::Share(target.clone()));
                         }
@@ -3570,8 +3579,10 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         let busy = app.lastfm_busy.load(Ordering::Relaxed);
+        let available = crate::lastfm::available();
         let desc = match &app.lastfm_user {
             Some(name) => tr!("settings-lastfm-connected", name = name.as_str()),
+            None if !available => tr!("settings-lastfm-unavailable").to_owned(),
             None if busy => tr!("settings-lastfm-allow").to_owned(),
             None => tr!("settings-lastfm-desc").to_owned(),
         };
@@ -3581,7 +3592,7 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
                 disconnect = pill(ui, tr!("settings-disconnect"), None, false).clicked();
             } else if busy {
                 widgets::loader(ui);
-            } else {
+            } else if available {
                 connect = pill(ui, tr!("settings-connect"), None, false).clicked();
             }
         });

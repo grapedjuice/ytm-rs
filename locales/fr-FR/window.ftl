@@ -44,6 +44,7 @@ window-installed-when-closed = La version { $version } est prête. Elle s’inst
 window-notes-status = Vous utilisez la version { $version }. { $step }
 window-package-instructions = Téléchargez le nouveau paquet et installez-le avec sudo pacman -U.
 window-package-download = Téléchargez le nouveau .deb et ouvrez-le pour l’installer.
+window-package-rpm = Téléchargez le nouveau .rpm et installez-le par-dessus celui-ci, avec sudo dnf install sur Fedora ou sudo zypper install --oldpackage --allow-unsigned-rpm sur openSUSE.
 window-package-appimage = Téléchargez le nouvel AppImage et utilisez-le à la place de celui-ci.
 window-package-flatpak = Cette copie se met à jour via Flatpak : lancez flatpak update, ou regardez dans votre logithèque.
 window-keyboard-volume-up = Augmenter le volume

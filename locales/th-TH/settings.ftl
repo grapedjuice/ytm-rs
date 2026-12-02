@@ -348,6 +348,10 @@ settings-lastfm-allow = อนุญาต ytm-rs บนเพจ Last.fm ที
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = ไม่ได้รับอนุญาต Last.fm ภายในเวลาที่กำหนด
 settings-lastfm-desc = เลื่อนสิ่งที่คุณเล่นไปยังโปรไฟล์ Last.fm ของคุณ
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm ไม่พร้อมใช้งานในบิลด์นี้ของ ytm-rs
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm ออกจากระบบของคุณแล้ว เชื่อมต่ออีกครั้งในการตั้งค่าเพื่อสครอบเบิลต่อ
 settings-disconnect = ตัดการเชื่อมต่อ
 settings-connect = เชื่อมต่อ
 settings-listenbrainz-connected = กำลังส่งสิ่งที่คุณเล่นไปที่โปรไฟล์ของ { $name }
@@ -552,9 +556,10 @@ settings-download = ดาวน์โหลด
 settings-check-now = ตรวจสอบเลย
 settings-another-copy = อีกฉบับหนึ่ง
 settings-another-copy-desc = ytm-rs ได้รับการติดตั้งจาก { $kind } ด้วย หากต้องการลบสำเนานั้น ให้รัน { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = แพ็กเกจ .deb
 settings-another-copy-arch = แพ็กเกจ Arch
+settings-another-copy-rpm = แพ็กเกจ .rpm
 settings-whats-new = มีอะไรใหม่
 settings-whats-new-in = มีอะไรใหม่ใน { $version }
 

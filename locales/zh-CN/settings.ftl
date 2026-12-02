@@ -348,6 +348,10 @@ settings-lastfm-allow = 允许在浏览器中打开的 Last.fm 页面上使用 y
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm 未在规定时间内获得授权
 settings-lastfm-desc = 将您播放的内容记录到您的 Last.fm 个人资料中。
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = 此 ytm-rs 构建中无法使用 Last.fm。
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm 已将您退出登录。请在设置中重新连接以继续记录听歌记录。
 settings-disconnect = 断开连接
 settings-connect = 连接
 settings-listenbrainz-connected = 正在将您播放的内容发送到 { $name } 的个人资料。
@@ -552,9 +556,10 @@ settings-download = 下载
 settings-check-now = 立即检查
 settings-another-copy = 另一份
 settings-another-copy-desc = ytm-rs 也是从 { $kind } 安装的。要删除该副本，请运行 { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb 包
 settings-another-copy-arch = Arch 包
+settings-another-copy-rpm = .rpm 包
 settings-whats-new = 最新消息
 settings-whats-new-in = { $version } 的新功能
 

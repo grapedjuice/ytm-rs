@@ -348,6 +348,10 @@ settings-lastfm-allow = ブラウザーで開いた Last.fm のページで ytm-
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm の承認が時間内に完了しませんでした
 settings-lastfm-desc = 再生履歴を Last.fm のプロフィールに Scrobble します。
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = この ytm-rs のビルドでは Last.fm を利用できません。
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm からサインアウトされました。スクロブルを続けるには、設定でもう一度接続してください。
 settings-disconnect = 接続を解除
 settings-connect = 接続
 settings-listenbrainz-connected = 再生履歴を { $name } のプロフィールに送信しています。
@@ -552,9 +556,10 @@ settings-download = ダウンロード
 settings-check-now = 今すぐ確認
 settings-another-copy = 別のインストール
 settings-another-copy-desc = ytm-rs は { $kind } からもインストールされています。削除コマンド：{ $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb パッケージ
 settings-another-copy-arch = Arch パッケージ
+settings-another-copy-rpm = .rpm パッケージ
 settings-whats-new = 新機能
 settings-whats-new-in = { $version } の新機能
 

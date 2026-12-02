@@ -348,6 +348,10 @@ settings-lastfm-allow = Tarayıcınızda açılan Last.fm sayfasında ytm-rs'ye 
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm için zamanında izin verilmedi
 settings-lastfm-desc = Oynattığınız şeyi Last.fm profilinize scrobble yapın.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm bu ytm-rs derlemesinde kullanılamıyor.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm oturumunuzu kapattı. Scrobble’a devam etmek için Ayarlar’dan yeniden bağlayın.
 settings-disconnect = Bağlantıyı kes
 settings-connect = Bağlan
 settings-listenbrainz-connected = Oynadığınız içerik { $name }'nin profiline gönderiliyor.
@@ -552,9 +556,10 @@ settings-download = İndir
 settings-check-now = Şimdi kontrol et
 settings-another-copy = Başka bir kopya
 settings-another-copy-desc = ytm-rs ayrıca { $kind }'den yüklenir. Bu kopyayı kaldırmak için { $cmd } komutunu çalıştırın
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb paketi
 settings-another-copy-arch = Arch paketi
+settings-another-copy-rpm = .rpm paketi
 settings-whats-new = Yenilikler
 settings-whats-new-in = { $version }'deki yenilikler
 

@@ -226,6 +226,12 @@ impl AccentSource {
     }
 }
 
+/// The narrow window's queue, floating over the page: the player bar's seek strip goes
+/// above it.
+pub(super) fn queue_float_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("queue-float"))
+}
+
 /// User intents collected while drawing; applied after the frame's UI pass.
 pub enum Action {
     Play(Vec<Track>, usize),
@@ -236,6 +242,8 @@ pub enum Action {
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
+    /// An album's or playlist's songs after the current one (`true`), or at the end of the queue.
+    QueueCollection(Target, bool),
     /// Click on a card: songs start a radio, everything else opens its page.
     Open(Target),
     /// A pasted link: a song plays (with true, it goes to the queue's end), the rest opens.
@@ -333,7 +341,7 @@ enum NewCover {
 
 enum Dialog {
     /// `query` narrows the list down to the playlists whose names have its words.
-    PickPlaylist { tracks: Vec<Track>, query: String },
+    PickPlaylist { tracks: Vec<Track>, query: String, ticks: dialogs::Ticks },
     NewPlaylist { title: String, tracks: Vec<Track> },
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
@@ -485,8 +493,14 @@ pub struct App {
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
     /// an album's or artist's songs (`Req::PlayCollection`).
     play_pending: Option<(Target, bool)>,
+    /// Albums and playlists asked to go next (`true`) or into the queue before their songs
+    /// are here (`Req::PlayCollection`), in the order asked.
+    queue_pending: Vec<(Target, bool)>,
     /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
     link_pending: Option<Link>,
+    /// The song a link is playing and where in it the link starts it, while it's started
+    /// (`play_from_link`).
+    link_start: Option<(String, Duration)>,
     /// The last song link in the search box that was looked up: its song, or why there's none.
     link_preview: Option<(Link, Result<Track, String>)>,
     bg: Option<Background>,
@@ -891,7 +905,7 @@ pub struct App {
     /// When the last automatic update check ran (app time, s).
     update_checked: Option<f64>,
     update_announced: bool,
-    /// The last version the .deb copy said was out, so it says so once per version.
+    /// The last version a packaged copy said was out, so it says so once per version.
     update_seen: Option<String>,
     /// Release notes dialog (update ready, or "See all notes").
     notes_dialog: Option<notes::NotesDialog>,
@@ -1079,7 +1093,9 @@ impl App {
             queue_source: None,
             played_title: None,
             play_pending: None,
+            queue_pending: Vec::new(),
             link_pending: None,
+            link_start: None,
             link_preview: None,
             bg,
             page: Page::Home,
@@ -2121,6 +2137,8 @@ impl eframe::App for App {
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
+        // Before the mini player's early returns: its card's menu copies links too.
+        if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
@@ -2282,7 +2300,7 @@ impl eframe::App for App {
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
                 let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
                 self.queue_float = Some(r);
-                egui::Area::new(egui::Id::unique("queue-float")).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
+                egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
                     ui.painter().rect_filled(r, 0.0, theme::panel(0.94));
                     // Its top is still the window's top: the window moves by it, around the heading.
@@ -2380,7 +2398,6 @@ impl eframe::App for App {
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
-        if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx, now);
@@ -2811,9 +2828,9 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
 }
 
-/// Whether this is the installed or the portable app, or the .deb, the Arch package or
-/// a Flatpak (which only say a new version is out): updates only apply there. It
-/// can't change while running, and the check touches the disk, so it runs once.
+/// Whether this is the installed or the portable app, or the .deb, the .rpm, the Arch
+/// package or a Flatpak (which only say a new version is out): updates only apply there.
+/// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())

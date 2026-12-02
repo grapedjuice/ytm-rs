@@ -348,6 +348,10 @@ settings-lastfm-allow = Izinkan ytm-rs di halaman Last.fm yang kebuka di browser
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = izin Last.fm melewati batas waktu
 settings-lastfm-desc = Scrobble lagu yang kamu putar ke profil Last.fm kamu.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm tidak tersedia di build ytm-rs ini.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm mengeluarkan Anda. Hubungkan lagi di Pengaturan agar scrobbling tetap berjalan.
 settings-disconnect = Putuskan
 settings-connect = Sambungkan
 settings-listenbrainz-connected = Lagu yang kamu putar dikirim ke profil { $name }.
@@ -552,9 +556,10 @@ settings-download = Unduh
 settings-check-now = Periksa sekarang
 settings-another-copy = Salinan lain
 settings-another-copy-desc = ytm-rs juga terpasang melalui { $kind }. Untuk menghapus salinan tersebut, jalankan { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = paket .deb
 settings-another-copy-arch = paket Arch
+settings-another-copy-rpm = paket .rpm
 settings-whats-new = Yang baru
 settings-whats-new-in = Yang baru di { $version }
 

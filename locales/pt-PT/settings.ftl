@@ -348,6 +348,10 @@ settings-lastfm-allow = Autorize o ytm-rs na página do Last.fm que abriu no nav
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = O Last.fm não foi autorizado a tempo
 settings-lastfm-desc = Scrobble o que toca no seu perfil do Last.fm.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = O Last.fm não está disponível nesta compilação do ytm-rs.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = O Last.fm terminou a sua sessão. Ligue-o novamente em Definições para continuar o scrobbling.
 settings-disconnect = Desligar
 settings-connect = Conectar
 settings-listenbrainz-connected = A enviar o que toca ao perfil de { $name }.
@@ -555,9 +559,10 @@ settings-download = Transferir
 settings-check-now = Verificar agora
 settings-another-copy = Outra cópia
 settings-another-copy-desc = O ytm-rs também está instalado de { $kind }. Para remover essa cópia, execute { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = o .deb
 settings-another-copy-arch = o pacote do Arch
+settings-another-copy-rpm = o .rpm
 settings-whats-new = Novidades
 settings-whats-new-in = Novidades em { $version }
 

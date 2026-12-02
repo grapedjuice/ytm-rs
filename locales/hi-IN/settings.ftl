@@ -348,6 +348,10 @@ settings-lastfm-allow = अपने ब्राउज़र में खु�
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm को समय पर अनुमति नहीं मिली
 settings-lastfm-desc = आप अपनी Last.fm प्रोफ़ाइल पर जो भी खेलते हैं उसे स्क्रोबल करें।
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = इस ytm-rs बिल्ड में Last.fm उपलब्ध नहीं है।
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm ने आपको साइन आउट कर दिया। स्क्रॉबल जारी रखने के लिए सेटिंग्स में इसे फिर से कनेक्ट करें।
 settings-disconnect = डिस्कनेक्ट करें
 settings-connect = कनेक्ट करें
 settings-listenbrainz-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर भेजा जा रहा है।
@@ -555,9 +559,10 @@ settings-download = डाउनलोड करें
 settings-check-now = अभी जांचें
 settings-another-copy = एक और प्रति
 settings-another-copy-desc = { $kind } से ytm-rs भी इंस्टॉल किया गया है। उस प्रतिलिपि को हटाने के लिए, { $cmd } चलाएँ
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb पैकेज
 settings-another-copy-arch = Arch पैकेज
+settings-another-copy-rpm = .rpm पैकेज
 settings-whats-new = नया क्या है
 settings-whats-new-in = { $version } में नया क्या है
 

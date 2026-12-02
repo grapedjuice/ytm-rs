@@ -348,6 +348,10 @@ settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 ytm-rs
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = 시간 내에 Last.fm 권한이 허용되지 않았습니다
 settings-lastfm-desc = 연주하는 내용을 Last.fm 프로필로 스크롤하세요.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = 이 ytm-rs 빌드에서는 Last.fm을 사용할 수 없습니다.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm에서 로그아웃되었습니다. 스크로블을 계속하려면 설정에서 다시 연결하세요.
 settings-disconnect = 연결 끊기
 settings-connect = 연결하다
 settings-listenbrainz-connected = 플레이한 내용을 { $name }의 프로필로 보냅니다.
@@ -552,9 +556,10 @@ settings-download = 다운로드
 settings-check-now = 지금 확인하세요
 settings-another-copy = 또 다른 사본
 settings-another-copy-desc = ytm-rs는 { $kind }에서도 설치됩니다. 해당 복사본을 제거하려면 { $cmd }를 실행하세요.
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = .deb 패키지
 settings-another-copy-arch = Arch 패키지
+settings-another-copy-rpm = .rpm 패키지
 settings-whats-new = 새로운 소식
 settings-whats-new-in = { $version }의 새로운 기능
 

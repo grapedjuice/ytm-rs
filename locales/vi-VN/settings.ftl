@@ -348,6 +348,10 @@ settings-lastfm-allow = Cho phép ytm-rs trên trang Last.fm đã mở trong tr�
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm chưa được cấp phép kịp thời
 settings-lastfm-desc = Ghi nhanh nội dung bạn chơi vào hồ sơ Last.fm của bạn.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm không khả dụng trong bản dựng ytm-rs này.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm đã đăng xuất bạn. Hãy kết nối lại trong Cài đặt để tiếp tục scrobble.
 settings-disconnect = Ngắt kết nối
 settings-connect = Kết nối
 settings-listenbrainz-connected = Gửi những gì bạn chơi tới hồ sơ của { $name }.
@@ -552,9 +556,10 @@ settings-download = Tải xuống
 settings-check-now = Kiểm tra ngay
 settings-another-copy = Một bản khác
 settings-another-copy-desc = ytm-rs cũng được cài đặt từ { $kind }. Để xóa bản sao đó, hãy chạy { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = gói .deb
 settings-another-copy-arch = gói Arch
+settings-another-copy-rpm = gói .rpm
 settings-whats-new = Có gì mới
 settings-whats-new-in = { $version } có gì mới
 

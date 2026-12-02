@@ -41,6 +41,7 @@ window-installed-when-closed = { $version } 版本已準備就緒。當您關閉
 window-notes-status = 您正在使用 { $version }。 { $step }
 window-package-instructions = 下載新軟體包並使用 sudo pacman -U 進行安裝。
 window-package-download = 下載新的 .deb 並開啟它以覆蓋此版本。
+window-package-rpm = 下載新的 .rpm 並覆蓋安裝此版本：在 Fedora 上使用 sudo dnf install，在 openSUSE 上使用 sudo zypper install --oldpackage --allow-unsigned-rpm。
 window-package-appimage = 下載新的 AppImage，用它替換這一個。
 window-package-flatpak = 此版本透過 Flatpak 更新：執行 flatpak update，或到軟體商店查看。
 window-keyboard-volume-up = 音量調高

@@ -41,6 +41,7 @@ window-installed-when-closed = Sürüm { $version } hazır. Uygulamayı kapattı
 window-notes-status = { $version }'desiniz. { $step }
 window-package-instructions = Yeni paketi indirin ve sudo pacman -U ile yükleyin.
 window-package-download = Yeni .deb'yi indirin ve bunun üzerine kurmak için açın.
+window-package-rpm = Yeni .rpm dosyasını indirip bunun üzerine kurun: Fedora’da sudo dnf install, openSUSE’de sudo zypper install --oldpackage --allow-unsigned-rpm.
 window-package-appimage = Yeni AppImage'ı indirin ve bunu onun yerine kullanın.
 window-package-flatpak = Bu kopya Flatpak ile güncellenir: flatpak update çalıştırın veya yazılım mağazanıza bakın.
 window-keyboard-volume-up = Sesi artır

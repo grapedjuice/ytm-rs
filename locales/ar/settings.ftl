@@ -348,6 +348,10 @@ settings-lastfm-allow = اسمح لـ ytm-rs في صفحة Last.fm التي فُ
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = لم يتم السماح لـ Last.fm في الوقت المناسب
 settings-lastfm-desc = إرسال سجل ما تشغّله إلى ملفك الشخصي على Last.fm.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm غير متاح في هذه النسخة من ytm-rs.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = قام Last.fm بتسجيل خروجك. وصّله مجدداً في الإعدادات لمتابعة التسجيل.
 settings-disconnect = قطع الاتصال
 settings-connect = اتصال
 settings-listenbrainz-connected = إرسال ما تشغّله إلى ملف { $name } الشخصي.
@@ -559,9 +563,10 @@ settings-download = تنزيل
 settings-check-now = التحقق الآن
 settings-another-copy = نسخة أخرى
 settings-another-copy-desc = تطبيق ytm-rs مثبّت أيضًا من { $kind }. لإزالة تلك النسخة، شغّل { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = حزمة .deb
 settings-another-copy-arch = حزمة Arch
+settings-another-copy-rpm = حزمة .rpm
 settings-whats-new = ما الجديد
 settings-whats-new-in = ما الجديد في { $version }
 

@@ -2,7 +2,6 @@
 
 window-update-ready = Pembaruan siap
 
-
 ui-off = Mati
 ui-none = Tidak ada
 ui-normal = Normal
@@ -44,6 +43,7 @@ window-installed-when-closed = Versi { $version } sudah siap. Akan dipasang saat
 window-notes-status = Anda menggunakan versi { $version }. { $step }
 window-package-instructions = Unduh paket baru, lalu pasang menggunakan sudo pacman -U.
 window-package-download = Unduh file .deb baru, lalu buka untuk memasangnya menggantikan versi ini.
+window-package-rpm = Unduh .rpm baru dan instal di atas yang ini, dengan sudo dnf install di Fedora atau sudo zypper install --oldpackage --allow-unsigned-rpm di openSUSE.
 window-package-appimage = Unduh AppImage baru dan gunakan untuk menggantikan versi ini.
 window-package-flatpak = Aplikasi ini diperbarui melalui Flatpak: jalankan flatpak update, atau periksa toko aplikasi Anda.
 window-keyboard-volume-up = Volume naik

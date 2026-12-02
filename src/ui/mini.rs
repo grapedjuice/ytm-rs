@@ -542,6 +542,11 @@ pub struct Mini {
     pub video_shape: Option<f32>,
     /// Picture in picture's last size in the video's shape, to tell which side a resize changed.
     shaped: Option<Vec2>,
+    /// The card's ⋮ as last drawn, so a right-click anywhere on the card can open its menu.
+    menu_button: Option<egui::Id>,
+    /// While the card's menu lists playlists to add a song to: that song (the one playing
+    /// as it opened, not whichever plays by the click), and what's searched for.
+    picking: Option<(crate::model::Track, String)>,
     /// The window's size, and since when it's had it.
     sized: Option<(Vec2, f64)>,
     /// A size the video's shape was asked for from, so a desktop that says no isn't asked again.
@@ -595,6 +600,8 @@ impl Mini {
             card_at: f64::NEG_INFINITY,
             video_shape: None,
             shaped: None,
+            menu_button: None,
+            picking: None,
             sized: None,
             asked_from: None,
         }
@@ -1222,7 +1229,8 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
-    if app.mini.card && ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    // Escape with the card's menu open closes just the menu.
+    if app.mini.card && ctx.input(|i| i.key_pressed(egui::Key::Escape)) && !egui::Popup::is_any_open(&ctx) {
         app.mini.set_card(&ctx, false);
     }
     let card_on = app.mini.card;
@@ -1362,6 +1370,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         inside.multiply_opacity(grow * 2.0 - 1.0);
         card_body(app, &mut inside, card, now);
+        card_right_click(app, &inside, card);
     }
 }
 
@@ -1773,7 +1782,9 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         app.mini.chrome_at = now;
     }
     let lingering = now - app.mini.chrome_at < 0.35;
-    let target = !autohide || hovered || lingering || app.toast.is_some();
+    // The menu stays with the ⋮ it opened from, pointer or not.
+    let menu_open = menu_open(app, &ctx);
+    let target = !autohide || hovered || lingering || app.toast.is_some() || menu_open;
     // One value drives both bars and the lyric area, so they leave and the line recentres
     // as a single motion. Not auto-hiding, it's held fully out.
     let chrome = theme::anim_bool(&ctx, "mini-chrome", target, if wants_autohide { 0.32 } else { 0.0 }).clamp(0.0, 1.0);
@@ -1812,7 +1823,11 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         if button(ui, mic, icon::MIC_VOCAL, 14.0, crate::tr!("settings-lyrics"), lyrics) && enabled {
             app.mini.lyrics = !lyrics;
         }
-        let head_w = rt - 134.0 - l;
+        match &track {
+            Some(t) => card_menu(app, ui, pos2(rt - 144.0, head), t, hovered || menu_open),
+            None => app.mini.menu_button = None,
+        }
+        let head_w = rt - 168.0 - l;
         // A toast ("Only the host can shuffle the jam", "Sign in to like songs") takes the header's place while
         // it lasts, kept through its fade-out.
         let toast_id = egui::Id::unique("card-toast");
@@ -2022,6 +2037,146 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         toggle_mute(app, ui);
     }
     super::shell::volume_slider(app, ui, Rect::from_min_max(pos2(l + 30.0, vy - 10.0), pos2(rt, vy + 10.0)), "card-vol");
+}
+
+/// The card's menu, narrow enough to sit inside the card with room on both sides.
+const MENU_W: f32 = 232.0;
+
+fn menu_open(app: &App, ctx: &egui::Context) -> bool {
+    app.mini.menu_button.is_some_and(|id| egui::Popup::is_id_open(ctx, id.with("popup")))
+}
+
+/// The card's ⋮, beside the lyrics button: only while the card is pointed at (`shown`),
+/// like the lyrics' bars, or while it has the keyboard's focus. Its menu is what's heard,
+/// kept short for the small window: the first actions as icons, then the album and
+/// artist, which open in the full window. Add to playlist lists the playlists in it.
+fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown: bool) {
+    let ctx = ui.ctx().clone();
+    let focused = app.mini.menu_button.is_some_and(|id| ctx.memory(|m| m.has_focus(id)));
+    let k = theme::anim_bool(&ctx, "card-menu-shown", shown || focused, 0.15);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(c, Vec2::splat(30.0))));
+    child.multiply_opacity(k);
+    let resp = widgets::icon_button(&mut child, icon::ELLIPSIS_VERTICAL, 14.0, crate::tr!("ui-options"), false);
+    app.mini.menu_button = Some(resp.id);
+    if !menu_open(app, &ctx) {
+        app.mini.picking = None;
+    }
+    // What's heard, as the card's like button has it: a song version standing in for the video.
+    let t = app.playing_track().cloned().unwrap_or_else(|| t.clone());
+    let mut pick = None;
+    // Centered under the ⋮, the one place the whole menu fits inside the card.
+    widgets::menu_popup(&resp).align(egui::RectAlign::BOTTOM).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        widgets::menu_body(ui, MENU_W);
+        if let Some((song, query)) = app.mini.picking.take() {
+            app.mini.picking = pick_playlist(app, ui, &song, query).map(|q| (song, q));
+            return;
+        }
+        let asked = app.actions.len();
+        super::nowplaying::heard_action_icons(app, ui, &t);
+        // The full window's dialog doesn't show here: the menu lists the playlists instead.
+        // Signed out, the action stays to say why it can't.
+        if app.logged_in
+            && let Some(i) = app.actions[asked..].iter().position(|a| matches!(a, Action::AddToPlaylist(_)))
+        {
+            app.actions.remove(asked + i);
+            pick = Some(t.clone());
+        }
+        let album = t.album.as_ref().and_then(|a| a.id.clone());
+        let artist = t.first_artist_id().map(str::to_owned);
+        if album.is_some() || artist.is_some() {
+            widgets::menu_divider(ui);
+        }
+        if let Some(id) = album
+            && widgets::menu_action(ui, Some(icon::DISC_3), crate::tr!("player-go-to-album"))
+        {
+            app.actions.push(Action::Mini(false));
+            app.actions.push(Action::Open(crate::model::Target::Album(id)));
+        }
+        if let Some(id) = artist
+            && widgets::menu_action(ui, Some(icon::USER), crate::tr!("player-go-to-artist"))
+        {
+            app.actions.push(Action::Mini(false));
+            app.actions.push(Action::Open(crate::model::Target::Artist(id)));
+        }
+    });
+    // Its icons close the menu as they're clicked: open again, as the list.
+    if let Some(song) = pick {
+        app.mini.picking = Some((song, String::new()));
+        egui::Popup::open_id(&ctx, resp.id.with("popup"));
+    }
+}
+
+/// The card menu's playlists, searchable, in the room the card has below the ⋮: a click
+/// adds the song to one and closes the menu, and the back row goes back to the menu.
+/// The query, while it's still listing.
+fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query: String) -> Option<String> {
+    if pick_row(ui, None, Some(icon::CHEVRON_LEFT), crate::tr!("ui-add-playlist")) {
+        return None;
+    }
+    ui.add_space(4.0);
+    let changed = super::dialogs::search_field(ui, &mut query, 30.0);
+    ui.add_space(4.0);
+    let cards = app.playlists_to_add_to(&query);
+    if cards.is_empty() {
+        ui.add_space(6.0);
+        if !query.trim().is_empty() {
+            ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(13.0)).color(theme::text_dim()));
+        }
+        ui.add_space(6.0);
+        return Some(query);
+    }
+    // Down to the card's foot, less the menu's margin and the card's rounded corners.
+    let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - 22.0;
+    let mut list = egui::ScrollArea::vertical().max_height(room.max(64.0)).auto_shrink([false, true]);
+    if changed {
+        list = list.vertical_scroll_offset(0.0);
+    }
+    let mut added = false;
+    list.show(ui, |ui| {
+        for card in &cards {
+            let crate::model::Target::Playlist(id) = &card.target else { continue };
+            // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
+            if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
+                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask);
+                added = true;
+            }
+        }
+    });
+    if added {
+        ui.close();
+        return None;
+    }
+    Some(query)
+}
+
+/// A row of the card's playlist list, the menu's rows' height with a small cover.
+fn pick_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str) -> bool {
+    let m = crate::preset::active().app.menu_look;
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(30.0)), Sense::click());
+    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().rect_filled(rect, m.row_radius, theme::glass(m.hover));
+    }
+    let art = Rect::from_center_size(pos2(rect.left() + 19.0, rect.center().y), Vec2::splat(22.0));
+    match (thumbs, glyph) {
+        (Some(thumbs), _) => paint_cover(ui, art, thumbs, 4.0, 1.0),
+        (None, Some(glyph)) => icon_at(ui, art.center(), glyph, 16.0, if resp.hovered() { theme::text() } else { theme::text_dim() }),
+        _ => {}
+    }
+    let x = rect.left() + 40.0;
+    text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::regular(14.0), theme::text(), rect.right() - x - 8.0);
+    resp.clicked()
+}
+
+/// A right-click anywhere on the card opens the ⋮'s menu, under the ⋮, where it fits.
+/// Not over the seek bar, whose own menu sets a loop.
+fn card_right_click(app: &App, ui: &Ui, card: Rect) {
+    let Some(id) = app.mini.menu_button.filter(|_| ui.is_enabled()) else { return };
+    let resp = ui.interact(card, ui.scope_id().with("card-right-click"), Sense::hover());
+    let popup = id.with("popup");
+    if resp.container_secondary_clicked() && (!egui::Popup::is_any_open(ui.ctx()) || egui::Popup::is_id_open(ui.ctx(), popup)) {
+        egui::Popup::open_id(ui.ctx(), popup);
+    }
 }
 
 /// Mute, keeping the volume to go back to, or go back to it.

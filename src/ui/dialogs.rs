@@ -194,11 +194,9 @@ impl App {
                         ui.add_space(6.0);
                         pages::divider(ui);
                         ui.add_space(6.0);
-                        let cards = self.library.as_ref().map(|l| l.playlists.clone()).unwrap_or_default();
-                        let order = super::collections::pinned_first(&self.pinned, &cards, 0..cards.len());
-                        let changed = search_field(ui, query);
+                        let changed = search_field(ui, query, 38.0);
+                        let cards = self.playlists_to_add_to(query);
                         ui.add_space(6.0);
-                        let mut shown = 0;
                         // A press that started before YouTube said which have the song was
                         // on a box that wasn't ticked yet: its release doesn't untick.
                         let down = ui.input(|i| i.pointer.any_down());
@@ -212,10 +210,8 @@ impl App {
                         let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
                         if changed { list = list.vertical_scroll_offset(0.0); }
                         list.show(ui, |ui| {
-                            for card in order.into_iter().map(|i| &cards[i]) {
+                            for card in &cards {
                                 if let Target::Playlist(id) = &card.target {
-                                    if !id.starts_with("PL") || !(query.trim().is_empty() || super::find::has_words(&card.title, query)) { continue; }
-                                    shown += 1;
                                     // Keyed by playlist, so a row the list shifts under a press
                                     // isn't clicked in its place.
                                     let tick = ticks.tick(id);
@@ -244,7 +240,7 @@ impl App {
                             }
                         });
                         ticks.held &= down;
-                        if shown == 0 && !query.trim().is_empty() {
+                        if cards.is_empty() && !query.trim().is_empty() {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
                         }
@@ -522,10 +518,10 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
 
 /// The playlist picker's search box, focused as it opens so typing narrows the list at once.
 /// Whether the query changed.
-fn search_field(ui: &mut Ui, query: &mut String) -> bool {
+pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool {
     use egui::{Sense, pos2, vec2};
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-    ui.painter().rect_filled(rect, 19.0, theme::glass(0.08));
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    ui.painter().rect_filled(rect, height / 2.0, theme::glass(0.08));
     widgets::icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), theme::icon::SEARCH, 15.0, theme::text_dim());
     let inner = egui::Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
     let edit = ui.put(

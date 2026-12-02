@@ -127,18 +127,31 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
-        // Another dialog opened meanwhile stays; the answer is a toast instead. The Add to
-        // playlist dialog gives way to the question for several songs, which ones are
-        // there being the question; for one, it's ticked, and that says it's there.
+        // Another dialog opened meanwhile stays, and the mini player shows none: the answer
+        // is a toast instead. The Add to playlist dialog gives way to the question for
+        // several songs, which ones are there being the question; for one, it's ticked,
+        // and that says it's there.
         match &self.dialog {
-            None => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
             Some(Dialog::PickPlaylist { tracks: picked, .. })
                 if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
             {
                 self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
             }
-            Some(_) => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
+            _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
         }
+    }
+
+    /// The listener's playlists songs can be added to, pinned ones first, that `query` matches.
+    pub(super) fn playlists_to_add_to(&self, query: &str) -> Vec<Card> {
+        let cards = self.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
+        pinned_first(&self.pinned, cards, 0..cards.len())
+            .into_iter()
+            .map(|i| &cards[i])
+            .filter(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL")))
+            .filter(|c| query.trim().is_empty() || super::find::has_words(&c.title, query))
+            .cloned()
+            .collect()
     }
 
     /// The sidebar's and Library's playlist cards ("Suko • 4 tracks") count what YouTube

@@ -3895,6 +3895,13 @@ fn network(app: &mut App, ui: &mut Ui) {
         }
     });
     divider(ui);
+    let label = tr!("settings-backup-tv-stream");
+    setting_row(ui, label, Some(tr!("settings-backup-tv-stream-desc")), |ui| {
+        if toggle(ui, &mut app.backup_tv_stream, label).changed() {
+            app.backend.set_backup_tv_stream(app.backup_tv_stream);
+        }
+    });
+    divider(ui);
     let same = |a: &Setting, b: &Setting| std::mem::discriminant(a) == std::mem::discriminant(b);
     let mut pick = None;
     setting_row(ui, tr!("settings-proxy"), Some(tr!("settings-proxy-desc")), |ui| {

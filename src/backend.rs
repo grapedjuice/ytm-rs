@@ -1115,6 +1115,7 @@ pub struct Backend {
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
     backup_stream: Arc<std::sync::atomic::AtomicBool>,
+    backup_tv_stream: Arc<std::sync::atomic::AtomicBool>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
     /// The visionOS player's file URLs were refused past 1 MiB this session (YouTube
@@ -1153,7 +1154,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), backup_tv_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -2014,6 +2015,7 @@ impl Backend {
         // The URL is looked up meanwhile, but the playing song finishes downloading
         // first: it gets the whole bandwidth.
         let backup_stream = self.backup_stream.load(Ordering::Relaxed);
+        let backup_tv_stream = self.backup_tv_stream.load(Ordering::Relaxed);
         let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
         let (found, ()) = tokio::join!(self.find_stream(&video_id), async {
             if let Some(s) = playing {
@@ -2024,7 +2026,8 @@ impl Backend {
             return Ok(());
         }
         let mut prefetched = self.prefetched.lock().unwrap();
-        if self.backup_stream.load(Ordering::Relaxed) != backup_stream {
+        if self.backup_stream.load(Ordering::Relaxed) != backup_stream
+            || self.backup_tv_stream.load(Ordering::Relaxed) != backup_tv_stream {
             return Ok(());
         }
         log::debug!("prefetch {video_id}");
@@ -2630,7 +2633,7 @@ impl Backend {
             None => log::info!("stream {video_id}: {} bytes {} from {source:?}", s.size, s.kind()),
         }
         let shared = s.buffer(prefetch);
-        if source == Source::YtDlpAfterBotCheck {
+        if matches!(source, Source::YtDlpAfterBotCheck | Source::TvAfterBotCheck) {
             shared.mark_after_bot_check();
         }
         let refresh = Some(self.refresher(source, video_id, &s));
@@ -2915,6 +2918,12 @@ impl Backend {
                     return Ok((Source::Feed, s));
                 }
                 let blocked = bot_check(&e);
+                if !best && blocked && self.backup_tv_stream.load(Ordering::Relaxed) {
+                    match self.resolve_from(Source::TvAfterBotCheck, video_id, Want::Aac).await {
+                        Ok(s) => return Ok((Source::TvAfterBotCheck, s)),
+                        Err(e) => log::warn!("TV stream failed for {video_id} ({e:#}); trying another stream"),
+                    }
+                }
                 if !best && self.backup_stream.load(Ordering::Relaxed) && blocked {
                     match self.resolve_from(Source::SafariHls, video_id, Want::Aac).await {
                         Ok(s) => return Ok((Source::SafariHls, s)),
@@ -3017,9 +3026,13 @@ impl Backend {
                 let feed = session.feed(&self.http(), &self.jsc, video_id).await?.ok_or_else(|| anyhow::anyhow!("not an RSS podcast episode"))?;
                 self.feed_stream(feed).await?
             }
-            Source::YtDlp | Source::YtDlpAfterBotCheck | Source::SafariHls => {
+            Source::YtDlp | Source::YtDlpAfterBotCheck | Source::TvAfterBotCheck | Source::SafariHls => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                let format = if source == Source::SafariHls { ytdlp::Format::SafariHls } else { ytdlp::Format::File };
+                let format = match source {
+                    Source::SafariHls => ytdlp::Format::SafariHls,
+                    Source::TvAfterBotCheck => ytdlp::Format::TvFile,
+                    _ => ytdlp::Format::File,
+                };
                 let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id, format).await?;
                 // Cookies Google replaced while yt-dlp used the session.
                 self.api.keep(&session, s.replaced.iter().map(String::as_str));
@@ -3154,6 +3167,19 @@ impl Backend {
         }
     }
 
+    pub fn set_backup_tv_stream(&self, on: bool) {
+        let mut prefetched = self.prefetched.lock().unwrap();
+        if self.backup_tv_stream.swap(on, Ordering::Relaxed) != on {
+            if let Some((_, stream)) = prefetched.take() {
+                stream.cancel();
+            }
+            drop(prefetched);
+            self.audio.status.staged_gen.store(0, Ordering::Release);
+            self.audio.send(AudioCmd::ClearNext);
+            self.clear_staged();
+        }
+    }
+
     /// Explicit songs hidden, and whether YouTube's Restricted Mode is asked for as well.
     pub fn set_hide_explicit(&self, on: bool, restricted: bool) {
         self.clean.store(on, Ordering::Relaxed);
@@ -3227,6 +3253,7 @@ enum Source {
     Feed,
     YtDlp,
     YtDlpAfterBotCheck,
+    TvAfterBotCheck,
     SafariHls,
 }
 

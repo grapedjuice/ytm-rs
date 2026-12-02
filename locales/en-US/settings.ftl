@@ -581,3 +581,6 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+
+settings-backup-tv-stream = Alternative audio after a bot check
+settings-backup-tv-stream-desc = Signed in, use another audio stream when YouTube asks you to verify you are not a bot. Songs may take a few seconds to start.

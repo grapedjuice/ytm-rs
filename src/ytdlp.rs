@@ -60,6 +60,7 @@ const QJS_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 pub enum Format {
     File,
     SafariHls,
+    TvFile,
 }
 
 pub struct Stream {
@@ -157,8 +158,12 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
     let mut s = tokio::task::spawn_blocking(move || run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)).await??;
+    // The media URL can be refused immediately after it is issued.
+    if format == Format::TvFile {
+        tokio::time::sleep(Duration::from_millis(3500)).await;
+    }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
-    if format == Format::File && s.size == 0 {
+    if format != Format::SafariHls && s.size == 0 {
         // Errors leave the URL out: it carries the client's IP address and signatures (logs).
         let head = http.head(&s.url).header("User-Agent", &s.user_agent).send().await.and_then(reqwest::Response::error_for_status).map_err(reqwest::Error::without_url)?;
         // Not `content_length()`: for a HEAD response that reports the empty body.
@@ -192,6 +197,10 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
     let mut cmd = Command::new(bin);
     let selector = match format {
         Format::File => "140/bestaudio[ext=m4a]",
+        Format::TvFile => {
+            cmd.args(["--extractor-args", "youtube:player_client=tv_samsung"]);
+            "140/bestaudio[ext=m4a]"
+        }
         Format::SafariHls => {
             cmd.args(["--extractor-args", "youtube:player_client=web_safari"]);
             // The smallest video rendition with AAC-LC. Lower ones use HE-AAC.
@@ -328,6 +337,22 @@ fn warnings(stderr: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn tv_file_selects_the_tv_client_and_cleans_up_its_cookie_file() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ytm-tv-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("fake-ytdlp");
+        std::fs::write(&bin, "#!/bin/sh\ncase \" $* \" in *\" youtube:player_client=tv_samsung \"*) printf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1}';; *) exit 1;; esac\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::TvFile).unwrap();
+        assert_eq!(stream.size, 123);
+        assert!(run(&bin, None, &dir, "video", "test_cookie=value", Format::File).is_err());
+        assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("cookies-")));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn its_warnings_are_picked_out_of_stderr() {

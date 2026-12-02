@@ -668,7 +668,20 @@ impl App {
                 self.on_playlist_changed(id, PlaylistChange::Added);
             }
             Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
+            Resp::PlaylistsWith { video_id, ids } => {
+                if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && matches!(&tracks[..], [t] if t.id == video_id)
+                {
+                    ticks.answered(ids);
+                }
+            }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+                // Ticked in the Add to playlist dialog: not after all.
+                if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && tracks.iter().any(|t| video_ids.contains(&t.id))
+                {
+                    ticks.on.remove(&id);
+                }
                 // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
                 self.sync_card_count(&id);

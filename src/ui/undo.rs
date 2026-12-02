@@ -33,7 +33,7 @@ impl Undo {
 }
 
 /// Rows taken out, as YouTube Music is told of them.
-fn items(rows: &[Taken]) -> Vec<(String, String)> {
+pub(super) fn items(rows: &[Taken]) -> Vec<(String, String)> {
     rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
 }
 
@@ -213,6 +213,12 @@ impl App {
             }
             Undo::Removal { id, rows } => {
                 self.toast = None;
+                // Unticked in the Add to playlist dialog, still open: ticked again.
+                if let Some(super::Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && rows.iter().any(|t| tracks.iter().any(|x| x.id == t.track.id))
+                {
+                    ticks.on.insert(id.clone());
+                }
                 self.lists.put_back(&id, rows);
                 self.after_put_back(&id);
             }

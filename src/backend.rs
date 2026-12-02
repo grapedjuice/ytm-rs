@@ -138,7 +138,10 @@ pub enum Req {
     /// Save one of your playlist's sort orders to it ([`PlaylistSort::actions`]).
     SortPlaylist { id: String, actions: serde_json::Value },
     AddToPlaylist { playlist_id: String, tracks: Vec<Track>, duplicates: ytm::Duplicates },
-    /// `(videoId, setVideoId)` entries to take out of the playlist.
+    /// Which of the account's playlists have the song, for the Add to playlist dialog's ticks.
+    PlaylistsWith(String),
+    /// `(videoId, setVideoId)` entries to take out of the playlist (a song without its
+    /// setVideoId, an empty one, goes wherever it is).
     RemoveFromPlaylist { playlist_id: String, items: Vec<(String, String)> },
     /// Move an entry to just before another, or to the end.
     MoveInPlaylist { playlist_id: String, move_id: u64, set_id: String, before: Option<String> },
@@ -201,7 +204,7 @@ impl Req {
             Req::CreatePlaylist { .. } => crate::tr!("transfer-create-playlist"),
             Req::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
             Req::SortPlaylist { .. } => crate::tr!("ui-sort"),
-            Req::AddToPlaylist { .. } => crate::tr!("ui-add-playlist"),
+            Req::AddToPlaylist { .. } | Req::PlaylistsWith(_) => crate::tr!("ui-add-playlist"),
             Req::RemoveFromPlaylist { .. } => crate::tr!("ui-remove-playlist"),
             Req::MoveInPlaylist { .. } => crate::tr!("backend-move-playlist"),
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
@@ -585,6 +588,8 @@ pub enum Resp {
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String> },
     /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
     AlreadyInPlaylist { id: String, tracks: Vec<Track> },
+    /// The playlists that have the song (`None`: YouTube Music didn't say).
+    PlaylistsWith { video_id: String, ids: Option<HashSet<String>> },
     /// YouTube Music answered a song dragged to a new place.
     PlaylistMoved { id: String, move_id: u64, ok: bool },
     /// `video_id`: the track they were asked for; `credits` is None if they couldn't be
@@ -636,6 +641,7 @@ impl Resp {
                 | Resp::LikedMany { .. }
                 | Resp::AddedToPlaylist { .. }
                 | Resp::AlreadyInPlaylist { .. }
+                | Resp::PlaylistsWith { .. }
                 | Resp::Artist(_)
                 | Resp::ArtistReleases { .. }
                 | Resp::Link { .. }
@@ -1780,6 +1786,10 @@ impl Backend {
                             Resp::AddedToPlaylist { id: playlist_id, video_ids, error: Some(crate::tr!("backend-error", operation = what, error = e.to_string())) }
                         }
                     }
+                }
+                Req::PlaylistsWith(video_id) => {
+                    let ids = ytm::playlists_with(api, &video_id).await.inspect_err(|e| log::warn!("playlists with {video_id}: {e:#}")).ok();
+                    Resp::PlaylistsWith { video_id, ids }
                 }
                 Req::RemoveFromPlaylist { playlist_id, items } => {
                     match ytm::remove_videos(api, &playlist_id, &items).await {

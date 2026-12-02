@@ -544,8 +544,9 @@ pub struct Mini {
     shaped: Option<Vec2>,
     /// The card's ⋮ as last drawn, so a right-click anywhere on the card can open its menu.
     menu_button: Option<egui::Id>,
-    /// While the card's menu lists playlists to add the song to: what's searched for.
-    picking: Option<String>,
+    /// While the card's menu lists playlists to add a song to: that song (the one playing
+    /// as it opened, not whichever plays by the click), and what's searched for.
+    picking: Option<(crate::model::Track, String)>,
     /// The window's size, and since when it's had it.
     sized: Option<(Vec2, f64)>,
     /// A size the video's shape was asked for from, so a desktop that says no isn't asked again.
@@ -2062,12 +2063,12 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
     }
     // What's heard, as the card's like button has it: a song version standing in for the video.
     let t = app.playing_track().cloned().unwrap_or_else(|| t.clone());
-    let mut pick = false;
+    let mut pick = None;
     // Centered under the ⋮, the one place the whole menu fits inside the card.
     widgets::menu_popup(&resp).align(egui::RectAlign::BOTTOM).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         widgets::menu_body(ui, MENU_W);
-        if let Some(query) = app.mini.picking.take() {
-            app.mini.picking = pick_playlist(app, ui, &t, query);
+        if let Some((song, query)) = app.mini.picking.take() {
+            app.mini.picking = pick_playlist(app, ui, &song, query).map(|q| (song, q));
             return;
         }
         let asked = app.actions.len();
@@ -2078,7 +2079,7 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
             && let Some(i) = app.actions[asked..].iter().position(|a| matches!(a, Action::AddToPlaylist(_)))
         {
             app.actions.remove(asked + i);
-            pick = true;
+            pick = Some(t.clone());
         }
         let album = t.album.as_ref().and_then(|a| a.id.clone());
         let artist = t.first_artist_id().map(str::to_owned);
@@ -2099,8 +2100,8 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
         }
     });
     // Its icons close the menu as they're clicked: open again, as the list.
-    if pick {
-        app.mini.picking = Some(String::new());
+    if let Some(song) = pick {
+        app.mini.picking = Some((song, String::new()));
         egui::Popup::open_id(&ctx, resp.id.with("popup"));
     }
 }

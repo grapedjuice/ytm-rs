@@ -108,6 +108,8 @@ impl App {
             // Kept already: at once. A playlist that isn't starts with its first page.
             Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
             Action::PlayCollection(target, shuffle) => {
+                // Its answer plays it, and doesn't also queue it for a request of before that failed.
+                self.queue_pending.retain(|(p, _)| *p != target);
                 self.toast(crate::tr!("status-starting-playback"));
                 self.drop_pending_play();
                 self.play_pending = Some((target.clone(), shuffle));
@@ -115,6 +117,17 @@ impl App {
                     Target::Playlist(id) => self.load_list(&id, false, false),
                     target => self.backend.request(Req::PlayCollection { target }),
                 }
+            }
+            // All of it here already: at once. Otherwise its songs are fetched in full first.
+            Action::QueueCollection(Target::Album(id) | Target::Playlist(id), next) if self.opened(&id).is_some_and(|o| o.complete) => {
+                let tracks = self.opened(&id).map(|o| o.c.tracks.clone()).unwrap_or_default();
+                self.queue_tracks(tracks, next);
+            }
+            Action::QueueCollection(target, next) => {
+                // One answer each: an ask whose answer never came (it failed) gives way.
+                self.queue_pending.retain(|(p, _)| *p != target);
+                self.queue_pending.push((target.clone(), next));
+                self.backend.request(Req::PlayCollection { target });
             }
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.explicit_hidden(&t) => {}
             // Hosting a jam, a song clicked plays now and what people queued stays after it.
@@ -307,8 +320,16 @@ impl App {
             }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
-                if self.logged_in { self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new() }); }
-                else { self.toast(crate::tr!("status-sign-in-edit")); }
+                if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
+                // One song: YouTube Music says which playlists have it, to tick them.
+                let ticks = match &tracks[..] {
+                    [t] => {
+                        self.backend.request(Req::PlaylistsWith(t.id.clone()));
+                        super::dialogs::Ticks::new(super::dialogs::Membership::Asking)
+                    }
+                    _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
+                };
+                self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
             }
             Action::RemoveFromPlaylist(mut rows) => {
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album) else { return };
@@ -470,7 +491,7 @@ impl App {
             (Link::Page(target), _) => return self.apply(Action::Open(target.clone())),
             (Link::Jam(code), _) => return jam::open_link(self, code.clone()),
             (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t)),
-            (Link::Song { list: None, .. }, Some(t)) => return self.play_linked(t),
+            (Link::Song { list: None, .. }, Some(t)) => return self.play_from_link(&link, |app| app.play_linked(t)),
             (Link::Song { .. }, _) if queue => return self.backend.request(Req::Link { link, to: LinkUse::Queue }),
             (Link::Song { list, .. }, _) => {
                 // A whole playlist takes a moment.
@@ -483,6 +504,63 @@ impl App {
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
+    }
+
+    /// Play what `link` led to with `play`, its song starting where the link says (#597).
+    pub(super) fn play_from_link(&mut self, link: &Link, play: impl FnOnce(&mut Self)) {
+        // Someone else's jam plays at the host's position.
+        if let Link::Song { id, start: Some(s), .. } = link
+            && !self.jam.guest()
+        {
+            self.link_start = Some((id.clone(), Duration::from_secs((*s).into())));
+            // Last session's song, not loaded yet: it starts there, not where it was left
+            // (a seek once it starts would come before there's anything to seek).
+            if self.resume_at.is_some() {
+                self.seek_to_link_start();
+            }
+        }
+        play(self);
+        // Not started over, as it was on already: it goes there instead.
+        self.seek_to_link_start();
+        self.link_start = None;
+    }
+
+    fn seek_to_link_start(&mut self) {
+        if let Some((id, _)) = &self.link_start
+            && self.playing_song().is(id)
+        {
+            let (id, length) = (id.clone(), self.playing_track().and_then(|t| t.duration));
+            if let Some(at) = self.link_start(&id, length) {
+                self.seek_to(at);
+            }
+        }
+    }
+
+    /// Where song `id` starts, if a link playing it says and that's within its `length`:
+    /// past its end, or with no length known, it plays from the start.
+    pub(super) fn link_start(&mut self, id: &str, length: Option<u32>) -> Option<Duration> {
+        let (_, at) = self.link_start.take_if(|(linked, _)| linked == id)?;
+        length.is_some_and(|d| at < Duration::from_secs(d.into())).then_some(at)
+    }
+
+    /// An album's or playlist's songs after the current one (`next`), in their order, or at
+    /// the end of the queue. Nothing playing, they start.
+    pub(super) fn queue_tracks(&mut self, tracks: Vec<Track>, next: bool) {
+        let hidden = self.hide_explicit;
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| !(hidden && t.explicit)).collect();
+        if tracks.is_empty() {
+            return;
+        }
+        // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
+        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
+        let start = self.queue.add_many(entries, next);
+        jam::reorder(self);
+        self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });
+        if start {
+            self.play_current();
+        } else if next {
+            self.prefetch_next();
+        }
     }
 
     /// The song of a link: as from its card, but one that's on and paused goes on too.
@@ -625,11 +703,17 @@ impl App {
         }
     }
 
-    /// Now playing with its lyrics, or back out of it (L).
+    /// Now playing on its lyrics, or, on them already, on its art (L and the lyrics button).
+    /// It stays open, as for Q, so full screen stays too.
     pub(super) fn toggle_lyrics(&mut self) {
-        if self.current().is_some() {
-            self.np_open = !self.np_open;
-            self.np_tab = NpTab::Lyrics;
+        if self.current().is_none() {
+            return;
+        }
+        // Not on for a song without lyrics: now playing shows its artwork instead.
+        if self.np_open && self.np_tab == NpTab::Lyrics && !self.no_lyrics() {
+            self.np_tab = NpTab::Art;
+        } else {
+            (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
         }
     }
 

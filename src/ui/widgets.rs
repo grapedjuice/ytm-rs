@@ -1012,6 +1012,14 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             if menu_action(ui, Some(icon::SHUFFLE), crate::tr!("ui-shuffle-play")) {
                 acts.push(Action::PlayCollection(t.clone(), true));
             }
+            if matches!(t, Target::Album(_) | Target::Playlist(_)) {
+                if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
+                    acts.push(Action::QueueCollection(t.clone(), true));
+                }
+                if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
+                    acts.push(Action::QueueCollection(t.clone(), false));
+                }
+            }
             if menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
             }

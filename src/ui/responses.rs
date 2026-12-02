@@ -506,16 +506,17 @@ impl App {
                 match found {
                     Err(e) => self.toast(e),
                     Ok(LinkTo::Page(target)) => self.apply(Action::Open(target)),
-                    Ok(LinkTo::Song(t)) => self.play_linked(t),
+                    Ok(LinkTo::Song(t)) => self.play_from_link(&link, |app| app.play_linked(t)),
                     // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
-                    Ok(LinkTo::InList(source, tracks, i)) => {
-                        self.queue_source = Some(source);
-                        self.play_list(tracks, i);
-                    }
+                    Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
+                        app.queue_source = Some(source);
+                        app.play_list(tracks, i);
+                    }),
                 }
             }
-            // Unless something else was asked to play meanwhile; shuffled as last asked.
+            // Unless something else was asked to play meanwhile; shuffled as last asked. A Play
+            // asked first takes the first answer, and a queue ask after it the next.
             Resp::PlayQueue { target, title, tracks } => {
                 if let Some((p, shuffled)) = &self.play_pending
                     && *p == target
@@ -528,6 +529,9 @@ impl App {
                     } else {
                         self.play_list(tracks, 0);
                     }
+                } else if let Some(i) = self.queue_pending.iter().position(|(p, _)| *p == target) {
+                    let (_, next) = self.queue_pending.remove(i);
+                    self.queue_tracks(tracks, next);
                 }
             }
             Resp::Liked { video_id, like, other } => {
@@ -655,8 +659,14 @@ impl App {
                 self.request_library();
                 self.toast(error);
             }
-            Resp::RemoveFailed { id, error } => {
-                // Its songs are still there: they come back with a reload.
+            Resp::RemoveFailed { id, video_ids, error } => {
+                // Its songs are still there: they come back with a reload, and the song's
+                // tick in the Add to playlist dialog with them.
+                if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && tracks.first().is_some_and(|t| video_ids.contains(&t.id))
+                {
+                    ticks.put_back(&id);
+                }
                 self.removal_failed(&id);
                 if self.lists.known(&id) {
                     self.load_list(&id, false, true);
@@ -668,7 +678,20 @@ impl App {
                 self.on_playlist_changed(id, PlaylistChange::Added);
             }
             Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
+            Resp::PlaylistsWith { video_id, ids } => {
+                if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && matches!(&tracks[..], [t] if t.id == video_id)
+                {
+                    ticks.answered(ids);
+                }
+            }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+                // Ticked in the Add to playlist dialog: not after all.
+                if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && tracks.iter().any(|t| video_ids.contains(&t.id))
+                {
+                    ticks.on.remove(&id);
+                }
                 // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
                 self.sync_card_count(&id);
@@ -1090,6 +1113,7 @@ impl App {
         // this one's, which has the same id.
         self.queue_source = None;
         self.play_pending = None;
+        self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);
         if self.page_list().is_some() || matches!(self.page, Page::Artist(_)) {
             self.refresh();

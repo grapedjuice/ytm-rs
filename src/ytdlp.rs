@@ -191,15 +191,20 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
 
     let mut cmd = Command::new(bin);
     let selector = match format {
-        Format::File => "140/bestaudio[ext=m4a]",
+        // A video with dubbed audio has no plain "140" (it's 140-0, 140-1, …), and
+        // `bestaudio` puts its original track first.
+        Format::File => "140/bestaudio[ext=m4a]".to_owned(),
         Format::SafariHls => {
             cmd.args(["--extractor-args", "youtube:player_client=web_safari"]);
-            // The smallest video rendition with AAC-LC. Lower ones use HE-AAC.
-            "worst[protocol^=m3u8][acodec=mp4a.40.2]"
+            // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
+            // also take the least wanted language, a dub: the original track (10) or the
+            // default one (5) first.
+            let hls = "worst[protocol^=m3u8][acodec=mp4a.40.2]";
+            format!("{hls}[language_preference>=10]/{hls}[language_preference>0]/{hls}")
         }
     };
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
-    cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", selector, "-j", "--cookies"])
+    cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
         .args(crate::proxy::ytdlp_args())

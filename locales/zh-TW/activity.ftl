@@ -4,12 +4,13 @@ status-link-copied = 已複製連結
 status-starting-playback = 開始播放…
 status-playing-next = 接著播放
 status-added-queue = 已新增至佇列
+status-keeping-awake = 正在播放音樂
 status-removed-queue = 已從佇列中刪除
 status-cleared-queue = 已清除佇列
 status-removed-playlist = 已從播放清單中刪除
 status-not-added-duplicates =
     { $count ->
-       *[other] 未加入：已在 「{ $title }」 中
+       *[other] 未加入：這些歌曲已在「{ $title }」中
     }
 status-playlist-deleted = 播放清單已刪除
 status-added-liked = 已加入喜歡的音樂

@@ -466,7 +466,7 @@ settings-whats-new-in = { $version }의 새로운 기능
 ## About
 
 settings-about-tagline = 빠른 기본 YouTube Music 클라이언트.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou 및 Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou 및 Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었습니다. 각 카드는 제작자에게 크레딧을 제공합니다.
 settings-background = 배경
 settings-about-background-credit = Kawarp 포트, MIT © Better Lyrics

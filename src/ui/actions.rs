@@ -117,26 +117,19 @@ impl App {
                 }
             }
             Action::Open(Target::Song(t)) | Action::Radio(t) if self.explicit_hidden(&t) => {}
-            // Radio from the song playing: it goes on playing, and the radio replaces what
-            // was to come, as YouTube Music's Start radio does. Clicking its card (which
-            // starts a song's radio) does the same rather than starting it over.
-            Action::Open(Target::Song(t)) | Action::Radio(t) if self.playing_song().is(&t.id) => {
-                let Some(cur) = self.queue.keep_current() else { return };
-                super::jam::queue_replaced(self);
-                self.queue_source = None;
-                if !self.radio_pending {
-                    self.radio_pending = true;
-                    self.backend.request(Req::Radio { song_of: self.song_of(&cur), seed: cur.id, smart: false });
+            // Hosting a jam, a song clicked plays now and what people queued stays after it.
+            // Its Radio button and Start radio still put a radio in the queue's place.
+            Action::Open(Target::Song(t)) if self.jam.is_host() => {
+                if self.playing_song().is(&t.id) {
+                    return;
                 }
+                let entry = super::jam::host_entry(self, t, false);
+                self.queue.play_now(entry);
+                super::jam::reorder(self);
+                self.play_current();
             }
-            Action::Open(Target::Song(t)) | Action::Radio(t) => {
-                self.queue_source = None;
-                self.play_for_radio(t.clone());
-                if !self.radio_pending {
-                    self.radio_pending = true;
-                    self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: false });
-                }
-            }
+            Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
+            Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
             // Library › Songs is a tab, not a playlist page.
             Action::Open(Target::Playlist(id)) if id == LIBRARY_SONGS => self.go(Page::Library(LibTab::Saved)),

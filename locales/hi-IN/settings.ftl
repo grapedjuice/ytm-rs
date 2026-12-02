@@ -469,7 +469,7 @@ settings-whats-new-in = { $version } में नया क्या है
 ## About
 
 settings-about-tagline = एक तेज़, देशी YouTube Music क्लाइंट।
-settings-about-lyrics-sources = Better Lyrics API: म्यूसिक्समैच, LRCLIB, QQ, KuGou और Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou और Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics थीम स्टोर से अनुकूलित; प्रत्येक कार्ड अपने रचनाकारों को श्रेय देता है
 settings-background = पृष्ठभूमि
 settings-about-background-credit = Kawarp का एक बंदरगाह, एमआईटी © Better Lyrics

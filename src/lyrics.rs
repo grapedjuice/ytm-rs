@@ -3,8 +3,8 @@
 //! listener can switch between them.
 //!
 //! - The Better Lyrics API streams its providers as server-sent events: Better Lyrics
-//!   (Apple-style TTML), BiniLyrics (TTML), Musixmatch (word-by-word and line LRC), LRCLib
-//!   (LRC and plain), Legato (KuGou LRC) and Portato (QQ QRC).
+//!   (Apple-style TTML), BiniLyrics (TTML), LRCLib (LRC and plain), Legato (KuGou LRC) and
+//!   Portato (QQ QRC). It dropped Musixmatch, as the extension did.
 //! - Unison, the community lyrics service, answers a plain GET.
 //! - YouTube Music's own Lyrics tab, plain text (see `ytm::lyrics`).
 //! - LRCLib directly, by the song's bare title, when the stream brought nothing from it.
@@ -42,7 +42,6 @@ pub enum Provider {
     BinimumRich,
     UnisonWord,
     PortatoRich,
-    MusixmatchRich,
     NeteaseWord,
     BLyricsSynced,
     UnisonSynced,
@@ -50,12 +49,15 @@ pub enum Provider {
     LrclibSynced,
     LegatoSynced,
     NeteaseSynced,
-    MusixmatchSynced,
     OriginalRetimed,
     UnisonPlain,
     LrclibPlain,
     NeteasePlain,
     YoutubePlain,
+    /// Musixmatch lyrics a downloaded song kept from when it was a source. Never asked
+    /// for, and not in the listener's order: shown after every source that is.
+    #[serde(alias = "MusixmatchRich", alias = "MusixmatchSynced")]
+    MusixmatchSaved,
 }
 
 /// How finely a provider's lyrics are timed.
@@ -68,13 +70,12 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 19] = [
+    pub const ALL: [Provider; 17] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
         Provider::UnisonWord,
         Provider::PortatoRich,
-        Provider::MusixmatchRich,
         Provider::NeteaseWord,
         Provider::BLyricsSynced,
         Provider::UnisonSynced,
@@ -82,7 +83,6 @@ impl Provider {
         Provider::LrclibSynced,
         Provider::LegatoSynced,
         Provider::NeteaseSynced,
-        Provider::MusixmatchSynced,
         Provider::OriginalRetimed,
         Provider::UnisonPlain,
         Provider::LrclibPlain,
@@ -98,7 +98,6 @@ impl Provider {
             Provider::BinimumRich => "binimum-richsynced",
             Provider::UnisonWord => "unison-wordsynced",
             Provider::PortatoRich => "portato-richsynced",
-            Provider::MusixmatchRich => "musixmatch-richsync",
             Provider::NeteaseWord => "netease-wordsynced",
             Provider::BLyricsSynced => "bLyrics-synced",
             Provider::UnisonSynced => "unison-synced",
@@ -106,12 +105,12 @@ impl Provider {
             Provider::LrclibSynced => "lrclib-synced",
             Provider::LegatoSynced => "legato-synced",
             Provider::NeteaseSynced => "netease-synced",
-            Provider::MusixmatchSynced => "musixmatch-synced",
             Provider::OriginalRetimed => "original-retimed",
             Provider::UnisonPlain => "unison-plain",
             Provider::LrclibPlain => "lrclib-plain",
             Provider::NeteasePlain => "netease-plain",
             Provider::YoutubePlain => "yt-lyrics",
+            Provider::MusixmatchSaved => "musixmatch-saved",
         }
     }
 
@@ -119,20 +118,31 @@ impl Provider {
         Self::ALL.into_iter().find(|p| p.key() == key)
     }
 
+    /// [`Self::from_key`], also for the saved Musixmatch lyrics a song was pinned to or
+    /// timed for, under its key now or either it had as a source.
+    pub fn from_pin_key(key: &str) -> Option<Self> {
+        Self::from_key(key).or_else(|| Self::saved_key(key).then_some(Provider::MusixmatchSaved))
+    }
+
+    /// Whether `key` is the saved Musixmatch lyrics', now or from when it was a source.
+    pub fn saved_key(key: &str) -> bool {
+        matches!(key, "musixmatch-saved" | "musixmatch-richsync" | "musixmatch-synced")
+    }
+
     pub fn name(self) -> &'static str {
         match self {
             Provider::BLyricsRich | Provider::BLyricsSynced => "Better Lyrics",
             Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain => "Unison",
             Provider::BinimumRich | Provider::BinimumSynced => "BiniLyrics",
-            // Named by where they come from, as Musixmatch and LRCLib through the same API
-            // are: Better Lyrics' names for them don't say it (#507).
+            // Named by where they come from, as LRCLib through the same API is: Better
+            // Lyrics' names for them don't say it (#507).
             Provider::PortatoRich => "QQ Music (Portato)",
-            Provider::MusixmatchRich | Provider::MusixmatchSynced => "Musixmatch",
             Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
             Provider::LegatoSynced => "KuGou (Legato)",
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
+            Provider::MusixmatchSaved => "Musixmatch",
         }
     }
 
@@ -148,15 +158,15 @@ impl Provider {
     pub fn sync(self) -> SyncKind {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
-            Provider::UnisonWord | Provider::PortatoRich | Provider::MusixmatchRich | Provider::NeteaseWord => SyncKind::Word,
+            Provider::UnisonWord | Provider::PortatoRich | Provider::NeteaseWord => SyncKind::Word,
             Provider::BLyricsSynced
             | Provider::UnisonSynced
             | Provider::BinimumSynced
             | Provider::LrclibSynced
             | Provider::LegatoSynced
             | Provider::NeteaseSynced
-            | Provider::MusixmatchSynced
-            | Provider::OriginalRetimed => SyncKind::Line,
+            | Provider::OriginalRetimed
+            | Provider::MusixmatchSaved => SyncKind::Line,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::NeteasePlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }
@@ -259,7 +269,26 @@ fn derive_sync(lines: &[Line]) -> Sync {
 /// Every source that had lyrics for a song, in default priority order.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct LyricsSet {
+    #[serde(deserialize_with = "known_sources")]
     pub sources: Vec<Lyrics>,
+}
+
+/// A downloaded song's saved lyrics without any source the app can't read: the rest of
+/// the song's lyrics still do.
+fn known_sources<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<Lyrics>, D::Error> {
+    let all = Vec::<Value>::deserialize(d)?;
+    let mut sources: Vec<Lyrics> = all.into_iter().filter_map(|l| serde_json::from_value(l).ok()).collect();
+    // Musixmatch's word and line timed lyrics both read as the one saved source: the first
+    // with words sung is kept.
+    let saved = |l: &Lyrics| l.provider == Provider::MusixmatchSaved;
+    if let Some(keep) = sources.iter().position(|l| saved(l) && usable(l)).or_else(|| sources.iter().position(saved)) {
+        let mut i = 0;
+        sources.retain(|l| {
+            i += 1;
+            !saved(l) || i - 1 == keep
+        });
+    }
+    Ok(sources)
 }
 
 impl LyricsSet {
@@ -282,9 +311,10 @@ pub fn usable(l: &Lyrics) -> bool {
 }
 
 /// Sources that have lyrics for a song, in the listener's `order` (switched-off ones
-/// left out).
+/// left out), then Musixmatch lyrics a download kept.
 pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
-    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).collect()
+    let saved = Some(Provider::MusixmatchSaved).filter(|p| set.get(*p).is_some_and(usable));
+    order.iter().filter(|(p, on)| *on && set.get(*p).is_some_and(usable)).map(|(p, _)| *p).chain(saved).collect()
 }
 
 /// The source a song's lyrics come from: its pick when that has lyrics, else the first
@@ -635,16 +665,6 @@ pub fn from_stream(body: &str, q: &Query) -> Vec<Lyrics> {
             }
         };
         match v["provider"].as_str().unwrap_or_default() {
-            "musixmatch" => {
-                if let Some(t) = s("wordByWord") {
-                    let mut lines = parse_lrc(t, dur_ms);
-                    lrc_fixers(&mut lines);
-                    push(Provider::MusixmatchRich, lines, None, lrc_songwriters(t));
-                }
-                if let Some(t) = s("synced") {
-                    push(Provider::MusixmatchSynced, parse_lrc(t, dur_ms), None, lrc_songwriters(t));
-                }
-            }
             "lrclib" => {
                 if let Some(t) = s("synced") {
                     push(Provider::LrclibSynced, parse_lrc(t, dur_ms), None, lrc_songwriters(t));
@@ -1362,72 +1382,6 @@ pub fn parse_lrc(text: &str, song_ms: i32) -> Vec<Line> {
         }
     }
     lines
-}
-
-/// `lrcFixers`: Musixmatch word-by-word quirks (spaces carrying a word's tail, and
-/// files where most words were given a token 0–100 ms).
-pub fn lrc_fixers(lines: &mut [Line]) {
-    for e in lines.iter_mut() {
-        for r in 1..e.parts.len() {
-            let (l, o) = {
-                let (a, b) = e.parts.split_at_mut(r);
-                (&mut a[r - 1], &mut b[0])
-            };
-            if o.text == " " && l.text != " " {
-                let a = o.dur - l.dur;
-                if a.abs() <= 15 || o.dur <= 100 {
-                    let i = o.dur;
-                    l.dur += i;
-                    o.dur -= i;
-                    o.start += i;
-                }
-            }
-        }
-    }
-    let (mut short, mut total) = (0, 0);
-    for e in lines.iter() {
-        if e.parts.is_empty() {
-            continue;
-        }
-        for o in e.parts.iter().take(e.parts.len().saturating_sub(2)) {
-            if o.text != " " {
-                if o.dur <= 100 {
-                    short += 1;
-                }
-                total += 1;
-            }
-        }
-    }
-    if total > 0 && short as f32 / total as f32 > 0.5 {
-        for e in 0..lines.len() {
-            for o in 0..lines[e].parts.len() {
-                if lines[e].parts[o].text == " " || lines[e].parts[o].dur > 400 {
-                    continue;
-                }
-                let next = if o + 1 < lines[e].parts.len() {
-                    Some((e, o + 1))
-                } else if e + 1 < lines.len() && !lines[e + 1].parts.is_empty() {
-                    Some((e + 1, 0))
-                } else {
-                    None
-                };
-                match next {
-                    None => lines[e].parts[o].dur = 300,
-                    Some((ne, no)) => {
-                        let a = lines[ne].parts[no].clone();
-                        if a.text == " " {
-                            lines[e].parts[o].dur += a.dur;
-                            let a = &mut lines[ne].parts[no];
-                            a.start += a.dur;
-                            a.dur = 0;
-                        } else {
-                            lines[e].parts[o].dur = a.start - lines[e].parts[o].start;
-                        }
-                    }
-                }
-            }
-        }
-    }
 }
 
 fn lrc_songwriters(text: &str) -> Vec<String> {
@@ -2222,10 +2176,32 @@ Two");
     }
 
     #[test]
-    fn lrc_fixers_move_space_time_to_word() {
-        let mut l = parse_lrc("[00:01.00]<00:01.00>a<00:01.50> <00:02.00>b<00:02.50>\n[00:03.00]x", 5000);
-        lrc_fixers(&mut l);
-        assert_eq!(l[0].parts[0].dur, 1000);
+    fn saved_lyrics_keep_musixmatch_and_skip_unknown_sources() {
+        // A song downloaded while Musixmatch was a source keeps its lyrics from there, after
+        // every source still asked; one the app doesn't know is skipped, the rest read.
+        let line = r#"{"start":1000,"dur":1000,"text":"la","parts":[],"agent":null,"instrumental":false,"translations":[],"romanization":null,"timed_roman":[]}"#;
+        let source = |p: &str| format!(r#"{{"lines":[{line}],"sync":"Line","provider":"{p}","language":null,"songwriters":[]}}"#);
+        let saved = format!(r#"{{"sources":[{},{},{}]}}"#, source("MusixmatchRich"), source("Gone"), source("LrclibSynced"));
+        let set: LyricsSet = serde_json::from_str(&saved).unwrap();
+        assert_eq!(set.sources.iter().map(|l| l.provider).collect::<Vec<_>>(), [Provider::MusixmatchSaved, Provider::LrclibSynced]);
+        let order: Vec<_> = Provider::ALL.iter().map(|p| (*p, true)).collect();
+        assert_eq!(available(&order, &set), [Provider::LrclibSynced, Provider::MusixmatchSaved]);
+        // Rich and synced both kept: the one with words sung is shown.
+        let empty = r#"{"lines":[],"sync":"Line","provider":"MusixmatchRich","language":null,"songwriters":[]}"#;
+        let both: LyricsSet = serde_json::from_str(&format!(r#"{{"sources":[{empty},{}]}}"#, source("MusixmatchSynced"))).unwrap();
+        assert_eq!(both.sources.len(), 1);
+        assert!(usable(&both.sources[0]));
+        // A pin on either, or the saved lyrics, still holds.
+        for k in ["musixmatch-richsync", "musixmatch-synced", "musixmatch-saved"] {
+            assert_eq!(Provider::from_pin_key(k), Some(Provider::MusixmatchSaved));
+        }
+        assert_eq!(Provider::from_key("musixmatch-saved"), None);
+        // Musixmatch alone still shows.
+        let only: LyricsSet = serde_json::from_str(&format!(r#"{{"sources":[{}]}}"#, source("MusixmatchSynced"))).unwrap();
+        assert_eq!(choose(&order, &HashMap::new(), "v", &only), Some(Provider::MusixmatchSaved));
+        // And what's saved reads back as it was written.
+        let again: LyricsSet = serde_json::from_str(&serde_json::to_string(&set).unwrap()).unwrap();
+        assert_eq!(again.sources.len(), 2);
     }
 
     #[test]

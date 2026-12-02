@@ -469,7 +469,7 @@ settings-whats-new-in = { $version } 的新功能
 ## About
 
 settings-about-tagline = 快速、本機 YouTube Music 用戶端。
-settings-about-lyrics-sources = Better Lyrics API：Musixmatch、LRCLIB、QQ、酷狗和 Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、酷狗和 Better Lyrics TTML
 settings-about-themes-credit = 改編自Better Lyrics主題商店；每張卡片都歸功於其創作者
 settings-background = 背景
 settings-about-background-credit = Kawarp 的端口，麻省理工學院 © Better Lyrics

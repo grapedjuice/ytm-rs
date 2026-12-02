@@ -8,6 +8,12 @@ One PR, one change. Lines inside these comment marks don't show up; delete any s
 
 <!-- 1. What was wrong or missing, and what the app does now, in a sentence or three. Write it for a listener, not for the code. Link the issue if there is one: "Fixes #13" if this fixes all of it, "Refs #70" if it's one part. -->
 
+### Kind
+
+<!-- Check one box. -->
+
+- [ ] Fix: something was broken and now works as intended
+- [ ] New or changed: a feature, or a change to how something looks or works
 
 ### Changes
 
@@ -20,10 +26,10 @@ One PR, one change. Lines inside these comment marks don't show up; delete any s
 
 ### Checked
 
-<!-- What you actually ran and did. "It builds" is not a check: say what you clicked or played in the running app, and what happened. For a bug, how you reproduced it before the change. For a speed or memory claim, the numbers before and after. -->
+<!-- Say what you checked and what happened. If the change affects the app, say what you clicked or played. For a bug, say how you reproduced it. For a speed or memory claim, give the numbers before and after. -->
 
-- [ ] `cargo clippy --all-targets -- -D warnings`
-- [ ] `cargo test`
+- [ ] `cargo clippy --locked --all-targets -- -D warnings`
+- [ ] `cargo test --locked`
 - Ran the app on: <!-- Windows 11 / macOS 15 (Apple silicon) / Linux (distro, desktop, X11 or Wayland) -->
 - Account: <!-- signed out / signed in without Premium / signed in with Premium. Playback, library and likes behave differently for each. -->
 - What I tried:

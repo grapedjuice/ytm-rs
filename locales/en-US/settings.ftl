@@ -348,6 +348,10 @@ settings-lastfm-allow = Allow ytm-rs on the Last.fm page that opened in your bro
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = Last.fm wasn't allowed in time
 settings-lastfm-desc = Scrobble what you play to your Last.fm profile.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm isn't available in this build of ytm-rs.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm signed you out. Connect it again in Settings to keep scrobbling.
 settings-disconnect = Disconnect
 settings-connect = Connect
 settings-listenbrainz-connected = Sending what you play to { $name }'s profile.

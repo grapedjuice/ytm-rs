@@ -2382,14 +2382,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Kept short: the song's first actions as icons, the lyrics sources behind one row.
         widgets::menu_body(ui, 256.0);
-        let liked = app.heard_liked();
-        let asked = app.actions.len();
-        widgets::song_action_icons(ui, track, liked, &mut app.actions);
-        if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
-            && let Some(rating) = app.heard_like_action(!liked)
-        {
-            app.actions[asked + index] = rating;
-        }
+        heard_action_icons(app, ui, track);
         menu_divider(ui);
         if lyrics {
             lyric_options(app, ui);
@@ -2407,6 +2400,19 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         widgets::song_actions_rest(ui, track, None, &mut app.actions);
     });
     open
+}
+
+/// The song's first actions as icons, for what's heard: its like goes to the song version
+/// standing in for a music video too, as the player's heart does.
+pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::model::Track) {
+    let liked = app.heard_liked();
+    let asked = app.actions.len();
+    widgets::song_action_icons(ui, track, liked, &mut app.actions);
+    if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
+        && let Some(rating) = app.heard_like_action(!liked)
+    {
+        app.actions[asked + index] = rating;
+    }
 }
 
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.

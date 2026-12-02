@@ -506,7 +506,8 @@ impl App {
         if tracks.is_empty() {
             return;
         }
-        let entries: Vec<_> = tracks.into_iter().map(|t| jam::host_entry(self, t, false)).collect();
+        // In a jam, the first is the host's Play next, as a song's is: By listener keeps it next.
+        let entries: Vec<_> = tracks.into_iter().enumerate().map(|(i, t)| jam::host_entry(self, t, next && i == 0)).collect();
         let start = self.queue.add_many(entries, next);
         jam::reorder(self);
         self.toast(if next { crate::tr!("status-playing-next") } else { crate::tr!("status-added-queue") });

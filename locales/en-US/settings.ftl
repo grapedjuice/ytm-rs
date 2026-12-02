@@ -54,6 +54,8 @@ settings-switching = Switching…
 
 settings-autoplay = Autoplay
 settings-autoplay-desc = Keep playing similar songs when the queue ends.
+settings-pick-up-queue = Pick up the queue from other devices
+settings-pick-up-queue-desc = When nothing is playing here, bring in the queue you last played on your phone or elsewhere, paused. Needs Premium.
 settings-smart-shuffle = Smart shuffle
 settings-smart-shuffle-desc = While shuffling, songs like the one playing are mixed in, one after every three. They go again when shuffle is switched off.
 settings-gapless-playback = Gapless playback

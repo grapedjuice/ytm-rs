@@ -930,7 +930,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     if play_hit {
         match &c.target {
             _ if active.is_some() => acts.push(Action::TogglePlay),
-            Target::Song(t) => acts.push(Action::Radio(t.clone())),
+            Target::Song(t) => acts.push(Action::Open(Target::Song(t.clone()))),
             t => acts.push(Action::PlayCollection(t.clone(), false)),
         }
     } else if resp.clicked() && !more.clicked() {

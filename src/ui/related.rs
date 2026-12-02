@@ -129,7 +129,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                 ui.add_space(12.0);
             });
             if let Some(t) = picked {
-                app.actions.push(Action::Radio(t));
+                app.actions.push(Action::Open(Target::Song(t)));
             }
         }
     }

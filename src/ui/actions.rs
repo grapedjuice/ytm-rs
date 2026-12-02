@@ -628,8 +628,10 @@ impl App {
     /// Now playing with its lyrics, or back out of it (L).
     pub(super) fn toggle_lyrics(&mut self) {
         if self.current().is_some() {
-            self.np_open = !self.np_open;
-            self.np_tab = NpTab::Lyrics;
+            match lyrics_key(self.np_open.then_some(self.np_tab), self.fullscreen) {
+                Some(tab) => (self.np_open, self.np_tab) = (true, tab),
+                None => self.np_open = false,
+            }
         }
     }
 
@@ -758,6 +760,33 @@ impl Subscriptions {
             (_, Some(&(on, at))) if asked < at => on,
             _ => says,
         }
+    }
+}
+
+/// L, from Now Playing open on `open` (`None`: closed): it shows the lyrics. On them
+/// already, it closes, but in full screen it goes back to the art, as closing would end
+/// full screen too.
+fn lyrics_key(open: Option<NpTab>, fullscreen: bool) -> Option<NpTab> {
+    match open {
+        Some(NpTab::Lyrics) if fullscreen => Some(NpTab::Art),
+        Some(NpTab::Lyrics) => None,
+        _ => Some(NpTab::Lyrics),
+    }
+}
+
+#[cfg(test)]
+mod lyrics_key_tests {
+    use super::{NpTab, lyrics_key};
+
+    #[test]
+    fn l_keeps_now_playing_open_on_another_tab_and_in_full_screen() {
+        for full in [false, true] {
+            assert!(lyrics_key(None, full) == Some(NpTab::Lyrics));
+            assert!(lyrics_key(Some(NpTab::Art), full) == Some(NpTab::Lyrics));
+            assert!(lyrics_key(Some(NpTab::UpNext), full) == Some(NpTab::Lyrics));
+        }
+        assert!(lyrics_key(Some(NpTab::Lyrics), false).is_none());
+        assert!(lyrics_key(Some(NpTab::Lyrics), true) == Some(NpTab::Art));
     }
 }
 

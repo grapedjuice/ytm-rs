@@ -243,6 +243,7 @@ fn list_id(page: &Page) -> Option<String> {
         Page::Library(LibTab::Downloads) => "downloads",
         Page::Library(LibTab::Playlists) => "playlists",
         Page::Library(LibTab::Albums) => "albums",
+        Page::Library(LibTab::Artists) => "artists",
         Page::Library(LibTab::Podcasts) => "podcasts",
         _ => return None,
     };
@@ -490,5 +491,15 @@ mod tests {
         // A renamed playlist isn't left in its old place.
         cards[1].title = "Aardvark".into();
         assert_eq!(f.cards(&page, &cards), vec![0, 2, 1]);
+    }
+
+    #[test]
+    fn artist_grid_sorts_by_name() {
+        let page = Page::Library(LibTab::Artists);
+        let mut f = ListFind::default();
+        let cards = vec![card("Radiohead"), card("ABBA"), card("Zappa")];
+        f.set_sort(&page, Sort::Title);
+        assert_eq!(f.sort(&page), Sort::Title);
+        assert_eq!(f.cards(&page, &cards), vec![1, 0, 2]);
     }
 }

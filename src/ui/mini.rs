@@ -1195,12 +1195,8 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     ui.painter().circle_filled(vpos, 16.0, theme::glass(0.1 * vh));
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     icon_at(ui, vpos, vglyph, 17.0, theme::lerp_color(theme::text_dim(), theme::text(), vh));
-    if vresp.hovered() {
-        let scroll = super::autoscroll::wheel_y(ui);
-        if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
-        }
-    }
+    wheel_volume_over(app, ui, r, now);
+    volume_on_cover(app, ui, art, theme::thumb_radius() + 1.0, now);
     if vresp.clicked() {
         toggle_mute(app, ui);
     }
@@ -1366,6 +1362,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if grow < 0.5 {
         inside.multiply_opacity(1.0 - grow * 2.0);
+        wheel_volume_over(app, &inside, small, now);
         pill_row(app, &mut inside, small, reveal, toast, now, false, active);
     } else {
         inside.multiply_opacity(grow * 2.0 - 1.0);
@@ -1407,6 +1404,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             icon_at(ui, c, icon::MUSIC, 15.0, theme::text_faint());
         }
     }
+    volume_on_cover(app, ui, art, 16.0, now);
 
     // Title and artists, making room for the buttons as they slide out. The collapsed
     // pill's mic takes one more button's room there (the card's capsule has its own).
@@ -1894,6 +1892,9 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             if chrome < 0.5 {
                 bar_ui.visuals_mut().disabled_alpha = 1.0;
                 bar_ui.disable();
+            } else {
+                // The bar sets the volume as the pill does; the lyrics keep the wheel for scrolling.
+                wheel_volume_over(app, &bar_ui, bar, now);
             }
             pill_row(app, &mut bar_ui, bar, 1.0, None, now, true, true);
         }
@@ -1902,7 +1903,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            let vol = (app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0);
+            let vol = (app.audio.volume() + app.wheel_volume(scroll)).clamp(0.0, 1.0);
             app.audio.set_volume(vol);
             app.mini.volume_at = now + theme::secs(1.2);
         }
@@ -1927,6 +1928,9 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         return;
     }
 
+    // Anywhere on the card, before its volume slider sees the wheel too.
+    wheel_volume_over(app, ui, cr, now);
+
     // The cover, title, artists, album and rating controls.
     let art = Rect::from_min_size(pos2(l, top + 60.0), Vec2::splat(68.0));
     match &track {
@@ -1936,6 +1940,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
             icon_at(ui, art.center(), icon::MUSIC, 26.0, theme::text_faint());
         }
     }
+    volume_on_cover(app, ui, art, theme::thumb_radius() + 4.0, now);
     // The cover is the card's play/pause: a click there, and again to carry on.
     let art_hit = ui.interact(art, ui.scope_id().with("card-art"), Sense::click());
     let art_hit = named(art_hit, if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
@@ -2041,6 +2046,49 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
 
 /// The card's menu, narrow enough to sit inside the card with room on both sides.
 const MENU_W: f32 = 232.0;
+
+/// The wheel anywhere on `area` sets the volume, as over the volume itself, and is used up
+/// so a volume slider drawn after doesn't take it a second time. The seek line takes its own
+/// before this sees it (`seek_wheel`); an open menu keeps it, for its list to scroll.
+fn wheel_volume_over(app: &mut App, ui: &Ui, area: Rect, now: f64) {
+    if egui::Popup::is_any_open(ui.ctx()) || !ui.rect_contains_pointer(area) {
+        return;
+    }
+    let scroll = super::autoscroll::wheel_y(ui);
+    if scroll != 0.0 {
+        app.audio.set_volume((app.audio.volume() + app.wheel_volume(scroll)).clamp(0.0, 1.0));
+        ui.ctx().input_mut(|i| i.smooth_scroll_delta.y = 0.0);
+        // Shown for as long as the card's own volume hint (`card_body`).
+        app.mini.volume_at = now + theme::secs(1.2);
+    }
+}
+
+/// The volume on a cover while `volume_at` lasts: the cover dimmed, a ring along its edge
+/// as full as the volume (drawn like the pill's progress ring), the percentage inside.
+fn volume_on_cover(app: &App, ui: &Ui, art: Rect, radius: f32, now: f64) {
+    let left = app.mini.volume_at - now;
+    if left <= 0.0 {
+        return;
+    }
+    // Whole until its last moment, then gone quickly.
+    let a = (left / theme::secs(0.3)).clamp(0.0, 1.0) as f32;
+    let vol = app.audio.volume();
+    let (c, r) = (art.center(), art.width().min(art.height()) / 2.0 - 2.5);
+    ui.painter().rect_filled(art, radius, theme::shade(0.6).gamma_multiply(a));
+    ui.painter().circle_stroke(c, r, egui::Stroke::new(2.0, theme::glass(0.3).gamma_multiply(a)));
+    if vol > 0.0 {
+        let steps = ((vol * 64.0).ceil() as usize).max(2);
+        let pts = (0..=steps).map(|i| {
+            let ang = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * vol * i as f32 / steps as f32;
+            c + vec2(ang.cos(), ang.sin()) * r
+        });
+        ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts.collect(), egui::epaint::PathStroke::new(2.0, Color32::WHITE.gamma_multiply(a)))));
+    }
+    let pct = format!("{}", (vol * 100.0).round() as u32);
+    let g = widgets::galley(ui, &pct, theme::semibold((r * 0.75).clamp(9.0, 18.0)), Color32::WHITE.gamma_multiply(a), art.width());
+    ui.painter().galley(c - g.size() / 2.0, g, Color32::WHITE);
+    ui.ctx().request_repaint();
+}
 
 fn menu_open(app: &App, ctx: &egui::Context) -> bool {
     app.mini.menu_button.is_some_and(|id| egui::Popup::is_id_open(ctx, id.with("popup")))

@@ -2617,6 +2617,21 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        // Built like Video quality's dropdown (`settings_video`). Used by `App::wheel_volume`.
+        setting_row(ui, tr!("settings-volume-wheel-step"), None, |ui| {
+            let label = |s: u32| if s == 0 { tr!("settings-volume-wheel-step-default").to_owned() } else { format!("{s}%") };
+            let btn = dropdown_button(ui, &label(app.volume_wheel_step), 120.0, tr!("settings-volume-wheel-step"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 120.0);
+                for s in super::VOLUME_WHEEL_STEPS {
+                    if option_row(ui, &label(s), s == app.volume_wheel_step).clicked() {
+                        app.volume_wheel_step = s;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), |ui| {
             if toggle(ui, &mut app.pause_fade, tr!("settings-fade-when-pausing")).changed() {
                 app.audio.set_pause_fade(app.pause_fade);

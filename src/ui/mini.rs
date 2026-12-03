@@ -1524,16 +1524,15 @@ fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
     }
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let timing = super::lyrics_time::LyricTiming::of(lyrics);
-    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word)
-        + super::lyrics_time::video_shift(app, id, timing);
-    credit_due(app, lyrics, pos - off, off).and(lyrics.unison.clone())
+    let t = super::lyrics_time::lyric_at(app, id, timing, pos);
+    credit_due(app, id, lyrics, t).and(lyrics.unison.clone())
 }
 
 /// Unison asks for its credit under the last line. The mini views show one line at a time,
 /// so it gets its own turn: after the last sung line, or [`CREDIT_SECS`] before the song
 /// ends or crossfades away if that comes first. Some: it's due, with the last line's end.
-/// `t` is lyric time: the position less the lyrics' offset `off`.
-fn credit_due(app: &App, lyrics: &crate::lyrics::Lyrics, t: f64, off: f64) -> Option<f64> {
+/// `t` is lyric time.
+fn credit_due(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics, t: f64) -> Option<f64> {
     lyrics.unison.as_ref().filter(|_| lyrics.provider.is_unison())?;
     // The renderer's last sung line, so the card's credits block is the one in focus.
     let last = lyrics.lines.iter().rev().find(|l| !l.instrumental)?;
@@ -1544,7 +1543,13 @@ fn credit_due(app: &App, lyrics: &crate::lyrics::Lyrics, t: f64, off: f64) -> Op
     let speed = f64::from(app.audio.status.speed());
     let fade = if app.crossfade { f64::from(app.crossfade_secs) * speed } else { 0.0 };
     let fade = if len > 2.0 * fade { fade } else { 0.0 };
-    let due = if len > 0.0 { end.min(len - fade - CREDIT_SECS * speed - off).max(start) } else { end };
+    let due = if len > 0.0 {
+        let timing = super::lyrics_time::LyricTiming::of(lyrics);
+        let due = super::lyrics_time::lyric_at(app, id, timing, (len - fade - CREDIT_SECS * speed).max(0.0));
+        due.min(end).max(start)
+    } else {
+        end
+    };
     (t >= due).then_some(end)
 }
 
@@ -1702,10 +1707,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let timing = super::lyrics_time::LyricTiming::of(&full);
     let playing = app.playing();
     let t = super::lyrics_time::lyric_time(app, &id, timing, now);
-    let off = app.lyric_prefs.offset(&id, timing.provider, timing.sync == crate::lyrics::Sync::Word)
-        + super::lyrics_time::video_shift(app, &id, timing);
     // Unison's credit gets its turn before a crossfade can take the song away.
-    let t = credit_due(app, &full, t, off).map_or(t, |end| t.max(end + 0.05));
+    let t = credit_due(app, &id, &full, t).map_or(t, |end| t.max(end + 0.05));
     // The whole lyrics are fed to the renderer, so its normal scroll runs between lines.
     // With the chrome showing, the band is only the line being sung: the next line rolls
     // through during the transition, but at rest only the active line is in the card. With

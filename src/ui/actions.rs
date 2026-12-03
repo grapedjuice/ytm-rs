@@ -148,6 +148,9 @@ impl App {
                     return;
                 }
                 self.queue_source = None;
+                // A radio still on its way was for the queue this replaces, even if its
+                // song comes back.
+                self.radio_pending = None;
                 self.play_for_radio(t);
             }
             Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),

@@ -647,6 +647,7 @@ impl App {
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
+            self.radio_top_up = Some(self.radio_asks);
         }
     }
 

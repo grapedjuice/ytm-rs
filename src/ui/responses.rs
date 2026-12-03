@@ -467,6 +467,10 @@ impl App {
                     return;
                 }
                 self.radio_pending = None;
+                // Autoplay's, and it was turned off meanwhile (#648).
+                if !self.autoplay && self.radio_top_up == Some(ask) {
+                    return;
+                }
                 // For a queue since replaced: the one playing now gets its own.
                 if !self.queue.entries.iter().any(|e| e.track.id == seed) {
                     self.top_up();

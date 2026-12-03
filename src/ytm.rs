@@ -2092,6 +2092,23 @@ pub async fn create_playlist_with(api: &Api, title: &str, video_ids: &[String]) 
     value["playlistId"].as_str().map(str::to_owned).ok_or_else(|| anyhow::anyhow!("YouTube Music did not return a playlist"))
 }
 
+/// Wait until a playlist just created can be loaded, for about 5 s at most: for a
+/// moment after, YouTube Music answers its page with nothing, which would open as an
+/// error (#641).
+pub async fn until_listed(api: &Api, id: &str) {
+    for tries in 1..=10 {
+        match api.call_signed_in("browse", json!({ "browseId": format!("VL{id}") })).await {
+            Ok(v) if parse_playlist(&v, id).is_none() => {}
+            // Loaded, or failing some other way: its page shows that.
+            _ => {
+                log::debug!("new playlist {id}: listed after {tries} tries");
+                return;
+            }
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+}
+
 /// What an add does with songs the playlist has already.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Duplicates {
@@ -3139,6 +3156,26 @@ mod tests {
         assert_eq!((t.id.as_str(), t.artist_line().as_str()), ("xjZ31IKfu4Q", "Radiolab"));
         // Recent searches, with nothing typed, have no second section.
         assert!(parse_suggested_hits(&json!({"contents": [{"searchSuggestionsSectionRenderer": {"contents": []}}]})).is_empty());
+    }
+
+    #[test]
+    fn a_playlist_just_created_is_not_listed_until_its_page_has_a_header() {
+        // Trimmed from a playlist's page asked for right after it was created (December 2026):
+        // no contents at all, so `until_listed` asks again (#641).
+        let fresh = json!({
+            "microformat": {"microformatDataRenderer": {"noindex": true}},
+            "responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "1"}]}]},
+        });
+        assert!(parse_playlist(&fresh, "PLx").is_none());
+        // A moment later it has a header, and no songs yet: that's listed, so a new empty
+        // playlist doesn't wait out all the tries.
+        let listed = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {
+                "title": {"runs": [{"text": "New playlist"}]}
+            }}]}}}}]
+        }}});
+        let (p, token, _) = parse_playlist(&listed, "PLx").unwrap();
+        assert!(p.tracks.is_empty() && token.is_none());
     }
 
     #[test]

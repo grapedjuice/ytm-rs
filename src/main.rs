@@ -164,10 +164,16 @@ fn main() -> eframe::Result {
         viewport = viewport.with_active(false);
     }
     let renderer = renderer::init(&data_dir());
-    // Both, so each settles this run's choice.
-    if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) {
+    // Desktop lyrics need a see-through window of their own, which OpenGL only makes when
+    // the first window is see-through too.
+    let saved = std::fs::read_to_string(data_dir().join("app.ron")).unwrap_or_default();
+    let desktop_lyrics = renderer == renderer::Renderer::OpenGl && saved_on(&saved, "desktop_lyrics");
+    // Each, so each settles this run's choice.
+    let see_through = backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) | desktop_lyrics;
+    if see_through {
         viewport = viewport.with_transparent(true);
     }
+    ui::set_desktop_lyrics_see_through(see_through && renderer == renderer::Renderer::OpenGl);
     let options = eframe::NativeOptions {
         viewport,
         renderer: match renderer {
@@ -466,8 +472,8 @@ pub fn wayland_window() -> bool {
     WAYLAND.get().is_some_and(|w| w.1)
 }
 
-/// Whether to open an X11 window in a Wayland session: with Close to tray or "Keep on top
-/// on Wayland" on. A Wayland window can't hide itself, come back when asked or stay above
+/// Whether to open an X11 window in a Wayland session: with Close to tray, "Keep on top
+/// on Wayland" or Desktop lyrics on. A Wayland window can't hide itself, come back when asked or stay above
 /// others (winit ignores the window level there); an X11 window (through XWayland) can.
 fn use_x11(wayland: bool, x11: bool, wanted: bool, keep_wayland: bool) -> bool {
     wayland && x11 && wanted && !keep_wayland
@@ -515,7 +521,8 @@ fn settle_window_system() {
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     let wayland = set("WAYLAND_DISPLAY") || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
     let saved = std::fs::read_to_string(data_dir().join("app.ron")).unwrap_or_default();
-    let wanted = saved_on(&saved, "close_to_tray") || saved_on(&saved, "mini_x11");
+    // Desktop lyrics too: a Wayland window can't be placed, nor kept above the others.
+    let wanted = saved_on(&saved, "close_to_tray") || saved_on(&saved, "mini_x11") || saved_on(&saved, "desktop_lyrics");
     let x11 = use_x11(wayland, set("DISPLAY"), wanted, set("YTM_WAYLAND"));
     if x11 {
         log::info!("window: X11 (XWayland), for Close to tray or Keep on top on Wayland");

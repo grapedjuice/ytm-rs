@@ -2386,6 +2386,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
         menu_divider(ui);
         if lyrics {
             lyric_options(app, ui);
+            desktop_lyrics_rows(app, ui);
             menu_divider(ui);
         }
         if app.shown_video().is_some() {
@@ -2440,6 +2441,44 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
     });
     if let Some(sleep) = pick {
         app.set_sleep(sleep);
+    }
+}
+
+/// Desktop lyrics: the line being sung in a window above the others. On and off, and
+/// while on, locked in place (clicks go through it) and its text size.
+fn desktop_lyrics_rows(app: &mut App, ui: &mut Ui) {
+    use super::desktop_lyrics::{TEXT, TEXT_DEFAULT, available};
+    if !available() {
+        return;
+    }
+    let was = app.desktop_lyrics.on;
+    switch_row(ui, crate::tr!("settings-desktop-lyrics"), &mut app.desktop_lyrics.on);
+    if !was && app.desktop_lyrics.needs_restart() {
+        app.toast(crate::tr!("settings-desktop-lyrics-restart-desc"));
+    }
+    if !app.desktop_lyrics.on {
+        return;
+    }
+    switch_row(ui, crate::tr!("settings-desktop-lyrics-lock"), &mut app.desktop_lyrics.locked);
+    // Its text size: ‹ 30 pt ›
+    let size = app.desktop_lyrics.text.round();
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
+    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("settings-desktop-lyrics-size"), theme::regular(14.0), theme::text());
+    let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    sub.spacing_mut().item_spacing.x = 2.0;
+    let mut to = None;
+    if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("desktop-lyrics-larger"), size < TEXT.1).clicked() {
+        to = Some(size + 2.0);
+    }
+    let label = crate::tr!("settings-desktop-lyrics-points", size = size as u32);
+    if mini_text(&mut sub, &label, false, crate::tr!("desktop-lyrics-size-reset")).double_clicked() {
+        to = Some(TEXT_DEFAULT);
+    }
+    if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("desktop-lyrics-smaller"), size > TEXT.0).clicked() {
+        to = Some(size - 2.0);
+    }
+    if let Some(v) = to {
+        app.desktop_lyrics.text = v.clamp(TEXT.0, TEXT.1);
     }
 }
 

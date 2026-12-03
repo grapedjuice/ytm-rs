@@ -13,6 +13,7 @@ mod collections;
 mod colorpick;
 mod comments;
 mod related;
+mod desktop_lyrics;
 mod dev;
 mod dialogs;
 mod find;
@@ -142,6 +143,7 @@ pub enum NpTab {
     Art,
 }
 
+pub use desktop_lyrics::set_see_through as set_desktop_lyrics_see_through;
 pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
@@ -859,6 +861,7 @@ pub struct App {
     video_full: bool,
     /// The mini player: the window shrunk to a strip.
     mini: mini::Mini,
+    desktop_lyrics: desktop_lyrics::DesktopLyrics,
     /// Every source's lyrics for the current song (by video ID).
     lyrics: Option<(String, LyricsSet)>,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
@@ -1357,6 +1360,7 @@ impl App {
             fullscreen: dev_var("YTM_FAKE_FULLSCREEN").is_some(),
             video_full: false,
             mini: mini::Mini::load(get),
+            desktop_lyrics: desktop_lyrics::DesktopLyrics::load(get),
             lyrics: None,
             lyrics_extras: None,
             extras_asked: None,
@@ -2085,6 +2089,7 @@ impl eframe::App for App {
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
         recognize::popout(self, &ctx);
+        desktop_lyrics::show(self, &ctx);
         // In the tray, or minimized: nothing would be seen, so nothing is drawn. eframe skips
         // a minimized window itself, but not one hidden in the tray (it can't tell on Windows
         // or X11), and would otherwise draw the whole window, background and glass included,
@@ -2531,6 +2536,7 @@ impl eframe::App for App {
         }
         // In the mini player, the full window's place is the one to reopen at.
         self.mini.save(storage);
+        self.desktop_lyrics.save(storage);
         if let Some(w) = self.mini.full_window() {
             storage.set_string("window", w.clone());
             self.good_window = Some(w);

@@ -224,6 +224,25 @@ settings-quick-line-changes-desc = The next line snaps into place quickly, the B
 settings-lyrics-full-frame-rate = Lyrics at the screen's refresh rate
 settings-lyrics-full-frame-rate-desc = Synced lyrics animate as fast as your screen refreshes, such as 144 fps on a 144 Hz monitor, instead of 60. Smoother on fast screens, for more CPU and graphics work.
 
+## Desktop lyrics: the line being sung in a see-through window above the others. Turned
+## on, locked and sized from the ⋯ menu in Now playing, beside the lyrics' other options.
+
+settings-desktop-lyrics = Desktop lyrics
+settings-desktop-lyrics-restart-desc = Desktop lyrics show from the next start.
+# Clicks go through the lyrics to the window under them.
+settings-desktop-lyrics-lock = Lock in place
+settings-desktop-lyrics-size = Text size
+# A text size in points, such as "30 pt".
+settings-desktop-lyrics-points = { $size } pt
+desktop-lyrics-size-reset = Double-click to reset the text size.
+# Commands in the command palette, and the buttons on the lyrics' window.
+desktop-lyrics-show = Show desktop lyrics
+desktop-lyrics-hide = Hide desktop lyrics
+desktop-lyrics-lock = Lock desktop lyrics
+desktop-lyrics-unlock = Unlock desktop lyrics
+desktop-lyrics-smaller = Smaller text
+desktop-lyrics-larger = Larger text
+
 ## Lyrics timing
 
 settings-lyrics-timing = Lyrics timing

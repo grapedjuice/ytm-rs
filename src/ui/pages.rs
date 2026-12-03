@@ -2148,6 +2148,9 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if crate::wayland_session() && app.mini_x11 == crate::wayland_window() && !app.close_to_tray {
         why.push(tr!("settings-keep-on-top-wayland-restart-desc"));
     }
+    if opengl && app.desktop_lyrics.needs_restart() {
+        why.push(tr!("settings-desktop-lyrics-restart-desc"));
+    }
     if opengl && mini::pill_saved(dir) != mini::pill_active() {
         why.push(tr!("settings-pill-mini-player-restart-desc"));
     }

@@ -296,7 +296,7 @@ impl App {
         }
         let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
         let due = self.queue_checked.is_none_or(|t| refocused && now - t > 60.0);
-        if self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
+        if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
             self.queue_checked = Some(now);
             self.backend.request(Req::ServerQueue);
         }
@@ -309,7 +309,7 @@ impl App {
         let idle = !self.playing() && !self.buffering && !self.jam.active();
         // A minute's slack: this app's own plays reach that queue too.
         let hidden = self.hide_explicit && track.explicit;
-        if !idle || hidden || q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
+        if !self.pick_up_queue || !idle || hidden ||q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
             return;
         }
         log::info!("picking up {} from another device ({} in its queue)", track.id, q.tracks.len());

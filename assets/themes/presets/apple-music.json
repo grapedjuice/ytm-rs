@@ -201,8 +201,7 @@
     "menu_look": {
       "row_px": 32,
       "icon_right": true,
-      "separator": 0.1,
-      "row_radius": 0
+      "separator": 0.1
     },
     "search_look": {
       "height": 36,

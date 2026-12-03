@@ -46,6 +46,23 @@ pub fn loudness(resp: &Value, format: &Value) -> Option<f32> {
     })
 }
 
+/// The audio format with `itag`, in the video's own language. A video with dubbed audio
+/// lists each itag once for every language, the dubs first (Arabic leads, alphabetically).
+/// The original track says so in its `xtags`; failing that, the default one.
+pub fn audio_format(formats: &[Value], itag: u64) -> Option<&Value> {
+    let same = || formats.iter().filter(move |f| f["itag"] == itag);
+    same().find(|f| f["xtags"].as_str().is_some_and(is_original)).or_else(|| same().find(|f| f["audioTrack"]["audioIsDefault"] == true)).or_else(|| same().next())
+}
+
+/// `xtags` (URL-safe base64 of a protobuf of key/value pairs) holds `acont=original` for a
+/// video's original audio track, where a dub has `acont=dubbed` or `acont=dubbed-auto`.
+fn is_original(xtags: &str) -> bool {
+    use base64::Engine;
+    // The pair's key and value, each after its field tag and length.
+    const PAIR: &[u8] = b"\x05acont\x12\x08original";
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(xtags.trim_end_matches('=')).is_ok_and(|b| b.windows(PAIR.len()).any(|w| w == PAIR))
+}
+
 /// The Android VR client's queue for an album's playlist (`OLAK5uy_…`). Unlike the web
 /// clients, which list a track's music video when it has one, it lists the album's songs.
 /// Needs no sign-in or PO token. Mirrors Morphe's "Play albums songs" patch
@@ -103,7 +120,7 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
     itags
         .iter()
         .find_map(|itag| {
-            let f = formats.iter().find(|f| f["itag"] == *itag)?;
+            let f = audio_format(formats, *itag)?;
             log::info!("{client_label}: {video_id} itag {itag} ({} kbps)", f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
             Some(Stream {
                 url: f["url"].as_str()?.to_owned(),
@@ -134,24 +151,29 @@ pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &st
         let r = http.get(url).header("User-Agent", UA).timeout(std::time::Duration::from_secs(8)).send().await?.error_for_status()?;
         anyhow::Ok(r.text().await?)
     };
+    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let aac = audio_format(formats, 140);
+    let track = aac.and_then(|f| f["audioTrack"]["id"].as_str());
     let master = get(master_url.to_owned()).await?;
-    let media_url = hls_audio_playlist(&master, "234").ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?;
+    let media_url = hls_audio_playlist(&master, "234", track).ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?;
     let (segments, listed) = hls_segments(&get(media_url).await?);
     anyhow::ensure!(!segments.is_empty(), "empty HLS audio playlist");
-    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let aac = formats.iter().find(|f| f["itag"] == 140);
     let duration_ms = aac.and_then(|f| f["approxDurationMs"].as_str()?.parse().ok()).unwrap_or((listed * 1000.0) as u64);
     log::info!("visionOS: {video_id} HLS itag 234 ({} segments)", segments.len());
     Ok(HlsStream { segments, duration_ms, loudness_db: loudness(&resp, aac.unwrap_or(&Value::Null)) })
 }
 
-/// The URI of an HLS master playlist's audio rendition in `group`.
-fn hls_audio_playlist(master: &str, group: &str) -> Option<String> {
+/// The URI of an HLS master playlist's audio rendition in `group`: the one of `track`
+/// (an `audioTrack` id, see [`audio_format`]) when the video has dubs, which the group
+/// lists too, and none of them marked default.
+fn hls_audio_playlist(master: &str, group: &str, track: Option<&str>) -> Option<String> {
     let group = format!("GROUP-ID=\"{group}\"");
-    master.lines().filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO") && l.contains(&group)).find_map(|l| {
-        let uri = &l[l.find("URI=\"")? + 5..];
-        Some(uri[..uri.find('"')?].to_owned())
-    })
+    // A rendition without a URI plays from the video variants: of no use here.
+    let renditions = || master.lines().filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO") && l.contains(&group) && l.contains("URI=\""));
+    let wanted = track.map(|t| format!("YT-EXT-AUDIO-CONTENT-ID=\"{t}\""));
+    let l = wanted.and_then(|w| renditions().find(|l| l.contains(&w))).or_else(|| renditions().next())?;
+    let uri = &l[l.find("URI=\"")? + 5..];
+    Some(uri[..uri.find('"')?].to_owned())
 }
 
 /// A media playlist's segments, each one's start (s, the `#EXTINF` durations before it)
@@ -298,8 +320,10 @@ mod tests {
             #EXT-X-MEDIA:URI=\"https://m/itag/234/index.m3u8\",TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Default\",DEFAULT=YES\n\
             #EXT-X-STREAM-INF:BANDWIDTH=149344,CODECS=\"avc1.4D400C,mp4a.40.2\",AUDIO=\"234\"\n\
             https://m/video.m3u8\n";
-        assert_eq!(hls_audio_playlist(master, "234").as_deref(), Some("https://m/itag/234/index.m3u8"));
-        assert_eq!(hls_audio_playlist(master, "140"), None);
+        assert_eq!(hls_audio_playlist(master, "234", None).as_deref(), Some("https://m/itag/234/index.m3u8"));
+        // A track the manifest doesn't name: the group's first.
+        assert_eq!(hls_audio_playlist(master, "234", Some("en.4")).as_deref(), Some("https://m/itag/234/index.m3u8"));
+        assert_eq!(hls_audio_playlist(master, "140", None), None);
         let media = "#EXTM3U\n#EXT-X-TARGETDURATION:7\n#EXTINF:7.0,\nhttps://s/0\n#EXTINF:7.0,\nhttps://s/1\n#EXTINF:5.04,\nhttps://s/2\n#EXT-X-ENDLIST\n";
         assert_eq!(hls_segments(media), (vec![(0.0, "https://s/0".to_owned()), (7.0, "https://s/1".to_owned()), (14.0, "https://s/2".to_owned())], 19.04));
         // A duration that doesn't read counts as 0 s: the song still plays.
@@ -324,6 +348,44 @@ mod tests {
         };
         assert_eq!(pick_video(&[at(298, 60), at(136, 30)], 720).unwrap().url, "u136");
         assert_eq!(pick_video(&[at(136, 30), at(298, 60)], 720).unwrap().url, "u136");
+    }
+
+    #[test]
+    fn a_dubbed_videos_hls_plays_its_own_track() {
+        // Shaped as a dubbed video's manifest has it (0e3GPea1Tyg): the dubs first, none default.
+        let master = "#EXTM3U\n\
+            #EXT-X-MEDIA:URI=\"https://m/234/ar\",TYPE=AUDIO,GROUP-ID=\"234\",LANGUAGE=\"ar\",NAME=\"Arabic - dubbed\",YT-EXT-AUDIO-CONTENT-ID=\"ar.3\",DEFAULT=NO\n\
+            #EXT-X-MEDIA:URI=\"https://m/234/en\",TYPE=AUDIO,GROUP-ID=\"234\",LANGUAGE=\"en-US\",NAME=\"American English - original\",YT-EXT-AUDIO-CONTENT-ID=\"en-US.4\",DEFAULT=NO\n";
+        assert_eq!(hls_audio_playlist(master, "234", Some("en-US.4")).as_deref(), Some("https://m/234/en"));
+        assert_eq!(hls_audio_playlist(master, "234", None).as_deref(), Some("https://m/234/ar"));
+        // One without a URI, first: skipped.
+        let uriless = format!("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Muxed\"\n{master}");
+        assert_eq!(hls_audio_playlist(&uriless, "234", None).as_deref(), Some("https://m/234/ar"));
+    }
+
+    #[test]
+    fn a_dubbed_video_plays_its_original_track() {
+        // xtags as YouTube sends them for 0e3GPea1Tyg: acont=dubbed:lang=ar, acont=original:lang=en-US.
+        let (dub, original) = ("Cg8KBWFjb250EgZkdWJiZWQKCgoEbGFuZxICYXI", "ChEKBWFjb250EghvcmlnaW5hbAoNCgRsYW5nEgVlbi1VUw");
+        assert!(is_original(original) && !is_original(dub) && !is_original("not base64!"));
+        let f = |itag: u64, xtags: Option<&str>, id: &str, default: bool| {
+            let mut f = json!({"itag": itag, "url": format!("https://a/{itag}/{id}"), "audioTrack": {"id": id, "audioIsDefault": default}});
+            if let Some(x) = xtags {
+                f["xtags"] = json!(x);
+            }
+            f
+        };
+        let dubbed = [f(140, Some(dub), "ar.3", false), f(140, Some(original), "en-US.4", true), f(251, Some(dub), "ar.3", true), f(251, Some(original), "en-US.4", false)];
+        assert_eq!(audio_format(&dubbed, 140).unwrap()["url"], "https://a/140/en-US.4");
+        // The original even where a dub is marked default.
+        assert_eq!(audio_format(&dubbed, 251).unwrap()["url"], "https://a/251/en-US.4");
+        // Without xtags, the default track.
+        let untagged = [f(140, None, "ar.3", false), f(140, None, "en.4", true)];
+        assert_eq!(audio_format(&untagged, 140).unwrap()["url"], "https://a/140/en.4");
+        // A song with one track: its only format, as before.
+        let song = [json!({"itag": 140, "url": "https://a/140"})];
+        assert_eq!(audio_format(&song, 140).unwrap()["url"], "https://a/140");
+        assert_eq!(audio_format(&song, 251), None);
     }
 
     #[test]

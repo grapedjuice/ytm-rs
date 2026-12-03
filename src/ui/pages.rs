@@ -141,23 +141,56 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.1)));
         }
+        if app.offline {
+            offline(app, ui);
+            return;
+        }
         ui.add_space(40.0);
-        let why = if app.offline { super::offline_text(false) } else { crate::tr!("nav-load-failed") };
-        ui.add(egui::Label::new(RichText::new(why).color(theme::text_dim())).wrap());
+        ui.add(egui::Label::new(RichText::new(crate::tr!("nav-load-failed")).color(theme::text_dim())).wrap());
         ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            if pill(ui, crate::tr!("ui-try-again"), None, false).clicked() {
-                app.refresh();
-            }
-            if app.offline {
-                ui.add_space(8.0);
-                if pill(ui, LibTab::Downloads.label(), Some(icon::DOWNLOAD), false).clicked() {
-                    app.go(Page::Library(LibTab::Downloads));
-                }
-            }
-        });
+        if pill(ui, crate::tr!("ui-try-again"), None, false).clicked() {
+            app.refresh();
+        }
     } else {
         widgets::skeleton(ui, now, rows, card);
+    }
+}
+
+/// A page that couldn't load because YouTube Music can't be reached: a centered block
+/// that says so, with a retry and the way to the songs that still play. In the middle of
+/// what's seen of the page, by the block's height last frame (it wraps with the width).
+fn offline(app: &mut App, ui: &mut Ui) {
+    let height_id = ui.scope_id().with("offline-height");
+    let height = ui.ctx().data(|d| d.get_temp::<f32>(height_id)).unwrap_or(200.0);
+    let room = ui.clip_rect().bottom() - app.page_insets[1] - ui.cursor().top();
+    ui.add_space(((room - height) / 2.0).max(24.0));
+    let top = ui.cursor().top();
+    ui.vertical_centered(|ui| {
+        let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
+        super::vector::lucide(ui, super::vector::WIFI_OFF, rect.center(), 56.0, theme::text_dim());
+        ui.add_space(18.0);
+        let heading = if crate::proxy::in_use() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
+        ui.label(RichText::new(heading).font(theme::bold(20.0)).color(theme::text()));
+        ui.add_space(8.0);
+        ui.add(egui::Label::new(RichText::new(super::offline_text(false)).color(theme::text_dim())).wrap());
+    });
+    ui.add_space(20.0);
+    let (retry, downloads) = (crate::tr!("ui-try-again"), LibTab::Downloads.label());
+    let gap = 8.0 + ui.spacing().item_spacing.x;
+    let row = widgets::pill_width(ui, retry, None) + gap + widgets::pill_width(ui, downloads, Some(icon::DOWNLOAD));
+    let bottom = ui.horizontal(|ui| {
+        ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
+        if pill(ui, retry, None, false).clicked() {
+            app.refresh();
+        }
+        ui.add_space(8.0);
+        if pill(ui, downloads, Some(icon::DOWNLOAD), false).clicked() {
+            app.go(Page::Library(LibTab::Downloads));
+        }
+    }).response.rect.bottom();
+    if (bottom - top - height).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(height_id, bottom - top));
+        ui.ctx().request_repaint();
     }
 }
 
@@ -1097,7 +1130,8 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
         let x = rect.left() + 20.0;
         widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
-        widgets::linked_text(ui, pos2(x, img.bottom() + 52.0), &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 40.0, acts);
+        // The subtitle stops short of the play button, which sits on its line.
+        widgets::linked_text(ui, pos2(x, img.bottom() + 52.0), &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 20.0 - 82.0, acts);
         // Floating play button
         let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));
@@ -2181,8 +2215,14 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                     settings_tab(app, ui, tab);
                 }
                 if FILTER.with_borrow(|f| f.total == 0) {
-                    ui.add_space(40.0);
-                    ui.label(RichText::new(tr!("settings-no-match", query = app.settings_query.trim())).font(theme::regular(14.0)).color(theme::text_dim()));
+                    // In the middle of the column, as the other empty pages, not a line in its corner.
+                    ui.add_space(96.0);
+                    ui.vertical_centered(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                        widgets::icon_at(ui, r.center(), icon::SEARCH, 32.0, theme::text_faint());
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(tr!("settings-no-match", query = app.settings_query.trim())).font(theme::semibold(16.0)).color(theme::text_dim()));
+                    });
                 }
             } else {
                 FILTER.with_borrow_mut(|f| f.tab = app.settings_tab.label());
@@ -2317,6 +2357,10 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Too long for the column, it ends in "…", in full on hover.
+    let room = rect.width() - 40.0 - if chevron { 32.0 } else { 10.0 };
+    let text = widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
+    let resp = if widgets::is_elided(&text, tab.label()) { resp.on_hover_text(tab.label()) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     if h + s > 0.0 {
@@ -2324,8 +2368,7 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
     tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
-    let label = ui.painter().with_clip_rect(rect.shrink(2.0).intersect(ui.clip_rect()));
-    label.text(pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, tab.label(), theme::semibold(13.5), color);
+    ui.painter().galley(pos2(rect.left() + 40.0, rect.center().y - text.size().y / 2.0), text, color);
     if chevron {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHEVRON_RIGHT, 15.0, theme::text_faint());
     }
@@ -2340,16 +2383,17 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
     let clearable = !app.settings_query.is_empty();
     let end = rect.right() - if clearable { 32.0 } else { 34.0 };
     let inner = Rect::from_min_max(pos2(rect.left() + 31.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
+    let hint = tr!("settings-search-box");
     let edit = ui.put(
         inner,
         egui::TextEdit::singleline(&mut app.settings_query)
             .id(egui::Id::unique("settings-search"))
-            .hint_text(widgets::ui_text(tr!("settings-search-box"), egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
+            .hint_text(widgets::ui_text(hint, egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
             .font(theme::regular(13.5))
             .frame(egui::Frame::NONE)
             .align(Align2::LEFT_CENTER)
             .desired_width(inner.width()),
-    );
+    ).accessible_name(hint);
     if clearable {
         let x = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), Vec2::splat(24.0));
         let resp = named(ui.interact(x, ui.scope_id().with("settings-clear"), Sense::click()), tr!("settings-clear")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2471,6 +2515,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-playback"), None, None, |ui| {
         setting_row(ui, tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), |ui| {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-pick-up-queue"), Some(tr!("settings-pick-up-queue-desc")), |ui| {
+            toggle(ui, &mut app.pick_up_queue, tr!("settings-pick-up-queue"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), |ui| {

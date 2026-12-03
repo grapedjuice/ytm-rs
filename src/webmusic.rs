@@ -501,7 +501,7 @@ fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
         Want::Aac => &[141, 140, 139],
         Want::Opus => &[774, 251, 141, 140, 139],
     };
-    itags.iter().find_map(|itag| formats.iter().find(|f| f["itag"] == *itag))
+    itags.iter().find_map(|itag| crate::innertube::audio_format(formats, *itag))
 }
 
 /// Opus in WebM, the format the Opus decoder reads.

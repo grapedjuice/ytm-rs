@@ -58,4 +58,4 @@ nav-upload-drop = Puoi anche trascinare i file audio nella finestra. MP3, M4A, F
 nav-no-uploads = Ancora nessun caricamento
 nav-open-folder = Apri cartella
 nav-offline-downloads = Brani salvati su questo computer. Si riproducono dal file, anche offline e senza accesso.
-nav-no-downloads = Ancora nessun download. Scarica un brano dal menu ⋯ oppure un intero album o playlist dalla sua pagina.
+nav-no-downloads = Ancora nessun download. Scarica un brano dal menu ⋮ oppure un intero album o playlist dalla sua pagina.

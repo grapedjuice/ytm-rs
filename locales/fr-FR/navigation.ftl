@@ -58,4 +58,4 @@ nav-upload-drop = Vous pouvez aussi déposer des fichiers audio dans la fenêtre
 nav-no-uploads = Aucun titre importé
 nav-open-folder = Ouvrir le dossier
 nav-offline-downloads = Titres enregistrés sur cet ordinateur. La lecture se fait depuis le fichier, hors ligne et sans connexion au compte.
-nav-no-downloads = Aucun téléchargement. Téléchargez un titre depuis son menu ⋯, ou un album ou une playlist depuis sa page.
+nav-no-downloads = Aucun téléchargement. Téléchargez un titre depuis son menu ⋮, ou un album ou une playlist depuis sa page.

@@ -40,6 +40,7 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod titlebar;
+mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
@@ -292,6 +293,8 @@ pub enum Action {
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
+    /// The playlist row a queued song was played from, to take out of that playlist.
+    RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
@@ -719,6 +722,9 @@ pub struct App {
     radio_pending: Option<u64>,
     /// How many radios have been asked for: the last one's ask.
     radio_asks: u64,
+    /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
+    /// Start radio: unchecking Autoplay before it comes drops it (#648).
+    radio_top_up: Option<u64>,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -728,6 +734,8 @@ pub struct App {
     seek_drag: Option<f32>,
     /// The mouse wheel over a seek bar: where it's seeking to until it rests.
     seek_wheel: seek_wheel::SeekWheel,
+    /// The mouse wheel over a cover, which sets the volume.
+    volume_wheel: volume_wheel::VolumeWheel,
 
     // visuals
     art_key: Option<String>,
@@ -1271,11 +1279,13 @@ impl App {
             media_cover: Default::default(),
             radio_pending: None,
             radio_asks: 0,
+            radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
             seek_drag: None,
             seek_wheel: seek_wheel::SeekWheel::default(),
+            volume_wheel: volume_wheel::VolumeWheel::default(),
             art_key: None,
             art_uncovered: false,
             art_changed: -10.0,
@@ -1997,7 +2007,7 @@ impl eframe::App for App {
         if let Some(on) = self.mini.take_request() {
             self.set_mini(ctx, on, now);
         }
-        self.mini.tick(ctx, now);
+        self.mini.tick(ctx, now, self.fullscreen);
         self.tray_window(ctx, frame);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
@@ -2432,9 +2442,11 @@ impl eframe::App for App {
                 log::info!("wheel t={:.3} {e:?}", raw.time.unwrap_or(0.0));
             }
         }
-        // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
-        // Not while autoscroll is on, which drops the wheel.
+        // Ahead of smooth scrolling: the wheel over a cover sets the volume, and over a seek
+        // bar seeks, rather than scrolls. Not while autoscroll is on, which drops the wheel.
+        let bars = std::mem::take(&mut self.seek_wheel.drawn);
         if !self.autoscroll.active() {
+            self.volume_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0), &bars);
             self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
         }
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());

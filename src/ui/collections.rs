@@ -9,7 +9,7 @@ use crate::ytm::Duplicates;
 
 use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start, Taken};
 use super::pages::thousands;
-use super::queue::QueueFill;
+use super::queue::{Entry, QueueFill, Row};
 use super::{App, Dialog};
 
 impl App {
@@ -219,11 +219,37 @@ impl App {
         let tracks = o.c.tracks.clone();
         let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false });
         self.queue_source = Some(if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) });
+        let tracks = self.listed(tracks);
         if shuffled {
             self.play_shuffled(tracks, fill);
         } else {
             self.play_list_filling(tracks, 0, fill);
         }
+    }
+
+    /// `tracks` to play, from the playlist the queue now plays from: each knows its row
+    /// when they're all of that playlist as kept here, in its order. Only for songs taken
+    /// from the kept copy itself: a fresh fetch can have a song's copies in another order.
+    pub(super) fn listed(&self, tracks: Vec<Track>) -> Vec<Entry> {
+        let kept = match &self.queue_source {
+            Some(Target::Playlist(id)) => self.opened(id).map(|o| &o.c).filter(|c| same_rows(c, &tracks)),
+            _ => None,
+        };
+        match kept {
+            Some(c) => tracks.into_iter().zip(&c.set_ids).map(|(t, s)| Entry::listed(t, &c.id, s.clone())).collect(),
+            None => tracks.into_iter().map(Entry::from).collect(),
+        }
+    }
+
+    /// Where `row` is in your own playlist, when Remove from playlist can take it out
+    /// there: as on the playlist's page, and not in someone else's jam.
+    pub(super) fn own_row(&self, row: &Row) -> Option<usize> {
+        self.editing().then(|| own_row_in(&self.lists, self.deleting(), row))?
+    }
+
+    /// Signed in, and not in someone else's jam: your own playlists can be changed.
+    pub(super) fn editing(&self) -> bool {
+        self.logged_in && !self.jam.guest()
     }
 
     /// The album or playlist on screen.
@@ -285,7 +311,7 @@ impl App {
         if failed {
             self.lists.load_failed(&id, load);
         }
-        self.fill_queue(&id, load, page.tracks, more);
+        self.fill_queue(&id, load, page.tracks, page.set_ids, more);
         if let Some(done) = page.done {
             self.load_done(&id, done);
         }
@@ -462,7 +488,8 @@ impl App {
     }
 
     /// The next songs of a playlist played before all of it was in join the queue.
-    fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, more: bool) {
+    fn fill_queue(&mut self, id: &str, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
+        let tracks: Vec<Entry> = tracks.into_iter().zip(set_ids.into_iter().chain(std::iter::repeat(None))).map(|(t, s)| Entry::listed(t, id, s)).collect();
         let playing_it = self.queue_source == Some(Target::Playlist(id.to_owned()));
         let saved = match &mut self.undo {
             Some(super::undo::Undo::Queue(saved)) => Some(saved),
@@ -537,6 +564,21 @@ pub(super) fn pinned_first(pinned: &[String], cards: &[Card], order: impl IntoIt
 }
 
 /// "1,234 tracks" -> (1234, "track").
+/// Where `row` is in your own playlist as kept in `lists`, unless that one waits to be
+/// deleted (`deleting`).
+pub(super) fn own_row_in(lists: &super::lists::Lists, deleting: Option<&str>, row: &Row) -> Option<usize> {
+    let c = &lists.get(&row.playlist).filter(|_| deleting != Some(row.playlist.as_str()))?.c;
+    if !c.owned || c.is_album {
+        return None;
+    }
+    c.set_ids.iter().position(|s| s.as_deref() == Some(row.set_id.as_str()))
+}
+
+/// `tracks` are `c`'s songs, all of them in its order, and each row of it has its id.
+fn same_rows(c: &Collection, tracks: &[Track]) -> bool {
+    c.tracks.len() == tracks.len() && c.set_ids.len() == tracks.len() && c.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
+}
+
 fn count_of(part: &str) -> Option<(u64, &str)> {
     let (n, noun) = part.split_once(' ')?;
     let noun = noun.strip_suffix('s').unwrap_or(noun);
@@ -546,8 +588,11 @@ fn count_of(part: &str) -> Option<(u64, &str)> {
 
 #[cfg(test)]
 mod tests {
-    use super::{pinned_first, with_count};
-    use crate::model::{Card, Target};
+    use super::super::lists::Lists;
+    use super::super::queue::{Entry, Queue, Repeat};
+    use super::{own_row_in, pinned_first, same_rows, with_count};
+    use crate::backend::Collection;
+    use crate::model::{Card, Target, Track};
 
     #[test]
     fn pinned_playlists_come_first() {
@@ -571,5 +616,144 @@ mod tests {
         assert_eq!(with_count("Suko • 4 tracks", 4), None);
         assert_eq!(with_count("Auto playlist", 4), None);
         assert_eq!(with_count("Suko • 4 views", 5), None);
+    }
+
+    fn track(id: &str) -> Track {
+        Track { id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    fn playlist(id: &str, rows: &[(&str, Option<&str>)], owned: bool) -> Collection {
+        Collection {
+            id: id.into(),
+            is_album: false,
+            save_id: None,
+            mix: None,
+            title: String::new(),
+            subtitle: String::new(),
+            artists: vec![],
+            description: None,
+            thumbs: vec![],
+            tracks: rows.iter().map(|(v, _)| track(v)).collect(),
+            set_ids: rows.iter().map(|(_, s)| s.map(str::to_owned)).collect(),
+            count: Some(rows.len() as u64),
+            owned,
+            sorts: Vec::new(),
+        }
+    }
+
+    fn kept(c: Collection) -> Lists {
+        let mut lists = Lists::default();
+        let load = lists.load(&c.id.clone(), false, false).unwrap().load;
+        lists.arrived(load, c, false, &[]);
+        lists
+    }
+
+    /// The queue playing `c` from row `start`, each entry knowing its row.
+    fn playing(c: &Collection, start: usize) -> Queue {
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(c.tracks.iter().zip(&c.set_ids).map(|(t, s)| Entry::listed(t.clone(), &c.id, s.clone())).collect(), start, None));
+        q
+    }
+
+    /// The playlist row the queue's song at `i` would take out.
+    fn row_of(lists: &Lists, q: &Queue, i: usize) -> Option<usize> {
+        own_row_in(lists, None, q.entries[i].row.as_ref()?)
+    }
+
+    #[test]
+    fn a_queued_song_takes_out_its_own_row_after_the_queue_changes() {
+        // [X, Y, X] played from Y.
+        let pl = playlist("PL1", &[("x", Some("s1")), ("y", Some("s2")), ("x", Some("s3"))], true);
+        let lists = kept(pl);
+        let mut q = playing(&lists.get("PL1").unwrap().c, 1);
+        // The first X taken out of the queue only: the X left is the playlist's last row.
+        assert!(q.remove(0).is_some());
+        assert_eq!(q.entries[1].track.id, "x");
+        assert_eq!(row_of(&lists, &q, 1), Some(2));
+
+        // Dragged around and shuffled, each X still knows its row.
+        let mut q = playing(&lists.get("PL1").unwrap().c, 1);
+        assert!(q.move_track(2, 0));
+        assert!(q.move_track(1, 3));
+        q.toggle_shuffle();
+        q.toggle_shuffle();
+        let mut rows: Vec<(String, Option<usize>)> = (0..q.entries.len()).map(|i| (q.entries[i].track.id.clone(), row_of(&lists, &q, i))).collect();
+        rows.sort();
+        assert_eq!(rows, [("x".into(), Some(0)), ("x".into(), Some(2)), ("y".into(), Some(1))]);
+        for (i, e) in q.entries.iter().enumerate() {
+            let set = e.row.as_ref().unwrap().set_id.as_str();
+            assert_eq!(row_of(&lists, &q, i), ["s1", "s2", "s3"].iter().position(|s| *s == set));
+        }
+    }
+
+    #[test]
+    fn songs_added_to_the_queue_have_no_playlist_row() {
+        let rows: Vec<(&str, Option<&str>)> = ["a", "b", "c", "d", "e", "f"].into_iter().zip(["s1", "s2", "s3", "s4", "s5", "s6"].map(Some)).collect();
+        let lists = kept(playlist("PL1", &rows, true));
+        let mut q = playing(&lists.get("PL1").unwrap().c, 0);
+        // Smart shuffle mixes in while shuffled.
+        q.toggle_shuffle();
+        q.mix_in(vec![track("m")]);
+        assert!(q.is_mixed("m") && q.entries.iter().any(|e| e.track.id == "m"));
+        q.play_next(track("a"));
+        q.enqueue(track("z"));
+        q.add_radio("a", vec![track("r")]);
+        let mut added: Vec<&str> = q.entries.iter().filter(|e| e.row.is_none()).map(|e| e.track.id.as_str()).collect();
+        added.sort();
+        assert_eq!(added, ["a", "m", "r", "z"]);
+        assert_eq!(q.entries.iter().filter(|e| e.row.is_some()).count(), 6);
+    }
+
+    #[test]
+    fn an_empty_row_id_is_no_row() {
+        // Taken out by its video id, it would take every copy.
+        assert!(Entry::listed(track("x"), "PL1", Some(String::new())).row.is_none());
+        assert!(Entry::listed(track("x"), "PL1", None).row.is_none());
+        assert_eq!(Entry::listed(track("x"), "PL1", Some("s1".into())).row.unwrap().set_id, "s1");
+    }
+
+    #[test]
+    fn undo_in_the_queue_doesnt_bring_back_another_playlists_rows() {
+        let a = playlist("PLA", &[("x", Some("a1")), ("y", Some("a2"))], true);
+        let b = playlist("PLB", &[("x", Some("b1"))], true);
+        let mut q = playing(&a, 0);
+        let saved = q.remove(1).unwrap();
+        // The same songs, but another playlist's rows: Undo leaves them be.
+        let mut other = playing(&b, 0);
+        assert_eq!(other.restore(playing(&a, 0).remove(1).unwrap(), |_| false), None);
+        assert_eq!(other.entries[0].row.as_ref().unwrap().playlist, "PLB");
+        // Its own queue it does bring back.
+        assert_eq!(q.restore(saved, |_| false), Some(false));
+        assert_eq!(q.entries.len(), 2);
+    }
+
+    #[test]
+    fn only_a_row_of_your_own_playlist_still_there_can_come_out() {
+        let rows = [("x", Some("s1")), ("y", None), ("x", Some("s3"))];
+        let row = |set: &str| super::Row { playlist: "PL1".into(), set_id: set.into() };
+        let lists = kept(playlist("PL1", &rows, true));
+        assert_eq!(own_row_in(&lists, None, &row("s3")), Some(2));
+        assert_eq!(own_row_in(&lists, None, &row("s9")), None);
+        // Waiting to be deleted.
+        assert_eq!(own_row_in(&lists, Some("PL1"), &row("s3")), None);
+        // Someone else's playlist, an album, one not kept here.
+        assert_eq!(own_row_in(&kept(playlist("PL1", &rows, false)), None, &row("s3")), None);
+        let mut album = playlist("PL1", &rows, true);
+        album.is_album = true;
+        assert_eq!(own_row_in(&kept(album), None, &row("s3")), None);
+        assert_eq!(own_row_in(&Lists::default(), None, &row("s3")), None);
+        // Taken out on its page meanwhile: the other X stays where it is.
+        let mut lists = kept(playlist("PL1", &rows, true));
+        lists.collection_mut("PL1").unwrap().remove_rows(&[0]);
+        assert_eq!(own_row_in(&lists, None, &row("s1")), None);
+        assert_eq!(own_row_in(&lists, None, &row("s3")), Some(1));
+    }
+
+    #[test]
+    fn rows_are_known_only_for_all_of_the_playlist_in_its_order() {
+        let c = playlist("PL1", &[("x", Some("s1")), ("y", Some("s2")), ("x", Some("s3"))], true);
+        assert!(same_rows(&c, &c.tracks));
+        assert!(!same_rows(&c, &c.tracks[1..]));
+        assert!(!same_rows(&c, &[track("y"), track("x"), track("x")]));
     }
 }

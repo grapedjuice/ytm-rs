@@ -32,6 +32,9 @@ const END: f32 = 1.0;
 pub(super) struct SeekWheel {
     /// The seek bar pointed at, last frame (set while drawing them).
     over: Option<Rect>,
+    /// Every seek bar drawn last frame, pointed at or not: a scroll starting on one isn't
+    /// the cover's under it (`volume_wheel`).
+    pub(super) drawn: Vec<Rect>,
     /// Seconds turned that haven't moved the position yet (under [`MIN`]).
     secs: f32,
     /// Where it's seeking to, shown until playback gets there; and the song it's in.
@@ -46,13 +49,14 @@ pub(super) struct SeekWheel {
 
 impl Default for SeekWheel {
     fn default() -> Self {
-        Self { over: None, secs: 0.0, target: None, song: None, sent: None, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY }
+        Self { over: None, drawn: Vec::new(), secs: 0.0, target: None, song: None, sent: None, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY }
     }
 }
 
 impl SeekWheel {
     /// A seek bar drawn: pointed at, the wheel over it seeks next frame.
     pub(super) fn hover(&mut self, resp: &egui::Response) {
+        self.drawn.push(resp.interact_rect);
         if resp.hovered() {
             self.over = Some(self.over.map_or(resp.interact_rect, |r| r.union(resp.interact_rect)));
         }

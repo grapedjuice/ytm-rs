@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap};
 
-use super::queue::Queue;
+use super::queue::{Entry, Queue};
 use crate::model::Track;
 
 /// Shuffle `v`, which plays after `before`. No two songs by one artist in a row, nor the
@@ -20,15 +20,15 @@ pub fn shuffle<T: Default>(v: &mut [T], before: &[T], track: impl Fn(&T) -> &Tra
 /// A list about to play shuffled in place of `q`'s: after its song playing, which doesn't
 /// go first (its Play would only pause it), and with the explicit songs `q` leaves out
 /// put last, so leaving them out doesn't bring two by one artist together.
-pub fn shuffle_to_play(t: &mut [Track], q: &Queue) {
+pub fn shuffle_to_play(t: &mut [Entry], q: &Queue) {
     let mut shown = t.len();
     if q.hide_explicit {
-        t.sort_by_key(|t| t.explicit);
-        shown = t.iter().filter(|t| !t.explicit).count();
+        t.sort_by_key(|e| e.track.explicit);
+        shown = t.iter().filter(|e| !e.track.explicit).count();
     }
-    let current = q.current();
-    shuffle(&mut t[..shown], current.map_or(&[][..], std::slice::from_ref), |t| t);
-    if shown > 1 && current.is_some_and(|c| c.id == t[0].id) {
+    let current = q.current_entry();
+    shuffle(&mut t[..shown], current.map_or(&[][..], std::slice::from_ref), |e| &e.track);
+    if shown > 1 && current.is_some_and(|c| c.track.id == t[0].track.id) {
         t.swap(0, 1);
     }
 }
@@ -207,7 +207,11 @@ impl Rng {
 mod tests {
     use super::{Rng, dither, merge, shuffle_to_play, spread};
     use crate::model::{Link, Track};
-    use crate::ui::queue::{Queue, Repeat};
+    use crate::ui::queue::{Entry, Queue, Repeat};
+
+    fn entries(songs: &[&str]) -> Vec<Entry> {
+        tracks(songs).into_iter().map(Entry::from).collect()
+    }
 
     /// `songs` as "artist/album/title".
     fn tracks(songs: &[&str]) -> Vec<Track> {
@@ -331,8 +335,8 @@ mod tests {
         q.replace(tracks(&["d/w/0"]), 0, None);
         q.hide_explicit = true;
         for _ in 0..50 {
-            let mut t = tracks(&["a/x/1", "a/x/2", "b/y/1", "c/z/1"]);
-            t[3].explicit = true;
+            let mut t = entries(&["a/x/1", "a/x/2", "b/y/1", "c/z/1"]);
+            t[3].track.explicit = true;
             shuffle_to_play(&mut t, &q);
             let mut played = Queue::new(Repeat::Off);
             played.hide_explicit = true;
@@ -343,9 +347,9 @@ mod tests {
         let mut q = Queue::new(Repeat::Off);
         q.replace(tracks(&["a/x/1"]), 0, None);
         for _ in 0..50 {
-            let mut t = tracks(&["a/x/1", "a/x/2", "a/y/3"]);
+            let mut t = entries(&["a/x/1", "a/x/2", "a/y/3"]);
             shuffle_to_play(&mut t, &q);
-            assert_ne!(t[0].id, "a/x/1");
+            assert_ne!(t[0].track.id, "a/x/1");
         }
     }
 

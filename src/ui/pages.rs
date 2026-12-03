@@ -2665,6 +2665,34 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
                     app.request_segments();
                 }
             });
+            divider(ui);
+            ui.add_enabled_ui(app.show_video_lyrics, |ui| {
+                setting_row_wide(ui, tr!("settings-video-lyrics-size"), Some(tr!("settings-video-lyrics-size-desc")), SLIDER_W, |ui| {
+                    let (lo, hi, step) = super::nowplaying::VIDEO_LYRIC_SIZE_RANGE;
+                    step_slider_home(
+                        ui,
+                        &mut app.video_lyric_size,
+                        (lo, hi, step),
+                        Some(lo),
+                        Some(super::nowplaying::VIDEO_LYRIC_SIZE_DEFAULT),
+                        |v| format!("{} px", v.round() as u32),
+                        tr!("settings-video-lyrics-size"),
+                    );
+                });
+                divider(ui);
+                setting_row_wide(ui, tr!("settings-video-pill-opacity"), Some(tr!("settings-video-pill-opacity-desc")), SLIDER_W, |ui| {
+                    let (lo, hi, step) = super::nowplaying::VIDEO_PILL_OPACITY_RANGE;
+                    step_slider_home(
+                        ui,
+                        &mut app.video_pill_opacity,
+                        (lo, hi, step),
+                        Some(lo),
+                        Some(super::nowplaying::VIDEO_PILL_OPACITY_DEFAULT),
+                        |v| format!("{}%", v.round() as u32),
+                        tr!("settings-video-pill-opacity"),
+                    );
+                });
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-video-quality"), Some(tr!("settings-video-quality-desc")), |ui| {

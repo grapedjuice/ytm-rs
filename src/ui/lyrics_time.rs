@@ -32,7 +32,8 @@ pub(super) fn shift_applies(show_video: bool, show_video_lyrics: bool, playing_i
 /// Calls `each` for each merged non-music pause after the intro, in video time. A
 /// `music_offtopic` skip or mute marker pauses the song's clock; a `full` label and the
 /// other categories don't. Overlapping and contiguous markers are one pause, as the
-/// intro's are, so their time is subtracted once.
+/// intro's are, so their time is subtracted once. `segments` must be sorted by start,
+/// as `sponsorblock::segments` returns them.
 fn pauses(segments: &[Segment], duration: f64, intro_end: f64, mut each: impl FnMut(f64, f64)) {
     let mut open: Option<(f64, f64)> = None;
     for s in segments {
@@ -58,9 +59,10 @@ fn pauses(segments: &[Segment], duration: f64, intro_end: f64, mut each: impl Fn
     }
 }
 
-/// Where the song's clock starts: the intro's end, or the first non-music break when
-/// the video opens straight into the song.
-fn clock_start(segments: &[Segment], duration: f64) -> Option<f64> {
+/// The point a song-timed source's first line must start before: the intro's end, or
+/// the first pause's start when the video opens straight into the song. This is only
+/// the first-line guard; the mapping itself starts where the intro ends (0 with none).
+fn guard_start(segments: &[Segment], duration: f64) -> Option<f64> {
     if let Some(intro) = sponsorblock::music_start(segments, duration) {
         return Some(intro);
     }
@@ -74,10 +76,17 @@ fn clock_start(segments: &[Segment], duration: f64) -> Option<f64> {
 /// music (or before a break-only video's first break) is song-timed. A song-timed
 /// source with an instrumental lead-in longer than that looks like a video-timed one;
 /// not mapping it is the safer error, and the manual offset can remove the constant lead.
-fn video_clock(timing: LyricTiming, segments: &[Segment], duration: f64) -> Option<f64> {
-    let first = timing.first_start?;
-    let start = clock_start(segments, duration)?;
-    (first + 1.0 < start).then_some(start)
+fn song_timed(timing: LyricTiming, segments: &[Segment], duration: f64) -> bool {
+    let Some(first) = timing.first_start else { return false; };
+    let Some(start) = guard_start(segments, duration) else { return false; };
+    first + 1.0 < start
+}
+
+/// The video position where song time 0 is: the intro's end, or the video's start when
+/// it opens with music. A break-only video maps from 0; its first pause only guards
+/// whether the lyrics are song-timed.
+fn mapping_intro(segments: &[Segment], duration: f64) -> f64 {
+    sponsorblock::music_start(segments, duration).unwrap_or(0.0)
 }
 
 /// A video position as song time: the intro and the elapsed part of every mid-song
@@ -106,7 +115,7 @@ fn video_time(song: f64, intro_end: f64, segments: &[Segment], duration: f64) ->
             video = end + (video - start);
         }
     });
-    video
+    video.clamp(0.0, duration)
 }
 
 /// What the lyric clock needs from SponsorBlock for the video `id`: the mapped time is
@@ -131,8 +140,10 @@ fn video_timing<'a>(app: &'a App, id: &str, timing: LyricTiming) -> Option<Video
     if video_id != id {
         return None;
     }
-    video_clock(timing, segments, duration)?;
-    let intro_end = sponsorblock::music_start(segments, duration).unwrap_or(0.0);
+    if !song_timed(timing, segments, duration) {
+        return None;
+    }
+    let intro_end = mapping_intro(segments, duration);
     Some(VideoTiming { segments, duration, intro_end })
 }
 
@@ -206,13 +217,13 @@ mod tests {
 
     #[test]
     fn a_song_timed_source_moves_by_the_intro() {
-        assert_eq!(video_clock(LyricTiming::of(&lyrics(0)), &with_intro(), 200.0), Some(20.0));
+        assert!(song_timed(LyricTiming::of(&lyrics(0)), &with_intro(), 200.0));
     }
 
     #[test]
     fn a_video_timed_source_stays_put() {
-        assert_eq!(video_clock(LyricTiming::of(&lyrics(21_600)), &with_break(), 200.0), None);
-        assert_eq!(video_clock(LyricTiming::of(&lyrics(30_000)), &with_break(), 200.0), None);
+        assert!(!song_timed(LyricTiming::of(&lyrics(21_600)), &with_break(), 200.0));
+        assert!(!song_timed(LyricTiming::of(&lyrics(30_000)), &with_break(), 200.0));
     }
 
     #[test]
@@ -220,7 +231,17 @@ mod tests {
         // A song-timed source whose first sung line is after a 20 s intro is
         // indistinguishable from a video-timed one; leaving it alone is the safe rule.
         // A wrong shift here is a constant lead, which the manual offset can remove.
-        assert_eq!(video_clock(LyricTiming::of(&lyrics(30_000)), &with_intro(), 200.0), None);
+        assert!(!song_timed(LyricTiming::of(&lyrics(30_000)), &with_intro(), 200.0));
+    }
+
+    #[test]
+    fn a_break_only_video_maps_from_the_video_start() {
+        let segs = vec![offtopic(80.0, 95.0)];
+        assert_eq!(mapping_intro(&segs, 200.0), 0.0);
+        assert!((song_time(0.0, mapping_intro(&segs, 200.0), &segs, 200.0) - 0.0).abs() < 1e-9);
+        assert_eq!(mapping_intro(&with_intro(), 200.0), 20.0);
+        // There is no intro here, so there is nothing to shift the clock by.
+        assert_eq!(mapping_intro(&[], 200.0), 0.0);
     }
 
     #[test]
@@ -266,13 +287,24 @@ mod tests {
         }
         assert!((video_time(59.9, 20.0, &segs, 200.0) - 79.9).abs() < 1e-9);
         assert!((video_time(60.1, 20.0, &segs, 200.0) - 95.1).abs() < 1e-9);
+        // A target past the stream never seeks beyond its end.
+        assert!((video_time(1_000.0, 20.0, &segs, 200.0) - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn seeking_round_trips_through_multiple_breaks() {
+        let segs = vec![offtopic(0.0, 20.0), offtopic(80.0, 95.0), offtopic(120.0, 130.0)];
+        for song in [0.0, 59.9, 60.0, 60.1, 65.0, 84.9, 85.0, 85.1, 95.0, 120.0] {
+            let video = video_time(song, 20.0, &segs, 200.0);
+            assert!((song_time(video, 20.0, &segs, 200.0) - song).abs() < 1e-9, "song {song}");
+        }
     }
 
     #[test]
     fn a_break_only_video_needs_lyrics_before_the_break() {
         let segs = vec![offtopic(80.0, 95.0)];
-        assert_eq!(video_clock(LyricTiming::of(&lyrics(0)), &segs, 200.0), Some(80.0));
-        assert_eq!(video_clock(LyricTiming::of(&lyrics(85_000)), &segs, 200.0), None);
+        assert!(song_timed(LyricTiming::of(&lyrics(0)), &segs, 200.0));
+        assert!(!song_timed(LyricTiming::of(&lyrics(85_000)), &segs, 200.0));
     }
 
     #[test]

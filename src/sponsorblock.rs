@@ -123,7 +123,7 @@ pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<
 /// the first contiguous `music_offtopic` block that begins at the start. Overlapping
 /// and duplicate submissions extend it to the farthest end; a whole-video label and
 /// another cut's markers are ignored. `segments` must be sorted by start, as
-/// `parse` returns them.
+/// [`segments`] returns them.
 pub fn music_start(segments: &[Segment], video_duration: f64) -> Option<f64> {
     let mut offtopic = segments.iter().filter(|s| {
         s.fits(video_duration) && s.category == Category::MusicOfftopic && s.action != Action::Full

@@ -19,6 +19,12 @@ pub(super) struct Glow {
     tex: egui::TextureHandle,
 }
 
+/// The video pill's text size, in points, and its background opacity, 0–100.
+pub(super) const VIDEO_LYRIC_SIZE_RANGE: (f32, f32, f32) = (12.0, 40.0, 1.0);
+pub(super) const VIDEO_LYRIC_SIZE_DEFAULT: f32 = 22.0;
+pub(super) const VIDEO_PILL_OPACITY_RANGE: (f32, f32, f32) = (0.0, 100.0, 1.0);
+pub(super) const VIDEO_PILL_OPACITY_DEFAULT: f32 = 80.0;
+
 /// The video pill's size, easing from line to line with a small overshoot.
 #[derive(Clone, Copy, Default)]
 struct PillSize {
@@ -1978,11 +1984,14 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
     let size = app.video_line.size.value(now);
     let size = vec2(size.x.clamp(40.0, max_w), size.y.clamp(20.0, max_h));
     let pill = Rect::from_min_size(pos2(picture.center().x - size.x / 2.0, bottom - size.y), size);
-    if alpha > 0.01 {
+    // The whole background fades together: the frosted blur and the dark tint behind
+    // the words. The text keeps its own fade.
+    let bg = (app.video_pill_opacity / 100.0).clamp(0.0, 1.0) * alpha;
+    if bg > 0.01 {
         if let Some(glass) = look.app.glass.resume {
-            crate::shader::frost(ui.painter(), pill, crate::shader::Frost { look: glass, radius: pill.height() / 2.0, opacity: alpha, fade: 0.0 });
+            crate::shader::frost(ui.painter(), pill, crate::shader::Frost { look: glass, radius: pill.height() / 2.0, opacity: bg, fade: 0.0 });
         }
-        ui.painter().rect_filled(pill, pill.height() / 2.0, theme::with_alpha(theme::shade(0.45), 0.45 * alpha));
+        ui.painter().rect_filled(pill, pill.height() / 2.0, theme::shade(0.6 * bg));
     }
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(pill));
     line_ui.set_clip_rect(pill.intersect(ui.clip_rect()));
@@ -2004,7 +2013,7 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
             scale: 1.0,
             weight: Some(crate::preset::Weight::Semibold),
             deco_scale: 1.0,
-            size: Some(15.0),
+            size: Some(app.video_lyric_size),
             anchor: Some(0.5),
             padding: Some(0.0),
             ink: Some(Color32::WHITE),
@@ -2061,7 +2070,7 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
         size
     };
     app.video_line.size.set_target(target, now);
-    if out.animating || now - app.video_line.size.start < 0.35 || credit_alpha > 0.01 && credit_alpha < 0.99 {
+    if out.animating || now - app.video_line.size.start < karaoke::ONE_LINE_FADE || credit_alpha > 0.01 && credit_alpha < 0.99 {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
     }
     app.video_line.lines = Some(full);

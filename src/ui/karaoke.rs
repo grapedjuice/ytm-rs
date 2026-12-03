@@ -109,6 +109,9 @@ const SWIPE_END: (f32, f32) = (-0.1, 1.5);
 const GLOW_RATIO: f64 = 1.2;
 const GLOW_MIN: f64 = 1.2;
 const FADE_OUT: f64 = 0.5;
+/// The video pill's line change: long enough to read as a crossfade, not a cut.
+pub(super) const ONE_LINE_FADE: f64 = 0.35;
+const ONE_LINE_EASE: Bezier = Bezier(0.4, 0.0, 0.2, 1.0);
 const LETTER_WAVE_CREST: f32 = 0.4;
 /// `blyrics-long-word-threshold` (ms → s): held words swell their letters.
 const LONG_WORD: f64 = 1.5;
@@ -1314,9 +1317,11 @@ pub struct Out {
     pub animating: bool,
     /// The reader scrolled away; a "resume" control can bring the view back.
     pub user_scrolling: bool,
-    /// The line being sung's block height, for a one-line mini viewport.
+    /// The painted line's block height, for a one-line mini viewport. In the video
+    /// pill's crossfade it is the taller of the outgoing and incoming lines.
     pub active_h: f32,
-    /// The line being sung's painted width, for the video pill. 0 outside one-line mode.
+    /// The painted line's width, for the video pill; during its crossfade, the wider of
+    /// the outgoing and incoming lines. 0 outside one-line mode.
     pub active_w: f32,
 }
 
@@ -2096,7 +2101,7 @@ impl View {
         let layout = self.layout.as_ref().unwrap();
         let states = &mut self.states;
         let (active, outgoing) = Self::one_line_pair(&layout.blocks, states, t, f.now);
-        let Some(anchor) = active.or(outgoing) else {
+        if active.is_none() && outgoing.is_none() {
             let animating = states.iter().any(|s| s.exit.is_some() && s.opacity.moving(f.now));
             return Out { seek: None, animating, user_scrolling: false, active_h: 0.0, active_w: 0.0 };
         };
@@ -2107,14 +2112,14 @@ impl View {
         let ppp = ctx.pixels_per_point();
         let mut glow_work: Vec<GlowJob> = Vec::new();
         let mut animating = false;
-        let mut active_h = 0.0;
-        let mut active_w = 0.0;
+        let mut active_h: f32 = 0.0;
+        let mut active_w: f32 = 0.0;
         for i in outgoing.into_iter().chain(active) {
             let b = &layout.blocks[i];
             let on = Some(i) == active;
             let scale = if on { cfg.active_scale } else { cfg.scale };
             let st = states[i];
-            states[i].opacity.set(if on { 1.0 } else { 0.0 }, f.now, 0.2, 0.0, cfg.line_ease);
+            states[i].opacity.set(if on { 1.0 } else { 0.0 }, f.now, ONE_LINE_FADE, 0.0, Some(ONE_LINE_EASE));
             animating |= states[i].opacity.moving(f.now) || st.exit.is_some();
             let opacity = states[i].opacity.value(f.now);
             let top = rect.center().y - b.height / 2.0;
@@ -2125,17 +2130,17 @@ impl View {
             let lit = LitState::new(cfg, st, t, f.now, on, b.start);
             let tints = (b.colors.0, b.colors.1);
             paint_words(&painter, ctx, cfg, &b.words, &b.groups, &xf, &lit, cfg.dim_alpha, opacity, tints, atlas, &mut glow_work, (f.key, i, 0));
-            if i == anchor {
-                active_h = b.height;
-                let (min, max) = b
-                    .words
-                    .iter()
-                    .filter(|w| !w.text.trim().is_empty())
-                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| (lo.min(w.pos.x), hi.max(w.pos.x + w.w)));
-                if max > min {
-                    active_w = (max - min) * scale;
-                }
+            // The pill holds the larger of the two lines while they crossfade, so the
+            // outgoing text is not clipped by a pill already shrinking to the new line.
+            let (min, max) = b
+                .words
+                .iter()
+                .filter(|w| !w.text.trim().is_empty())
+                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| (lo.min(w.pos.x), hi.max(w.pos.x + w.w)));
+            if max > min {
+                active_w = active_w.max((max - min) * scale);
             }
+            active_h = active_h.max(b.height);
         }
         self.glow.finish(ctx, &painter, glow_work, atlas, ppp);
         Out { seek: None, animating, user_scrolling: false, active_h, active_w }
@@ -4392,5 +4397,40 @@ mod tests {
         let out = out.unwrap();
         assert!(out.active_h > 30.0, "a long line should wrap onto more rows: {}", out.active_h);
         assert!(out.active_w > 0.0 && out.active_w <= 300.0, "width {}", out.active_w);
+    }
+
+    #[test]
+    fn one_line_keeps_the_wider_line_through_the_crossfade() {
+        let ctx = shot_ctx();
+        let lines = vec![
+            Line { start: 0, dur: 4_000, text: "a much longer first line with several words".into(), ..Default::default() },
+            Line { start: 4_000, dur: 4_000, text: "short".into(), ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut frame = |t: f64, now: f64| {
+            let input = egui::RawInput { time: Some(now), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            let mut out = None;
+            ctx.run_ui(input, |ui| {
+                let frame = Frame {
+                    lyrics: &lyrics, key: 1, roman: vec![None, None], trans: vec![None, None], t,
+                    playing: true, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                    style, accent: Color32::RED, centered: true,
+                    own: Own { size: Some(22.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                    fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+                };
+                out = Some(view.show(ui, frame));
+            })
+            .textures_delta
+            .clear();
+            out.unwrap()
+        };
+        // The first line is active, then the second takes over while the first fades.
+        let first = frame(3.7, 10.0);
+        let crossfade = frame(4.05, 10.05);
+        let settled = frame(4.6, 10.6);
+        assert!(crossfade.active_w > settled.active_w + 5.0, "the pill shrank while the old line was still visible: {} vs {}", crossfade.active_w, settled.active_w);
+        assert!(first.active_w > settled.active_w, "the long line should be wider than the short one");
     }
 }

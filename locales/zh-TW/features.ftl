@@ -2,7 +2,7 @@
 
 comment-more = 顯示更多留言
 comment-more-replies = 顯示更多回覆
-comment-sort-failed = 無法對留言進行排序。
+comment-sort-failed = 無法排序留言。
 comment-like-failed = 無法對這則留言按讚
 comment-post-failed = 無法發布你的留言。你的草稿仍然保留。
 comment-reply-failed = 無法發布你的回覆。你的草稿仍然保留。
@@ -12,7 +12,7 @@ comment-loading = 正在載入留言…
 comment-loading-replies = 正在載入回覆…
 comment-disabled = 這首歌的留言已關閉。
 comment-load-failed = 無法載入留言。
-comment-retry = 無法載入這些。再試一次
+comment-retry = 無法載入，請再試一次。
 comment-posting = 發布你的留言…
 comment-posting-reply = 發布你的回覆…
 comment-replies-unavailable = YouTube 不允許回覆此留言。

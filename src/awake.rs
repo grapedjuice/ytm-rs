@@ -188,6 +188,8 @@ mod os {
     use dbus::arg::{OwnedFd, PropMap, Variant};
     use dbus::blocking::Connection;
     use dbus::message::MatchRule;
+    use x11rb::protocol::screensaver::ConnectionExt as _;
+    use x11rb::rust_connection::RustConnection;
 
     use super::{Keep, reason};
 
@@ -204,11 +206,23 @@ mod os {
         portal: Option<Path<'static>>,
         screensaver: Option<u32>,
         logind: Option<OwnedFd>,
+        x11: Option<RustConnection>,
+    }
+
+    fn suspend_x11_blanking() -> Result<RustConnection, Box<dyn std::error::Error>> {
+        let (x11, _) = x11rb::connect(None)?;
+        x11.screensaver_query_version(1, 1)?.reply()?;
+        x11.screensaver_suspend(1)?.check()?;
+        Ok(x11)
     }
 
     impl Hold {
         /// The new request goes in before the old one goes, so nothing lapses between.
         pub fn set(&mut self, keep: Keep) {
+            let x11 = self.x11.take();
+            if keep == Keep::Display {
+                self.x11 = x11.or_else(|| suspend_x11_blanking().map_err(|e| log::debug!("keep awake: no X11 screensaver: {e}")).ok());
+            }
             if self.bus.is_none() {
                 self.bus = Connection::new_session().map_err(|e| log::warn!("keep awake: no session bus: {e}")).ok();
             }

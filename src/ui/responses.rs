@@ -1,7 +1,6 @@
 //! What the backend answers, applied to the app.
 
 use std::collections::HashSet;
-use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use souvlaki::MediaControlEvent;
@@ -184,6 +183,7 @@ impl App {
             }
         }
         self.ensure_video_timeline();
+        self.apply_pending_switch_seek();
         self.maybe_correct_lyrics();
     }
 
@@ -394,8 +394,8 @@ impl App {
                     _ => crate::tr!("status-upload-partial", count = done, details = failed.join(", ")),
                 });
             }
-            Resp::Lyrics { video_id, lyrics } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+            Resp::Lyrics { video_id, lyrics, round } => {
+                if self.playing_id() == Some(video_id.as_str()) && self.lyrics_correction.answered(round) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -408,7 +408,6 @@ impl App {
                         missing.join(", ")
                     );
                     self.lyrics = Some((video_id, lyrics));
-                    self.lyrics_correction.answered();
                     self.maybe_correct_lyrics();
                 }
             }
@@ -437,26 +436,9 @@ impl App {
                         self.segment_cache.clear();
                     }
                     self.segment_cache.insert(video_id.clone(), segments.clone());
-                    self.segments = Some((video_id.clone(), segments));
+                    self.segments = Some((video_id, segments));
                     self.ensure_video_timeline();
-                    // A switch that had to start on the pair offset gets its one
-                    // correction now that this video's timeline is known.
-                    if let Some(pending) = self.pending_switch_seek.take_if(|p| p.video_id == video_id)
-                        && let Some(target) = self.video_timeline_for(&video_id).map(|vt| {
-                            super::lyrics_time::switch_song_to_video(pending.song_pos, &vt.blocks, vt.duration, pending.pair_offset_ms)
-                        })
-                    {
-                        let current = self.resume_at.unwrap_or_else(|| self.audio.status.position()).as_secs_f64();
-                        if (target - current).abs() > 0.5 {
-                            let at = Duration::from_secs_f64(target);
-                            if self.resume_at.is_some() {
-                                self.resume_at = Some(at);
-                                self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
-                            } else {
-                                self.audio.send(AudioCmd::Seek(at));
-                            }
-                        }
-                    }
+                    self.apply_pending_switch_seek();
                     self.maybe_correct_lyrics();
                 }
             }

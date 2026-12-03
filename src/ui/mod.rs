@@ -1045,6 +1045,23 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     parts.next().is_none().then_some(out)
 }
 
+/// Build a video's timeline from its segments and the upload's own length. `None` for
+/// the segments means the request failed: no timeline, and the gate fails open. An empty
+/// slice is a successful "no segments" answer and still gives the upload's length.
+pub(super) fn build_video_timeline(
+    id: &str,
+    segments: Option<&[crate::sponsorblock::Segment]>,
+    stream: Option<f64>,
+    listed: Option<f64>,
+    listed_is_playing: bool,
+) -> Option<VideoTimeline> {
+    let segments = segments?;
+    let duration = crate::sponsorblock::upload_duration(stream, segments, listed, listed_is_playing)?;
+    let blocks = crate::sponsorblock::timeline(segments, duration);
+    let effective = crate::sponsorblock::effective_duration(duration, &blocks);
+    Some(VideoTimeline { id: id.to_owned(), duration, blocks, effective })
+}
+
 impl App {
     /// The playing video's non-song timeline, when `id` is the one it was built for.
     pub(super) fn video_timeline_for(&self, id: &str) -> Option<&VideoTimeline> {
@@ -1062,19 +1079,20 @@ impl App {
             self.video_timeline = None;
             return;
         }
-        let stream = self.audio.status.duration().map(|d| d.as_secs_f64());
+        // The stream's own length, not `duration_ms`: that is seeded from the listed row
+        // before playback starts, and a video standing in for a song carries the song's.
+        let stream = self.audio.status.stream_duration(self.generation).map(|d| d.as_secs_f64());
         let listed = self.playing_track().and_then(|t| t.duration).map(f64::from);
         let listed_is_playing = self.playing_as().is_none();
-        let Some(duration) = crate::sponsorblock::upload_duration(stream, segments, listed, listed_is_playing) else {
-            self.video_timeline = None;
-            return;
+        let built = build_video_timeline(id, Some(segments), stream, listed, listed_is_playing);
+        let unchanged = match (&self.video_timeline, &built) {
+            (Some(old), Some(new)) => old.id == new.id && (old.duration - new.duration).abs() < 1e-6,
+            (None, None) => true,
+            _ => false,
         };
-        if self.video_timeline.as_ref().is_some_and(|v| v.id == *id && (v.duration - duration).abs() < 1e-6) {
-            return;
+        if !unchanged {
+            self.video_timeline = built;
         }
-        let blocks = crate::sponsorblock::timeline(segments, duration);
-        let effective = crate::sponsorblock::effective_duration(duration, &blocks);
-        self.video_timeline = Some(VideoTimeline { id: id.clone(), duration, blocks, effective });
     }
 }
 
@@ -2995,6 +3013,51 @@ fn without_urls(mut msg: String) -> String {
         msg.replace_range(start..end, "");
     }
     msg
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::build_video_timeline;
+
+    fn intro(start: f64, end: f64, video_duration: f64) -> crate::sponsorblock::Segment {
+        crate::sponsorblock::Segment {
+            start,
+            end,
+            video_duration,
+            category: crate::sponsorblock::Category::Intro,
+            action: crate::sponsorblock::Action::Skip,
+        }
+    }
+
+    #[test]
+    fn a_failed_segment_request_leaves_no_timeline() {
+        assert!(build_video_timeline("v", None, Some(200.0), Some(180.0), true).is_none());
+    }
+
+    #[test]
+    fn an_empty_successful_timeline_still_has_a_duration() {
+        let vt = build_video_timeline("v", Some(&[]), None, Some(180.0), true).unwrap();
+        assert!(vt.blocks.is_empty());
+        assert!((vt.duration - 180.0).abs() < 1e-9);
+        assert!((vt.effective - 180.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_stream_length_wins_over_the_listed_row() {
+        let vt = build_video_timeline("v", Some(&[]), Some(201.0), Some(180.0), true).unwrap();
+        assert!((vt.duration - 201.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_song_row_is_not_the_video_upload() {
+        let s = intro(0.0, 20.0, 200.0);
+        let vt = build_video_timeline("v", Some(&[s]), None, Some(180.0), false).unwrap();
+        assert!((vt.duration - 200.0).abs() < 1e-9, "used {}", vt.duration);
+        // With no reported upload length, a song row is not a fallback for a stand-in.
+        let bare = crate::sponsorblock::Segment { video_duration: 0.0, ..s };
+        assert!(build_video_timeline("v", Some(&[bare]), None, Some(180.0), false).is_none());
+        assert!(build_video_timeline("v", Some(&[bare]), None, Some(180.0), true).is_some());
+    }
 }
 
 #[cfg(test)]

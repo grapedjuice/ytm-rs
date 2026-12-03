@@ -79,7 +79,7 @@ pub enum Req {
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
     /// unless `confirmed`.
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
-    Lyrics { track: Track, content_duration: Option<u32> },
+    Lyrics { track: Track, content_duration: Option<u32>, round: u64 },
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
     /// The released song's length behind a music video, from the app's existing
@@ -546,7 +546,7 @@ pub enum Resp {
     /// A kept-list check ended, even when there was nothing to queue.
     KeptDownloadChecked(KeptDownload),
     /// Every source's lyrics for a song (empty when nobody has them).
-    Lyrics { video_id: String, lyrics: LyricsSet },
+    Lyrics { video_id: String, lyrics: LyricsSet, round: u64 },
     /// Who submitted a song's saved Unison lyrics, found after they were shown crediting
     /// Unison alone: each source's credit.
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
@@ -1531,9 +1531,9 @@ impl Backend {
                     Resp::SongRating { video_id, round, rating }
                 }
                 Req::Upload(files) => self.upload(&files).await?,
-                Req::Lyrics { track, content_duration } => {
+                Req::Lyrics { track, content_duration, round } => {
                     let video_id = track.id.clone();
-                    Resp::Lyrics { lyrics: self.lyrics_for(&track, content_duration).await, video_id }
+                    Resp::Lyrics { lyrics: self.lyrics_for(&track, content_duration).await, video_id, round }
                 }
                 Req::Comments { video_id } => {
                     let page = ytm::comments(api, &video_id, me).await.map(|p| p.unwrap_or_else(|| serde_json::json!({ "commentsOff": true })));

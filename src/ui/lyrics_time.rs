@@ -62,6 +62,12 @@ pub(super) fn switch_start(blocks: &[Block], pair_offset_ms: i64) -> f64 {
     if intro > 0.0 { intro } else { pair_offset_ms as f64 / 1000.0 }
 }
 
+/// The song's start in video time for the lyric clock. It must be the same opening block
+/// or pair offset the Song/Video switch uses, so the switch and the clock cannot disagree.
+pub(super) fn clock_start(blocks: &[Block], pair_offset_ms: i64) -> f64 {
+    switch_start(blocks, pair_offset_ms)
+}
+
 /// A video position as the song position to continue from: through the same timeline
 /// as the lyric clock, never below the song's start.
 pub(super) fn switch_video_to_song(video: f64, blocks: &[Block], duration: f64, pair_offset_ms: i64) -> f64 {
@@ -103,7 +109,7 @@ fn video_timing<'a>(app: &'a App, id: &str, timing: LyricTiming) -> Option<Video
         return None;
     }
     let vt = app.video_timeline_for(id).filter(|v| !v.blocks.is_empty())?;
-    Some(VideoTiming { blocks: &vt.blocks, duration: vt.duration, intro_end: sponsorblock::intro_end(&vt.blocks) })
+    Some(VideoTiming { blocks: &vt.blocks, duration: vt.duration, intro_end: clock_start(&vt.blocks, app.video_offset()) })
 }
 
 /// The lyric time for `id`: what's audible, smoothed and mapped from the video's clock
@@ -266,6 +272,16 @@ mod tests {
     fn video_timed_and_unsynced_sources_never_gate() {
         assert!(!blocked(200.0, Some(240), true, true));
         assert!(!blocked(200.0, Some(240), false, false));
+    }
+
+    #[test]
+    fn the_pair_offset_starts_the_clock_when_the_video_has_no_opening_block() {
+        // No SponsorBlock intro, but the Premium pair says the song starts at 0.927 s.
+        let blocks = vec![block(80.0, 95.0)];
+        let start = clock_start(&blocks, 927);
+        assert!((start - 0.927).abs() < 1e-9);
+        assert!((song_time(70.0, start, &blocks, 200.0) - 69.073).abs() < 1e-9);
+        assert!((video_time(69.073, start, &blocks, 200.0) - 70.0).abs() < 1e-9);
     }
 
     #[test]

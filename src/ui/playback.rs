@@ -29,19 +29,28 @@ pub(super) struct Correction {
     in_flight: bool,
     /// The content of the last correction sent.
     used: Option<u32>,
+    /// Identifies the request whose answer is still wanted; earlier answers are stale.
+    round: u64,
 }
 
 impl Correction {
     /// A lyrics request went out with `content` (the video's effective length, if known).
-    pub(super) fn sent(&mut self, content: Option<u32>) {
+    /// The returned round goes with it and is the only answer `answered` accepts.
+    pub(super) fn sent(&mut self, content: Option<u32>) -> u64 {
+        self.round += 1;
         self.request_content = content;
         self.in_flight = true;
         self.used = None;
+        self.round
     }
 
-    /// Its answer arrived, whatever it holds.
-    pub(super) fn answered(&mut self) {
+    /// Its answer arrived. `false` for an answer to a request a later one superseded.
+    pub(super) fn answered(&mut self, round: u64) -> bool {
+        if round != self.round {
+            return false;
+        }
         self.in_flight = false;
+        true
     }
 
     /// The content duration to correct to, when the answer brought no synced source and
@@ -57,11 +66,13 @@ impl Correction {
         ((effective - f64::from(requested)).abs() > 3.0).then(|| effective.round().max(0.0) as u32)
     }
 
-    /// A correction with `content` was sent.
-    pub(super) fn corrected(&mut self, content: u32) {
+    /// A correction with `content` was sent; returns its round.
+    pub(super) fn corrected(&mut self, content: u32) -> u64 {
+        self.round += 1;
         self.used = Some(content);
         self.request_content = Some(content);
         self.in_flight = true;
+        self.round
     }
 }
 
@@ -348,7 +359,6 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.lyrics_correction = Correction::default();
         self.prepare_timeline(&shown);
         self.request_lyrics(shown);
     }
@@ -401,7 +411,6 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.lyrics_correction = Correction::default();
         self.prepare_timeline(track);
         self.request_lyrics(track.clone());
     }
@@ -568,7 +577,7 @@ impl App {
     }
 
     /// How far the music video playing for the current song runs ahead of the song.
-    fn video_offset(&self) -> i64 {
+    pub(super) fn video_offset(&self) -> i64 {
         let (Some(song), Some(video)) = (self.current(), self.playing_as()) else { return 0 };
         self.music_videos.get(&song.id).and_then(Option::as_ref).filter(|m| m.video.id == video.id).map_or(0, |m| m.offset_ms)
     }
@@ -576,10 +585,10 @@ impl App {
     /// The target video's non-song timeline from its cached segments, when they are known.
     fn version_timeline(&self, video: &Track) -> Option<VideoTimeline> {
         let segments = self.segment_cache.get(&video.id)?;
-        let duration = crate::sponsorblock::upload_duration(None, segments, video.duration.map(f64::from), true)?;
-        let blocks = crate::sponsorblock::timeline(segments, duration);
-        let effective = crate::sponsorblock::effective_duration(duration, &blocks);
-        Some(VideoTimeline { id: video.id.clone(), duration, blocks, effective })
+        // A video liked on YouTube and listed as its matched song carries the song's row
+        // length; that must not become the upload's length.
+        let listed_is_playing = !self.current().is_some_and(|t| t.stands_for.as_deref() == Some(video.id.as_str()));
+        super::build_video_timeline(&video.id, Some(segments), None, video.duration.map(f64::from), listed_is_playing)
     }
 
     /// A video position as the song position to continue from, through the playing
@@ -740,7 +749,6 @@ impl App {
         self.lyrics_extras = None;
         self.extras_asked = None;
         self.lyric_view.reset();
-        self.lyrics_correction = Correction::default();
         self.prepare_timeline(&playing);
         self.request_lyrics(playing);
         self.request_segments();
@@ -758,8 +766,8 @@ impl App {
     /// known.
     pub(super) fn request_lyrics(&mut self, track: Track) {
         let content = self.video_timeline.as_ref().filter(|v| v.id == track.id).map(|v| v.effective.round().max(0.0) as u32);
-        self.lyrics_correction.sent(content);
-        self.backend.request(Req::Lyrics { track, content_duration: content });
+        let round = self.lyrics_correction.sent(content);
+        self.backend.request(Req::Lyrics { track, content_duration: content, round });
     }
 
     /// Whether the lyrics held for the playing song include a synced source.
@@ -778,10 +786,11 @@ impl App {
         let Some(id) = self.playing_id().map(str::to_owned) else { return };
         let Some(effective) = self.video_timeline_for(&id).map(|v| v.effective) else { return };
         let has_synced = self.has_synced_lyrics();
-        let Some(content) = self.lyrics_correction.wanted(effective, track.duration, has_synced) else { return };
-        self.lyrics_correction.corrected(content);
+        let raw = correction_baseline(track.duration, self.audio.status.stream_duration(self.generation));
+        let Some(content) = self.lyrics_correction.wanted(effective, raw, has_synced) else { return };
+        let round = self.lyrics_correction.corrected(content);
         log::info!("lyrics: asking again for {id} at {content} s of song (video has {effective:.1} s)");
-        self.backend.request(Req::Lyrics { track, content_duration: Some(content) });
+        self.backend.request(Req::Lyrics { track, content_duration: Some(content), round });
     }
 
     /// The paired song already in state, when the playing music video stands in for it.
@@ -813,6 +822,34 @@ impl App {
         };
         let actual = actual_song_length(self.paired_song_length(id), looked_up);
         blocked(vt.effective, actual, lyrics.provider.is_video_timed(), lyrics.sync != Sync::None)
+    }
+
+    /// Apply a Song→Video switch's one corrective seek once its timeline and stream are
+    /// ready. The pending state stays until then, so a buffering start or a late segment
+    /// answer cannot silently drop it.
+    pub(super) fn apply_pending_switch_seek(&mut self) {
+        let Some(pending) = self.pending_switch_seek.as_ref() else { return };
+        let (id, song_pos, pair_offset_ms) = (pending.video_id.clone(), pending.song_pos, pending.pair_offset_ms);
+        let target = self.video_timeline_for(&id).map(|vt| switch_song_to_video(song_pos, &vt.blocks, vt.duration, pair_offset_ms));
+        let has_timeline = target.is_some();
+        let target = target.unwrap_or(0.0);
+        let resume = self.resume_at.map(|d| d.as_secs_f64());
+        let started = self.audio.status.started(self.generation);
+        let current = self.audio.status.position().as_secs_f64();
+        match switch_seek(target, current, resume, started, has_timeline) {
+            SwitchSeek::Wait => {}
+            SwitchSeek::Done => self.pending_switch_seek = None,
+            SwitchSeek::Resume(at) => {
+                let at = Duration::from_secs_f64(at);
+                self.resume_at = Some(at);
+                self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+                self.pending_switch_seek = None;
+            }
+            SwitchSeek::Seek(at) => {
+                self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(at)));
+                self.pending_switch_seek = None;
+            }
+        }
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -1264,6 +1301,42 @@ pub(super) fn actual_song_length(paired: Option<u32>, looked_up: Option<u32>) ->
     paired.or(looked_up)
 }
 
+/// The length the initial lyrics search actually used, for the correction's baseline:
+/// the row's, else the stream's once it is known.
+fn correction_baseline(row: Option<u32>, stream: Option<Duration>) -> Option<u32> {
+    row.or_else(|| stream.map(|d| d.as_secs() as u32))
+}
+
+/// What a Song→Video switch's one corrective seek should do now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SwitchSeek {
+    /// The timeline or the stream is not ready; keep the pending seek.
+    Wait,
+    /// It is already at the target, or has been applied.
+    Done,
+    /// A paused switch: move where Play will start.
+    Resume(f64),
+    /// A playing stream: seek now.
+    Seek(f64),
+}
+
+fn switch_seek(target: f64, current: f64, resume: Option<f64>, started: bool, has_timeline: bool) -> SwitchSeek {
+    if !has_timeline {
+        return SwitchSeek::Wait;
+    }
+    let here = resume.unwrap_or(current);
+    if (target - here).abs() <= 0.5 {
+        return SwitchSeek::Done;
+    }
+    if resume.is_some() {
+        return SwitchSeek::Resume(target);
+    }
+    if !started {
+        return SwitchSeek::Wait;
+    }
+    SwitchSeek::Seek(target)
+}
+
 /// `at` moved by `ms`, not before the start.
 fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
@@ -1277,7 +1350,31 @@ fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video
 
 #[cfg(test)]
 mod tests {
-    use super::{Correction, actual_song_length, segments_wanted};
+    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, segments_wanted, switch_seek};
+    use std::time::Duration;
+
+    #[test]
+    fn a_stream_length_can_be_the_correction_baseline() {
+        let mut c = Correction::default();
+        let round = c.sent(None);
+        c.answered(round);
+        assert_eq!(c.wanted(200.0, correction_baseline(None, Some(Duration::from_secs(240))), false), Some(200));
+        assert_eq!(correction_baseline(Some(180), Some(Duration::from_secs(240))), Some(180));
+        assert_eq!(correction_baseline(None, None), None);
+    }
+
+    #[test]
+    fn a_pending_switch_seek_waits_for_the_timeline_and_the_stream() {
+        // The segments have not arrived yet: never drop the correction.
+        assert_eq!(switch_seek(100.0, 0.0, None, true, false), SwitchSeek::Wait);
+        // The stream is still opening: an audio Seek would be ignored.
+        assert_eq!(switch_seek(100.0, 0.0, None, false, true), SwitchSeek::Wait);
+        assert_eq!(switch_seek(100.0, 0.0, None, true, true), SwitchSeek::Seek(100.0));
+        // A paused switch updates where Play will start, not the audio.
+        assert_eq!(switch_seek(100.0, 0.0, Some(0.0), false, true), SwitchSeek::Resume(100.0));
+        // Already there.
+        assert_eq!(switch_seek(100.0, 100.2, None, true, true), SwitchSeek::Done);
+    }
 
     #[test]
     fn the_paired_song_length_is_preferred_over_the_lookup() {
@@ -1294,16 +1391,26 @@ mod tests {
     }
 
     #[test]
+    fn a_stale_lyrics_answer_does_not_clear_the_newer_request() {
+        let mut c = Correction::default();
+        let first = c.sent(None);
+        let second = c.sent(Some(200));
+        assert!(!c.answered(first), "an old answer must not be accepted");
+        assert_eq!(c.wanted(200.0, Some(240), false), None, "still waiting on the new request");
+        assert!(c.answered(second));
+    }
+
+    #[test]
     fn the_correction_waits_for_synced_lyrics_and_fires_once() {
         let mut c = Correction::default();
-        c.sent(None);
-        c.answered();
+        let round = c.sent(None);
+        c.answered(round);
         assert_eq!(c.wanted(200.0, Some(240), true), None);
         assert_eq!(c.wanted(200.0, Some(240), false), Some(200));
-        c.corrected(200);
+        let round = c.corrected(200);
         assert_eq!(c.wanted(201.0, Some(240), false), None);
         assert_eq!(c.wanted(210.0, Some(240), false), None);
-        c.answered();
+        c.answered(round);
         assert_eq!(c.wanted(204.0, Some(240), false), None);
         assert_eq!(c.wanted(220.0, Some(240), false), Some(220));
     }
@@ -1311,8 +1418,8 @@ mod tests {
     #[test]
     fn a_content_duration_close_to_the_request_is_not_corrected() {
         let mut c = Correction::default();
-        c.sent(None);
-        c.answered();
+        let round = c.sent(None);
+        c.answered(round);
         assert_eq!(c.wanted(242.5, Some(240), false), None);
         assert_eq!(c.wanted(243.1, Some(240), false), Some(243));
     }

@@ -88,6 +88,8 @@ struct Inner {
     error: Option<String>,
     /// The download stopped on HTTP 403s that fresh URLs didn't get past.
     refused: bool,
+    /// Told once when the download fails on HTTP 403s that fresh URLs didn't get past.
+    on_refused: Option<Box<dyn FnOnce() + Send>>,
     after_bot_check: bool,
     readers: usize,
     /// Set once a reader existed and all were dropped.
@@ -180,6 +182,7 @@ impl Shared {
                 want: 0,
                 error: None,
                 refused: false,
+                on_refused: None,
                 after_bot_check: false,
                 readers: 0,
                 cancelled: false,
@@ -284,6 +287,12 @@ impl Shared {
         self.inner.lock().unwrap().refused
     }
 
+    /// Runs `f` when the download fails on HTTP 403s that fresh URLs didn't get past, as
+    /// it fails: before a reader hears of it.
+    pub fn on_refused(&self, f: impl FnOnce() + Send + 'static) {
+        self.inner.lock().unwrap().on_refused = Some(Box::new(f));
+    }
+
     pub fn mark_after_bot_check(&self) {
         self.inner.lock().unwrap().after_bot_check = true;
     }
@@ -376,6 +385,11 @@ impl Shared {
 
     fn fail(&self, err: String, refused: bool) {
         log::error!("download failed: {err}");
+        // Told first: the song may be reopened as soon as its reader hears.
+        let told = if refused { self.inner.lock().unwrap().on_refused.take() } else { None };
+        if let Some(tell) = told {
+            tell();
+        }
         FAIL_FROM.store(usize::MAX, std::sync::atomic::Ordering::Relaxed);
         self.failed.store(true, std::sync::atomic::Ordering::Release);
         let mut inner = self.inner.lock().unwrap();
@@ -1335,6 +1349,56 @@ mod tests {
         shared.finished().await;
         assert!(shared.refused());
         assert_eq!(shared.error().as_deref(), Some("test download failed"));
+    }
+
+    #[tokio::test]
+    async fn a_download_refused_past_its_url_refreshes_tells_once() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        // Every request refused, fresh URLs too.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/audio?test=1", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            loop {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                tokio::spawn(async move {
+                    let mut request = Vec::new();
+                    while !request.ends_with(b"\r\n\r\n") {
+                        let mut chunk = [0; 1024];
+                        match socket.read(&mut chunk).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(n) => request.extend_from_slice(&chunk[..n]),
+                        }
+                    }
+                    let _ = socket.write_all(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                });
+            }
+        });
+        let refreshes = Arc::new(AtomicUsize::new(0));
+        let refresh: super::Refresh = Arc::new({
+            let (refreshes, url) = (refreshes.clone(), url.clone());
+            move || {
+                refreshes.fetch_add(1, Ordering::Relaxed);
+                let url = url.clone();
+                Box::pin(async move { Ok(super::Media::File(url)) })
+            }
+        });
+        let told = Arc::new(AtomicUsize::new(0));
+        let shared = super::Shared::new(1, 0, None, false, false);
+        shared.on_refused({
+            let told = told.clone();
+            move || {
+                told.fetch_add(1, Ordering::Relaxed);
+            }
+        });
+        let download = super::download(reqwest::Client::builder().no_proxy().build().unwrap(), super::Media::File(url), String::new(), shared.clone(), Some(refresh));
+        tokio::time::timeout(Duration::from_secs(10), download).await.expect("the refused download didn't stop");
+        server.abort();
+        assert!(shared.refused());
+        assert_eq!(refreshes.load(Ordering::Relaxed), super::MAX_REFRESHES as usize);
+        assert_eq!(told.load(Ordering::Relaxed), 1);
     }
 
     #[tokio::test]

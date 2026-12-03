@@ -14,7 +14,6 @@ player-fit-video = Adatta allo schermo
 player-fill-video = Riempi lo schermo
 player-comments = Commenti
 player-no-lyrics = Testo non disponibile
-player-video-lyrics = I testi sono sincronizzati con l’audio. Passa a Brano.
 player-loading-lyrics = Caricamento del testo…
 player-resume-autoscroll = Riprendi scorrimento automatico
 player-lyrics-unsynced = Questo testo non è sincronizzato

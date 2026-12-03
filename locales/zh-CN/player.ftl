@@ -14,7 +14,6 @@ player-fit-video = 适合屏幕
 player-fill-video = 填满屏幕
 player-comments = 评论
 player-no-lyrics = 这首歌没有歌词
-player-video-lyrics = 歌词与歌曲同步：切换到歌曲
 player-loading-lyrics = 正在加载歌词...
 player-resume-autoscroll = 恢复自动滚动
 player-lyrics-unsynced = 这些歌词未同步

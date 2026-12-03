@@ -14,7 +14,6 @@ player-fit-video = Ekrana sığdır
 player-fill-video = Ekranı doldur
 player-comments = Yorumlar
 player-no-lyrics = Bu şarkının sözleri yok
-player-video-lyrics = Sözler şarkıya göre zamanlanmıştır: Şarkıya geç
 player-loading-lyrics = Şarkı sözleri yükleniyor…
 player-resume-autoscroll = Otomatik kaydırmayı sürdür
 player-lyrics-unsynced = Bu şarkı sözleri senkronize edilmiyor

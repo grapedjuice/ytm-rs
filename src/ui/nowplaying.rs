@@ -19,6 +19,64 @@ pub(super) struct Glow {
     tex: egui::TextureHandle,
 }
 
+/// The video pill's text size, in points, and its background opacity, 0–100.
+pub(super) const VIDEO_LYRIC_SIZE_RANGE: (f32, f32, f32) = (12.0, 40.0, 1.0);
+pub(super) const VIDEO_LYRIC_SIZE_DEFAULT: f32 = 37.0;
+pub(super) const VIDEO_PILL_OPACITY_RANGE: (f32, f32, f32) = (0.0, 100.0, 1.0);
+pub(super) const VIDEO_PILL_OPACITY_DEFAULT: f32 = 80.0;
+
+/// How long the video pill takes to ease from one line's size to the next.
+const PILL_TWEEN: f64 = 0.35;
+
+/// The video pill's size, easing from line to line with a small overshoot.
+#[derive(Clone, Copy, Default)]
+struct PillSize {
+    from: Vec2,
+    to: Vec2,
+    start: f64,
+    ready: bool,
+}
+
+impl PillSize {
+    fn set_target(&mut self, target: Vec2, now: f64) {
+        if !self.ready {
+            self.from = target;
+            self.to = target;
+            self.start = now;
+            self.ready = true;
+        } else if (target - self.to).length() > 0.5 {
+            self.from = self.value(now);
+            self.to = target;
+            self.start = now;
+        }
+    }
+
+    fn value(&self, now: f64) -> Vec2 {
+        if !self.ready {
+            return Vec2::ZERO;
+        }
+        let p = ((now - self.start) / PILL_TWEEN).clamp(0.0, 1.0) as f32;
+        let k = karaoke::Bezier(0.34, 1.56, 0.64, 1.0).at(p);
+        self.from + (self.to - self.from) * k
+    }
+}
+
+/// The video pill's one-line view and its size animation.
+#[derive(Default)]
+pub(super) struct VideoLine {
+    view: karaoke::View,
+    key: u64,
+    lines: Option<Lyrics>,
+    size: PillSize,
+}
+
+impl VideoLine {
+    /// Free the pill view's glow textures when it hasn't been drawn for a while.
+    pub(super) fn release_hidden(&mut self, pass: u64) {
+        self.view.release_hidden(pass);
+    }
+}
+
 /// Now playing's layer. The player bar keeps its own layer just above it while it's up.
 pub fn layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
@@ -318,8 +376,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let video_mode = video.is_some();
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
-    let wide = content_wide(ui.ctx(), content);
-    let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
+    // A video can show the lyrics panel too, not just the pill: the user's video-lyrics
+    // setting opens it, and themes with `video_lyrics` keep their own opt-in.
+    let video_lyrics = video_mode && !app.no_lyrics() && (look.now_playing.video_lyrics || app.show_video_lyrics);
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
     // In some themes full screen's header leaves until the pointer moves. It comes back at once, and for the keyboard too.
     let hide = look.now_playing.header_autohide && app.fullscreen;
@@ -340,13 +399,16 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
     }
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
-    // A song gets the switch too once its music video is found (or is playing). Songs, not
-    // music videos, with videos off: no switch on a song, and no music video looked up for
-    // it. A music video keeps its own: it's the only way from its song back to the video.
+    // A song gets the switch once its music video is found (or is playing). Songs, not
+    // music videos, still get it with videos off: it is the manual way to choose one.
     // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
-        song_video_switch(app, ui, header);
+    if look.now_playing.show_video_switch {
+        let has_video = track.has_video();
+        let playing_as = app.playing_as().is_some();
+        let song_video = !has_video && !playing_as && app.song_video().is_some();
+        if super::playback::video_switch_available(has_video, playing_as, song_video, app.jam.active()) {
+            song_video_switch(app, ui, header);
+        }
     }
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
@@ -494,7 +556,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
             ui.disable();
             ui.multiply_opacity(0.45);
         }
-        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
+        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode && !app.no_lyrics() { crate::tr!("player-video-lyrics-off") } else { crate::tr!("player-no-lyrics") })
     });
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
@@ -604,6 +666,21 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
 }
 
+/// The full-screen corner cover, only on the Art tab: every other tab keeps the layout
+/// the cover has outside full screen instead of jumping to the bottom-left card.
+fn fullscreen_corner(fullscreen: bool, wide: bool, art: bool, theme_corner: bool) -> bool {
+    fullscreen && wide && art && theme_corner
+}
+
+/// How far the blocked-lyrics panel has collapsed: 0 for the first two seconds, then an
+/// eased 0→1 over 0.35 s as the video takes the whole view.
+fn blocked_collapse(since: f64, now: f64) -> f32 {
+    const HOLD: f64 = 2.0;
+    const SLIDE: f64 = 0.35;
+    let p = ((now - since - HOLD) / SLIDE).clamp(0.0, 1.0) as f32;
+    p * p * (3.0 - 2.0 * p)
+}
+
 /// What's under the header: the video, or the cover and the panel beside it.
 #[allow(clippy::too_many_arguments)]
 fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
@@ -613,15 +690,40 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
     if let Some(video) = video {
-        // Lyrics beside the video, with the video keeping the rest of the view.
+        // Lyrics beside the video, with the video keeping the rest of the view. Too
+        // narrow to share: the lyrics take the view and the video keeps playing.
         if video_lyrics && app.np_tab == NpTab::Lyrics {
-            let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
-            let split = content.left() + content.width() * share;
-            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
-            let r = Rect::from_min_max(pos2(split, content.top()), content.max);
-            let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            rui.set_clip_rect(r.intersect(ui.clip_rect()));
-            lyrics_panel(app, &mut rui, r, now, false);
+            if content_wide(ui.ctx(), content) {
+                // A blocked song keeps the message beside the video for two seconds, then
+                // fades it while the video slides out to the middle.
+                let blocked_at = egui::Id::unique(("blocked-lyrics-at", video.id.as_str()));
+                let blocked = app.lyrics_blocked();
+                let collapse = if blocked {
+                    let since = ui.ctx().data_mut(|d| d.get_temp::<f64>(blocked_at).unwrap_or_else(|| {
+                        d.insert_temp(blocked_at, now);
+                        now
+                    }));
+                    blocked_collapse(since, now)
+                } else {
+                    ui.ctx().data_mut(|d| d.remove::<f64>(blocked_at));
+                    0.0
+                };
+                if collapse >= 0.999 {
+                    video_stage(app, ui, content, video);
+                } else {
+                    let base = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
+                    let share = base + (1.0 - base) * collapse;
+                    let split = content.left() + content.width() * share;
+                    video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
+                    let r = Rect::from_min_max(pos2(split, content.top()), content.max);
+                    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                    rui.set_clip_rect(r.intersect(ui.clip_rect()));
+                    rui.multiply_opacity(1.0 - collapse);
+                    lyrics_panel(app, &mut rui, r, now, false);
+                }
+            } else {
+                lyrics_panel(app, ui, content, now, true);
+            }
         } else {
             video_stage(app, ui, content, video);
         }
@@ -641,7 +743,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let wide = content_wide(ui.ctx(), content);
     let narrow = !portrait && !wide;
     let corner = wide && layout == Layout::Corner;
-    let fs_corner = wide && app.fullscreen && cs.fullscreen.is_some_and(|f| f.corner_layout);
+    let fs_corner = fullscreen_corner(app.fullscreen, wide, app.np_tab == NpTab::Art, cs.fullscreen.is_some_and(|f| f.corner_layout));
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
@@ -1599,9 +1701,6 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
     }
-    if look.now_playing.video_pill {
-        video_line_pill(app, ui, picture);
-    }
     if side {
         let r = if queue_w > 0.0 { Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
         let mut q = ui.new_child(egui::UiBuilder::new().max_rect(r));
@@ -1687,6 +1786,14 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     seek
 }
 
+/// The pill's bottom in full screen: its normal place, lifted above the controls only
+/// when they overlap it.
+fn fullscreen_pill_bottom(picture_bottom: f32, viewport_bottom: f32, controls: f32) -> f32 {
+    let normal = picture_bottom - 34.0;
+    let safe = viewport_bottom - 160.0 - 16.0;
+    normal + (normal.min(safe) - normal) * controls.clamp(0.0, 1.0)
+}
+
 /// Full screen with just the video, on black, as on YouTube: the song's title and the
 /// controls come up while the pointer moves, and go, the pointer with them, once it has
 /// been still a moment away from them. A click plays or pauses, a double-click leaves.
@@ -1741,6 +1848,8 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     } else if pointer.is_some() {
         ctx.set_cursor_icon(egui::CursorIcon::None);
     }
+    let pill_bottom = fullscreen_pill_bottom(picture.bottom(), rect.bottom(), shown);
+    video_line_pill(app, ui, picture, pill_bottom, now);
     if shown <= 0.02 {
         return;
     }
@@ -1863,54 +1972,161 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
     }
 }
 
-/// The line being sung over the bottom of the video, in a small frosted pill.
-fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
+/// Whether the video pill is the lyric view: only over a full-screen video, and only
+/// while the Lyrics tab is on. In a window the panel shows them; Lyrics off means off.
+fn video_pill_wanted(fullscreen: bool, lyrics: bool, show_video: bool, show_video_lyrics: bool, theme_pill: bool) -> bool {
+    fullscreen && lyrics && show_video && show_video_lyrics && theme_pill
+}
+
+/// The line being sung over the bottom of the video, in a frosted pill.
+fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: f64) {
+    let look = app.look();
+    if !video_pill_wanted(app.fullscreen, app.np_tab == NpTab::Lyrics, app.show_video, app.show_video_lyrics, look.now_playing.video_pill) {
+        return;
+    }
+    if app.lyrics_blocked() {
+        return;
+    }
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-    // As the lyrics panel has it: what's audible, on the listener's timing.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
-    let pill = |size: Vec2| {
-        let r = Rect::from_center_size(pos2(picture.center().x, picture.bottom() - 34.0), size + vec2(24.0, 12.0));
-        if let Some(look) = app.look().app.glass.resume {
-            crate::shader::frost(ui.painter(), r, crate::shader::Frost { look, radius: r.height() / 2.0, opacity: 1.0, fade: 0.0 });
-        }
-        ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
-        r.center() - size / 2.0
+    if lyrics.sync == Sync::None {
+        return;
+    }
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        lyrics.provider.key().hash(&mut h);
+        lyrics.unison.hash(&mut h);
+        app.theme_id.hash(&mut h);
+        app.lyric_prefs.look.hash(&mut h);
+        h.finish()
     };
-    if let Some(line) = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.start + l.dur) {
-        let g = widgets::galley(ui, &line.text, theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
-        ui.painter().galley(pill(g.size()), g, Color32::WHITE);
-        return;
+    if app.video_line.key != key || app.video_line.lines.is_none() {
+        app.video_line.key = key;
+        app.video_line.view.reset();
+        // Keep the size tween: a new source in the same video tweens from where the
+        // last line left it, rather than flashing a minimum-sized pill for one frame.
+        // Keep the songwriters and Unison credit: the renderer appends them after the
+        // last line, and the pill's attribution must carry them too.
+        app.video_line.lines = Some(lyrics.clone());
     }
-    // After the last line, Unison's credit, as the lyrics panel has under it.
-    let Some(c) = &lyrics.unison else { return };
-    if !lyrics.lines.iter().rev().find(|l| !l.instrumental).is_some_and(|l| t >= l.end()) {
-        return;
-    }
-    let parts = karaoke::unison_parts(c);
-    let (color, dim) = (theme::with_alpha(Color32::WHITE, 0.85), theme::with_alpha(Color32::WHITE, 0.55));
-    let parts: Vec<_> = parts.into_iter().map(|(text, url)| (widgets::galley(ui, &text, theme::regular(11.0), color, f32::INFINITY), url)).collect();
-    let mut at = pill(vec2(parts.iter().map(|(g, _)| g.size().x).sum(), parts[0].0.size().y));
-    for (n, (g, url)) in parts.into_iter().enumerate() {
-        let r = Rect::from_min_size(at, g.size());
-        at.x += g.size().x;
-        let mut tint = dim;
-        if let Some(url) = url {
-            let resp = ui.interact(r, ui.scope_id().with(("pill-unison", n)), Sense::click());
-            // Announced as the link it is, as the lyrics panel's are.
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
-            if resp.hovered() {
-                tint = color;
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
-            }
-            if resp.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
+    let id = id.clone();
+    let timing = super::lyrics_time::LyricTiming::of(lyrics);
+    let style = app.lyric_prefs.style(look);
+    let accent = app.accent_color();
+    let playing = app.playing();
+    let full = app.video_line.lines.take().expect("the video pill's lyrics were cached above");
+    let t = super::lyrics_time::lyric_time(app, &id, timing, now);
+    // The renderer shows lyrics slightly ahead of the media clock; gate the pill on the
+    // same time so its fade starts and ends with the line it paints.
+    let shown_t = t + if timing.sync == Sync::Word { karaoke::RICHSYNC_OFFSET } else { karaoke::LINE_OFFSET };
+    let max_w = (picture.width() - 64.0).max(40.0);
+    let max_h = (picture.height() * 0.5).min(160.0).min(bottom - picture.top() - 16.0).max(20.0);
+    // The same line bounds the one-line renderer selects.
+    let active_line = full.lines.iter().enumerate().any(|(i, l)| {
+        let next = full.lines.get(i + 1).map_or(f64::INFINITY, |n| n.start as f64 / 1000.0);
+        let start = l.start as f64 / 1000.0;
+        let end = next.max(start + l.dur as f64 / 1000.0 + 0.05);
+        !l.instrumental && !l.text.trim().is_empty() && shown_t >= start && shown_t < end
+    });
+    let last = full.lines.iter().rev().find(|l| !l.instrumental);
+    let credit = !active_line && full.unison.is_some() && last.is_some_and(|l| shown_t >= l.end() as f64 / 1000.0);
+    let shown = active_line || credit;
+    let alpha = theme::anim_bool(ui.ctx(), "video-line-alpha", shown, 0.2);
+    let size = app.video_line.size.value(now);
+    let size = vec2(size.x.clamp(40.0, max_w), size.y.clamp(20.0, max_h));
+    let pill = Rect::from_min_size(pos2(picture.center().x - size.x / 2.0, bottom - size.y), size);
+    // The whole background fades together: the frosted blur and the dark tint behind
+    // the words. The text keeps its own fade.
+    let bg = (app.video_pill_opacity / 100.0).clamp(0.0, 1.0) * alpha;
+    if bg > 0.01 {
+        if let Some(glass) = look.app.glass.resume {
+            crate::shader::frost(ui.painter(), pill, crate::shader::Frost { look: glass, radius: pill.height() / 2.0, opacity: bg, fade: 0.0 });
         }
-        ui.painter().galley_with_override_text_color(r.min, g, tint);
+        ui.painter().rect_filled(pill, pill.height() / 2.0, theme::shade(0.6 * bg));
     }
+    let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(pill));
+    line_ui.set_clip_rect(pill.intersect(ui.clip_rect()));
+    line_ui.multiply_opacity(alpha);
+    let content = Rect::from_center_size(pill.center(), vec2((max_w - 24.0).max(1.0), (max_h - 12.0).max(1.0)));
+    let frame = karaoke::Frame {
+        lyrics: &full,
+        key,
+        roman: Vec::new(),
+        trans: Vec::new(),
+        t,
+        playing,
+        now,
+        rect: content,
+        style,
+        accent,
+        centered: true,
+        own: karaoke::Own {
+            scale: 1.0,
+            weight: Some(crate::preset::Weight::Semibold),
+            deco_scale: 1.0,
+            size: Some(app.video_lyric_size),
+            anchor: Some(0.5),
+            padding: Some(0.0),
+            ink: Some(Color32::WHITE),
+            follow: false,
+            active_row: false,
+        },
+        fullscreen: false,
+        glass_chip: None,
+        quick_scroll: false,
+        soft: false,
+        one_line: true,
+    };
+    let mut view = std::mem::take(&mut app.video_line.view);
+    let out = view.show(&mut line_ui, frame);
+    app.video_line.view = view;
+    let credit_draw = credit && out.active_h <= 0.0;
+    let credit_alpha = theme::anim_bool(ui.ctx(), "video-line-credit", credit_draw, 0.2);
+    let mut credit_target = None;
+    if credit_draw {
+        let parts: Vec<_> = karaoke::unison_parts(full.unison.as_ref().unwrap())
+            .into_iter()
+            .map(|(text, url)| (widgets::galley(ui, &text, theme::regular(11.0), Color32::WHITE, f32::INFINITY), url))
+            .collect();
+        let w: f32 = parts.iter().map(|(g, _)| g.size().x).sum();
+        let h = parts.iter().map(|(g, _)| g.size().y).fold(0.0, f32::max);
+        credit_target = Some(vec2((w + 24.0).min(max_w), (h + 12.0).min(max_h)));
+        let mut at = pos2(pill.center().x - w / 2.0, pill.center().y - h / 2.0);
+        for (n, (g, url)) in parts.into_iter().enumerate() {
+            let r = Rect::from_min_size(at, g.size());
+            at.x += g.size().x;
+            let color = theme::with_alpha(Color32::WHITE, 0.85 * credit_alpha);
+            let dim = theme::with_alpha(Color32::WHITE, 0.55 * credit_alpha);
+            let mut tint = dim;
+            if let Some(url) = url {
+                let resp = line_ui.interact(r, line_ui.scope_id().with(("video-line-unison", n)), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
+                if resp.hovered() {
+                    tint = color;
+                    line_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    line_ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
+                }
+                if resp.clicked() {
+                    line_ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
+            line_ui.painter().galley_with_override_text_color(r.min, g, tint);
+        }
+    }
+    let target = if out.active_h > 0.0 {
+        vec2((out.active_w + 24.0).clamp(40.0, max_w), (out.active_h + 12.0).clamp(20.0, max_h))
+    } else if let Some(credit) = credit_target {
+        credit
+    } else {
+        size
+    };
+    app.video_line.size.set_target(target, now);
+    if out.animating || now - app.video_line.size.start < PILL_TWEEN || credit_alpha > 0.01 && credit_alpha < 0.99 {
+        super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
+    }
+    app.video_line.lines = Some(full);
 }
 
 /// A new frame into a texture that's shown frame after frame. The same size, it's written
@@ -2125,6 +2341,13 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
 // ------------------------------------------------------------------ lyrics
 
 fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool) {
+    if app.lyrics_blocked() {
+        ui.add_space(rect.height() * 0.4);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new(crate::tr!("player-lyrics-video-unavailable")).font(theme::semibold(20.0)).color(theme::text_dim()));
+        });
+        return;
+    }
     // Lent out for the frame rather than cloned (the drawing needs `app` mutably).
     let Some((id, set)) = app.lyrics.take() else {
         ui.add_space(rect.height() * 0.35);
@@ -2198,10 +2421,8 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let accent = app.accent_color();
     let centered = narrow;
     let playing = app.playing();
-    // Audible position: the device plays what the player hands it a buffer later.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
-    let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
+    let timing = super::lyrics_time::LyricTiming::of(lyrics);
+    let t = super::lyrics_time::lyric_time(app, id, timing, now);
     let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
@@ -2224,14 +2445,14 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
-    let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false };
+    let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false, one_line: false };
     // The view lives in `app`; the frame borrows `app` for decorations, so swap it out.
     let mut view = std::mem::take(&mut app.lyric_view);
-    let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0 } } else { view.show(ui, frame) };
+    let out = if karaoke::dev_off("view") { karaoke::Out { seek: None, animating: true, user_scrolling: false, active_h: 0.0, active_w: 0.0 } } else { view.show(ui, frame) };
     app.lyric_view = view;
     if let Some(s) = out.seek {
         // The line's time on the player's clock: `t` above, the other way round.
-        let at = s + app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
+        let at = super::lyrics_time::seek_time(app, id, timing, s);
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
     if out.animating && !app.window_hidden {
@@ -2614,8 +2835,40 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_portrait, lyrics_panel_wanted, overwrite};
+    use super::{PillSize, blocked_collapse, fullscreen_corner, fullscreen_pill_bottom, is_portrait, lyrics_panel_wanted, overwrite, video_pill_wanted};
     use egui::{Vec2, vec2};
+
+    #[test]
+    fn the_fullscreen_corner_cover_is_only_for_art() {
+        // Art keeps the theme's corner card; every other tab keeps the large cover.
+        assert!(fullscreen_corner(true, true, true, true));
+        assert!(!fullscreen_corner(true, true, false, true));
+        assert!(!fullscreen_corner(false, true, true, true));
+        assert!(!fullscreen_corner(true, false, true, true));
+    }
+
+    #[test]
+    fn the_video_pill_is_only_for_fullscreen_lyrics() {
+        assert!(video_pill_wanted(true, true, true, true, true));
+        // In a window the lyrics panel shows them, not the pill.
+        assert!(!video_pill_wanted(false, true, true, true, true));
+        // Lyrics off means off, in full screen too.
+        assert!(!video_pill_wanted(true, false, true, true, true));
+        assert!(!video_pill_wanted(true, true, false, true, true));
+        assert!(!video_pill_wanted(true, true, true, false, true));
+        assert!(!video_pill_wanted(true, true, true, true, false));
+    }
+
+    #[test]
+    fn a_blocked_lyrics_panel_holds_then_collapses() {
+        // Two seconds with the message, then a 0.35 s eased slide to the video alone.
+        assert_eq!(blocked_collapse(10.0, 11.999), 0.0);
+        assert_eq!(blocked_collapse(10.0, 12.0), 0.0);
+        let mid = blocked_collapse(10.0, 12.175);
+        assert!(mid > 0.0 && mid < 1.0, "{mid}");
+        assert_eq!(blocked_collapse(10.0, 12.35), 1.0);
+        assert_eq!(blocked_collapse(10.0, 20.0), 1.0);
+    }
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
     /// player bar taken off. Snapped sizes leave out a 48-point taskbar.
@@ -2696,5 +2949,24 @@ mod tests {
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));
+    }
+
+    #[test]
+    fn pill_size_overshoots_then_settles() {
+        let mut s = PillSize::default();
+        s.set_target(vec2(100.0, 40.0), 0.0);
+        assert_eq!(s.value(0.0), vec2(100.0, 40.0));
+        s.set_target(vec2(200.0, 60.0), 1.0);
+        assert!(s.value(1.1).x > 100.0);
+        assert_eq!(s.value(1.35), vec2(200.0, 60.0));
+    }
+
+    #[test]
+    fn the_full_screen_pill_lifts_only_when_the_controls_overlap_it() {
+        // Normal bottom already above the controls' top: no movement.
+        assert_eq!(fullscreen_pill_bottom(700.0, 1000.0, 1.0), 666.0);
+        // Normal bottom below it: lift to 16 px above the gradient, animated by `controls`.
+        assert!((fullscreen_pill_bottom(1000.0, 1000.0, 1.0) - 824.0).abs() < 0.01);
+        assert!((fullscreen_pill_bottom(1000.0, 1000.0, 0.0) - 966.0).abs() < 0.01);
     }
 }

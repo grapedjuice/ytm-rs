@@ -20,7 +20,6 @@ player-loading-related = 正在載入相關內容…
 player-no-related = 這首歌沒有相關內容
 player-related-load-failed = 無法載入相關音樂
 player-no-lyrics = 沒有歌詞
-player-video-lyrics = 歌詞是跟著歌曲走的：請切換到歌曲
 player-loading-lyrics = 正在載入歌詞…
 player-resume-autoscroll = 繼續自動捲動
 player-lyrics-unsynced = 這些歌詞沒有對時

@@ -14,7 +14,6 @@ player-fit-video = Ajuster à l’écran
 player-fill-video = Remplir l’écran
 player-comments = Commentaires
 player-no-lyrics = Pas de paroles pour ce titre
-player-video-lyrics = Les paroles sont synchronisées avec le titre audio. Passez à Titre.
 player-loading-lyrics = Chargement des paroles…
 player-resume-autoscroll = Reprendre le défilement automatique
 player-lyrics-unsynced = Ces paroles ne sont pas synchronisées

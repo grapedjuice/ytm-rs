@@ -17,7 +17,6 @@ player-fit-video = Sesuaikan dengan layar
 player-fill-video = Penuhi layar
 player-comments = Komentar
 player-no-lyrics = Lagu ini tidak memiliki lirik
-player-video-lyrics = Lirik disinkronkan dengan lagunya: pindah ke Lagu
 player-loading-lyrics = Memuat lirik…
 player-resume-autoscroll = Lanjutkan gulir otomatis
 player-lyrics-unsynced = Lirik ini tidak disinkronkan

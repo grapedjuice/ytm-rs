@@ -2702,6 +2702,46 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-video-mode-carry"), Some(tr!("settings-video-mode-carry-desc")), |ui| {
+            toggle(ui, &mut app.video_mode_carry, tr!("settings-video-mode-carry"));
+        });
+        divider(ui);
+        ui.add_enabled_ui(app.show_video, |ui| {
+            setting_row(ui, tr!("settings-show-video-lyrics"), Some(tr!("settings-show-video-lyrics-desc")), |ui| {
+                if toggle(ui, &mut app.show_video_lyrics, tr!("settings-show-video-lyrics")).changed() && app.show_video_lyrics {
+                    app.request_segments();
+                }
+            });
+            divider(ui);
+            ui.add_enabled_ui(app.show_video_lyrics, |ui| {
+                setting_row_wide(ui, tr!("settings-video-lyrics-size"), Some(tr!("settings-video-lyrics-size-desc")), SLIDER_W, |ui| {
+                    let (lo, hi, step) = super::nowplaying::VIDEO_LYRIC_SIZE_RANGE;
+                    step_slider_home(
+                        ui,
+                        &mut app.video_lyric_size,
+                        (lo, hi, step),
+                        Some(lo),
+                        Some(super::nowplaying::VIDEO_LYRIC_SIZE_DEFAULT),
+                        |v| format!("{} px", v.round() as u32),
+                        tr!("settings-video-lyrics-size"),
+                    );
+                });
+                divider(ui);
+                setting_row_wide(ui, tr!("settings-video-pill-opacity"), Some(tr!("settings-video-pill-opacity-desc")), SLIDER_W, |ui| {
+                    let (lo, hi, step) = super::nowplaying::VIDEO_PILL_OPACITY_RANGE;
+                    step_slider_home(
+                        ui,
+                        &mut app.video_pill_opacity,
+                        (lo, hi, step),
+                        Some(lo),
+                        Some(super::nowplaying::VIDEO_PILL_OPACITY_DEFAULT),
+                        |v| format!("{}%", v.round() as u32),
+                        tr!("settings-video-pill-opacity"),
+                    );
+                });
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-video-quality"), Some(tr!("settings-video-quality-desc")), |ui| {
             let label = |h: u32| format!("{h}p");
             let btn = dropdown_button(ui, &label(app.video_quality), 120.0, tr!("settings-video-quality"));
@@ -3017,7 +3057,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             app.lyric_prefs.share();
         }
         if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
-            app.backend.request(crate::backend::Req::Lyrics(track));
+            app.request_lyrics(track);
         }
         ui.add_space(6.0);
     });

@@ -8,11 +8,74 @@ use std::time::Duration;
 use crate::audio::AudioCmd;
 use crate::backend::{self, Req};
 use crate::link::Link;
-use crate::lyrics::Lyrics;
+use crate::lyrics::{Lyrics, Sync};
 use crate::model::Track;
 
+use super::lyrics_time::{blocked, switch_song_to_video, switch_video_to_song};
 use super::queue::QueueFill;
-use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs, widgets};
+use super::{App, PendingSwitchSeek, PlayingAs, Repeat, Session, Sleep, SongLength, StagedNext, VideoTimeline, jam, lyric_prefs, widgets};
+
+/// A later effective length this close to the one already corrected is not asked again:
+/// stream durations jitter, and a correction is a full lyrics request. Matches the 3 s
+/// change the correction itself treats as material.
+const CORRECTION_SETTLED: f64 = 3.0;
+
+/// The one-shot corrected lyrics request a video's non-song timeline can prompt. It is
+/// serialized: a request is sent only after the previous lyrics answer arrived, and a
+/// source already synced is never asked again.
+#[derive(Default)]
+pub(super) struct Correction {
+    /// The content duration the current (or last) request asked with.
+    request_content: Option<u32>,
+    in_flight: bool,
+    /// The content of the last correction sent.
+    used: Option<u32>,
+    /// Identifies the request whose answer is still wanted; earlier answers are stale.
+    round: u64,
+}
+
+impl Correction {
+    /// A lyrics request went out with `content` (the video's effective length, if known).
+    /// The returned round goes with it and is the only answer `answered` accepts.
+    pub(super) fn sent(&mut self, content: Option<u32>) -> u64 {
+        self.round += 1;
+        self.request_content = content;
+        self.in_flight = true;
+        self.used = None;
+        self.round
+    }
+
+    /// Its answer arrived. `false` for an answer to a request a later one superseded.
+    pub(super) fn answered(&mut self, round: u64) -> bool {
+        if round != self.round {
+            return false;
+        }
+        self.in_flight = false;
+        true
+    }
+
+    /// The content duration to correct to, when the answer brought no synced source and
+    /// the effective length is materially different from what was asked.
+    pub(super) fn wanted(&self, effective: f64, raw: Option<u32>, has_synced: bool) -> Option<u32> {
+        if self.in_flight || has_synced {
+            return None;
+        }
+        if self.used.is_some_and(|used| (effective - f64::from(used)).abs() <= CORRECTION_SETTLED) {
+            return None;
+        }
+        let requested = self.request_content.or(raw)?;
+        ((effective - f64::from(requested)).abs() > 3.0).then(|| effective.round().max(0.0) as u32)
+    }
+
+    /// A correction with `content` was sent; returns its round.
+    pub(super) fn corrected(&mut self, content: u32) -> u64 {
+        self.round += 1;
+        self.used = Some(content);
+        self.request_content = Some(content);
+        self.in_flight = true;
+        self.round
+    }
+}
 
 enum Start {
     Usual,
@@ -117,27 +180,48 @@ impl App {
         if self.playing_as().is_none() {
             return;
         }
-        let at = shifted(self.current_at(), -self.video_offset());
+        let song_pos = self.current_at().as_secs_f64();
+        let from_video = self.playing_track().is_some_and(|t| t.has_video());
+        let to_video = self.current().is_some_and(|t| t.has_video());
+        let offset_ms = self.video_offset();
+        let (at, pending, video_id) = if from_video {
+            (self.video_to_song_at(self.current_at()), false, None)
+        } else if to_video {
+            let Some(video) = self.current().cloned() else { return };
+            let (at, pending) = self.song_to_video_at(self.current_at(), &video, offset_ms);
+            (at, pending, Some(video.id))
+        } else {
+            (shifted(self.current_at(), -offset_ms), false, None)
+        };
         self.playing_as = None;
+        self.video_mode = !from_video && to_video;
         if self.playing() || self.buffering {
             self.play_current_at(at, false);
         } else {
             self.resume_at = Some(at);
         }
+        let pending = pending && self.segments_for_video();
+        self.pending_switch_seek = video_id.filter(|_| pending).map(|video_id| PendingSwitchSeek { video_id, song_pos, pair_offset_ms: offset_ms });
     }
 
     pub(super) fn allows_song_versions(&self) -> bool {
         self.play_songs && !self.show_video && !self.jam.active()
     }
 
-    fn wants_song_version(&self, t: &Track) -> bool {
-        self.allows_song_versions() && t.music_video
+    /// Whether queue playback should prefer video versions: the picture is on, or the
+    /// last play was a video and the listener keeps video versions going.
+    pub(super) fn in_video_mode(&self) -> bool {
+        queue_video_mode(self.video_mode_carry, self.show_video, self.video_mode, self.jam.active())
+    }
+
+    fn wants_song_version(&self, t: &Track, force: bool) -> bool {
+        song_version_wanted(self.play_songs, self.show_video, self.jam.active(), t.music_video, force)
     }
 
     /// `t`, when it's a music video to play as its song version. Not in a jam: everyone
     /// there plays the host's exact upload at the host's position.
     pub(super) fn song_of(&self, t: &Track) -> Option<Track> {
-        self.wants_song_version(t).then(|| t.clone())
+        self.wants_song_version(t, false).then(|| t.clone())
     }
 
     pub(super) fn playing(&self) -> bool {
@@ -284,7 +368,8 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        self.prepare_timeline(&shown);
+        self.request_lyrics(shown);
     }
 
     /// Ask for the queue YouTube Music keeps across devices when the app starts and
@@ -335,7 +420,8 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        self.prepare_timeline(track);
+        self.request_lyrics(track.clone());
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -454,7 +540,8 @@ impl App {
     }
 
     /// The video on show, when one is: the music video playing, or the one picked on a
-    /// song's switch. Lyrics are timed to the song, so they don't go with it.
+    /// song's switch. Its lyrics follow the video's non-song timeline when the segments
+    /// are known; otherwise they stay timed to the song.
     pub(super) fn shown_video(&self) -> Option<&Track> {
         let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active())?;
         (self.show_video || self.playing_as().is_some()).then_some(t)
@@ -473,23 +560,45 @@ impl App {
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
         let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
-        if !self.music_videos.contains_key(&t.id) {
-            let t = t.clone();
-            if self.music_videos.len() >= 1000 {
-                self.music_videos.clear();
-            }
-            if let Some(id) = &t.stands_for {
-                // A video liked on YouTube, listed as its matched song: that video is its own.
-                let video = Track { id: id.clone(), video: true, stands_for: None, ..t.clone() };
-                self.music_videos.insert(t.id, Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
-            } else {
-                self.music_videos.insert(t.id.clone(), None);
-                self.backend.request(Req::MusicVideo(t));
-                return None;
-            }
-        }
-        let found = self.current().and_then(|t| self.music_videos.get(&t.id))?.as_ref()?;
+        // Artist "Top songs" rows have no length column. The search needs one, so wait
+        // for the stream's rather than caching "no video" for a lookup that never ran.
+        let t = video_lookup_track(t, self.audio.status.stream_duration(self.generation))?;
+        self.request_music_video(t.clone());
+        let found = self.music_videos.get(&t.id)?.as_ref()?;
         (!(self.hide_explicit && found.video.explicit)).then_some(found)
+    }
+
+    /// In video mode, find the current song's video even when now playing is closed, so
+    /// it can take over as soon as its length is known.
+    pub(super) fn ensure_current_video(&mut self) {
+        if !self.in_video_mode() || self.playing_track().is_some_and(|t| t.has_video()) {
+            return;
+        }
+        let Some(track) = self.current().cloned() else { return };
+        if self.music_videos.contains_key(&track.id) {
+            return;
+        }
+        if let Some(track) = video_lookup_track(&track, self.audio.status.stream_duration(self.generation)) {
+            self.request_music_video(track);
+        }
+    }
+
+    /// Ask for (or reuse) a song's music video. A video liked on YouTube and listed as
+    /// its matched song needs no lookup.
+    fn request_music_video(&mut self, track: Track) {
+        if self.music_videos.contains_key(&track.id) {
+            return;
+        }
+        if self.music_videos.len() >= 1000 {
+            self.music_videos.clear();
+        }
+        if let Some(id) = &track.stands_for {
+            let video = Track { id: id.clone(), video: true, stands_for: None, ..track.clone() };
+            self.music_videos.insert(track.id, Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
+        } else {
+            self.music_videos.insert(track.id.clone(), None);
+            self.backend.request(Req::MusicVideo(track));
+        }
     }
 
     /// Where the current track is: where it's to start from when it's waiting to (a
@@ -499,14 +608,44 @@ impl App {
     }
 
     /// How far the music video playing for the current song runs ahead of the song.
-    fn video_offset(&self) -> i64 {
+    pub(super) fn video_offset(&self) -> i64 {
         let (Some(song), Some(video)) = (self.current(), self.playing_as()) else { return 0 };
         self.music_videos.get(&song.id).and_then(Option::as_ref).filter(|m| m.video.id == video.id).map_or(0, |m| m.offset_ms)
     }
 
+    /// The target video's non-song timeline from its cached segments, when they are known.
+    fn version_timeline(&self, video: &Track) -> Option<VideoTimeline> {
+        let segments = self.segment_cache.get(&video.id)?;
+        // A video liked on YouTube and listed as its matched song carries the song's row
+        // length; that must not become the upload's length.
+        let listed_is_playing = !self.current().is_some_and(|t| t.stands_for.as_deref() == Some(video.id.as_str()));
+        super::build_video_timeline(&video.id, Some(segments), None, video.duration.map(f64::from), listed_is_playing)
+    }
+
+    /// A video position as the song position to continue from, through the playing
+    /// video's timeline when it is known, else the Premium pair's offset.
+    fn video_to_song_at(&self, pos: Duration) -> Duration {
+        if let Some(id) = self.playing_id()
+            && let Some(vt) = self.video_timeline_for(id)
+        {
+            return Duration::from_secs_f64(switch_video_to_song(pos.as_secs_f64(), &vt.blocks, self.video_offset()));
+        }
+        shifted(pos, -self.video_offset())
+    }
+
+    /// A song position as the target video's position. `true` when the target's timeline
+    /// is not cached and the caller should correct once its segments arrive.
+    fn song_to_video_at(&self, pos: Duration, video: &Track, offset_ms: i64) -> (Duration, bool) {
+        match self.version_timeline(video) {
+            Some(vt) => (Duration::from_secs_f64(switch_song_to_video(pos.as_secs_f64(), &vt.blocks, vt.duration, offset_ms)), false),
+            None => (shifted(pos, offset_ms), true),
+        }
+    }
+
     /// From its video to its song version, at about the same place.
     pub(super) fn play_song_version(&mut self) {
-        let at = self.audio.status.position();
+        let at = self.video_to_song_at(self.current_at());
+        self.video_mode = false;
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
@@ -523,13 +662,19 @@ impl App {
         }
         let Some(found) = self.song_video().cloned() else { return };
         let Some(listed) = self.current_id().map(str::to_owned) else { return };
-        let at = shifted(self.current_at(), found.offset_ms);
+        let song_pos = self.current_at().as_secs_f64();
+        let (at, pending) = self.song_to_video_at(self.current_at(), &found.video, found.offset_ms);
+        let video_id = found.video.id.clone();
+        let offset_ms = found.offset_ms;
         self.playing_as = Some(PlayingAs { generation: self.generation, listed, song: found.video });
+        self.video_mode = true;
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
             self.resume_at = Some(at);
         }
+        let pending = pending && self.segments_for_video();
+        self.pending_switch_seek = pending.then_some(PendingSwitchSeek { video_id, song_pos, pair_offset_ms: offset_ms });
     }
 
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
@@ -550,9 +695,21 @@ impl App {
         // Picking up mid-song (a resume, a download that broke off): the position is the
         // song version's when one was playing, so that goes on; a music video stays one.
         // Likewise a song's music video.
-        let carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        let mut carried = carry_stand_in(kept, at.is_zero(), swap, self.resume_at.is_some(), self.jam.active()).then(|| self.playing_as().cloned()).flatten();
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
-        let from = linked.unwrap_or(at);
+        let mut from = linked.unwrap_or(at);
+        // Video mode carries to the queue: a song with a known video starts as that video.
+        if carried.is_none() && !swap && !kept && !track.has_video() && self.in_video_mode()
+            && let Some(mv) = self.music_videos.get(&track.id).cloned().flatten().filter(|m| !(self.hide_explicit && m.video.explicit))
+        {
+            let song_pos = from.as_secs_f64();
+            let (video_at, pending) = self.song_to_video_at(from, &mv.video, mv.offset_ms);
+            from = video_at;
+            if pending && self.segments_for_video() {
+                self.pending_switch_seek = Some(PendingSwitchSeek { video_id: mv.video.id.clone(), song_pos, pair_offset_ms: mv.offset_ms });
+            }
+            carried = Some(mv.video);
+        }
         self.queue.started();
         self.clear_staged();
         self.resume_at = None;
@@ -570,6 +727,7 @@ impl App {
         }
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         let shown = carried.clone().unwrap_or_else(|| track.clone());
+        self.video_mode = shown.has_video();
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over.
@@ -579,7 +737,7 @@ impl App {
         self.seek_drag = None;
         // A carried song version goes with its music video, which plays if the song won't.
         // A kept row uses the current preference even when its play starts partway in.
-        let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of(&track) } else { None };
+        let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.wants_song_version(&track, swap).then(|| track.clone()) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
@@ -631,13 +789,120 @@ impl App {
 
     /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
+        if self.pending_switch_seek.as_ref().is_none_or(|p| p.video_id != playing.id) {
+            self.pending_switch_seek = None;
+        }
         self.lyrics = None;
         self.lyrics_extras = None;
         self.extras_asked = None;
         self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
-        self.segments = None;
+        self.prepare_timeline(&playing);
+        self.request_lyrics(playing);
         self.request_segments();
+    }
+
+    /// Put the cached segments and the playing video's timeline back before its lyrics
+    /// are asked for, so a cached effective length goes with the request at once.
+    pub(super) fn prepare_timeline(&mut self, track: &Track) {
+        self.video_timeline = None;
+        self.segments = self.segment_cache.get(&track.id).map(|s| (track.id.clone(), s.clone()));
+        self.ensure_video_timeline();
+    }
+
+    /// Ask for `track`'s lyrics, with the video's content duration when its timeline is
+    /// known.
+    pub(super) fn request_lyrics(&mut self, track: Track) {
+        let content = self.video_timeline.as_ref().filter(|v| v.id == track.id).map(|v| v.effective.round().max(0.0) as u32);
+        let round = self.lyrics_correction.sent(content);
+        self.backend.request(Req::Lyrics { track, content_duration: content, round });
+    }
+
+    /// Whether the lyrics held for the playing song include a synced source.
+    fn has_synced_lyrics(&self) -> bool {
+        let Some((id, set)) = self.lyrics.as_ref() else { return false };
+        self.playing_id() == Some(id.as_str()) && set.sources.iter().any(|l| l.sync != Sync::None)
+    }
+
+    /// One corrected lyrics request, after the first answer, when a playing video's
+    /// timeline says its song is materially shorter than the length the lookup used.
+    pub(super) fn maybe_correct_lyrics(&mut self) {
+        let Some(track) = self.playing_track().cloned() else { return };
+        if !track.has_video() {
+            return;
+        }
+        let Some(id) = self.playing_id().map(str::to_owned) else { return };
+        let Some(effective) = self.video_timeline_for(&id).map(|v| v.effective) else { return };
+        let has_synced = self.has_synced_lyrics();
+        let raw = correction_baseline(track.duration, self.audio.status.stream_duration(self.generation));
+        let Some(content) = self.lyrics_correction.wanted(effective, raw, has_synced) else { return };
+        let round = self.lyrics_correction.corrected(content);
+        log::info!("lyrics: asking again for {id} at {content} s of song (video has {effective:.1} s)");
+        self.backend.request(Req::Lyrics { track, content_duration: Some(content), round });
+    }
+
+    /// The paired song already in state, when the playing music video stands in for it.
+    fn paired_song_length(&self, video_id: &str) -> Option<u32> {
+        self.playing_as()
+            .filter(|t| t.id == video_id)
+            .and_then(|_| self.current())
+            .filter(|t| !t.has_video())
+            .and_then(|t| t.duration)
+    }
+
+    /// Whether the shown lyrics cannot belong to the playing video: the video's song
+    /// content and the released song's known length differ by more than 5 s. A failed
+    /// segment request, an unknown length, and video-timed or unsynced sources all fail
+    /// open. Alignment is decoupled from the pill setting: segments fetched for skipping
+    /// also time the panel, so the gate runs there too.
+    pub(super) fn lyrics_blocked(&self) -> bool {
+        if !self.playing_track().is_some_and(|t| t.has_video()) {
+            return false;
+        }
+        let Some((id, set)) = self.lyrics.as_ref() else { return false };
+        if self.playing_id() != Some(id.as_str()) {
+            return false;
+        }
+        let Some(lyrics) = self.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return false };
+        let Some(vt) = self.video_timeline_for(id) else { return false };
+        let looked_up = match self.song_lengths.get(id) {
+            Some(SongLength::Found(d)) => Some(*d),
+            _ => None,
+        };
+        let actual = self.paired_song_length(id).or(looked_up);
+        blocked(vt.effective, actual, lyrics.provider.is_video_timed(), lyrics.sync != Sync::None)
+    }
+
+    /// Apply a Song→Video switch's one corrective seek once its timeline and stream are
+    /// ready. The pending state stays until then, so a buffering start or a late segment
+    /// answer cannot silently drop it.
+    pub(super) fn apply_pending_switch_seek(&mut self) {
+        let Some(pending) = self.pending_switch_seek.as_ref() else { return };
+        // Nothing will fetch the timeline: the switch already started on the pair offset.
+        if !self.segments_for_video() {
+            self.pending_switch_seek = None;
+            return;
+        }
+        let (id, song_pos, pair_offset_ms) = (pending.video_id.clone(), pending.song_pos, pending.pair_offset_ms);
+        let target = self.video_timeline_for(&id).map(|vt| switch_song_to_video(song_pos, &vt.blocks, vt.duration, pair_offset_ms));
+        let has_timeline = target.is_some();
+        let target = target.unwrap_or(0.0);
+        let resume = self.resume_at.map(|d| d.as_secs_f64());
+        let started = self.audio.status.started(self.generation);
+        let current = self.audio.status.position().as_secs_f64();
+        match switch_seek(target, current, resume, started, has_timeline) {
+            SwitchSeek::Wait => {}
+            SwitchSeek::Done => self.pending_switch_seek = None,
+            SwitchSeek::Resume(at) => {
+                let at = Duration::from_secs_f64(at);
+                self.resume_at = Some(at);
+                self.audio.status.position_ms.store(at.as_millis() as u64, Ordering::Relaxed);
+                self.pending_switch_seek = None;
+            }
+            SwitchSeek::Seek(at) => {
+                self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(at)));
+                self.pending_switch_seek = None;
+            }
+        }
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -745,7 +1010,7 @@ impl App {
             && !self.jam.guest()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
-            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song);
+            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t, false) == staged.want_song);
         if !matches {
             self.clear_staged();
         }
@@ -899,14 +1164,43 @@ impl App {
         self.backend.set_hide_explicit(self.hide_explicit, self.restricted_mode);
     }
 
-    /// Ask SponsorBlock about the playing song, when that's switched on.
+    /// Ask SponsorBlock about the playing song, when that's switched on or the video
+    /// lyrics need its intro marker.
     pub(super) fn request_segments(&mut self) {
-        if !self.sponsorblock || self.segments.is_some() {
+        let wanted = segments_wanted(self.sponsorblock, self.show_video_lyrics, self.playing_track().is_some_and(|t| t.has_video()));
+        if !wanted {
+            return;
+        }
+        // Sought alongside the segments; a cached list still needs the song's length.
+        self.request_song_length();
+        if self.segments.is_some() {
             return;
         }
         // What plays: a song version's segments are its own.
         let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
         self.backend.request(Req::Segments { video_id });
+    }
+
+    /// Ask for the released song's length behind a playing music video, once, so the
+    /// lyric gate can compare it with the video's content length, even when only the
+    /// panel (not the pill) shows the lyrics. Other tracks need none.
+    fn request_song_length(&mut self) {
+        let Some(track) = self.playing_track().cloned() else { return };
+        if !track.has_video() || !track.music_video || self.song_lengths.contains_key(&track.id) {
+            return;
+        }
+        // Like the segment cache: a long session does not keep every video's answer.
+        if self.song_lengths.len() >= 1000 {
+            self.song_lengths.clear();
+        }
+        self.song_lengths.insert(track.id.clone(), SongLength::Pending);
+        self.backend.request(Req::SongLength { video: track });
+    }
+
+    /// Whether a video that is about to play will have its segments fetched, so a
+    /// switch's corrective seek is worth keeping.
+    fn segments_for_video(&self) -> bool {
+        self.sponsorblock || self.show_video_lyrics
     }
 
     /// Jump over a SponsorBlock segment once playback is inside it; one that runs to the
@@ -926,7 +1220,8 @@ impl App {
         let pos = self.audio.status.position().as_secs_f64();
         // Not one an A-B loop starts in: picked to be heard, and skipped it'd only go back there.
         let from = self.ab_stretch().map(|(start, _)| start);
-        let mut segs = segs.iter().filter(|s| s.fits(duration) && !from.is_some_and(|a| a >= s.start && a < s.end));
+        let intro = crate::sponsorblock::music_start(segs, duration);
+        let mut segs = segs.iter().filter(|s| crate::sponsorblock::should_skip(s, duration, from));
         let Some(seg) = segs.clone().find(|s| pos >= s.start && pos < s.end - 0.3).copied() else {
             // Wake up for the next one even when nothing else repaints.
             if let Some(next) = segs.find(|s| s.start > pos) {
@@ -935,28 +1230,33 @@ impl App {
             return;
         };
         self.segment_skipped = now;
-        log::info!("sponsorblock: skipping {:.1}–{:.1} s", seg.start, seg.end);
+        let target = crate::sponsorblock::seek_target(&seg, intro);
+        log::info!("sponsorblock: skipping {:.1}–{:.1} s", seg.start, target);
         match self.ab_stretch() {
             // With A-B repeat, a skip to its end or past goes back to its start, as reaching
             // the end would; any other stays in the song, which doesn't finish while it loops.
-            Some((start, end)) if pos >= end || seg.end >= end => self.loop_back(start),
-            None if seg.end >= duration - 1.0 => {
+            Some((start, end)) if pos >= end || target >= end => self.loop_back(start),
+            None if target >= duration - 1.0 => {
                 if self.repeats_one() {
                     self.play_current();
                 } else {
                     self.next();
                 }
             }
-            _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
+            _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(target))),
         }
     }
 
     /// Fetch whatever plays after the current track so skipping is instant.
-    pub(super) fn prefetch_next(&self) {
-        if let Some(t) = self.queue.upcoming()
-            && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
-        {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
+    pub(super) fn prefetch_next(&mut self) {
+        let Some(t) = self.queue.upcoming().cloned() else { return };
+        if self.staged.as_ref().is_none_or(|s| s.track.id != t.id) {
+            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(&t) });
+        }
+        // In video mode the next song's video is looked up now, so it can start as the
+        // video without a song-version flash.
+        if self.in_video_mode() && !t.has_video() && t.duration.is_some() {
+            self.request_music_video(t.clone());
         }
     }
 
@@ -1014,6 +1314,7 @@ impl App {
     }
 
     pub(super) fn seek_to(&mut self, at: Duration) {
+        self.pending_switch_seek = None;
         self.seek_wheel_seeked(at.as_secs_f32());
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
@@ -1063,7 +1364,228 @@ impl App {
     }
 }
 
+/// The track to find a music video for: a row with no length gets the stream's once it is
+/// known. `None` while neither is known, so the caller can wait instead of caching a
+/// failed lookup.
+fn video_lookup_track(track: &Track, stream: Option<Duration>) -> Option<Track> {
+    let duration = track.duration.or_else(|| stream.map(|d| d.as_secs() as u32))?;
+    Some(Track { duration: Some(duration), ..track.clone() })
+}
+
+/// Whether a music video's song version is wanted: automatically with "Play songs, not
+/// music videos" and no picture, or when the listener picks Song on the switch (`force`).
+fn song_version_wanted(play_songs: bool, show_video: bool, jam: bool, music_video: bool, force: bool) -> bool {
+    !jam && music_video && (force || (play_songs && !show_video))
+}
+
+/// Whether a queued song should also play as its video: only with the setting on, while
+/// the picture is on, or after a video played. Off by default, so queue behavior is
+/// unchanged until the listener turns it on.
+fn queue_video_mode(enabled: bool, show_video: bool, video_mode: bool, jam: bool) -> bool {
+    enabled && !jam && (show_video || video_mode)
+}
+
+/// Whether the stand-in for the current track carries into this play. A fresh play from
+/// 0:00 drops it; a resume keeps it, even at 0:00 (a paused Song/Video switch).
+fn carry_stand_in(kept: bool, at_zero: bool, swap: bool, paused: bool, jam: bool) -> bool {
+    !kept && !(at_zero && !swap && !paused) && !jam
+}
+
+/// Whether the header can offer Song/Video: a video, a song version standing in for one,
+/// or a song whose music video was found.
+pub(super) fn video_switch_available(has_video: bool, playing_as: bool, song_video: bool, jam: bool) -> bool {
+    !jam && (has_video || playing_as || song_video)
+}
+
+/// The length the initial lyrics search actually used, for the correction's baseline:
+/// the row's, else the stream's once it is known.
+fn correction_baseline(row: Option<u32>, stream: Option<Duration>) -> Option<u32> {
+    row.or_else(|| stream.map(|d| d.as_secs() as u32))
+}
+
+/// What a Song→Video switch's one corrective seek should do now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum SwitchSeek {
+    /// The timeline or the stream is not ready; keep the pending seek.
+    Wait,
+    /// It is already at the target, or has been applied.
+    Done,
+    /// A paused switch: move where Play will start.
+    Resume(f64),
+    /// A playing stream: seek now.
+    Seek(f64),
+}
+
+fn switch_seek(target: f64, current: f64, resume: Option<f64>, started: bool, has_timeline: bool) -> SwitchSeek {
+    if !has_timeline {
+        return SwitchSeek::Wait;
+    }
+    let here = resume.unwrap_or(current);
+    if (target - here).abs() <= 0.5 {
+        return SwitchSeek::Done;
+    }
+    if resume.is_some() {
+        return SwitchSeek::Resume(target);
+    }
+    if !started {
+        return SwitchSeek::Wait;
+    }
+    SwitchSeek::Seek(target)
+}
+
 /// `at` moved by `ms`, not before the start.
 fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
+}
+
+/// Whether segments are wanted for what is playing: skipping asks for every track, as it
+/// always has; alignment only needs a playing video. A video's cached answer is reused
+/// when switching back to it.
+fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video: bool) -> bool {
+    sponsorblock || (show_video_lyrics && playing_is_video)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Correction, SwitchSeek, carry_stand_in, correction_baseline, queue_video_mode, segments_wanted, song_version_wanted, switch_seek, video_lookup_track, video_switch_available};
+    use std::time::Duration;
+
+    #[test]
+    fn video_mode_carries_across_the_queue() {
+        // The queue setting is off unless explicitly turned on.
+        assert!(!queue_video_mode(false, true, true, false));
+        // Show music videos on, or a video was the last thing played.
+        assert!(queue_video_mode(true, true, false, false));
+        assert!(queue_video_mode(true, false, true, false));
+        assert!(!queue_video_mode(true, false, false, false));
+        // A jam plays the host's exact upload.
+        assert!(!queue_video_mode(true, true, true, true));
+    }
+
+    #[test]
+    fn a_paused_video_switch_keeps_its_stand_in_at_zero() {
+        // A fresh play from 0:00 does not carry the previous stand-in.
+        assert!(!carry_stand_in(false, true, false, false, false));
+        // A resume does, even at 0:00.
+        assert!(carry_stand_in(false, true, false, true, false));
+        assert!(carry_stand_in(false, false, false, false, false));
+        // A swap carries the new version its caller just put in place.
+        assert!(carry_stand_in(false, false, true, false, false));
+        assert!(!carry_stand_in(true, false, false, false, false));
+        assert!(!carry_stand_in(false, false, false, false, true));
+    }
+
+    #[test]
+    fn a_song_without_a_row_length_uses_the_stream_for_video_lookup() {
+        let track = crate::model::Track { id: "s".into(), ..Default::default() };
+        // Nothing known yet: don't cache a "no video" answer, ask again next frame.
+        assert!(video_lookup_track(&track, None).is_none());
+        let stream = Some(Duration::from_secs(176));
+        assert_eq!(video_lookup_track(&track, stream).and_then(|t| t.duration), Some(176));
+        // A row's own length still wins.
+        let with_row = crate::model::Track { duration: Some(200), ..track };
+        assert_eq!(video_lookup_track(&with_row, stream).and_then(|t| t.duration), Some(200));
+    }
+
+    #[test]
+    fn a_manual_song_switch_ignores_the_play_songs_preference() {
+        // Picking Song on a video must fetch the song even with "Play songs" off.
+        assert!(song_version_wanted(false, false, false, true, true));
+        assert!(!song_version_wanted(false, false, false, true, false));
+        assert!(song_version_wanted(true, false, false, true, false));
+        assert!(!song_version_wanted(true, true, false, true, false));
+        assert!(!song_version_wanted(true, false, true, true, true));
+        assert!(!song_version_wanted(true, false, false, false, true));
+    }
+
+    #[test]
+    fn a_song_with_a_found_video_gets_the_switch() {
+        assert!(video_switch_available(false, false, true, false));
+        assert!(video_switch_available(true, false, false, false));
+        assert!(video_switch_available(false, true, false, false));
+        assert!(!video_switch_available(false, false, false, false));
+        assert!(!video_switch_available(true, false, false, true));
+    }
+
+    #[test]
+    fn a_stream_length_can_be_the_correction_baseline() {
+        let mut c = Correction::default();
+        let round = c.sent(None);
+        c.answered(round);
+        assert_eq!(c.wanted(200.0, correction_baseline(None, Some(Duration::from_secs(240))), false), Some(200));
+        assert_eq!(correction_baseline(Some(180), Some(Duration::from_secs(240))), Some(180));
+        assert_eq!(correction_baseline(None, None), None);
+    }
+
+    #[test]
+    fn a_pending_switch_seek_waits_for_the_timeline_and_the_stream() {
+        // The segments have not arrived yet: never drop the correction.
+        assert_eq!(switch_seek(100.0, 0.0, None, true, false), SwitchSeek::Wait);
+        // The stream is still opening: an audio Seek would be ignored.
+        assert_eq!(switch_seek(100.0, 0.0, None, false, true), SwitchSeek::Wait);
+        assert_eq!(switch_seek(100.0, 0.0, None, true, true), SwitchSeek::Seek(100.0));
+        // A paused switch updates where Play will start, not the audio.
+        assert_eq!(switch_seek(100.0, 0.0, Some(0.0), false, true), SwitchSeek::Resume(100.0));
+        // Already there.
+        assert_eq!(switch_seek(100.0, 100.2, None, true, true), SwitchSeek::Done);
+    }
+
+    #[test]
+    fn the_correction_is_never_sent_while_a_request_is_in_flight() {
+        let mut c = Correction::default();
+        c.sent(None);
+        assert_eq!(c.wanted(200.0, Some(240), false), None);
+    }
+
+    #[test]
+    fn a_stale_lyrics_answer_does_not_clear_the_newer_request() {
+        let mut c = Correction::default();
+        let first = c.sent(None);
+        let second = c.sent(Some(200));
+        assert!(!c.answered(first), "an old answer must not be accepted");
+        assert_eq!(c.wanted(200.0, Some(240), false), None, "still waiting on the new request");
+        assert!(c.answered(second));
+    }
+
+    #[test]
+    fn the_correction_waits_for_synced_lyrics_and_fires_again_only_after_a_material_change() {
+        let mut c = Correction::default();
+        let round = c.sent(None);
+        c.answered(round);
+        assert_eq!(c.wanted(200.0, Some(240), true), None);
+        assert_eq!(c.wanted(200.0, Some(240), false), Some(200));
+        let round = c.corrected(200);
+        assert_eq!(c.wanted(201.0, Some(240), false), None);
+        assert_eq!(c.wanted(210.0, Some(240), false), None);
+        c.answered(round);
+        assert_eq!(c.wanted(202.0, Some(240), false), None, "jitter is not a correction");
+        assert_eq!(c.wanted(204.0, Some(240), false), Some(204), "a 4 s change is material");
+        let round = c.corrected(204);
+        assert_eq!(c.wanted(205.0, Some(240), false), None);
+        c.answered(round);
+        assert_eq!(c.wanted(220.0, Some(240), false), Some(220));
+    }
+
+    #[test]
+    fn a_content_duration_close_to_the_request_is_not_corrected() {
+        let mut c = Correction::default();
+        let round = c.sent(None);
+        c.answered(round);
+        assert_eq!(c.wanted(242.5, Some(240), false), None);
+        assert_eq!(c.wanted(243.1, Some(240), false), Some(243));
+    }
+
+    #[test]
+    fn skipping_fetches_segments_for_songs_and_alignment_only_for_videos() {
+        // Alignment needs the video that is playing; a song has nothing to align.
+        assert!(!segments_wanted(false, true, false));
+        // Skipping keeps its old behavior for every track, including song versions.
+        assert!(segments_wanted(true, false, false));
+        assert!(segments_wanted(true, true, false));
+        assert!(segments_wanted(false, true, true));
+        assert!(segments_wanted(true, false, true));
+        assert!(segments_wanted(true, true, true));
+        assert!(!segments_wanted(false, false, false));
+        assert!(!segments_wanted(false, false, true));
+    }
 }

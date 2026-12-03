@@ -22,6 +22,7 @@ mod jam;
 mod karaoke;
 mod lists;
 mod lyric_prefs;
+mod lyrics_time;
 mod mini;
 mod notes;
 mod presence;
@@ -442,6 +443,31 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
+/// A video's non-song timeline and upload length, built once per segments or length
+/// change. The lyric clock and the Song/Video switch read it; the skip engine does not.
+pub(super) struct VideoTimeline {
+    pub id: String,
+    pub duration: f64,
+    pub blocks: Vec<crate::sponsorblock::Block>,
+    /// The released song's length the video contains: its duration minus the blocks.
+    pub effective: f64,
+}
+
+/// A Song→Video switch that started on the pair offset because the target's timeline was
+/// not cached: correct it once when that video's segments arrive.
+pub(super) struct PendingSwitchSeek {
+    pub video_id: String,
+    pub song_pos: f64,
+    pub pair_offset_ms: i64,
+}
+
+/// The released song's length behind a playing music video, from the app's lookup.
+pub(super) enum SongLength {
+    Pending,
+    Found(u32),
+    Unavailable,
+}
+
 pub struct App {
     backend: Backend,
     audio: AudioHandle,
@@ -668,11 +694,21 @@ pub struct App {
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
     show_video: bool,
+    /// While video mode is on, keep playing video versions for queued songs too.
+    video_mode_carry: bool,
+    /// Show the sung line in a pill over a music video.
+    show_video_lyrics: bool,
+    /// The video lyric pill's text size, in points.
+    video_lyric_size: f32,
+    /// The video lyric pill's background opacity, 0–100.
+    video_pill_opacity: f32,
     /// The tallest a music video plays at, one of [`VIDEO_QUALITIES`].
     video_quality: u32,
     /// The video on show or on its way, by id.
     video: Option<(String, Option<crate::video::Player>)>,
     video_frame: Option<egui::TextureHandle>,
+    /// The video lyric pill's one-line view and animated size.
+    video_line: nowplaying::VideoLine,
     /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
     /// The video's picture inside those bars, as a fraction of the frame, widened frame by
@@ -703,6 +739,9 @@ pub struct App {
     /// The song version playing in place of the current music video, or the music video
     /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
+    /// Whether the last play was a video: "Keep playing video versions" carries it to
+    /// songs after it, even when Show music videos is off.
+    video_mode: bool,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -807,6 +846,17 @@ pub struct App {
     sleep: Option<Sleep>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
+    /// Segments by video id, capped, so a Song/Video switch has its timeline at once.
+    segment_cache: HashMap<String, Vec<crate::sponsorblock::Segment>>,
+    /// The one corrected lyrics request a video's timeline can prompt.
+    lyrics_correction: playback::Correction,
+    /// The released song's length by video id, kept across plays; `Pending`/`Unavailable`
+    /// fail the gate open.
+    song_lengths: HashMap<String, SongLength>,
+    /// The playing video's non-song timeline, built from `segments` and its length.
+    video_timeline: Option<VideoTimeline>,
+    /// A Song→Video switch waiting for the target's segments to correct its start.
+    pending_switch_seek: Option<PendingSwitchSeek>,
     segment_skipped: f64,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
@@ -998,6 +1048,57 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
         *g = parts.next()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(-crate::audio::eq::MAX_DB, crate::audio::eq::MAX_DB);
     }
     parts.next().is_none().then_some(out)
+}
+
+/// Build a video's timeline from its segments and the upload's own length. `None` for
+/// the segments means the request failed: no timeline, and the gate fails open. An empty
+/// slice is a successful "no segments" answer and still gives the upload's length.
+pub(super) fn build_video_timeline(
+    id: &str,
+    segments: Option<&[crate::sponsorblock::Segment]>,
+    stream: Option<f64>,
+    listed: Option<f64>,
+    listed_is_playing: bool,
+) -> Option<VideoTimeline> {
+    let segments = segments?;
+    let duration = crate::sponsorblock::upload_duration(stream, segments, listed, listed_is_playing)?;
+    let blocks = crate::sponsorblock::timeline(segments, duration);
+    let effective = crate::sponsorblock::effective_duration(duration, &blocks);
+    Some(VideoTimeline { id: id.to_owned(), duration, blocks, effective })
+}
+
+impl App {
+    /// The playing video's non-song timeline, when `id` is the one it was built for.
+    pub(super) fn video_timeline_for(&self, id: &str) -> Option<&VideoTimeline> {
+        self.video_timeline.as_ref().filter(|v| v.id == id)
+    }
+
+    /// Rebuild the playing video's non-song timeline from its segments and upload
+    /// length. Runs after responses and once a frame; a no-op while nothing changed.
+    pub(super) fn ensure_video_timeline(&mut self) {
+        let Some((id, segments)) = self.segments.as_ref() else {
+            self.video_timeline = None;
+            return;
+        };
+        if self.playing_id() != Some(id.as_str()) {
+            self.video_timeline = None;
+            return;
+        }
+        // The stream's own length, not `duration_ms`: that is seeded from the listed row
+        // before playback starts, and a video standing in for a song carries the song's.
+        let stream = self.audio.status.stream_duration(self.generation).map(|d| d.as_secs_f64());
+        let listed = self.playing_track().and_then(|t| t.duration).map(f64::from);
+        let listed_is_playing = self.playing_as().is_none();
+        // This runs once a frame: an unchanged upload length means nothing to rebuild.
+        let upload = crate::sponsorblock::upload_duration(stream, segments, listed, listed_is_playing);
+        if let (Some(old), Some(upload)) = (&self.video_timeline, upload)
+            && old.id == id.as_str()
+            && (old.duration - upload).abs() < 1e-6
+        {
+            return;
+        }
+        self.video_timeline = build_video_timeline(id, Some(segments), stream, listed, listed_is_playing);
+    }
 }
 
 impl App {
@@ -1192,9 +1293,18 @@ impl App {
             backup_setting_highlight_until: 0.0,
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
+            video_mode_carry: get("video_mode_carry").is_some_and(|v| v == "1"),
+            show_video_lyrics: get("show_video_lyrics").is_some_and(|v| v == "1"),
+            video_lyric_size: get("video_lyric_size")
+                .and_then(|v| v.parse::<f32>().ok())
+                .map_or(nowplaying::VIDEO_LYRIC_SIZE_DEFAULT, |v| v.clamp(nowplaying::VIDEO_LYRIC_SIZE_RANGE.0, nowplaying::VIDEO_LYRIC_SIZE_RANGE.1)),
+            video_pill_opacity: get("video_pill_opacity")
+                .and_then(|v| v.parse::<f32>().ok())
+                .map_or(nowplaying::VIDEO_PILL_OPACITY_DEFAULT, |v| v.clamp(nowplaying::VIDEO_PILL_OPACITY_RANGE.0, nowplaying::VIDEO_PILL_OPACITY_RANGE.1)),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
+            video_line: Default::default(),
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
             video_content: None,
             video_content_at: 0.0,
@@ -1210,6 +1320,7 @@ impl App {
             restricted_mode,
             locale,
             playing_as: None,
+            video_mode: false,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
@@ -1326,6 +1437,11 @@ impl App {
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
+            segment_cache: HashMap::new(),
+            lyrics_correction: Default::default(),
+            song_lengths: HashMap::new(),
+            video_timeline: None,
+            pending_switch_seek: None,
             segment_skipped: f64::NEG_INFINITY,
             ab_loop: None,
             loop_sought: None,
@@ -1887,6 +2003,7 @@ impl eframe::App for App {
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
+        self.video_line.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
         let refocused = window_refocused(&mut self.was_focused, focused);
@@ -2495,6 +2612,10 @@ impl eframe::App for App {
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
+        storage.set_string("video_mode_carry", b(self.video_mode_carry));
+        storage.set_string("show_video_lyrics", b(self.show_video_lyrics));
+        storage.set_string("video_lyric_size", self.video_lyric_size.to_string());
+        storage.set_string("video_pill_opacity", self.video_pill_opacity.to_string());
         storage.set_string("video_quality", self.video_quality.to_string());
         storage.set_string("video_fill", b(self.video_fill));
         storage.set_string("ambient_light", b(self.ambient_light));
@@ -2907,6 +3028,51 @@ fn without_urls(mut msg: String) -> String {
         msg.replace_range(start..end, "");
     }
     msg
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::build_video_timeline;
+
+    fn intro(start: f64, end: f64, video_duration: f64) -> crate::sponsorblock::Segment {
+        crate::sponsorblock::Segment {
+            start,
+            end,
+            video_duration,
+            category: crate::sponsorblock::Category::Intro,
+            action: crate::sponsorblock::Action::Skip,
+        }
+    }
+
+    #[test]
+    fn a_failed_segment_request_leaves_no_timeline() {
+        assert!(build_video_timeline("v", None, Some(200.0), Some(180.0), true).is_none());
+    }
+
+    #[test]
+    fn an_empty_successful_timeline_still_has_a_duration() {
+        let vt = build_video_timeline("v", Some(&[]), None, Some(180.0), true).unwrap();
+        assert!(vt.blocks.is_empty());
+        assert!((vt.duration - 180.0).abs() < 1e-9);
+        assert!((vt.effective - 180.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_stream_length_wins_over_the_listed_row() {
+        let vt = build_video_timeline("v", Some(&[]), Some(201.0), Some(180.0), true).unwrap();
+        assert!((vt.duration - 201.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_song_row_is_not_the_video_upload() {
+        let s = intro(0.0, 20.0, 200.0);
+        let vt = build_video_timeline("v", Some(&[s]), None, Some(180.0), false).unwrap();
+        assert!((vt.duration - 200.0).abs() < 1e-9, "used {}", vt.duration);
+        // With no reported upload length, a song row is not a fallback for a stand-in.
+        let bare = crate::sponsorblock::Segment { video_duration: 0.0, ..s };
+        assert!(build_video_timeline("v", Some(&[bare]), None, Some(180.0), false).is_none());
+        assert!(build_video_timeline("v", Some(&[bare]), None, Some(180.0), true).is_some());
+    }
 }
 
 #[cfg(test)]

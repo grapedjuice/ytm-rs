@@ -14,7 +14,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, SongLength, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -182,6 +182,10 @@ impl App {
                 None => {}
             }
         }
+        self.ensure_video_timeline();
+        self.apply_pending_switch_seek();
+        self.maybe_correct_lyrics();
+        self.ensure_current_video();
     }
 
     fn on_remote(&mut self, cmd: Cmd) {
@@ -391,8 +395,8 @@ impl App {
                     _ => crate::tr!("status-upload-partial", count = done, details = failed.join(", ")),
                 });
             }
-            Resp::Lyrics { video_id, lyrics } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+            Resp::Lyrics { video_id, lyrics, round } => {
+                if self.playing_id() == Some(video_id.as_str()) && self.lyrics_correction.answered(round) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -405,6 +409,7 @@ impl App {
                         missing.join(", ")
                     );
                     self.lyrics = Some((video_id, lyrics));
+                    self.maybe_correct_lyrics();
                 }
             }
             Resp::UnisonCredit { video_id, credits } => {
@@ -428,8 +433,19 @@ impl App {
             Resp::Segments { video_id, segments } => {
                 if self.playing_id() == Some(video_id.as_str()) {
                     log::info!("sponsorblock: {} segment(s) for {video_id}", segments.len());
+                    if self.segment_cache.len() >= 16 && !self.segment_cache.contains_key(&video_id) {
+                        self.segment_cache.clear();
+                    }
+                    self.segment_cache.insert(video_id.clone(), segments.clone());
                     self.segments = Some((video_id, segments));
+                    self.ensure_video_timeline();
+                    self.apply_pending_switch_seek();
+                    self.maybe_correct_lyrics();
                 }
+            }
+            Resp::SongLength { video_id, duration } => {
+                let state = duration.map_or(SongLength::Unavailable, SongLength::Found);
+                self.song_lengths.insert(video_id, state);
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {
                 if self.playing_id() == Some(video_id.as_str()) {
@@ -759,7 +775,17 @@ impl App {
                 }
             }
             Resp::MusicVideo { song, video } => {
-                self.music_videos.insert(song, video);
+                let found = video.is_some();
+                self.music_videos.insert(song.clone(), video);
+                // In video mode a song's video that arrived after it started (or whose
+                // switch was picked before the lookup finished) takes over now.
+                if found
+                    && self.in_video_mode()
+                    && self.current_id() == Some(song.as_str())
+                    && self.playing_as().is_none()
+                {
+                    self.play_music_video();
+                }
             }
             Resp::PlayError { generation, msg, offer_backup_at } => self.on_play_error(generation, msg, offer_backup_at),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),

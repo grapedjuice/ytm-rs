@@ -14,7 +14,6 @@ player-fit-video = Vừa với màn hình
 player-fill-video = Lấp đầy màn hình
 player-comments = Bình luận
 player-no-lyrics = Không có lời cho bài hát này
-player-video-lyrics = Lời bài hát được tính giờ cho bài hát: chuyển sang Bài hát
 player-loading-lyrics = Đang tải lời bài hát…
 player-resume-autoscroll = Tiếp tục cuộn tự động
 player-lyrics-unsynced = Những lời bài hát này chưa được đồng bộ hóa

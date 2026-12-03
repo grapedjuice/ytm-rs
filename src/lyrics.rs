@@ -150,6 +150,12 @@ impl Provider {
         matches!(self, Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain)
     }
 
+    /// Whether its timestamps already belong to the video. Only Unison is fetched by
+    /// video id; every other synced source is title-matched, and so timed to the song.
+    pub fn is_video_timed(self) -> bool {
+        self.is_unison()
+    }
+
     /// NetEase is only asked while one of these is on; they start off.
     pub fn is_netease(self) -> bool {
         matches!(self, Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain)
@@ -373,9 +379,12 @@ pub struct Client {
     /// When the Turnstile challenge last failed; it isn't retried for a while, so
     /// every new song doesn't start another WebView2.
     challenge_failed: std::sync::Mutex<Option<std::time::Instant>>,
-    /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    /// The last few songs' lyrics, for replays and going back. Keyed by video id, whether
+    /// NetEase was asked, and the content duration the lookup used.
+    recent: std::sync::Mutex<std::collections::VecDeque<RecentEntry>>,
 }
+
+type RecentEntry = (String, bool, Option<u32>, LyricsSet);
 
 const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
 const RECENT: usize = 8;
@@ -386,9 +395,23 @@ pub struct Query<'a> {
     pub artist: &'a str,
     pub album: Option<&'a str>,
     pub duration: Option<u32>,
+    /// The released song's length in the video, when known: the duration to match by.
+    pub content_duration: Option<u32>,
     /// The title and artist to match by name alone (LRCLib): see `ytm::lyrics_names`.
     pub bare_song: &'a str,
     pub main_artist: &'a str,
+}
+
+impl Query<'_> {
+    /// The length providers should match: the video's song content when known, else the
+    /// track's own.
+    fn content_seconds(&self) -> Option<u32> {
+        self.content_duration.or(self.duration)
+    }
+}
+
+fn recent_key(q: &Query<'_>, netease_on: bool) -> (String, bool, Option<u32>) {
+    (q.video_id.to_owned(), netease_on, q.content_duration)
 }
 
 impl Client {
@@ -410,7 +433,8 @@ impl Client {
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
+        let key = recent_key(q, netease_on);
+        if let Some((_, _, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, content, _)| *id == key.0 && *on == key.1 && *content == key.2) {
             return Ok(l.clone());
         }
         let netease = async {
@@ -457,7 +481,7 @@ impl Client {
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((q.video_id.to_owned(), netease_on, set.clone()));
+        recent.push_back((key.0, key.1, key.2, set.clone()));
         Ok(set)
     }
 
@@ -471,7 +495,7 @@ impl Client {
             if !q.artist.is_empty() {
                 form.push(("artist", q.artist.to_owned()));
             }
-            if let Some(d) = q.duration.filter(|d| *d > 0) {
+            if let Some(d) = q.content_seconds().filter(|d| *d > 0) {
                 form.push(("duration", d.to_string()));
             }
             if let Some(a) = q.album {
@@ -493,7 +517,7 @@ impl Client {
     /// NetEase Cloud Music: the recording `netease_matches` picks, then its lyrics in every
     /// timing it has, with its translation and romanization.
     async fn fetch_netease(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
-        let (Some(duration), false) = (q.duration, q.main_artist.trim().is_empty()) else { return Ok(vec![]) };
+        let (Some(duration), false) = (q.content_seconds(), q.main_artist.trim().is_empty()) else { return Ok(vec![]) };
         let duration = duration.saturating_mul(1000);
         // Searched by the title before its translation: "孤勇者 - Warrior of the Darkness"
         // finds nothing.
@@ -550,11 +574,11 @@ impl Client {
     /// LRCLib's best match by bare title and first artist: within 3 s of the song's length
     /// (names alone could be a cover's), synced lyrics over plain, then the closest.
     async fn fetch_lrclib(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
-        if q.bare_song.is_empty() || q.main_artist.is_empty() || q.duration.is_none_or(|d| d == 0) {
+        if q.bare_song.is_empty() || q.main_artist.is_empty() || q.content_seconds().is_none_or(|d| d == 0) {
             return Ok(vec![]);
         }
         let hits = self.search_lrclib(q.bare_song, q.main_artist).await?;
-        Ok(from_lrclib(&hits, q.duration.unwrap_or(0) as i32 * 1000))
+        Ok(from_lrclib(&hits, q.content_seconds().unwrap_or(0) as i32 * 1000))
     }
 
     async fn search_lrclib(&self, title: &str, artist: &str) -> anyhow::Result<Vec<Value>> {
@@ -628,7 +652,7 @@ fn jwt_seconds_left(jwt: &str) -> i64 {
 /// Every provider's lyrics out of a complete SSE response (`processStreamData`).
 pub fn from_stream(body: &str, q: &Query) -> Vec<Lyrics> {
     let mut out: Vec<Lyrics> = Vec::new();
-    let mut dur_ms = q.duration.unwrap_or(0) as i32 * 1000;
+    let mut dur_ms = q.content_seconds().unwrap_or(0) as i32 * 1000;
     let (mut title, mut artist) = (q.song.to_owned(), q.artist.to_owned());
     for block in body.split("\n\n").flat_map(|b| b.split("\r\n\r\n")) {
         let mut event = "";
@@ -1016,7 +1040,7 @@ fn original_title(title: &str) -> Option<(String, SpeedEdit)> {
 }
 
 fn original_lookup(q: &Query<'_>, sources: &[Lyrics]) -> Option<(String, SpeedEdit, f64)> {
-    let duration = q.duration.filter(|d| *d > 0)?;
+    let duration = q.content_seconds().filter(|d| *d > 0)?;
     if q.main_artist.trim().is_empty() || sources.iter().any(|l| l.sync != Sync::None && usable(l)) {
         return None;
     }
@@ -2176,6 +2200,16 @@ Two");
     }
 
     #[test]
+    fn only_unison_is_video_timed() {
+        for p in [Provider::UnisonRich, Provider::UnisonWord, Provider::UnisonSynced, Provider::UnisonPlain] {
+            assert!(p.is_video_timed(), "{p:?}");
+        }
+        for p in [Provider::BLyricsRich, Provider::BLyricsSynced, Provider::BinimumRich, Provider::PortatoRich, Provider::LrclibSynced, Provider::NeteaseSynced, Provider::OriginalRetimed, Provider::MusixmatchSaved] {
+            assert!(!p.is_video_timed(), "{p:?}");
+        }
+    }
+
+    #[test]
     fn saved_lyrics_keep_musixmatch_and_skip_unknown_sources() {
         // A song downloaded while Musixmatch was a source keeps its lyrics from there, after
         // every source still asked; one the app doesn't know is skipped, the rest read.
@@ -2365,10 +2399,25 @@ Two");
     }
 
     #[test]
+    fn the_content_duration_is_used_before_the_track_duration() {
+        let q = Query { video_id: "v", song: "s", artist: "a", album: None, duration: Some(240), content_duration: Some(200), bare_song: "s", main_artist: "a" };
+        assert_eq!(q.content_seconds(), Some(200));
+        let raw = Query { content_duration: None, ..q };
+        assert_eq!(raw.content_seconds(), Some(240));
+    }
+
+    #[test]
+    fn a_content_override_is_a_different_recent_key() {
+        let q = Query { video_id: "v", song: "s", artist: "a", album: None, duration: Some(240), content_duration: Some(200), bare_song: "s", main_artist: "a" };
+        let raw = Query { content_duration: None, ..q };
+        assert_ne!(recent_key(&raw, false), recent_key(&q, false));
+    }
+
+    #[test]
     fn original_lookup_requires_a_speed_edit_without_usable_synced_lyrics() {
         let mut q = Query {
             video_id: "v", song: "Song (Slowed)", artist: "Artist", album: None,
-            duration: Some(180), bare_song: "Song (Slowed)", main_artist: "Artist",
+            duration: Some(180), content_duration: None, bare_song: "Song (Slowed)", main_artist: "Artist",
         };
         let plain = timed(&[(0, 0, "plain", false)], Sync::None);
         let instrumental = timed(&[(1000, 8000, "", true)], Sync::Line);
@@ -2421,7 +2470,7 @@ Two");
     #[test]
     fn real_stream_parses_every_provider() {
         let Ok(body) = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/research/nandemonaiya.sse")) else { return };
-        let q = Query { video_id: "n89SKAymNfA", song: "Nandemonaiya - movie ver.", artist: "RADWIMPS", album: None, duration: Some(343), bare_song: "", main_artist: "" };
+        let q = Query { video_id: "n89SKAymNfA", song: "Nandemonaiya - movie ver.", artist: "RADWIMPS", album: None, duration: Some(343), content_duration: None, bare_song: "", main_artist: "" };
         let got = from_stream(&body, &q);
         let keys: Vec<&str> = got.iter().map(|l| l.provider.key()).collect();
         assert!(keys.contains(&"bLyrics-richsynced"), "{keys:?}");

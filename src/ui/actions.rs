@@ -216,7 +216,7 @@ impl App {
                 // song's music video goes with Video off; Video on leaves a song be.
                 if self.show_video == self.current().is_some_and(Track::has_video) {
                     self.play_listed_upload();
-                } else if !self.show_video && self.current().is_some_and(|t| t.music_video) && self.play_songs && !self.jam.active() {
+                } else if !self.show_video && self.current().is_some_and(|t| t.music_video) && !self.jam.active() {
                     self.play_song_version();
                 }
             }
@@ -227,6 +227,7 @@ impl App {
                 if video {
                     self.play_music_video();
                 } else {
+                    self.video_mode = false;
                     self.play_listed_upload();
                 }
             }

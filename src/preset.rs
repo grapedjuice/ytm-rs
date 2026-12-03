@@ -952,7 +952,7 @@ pub struct NowPlayingStyle {
     pub no_lyrics: NoLyrics,
     /// Lyrics beside a video: the video's share of the view `[windowed, full screen]`.
     pub video_panel_frac: Option<[f32; 2]>,
-    /// The sung line under a video, in a small pill.
+    /// The sung line under a video, in a small pill. On unless a theme turns it off.
     pub video_pill: bool,
     /// The title block's widest, px, and whether it's as wide as the cover.
     pub title_max_px: Option<f32>,
@@ -1071,7 +1071,7 @@ pub struct TitleCard {
 
 impl Default for NowPlayingStyle {
     fn default() -> Self {
-        Self { title_align: Align::Center, title_px: 24.0, artist_px: 16.0, title_lyric_font: false, show_title: true, info_card: false, info_card_text_only: false, show_video_switch: true, video_radius: None, switch: SwitchLook::default(), title_alpha: 1.0, artist_alpha: 1.0, title_weight: Weight::Bold, artist_weight: Weight::Regular, title_card: None, info_card_look: [0.45, 14.0], panel_frac: None, cover_controls: false, video_lyrics: false, video_max_frac: None, no_lyrics_text: String::new(), no_lyrics: NoLyrics::default(), video_panel_frac: None, video_pill: false, title_max_px: None, title_shadow: None, cover_buttons: [44.0, 0.5, 1.0], fullscreen_cover_buttons: None, fullscreen_panel_frac: None, fullscreen_padding: None, header_autohide: false, cover_play_px: 76.0, cover_play_bare: false, cover_progress: false, fullscreen_progress_px: 0.0, title_edge_fade: 0.0, info_card_top: false, info_card_margin: 0.0, info_card_weights: None, fullscreen_title_weight: None, fullscreen_panel_inset: None, fullscreen_progress_radius: 0.0, cover_play_hover: 1.0, info_card_fullscreen_only: false, fullscreen_show_title: None, fullscreen_text_px: None, fullscreen_title_card: None }
+        Self { title_align: Align::Center, title_px: 24.0, artist_px: 16.0, title_lyric_font: false, show_title: true, info_card: false, info_card_text_only: false, show_video_switch: true, video_radius: None, switch: SwitchLook::default(), title_alpha: 1.0, artist_alpha: 1.0, title_weight: Weight::Bold, artist_weight: Weight::Regular, title_card: None, info_card_look: [0.45, 14.0], panel_frac: None, cover_controls: false, video_lyrics: false, video_max_frac: None, no_lyrics_text: String::new(), no_lyrics: NoLyrics::default(), video_panel_frac: None, video_pill: true, title_max_px: None, title_shadow: None, cover_buttons: [44.0, 0.5, 1.0], fullscreen_cover_buttons: None, fullscreen_panel_frac: None, fullscreen_padding: None, header_autohide: false, cover_play_px: 76.0, cover_play_bare: false, cover_progress: false, fullscreen_progress_px: 0.0, title_edge_fade: 0.0, info_card_top: false, info_card_margin: 0.0, info_card_weights: None, fullscreen_title_weight: None, fullscreen_panel_inset: None, fullscreen_progress_radius: 0.0, cover_play_hover: 1.0, info_card_fullscreen_only: false, fullscreen_show_title: None, fullscreen_text_px: None, fullscreen_title_card: None }
     }
 }
 
@@ -2187,5 +2187,14 @@ mod tests {
         let l = derived_light(Color32::from_rgb(0, 0, 0));
         assert!(l.r() >= 243 && l.g() >= 243 && l.b() >= 243);
         assert_eq!(hex("#ff0000"), Some(Color32::from_rgb(255, 0, 0)));
+    }
+
+    #[test]
+    fn video_pill_is_on_by_default_and_a_theme_can_turn_it_off() {
+        assert!(NowPlayingStyle::default().video_pill);
+        let on: NowPlayingStyle = serde_json::from_str("{}").unwrap();
+        assert!(on.video_pill);
+        let off: NowPlayingStyle = serde_json::from_str(r#"{"video_pill":false}"#).unwrap();
+        assert!(!off.video_pill);
     }
 }

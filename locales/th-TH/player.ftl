@@ -14,7 +14,6 @@ player-fit-video = พอดีกับหน้าจอ
 player-fill-video = เติมเต็มหน้าจอ
 player-comments = ความคิดเห็น
 player-no-lyrics = ไม่มีเนื้อเพลงสำหรับเพลงนี้
-player-video-lyrics = เนื้อเพลงตั้งเวลาให้กับเพลง: สลับไปที่เพลง
 player-loading-lyrics = กำลังโหลดเนื้อเพลง...
 player-resume-autoscroll = เลื่อนอัตโนมัติต่อ
 player-lyrics-unsynced = เนื้อเพลงเหล่านี้ไม่ได้รับการซิงค์

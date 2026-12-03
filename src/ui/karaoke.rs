@@ -109,6 +109,10 @@ const SWIPE_END: (f32, f32) = (-0.1, 1.5);
 const GLOW_RATIO: f64 = 1.2;
 const GLOW_MIN: f64 = 1.2;
 const FADE_OUT: f64 = 0.5;
+/// The video pill's line change: the old line leaves first, then the new one arrives.
+const ONE_LINE_FADE_OUT: f64 = 0.16;
+const ONE_LINE_FADE_IN: f64 = 0.16;
+const ONE_LINE_EASE: Bezier = Bezier(0.4, 0.0, 0.2, 1.0);
 const LETTER_WAVE_CREST: f32 = 0.4;
 /// `blyrics-long-word-threshold` (ms → s): held words swell their letters.
 const LONG_WORD: f64 = 1.5;
@@ -153,6 +157,8 @@ struct Cfg {
     target_ratio: f32,
     agent_align: AgentAlign,
     centered: bool,
+    /// The video overlay: one centered line, whatever the theme does with its sides.
+    one_line: bool,
     fill: Fill,
     /// Only the row being sung can light, filling word by word (the pill).
     active_row: bool,
@@ -352,6 +358,7 @@ impl Cfg {
             target_ratio: own.anchor.unwrap_or(s.anchor).clamp(0.1, 0.7),
             agent_align: s.agent_align,
             centered,
+            one_line: false,
             fill: s.fill,
             active_row: own.active_row,
             wave: s.letter_wave,
@@ -965,18 +972,26 @@ fn align_rows(mut g: Arc<Galley>, align: Align) -> Arc<Galley> {
     g
 }
 
-#[allow(clippy::too_many_arguments)]
-fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, width: f32, roman: Option<Roman>, trans: Option<&str>, agent: Option<&str>) -> Block {
-    let em = cfg.size;
-    let rtl = crate::bidi::rtl_base(&l.text);
-    let own = if cfg.centered { Align::Center } else { Align::Left };
-    let align = match (cfg.agent_align, agent) {
+/// A line's side (or centre) in the full panel, or the video pill's single centred line.
+fn line_align(centered: bool, one_line: bool, agent_align: AgentAlign, agent: Option<&str>) -> Align {
+    if one_line {
+        return Align::Center;
+    }
+    let own = if centered { Align::Center } else { Align::Left };
+    match (agent_align, agent) {
         (AgentAlign::Stock, Some("v2" | "v3")) => Align::Right,
         (AgentAlign::Stock, Some("v1000")) => Align::Center,
         (AgentAlign::OnlyV1Left, Some("v1") | None) => Align::Left,
         (AgentAlign::OnlyV1Left, Some(_)) => Align::Right,
         _ => own,
-    };
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, width: f32, roman: Option<Roman>, trans: Option<&str>, agent: Option<&str>) -> Block {
+    let em = cfg.size;
+    let rtl = crate::bidi::rtl_base(&l.text);
+    let align = line_align(cfg.centered, cfg.one_line, cfg.agent_align, agent);
     // Right-to-left lines start on the right (and the second singer's on the left).
     let align = match align {
         Align::Left if rtl => Align::Right,
@@ -1161,6 +1176,17 @@ impl Trans {
         }
     }
 
+    /// [`set`](Self::set), but an uninitialized value starts from `from` instead of its
+    /// target: a line first fading in starts transparent, not already at full opacity.
+    fn set_from(&mut self, to: f32, from: f32, now: f64, dur: f64, delay: f64, ease: Option<Bezier>) {
+        if !self.init {
+            *self = Trans { from, to, start: now, dur, delay, init: true, ease };
+        } else if (to - self.to).abs() > 1e-4 {
+            let from = self.value(now);
+            *self = Trans { from, to, start: now, dur, delay, init: true, ease };
+        }
+    }
+
     fn moving(&self, now: f64) -> bool {
         self.init && (self.from - self.to).abs() > 1e-4 && now < self.start + self.delay + self.dur
     }
@@ -1232,6 +1258,7 @@ struct CfgKey {
     active_row: bool,
     weight: Option<Weight>,
     centered: bool,
+    one_line: bool,
     fullscreen: bool,
     soft: bool,
     fonts: u32,
@@ -1261,6 +1288,9 @@ pub struct Frame<'a> {
     pub quick_scroll: bool,
     /// The mini card's look: neighbor lines are dimmed and softly blurred, still readable.
     pub soft: bool,
+    /// The video overlay: only the line being sung (and the line leaving it) at the
+    /// frame's centre, with no scrolling or credits.
+    pub one_line: bool,
 }
 
 /// Settings › Lyrics over the theme's own look.
@@ -1299,8 +1329,12 @@ pub struct Out {
     pub animating: bool,
     /// The reader scrolled away; a "resume" control can bring the view back.
     pub user_scrolling: bool,
-    /// The line being sung's block height, for a one-line mini viewport.
+    /// The painted line's block height, for a one-line mini viewport. In the video
+    /// pill's crossfade it is the taller of the outgoing and incoming lines.
     pub active_h: f32,
+    /// The painted line's width, for the video pill; during its crossfade, the wider of
+    /// the outgoing and incoming lines. 0 outside one-line mode.
+    pub active_w: f32,
 }
 
 impl View {
@@ -1354,6 +1388,7 @@ impl View {
             active_row: f.own.active_row,
             weight: f.own.weight,
             centered: f.centered,
+            one_line: f.one_line,
             fullscreen: f.fullscreen,
             soft: f.soft,
             fonts: theme::fonts_generation(),
@@ -1362,6 +1397,7 @@ impl View {
             Some((key, font, cfg)) if *key == cfg_key && theme::font_choice_is(font) => cfg.clone(),
             _ => {
                 let mut soft = Cfg::new(f.style, f.accent, rect.width(), viewport, viewport_h, f.centered, f.own, f.fullscreen);
+                soft.one_line = f.one_line;
                 if f.soft {
                     soft.soften_neighbors();
                 }
@@ -1372,11 +1408,11 @@ impl View {
         };
         // What a line's own picture depends on. The view's height isn't in it: that only moves
         // the lines, and a new blurred image per line for every step of a resize piled up.
-        let image_key = hash((f.key, rect.width().round() as i32, (cfg.size.to_bits(), cfg.deco_scale.to_bits()), (cfg.padding.to_bits(), cfg.max_scale().to_bits(), cfg.centered, cfg.ink.map(|c| c.to_array())), &cfg.font, (cfg.weight as u8, cfg.bg_weight as u8), cfg.spacing.to_bits(), cfg.line_height.to_bits(), (cfg.agent_align as u8, cfg.wave.on), theme::fonts_generation()));
+        let image_key = hash((f.key, rect.width().round() as i32, (cfg.size.to_bits(), cfg.deco_scale.to_bits()), (cfg.padding.to_bits(), cfg.max_scale().to_bits(), cfg.centered, cfg.one_line, cfg.ink.map(|c| c.to_array())), &cfg.font, (cfg.weight as u8, cfg.bg_weight as u8), cfg.spacing.to_bits(), cfg.line_height.to_bits(), (cfg.agent_align as u8, cfg.wave.on), theme::fonts_generation()));
         // The mini card's lyrics area changes height as its chrome slides. In soft mode the
         // view simply centres the line being sung, so the height isn't part of its layout:
         // rebuilding the lines for every step of the slide only made them jitter.
-        let layout_key = hash((image_key, if f.soft { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits()));
+        let layout_key = hash((image_key, if f.soft || f.one_line { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits()));
         if self.layout.as_ref().is_none_or(|l| l.key != layout_key) {
             self.relayout(ui, &cfg, &f, layout_key, rect);
         }
@@ -1420,6 +1456,11 @@ impl View {
             }
             animating |= st.exit.is_some();
         }
+
+        if f.one_line {
+            return self.paint_one_line(ui, &ctx, &cfg, &f, rect, t);
+        }
+        let layout = self.layout.as_ref().unwrap();
 
         // ---- scrolling
         let view_h = rect.height();
@@ -2052,7 +2093,91 @@ impl View {
         // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
         fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
-        Out { seek, animating, user_scrolling: user, active_h }
+        Out { seek, animating, user_scrolling: user, active_h, active_w: 0.0 }
+    }
+
+    /// The line being sung and the one leaving it, while its crossfade has paint left.
+    fn one_line_pair(blocks: &[Block], states: &[LineState], t: f64, now: f64) -> (Option<usize>, Option<usize>) {
+        let lines_n = blocks.iter().filter(|b| b.line.is_some()).count();
+        let active = (0..lines_n).rev().find(|&i| !blocks[i].instrumental && states[i].selected && t >= blocks[i].start);
+        // The line just before the active one is leaving even while it is still selected
+        // for its grace, before `exit` is set. An exiting line after it (a seek back) is
+        // still painted too.
+        let outgoing = active
+            .and_then(|a| {
+                (0..a).rev().find(|&i| {
+                    !blocks[i].instrumental && (states[i].selected || states[i].exit.is_some()) && states[i].opacity.value(now) > 0.01
+                })
+            })
+            .or_else(|| {
+                (0..lines_n).rev().find(|&i| {
+                    Some(i) != active && !blocks[i].instrumental && states[i].exit.is_some() && states[i].opacity.value(now) > 0.01
+                })
+            });
+        (active, outgoing)
+    }
+
+    /// The video overlay: only the sung line, and the one leaving it, at the frame's
+    /// centre. It reports the sung line's size for the pill and asks for frames while
+    /// the crossfade moves.
+    fn paint_one_line(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, cfg: &Cfg, f: &Frame, rect: Rect, t: f64) -> Out {
+        let layout = self.layout.as_ref().unwrap();
+        let states = &mut self.states;
+        let (active, outgoing) = Self::one_line_pair(&layout.blocks, states, t, f.now);
+        if active.is_none() && outgoing.is_none() {
+            let animating = states.iter().any(|s| s.exit.is_some() && s.opacity.moving(f.now));
+            return Out { seek: None, animating, user_scrolling: false, active_h: 0.0, active_w: 0.0 };
+        };
+        let painter = ui.painter_at(rect);
+        let x0 = rect.left() + cfg.pad.0;
+        let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
+        let atlas = ctx.fonts(|fv| fv.font_image_size());
+        let ppp = ctx.pixels_per_point();
+        let mut glow_work: Vec<GlowJob> = Vec::new();
+        let mut animating = false;
+        let mut active_h: f32 = 0.0;
+        let mut active_w: f32 = 0.0;
+        let had_outgoing = outgoing.is_some();
+        for i in outgoing.into_iter().chain(active) {
+            let b = &layout.blocks[i];
+            let on = Some(i) == active;
+            let scale = if on { cfg.active_scale } else { cfg.scale };
+            let st = states[i];
+            // The old line gets the stage to itself for its fade; the new one waits its
+            // turn, then fades in. They never overlap.
+            let current = states[i].opacity.value(f.now);
+            let (dur, delay) = if on {
+                (ONE_LINE_FADE_IN, if had_outgoing { ONE_LINE_FADE_OUT } else { 0.0 })
+            } else {
+                (ONE_LINE_FADE_OUT, 0.0)
+            };
+            states[i].opacity.set_from(if on { 1.0 } else { 0.0 }, current, f.now, dur, delay, Some(ONE_LINE_EASE));
+            animating |= states[i].opacity.moving(f.now) || st.exit.is_some();
+            let opacity = states[i].opacity.value(f.now);
+            let top = rect.center().y - b.height / 2.0;
+            let block_rect = Rect::from_min_size(pos2(x0, top), vec2(line_w, b.height));
+            let content = pos2(x0 + cfg.size * 0.25, top);
+            let origin = transform_origin(block_rect, b.align, content.x);
+            let xf = Xf { origin, scale, content };
+            let lit = LitState::new(cfg, st, t, f.now, on, b.start);
+            let tints = (b.colors.0, b.colors.1);
+            paint_words(&painter, ctx, cfg, &b.words, &b.groups, &xf, &lit, cfg.dim_alpha, opacity, tints, atlas, &mut glow_work, (f.key, i, 0));
+            // The pill holds the visible line's size through a fade, and the incoming
+            // line's size as it fades in, so neither is clipped by the other.
+            if opacity > 0.01 || (on && !had_outgoing) {
+                let (min, max) = b
+                    .words
+                    .iter()
+                    .filter(|w| !w.text.trim().is_empty())
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| (lo.min(w.pos.x), hi.max(w.pos.x + w.w)));
+                if max > min {
+                    active_w = active_w.max((max - min) * scale);
+                }
+                active_h = active_h.max(b.height);
+            }
+        }
+        self.glow.finish(ctx, &painter, glow_work, atlas, ppp);
+        Out { seek: None, animating, user_scrolling: false, active_h, active_w }
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
@@ -3836,7 +3961,7 @@ mod tests {
             let mut animating = false;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: false };
                 animating = view.show(ui, f).animating;
             });
             out.textures_delta.clear();
@@ -3862,6 +3987,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_line_reports_the_sung_line_size() {
+        let ctx = shot_ctx();
+        let lines = vec![
+            Line { start: 0, dur: 4_000, text: "first line".into(), ..Default::default() },
+            Line { start: 4_000, dur: 4_000, text: "second line".into(), ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut out = None;
+        let input = egui::RawInput { time: Some(10.0), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let frame = Frame {
+                lyrics: &lyrics, key: 1, roman: vec![None, None], trans: vec![None, None], t: 1.0,
+                playing: true, now: 10.0, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                style, accent: Color32::RED, centered: true,
+                own: Own { size: Some(15.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+            };
+            out = Some(view.show(ui, frame));
+        })
+        .textures_delta
+        .clear();
+        let out = out.unwrap();
+        assert!(out.active_w > 0.0 && out.active_w <= 600.0);
+        assert!(out.active_h > 0.0);
+    }
+
+    #[test]
+    fn one_line_hides_an_instrumental_gap() {
+        let ctx = shot_ctx();
+        let lines = vec![Line { start: 0, dur: 4_000, text: String::new(), instrumental: true, ..Default::default() }];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut out = None;
+        let input = egui::RawInput { time: Some(10.0), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let frame = Frame {
+                lyrics: &lyrics, key: 1, roman: vec![None], trans: vec![None], t: 1.0,
+                playing: true, now: 10.0, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                style, accent: Color32::RED, centered: true,
+                own: Own { size: Some(15.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+            };
+            out = Some(view.show(ui, frame));
+        })
+        .textures_delta
+        .clear();
+        let out = out.unwrap();
+        assert_eq!((out.active_w, out.active_h), (0.0, 0.0));
+    }
+
     /// A finger on a touch screen scrolls the lyrics and a flick coasts on, while a tap on
     /// a line still jumps to it.
     #[test]
@@ -3882,7 +4061,7 @@ mod tests {
             let mut seek = None;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: false };
                 seek = view.show(ui, f).seek;
             });
             out.textures_delta.clear();
@@ -4174,5 +4353,170 @@ mod tests {
         assert!(p.len() > 20);
         assert!(point_in_polygon(p, pos2(10.0, 17.0)));
         assert!(!point_in_polygon(p, pos2(2.0, 2.0)));
+    }
+
+    #[test]
+    fn one_line_centers_every_theme_and_leaves_the_panel_alone() {
+        // The pill is one line wide and centered, whatever a theme does with its sides.
+        assert!(line_align(true, true, AgentAlign::OnlyV1Left, Some("v1")) == Align::Center);
+        assert!(line_align(true, true, AgentAlign::OnlyV1Left, None) == Align::Center);
+        assert!(line_align(true, true, AgentAlign::Stock, Some("v2")) == Align::Center);
+        // The full lyrics panel keeps a duet's sides.
+        assert!(line_align(true, false, AgentAlign::OnlyV1Left, Some("v2")) == Align::Right);
+        assert!(line_align(true, false, AgentAlign::Stock, Some("v2")) == Align::Right);
+    }
+
+    fn one_line_block(start: f64, dur: f64) -> Block {
+        Block {
+            line: Some(0),
+            start,
+            dur,
+            instrumental: false,
+            align: Align::Center,
+            colors: (Color32::WHITE, Color32::WHITE),
+            top: 0.0,
+            height: 24.0,
+            words: Vec::new(),
+            groups: Vec::new(),
+            decos: Vec::new(),
+            credits: None,
+        }
+    }
+
+    #[test]
+    fn one_line_keeps_the_outgoing_line_through_its_fade() {
+        let mut first = one_line_block(0.0, 4.0);
+        first.line = Some(0);
+        let mut second = one_line_block(4.0, 4.0);
+        second.line = Some(1);
+        let blocks = [first, second];
+        let mut states = [LineState::default(), LineState::default()];
+        states[1].selected = true;
+        states[0].exit = Some(10.0);
+        states[0].opacity.set(1.0, 9.0, 0.2, 0.0, None);
+        states[0].opacity.set(0.0, 10.0, 0.2, 0.0, None);
+        // Just after the change: the new line is active, the old one still has paint left.
+        assert_eq!(View::one_line_pair(&blocks, &states, 4.05, 10.05), (Some(1), Some(0)));
+        // Once its fade is over, only the active line is painted.
+        assert_eq!(View::one_line_pair(&blocks, &states, 4.4, 10.4), (Some(1), None));
+    }
+
+    #[test]
+    fn one_line_starts_the_old_line_fading_when_the_new_one_becomes_active() {
+        // At the next line's start the old line is still selected for its 0.05 s grace
+        // and has no exit yet. It must already be the outgoing line, fading: hidden for
+        // that grace and then brought back at full opacity reads as a flash.
+        let mut first = one_line_block(0.0, 4.0);
+        first.line = Some(0);
+        let mut second = one_line_block(4.0, 4.0);
+        second.line = Some(1);
+        let blocks = [first, second];
+        let mut states = [LineState::default(), LineState::default()];
+        states[0].selected = true;
+        states[0].opacity.set(1.0, 9.0, 0.2, 0.0, None);
+        states[1].selected = true;
+        assert_eq!(View::one_line_pair(&blocks, &states, 4.0, 10.0), (Some(1), Some(0)));
+    }
+
+    #[test]
+    fn one_line_a_wrapped_line_reports_its_widest_row() {
+        let ctx = shot_ctx();
+        let lyrics = Lyrics {
+            lines: vec![Line { start: 0, dur: 4_000, text: "word ".repeat(40), ..Default::default() }],
+            sync: Sync::Line,
+            provider: crate::lyrics::Provider::LrclibSynced,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut out = None;
+        let input = egui::RawInput { time: Some(10.0), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let frame = Frame {
+                lyrics: &lyrics, key: 1, roman: vec![None], trans: vec![None], t: 1.0,
+                playing: true, now: 10.0, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 120.0)),
+                style, accent: Color32::RED, centered: true,
+                own: Own { size: Some(15.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+            };
+            out = Some(view.show(ui, frame));
+        })
+        .textures_delta
+        .clear();
+        let out = out.unwrap();
+        assert!(out.active_h > 30.0, "a long line should wrap onto more rows: {}", out.active_h);
+        assert!(out.active_w > 0.0 && out.active_w <= 300.0, "width {}", out.active_w);
+    }
+
+    #[test]
+    fn one_line_fades_out_before_the_next_line_fades_in() {
+        let ctx = shot_ctx();
+        let lines = vec![
+            Line { start: 0, dur: 4_000, text: "first line".into(), ..Default::default() },
+            Line { start: 4_000, dur: 4_000, text: "second line".into(), ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let frame = |view: &mut View, t: f64, now: f64| {
+            let input = egui::RawInput { time: Some(now), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let frame = Frame {
+                    lyrics: &lyrics, key: 1, roman: vec![None, None], trans: vec![None, None], t,
+                    playing: true, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                    style, accent: Color32::RED, centered: true,
+                    own: Own { size: Some(22.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                    fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+                };
+                view.show(ui, frame);
+            })
+            .textures_delta
+            .clear();
+        };
+        frame(&mut view, 3.7, 9.5);
+        frame(&mut view, 4.05, 10.05);
+        // The old line has the stage to itself while it fades.
+        assert!(view.states[0].opacity.value(10.05) > 0.9, "the old line was not visible at the change");
+        assert!(view.states[1].opacity.value(10.05) <= 0.01, "the new line started before the old one left");
+        frame(&mut view, 4.05, 10.30);
+        assert!(view.states[0].opacity.value(10.30) <= 0.01, "the old line was still visible");
+        assert!(view.states[1].opacity.value(10.30) > 0.4, "the new line had not faded in");
+    }
+
+    #[test]
+    fn one_line_keeps_the_wider_line_through_the_crossfade() {
+        let ctx = shot_ctx();
+        let lines = vec![
+            Line { start: 0, dur: 4_000, text: "a much longer first line with several words".into(), ..Default::default() },
+            Line { start: 4_000, dur: 4_000, text: "short".into(), ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut frame = |t: f64, now: f64| {
+            let input = egui::RawInput { time: Some(now), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            let mut out = None;
+            ctx.run_ui(input, |ui| {
+                let frame = Frame {
+                    lyrics: &lyrics, key: 1, roman: vec![None, None], trans: vec![None, None], t,
+                    playing: true, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                    style, accent: Color32::RED, centered: true,
+                    own: Own { size: Some(22.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                    fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+                };
+                out = Some(view.show(ui, frame));
+            })
+            .textures_delta
+            .clear();
+            out.unwrap()
+        };
+        // The first line is active, then the second takes over while the first fades.
+        let first = frame(3.7, 10.0);
+        let crossfade = frame(4.05, 10.05);
+        let settled = frame(4.6, 10.6);
+        assert!(crossfade.active_w > settled.active_w + 5.0, "the pill shrank while the old line was still visible: {} vs {}", crossfade.active_w, settled.active_w);
+        assert!(first.active_w > settled.active_w, "the long line should be wider than the short one");
     }
 }

@@ -113,7 +113,7 @@ const LIGHTS_SPAN: f32 = 60.0;
 #[cfg(target_os = "macos")]
 const SIDEBAR_BUTTON_SIZE: f32 = 34.0;
 #[cfg(target_os = "macos")]
-const SIDEBAR_BUTTON_GAP: f32 = 8.0;
+const SIDEBAR_BUTTON_INSET: f32 = 14.0;
 
 /// Center the traffic lights over the collapsed rail. The toggle shares the top row
 /// with the content, so it doesn't need space down the full height of the sidebar.
@@ -400,10 +400,12 @@ pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
 }
 
 #[cfg(target_os = "macos")]
-pub fn sidebar_button_rect(ctx: &egui::Context) -> Rect {
-    let screen = ctx.content_rect();
-    let x = lights_rect(ctx).map_or(screen.left() + LIGHTS_X, |lights| lights.right() + SIDEBAR_BUTTON_GAP);
-    Rect::from_min_size(pos2(x, screen.top() + (HEIGHT - SIDEBAR_BUTTON_SIZE) / 2.0), egui::Vec2::splat(SIDEBAR_BUTTON_SIZE))
+pub fn sidebar_button_rect(ctx: &egui::Context, open_right: f32, back: Rect, collapse: f32) -> Rect {
+    let size = egui::lerp(SIDEBAR_BUTTON_SIZE..=back.height(), collapse);
+    // Stay at the expanded sidebar's trailing edge until Back needs that space.
+    let right = (open_right - SIDEBAR_BUTTON_INSET).min(back.left() - 4.0);
+    let y = egui::lerp(ctx.content_rect().top() + HEIGHT / 2.0..=back.center().y, collapse);
+    Rect::from_center_size(pos2(right - size / 2.0, y), egui::Vec2::splat(size))
 }
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and

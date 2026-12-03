@@ -1016,7 +1016,7 @@ fn search_box_layout(
 /// The least shade behind a frosted top row while the page is scrolled under it.
 const MIN_BAND_SHADE: f32 = 0.55;
 
-pub fn top_bar(app: &mut App, ui: &mut Ui) {
+pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
     // is now playing's: the button doesn't come back to the row meanwhile.
@@ -1088,7 +1088,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if gap > 0.0 {
             ui.add_space(gap);
         }
-        if logo_in_bar(tb, is_rail(app), ui.available_width()) {
+        let show_logo = logo_in_bar(tb, is_rail(app), ui.available_width());
+        let brand = |app: &mut App, ui: &mut Ui| {
             ui.add_space(6.0);
             let accent = app.accent_color();
             let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
@@ -1097,13 +1098,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 app.actions.push(Action::Go(Page::Home));
             }
             ui.add_space(10.0);
+        };
+        if show_logo && !cfg!(target_os = "macos") {
+            brand(app, ui);
         }
         #[cfg(target_os = "macos")]
-        if is_rail(app) {
-            let (_, r) = ui.allocate_space(Vec2::splat(36.0));
-            macos_sidebar_button(app, ui, r);
-        }
-        if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+        ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
+        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+        if back.clicked() {
             app.nav_back(ui.ctx());
         }
         if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
@@ -1111,6 +1113,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         }
         if refresh_button(ui).clicked() {
             app.refresh();
+        }
+        if show_logo && cfg!(target_os = "macos") {
+            brand(app, ui);
         }
         ui.add_space(12.0);
 
@@ -1295,7 +1300,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 widgets::loader(ui);
             }
         });
-    });
+        back.rect
+    }).inner
 }
 
 /// The account button: the picture, or the name's first letter, or a person when signed

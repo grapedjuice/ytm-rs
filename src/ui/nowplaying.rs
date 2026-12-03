@@ -1012,30 +1012,6 @@ fn cover_still_id() -> egui::Id {
     egui::Id::unique("np-cover-still-since")
 }
 
-/// When the wheel over the cover last set the volume (app time, s).
-fn cover_volume_id() -> egui::Id {
-    egui::Id::unique("np-cover-volume-at")
-}
-
-/// The volume in the cover's top left for a moment after the wheel over the cover sets it,
-/// fading out. Timed like the mini player's volume hint (`mini::card_body`).
-fn cover_volume_tag(app: &App, ui: &Ui, art: Rect, round: bool, now: f64) {
-    let Some(at) = ui.ctx().data(|d| d.get_temp::<f64>(cover_volume_id())) else { return };
-    let left = theme::secs(1.2) - (now - at);
-    if left <= 0.0 {
-        return;
-    }
-    let alpha = (left / theme::secs(1.2)).clamp(0.0, 1.0) as f32;
-    // A round cover's corner is off the disc: in far enough to sit on it.
-    let inset = if round { art.width() * 0.17 } else { 14.0 };
-    let pct = format!("{}%", (app.audio.volume() * 100.0).round() as u32);
-    let g = widgets::galley(ui, &pct, theme::semibold(15.0), Color32::WHITE.gamma_multiply(alpha), art.width());
-    let tag = Rect::from_min_size(art.min + vec2(inset, inset), g.size() + vec2(16.0, 8.0));
-    ui.painter().rect_filled(tag, tag.height() / 2.0, theme::shade(0.55).gamma_multiply(alpha));
-    ui.painter().galley(tag.center() - g.size() / 2.0, g, Color32::WHITE);
-    ui.ctx().request_repaint();
-}
-
 /// Back to showing full screen's cover player, as if the pointer had just moved.
 pub(super) fn wake_cover_player(ctx: &egui::Context) {
     ctx.data_mut(|d| d.remove::<f64>(cover_still_id()));
@@ -1198,7 +1174,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     if vresp.hovered() || mute.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((app.audio.volume() + app.wheel_volume(scroll)).clamp(0.0, 1.0));
+            app.audio.set_volume((app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0));
         }
     }
 }
@@ -1363,19 +1339,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
     }
     if cover.clicked() && on_art { app.actions.push(Action::TogglePlay); }
-    // The wheel over the cover sets the volume, as over the volume itself. Full screen's
-    // controls on the cover take the pointer, so this only answers between them.
-    if on_art && cover.hovered() {
-        let scroll = super::autoscroll::wheel_y(ui);
-        if scroll != 0.0 {
-            app.audio.set_volume((app.audio.volume() + app.wheel_volume(scroll)).clamp(0.0, 1.0));
-            ui.ctx().data_mut(|d| d.insert_temp(cover_volume_id(), now));
-        }
+    // The wheel over the cover sets the volume. Full screen's controls on it keep the pointer.
+    if cover.hovered() && on_art {
+        app.volume_wheel.pointed(hit, round.then(|| (art.center(), art.width() / 2.0)));
     }
     if player {
         cover_player(app, ui, track, art, hit, (cr, radius), round, on_art, now);
     }
-    cover_volume_tag(app, ui, art, round, now);
     // Previous and next on the cover too, for themes that put the transport there. The bar still has them.
     let near_cover = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| art.contains(p));
     if !player && np.cover_progress && near_cover {

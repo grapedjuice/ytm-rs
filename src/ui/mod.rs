@@ -40,6 +40,7 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod titlebar;
+mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
@@ -651,9 +652,6 @@ pub struct App {
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
-    /// How far a wheel notch moves the volume, percent, one of [`VOLUME_WHEEL_STEPS`].
-    /// 0: the original amount (see `App::wheel_volume`).
-    volume_wheel_step: u32,
     /// Pausing and playing again fade, rather than cut off and start at once.
     pause_fade: bool,
     /// Songs end where they go silent for good.
@@ -731,6 +729,8 @@ pub struct App {
     seek_drag: Option<f32>,
     /// The mouse wheel over a seek bar: where it's seeking to until it rests.
     seek_wheel: seek_wheel::SeekWheel,
+    /// The mouse wheel over a cover, which sets the volume.
+    volume_wheel: volume_wheel::VolumeWheel,
 
     // visuals
     art_key: Option<String>,
@@ -1184,7 +1184,6 @@ impl App {
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
-            volume_wheel_step: get("volume_wheel_step").and_then(|v| v.parse().ok()).filter(|s| VOLUME_WHEEL_STEPS.contains(s)).unwrap_or(0),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
@@ -1280,6 +1279,7 @@ impl App {
             ended: false,
             seek_drag: None,
             seek_wheel: seek_wheel::SeekWheel::default(),
+            volume_wheel: volume_wheel::VolumeWheel::default(),
             art_key: None,
             art_uncovered: false,
             art_changed: -10.0,
@@ -2436,9 +2436,11 @@ impl eframe::App for App {
                 log::info!("wheel t={:.3} {e:?}", raw.time.unwrap_or(0.0));
             }
         }
-        // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
-        // Not while autoscroll is on, which drops the wheel.
+        // Ahead of smooth scrolling: the wheel over a cover sets the volume, and over a seek
+        // bar seeks, rather than scrolls. Not while autoscroll is on, which drops the wheel.
+        let bars = std::mem::take(&mut self.seek_wheel.drawn);
         if !self.autoscroll.active() {
+            self.volume_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0), &bars);
             self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
         }
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
@@ -2490,7 +2492,6 @@ impl eframe::App for App {
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
         storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
-        storage.set_string("volume_wheel_step", self.volume_wheel_step.to_string());
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
@@ -2650,8 +2651,6 @@ const SESSION_KEY: &str = "session";
 /// The heights offered for music videos. Decoding is on the CPU: 720p is easy, 1080p takes
 /// about three times as much.
 const VIDEO_QUALITIES: [u32; 4] = [1080, 720, 480, 360];
-/// The volume steps offered per wheel notch, percent. 0: the original amount.
-const VOLUME_WHEEL_STEPS: [u32; 5] = [0, 1, 2, 5, 10];
 
 /// The pointer moving wakes a frame per event, up to the monitor's rate, and each of those
 /// asks for more: frames wait for 60 fps unless the listener is doing something that wants

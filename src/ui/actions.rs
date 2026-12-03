@@ -747,16 +747,6 @@ impl App {
         self.audio.set_volume(v);
     }
 
-    /// How far `scroll` (this frame's wheel, `autoscroll::wheel_y`) moves the volume. A
-    /// notch is `wheel::NOTCH_PX` of scroll, so a notch moves the chosen step; with none
-    /// chosen, scroll / 600 as before (about 12% a notch).
-    pub(super) fn wheel_volume(&self, scroll: f32) -> f32 {
-        match self.volume_wheel_step {
-            0 => scroll / 600.0,
-            step => scroll / super::wheel::NOTCH_PX * step as f32 / 100.0,
-        }
-    }
-
     /// Into the mini player or back. Full screen ends first, a frame ahead.
     pub(super) fn set_mini(&mut self, ctx: &egui::Context, on: bool, now: f64) {
         if on == self.mini.active() {

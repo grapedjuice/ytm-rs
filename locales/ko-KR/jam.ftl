@@ -19,7 +19,6 @@ jam-share-code = 이 코드를 친구와 공유하거나 링크하세요
 jam-you-joined = 넌 잼에 빠졌어
 jam-copy-code = 코드 복사
 jam-code-copied = 코드가 복사되었습니다.
-jam-code-length = 코드는 문자와 숫자 6자리입니다
 jam-allow-add = 참석자가 노래를 추가할 수 있습니다.
 jam-allow-add-desc = 재생하는 노래는 현재 노래 바로 다음에 대기열로 들어갑니다.
 jam-allow-control = 손님이 재생을 제어할 수 있습니다.

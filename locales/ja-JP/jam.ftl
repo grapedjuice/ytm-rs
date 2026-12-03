@@ -19,7 +19,6 @@ jam-share-code = コードまたはリンクを友達に共有
 jam-you-joined = セッションに参加しています
 jam-copy-code = コードをコピー
 jam-code-copied = コードをコピーしました
-jam-code-length = コードは英数字 6 文字です
 jam-allow-add = ゲストは曲を追加できる
 jam-allow-add-desc = ゲストの曲は再生中の曲の直後に追加されます。
 jam-allow-control = ゲストは再生を操作できる

@@ -19,7 +19,6 @@ jam-share-code = इस कोड या लिंक को दोस्तो�
 jam-you-joined = आप जाम में हैं
 jam-copy-code = कोड कॉपी करें
 jam-code-copied = कोड कॉपी किया गया
-jam-code-length = कोड 6 अक्षर और संख्याएं हैं
 jam-allow-add = मेहमान गाने जोड़ सकते हैं
 jam-allow-add-desc = उनके द्वारा बजाए जाने वाले गाने वर्तमान कतार के ठीक बाद कतार में चले जाते हैं।
 jam-allow-control = मेहमान प्लेबैक को नियंत्रित कर सकते हैं

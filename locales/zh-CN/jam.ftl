@@ -19,7 +19,6 @@ jam-share-code = 与朋友分享此代码或链接
 jam-you-joined = 你陷入困境了
 jam-copy-code = 复制代码
 jam-code-copied = 代码已复制
-jam-code-length = 代码由 6 个字母和数字组成
 jam-allow-add = 客人可以添加歌曲
 jam-allow-add-desc = 他们播放的歌曲进入队列，就在当前歌曲之后。
 jam-allow-control = 客人可以控制播放

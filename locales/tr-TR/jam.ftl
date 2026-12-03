@@ -19,7 +19,6 @@ jam-share-code = Bu kodu veya bağlantıyı arkadaşlarınızla paylaşın
 jam-you-joined = Sıkışıklığın içindesin
 jam-copy-code = Kodu kopyala
 jam-code-copied = Kod kopyalandı
-jam-code-length = Kodlar 6 harf ve rakamdan oluşmaktadır
 jam-allow-add = Misafirler şarkı ekleyebilir
 jam-allow-add-desc = Çaldıkları şarkılar mevcut şarkının hemen ardından sıraya giriyor.
 jam-allow-control = Misafirler oynatmayı kontrol edebilir

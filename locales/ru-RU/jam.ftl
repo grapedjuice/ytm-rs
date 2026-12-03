@@ -19,7 +19,6 @@ jam-share-code = Поделитесь с друзьями кодом или сс
 jam-you-joined = Вы участвуете в сеансе
 jam-copy-code = Скопировать код
 jam-code-copied = Код скопирован
-jam-code-length = Код состоит из 6 букв или цифр
 jam-allow-add = Гости могут добавлять треки
 jam-allow-add-desc = Их треки добавляются сразу после текущего.
 jam-allow-control = Гости могут управлять воспроизведением

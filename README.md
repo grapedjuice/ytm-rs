@@ -175,7 +175,7 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 | To… | Do this |
 | --- | --- |
 | **Sign in** | **Settings › Account › Sign in with Google.** Unlocks your feed, library, likes and history. Browsing and search work without it. If your account has more than one YouTube channel, pick one there too. |
-| **Listen together** | Click **Listen together** in the sidebar, start a jam and share the code or link. Songs guests add play next, marked with who added them, up to 5 waiting per guest. |
+| **Listen together** | Click **Listen together** in the sidebar, start a jam and share the code or link. Official Morphe Music with the [Jam Layer companion](https://github.com/anwarulislam/Jam-Layer/releases/latest) accepts the eight-character code (such as `JMAB-C234`). Type it with or without the hyphen (`JMABC234`). Songs guests add play next, marked with who added them, up to 5 waiting per guest. |
 | **Transfer from Spotify** | **Settings › Connections › Transfer from Spotify**, then sign in to Spotify to pick a playlist or Liked Songs, or paste a public playlist link without signing in. Matches ytm-rs isn't sure about come to you for review before it creates a private playlist. |
 | **Upload music** | **Library › Uploads › Upload music**, or drop MP3, M4A, FLAC, OGG or WMA files on the window. Title, artist, album and cover come from the file's tags. |
 | **Download songs** | Open a song's menu and click **Download**. Files go to `Music\ytm-rs`; change this, the lyrics saved in the file and per-album or per-playlist folders in **Settings › Downloads**. |

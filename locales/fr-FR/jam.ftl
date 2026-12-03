@@ -19,7 +19,6 @@ jam-share-code = Partagez le code ou le lien avec vos amis
 jam-you-joined = Vous êtes dans la session
 jam-copy-code = Copier le code
 jam-code-copied = Code copié
-jam-code-length = Le code contient 6 lettres ou chiffres
 jam-allow-add = Les invités peuvent ajouter des titres
 jam-allow-add-desc = Leurs titres sont placés dans la file juste après le titre en cours.
 jam-allow-control = Les invités peuvent contrôler la lecture

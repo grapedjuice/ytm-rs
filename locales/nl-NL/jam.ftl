@@ -19,7 +19,6 @@ jam-share-code = Deel de code of link met vrienden
 jam-you-joined = Je doet mee aan de sessie
 jam-copy-code = Code kopiëren
 jam-code-copied = Code gekopieerd
-jam-code-length = De code telt 6 letters of cijfers
 jam-allow-add = Gasten kunnen nummers toevoegen
 jam-allow-add-desc = Hun nummers komen meteen na het huidige nummer in de wachtrij.
 jam-allow-control = Gasten kunnen afspelen bedienen

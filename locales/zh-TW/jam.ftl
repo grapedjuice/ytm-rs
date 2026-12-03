@@ -19,7 +19,6 @@ jam-share-code = 把這組代碼或連結分享給朋友
 jam-you-joined = 你已加入一起聽
 jam-copy-code = 複製代碼
 jam-code-copied = 已複製代碼
-jam-code-length = 代碼是 6 個英數字
 jam-allow-add = 來賓可以加歌
 jam-allow-add-desc = 他們點的歌會排進待播清單，緊接在目前這首後面。
 jam-allow-control = 來賓可以控制播放

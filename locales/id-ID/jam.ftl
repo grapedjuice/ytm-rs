@@ -19,7 +19,6 @@ jam-share-code = Bagikan kode atau tautan ini kepada teman-teman Anda
 jam-you-joined = Anda sudah berada dalam sesi Jam
 jam-copy-code = Salin kode
 jam-code-copied = Kode disalin
-jam-code-length = Kode terdiri dari 6 huruf dan angka
 jam-allow-add = Tamu bisa menambah lagu
 jam-allow-add-desc = Lagu yang mereka putar masuk ke antrean, tepat setelah lagu yang sedang diputar.
 jam-allow-control = Tamu bisa mengatur pemutaran

@@ -19,7 +19,6 @@ jam-share-code = Teile diesen Code oder Link mit Freunden
 jam-you-joined = Du bist in der Hörsession
 jam-copy-code = Code kopieren
 jam-code-copied = Code kopiert
-jam-code-length = Codes bestehen aus 6 Buchstaben oder Ziffern
 jam-allow-add = Gäste können Titel hinzufügen
 jam-allow-add-desc = Ihre Titel landen direkt hinter dem aktuellen in der Warteschlange.
 jam-allow-control = Gäste können die Wiedergabe steuern

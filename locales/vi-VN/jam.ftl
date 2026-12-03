@@ -19,7 +19,6 @@ jam-share-code = Chia sẻ mã này hoặc liên kết với bạn bè
 jam-you-joined = Bạn đang gặp khó khăn
 jam-copy-code = Sao chép mã
 jam-code-copied = Mã được sao chép
-jam-code-length = Mã gồm 6 chữ và số
 jam-allow-add = Khách có thể thêm bài hát
 jam-allow-add-desc = Các bài hát họ chơi sẽ được xếp vào hàng đợi, ngay sau bài hát hiện tại.
 jam-allow-control = Khách có thể điều khiển phát lại

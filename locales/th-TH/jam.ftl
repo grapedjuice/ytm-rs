@@ -19,7 +19,6 @@ jam-share-code = แชร์รหัสนี้หรือลิงก์ก
 jam-you-joined = คุณอยู่ในภาวะติดขัด
 jam-copy-code = คัดลอกรหัส
 jam-code-copied = คัดลอกรหัสแล้ว
-jam-code-length = รหัสมี 6 ตัวอักษรและตัวเลข
 jam-allow-add = แขกสามารถเพิ่มเพลงได้
 jam-allow-add-desc = เพลงที่พวกเขาเล่นอยู่ในคิว ต่อจากเพลงปัจจุบัน
 jam-allow-control = แขกสามารถควบคุมการเล่นได้

@@ -109,17 +109,12 @@ pub fn init(data_dir: &std::path::Path) {
 const LIGHTS_X: f32 = 20.0;
 const LIGHTS_W: f32 = 84.0;
 
-/// The three window buttons, from the left edge of the first to the right edge of the
-/// last (macOS 26's; earlier ones are a little narrower). `LIGHTS_W` is the room kept
-/// for them at the top left; this is the buttons alone.
-const LIGHTS_SPAN: f32 = 60.0;
+const SIDEBAR_BUTTON_SIZE: f32 = 34.0;
+const SIDEBAR_BUTTON_GAP: f32 = 8.0;
 
-/// The narrowest the sidebar's icon rail can be: on macOS the window buttons sit over its
-/// top, with as much room after them as before, so its edge doesn't run up against them.
-/// It stays this wide in fullscreen, where they're hidden, so the rail doesn't jump going
-/// in and out.
+/// Keep the traffic lights and sidebar toggle inside the collapsed rail.
 pub fn rail_min() -> f32 {
-    if inset() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
+    if inset() { LIGHTS_W + 2.0 * SIDEBAR_BUTTON_GAP + SIDEBAR_BUTTON_SIZE } else { 0.0 }
 }
 
 /// macOS: the system's window buttons over the app's top row, the system's title strip
@@ -400,10 +395,11 @@ pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     }
 }
 
-/// How far down the sidebar's content starts so the traffic lights have the top row to
-/// themselves: they and the sidebar's menu button and logo don't fit side by side.
-pub fn below_lights(ctx: &egui::Context) -> f32 {
-    if lights_rect(ctx).is_some() { HEIGHT } else { 0.0 }
+#[cfg(target_os = "macos")]
+pub fn sidebar_button_rect(ctx: &egui::Context) -> Rect {
+    let screen = ctx.content_rect();
+    let x = lights_rect(ctx).map_or(screen.left() + LIGHTS_X, |lights| lights.right() + SIDEBAR_BUTTON_GAP);
+    Rect::from_min_size(pos2(x, screen.top() + (HEIGHT - SIDEBAR_BUTTON_SIZE) / 2.0), egui::Vec2::splat(SIDEBAR_BUTTON_SIZE))
 }
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and

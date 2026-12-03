@@ -1146,15 +1146,16 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if app.search_focused && ui.input(|i| link::pasted(&i.events).is_some()) {
             app.search_text.clear();
         }
+        let hint = if app.show_podcasts { crate::tr!("nav-search-podcasts") } else { crate::tr!("nav-search-music") };
         let edit = ui.put(
             inner,
             egui::TextEdit::singleline(&mut app.search_text)
-                .hint_text(egui::RichText::new(if app.show_podcasts { crate::tr!("nav-search-podcasts") } else { crate::tr!("nav-search-music") }).color(theme::text_faint()))
+                .hint_text(egui::RichText::new(hint).color(theme::text_faint()))
                 .font(theme::regular(15.0))
                 .frame(egui::Frame::NONE)
                 .align(egui::Align2::LEFT_CENTER)
                 .desired_width(inner.width()),
-        );
+        ).accessible_name(hint);
         app.search_rect = Some(rect);
         if std::mem::take(&mut app.search_refocus) {
             edit.request_focus();

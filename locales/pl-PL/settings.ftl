@@ -54,6 +54,8 @@ settings-switching = Przełączanie…
 
 settings-autoplay = Autoodtwarzanie
 settings-autoplay-desc = Odtwarza podobne utwory po zakończeniu kolejki.
+settings-pick-up-queue = Przejmij kolejkę z innych urządzeń
+settings-pick-up-queue-desc = Gdy tutaj nic nie jest odtwarzane, pobierz kolejkę, którą ostatnio odtwarzałeś na telefonie lub gdzie indziej, wstrzymaną. Wymaga Premium.
 settings-smart-shuffle = Inteligentne losowanie
 settings-smart-shuffle-desc = Podczas losowania wstawiane są utwory podobne do odtwarzanego, jeden co trzy. Znikają, gdy losowanie zostanie wyłączone.
 settings-gapless-playback = Odtwarzanie bez przerw

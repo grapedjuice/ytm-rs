@@ -54,6 +54,8 @@ settings-switching = Changement en cours…
 
 settings-autoplay = Lecture automatique
 settings-autoplay-desc = Continue à lire des titres similaires à la fin de la file d’attente.
+settings-pick-up-queue = Reprendre la file d’attente d’autres appareils
+settings-pick-up-queue-desc = Lorsque rien ne lit ici, récupérer la file d’attente lue en dernier sur votre téléphone ou ailleurs, en pause. Nécessite Premium.
 settings-smart-shuffle = Lecture aléatoire intelligente
 settings-smart-shuffle-desc = En lecture aléatoire, des titres proches de celui en cours sont glissés, un tous les trois. Ils disparaissent quand la lecture aléatoire est désactivée.
 settings-gapless-playback = Lecture sans coupure

@@ -54,6 +54,8 @@ settings-switching = Değiştiriliyor…
 
 settings-autoplay = Otomatik oynatma
 settings-autoplay-desc = Sıra bittiğinde benzer şarkıları çalmaya devam edin.
+settings-pick-up-queue = Sırayı diğer cihazlardan al
+settings-pick-up-queue-desc = Burada bir şey çalmıyorken, telefonda veya başka bir yerde en son çaldığınız sırayı duraklatılmış olarak getirir. Premium gerekir.
 settings-smart-shuffle = Akıllı karıştırma
 settings-smart-shuffle-desc = Karışık çalarken, çalan şarkıya benzeyen şarkılar araya girer; her üç şarkıda bir. Karıştırma kapanınca onlar da gider.
 settings-gapless-playback = Arasız oynatma

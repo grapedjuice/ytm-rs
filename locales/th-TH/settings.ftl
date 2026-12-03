@@ -54,6 +54,8 @@ settings-switching = กำลังสลับ...
 
 settings-autoplay = เล่นอัตโนมัติ
 settings-autoplay-desc = เปิดเพลงที่คล้ายกันต่อไปเมื่อคิวสิ้นสุดลง
+settings-pick-up-queue = ดึงคิวจากอุปกรณ์อื่น
+settings-pick-up-queue-desc = เมื่อไม่มีอะไรกำลังเล่นที่นี่ ให้นำคิวที่คุณเล่นล่าสุดบนโทรศัพท์หรือที่อื่นมา อยู่ในสถานะหยุดชั่วคราว ต้องใช้ Premium
 settings-smart-shuffle = สุ่มอัจฉริยะ
 settings-smart-shuffle-desc = ขณะสุ่ม จะแทรกเพลงที่คล้ายเพลงที่กำลังเล่น หนึ่งเพลงทุกสามเพลง และจะหายไปเมื่อปิดการสุ่ม
 settings-gapless-playback = เล่นต่อเนื่องไม่มีช่องว่าง

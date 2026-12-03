@@ -54,6 +54,8 @@ settings-switching = स्विचिंग…
 
 settings-autoplay = ऑटोप्ले
 settings-autoplay-desc = कतार समाप्त होने पर इसी तरह के गाने बजाते रहें।
+settings-pick-up-queue = अन्य डिवाइस से कतार लें
+settings-pick-up-queue-desc = जब यहाँ कुछ न चल रहा हो, तो आपके फ़ोन या कहीं और पर पिछली बार चलाई गई कतार को रोकी हुई अवस्था में लाएँ। Premium आवश्यक है।
 settings-smart-shuffle = स्मार्ट शफ़ल
 settings-smart-shuffle-desc = शफ़ल के दौरान, चल रहे गाने जैसे गाने बीच में आते हैं, हर तीन के बाद एक। शफ़ल बंद करने पर वे हट जाते हैं।
 settings-gapless-playback = बिना रुकावट प्लेबैक

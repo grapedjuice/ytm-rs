@@ -54,6 +54,8 @@ settings-switching = Wisselen…
 
 settings-autoplay = Automatisch afspelen
 settings-autoplay-desc = Speelt vergelijkbare nummers af als de wachtrij klaar is.
+settings-pick-up-queue = Wachtrij van andere apparaten overnemen
+settings-pick-up-queue-desc = Als hier niets speelt, de wachtrij ophalen die je het laatst op je telefoon of ergens anders hebt afgespeeld, gepauzeerd. Vereist Premium.
 settings-smart-shuffle = Slim willekeurig
 settings-smart-shuffle-desc = Bij willekeurig afspelen worden nummers zoals het huidige tussengevoegd, één na elke drie. Ze verdwijnen weer als willekeurig uitgaat.
 settings-gapless-playback = Naadloos afspelen

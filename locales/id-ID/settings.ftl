@@ -54,6 +54,8 @@ settings-switching = Beralih channel…
 
 settings-autoplay = Putar otomatis
 settings-autoplay-desc = Tetap memutar lagu yang serupa saat antrean habis.
+settings-pick-up-queue = Ambil antrean dari perangkat lain
+settings-pick-up-queue-desc = Saat tidak ada yang diputar di sini, ambil antrean yang terakhir diputar di ponsel atau tempat lain, dalam keadaan dijeda. Memerlukan Premium.
 settings-smart-shuffle = Acak pintar
 settings-smart-shuffle-desc = Saat acak, lagu yang mirip dengan yang lagi diputar diselipkan, satu setiap tiga lagu. Hilang lagi kalau acaknya dimatikan.
 settings-gapless-playback = Putar tanpa jeda

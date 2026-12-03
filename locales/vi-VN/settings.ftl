@@ -54,6 +54,8 @@ settings-switching = Đang chuyển đổi…
 
 settings-autoplay = Tự động phát
 settings-autoplay-desc = Tiếp tục phát các bài hát tương tự khi hàng đợi kết thúc.
+settings-pick-up-queue = Lấy hàng đợi từ thiết bị khác
+settings-pick-up-queue-desc = Khi không có gì đang phát ở đây, lấy hàng đợi bạn phát lần cuối trên điện thoại hoặc nơi khác, ở trạng thái tạm dừng. Cần Premium.
 settings-smart-shuffle = Phát ngẫu nhiên thông minh
 settings-smart-shuffle-desc = Khi phát ngẫu nhiên, bài giống bài đang phát được xen vào, một sau mỗi ba bài. Chúng biến mất khi tắt phát ngẫu nhiên.
 settings-gapless-playback = Phát liền mạch

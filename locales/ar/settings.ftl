@@ -54,6 +54,8 @@ settings-switching = جارٍ التبديل…
 
 settings-autoplay = التشغيل التلقائي
 settings-autoplay-desc = الاستمرار في تشغيل أغانٍ مشابهة عند انتهاء قائمة الانتظار.
+settings-pick-up-queue = استئناف قائمة الانتظار من الأجهزة الأخرى
+settings-pick-up-queue-desc = عندما لا يُشغَّل شيء هنا، اجلب قائمة الانتظار التي شغّلتها آخر مرة على هاتفك أو في مكان آخر، مع الإيقاف المؤقت. يتطلب Premium.
 settings-smart-shuffle = التشغيل العشوائي الذكي
 settings-smart-shuffle-desc = أثناء التشغيل العشوائي تُدرج أغانٍ شبيهة بالأغنية الحالية، واحدة بعد كل ثلاث. وتختفي مجددًا عند إيقاف التشغيل العشوائي.
 settings-gapless-playback = تشغيل بلا فواصل

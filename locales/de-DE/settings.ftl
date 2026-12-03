@@ -54,6 +54,8 @@ settings-switching = Wird gewechselt…
 
 settings-autoplay = Automatische Wiedergabe
 settings-autoplay-desc = Spielt ähnliche Titel weiter, wenn die Warteschlange zu Ende ist.
+settings-pick-up-queue = Warteschlange von anderen Geräten übernehmen
+settings-pick-up-queue-desc = Wenn hier nichts spielt, die Warteschlange holen, die du zuletzt auf dem Telefon oder woanders abgespielt hast, pausiert. Braucht Premium.
 settings-smart-shuffle = Smart Shuffle
 settings-smart-shuffle-desc = Beim Zufallsmodus werden ähnliche Songs wie der laufende eingemischt, einer nach jeweils drei. Sie verschwinden wieder, wenn der Zufallsmodus ausgeschaltet wird.
 settings-gapless-playback = Lückenlose Wiedergabe

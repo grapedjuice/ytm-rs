@@ -54,6 +54,8 @@ settings-switching = Cambiando…
 
 settings-autoplay = Reproducción automática
 settings-autoplay-desc = Sigue reproduciendo canciones similares cuando la cola termina.
+settings-pick-up-queue = Recuperar la cola de otros dispositivos
+settings-pick-up-queue-desc = Cuando aquí no se reproduce nada, trae la cola que reproduciste por última vez en el teléfono o en otro sitio, en pausa. Requiere Premium.
 settings-smart-shuffle = Aleatorio inteligente
 settings-smart-shuffle-desc = En aleatorio se intercalan canciones parecidas a la que suena, una cada tres. Vuelven a quitarse al desactivar el aleatorio.
 settings-gapless-playback = Reproducción sin pausas

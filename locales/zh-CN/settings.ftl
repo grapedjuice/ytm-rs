@@ -54,6 +54,8 @@ settings-switching = 切换…
 
 settings-autoplay = 自动播放
 settings-autoplay-desc = 当队列结束时继续播放类似的歌曲。
+settings-pick-up-queue = 从其他设备接续队列
+settings-pick-up-queue-desc = 当此处没有播放时，将您在手机或其他地方上次播放的队列以暂停状态取回。需要 Premium。
 settings-smart-shuffle = 智能随机播放
 settings-smart-shuffle-desc = 随机播放时，会混入与当前歌曲相近的歌，每三首之后一首。关闭随机播放后，这些歌会去掉。
 settings-gapless-playback = 无缝播放

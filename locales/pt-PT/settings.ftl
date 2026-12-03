@@ -54,6 +54,8 @@ settings-switching = A mudar…
 
 settings-autoplay = Reprodução automática
 settings-autoplay-desc = Continua a tocar músicas parecidas quando a fila acaba.
+settings-pick-up-queue = Retomar a fila de outros dispositivos
+settings-pick-up-queue-desc = Quando nada estiver a tocar aqui, traz a fila que reproduziu pela última vez no telemóvel ou noutro sítio, em pausa. Requer Premium.
 settings-smart-shuffle = Aleatório inteligente
 settings-smart-shuffle-desc = No aleatório, músicas parecidas com a que está a tocar entram na fila, uma a cada três. Elas saem de novo quando o aleatório é desligado.
 settings-gapless-playback = Reprodução sem intervalos

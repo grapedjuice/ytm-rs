@@ -1,6 +1,6 @@
 ### Options and descriptions used in Settings.
 
-extra-renderer-desc = 使用 { $api }（wgpu）而非 OpenGL。它大約多用三倍記憶體，適合 OpenGL 無法正常繪製的時候。如果 { $api } 無法啟動，會退回 OpenGL。
+extra-renderer-desc = 使用 { $api }（wgpu）而非 OpenGL。它大約使用三倍記憶體，適合 OpenGL 無法正常繪製的時候。如果 { $api } 無法啟動，會退回 OpenGL。
 extra-channel-release-desc = 穩定版適合日常收聽。Nightly 是實驗版本，可能會壞掉。
 extra-theme-accessible-name = 主題：{ $name }
 extra-built-in = 內建

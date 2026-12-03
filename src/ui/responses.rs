@@ -376,6 +376,12 @@ impl App {
                     self.reload_downloads();
                 }
             }
+            Resp::Deleted { title, path } => {
+                log::info!("deleted {}", path.display());
+                self.toast(crate::tr!("status-deleted", title = title.as_str()));
+                self.all_downloaded.clear();
+                self.read_downloads();
+            }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, count, kept } => {

@@ -1077,6 +1077,28 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     Ok(path)
 }
 
+/// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
+pub fn delete(video_id: &str) -> anyhow::Result<PathBuf> {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let path = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).ok_or_else(|| anyhow::anyhow!("not downloaded"))?;
+    match std::fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e.into()),
+    }
+    drop(_writing);
+    if let Some(l) = lyrics_file(video_id) { let _ = std::fs::remove_file(l); }
+    {
+        let mut st = STATE.write().unwrap();
+        st.index.remove(video_id);
+        st.gone.remove(video_id);
+        st.saved.retain(|id| id != video_id);
+        st.relink();
+    }
+    write_index();
+    Ok(path)
+}
+
 /// "Artists - Title", safe as a Windows file name.
 fn file_stem(t: &Track) -> String {
     let artists = t.artist_line();

@@ -443,6 +443,14 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
+/// A video's non-song timeline and upload length, built once per segments or length
+/// change. The lyric clock and the Song/Video switch read it; the skip engine does not.
+pub(super) struct VideoTimeline {
+    pub id: String,
+    pub duration: f64,
+    pub blocks: Vec<crate::sponsorblock::Block>,
+}
+
 pub struct App {
     backend: Backend,
     audio: AudioHandle,
@@ -816,6 +824,8 @@ pub struct App {
     sleep: Option<Sleep>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
+    /// The playing video's non-song timeline, built from `segments` and its length.
+    video_timeline: Option<VideoTimeline>,
     segment_skipped: f64,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
@@ -1007,6 +1017,38 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
         *g = parts.next()?.trim().parse::<f32>().ok().filter(|v| v.is_finite())?.clamp(-crate::audio::eq::MAX_DB, crate::audio::eq::MAX_DB);
     }
     parts.next().is_none().then_some(out)
+}
+
+impl App {
+    /// The playing video's non-song timeline, when `id` is the one it was built for.
+    pub(super) fn video_timeline_for(&self, id: &str) -> Option<&VideoTimeline> {
+        self.video_timeline.as_ref().filter(|v| v.id == id)
+    }
+
+    /// Rebuild the playing video's non-song timeline from its segments and upload
+    /// length. Runs after responses and once a frame; a no-op while nothing changed.
+    pub(super) fn ensure_video_timeline(&mut self) {
+        let Some((id, segments)) = self.segments.as_ref() else {
+            self.video_timeline = None;
+            return;
+        };
+        if self.playing_id() != Some(id.as_str()) {
+            self.video_timeline = None;
+            return;
+        }
+        let stream = self.audio.status.duration().map(|d| d.as_secs_f64());
+        let listed = self.playing_track().and_then(|t| t.duration).map(f64::from);
+        let listed_is_playing = self.playing_as().is_none();
+        let Some(duration) = crate::sponsorblock::upload_duration(stream, segments, listed, listed_is_playing) else {
+            self.video_timeline = None;
+            return;
+        };
+        if self.video_timeline.as_ref().is_some_and(|v| v.id == *id && (v.duration - duration).abs() < 1e-6) {
+            return;
+        }
+        let blocks = crate::sponsorblock::timeline(segments, duration);
+        self.video_timeline = Some(VideoTimeline { id: id.clone(), duration, blocks });
+    }
 }
 
 impl App {
@@ -1343,6 +1385,7 @@ impl App {
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
+            video_timeline: None,
             segment_skipped: f64::NEG_INFINITY,
             ab_loop: None,
             loop_sought: None,

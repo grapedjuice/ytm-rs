@@ -45,6 +45,12 @@ impl Category {
     pub fn skippable(self) -> bool {
         matches!(self, Self::MusicOfftopic | Self::Sponsor | Self::SelfPromo | Self::Interaction)
     }
+
+    /// Whether it marks a stretch that is not the released song: every known music
+    /// category but `Other`, which is kept for labels the app doesn't understand.
+    pub fn separates_video_from_song(self) -> bool {
+        self != Self::Other
+    }
 }
 
 /// What the client does with a stretch.
@@ -65,6 +71,13 @@ impl Action {
             _ => Self::Other,
         }
     }
+
+    /// Whether it marks a stretch that is not the released song. `Skip` and `Mute` are
+    /// stretches to leave out; `Full` describes the whole video and must not zero the
+    /// timeline.
+    pub fn separates_video_from_song(self) -> bool {
+        matches!(self, Self::Skip | Self::Mute)
+    }
 }
 
 /// Seconds into the video.
@@ -84,6 +97,15 @@ impl Segment {
     pub fn fits(&self, duration: f64) -> bool {
         self.video_duration <= 0.0 || (self.video_duration - duration).abs() < 3.0
     }
+}
+
+/// A stretch of the video that is not the released song, in video time: the merged
+/// view of every timing category the app fetches. The lyric clock and the lyric lookup
+/// use these; the skip engine keeps working from the raw [`Segment`]s.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Block {
+    pub start: f64,
+    pub end: f64,
 }
 
 #[derive(serde::Deserialize)]
@@ -135,6 +157,69 @@ pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<
     Ok(out)
 }
 
+/// The parts of the video that are not the released song, merged and in order: every
+/// `skip` or `mute` segment in a known music category that was marked on this cut.
+/// Clamped to the upload, sorted, and with overlaps and near-contiguous markers counted
+/// once. `segments` must be sorted by start, as [`segments`] returns them.
+pub fn timeline(segments: &[Segment], duration: f64) -> Vec<Block> {
+    let mut blocks: Vec<Block> = segments
+        .iter()
+        .filter(|s| s.category.separates_video_from_song() && s.action.separates_video_from_song())
+        .filter(|s| duration <= 0.0 || s.fits(duration))
+        .filter_map(|s| {
+            let start = s.start.max(0.0);
+            let end = if duration > 0.0 { s.end.min(duration) } else { s.end };
+            (end > start).then_some(Block { start, end })
+        })
+        .collect();
+    blocks.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut merged: Vec<Block> = Vec::with_capacity(blocks.len());
+    for b in blocks {
+        match merged.last_mut() {
+            Some(cur) if b.start <= cur.end + 0.5 => cur.end = cur.end.max(b.end),
+            _ => merged.push(b),
+        }
+    }
+    merged
+}
+
+/// The end of an opening block, when the timeline starts within a second of zero; 0
+/// otherwise. Any non-song category can open the video, not only `music_offtopic`.
+pub fn intro_end(blocks: &[Block]) -> f64 {
+    blocks.first().filter(|b| b.start <= 1.0).map_or(0.0, |b| b.end)
+}
+
+/// The length most of the segments say their upload is, in seconds; `None` when none
+/// reports one. Bucketed to tenths so segments from the same upload agree, with the
+/// shorter length winning a tie.
+pub fn reported_duration(segments: &[Segment]) -> Option<f64> {
+    let mut counts: Vec<(i64, usize)> = Vec::new();
+    for s in segments {
+        if s.video_duration > 0.0 {
+            let bucket = (s.video_duration * 10.0).round() as i64;
+            match counts.iter_mut().find(|(b, _)| *b == bucket) {
+                Some((_, n)) => *n += 1,
+                None => counts.push((bucket, 1)),
+            }
+        }
+    }
+    counts
+        .into_iter()
+        .max_by(|a, b| a.1.cmp(&b.1).then(b.0.cmp(&a.0)))
+        .map(|(bucket, _)| bucket as f64 / 10.0)
+}
+
+/// The upload's own length in seconds, in the order that keeps a song row out of it:
+/// the stream's, then what the segments report, then the listed video's row only when
+/// that row is the playing video. A video standing in for a song carries the song's
+/// length, which would reject every segment marked on the video.
+pub fn upload_duration(stream: Option<f64>, segments: &[Segment], listed: Option<f64>, listed_is_playing: bool) -> Option<f64> {
+    stream
+        .filter(|d| *d > 0.0)
+        .or_else(|| reported_duration(segments))
+        .or_else(|| listed.filter(|d| *d > 0.0).filter(|_| listed_is_playing))
+}
+
 /// Where the music starts in a video with a non-music intro, in seconds: the end of
 /// the first contiguous `music_offtopic` block that begins at the start. Overlapping
 /// and duplicate submissions extend it to the farthest end; a whole-video label and
@@ -177,6 +262,8 @@ pub fn should_skip(seg: &Segment, duration: f64, ab_start: Option<f64>) -> bool 
 
 /// How much of the video the app would skip, in seconds: `skip` segments merged so an
 /// overlap counts once. `segments` must be sorted by start, as `segments` returns them.
+/// Kept for the video pill's estimate, which is not wired on this branch yet.
+#[allow(dead_code)]
 pub fn skipped_duration(segments: &[Segment], video_duration: f64) -> f64 {
     let mut total = 0.0;
     let mut end = f64::NEG_INFINITY;
@@ -310,6 +397,52 @@ mod tests {
         for c in ["music_offtopic", "sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "hook", "filler"] {
             assert!(CATEGORIES.contains(&format!("\"{c}\"")), "{c}");
         }
+    }
+
+    #[test]
+    fn the_timeline_merges_every_timing_category_once() {
+        let s = [
+            seg(0.0, 10.0, Category::MusicOfftopic, Action::Skip),
+            seg(5.0, 15.0, Category::Sponsor, Action::Skip),
+            seg(30.0, 40.0, Category::Hook, Action::Mute),
+            seg(50.0, 60.0, Category::MusicOfftopic, Action::Full),
+            seg(70.0, 80.0, Category::Other, Action::Skip),
+        ];
+        let got = timeline(&s, 200.0);
+        assert_eq!(got.len(), 2);
+        assert!((got[0].start - 0.0).abs() < 1e-9 && (got[0].end - 15.0).abs() < 1e-9);
+        assert!((got[1].start - 30.0).abs() < 1e-9 && (got[1].end - 40.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_segment_from_another_cut_is_not_in_the_timeline() {
+        let mut s = seg(10.0, 20.0, Category::Sponsor, Action::Skip);
+        s.video_duration = 100.0;
+        assert!(timeline(&[s], 200.0).is_empty());
+    }
+
+    #[test]
+    fn upload_duration_prefers_the_stream_then_the_segments_then_the_listed_video() {
+        let s = [seg(10.0, 20.0, Category::Sponsor, Action::Skip)];
+        assert_eq!(upload_duration(Some(201.0), &s, Some(180.0), false), Some(201.0));
+        assert_eq!(upload_duration(None, &s, Some(180.0), false), Some(200.0));
+        let none = [Segment { video_duration: 0.0, ..s[0] }];
+        assert_eq!(upload_duration(None, &none, Some(180.0), true), Some(180.0));
+        assert_eq!(upload_duration(None, &none, Some(180.0), false), None);
+    }
+
+    #[test]
+    fn upload_duration_ignores_a_song_row_for_a_video_switch() {
+        let s = [Segment { video_duration: 0.0, ..seg(10.0, 20.0, Category::Sponsor, Action::Skip) }];
+        assert_eq!(upload_duration(None, &s, Some(180.0), false), None);
+    }
+
+    #[test]
+    fn intro_end_is_the_first_block_only_when_it_starts_the_video() {
+        let blocks = vec![Block { start: 0.0, end: 20.0 }, Block { start: 80.0, end: 95.0 }];
+        assert_eq!(intro_end(&blocks), 20.0);
+        assert_eq!(intro_end(&[Block { start: 5.0, end: 20.0 }]), 0.0);
+        assert_eq!(intro_end(&[]), 0.0);
     }
 
     #[test]

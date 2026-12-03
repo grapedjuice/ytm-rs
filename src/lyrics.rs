@@ -150,6 +150,12 @@ impl Provider {
         matches!(self, Provider::UnisonRich | Provider::UnisonWord | Provider::UnisonSynced | Provider::UnisonPlain)
     }
 
+    /// Whether its timestamps already belong to the video. Only Unison is fetched by
+    /// video id; every other synced source is title-matched, and so timed to the song.
+    pub fn is_video_timed(self) -> bool {
+        self.is_unison()
+    }
+
     /// NetEase is only asked while one of these is on; they start off.
     pub fn is_netease(self) -> bool {
         matches!(self, Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain)
@@ -2173,6 +2179,16 @@ Two");
         assert_eq!(l.len(), 2);
         assert_eq!(l[0].start, 4500);
         assert_eq!(lrc_songwriters("[00:01.00]作词 : 野田洋次郎\n"), vec!["野田洋次郎"]);
+    }
+
+    #[test]
+    fn only_unison_is_video_timed() {
+        for p in [Provider::UnisonRich, Provider::UnisonWord, Provider::UnisonSynced, Provider::UnisonPlain] {
+            assert!(p.is_video_timed(), "{p:?}");
+        }
+        for p in [Provider::BLyricsRich, Provider::BLyricsSynced, Provider::BinimumRich, Provider::PortatoRich, Provider::LrclibSynced, Provider::NeteaseSynced, Provider::OriginalRetimed, Provider::MusixmatchSaved] {
+            assert!(!p.is_video_timed(), "{p:?}");
+        }
     }
 
     #[test]

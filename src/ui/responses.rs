@@ -182,6 +182,7 @@ impl App {
                 None => {}
             }
         }
+        self.ensure_video_timeline();
     }
 
     fn on_remote(&mut self, cmd: Cmd) {

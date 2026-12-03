@@ -917,6 +917,9 @@ fn room(app: &mut App, ui: &mut Ui) {
         ui.add_space(6.0);
         let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
         ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));
+        if host && status.is_none() {
+            dim(ui, &crate::tr!("jam-morphe-invite", code = format!("JM{code}")));
+        }
         if let Some(s) = status {
             ui.horizontal(|ui| {
                 super::widgets::loader(ui);

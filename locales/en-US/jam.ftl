@@ -16,6 +16,7 @@ jam-join-button = Join
 jam-connecting = Connecting…
 jam-reconnecting = Connection lost, reconnecting…
 jam-share-code = Share this code or link with friends
+jam-morphe-invite = In Morphe Music, choose “Join with a code” and enter { $code }. Use the host’s relay in Jam Layer.
 jam-you-joined = You're in the jam
 jam-copy-code = Copy code
 jam-code-copied = Code copied

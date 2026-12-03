@@ -232,6 +232,8 @@ settings-desktop-lyrics-restart-desc = Desktop lyrics show from the next start.
 # Clicks go through the lyrics to the window under them.
 settings-desktop-lyrics-lock = Lock in place
 settings-desktop-lyrics-size = Text size
+# A dark line around the letters, so they read over a white window too.
+settings-desktop-lyrics-outline = Text outline
 # A text size in points, such as "30 pt".
 settings-desktop-lyrics-points = { $size } pt
 desktop-lyrics-size-reset = Double-click to reset the text size.

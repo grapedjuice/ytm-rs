@@ -2220,7 +2220,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false, outline: 0.0 };
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
@@ -2460,6 +2460,7 @@ fn desktop_lyrics_rows(app: &mut App, ui: &mut Ui) {
         return;
     }
     switch_row(ui, crate::tr!("settings-desktop-lyrics-lock"), &mut app.desktop_lyrics.locked);
+    switch_row(ui, crate::tr!("settings-desktop-lyrics-outline"), &mut app.desktop_lyrics.outline);
     // Its text size: ‹ 30 pt ›
     let size = app.desktop_lyrics.text.round();
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());

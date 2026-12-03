@@ -56,6 +56,8 @@ pub(super) struct DesktopLyrics {
     pub locked: bool,
     /// The line's text size, in points.
     pub text: f32,
+    /// A dark outline around the words, so they read over a light window too.
+    pub outline: bool,
     /// Its outer top-left and inner size, in points, where it was last.
     place: Option<Pos2>,
     size: Vec2,
@@ -77,6 +79,7 @@ impl DesktopLyrics {
         DesktopLyrics {
             on: get("desktop_lyrics").is_some_and(|v| v == "1"),
             locked: get("desktop_lyrics_locked").is_some_and(|v| v == "1"),
+            outline: get("desktop_lyrics_outline").is_none_or(|v| v == "1"),
             text: get("desktop_lyrics_text").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(TEXT_DEFAULT).clamp(TEXT.0, TEXT.1),
             place: rect.map(|r| r.0),
             size: rect.map_or(SIZE, |r| r.1),
@@ -92,6 +95,7 @@ impl DesktopLyrics {
         storage.set_string("desktop_lyrics", b(self.on));
         storage.set_string("desktop_lyrics_locked", b(self.locked));
         storage.set_string("desktop_lyrics_text", format!("{}", self.text));
+        storage.set_string("desktop_lyrics_outline", b(self.outline));
         if let Some(p) = self.place {
             storage.set_string("desktop_lyrics_rect", format!("{},{},{},{}", p.x, p.y, self.size.x, self.size.y));
         }
@@ -320,6 +324,7 @@ fn lyric(app: &mut App, ui: &mut Ui, area: Rect, now: f64) -> bool {
             ink: None,
             follow: true,
             active_row: true,
+            outline: if app.desktop_lyrics.outline { outline_width(size) } else { 0.0 },
         },
         fullscreen: false,
         glass_chip: None,
@@ -330,6 +335,11 @@ fn lyric(app: &mut App, ui: &mut Ui, area: Rect, now: f64) -> bool {
     let out = view.show(&mut line_ui, frame);
     app.desktop_lyrics.view = view;
     out.animating
+}
+
+/// The outline's width for text `size` points: thin enough to keep the letters open.
+fn outline_width(size: f32) -> f32 {
+    (size * 0.05).clamp(1.0, 3.0)
 }
 
 /// Lucid's look, with a shadow under the words so they read over a light window too.
@@ -350,6 +360,13 @@ fn name(app: &App, ui: &Ui, area: Rect, size: f32) {
     let g = widgets::galley(ui, &text, theme::semibold(size * 0.6), Color32::WHITE, area.width());
     let at = area.center() - g.size() / 2.0;
     let p = ui.painter();
+    if app.desktop_lyrics.outline {
+        let w = outline_width(size * 0.6);
+        for i in 0..8 {
+            let a = i as f32 * std::f32::consts::FRAC_PI_4;
+            p.galley_with_override_text_color(at + vec2(a.cos(), a.sin()) * w, g.clone(), Color32::from_black_alpha(200));
+        }
+    }
     p.galley_with_override_text_color(at + vec2(0.0, 1.5), g.clone(), Color32::from_black_alpha(180));
-    p.galley_with_override_text_color(at, g, Color32::from_white_alpha(200));
+    p.galley_with_override_text_color(at, g, Color32::from_white_alpha(220));
 }

@@ -289,6 +289,17 @@ impl App {
         self.backend.request(Req::Lyrics(shown));
     }
 
+    /// Settings › Resume playback when the app opens: last session's song plays on, once,
+    /// unless the app was opened with a link (see `logic`) or is in a Jam. A song that
+    /// can't play takes the usual error path.
+    pub(super) fn resume_on_open(&mut self) {
+        if self.resume_at.is_none() || self.queue.index.is_none() || self.jam.active() {
+            return;
+        }
+        log::info!("resuming last session's song on open");
+        self.toggle();
+    }
+
     /// Ask for the queue YouTube Music keeps across devices when the app starts and
     /// whenever its window comes back into focus with nothing playing, so a song
     /// started on the phone is here to carry on with.

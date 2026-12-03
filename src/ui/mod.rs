@@ -2326,6 +2326,8 @@ impl eframe::App for App {
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
+            #[cfg(target_os = "macos")]
+            let toggle_in_sidebar = !shell::is_rail(self);
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
@@ -2361,10 +2363,9 @@ impl eframe::App for App {
                     shell::top_bar(self, &mut row);
                 });
             #[cfg(target_os = "macos")]
-            {
+            if toggle_in_sidebar {
                 let r = titlebar::sidebar_button_rect(&ctx);
-                let resp = ui.interact(r, ui.scope_id().with("sidebar-toggle"), egui::Sense::click());
-                shell::sidebar_button(self, ui, r, resp);
+                shell::macos_sidebar_button(self, ui, r);
             }
         }
         if let Some(r) = floating_slot {

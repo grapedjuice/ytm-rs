@@ -264,9 +264,16 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
 
 // ------------------------------------------------------------------ sidebar
 
-/// The title-bar button on macOS and the sidebar menu button elsewhere.
-pub(super) fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
-    let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
+#[cfg(target_os = "macos")]
+pub(super) fn macos_sidebar_button(app: &mut App, ui: &Ui, r: Rect) {
+    // Keep keyboard focus when the button moves between the sidebar and the toolbar.
+    let resp = ui.interact(r, egui::Id::unique("macos-sidebar-toggle"), Sense::click());
+    sidebar_button(app, ui, r, resp);
+}
+
+fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
+    let rail = is_rail(app);
+    let label = if rail { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
@@ -274,8 +281,11 @@ pub(super) fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Respon
         let p = ui.painter();
         let c = r.center();
         let radius = r.height() / 2.0;
-        p.circle_filled(c, radius, theme::glass(if resp.is_pointer_button_down_on() { 0.20 } else { 0.08 + 0.07 * h }));
-        p.circle_stroke(c, radius, egui::Stroke::new(1.0, theme::glass(0.12)));
+        let fill = if resp.is_pointer_button_down_on() { 0.20 } else if rail { 0.10 * h } else { 0.08 + 0.07 * h };
+        p.circle_filled(c, radius, theme::glass(fill));
+        if !rail {
+            p.circle_stroke(c, radius, egui::Stroke::new(1.0, theme::glass(0.12)));
+        }
         let glyph = Rect::from_center_size(c, vec2(16.0, 13.0));
         let stroke = egui::Stroke::new(1.4, color);
         p.rect_stroke(glyph, 3.0, stroke, egui::StrokeKind::Inside);
@@ -1087,6 +1097,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 app.actions.push(Action::Go(Page::Home));
             }
             ui.add_space(10.0);
+        }
+        #[cfg(target_os = "macos")]
+        if is_rail(app) {
+            let (_, r) = ui.allocate_space(Vec2::splat(36.0));
+            macos_sidebar_button(app, ui, r);
         }
         if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
             app.nav_back(ui.ctx());

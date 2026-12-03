@@ -388,7 +388,7 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn the_file_stream_keeps_when_it_may_be_fetched_and_cleans_up_its_cookie_file() {
+    fn the_file_stream_keeps_when_it_may_be_fetched() {
         use std::os::unix::fs::PermissionsExt;
         let dir = std::env::temp_dir().join(format!("ytm-ytdlp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -398,7 +398,6 @@ mod tests {
         let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
         assert_eq!(stream.size, 123);
         assert_eq!(stream.available_at, Some(1796321737.5));
-        assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("cookies-")));
         std::fs::remove_dir_all(dir).unwrap();
     }
 

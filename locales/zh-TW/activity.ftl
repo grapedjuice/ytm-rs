@@ -3,15 +3,19 @@
 status-link-copied = 已複製連結
 status-starting-playback = 開始播放…
 status-playing-next = 接著播放
-status-added-queue = 已新增至佇列
+status-added-queue = 已新增至待播清單
 status-keeping-awake = 正在播放音樂
-status-removed-queue = 已從佇列中刪除
-status-cleared-queue = 已清除佇列
+status-removed-queue = 已從待播清單中刪除
+status-cleared-queue = 已清除待播清單
 status-removed-playlist = 已從播放清單中刪除
-status-not-added-duplicates = 未加入：已在「{ $title }」中
+status-not-added-duplicates =
+    { $count ->
+        [one] 未加入：已在「{ $title }」中
+       *[other] 未加入：部分歌曲已在「{ $title }」中
+    }
 status-playlist-deleted = 播放清單已刪除
 status-added-liked = 已加入喜歡的音樂
-status-sign-in-like = 登入以按讚歌曲
+status-sign-in-like = 登入以喜歡歌曲
 status-sign-in-rate = 登入以為歌曲評分
 status-sign-in-edit = 登入以編輯播放清單
 status-sign-in-create = 登入以建立播放清單
@@ -25,7 +29,7 @@ status-downloading = 正在下載「{ $title }」
 status-downloaded = 已下載「{ $title }」
 status-playlist-loading = 播放清單仍在載入中。請稍後再試。
 status-playlist-reload = YouTube Music 沒有提供這些歌曲在播放清單中的位置。請重新載入並稍後再試。
-status-queue-changed = 佇列已經變更，無法復原
+status-queue-changed = 待播清單已經變更，無法復原
 status-video-unavailable = 無法顯示這部影片
 status-upload-deleted = 已從你的上傳內容中刪除
 status-disliked = 已將歌曲標為不喜歡

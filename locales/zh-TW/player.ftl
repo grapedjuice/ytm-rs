@@ -74,4 +74,4 @@ player-go-to-artist = 前往藝人
 player-sleep-timer = 睡眠定時器
 player-sleep-off = 關閉
 player-sleep-minutes = { $minutes } 分鐘
-player-sleep-song-end = 在歌曲結束時
+player-sleep-song-end = 歌曲結束時

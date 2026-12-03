@@ -15,7 +15,7 @@ settings-account = 帳戶
 settings-general = 一般
 settings-keyboard-shortcuts = 鍵盤快速鍵
 settings-about = 關於
-settings-content-and-ratings = 內容與分級
+settings-content-and-ratings = 內容與評分
 settings-advanced = 進階
 # The headings the categories are grouped under, down the side.
 settings-group-listening = 聆聽
@@ -55,7 +55,7 @@ settings-switching = 切換中…
 settings-autoplay = 自動播放
 settings-autoplay-desc = 待播清單播完後，繼續播類似的歌。
 settings-pick-up-queue = 從其他裝置接續待播清單
-settings-pick-up-queue-desc = 這裡沒播東西時，將上次在其他裝置上播放的佇列匯入並暫停。需要 Premium。
+settings-pick-up-queue-desc = 這裡沒播東西時，將上次在其他裝置上播放的待播清單匯入並暫停。需要 Premium。
 settings-smart-shuffle = 智慧隨機播放
 settings-smart-shuffle-desc = 隨機播放時，每三首會混入一首和現在這首歌相近的歌。關掉隨機播放後，這些歌就不會再出現。
 settings-gapless-playback = 無縫播放
@@ -74,7 +74,7 @@ settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待�
 settings-show-podcasts = 顯示 Podcast
 settings-show-podcasts-desc = Podcast 節目和單集：首頁的 Podcast 篩選、搜尋結果，還有你存在媒體庫裡的。
 settings-show-comments = 顯示留言
-settings-show-comments-desc = 正在播放裡「接下來」和「歌詞」旁邊的「留言」分頁：大家對這首歌說了什麼，有熱門和最新留言，還有回覆。登入後你也可以留言、回覆和按喜歡。
+settings-show-comments-desc = 正在播放裡「接下來」和「歌詞」旁邊的「留言」分頁：大家對這首歌說了什麼，有熱門和最新留言，還有回覆。登入後你也可以留言、回覆和喜歡。
 settings-use-youtubes-restricted-mode = 使用 YouTube 受限模式
 settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它覺得成熟的其他內容，不只兒童不宜歌曲。只對之後載入的頁面有效。
 
@@ -82,9 +82,9 @@ settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它
 
 settings-song-ratings = 歌曲評分
 settings-ratings-player-button = 播放器裡的「不喜歡」按鈕
-settings-ratings-player-button-desc = 在愛心旁邊顯示倒讚按鈕。
+settings-ratings-player-button-desc = 在愛心旁邊顯示「不喜歡」按鈕。
 settings-ratings-list-icons = 歌曲清單裡的評分圖示
-settings-ratings-list-icons-desc = 在時間長度旁顯示分級。停在還沒分級的歌上會出現喜歡按鈕。
+settings-ratings-list-icons-desc = 在時間長度旁顯示評分。停在還沒評分的歌上會出現喜歡按鈕。
 settings-ratings-dim-disliked = 調暗不喜歡的歌
 settings-ratings-dim-disliked-desc = 在歌曲清單裡用比較淡的顏色顯示不喜歡的歌。
 settings-ratings-skip-disliked = 按不喜歡就跳下一首
@@ -155,7 +155,7 @@ settings-eq-acoustic = 不插電
 settings-eq-classical = 古典
 settings-eq-late-night = 深夜
 # Not shown: words a search in Settings finds the equalizer by.
-settings-equalizer-search-words = 等化器 低音 中音 高音 頻率
+settings-equalizer-search-words = 等化器 頻段 低音 中音 高音 頻率
 settings-prevent-clipping = 防止破音
 settings-prevent-clipping-desc = 照推高的量把整體先轉小，大聲的歌比較不會滋滋叫。
 settings-0-db = 0 dB
@@ -368,7 +368,7 @@ settings-listenbrainz-token-refused = ListenBrainz 不接受這個 token
 # { $language } is the system's language, in its own name.
 settings-language-system = 跟隨系統（{ $language }）
 settings-language = 語言
-settings-language-desc = 應用程式自己的字。歌名、人名和 YouTube Music 的內容區塊用下面的歌曲資訊語言。
+settings-language-desc = 應用程式自己的文字。歌名、人名和 YouTube Music 的內容區塊用下面的歌曲資訊語言。
 settings-language-restart-desc = 下次啟動時應用程式才換語言。
 
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
@@ -423,7 +423,7 @@ settings-download-folder = 下載資料夾
 settings-change = 變更
 settings-open = 開啟
 settings-download-liked = 下載喜歡的歌
-settings-download-liked-desc = 你按喜歡的歌馬上就下。開啟時，以及每次啟動應用程式時，還沒下的喜歡歌曲也會補下。只有登入才有；一首大約 4 MB。
+settings-download-liked-desc = 你標為喜歡的歌馬上就下。開啟時，以及每次啟動應用程式時，還沒下的喜歡歌曲也會補下。只有登入才有；一首大約 4 MB。
 settings-folder-per-list = 專輯和播放清單各存一個資料夾
 settings-folder-per-list-desc = 從專輯或播放清單的頁面、選單下載時，存在以它命名的資料夾裡。已經下好的歌留在原地。
 settings-file-lyrics = 歌詞寫進檔案

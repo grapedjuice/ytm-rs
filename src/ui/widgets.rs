@@ -20,6 +20,18 @@ pub fn named(resp: Response, name: &str) -> Response {
     resp
 }
 
+/// `on_hover_text`, but beside the widget, not under it: on the collapsed rail, a tip under
+/// an item covers the next one.
+pub fn side_tip(resp: Response, text: &str) -> Response {
+    let mut tip = egui::containers::Tooltip::for_enabled(&resp);
+    tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
+    tip.show(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(text);
+    });
+    resp
+}
+
 /// Single-line text truncated with an ellipsis to `width`. Right-to-left text is put in
 /// display order (`bidi`), and cut at its end (the left) when it doesn't fit.
 pub fn galley(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {

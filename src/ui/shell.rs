@@ -536,7 +536,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let nav_h = if item.rail_labels { lerp(item.height..=item.rail_height.unwrap_or(item.height.max(62.0)), t) } else { lerp(item.height..=item.rail_height.unwrap_or(item.height), t) };
     let p = app.page.clone();
     let logged_in = app.logged_in;
+    let settings_open = app.settings_open;
     let nav = |ui: &mut Ui, glyph: char, label: &str, page: Page, selected: bool, go_to: &mut Option<Page>| {
+        // Settings open over the page, the page's row isn't the one you're on.
+        let selected = selected && (page == Page::Settings || !settings_open);
         let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), nav_h), Sense::click());
         let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
         // A label too long for a narrowed sidebar ends in "…", in full on hover while it's
@@ -553,10 +556,13 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let full = ((collapsed && !item.rail_labels) || under_cut || (t < 0.01 && widgets::is_elided(&text, label))).then_some(label);
         // Clicking the page you're on reloads it; say so where that loads anything.
         let refresh = (page == p && (matches!(page, Page::Home | Page::Explore) || (logged_in && matches!(page, Page::Library(_))))).then(|| crate::tr!("nav-refresh-shortcut"));
-        match (full, refresh) {
-            (Some(l), Some(r)) => resp = resp.on_hover_text(format!("{l}\n{r}")),
-            (Some(s), None) | (None, Some(s)) => resp = resp.on_hover_text(s),
-            (None, None) => {}
+        let tip = match (full, refresh) {
+            (Some(l), Some(r)) => Some(format!("{l}\n{r}")),
+            (Some(s), None) | (None, Some(s)) => Some(s.to_owned()),
+            (None, None) => None,
+        };
+        if let Some(tip) = tip {
+            resp = if collapsed { widgets::side_tip(resp, &tip) } else { resp.on_hover_text(tip) };
         }
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
@@ -709,10 +715,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 let mut resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if collapsed {
-                    resp = resp.on_hover_text(&c.title);
+                    resp = widgets::side_tip(resp, &c.title);
                 }
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-                let selected = matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
+                let selected = !app.settings_open && matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
                 let pinned = matches!(&c.target, Target::Playlist(id) if app.pinned.contains(id));
                 ui.painter().rect_filled(rect, 8.0, theme::glass(0.05 * h + if selected { 0.08 } else { 0.0 }));
                 if matches!(over, Some(row_drag::Over::Held)) {
@@ -1825,8 +1831,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // The targets on their layers, as one.
     let any = |f: fn(&egui::Response) -> bool| f(&resp) || knob_resp.as_ref().is_some_and(f) || lip_resp.as_ref().is_some_and(f);
     let at = |f: fn(&egui::Response) -> Option<egui::Pos2>| f(&resp).or_else(|| knob_resp.as_ref().and_then(f)).or_else(|| lip_resp.as_ref().and_then(f));
+    // A bar button can sit over the line's target (apple-music-v3's transport, over a line
+    // along the bottom). It takes the click, but egui calls the target under it hovered too, as
+    // what a drag from there would move: the time tip came up over Next. Not pointed at then.
+    let covered = ui.ctx().viewport(|v| v.hits.click.is_some_and(|w| w.layer_id == resp.layer_id && w.id != resp.id));
+    let pointed = [(!covered).then_some(&resp), knob_resp.as_ref(), lip_resp.as_ref()];
     // Pointed at, the wheel seeks (see `seek_wheel`).
-    app.seek_wheel.hover(&resp);
+    if !covered {
+        app.seek_wheel.hover(&resp);
+    }
     if let Some(k) = &knob_resp {
         app.seek_wheel.hover(k);
         // Right on the knob, the same menu as on the line.
@@ -1836,7 +1849,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         app.seek_wheel.hover(l);
         super::ab_loop::loop_menu(app, ui, l, track_rect, total, pos);
     }
-    let h = theme::anim_bool(ui.ctx(), "progress-h", any(egui::Response::hovered) || any(egui::Response::dragged), 0.15);
+    let h = theme::anim_bool(ui.ctx(), "progress-h", pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged), 0.15);
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
@@ -1896,7 +1909,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 over.circle_filled(knob, chrome.progress_thumb_px * chrome.progress_thumb_dot_frac * k, dot_c);
             }
         }
-        if let Some(p) = at(egui::Response::hover_pos) {
+        if let Some(p) = pointed.iter().flatten().find_map(|r| r.hover_pos()) {
             // The time tip goes over everything, now playing included.
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;

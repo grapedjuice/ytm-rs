@@ -1097,6 +1097,33 @@ const EARLY_VIDEO_AFTER: std::time::Duration = std::time::Duration::from_millis(
 /// A prefetch has until the song before it ends.
 const PREFETCH_SONG_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 
+/// The playlists made lately, and when.
+type NewPlaylists = std::sync::Mutex<Vec<(String, std::time::Instant)>>;
+/// How long a playlist counts as just made: its loads are tried again until then.
+const NEW_PLAYLIST_FOR: std::time::Duration = std::time::Duration::from_secs(10);
+
+fn note_new_playlist(made: &NewPlaylists, id: &str) {
+    let mut made = made.lock().unwrap_or_else(|e| e.into_inner());
+    made.retain(|(_, at)| at.elapsed() < NEW_PLAYLIST_FOR);
+    made.push((id.to_owned(), std::time::Instant::now()));
+}
+
+/// A playlist made a moment ago reads as missing now and then for a few seconds:
+/// YouTube's servers learn of it one by one, and one that has it can be followed by one
+/// that doesn't yet (#641). While it's new, a load answered that way asks again, `wait`
+/// apart; other errors fail at once.
+async fn load_new_playlist<T, F: std::future::Future<Output = anyhow::Result<T>>>(made: &NewPlaylists, id: &str, wait: std::time::Duration, mut load: impl FnMut() -> F) -> anyhow::Result<T> {
+    loop {
+        match load().await {
+            Err(e) if e.downcast_ref::<ytm::NoPlaylist>().is_some() && made.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(m, at)| m == id && at.elapsed() < NEW_PLAYLIST_FOR) => {
+                log::debug!("new playlist {id} not there yet: {e:#}");
+                tokio::time::sleep(wait).await;
+            }
+            r => return r,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Backend {
     rt: Arc<Runtime>,
@@ -1133,6 +1160,7 @@ pub struct Backend {
     songs: Arc<std::sync::Mutex<std::collections::HashMap<String, SongCell>>>,
     /// Albums and playlists being downloaded.
     batch: Arc<std::sync::Mutex<DownloadQueue>>,
+    new_playlists: Arc<NewPlaylists>,
 }
 
 impl Backend {
@@ -1160,7 +1188,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1480,7 +1508,10 @@ impl Backend {
                     Resp::SearchForgotten
                 }
                 Req::Album { id, load } => Resp::Collection { load, c: ytm::album(api, &id).await?, more: false },
-                Req::Playlist { id, load, stream: false } => Resp::Collection { load, c: ytm::playlist(api, &id, me, None).await?, more: false },
+                Req::Playlist { id, load, stream: false } => {
+                    let c = load_new_playlist(&self.new_playlists, &id, std::time::Duration::from_millis(500), || ytm::playlist(api, &id, me, None)).await?;
+                    Resp::Collection { load, c, more: false }
+                }
                 Req::Playlist { id, load, stream: true } => self.stream_playlist(id, load, me).await?,
                 Req::Artist(id) => Resp::Artist(ytm::artist(api, &id, me).await?),
                 Req::ArtistReleases { id, asked, shelf, source } => {
@@ -1743,6 +1774,7 @@ impl Backend {
                         [one] => ytm::create_playlist(api, &title, Some(one)).await?,
                         many => ytm::create_playlist_with(api, &title, many).await?,
                     };
+                    note_new_playlist(&self.new_playlists, &id);
                     Resp::PlaylistCreated { id, songs: video_ids.len() }
                 }
                 Req::EditPlaylist { id, title, description, privacy, cover } => {
@@ -3194,7 +3226,7 @@ impl Backend {
     /// Send a playlist's first page right away, then each next page as it arrives
     /// (YouTube takes about half a second per page of 100). The last one is returned.
     async fn stream_playlist(&self, id: String, load: u64, me: bool) -> anyhow::Result<Resp> {
-        let (c, mut token, limit) = ytm::playlist_start(&self.api, &id, me, None).await?;
+        let (c, mut token, limit) = load_new_playlist(&self.new_playlists, &id, std::time::Duration::from_millis(500), || ytm::playlist_start(&self.api, &id, me, None)).await?;
         let mut have = c.tracks.len();
         let mut resp = Resp::Collection { load, c, more: token.is_some() && have < limit };
         while let Some(t) = token.take().filter(|_| have < limit) {
@@ -3434,6 +3466,73 @@ mod artist_pic_tests {
         assert_eq!((pic.name.as_str(), pic.url.as_str()), ("Drake", "https://lh3.googleusercontent.com/a=w160-h160-p-l90-rj"));
         assert_eq!(artist_pic(&found, "UCx", "drake bell").unwrap().name, "Drake Bell");
         assert!(artist_pic(&found, "UCx", "Someone else").is_none());
+    }
+}
+
+#[cfg(test)]
+mod new_playlist_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
+    use std::time::Duration;
+
+    /// Loads that fail `fails` times, then succeed, `wait` apart; how they ended and how
+    /// many were made.
+    fn load(made: &NewPlaylists, id: &str, fails: usize, wait: Duration) -> (anyhow::Result<()>, usize) {
+        let calls = AtomicUsize::new(0);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let r = rt.block_on(load_new_playlist(made, id, wait, || async {
+            if calls.fetch_add(1, Relaxed) < fails { Err(ytm::NoPlaylist.into()) } else { Ok(()) }
+        }));
+        (r, calls.load(Relaxed))
+    }
+
+    fn made(lately: &[(&str, Duration)]) -> NewPlaylists {
+        std::sync::Mutex::new(lately.iter().map(|(id, ago)| (id.to_string(), std::time::Instant::now() - *ago)).collect())
+    }
+
+    #[test]
+    fn a_playlist_just_made_is_asked_for_again_until_it_is_there() {
+        let (r, calls) = load(&made(&[("PLnew", Duration::ZERO)]), "PLnew", 2, Duration::ZERO);
+        assert!(r.is_ok());
+        assert_eq!(calls, 3);
+    }
+
+    #[test]
+    fn a_playlist_that_never_comes_fails_once_it_is_no_longer_new() {
+        let (r, calls) = load(&made(&[("PLnew", NEW_PLAYLIST_FOR - Duration::from_millis(200))]), "PLnew", usize::MAX, Duration::from_millis(20));
+        assert!(r.is_err());
+        assert!(calls > 2 && calls < 20, "{calls}");
+    }
+
+    #[test]
+    fn two_made_in_a_row_are_both_asked_for_again() {
+        let lately = NewPlaylists::default();
+        note_new_playlist(&lately, "PLa");
+        note_new_playlist(&lately, "PLb");
+        for id in ["PLa", "PLb"] {
+            assert_eq!(load(&lately, id, 1, Duration::ZERO).1, 2, "{id}");
+        }
+    }
+
+    #[test]
+    fn other_or_older_playlists_fail_at_once() {
+        for (m, id) in [(made(&[("PLnew", Duration::ZERO)]), "PLother"), (made(&[("PLold", NEW_PLAYLIST_FOR)]), "PLold"), (NewPlaylists::default(), "PLany")] {
+            let (r, calls) = load(&m, id, usize::MAX, Duration::ZERO);
+            assert!(r.is_err());
+            assert_eq!(calls, 1, "{id}");
+        }
+    }
+
+    #[test]
+    fn a_playlist_just_made_fails_at_once_on_any_other_error() {
+        let calls = AtomicUsize::new(0);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let r: anyhow::Result<()> = rt.block_on(load_new_playlist(&made(&[("PLnew", Duration::ZERO)]), "PLnew", Duration::ZERO, || async {
+            calls.fetch_add(1, Relaxed);
+            anyhow::bail!("Your YouTube sign-in has expired")
+        }));
+        assert_eq!(r.unwrap_err().to_string(), "Your YouTube sign-in has expired");
+        assert_eq!(calls.load(Relaxed), 1);
     }
 }
 

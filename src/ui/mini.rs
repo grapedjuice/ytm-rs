@@ -415,6 +415,19 @@ fn centered(area: Rect, size: Vec2, frame: Vec2, scale: f32, zoom: f32) -> Place
     Place { x: p.x.round(), y: p.y.round(), w: size.x, h: size.y, scale, zoom }
 }
 
+/// Below the full window's minimum size (points), with a little slack for rounding.
+fn too_small(size: Vec2) -> bool {
+    size.x < crate::MIN_SIZE[0] - 1.0 || size.y < crate::MIN_SIZE[1] - 1.0
+}
+
+/// The frame around the window's inside (points).
+fn frame(ctx: &egui::Context) -> Vec2 {
+    ctx.input(|i| {
+        let vp = i.viewport();
+        vp.outer_rect.zip(vp.inner_rect).map_or(Vec2::ZERO, |(o, i)| o.size() - i.size())
+    })
+}
+
 /// What the app can ask about the monitors (the system's; made up in tests).
 #[derive(Clone, Copy)]
 struct Screens {
@@ -551,6 +564,13 @@ pub struct Mini {
     sized: Option<(Vec2, f64)>,
     /// A size the video's shape was asked for from, so a desktop that says no isn't asked again.
     asked_from: Option<Vec2>,
+    /// A full window size below the minimum, since when it's had it, and whether it's been
+    /// asked to grow from it (once).
+    small: Option<(Vec2, f64, bool)>,
+    /// The full window's place to save once it's been below the minimum (and whether it's
+    /// maximized): eframe only notes the normal place when it saves, and keeps its last one
+    /// while maximized, which would be the small one.
+    repaired: Option<(Place, bool)>,
 }
 
 impl Mini {
@@ -604,6 +624,8 @@ impl Mini {
             picking: None,
             sized: None,
             asked_from: None,
+            small: None,
+            repaired: None,
         }
     }
 
@@ -815,7 +837,7 @@ impl Mini {
         if self.active() || self.switch.is_some() {
             return self.full.map(|(p, max)| p.eframe_window(max));
         }
-        self.restored_max.map(|p| p.eframe_window(true))
+        self.restored_max.map(|p| p.eframe_window(true)).or_else(|| self.repaired.map(|(p, max)| p.eframe_window(max)))
     }
 
     /// The new layout fades in from `base` (the background's own colour): drawn over
@@ -843,6 +865,8 @@ impl Mini {
         if to_mini {
             VIDEO.store(video, std::sync::atomic::Ordering::Relaxed);
         }
+        // The switch keeps the full window's place from here.
+        self.repaired = None;
         // The window's title follows (`App::sync_title`).
         let mut step = Step::Resize;
         self.card = false;
@@ -865,7 +889,8 @@ impl Mini {
     }
 
     /// Once a frame: drive a switch, note the strip's place, keep the size limits right.
-    pub fn tick(&mut self, ctx: &egui::Context, now: f64) {
+    /// `fullscreen`: the app's own full screen, which winit doesn't know of.
+    pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
@@ -888,6 +913,14 @@ impl Mini {
             let p = self.pill_place(p, ctx.pixels_per_point());
             self.set_place(p);
         }
+        // Full screen fills the monitor whatever the zoom: no minimum then.
+        let fullscreen = fullscreen || ctx.input(|i| i.viewport().fullscreen == Some(true));
+        if !self.on && self.switch.is_none() && !minimized && !fullscreen {
+            self.keep_full_place(ctx, maximized);
+            if !maximized {
+                self.grow_full(ctx, now);
+            }
+        }
         self.keep_shape(ctx, now, !minimized && !maximized);
         let Some(sw) = &mut self.switch else { return };
         ctx.request_repaint_after(Duration::from_millis(16));
@@ -898,7 +931,7 @@ impl Mini {
                 let down = ctx.input(|i| i.viewport().maximized != Some(true));
                 // Its normal place, at once: closing before the next step still saves it.
                 if down {
-                    self.full = Place::current(ctx).map(|p| (p, true));
+                    self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), true));
                 }
                 (down || waited > 0.5).then_some(Step::Resize)
             }
@@ -941,22 +974,97 @@ impl Mini {
         std::env::var_os("YTM_BACKGROUND").is_some() || (self.screens.on_a_monitor)(grip)
     }
 
+    /// The full window's place to go back to. One below its minimum size (the strip's
+    /// own, when a window maximized from the strip is restored down) is never kept: the
+    /// default size, fitted to the monitor and centered on it, instead.
+    fn full_place(&self, p: Place, frame: Vec2) -> Place {
+        if !too_small(p.size()) {
+            return p;
+        }
+        let min = Vec2::from(crate::MIN_SIZE);
+        // Test runs stay off-screen, where they are.
+        match (self.screens.work_area)().filter(|_| std::env::var_os("YTM_BACKGROUND").is_none()) {
+            Some(area) => {
+                let room = area.size() / (p.scale * p.zoom) - frame;
+                let size = Vec2::from(crate::DEFAULT_SIZE).min(room * 0.9).max(min);
+                centered(area, size, frame, p.scale, p.zoom)
+            }
+            None => Place { w: p.w.max(min.x), h: p.h.max(min.y), ..p },
+        }
+    }
+
+    /// Once the full window has been below its minimum size, the place to save for it: a
+    /// fitted one while it's that small, then wherever it goes.
+    fn keep_full_place(&mut self, ctx: &egui::Context, maximized: bool) {
+        if maximized {
+            if let Some((_, max)) = &mut self.repaired {
+                *max = true;
+            }
+            return;
+        }
+        if self.repaired.is_none() && !too_small(ctx.content_rect().size()) {
+            return;
+        }
+        self.repaired = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), false));
+    }
+
+    /// A full window below its minimum size grows to it, kept on its monitor. Windows
+    /// doesn't hold a window restored down from maximized to its minimum, so one whose
+    /// normal size is the strip's shows the full layout squeezed into it. It waits for the
+    /// size to hold a moment: at launch, a saved one too small is already being reset.
+    fn grow_full(&mut self, ctx: &egui::Context, now: f64) {
+        let size = ctx.content_rect().size();
+        if !too_small(size) {
+            self.small = None;
+            return;
+        }
+        // Not while Windows moves it (a drag right after restoring down): once let go.
+        if moving() {
+            ctx.request_repaint_after(Duration::from_millis(50));
+            return;
+        }
+        match self.small {
+            Some((s, _, true)) if s == size => return,
+            Some((s, since, false)) if s == size && now - since >= 0.2 => {}
+            held => {
+                if held.is_none_or(|(s, ..)| s != size) {
+                    self.small = Some((size, now, false));
+                }
+                ctx.request_repaint_after(Duration::from_millis(50));
+                return;
+            }
+        }
+        self.small = Some((size, now, true));
+        let target = size.max(Vec2::from(crate::MIN_SIZE));
+        log::info!("full window {size:?} is below the minimum size; growing to {target:?}");
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(target));
+        // Test runs stay off-screen, where they are.
+        if std::env::var_os("YTM_BACKGROUND").is_some() {
+            return;
+        }
+        if let (Some(here), Some(area)) = (Place::current(ctx), (self.screens.work_area)()) {
+            let outer = (target + frame(ctx)) * here.scale * here.zoom;
+            let at = pos2(here.x, here.y);
+            let to = at.min(area.max - outer).max(area.min);
+            if to != at {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to / ctx.pixels_per_point()));
+            }
+        }
+    }
+
     /// Move and size the window for the new mode; the step to wait in after.
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
         let now_place = Place::current(ctx);
-        let frame = ctx.input(|i| {
-            let vp = i.viewport();
-            vp.outer_rect.zip(vp.inner_rect).map_or(Vec2::ZERO, |(o, i)| o.size() - i.size())
-        });
+        let full_frame = frame(ctx);
         // The pill has no frame of its own, on any system.
-        let frame = if to_mini && pill_now() { Vec2::ZERO } else { frame };
+        let frame = if to_mini && pill_now() { Vec2::ZERO } else { full_frame };
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
         }
         if to_mini {
-            self.full = now_place.map(|p| (p, self.was_maximized));
+            self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
             let target = match (self.place(), now_place) {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
@@ -2474,6 +2582,33 @@ mod tests {
         // Bigger than the area: its top left stays on it.
         let p = centered(area, vec2(1000.0, 800.0), Vec2::ZERO, 2.0, 1.0);
         assert_eq!((p.x, p.y), (1920.0, 0.0));
+    }
+
+    #[test]
+    fn a_full_window_below_its_minimum_is_never_kept() {
+        let mut m = Mini::load(|_| None);
+        m.screens = Screens { on_a_monitor: |_| true, work_area: || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0))) };
+        let ok = Place { x: 10.0, y: 20.0, w: 900.0, h: 600.0, scale: 1.0, zoom: 1.0 };
+        assert_eq!(m.full_place(ok, Vec2::ZERO), ok);
+        // The strip's size: the default size, centered on the monitor.
+        let strip = Place { w: SIZE.x, h: SIZE.y, ..ok };
+        let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1040.0));
+        assert_eq!(m.full_place(strip, Vec2::ZERO), centered(area, vec2(1200.0, 780.0), Vec2::ZERO, 1.0, 1.0));
+        // A small monitor: what fits, never below the minimum.
+        m.screens.work_area = || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 700.0)));
+        let p = m.full_place(strip, Vec2::ZERO);
+        assert_eq!((p.w, p.h), (900.0, 630.0));
+        m.screens.work_area = || Some(Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 500.0)));
+        assert_eq!(m.full_place(strip, Vec2::ZERO).size(), Vec2::from(crate::MIN_SIZE));
+        // No monitor to go by: its place, at least the minimum size.
+        m.screens.work_area = || None;
+        assert_eq!(m.full_place(strip, Vec2::ZERO), Place { w: 760.0, h: 480.0, ..strip });
+        // Once repaired, that place is what's saved, maximized or not; a switch takes over.
+        assert_eq!(m.full_window(), None);
+        m.repaired = Some((ok, true));
+        assert_eq!(m.full_window(), Some(ok.eframe_window(true)));
+        m.restored_max = Some(strip);
+        assert_eq!(m.full_window(), Some(strip.eframe_window(true)));
     }
 
     #[test]

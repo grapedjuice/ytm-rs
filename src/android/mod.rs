@@ -188,7 +188,7 @@ fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> 
     let status = audio.status.clone();
     let app = crate::ui::App::new(backend, audio, crate::ui::Channels { resp_rx, audio_rx, media_rx }, media, bg, cc.storage, language);
     let shell = Shell { app: Arc::new(Mutex::new(app)), clock: Arc::new(Mutex::new((0.0, Instant::now()))) };
-    background::spawn(shell.app.clone(), shell.clock.clone(), ctx, status);
+    background::spawn(shell.app.clone(), shell.clock.clone(), ctx.clone(), status);
     let _ = APP.set(shell.app.clone());
     update::init(&ctx);
     Ok(Box::new(shell))

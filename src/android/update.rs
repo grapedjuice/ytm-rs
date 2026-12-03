@@ -474,13 +474,13 @@ pub fn ui(ctx: &egui::Context) {
 }
 
 fn draw_banner(ctx: &egui::Context, state: &State) {
-    let avail = ctx.available_rect();
+    let avail = ctx.content_rect();
     let width = (avail.width() - 24.0).clamp(240.0, 440.0);
     let mut dismiss: Option<String> = None;
     let mut start_dl: Option<(String, String, String)> = None;
     let mut install_label: Option<String> = None;
 
-    egui::Area::new(egui::Id::new("android-update-banner"))
+    egui::Area::new(egui::Id::unique("android-update-banner"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 8.0))
         .constrain_to(avail)
@@ -595,12 +595,12 @@ fn action_button(ui: &mut egui::Ui, text: &str) -> egui::Response {
 }
 
 fn draw_permission_popup(ctx: &egui::Context) {
-    let avail = ctx.available_rect();
+    let avail = ctx.content_rect();
     let width = (avail.width() - 32.0).clamp(260.0, 380.0);
     let mut open_settings = false;
     let mut close_popup = false;
 
-    egui::Area::new(egui::Id::new("android-install-perm-backdrop"))
+    egui::Area::new(egui::Id::unique("android-install-perm-backdrop"))
         .order(egui::Order::Foreground)
         .fixed_pos(avail.min)
         .show(ctx, |ui| {
@@ -612,7 +612,7 @@ fn draw_permission_popup(ctx: &egui::Context) {
             }
         });
 
-    egui::Area::new(egui::Id::new("android-install-perm-dialog"))
+    egui::Area::new(egui::Id::unique("android-install-perm-dialog"))
         .order(egui::Order::Foreground)
         .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .constrain_to(avail)

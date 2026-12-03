@@ -81,13 +81,13 @@ pub(super) fn switch_song_to_video(song: f64, blocks: &[Block], duration: f64, p
 }
 
 /// Whether the chosen source cannot belong to this video: the video's song content
-/// differs from the song's known length by more than 3 s. Video-timed and unsynced
+/// differs from the song's known length by more than 5 s. Video-timed and unsynced
 /// sources are never gated, and an unknown length fails open.
 pub(super) fn blocked(expected: f64, actual: Option<u32>, video_timed: bool, synced: bool) -> bool {
     if video_timed || !synced {
         return false;
     }
-    actual.is_some_and(|a| (expected - f64::from(a)).abs() > 3.0)
+    actual.is_some_and(|a| (expected - f64::from(a)).abs() > 5.0)
 }
 
 /// What the lyric clock needs from the video `id`: its merged non-song timeline, while
@@ -252,15 +252,15 @@ mod tests {
     }
 
     #[test]
-    fn exactly_three_seconds_passes() {
-        assert!(!blocked(200.0, Some(203), false, true));
-        assert!(!blocked(200.0, Some(197), false, true));
+    fn exactly_five_seconds_passes() {
+        assert!(!blocked(200.0, Some(205), false, true));
+        assert!(!blocked(200.0, Some(195), false, true));
     }
 
     #[test]
-    fn a_hair_over_three_seconds_blocks() {
-        assert!(blocked(200.0, Some(204), false, true));
-        assert!(blocked(200.0, Some(196), false, true));
+    fn a_hair_over_five_seconds_blocks() {
+        assert!(blocked(200.0, Some(206), false, true));
+        assert!(blocked(200.0, Some(194), false, true));
     }
 
     #[test]

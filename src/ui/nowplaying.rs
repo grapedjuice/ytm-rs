@@ -399,13 +399,16 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         fullscreen_progress(app, ui, ui.ctx().content_rect(), look.now_playing.fullscreen_progress_px);
     }
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
-    // A song gets the switch too once its music video is found (or is playing). Songs, not
-    // music videos, with videos off: no switch on a song, and no music video looked up for
-    // it. A music video keeps its own: it's the only way from its song back to the video.
+    // A song gets the switch once its music video is found (or is playing). Songs, not
+    // music videos, still get it with videos off: it is the manual way to choose one.
     // A song standing in for a liked video is that video's too, as a music video is.
-    let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
-        song_video_switch(app, ui, header);
+    if look.now_playing.show_video_switch {
+        let has_video = track.has_video();
+        let playing_as = app.playing_as().is_some();
+        let song_video = !has_video && !playing_as && app.song_video().is_some();
+        if super::playback::video_switch_available(has_video, playing_as, song_video, app.jam.active()) {
+            song_video_switch(app, ui, header);
+        }
     }
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.

@@ -205,14 +205,14 @@ impl App {
         self.play_songs && !self.show_video && !self.jam.active()
     }
 
-    fn wants_song_version(&self, t: &Track) -> bool {
-        self.allows_song_versions() && t.music_video
+    fn wants_song_version(&self, t: &Track, force: bool) -> bool {
+        song_version_wanted(self.play_songs, self.show_video, self.jam.active(), t.music_video, force)
     }
 
     /// `t`, when it's a music video to play as its song version. Not in a jam: everyone
     /// there plays the host's exact upload at the host's position.
     pub(super) fn song_of(&self, t: &Track) -> Option<Track> {
-        self.wants_song_version(t).then(|| t.clone())
+        self.wants_song_version(t, false).then(|| t.clone())
     }
 
     pub(super) fn playing(&self) -> bool {
@@ -652,6 +652,11 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
+        // A music-video lookup that failed last time is tried again on the next play, so
+        // the switch can appear when the video is findable now.
+        if self.music_videos.get(&track.id).is_some_and(Option::is_none) {
+            self.music_videos.remove(&track.id);
+        }
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays
@@ -690,7 +695,7 @@ impl App {
         self.seek_drag = None;
         // A carried song version goes with its music video, which plays if the song won't.
         // A kept row uses the current preference even when its play starts partway in.
-        let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of(&track) } else { None };
+        let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.wants_song_version(&track, swap).then(|| track.clone()) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
@@ -803,7 +808,7 @@ impl App {
     }
 
     /// Whether the shown lyrics cannot belong to the playing video: the video's song
-    /// content and the released song's known length differ by more than 3 s. A failed
+    /// content and the released song's known length differ by more than 5 s. A failed
     /// segment request, an unknown length, and video-timed or unsynced sources all fail
     /// open.
     pub(super) fn lyrics_blocked(&self) -> bool {
@@ -957,7 +962,7 @@ impl App {
             && !self.jam.guest()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
-            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t) == staged.want_song);
+            && expected.is_some_and(|t| t.id == staged.track.id && self.wants_song_version(t, false) == staged.want_song);
         if !matches {
             self.clear_staged();
         }
@@ -1296,6 +1301,18 @@ impl App {
     }
 }
 
+/// Whether a music video's song version is wanted: automatically with "Play songs, not
+/// music videos" and no picture, or when the listener picks Song on the switch (`force`).
+fn song_version_wanted(play_songs: bool, show_video: bool, jam: bool, music_video: bool, force: bool) -> bool {
+    !jam && music_video && (force || (play_songs && !show_video))
+}
+
+/// Whether the header can offer Song/Video: a video, a song version standing in for one,
+/// or a song whose music video was found.
+pub(super) fn video_switch_available(has_video: bool, playing_as: bool, song_video: bool, jam: bool) -> bool {
+    !jam && (has_video || playing_as || song_video)
+}
+
 /// The released song's length: the paired song already in state wins over the lookup.
 pub(super) fn actual_song_length(paired: Option<u32>, looked_up: Option<u32>) -> Option<u32> {
     paired.or(looked_up)
@@ -1342,16 +1359,37 @@ fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
-/// Segments are fetched for skipping when that setting is on, and for lyric alignment
-/// whenever a video plays with video lyrics enabled, even when the picture is hidden.
+/// Segments are fetched only for a playing video: for skipping when that setting is on,
+/// or for lyric alignment when video lyrics are on. Songs and song versions never ask;
+/// a video's cached answer is reused when switching back to it.
 fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video: bool) -> bool {
-    sponsorblock || (show_video_lyrics && playing_is_video)
+    playing_is_video && (sponsorblock || show_video_lyrics)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, segments_wanted, switch_seek};
+    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, segments_wanted, song_version_wanted, switch_seek, video_switch_available};
     use std::time::Duration;
+
+    #[test]
+    fn a_manual_song_switch_ignores_the_play_songs_preference() {
+        // Picking Song on a video must fetch the song even with "Play songs" off.
+        assert!(song_version_wanted(false, false, false, true, true));
+        assert!(!song_version_wanted(false, false, false, true, false));
+        assert!(song_version_wanted(true, false, false, true, false));
+        assert!(!song_version_wanted(true, true, false, true, false));
+        assert!(!song_version_wanted(true, false, true, true, true));
+        assert!(!song_version_wanted(true, false, false, false, true));
+    }
+
+    #[test]
+    fn a_song_with_a_found_video_gets_the_switch() {
+        assert!(video_switch_available(false, false, true, false));
+        assert!(video_switch_available(true, false, false, false));
+        assert!(video_switch_available(false, true, false, false));
+        assert!(!video_switch_available(false, false, false, false));
+        assert!(!video_switch_available(true, false, false, true));
+    }
 
     #[test]
     fn a_stream_length_can_be_the_correction_baseline() {
@@ -1425,12 +1463,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_playing_video_fetches_segments_for_lyric_alignment() {
+    fn only_a_video_fetches_segments_for_alignment_or_skipping() {
         assert!(segments_wanted(false, true, true));
         assert!(!segments_wanted(false, true, false));
         assert!(!segments_wanted(false, false, true));
-        // The skip setting keeps its fetch for every track, video or song.
-        assert!(segments_wanted(true, false, false));
-        assert!(segments_wanted(true, true, false));
+        // Songs and song versions never ask; a cached video is used when switching back.
+        assert!(!segments_wanted(true, false, false));
+        assert!(!segments_wanted(true, true, false));
+        assert!(segments_wanted(true, false, true));
+        assert!(segments_wanted(true, true, true));
     }
 }

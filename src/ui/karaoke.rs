@@ -2100,9 +2100,20 @@ impl View {
     fn one_line_pair(blocks: &[Block], states: &[LineState], t: f64, now: f64) -> (Option<usize>, Option<usize>) {
         let lines_n = blocks.iter().filter(|b| b.line.is_some()).count();
         let active = (0..lines_n).rev().find(|&i| !blocks[i].instrumental && states[i].selected && t >= blocks[i].start);
-        let outgoing = (0..lines_n).rev().find(|&i| {
-            Some(i) != active && !blocks[i].instrumental && states[i].exit.is_some() && states[i].opacity.value(now) > 0.01
-        });
+        // The line just before the active one is leaving even while it is still selected
+        // for its grace, before `exit` is set. An exiting line after it (a seek back) is
+        // still painted too.
+        let outgoing = active
+            .and_then(|a| {
+                (0..a).rev().find(|&i| {
+                    !blocks[i].instrumental && (states[i].selected || states[i].exit.is_some()) && states[i].opacity.value(now) > 0.01
+                })
+            })
+            .or_else(|| {
+                (0..lines_n).rev().find(|&i| {
+                    Some(i) != active && !blocks[i].instrumental && states[i].exit.is_some() && states[i].opacity.value(now) > 0.01
+                })
+            });
         (active, outgoing)
     }
 
@@ -4388,6 +4399,23 @@ mod tests {
         assert_eq!(View::one_line_pair(&blocks, &states, 4.05, 10.05), (Some(1), Some(0)));
         // Once its fade is over, only the active line is painted.
         assert_eq!(View::one_line_pair(&blocks, &states, 4.4, 10.4), (Some(1), None));
+    }
+
+    #[test]
+    fn one_line_starts_the_old_line_fading_when_the_new_one_becomes_active() {
+        // At the next line's start the old line is still selected for its 0.05 s grace
+        // and has no exit yet. It must already be the outgoing line, fading: hidden for
+        // that grace and then brought back at full opacity reads as a flash.
+        let mut first = one_line_block(0.0, 4.0);
+        first.line = Some(0);
+        let mut second = one_line_block(4.0, 4.0);
+        second.line = Some(1);
+        let blocks = [first, second];
+        let mut states = [LineState::default(), LineState::default()];
+        states[0].selected = true;
+        states[0].opacity.set(1.0, 9.0, 0.2, 0.0, None);
+        states[1].selected = true;
+        assert_eq!(View::one_line_pair(&blocks, &states, 4.0, 10.0), (Some(1), Some(0)));
     }
 
     #[test]

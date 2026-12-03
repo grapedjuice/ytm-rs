@@ -2318,12 +2318,13 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
                 // Wrapped in reading order, each row in display order; RTL lines start on the right.
                 let width = ui.available_width();
                 let g = super::widgets::galley_wrapped(ui, &l.text, font, color, width, usize::MAX);
-                let (r, resp) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::click());
+                // Right-click only: no Tab stop, as there's nothing for a key to do.
+                let (r, resp) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::CLICK);
                 let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
                 ui.painter().galley(pos2(x, r.top()), g, color);
                 resp
             } else {
-                ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(Sense::click()))
+                ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(Sense::CLICK))
             };
             copied = karaoke::copy_menu(&resp, lyrics, i).or(copied);
             ui.add_space(size * 0.25);

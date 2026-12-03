@@ -364,9 +364,10 @@ pub fn plain_words(l: &Lyrics) -> String {
 }
 
 /// A line's words as shown: its timed words joined, then the background vocals sung under
-/// it. Lines without timed words are their text.
+/// it. Lines without timed words are their text. Line breaks and indents between timed
+/// words (formatted TTML) show as one space, and copy as one.
 pub fn line_words(l: &Line) -> String {
-    let joined = |bg: bool| l.parts.iter().filter(|p| p.bg == bg).map(|p| p.text.as_str()).collect::<String>().trim().to_owned();
+    let joined = |bg: bool| l.parts.iter().filter(|p| p.bg == bg).map(|p| p.text.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
     let main = joined(false);
     if main.is_empty() {
         return l.text.trim().to_owned();
@@ -2268,6 +2269,10 @@ Two");
         // Timed words that carry no text (LRC stamps) leave the line's own text.
         let stamped = Line { parts: vec![Part { start: 1000, dur: 0, text: String::new(), bg: false }], ..line("Stamped") };
         assert_eq!(line_words(&stamped), "Stamped");
+        // Formatted TTML: the break and indent between two spans is one space, not a new line.
+        let part = |text: &str| Part { start: 1000, dur: 100, text: text.into(), bg: false };
+        let formatted = Line { parts: vec![part("Hello"), part("\n      "), part("world ")], ..line("Hello world") };
+        assert_eq!(line_words(&formatted), "Hello world");
         let break_ = Line { instrumental: true, ..Default::default() };
         let lyrics = Lyrics::new(Provider::LrclibSynced, vec![line("One"), break_, line(""), line("Two")], None, vec![]).unwrap();
         // A blank line between verses stays, as it's shown.

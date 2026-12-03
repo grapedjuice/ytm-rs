@@ -1205,6 +1205,10 @@ pub struct View {
     coast: f32,
     /// Reader scrolling was on last frame: when it ends, scroll back to the current line.
     was_user: bool,
+    /// A line's copy menu was open last frame, and the frame before: the view holds still
+    /// under it, then goes back to the current line.
+    menu_open: bool,
+    menu_held: bool,
     deco_born: HashMap<u64, f64>,
     glow: Glow,
     /// The look as last resolved, and what it was resolved from: it's only built again
@@ -1473,6 +1477,9 @@ impl View {
         // Leaving reader scrolling (the button, or the timeout) returns to the current line now.
         let mut new_lyric = jumped || (self.was_user && !user);
         self.was_user = user;
+        let held = self.menu_open;
+        new_lyric |= self.menu_held && !held;
+        self.menu_held = held;
         for i in 0..lines_n {
             let b = &layout.blocks[i];
             let next = layout.blocks.get(i + 1).filter(|n| n.line.is_some()).map_or(f64::INFINITY, |n| n.start);
@@ -1537,7 +1544,7 @@ impl View {
             self.coast = 0.0;
             self.user_until = 0.0;
             self.last_scroll = active.clone();
-        } else if !user && (new_lyric || !self.scroll_set) && lines_n > 0 {
+        } else if !user && !held && (new_lyric || !self.scroll_set) && lines_n > 0 {
             if active.is_empty() {
                 active.push(0);
             }
@@ -1646,6 +1653,7 @@ impl View {
         let ppp = ctx.pixels_per_point();
         let mut seek = None;
         let mut copied = None;
+        let mut menu_open = false;
         let first_active = active.first().copied().filter(|_| active_real);
         // The latest line being sung: `active` runs ahead of the song for scrolling.
         let last_sung_now = (0..lines_n).rev().find(|&k| self.states[k].selected && t >= layout.blocks[k].start);
@@ -2072,6 +2080,7 @@ impl View {
                 }
                 if f.copy_menu {
                     copied = copy_menu(&resp, f.lyrics, li).or(copied);
+                    menu_open |= egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
                 }
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2087,6 +2096,7 @@ impl View {
         // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
         fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
+        self.menu_open = menu_open;
         Out { seek, animating, user_scrolling: user, active_h, copied }
     }
 

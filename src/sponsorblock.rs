@@ -189,6 +189,13 @@ pub fn intro_end(blocks: &[Block]) -> f64 {
     blocks.first().filter(|b| b.start <= 1.0).map_or(0.0, |b| b.end)
 }
 
+/// The released song's length the video contains: the upload minus the merged non-song
+/// blocks, floored at the upload when the blocks claim more than all of it.
+pub fn effective_duration(duration: f64, blocks: &[Block]) -> f64 {
+    let removed: f64 = blocks.iter().map(|b| b.end - b.start).sum();
+    if duration - removed > 0.0 { duration - removed } else { duration }
+}
+
 /// The length most of the segments say their upload is, in seconds; `None` when none
 /// reports one. Bucketed to tenths so segments from the same upload agree, with the
 /// shorter length winning a tie.
@@ -344,6 +351,17 @@ mod tests {
 
     fn at(start: f64, end: f64, category: Category) -> Segment {
         Segment { start, end, video_duration: 200.0, category, action: Action::Skip }
+    }
+
+    fn block(start: f64, end: f64) -> Block {
+        Block { start, end }
+    }
+
+    #[test]
+    fn effective_duration_removes_the_merged_timeline_once() {
+        let blocks = vec![block(0.0, 20.0), block(80.0, 95.0)];
+        assert!((effective_duration(200.0, &blocks) - 165.0).abs() < 1e-9);
+        assert!((effective_duration(30.0, &[block(0.0, 40.0)]) - 30.0).abs() < 1e-9);
     }
 
     #[test]

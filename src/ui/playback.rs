@@ -14,6 +14,56 @@ use crate::model::Track;
 use super::queue::QueueFill;
 use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs, widgets};
 
+/// A later effective length this close to the one already corrected is not asked again:
+/// stream durations jitter, and a correction is a full lyrics request.
+const CORRECTION_SETTLED: f64 = 5.0;
+
+/// The one-shot corrected lyrics request a video's non-song timeline can prompt. It is
+/// serialized: a request is sent only after the previous lyrics answer arrived, and a
+/// source already synced is never asked again.
+#[derive(Default)]
+pub(super) struct Correction {
+    /// The content duration the current (or last) request asked with.
+    request_content: Option<u32>,
+    in_flight: bool,
+    /// The content of the last correction sent.
+    used: Option<u32>,
+}
+
+impl Correction {
+    /// A lyrics request went out with `content` (the video's effective length, if known).
+    pub(super) fn sent(&mut self, content: Option<u32>) {
+        self.request_content = content;
+        self.in_flight = true;
+        self.used = None;
+    }
+
+    /// Its answer arrived, whatever it holds.
+    pub(super) fn answered(&mut self) {
+        self.in_flight = false;
+    }
+
+    /// The content duration to correct to, when the answer brought no synced source and
+    /// the effective length is materially different from what was asked.
+    pub(super) fn wanted(&self, effective: f64, raw: Option<u32>, has_synced: bool) -> Option<u32> {
+        if self.in_flight || has_synced {
+            return None;
+        }
+        if self.used.is_some_and(|used| (effective - f64::from(used)).abs() <= CORRECTION_SETTLED) {
+            return None;
+        }
+        let requested = self.request_content.or(raw)?;
+        ((effective - f64::from(requested)).abs() > 3.0).then(|| effective.round().max(0.0) as u32)
+    }
+
+    /// A correction with `content` was sent.
+    pub(super) fn corrected(&mut self, content: u32) {
+        self.used = Some(content);
+        self.request_content = Some(content);
+        self.in_flight = true;
+    }
+}
+
 enum Start {
     Usual,
     Swap,
@@ -284,7 +334,9 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        self.lyrics_correction = Correction::default();
+        self.prepare_timeline(&shown);
+        self.request_lyrics(shown);
     }
 
     /// Ask for the queue YouTube Music keeps across devices when the app starts and
@@ -335,7 +387,9 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        self.lyrics_correction = Correction::default();
+        self.prepare_timeline(track);
+        self.request_lyrics(track.clone());
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -636,9 +690,48 @@ impl App {
         self.lyrics_extras = None;
         self.extras_asked = None;
         self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
-        self.segments = None;
+        self.lyrics_correction = Correction::default();
+        self.prepare_timeline(&playing);
+        self.request_lyrics(playing);
         self.request_segments();
+    }
+
+    /// Put the cached segments and the playing video's timeline back before its lyrics
+    /// are asked for, so a cached effective length goes with the request at once.
+    pub(super) fn prepare_timeline(&mut self, track: &Track) {
+        self.video_timeline = None;
+        self.segments = self.segment_cache.get(&track.id).map(|s| (track.id.clone(), s.clone()));
+        self.ensure_video_timeline();
+    }
+
+    /// Ask for `track`'s lyrics, with the video's content duration when its timeline is
+    /// known.
+    pub(super) fn request_lyrics(&mut self, track: Track) {
+        let content = self.video_timeline.as_ref().filter(|v| v.id == track.id).map(|v| v.effective.round().max(0.0) as u32);
+        self.lyrics_correction.sent(content);
+        self.backend.request(Req::Lyrics { track, content_duration: content });
+    }
+
+    /// Whether the lyrics held for the playing song include a synced source.
+    fn has_synced_lyrics(&self) -> bool {
+        let Some((id, set)) = self.lyrics.as_ref() else { return false };
+        self.playing_id() == Some(id.as_str()) && set.sources.iter().any(|l| l.sync != crate::lyrics::Sync::None)
+    }
+
+    /// One corrected lyrics request, after the first answer, when a playing video's
+    /// timeline says its song is materially shorter than the length the lookup used.
+    pub(super) fn maybe_correct_lyrics(&mut self) {
+        let Some(track) = self.playing_track().cloned() else { return };
+        if !track.has_video() {
+            return;
+        }
+        let Some(id) = self.playing_id().map(str::to_owned) else { return };
+        let Some(effective) = self.video_timeline_for(&id).map(|v| v.effective) else { return };
+        let has_synced = self.has_synced_lyrics();
+        let Some(content) = self.lyrics_correction.wanted(effective, track.duration, has_synced) else { return };
+        self.lyrics_correction.corrected(content);
+        log::info!("lyrics: asking again for {id} at {content} s of song (video has {effective:.1} s)");
+        self.backend.request(Req::Lyrics { track, content_duration: Some(content) });
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -1083,7 +1176,38 @@ fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video
 
 #[cfg(test)]
 mod tests {
-    use super::segments_wanted;
+    use super::{Correction, segments_wanted};
+
+    #[test]
+    fn the_correction_is_never_sent_while_a_request_is_in_flight() {
+        let mut c = Correction::default();
+        c.sent(None);
+        assert_eq!(c.wanted(200.0, Some(240), false), None);
+    }
+
+    #[test]
+    fn the_correction_waits_for_synced_lyrics_and_fires_once() {
+        let mut c = Correction::default();
+        c.sent(None);
+        c.answered();
+        assert_eq!(c.wanted(200.0, Some(240), true), None);
+        assert_eq!(c.wanted(200.0, Some(240), false), Some(200));
+        c.corrected(200);
+        assert_eq!(c.wanted(201.0, Some(240), false), None);
+        assert_eq!(c.wanted(210.0, Some(240), false), None);
+        c.answered();
+        assert_eq!(c.wanted(204.0, Some(240), false), None);
+        assert_eq!(c.wanted(220.0, Some(240), false), Some(220));
+    }
+
+    #[test]
+    fn a_content_duration_close_to_the_request_is_not_corrected() {
+        let mut c = Correction::default();
+        c.sent(None);
+        c.answered();
+        assert_eq!(c.wanted(242.5, Some(240), false), None);
+        assert_eq!(c.wanted(243.1, Some(240), false), Some(243));
+    }
 
     #[test]
     fn only_a_playing_video_fetches_segments_for_lyric_alignment() {

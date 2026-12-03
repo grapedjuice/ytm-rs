@@ -183,6 +183,7 @@ impl App {
             }
         }
         self.ensure_video_timeline();
+        self.maybe_correct_lyrics();
     }
 
     fn on_remote(&mut self, cmd: Cmd) {
@@ -406,6 +407,8 @@ impl App {
                         missing.join(", ")
                     );
                     self.lyrics = Some((video_id, lyrics));
+                    self.lyrics_correction.answered();
+                    self.maybe_correct_lyrics();
                 }
             }
             Resp::UnisonCredit { video_id, credits } => {
@@ -429,7 +432,13 @@ impl App {
             Resp::Segments { video_id, segments } => {
                 if self.playing_id() == Some(video_id.as_str()) {
                     log::info!("sponsorblock: {} segment(s) for {video_id}", segments.len());
+                    if self.segment_cache.len() >= 16 && !self.segment_cache.contains_key(&video_id) {
+                        self.segment_cache.clear();
+                    }
+                    self.segment_cache.insert(video_id.clone(), segments.clone());
                     self.segments = Some((video_id, segments));
+                    self.ensure_video_timeline();
+                    self.maybe_correct_lyrics();
                 }
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {

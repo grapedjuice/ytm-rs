@@ -449,6 +449,8 @@ pub(super) struct VideoTimeline {
     pub id: String,
     pub duration: f64,
     pub blocks: Vec<crate::sponsorblock::Block>,
+    /// The released song's length the video contains: its duration minus the blocks.
+    pub effective: f64,
 }
 
 pub struct App {
@@ -824,6 +826,10 @@ pub struct App {
     sleep: Option<Sleep>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
+    /// Segments by video id, capped, so a Song/Video switch has its timeline at once.
+    segment_cache: HashMap<String, Vec<crate::sponsorblock::Segment>>,
+    /// The one corrected lyrics request a video's timeline can prompt.
+    lyrics_correction: playback::Correction,
     /// The playing video's non-song timeline, built from `segments` and its length.
     video_timeline: Option<VideoTimeline>,
     segment_skipped: f64,
@@ -1047,7 +1053,8 @@ impl App {
             return;
         }
         let blocks = crate::sponsorblock::timeline(segments, duration);
-        self.video_timeline = Some(VideoTimeline { id: id.clone(), duration, blocks });
+        let effective = crate::sponsorblock::effective_duration(duration, &blocks);
+        self.video_timeline = Some(VideoTimeline { id: id.clone(), duration, blocks, effective });
     }
 }
 
@@ -1385,6 +1392,8 @@ impl App {
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
+            segment_cache: HashMap::new(),
+            lyrics_correction: Default::default(),
             video_timeline: None,
             segment_skipped: f64::NEG_INFINITY,
             ab_loop: None,

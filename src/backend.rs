@@ -79,7 +79,7 @@ pub enum Req {
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
     /// unless `confirmed`.
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
-    Lyrics(Track),
+    Lyrics { track: Track, content_duration: Option<u32> },
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
@@ -184,7 +184,7 @@ impl Req {
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
-            Req::Lyrics(_) => crate::tr!("settings-lyrics"),
+            Req::Lyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
@@ -222,7 +222,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
     }
 }
 
@@ -1525,9 +1525,9 @@ impl Backend {
                     Resp::SongRating { video_id, round, rating }
                 }
                 Req::Upload(files) => self.upload(&files).await?,
-                Req::Lyrics(track) => {
+                Req::Lyrics { track, content_duration } => {
                     let video_id = track.id.clone();
-                    Resp::Lyrics { lyrics: self.lyrics_for(&track).await, video_id }
+                    Resp::Lyrics { lyrics: self.lyrics_for(&track, content_duration).await, video_id }
                 }
                 Req::Comments { video_id } => {
                     let page = ytm::comments(api, &video_id, me).await.map(|p| p.unwrap_or_else(|| serde_json::json!({ "commentsOff": true })));
@@ -1649,7 +1649,7 @@ impl Backend {
                     // Its lyrics too, for offline; the download is done without waiting for them.
                     let (this, song) = (self.clone(), t.clone());
                     tokio::spawn(async move {
-                        let found = this.lyrics_for(&song).await.sources.len();
+                        let found = this.lyrics_for(&song, None).await.sources.len();
                         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
                     });
                     Resp::Downloaded { title: t.title, path }
@@ -2049,9 +2049,9 @@ impl Backend {
 
     /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
     /// (offline too), and saved again from a fresh look in the background.
-    async fn lyrics_for(&self, t: &Track) -> LyricsSet {
+    async fn lyrics_for(&self, t: &Track, content_duration: Option<u32>) -> LyricsSet {
         if crate::downloads::path(&t.id).is_none() {
-            return self.fetch_lyrics(t).await;
+            return self.fetch_lyrics(t, content_duration).await;
         }
         let saved = tokio::task::spawn_blocking({
             let id = t.id.clone();
@@ -2069,7 +2069,7 @@ impl Backend {
             {
                 crate::downloads::set_plays(&t.id, plays);
             }
-            let set = this.fetch_lyrics(&t).await;
+            let set = this.fetch_lyrics(&t, content_duration).await;
             let keep = set.clone();
             let _ = tokio::task::spawn_blocking(move || crate::downloads::save_lyrics(&t.id, &keep)).await;
             set
@@ -2104,7 +2104,7 @@ impl Backend {
         }
     }
 
-    async fn fetch_lyrics(&self, t: &Track) -> LyricsSet {
+    async fn fetch_lyrics(&self, t: &Track, content_duration: Option<u32>) -> LyricsSet {
         let artist = t.artist_line();
         let (bare_song, main_artist) = ytm::lyrics_names(t);
         let query = lyrics::Query {
@@ -2116,6 +2116,7 @@ impl Backend {
                 Some(d) => Some(d),
                 None => self.stream_duration(&t.id).await,
             },
+            content_duration,
             bare_song: &bare_song,
             main_artist: &main_artist,
         };
@@ -2835,7 +2836,7 @@ impl Backend {
             return Ok(false);
         }
         // Its lyrics too, for offline: before the next song, so a long run doesn't pile them up.
-        let found = self.lyrics_for(&song).await.sources.len();
+        let found = self.lyrics_for(&song, None).await.sources.len();
         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
         Ok(true)
     }

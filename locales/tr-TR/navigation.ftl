@@ -58,4 +58,4 @@ nav-upload-drop = Veya ses dosyalarını pencerenin herhangi bir yerine bırakı
 nav-no-uploads = Henüz yükleme yok
 nav-open-folder = Klasörü aç
 nav-offline-downloads = Bu bilgisayarda kayıtlı şarkılar. Dosyalarından oynuyorlar, böylece çevrimdışı ve oturum açmadan çalışıyorlar.
-nav-no-downloads = Henüz indirme yok. ⋯ menüsünden bir şarkı veya sayfasından bir albümün veya çalma listesinin tamamını indirin.
+nav-no-downloads = Henüz indirme yok. ⋮ menüsünden bir şarkı veya sayfasından bir albümün veya çalma listesinin tamamını indirin.

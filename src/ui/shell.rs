@@ -2195,8 +2195,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
         }
         let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
-        let lresp = named(lresp, if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") }).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+        let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+        // Named on hover like the bar's other buttons, but not over "hold to remove".
+        let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
         let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
         let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
         ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
@@ -2223,7 +2226,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let kid = ui.scope_id().with("song-more");
         let open_id = kid.with("open");
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
-            let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options"));
+            let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
             // Up from the bar: below it is the window's edge.
             widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
@@ -2730,8 +2733,10 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
         .show(ctx, |ui| {
             ui.set_opacity(t);
             let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
+            // One radius for the frost and the frame, so the frost doesn't show past a capped corner.
+            let radius = tl.radius.clamp(0.0, 40.0);
             if let (Some(g), Some(last)) = (glass, ctx.memory(|m| m.area_rect(egui::Id::unique("toast")))) {
-                crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius: tl.radius, opacity: t, fade: 0.0 });
+                crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
             }
             egui::Frame::new()
                 .fill(match crate::preset::hex(&tl.color).filter(|_| !theme::light()) {
@@ -2742,7 +2747,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
                     None => theme::menu_fill_solid(),
                 })
                 .stroke(egui::Stroke::new(tl.border[1], theme::glass(tl.border[0])))
-                .corner_radius(tl.radius.clamp(0.0, 40.0) as u8)
+                .corner_radius(radius as u8)
                 .inner_margin(egui::Margin::symmetric(18, 12))
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {

@@ -58,4 +58,4 @@ nav-upload-drop = Je kunt ook audiobestanden naar het venster slepen. MP3, M4A, 
 nav-no-uploads = Nog geen uploads
 nav-open-folder = Map openen
 nav-offline-downloads = Nummers op deze computer. Ze spelen af vanuit het bestand, ook offline en zonder inloggen.
-nav-no-downloads = Nog geen downloads. Download een nummer via het ⋯-menu, of een heel album of een afspeellijst via de bijbehorende pagina.
+nav-no-downloads = Nog geen downloads. Download een nummer via het ⋮-menu, of een heel album of een afspeellijst via de bijbehorende pagina.

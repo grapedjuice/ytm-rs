@@ -489,6 +489,10 @@ pub struct App {
     listened_at: u64,
     queue_checked: Option<f64>,
     pick_up_queue: bool,
+    /// Settings › Playback: last session's song plays on from where it stopped when the
+    /// app opens. Pending until the first frame has taken the links it was opened with.
+    resume_on_open: bool,
+    resume_on_open_pending: bool,
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
@@ -1099,6 +1103,8 @@ impl App {
             listenbrainz_result: Default::default(),
             queue_checked: None,
             pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
+            resume_on_open: get("resume_on_open").is_some_and(|v| v == "1"),
+            resume_on_open_pending: false,
             was_focused: false,
             queue_source: None,
             played_title: None,
@@ -1419,6 +1425,7 @@ impl App {
         // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
         if let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
             app.restore_session(&s);
+            app.resume_on_open_pending = app.resume_on_open && app.resume_at.is_some();
         }
         let smoke = std::env::var("YTM_SMOKE").ok().filter(|q| !q.is_empty());
         if let Some(ids) = smoke.as_deref().and_then(|q| q.strip_prefix("id:")) {
@@ -1962,6 +1969,9 @@ impl eframe::App for App {
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
         }
+        if std::mem::take(&mut self.resume_on_open_pending) {
+            self.resume_on_open();
+        }
         jam::tick(self);
         self.poll_offline_play();
         self.seek_wheel_rest(ctx, now);
@@ -2501,6 +2511,7 @@ impl eframe::App for App {
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
+        storage.set_string("resume_on_open", b(self.resume_on_open));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));

@@ -930,11 +930,7 @@ impl App {
         // Not one an A-B loop starts in: picked to be heard, and skipped it'd only go back there.
         let from = self.ab_stretch().map(|(start, _)| start);
         let intro = crate::sponsorblock::music_start(segs, duration);
-        let mut segs = segs.iter().filter(|s| {
-            s.action == crate::sponsorblock::Action::Skip
-                && s.fits(duration)
-                && !from.is_some_and(|a| a >= s.start && a < s.end)
-        });
+        let mut segs = segs.iter().filter(|s| crate::sponsorblock::should_skip(s, duration, from));
         let Some(seg) = segs.clone().find(|s| pos >= s.start && pos < s.end - 0.3).copied() else {
             // Wake up for the next one even when nothing else repaints.
             if let Some(next) = segs.find(|s| s.start > pos) {

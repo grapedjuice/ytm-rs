@@ -6,7 +6,7 @@
 use sha2::{Digest, Sha256};
 
 const API: &str = "https://sponsor.ajay.app/api/skipSegments";
-const CATEGORIES: &str = r#"["music_offtopic","sponsor","selfpromo","interaction"]"#;
+const CATEGORIES: &str = r#"["music_offtopic","sponsor","selfpromo","interaction","intro","outro","preview","hook","filler"]"#;
 
 /// What SponsorBlock says a stretch is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,6 +16,11 @@ pub enum Category {
     Sponsor,
     SelfPromo,
     Interaction,
+    Intro,
+    Outro,
+    Preview,
+    Hook,
+    Filler,
     Other,
 }
 
@@ -26,8 +31,19 @@ impl Category {
             "sponsor" => Self::Sponsor,
             "selfpromo" => Self::SelfPromo,
             "interaction" => Self::Interaction,
+            "intro" => Self::Intro,
+            "outro" => Self::Outro,
+            "preview" => Self::Preview,
+            "hook" => Self::Hook,
+            "filler" => Self::Filler,
             _ => Self::Other,
         }
+    }
+
+    /// Whether the skip engine may jump over it. The timing-only categories are fetched
+    /// to align lyrics, not to move playback.
+    pub fn skippable(self) -> bool {
+        matches!(self, Self::MusicOfftopic | Self::Sponsor | Self::SelfPromo | Self::Interaction)
     }
 }
 
@@ -149,6 +165,35 @@ pub fn seek_target(seg: &Segment, music_start: Option<f64>) -> f64 {
     }
 }
 
+/// Whether the skip engine should jump over `seg`: only the four categories it has
+/// always skipped, only a `skip` action, only a marker from this cut, and not one an
+/// A-B loop starts in. The timing-only categories never move playback.
+pub fn should_skip(seg: &Segment, duration: f64, ab_start: Option<f64>) -> bool {
+    seg.action == Action::Skip
+        && seg.category.skippable()
+        && seg.fits(duration)
+        && !ab_start.is_some_and(|a| a >= seg.start && a < seg.end)
+}
+
+/// How much of the video the app would skip, in seconds: `skip` segments merged so an
+/// overlap counts once. `segments` must be sorted by start, as `segments` returns them.
+pub fn skipped_duration(segments: &[Segment], video_duration: f64) -> f64 {
+    let mut total = 0.0;
+    let mut end = f64::NEG_INFINITY;
+    for s in segments {
+        if s.action != Action::Skip || !s.fits(video_duration) {
+            continue;
+        }
+        let start = s.start.max(end);
+        let stop = s.end.min(video_duration);
+        if stop > start {
+            total += stop - start;
+            end = stop;
+        }
+    }
+    total
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -223,5 +268,66 @@ mod tests {
         assert_eq!(seek_target(&s, None), 10.0);
         let sponsor = at(100.0, 110.0, Category::Sponsor);
         assert_eq!(seek_target(&sponsor, Some(20.0)), 110.0);
+    }
+
+    #[test]
+    fn every_music_category_parses() {
+        assert_eq!(Category::of("intro"), Category::Intro);
+        assert_eq!(Category::of("outro"), Category::Outro);
+        assert_eq!(Category::of("preview"), Category::Preview);
+        assert_eq!(Category::of("hook"), Category::Hook);
+        assert_eq!(Category::of("filler"), Category::Filler);
+        assert_eq!(Category::of("music_offtopic"), Category::MusicOfftopic);
+        assert_eq!(Category::of("sponsor"), Category::Sponsor);
+        assert_eq!(Category::of("selfpromo"), Category::SelfPromo);
+        assert_eq!(Category::of("interaction"), Category::Interaction);
+    }
+
+    #[test]
+    fn only_the_existing_four_categories_are_skippable() {
+        for c in [Category::MusicOfftopic, Category::Sponsor, Category::SelfPromo, Category::Interaction] {
+            assert!(c.skippable(), "{c:?}");
+        }
+        for c in [Category::Intro, Category::Outro, Category::Preview, Category::Hook, Category::Filler, Category::Other] {
+            assert!(!c.skippable(), "{c:?}");
+        }
+    }
+
+    #[test]
+    fn a_timing_only_category_is_never_skipped() {
+        let s = seg(10.0, 20.0, Category::Hook, Action::Skip);
+        assert!(!should_skip(&s, 200.0, None));
+        let intro = seg(5.0, 9.0, Category::Intro, Action::Skip);
+        assert!(!should_skip(&intro, 200.0, None));
+        assert!(!should_skip(&seg(10.0, 20.0, Category::Sponsor, Action::Mute), 200.0, None));
+        assert!(!should_skip(&seg(10.0, 20.0, Category::Sponsor, Action::Skip), 100.0, None));
+        assert!(should_skip(&seg(10.0, 20.0, Category::Sponsor, Action::Skip), 200.0, None));
+        assert!(!should_skip(&seg(10.0, 20.0, Category::Sponsor, Action::Skip), 200.0, Some(15.0)));
+    }
+
+    #[test]
+    fn the_request_names_all_nine_categories() {
+        for c in ["music_offtopic", "sponsor", "selfpromo", "interaction", "intro", "outro", "preview", "hook", "filler"] {
+            assert!(CATEGORIES.contains(&format!("\"{c}\"")), "{c}");
+        }
+    }
+
+    #[test]
+    fn skipped_time_merges_overlaps_and_counts_only_skips() {
+        let mut s = vec![
+            at(0.0, 10.0, Category::MusicOfftopic),
+            at(5.0, 15.0, Category::Sponsor),
+            at(30.0, 40.0, Category::SelfPromo),
+            Segment { action: Action::Mute, ..at(20.0, 25.0, Category::MusicOfftopic) },
+            Segment { action: Action::Full, ..at(50.0, 60.0, Category::MusicOfftopic) },
+            at(80.0, 90.0, Category::Interaction),
+        ];
+        // 0–15 once, 30–40, and 80–90; the mute and full labels are not skipped.
+        assert!((skipped_duration(&s, 200.0) - 35.0).abs() < 1e-9);
+        // Another cut's markers are ignored: 0–10 drops out, 5–15 still counts.
+        s[0].video_duration = 100.0;
+        assert!((skipped_duration(&s, 200.0) - 30.0).abs() < 1e-9);
+        // The end of the video clamps a marker running past it.
+        assert!((skipped_duration(&[at(190.0, 210.0, Category::Sponsor)], 200.0) - 10.0).abs() < 1e-9);
     }
 }

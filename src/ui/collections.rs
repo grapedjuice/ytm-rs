@@ -130,9 +130,10 @@ impl App {
         if !matches_removable_entry(&self.queue, playlist, i, expected_id) {
             return;
         }
+        let occurrence = source_occurrence(&self.queue, i, expected_id);
         self.settle();
         let Some(c) = self.lists.collection_mut(&playlist_id) else { return };
-        let taken = take_one_row(c, expected_id);
+        let taken = take_one_row(c, expected_id, occurrence);
         if taken.is_empty() {
             return;
         }
@@ -648,11 +649,28 @@ fn matches_removable_entry(queue: &super::queue::Queue, playlist: Option<&Collec
     queue.entries.get(i).is_some_and(|e| e.track.id == expected_id) && queue_entry_removable(queue, playlist, i)
 }
 
-/// Take one matching row out of `c`, preferring one with a `setVideoId` so YouTube Music
-/// removes only that entry when the song appears more than once.
-fn take_one_row(c: &mut Collection, video_id: &str) -> Vec<Taken> {
-    let row = (0..c.tracks.len())
-        .find(|&i| c.tracks[i].id == video_id && c.set_ids.get(i).is_some_and(Option::is_some))
+/// 0-based occurrence of `expected_id` among playlist-sourced queue entries before `i`,
+/// or `0` when shuffled (queue order no longer matches playlist order).
+fn source_occurrence(queue: &super::queue::Queue, i: usize, expected_id: &str) -> usize {
+    if queue.shuffled() {
+        return 0;
+    }
+    (0..i.min(queue.entries.len()))
+        .filter(|&j| queue.is_from_source(j) && queue.entries[j].track.id == expected_id)
+        .count()
+}
+
+/// Take the `occurrence`-th matching row out of `c`, preferring a row with a `setVideoId`
+/// so YouTube Music removes only that entry when the song appears more than once.
+/// Falls back to the first matching row with a `setVideoId` (or the first matching row)
+/// when `occurrence` is out of bounds or lacks a `setVideoId`.
+fn take_one_row(c: &mut Collection, video_id: &str, occurrence: usize) -> Vec<Taken> {
+    let has_set_id = |i: usize| c.set_ids.get(i).is_some_and(Option::is_some);
+    let nth = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == video_id).nth(occurrence);
+    let row = nth
+        .filter(|&i| has_set_id(i))
+        .or_else(|| (0..c.tracks.len()).find(|&i| c.tracks[i].id == video_id && has_set_id(i)))
+        .or(nth)
         .or_else(|| c.tracks.iter().position(|t| t.id == video_id));
     let Some(row) = row else { return Vec::new() };
     let taken = super::lists::taken(c, &[row]);
@@ -662,7 +680,7 @@ fn take_one_row(c: &mut Collection, video_id: &str) -> Vec<Taken> {
 
 #[cfg(test)]
 mod tests {
-    use super::{LIBRARY_SONGS, LIKED_MUSIC, matches_removable_entry, owned_playlist_id, pinned_first, playing_playlist_collection, queue_entry_removable, take_one_row, with_count};
+    use super::{LIBRARY_SONGS, LIKED_MUSIC, matches_removable_entry, owned_playlist_id, pinned_first, playing_playlist_collection, queue_entry_removable, source_occurrence, take_one_row, with_count};
     use super::super::Repeat;
     use super::super::lists::Lists;
     use super::super::queue::Queue;
@@ -744,7 +762,8 @@ mod tests {
         let load = lists.load("PL1", false, false).unwrap().load;
         lists.arrived(load, playlist("PL1", &[("a", Some("set1")), ("b", Some("set2")), ("a", Some("set3"))]), false, &[]);
 
-        let taken = take_one_row(lists.collection_mut("PL1").unwrap(), "a");
+        // Removing the 1st occurrence (occurrence = 0) removes the 1st copy and keeps the 2nd.
+        let taken = take_one_row(lists.collection_mut("PL1").unwrap(), "a", 0);
         assert_eq!(undo::items(&taken), [("a".to_owned(), "set1".to_owned())]);
         lists.edits.remove("PL1", &undo::items(&taken));
         let c = &lists.get("PL1").unwrap().c;
@@ -758,11 +777,46 @@ mod tests {
         assert_eq!(c.set_ids, [Some("set1".into()), Some("set2".into()), Some("set3".into())]);
         assert_eq!(c.count, Some(3));
 
+        // Removing the 2nd occurrence (occurrence = 1) removes the 2nd copy and keeps the 1st.
+        let taken = take_one_row(lists.collection_mut("PL1").unwrap(), "a", 1);
+        assert_eq!(undo::items(&taken), [("a".to_owned(), "set3".to_owned())]);
+        let c = &lists.get("PL1").unwrap().c;
+        assert_eq!(c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
+        assert_eq!(c.set_ids, [Some("set1".into()), Some("set2".into())]);
+        assert_eq!(c.count, Some(2));
+
+        lists.put_back("PL1", taken);
+        let c = &lists.get("PL1").unwrap().c;
+        assert_eq!(c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b", "a"]);
+        assert_eq!(c.set_ids, [Some("set1".into()), Some("set2".into()), Some("set3".into())]);
+        assert_eq!(c.count, Some(3));
+
+        // Out-of-bounds occurrence falls back to the first matching row with a setVideoId.
+        let mut oob = playlist("PL3", &[("a", None), ("a", Some("set1")), ("a", Some("set3"))]);
+        let taken = take_one_row(&mut oob, "a", 5);
+        assert_eq!(undo::items(&taken), [("a".to_owned(), "set1".to_owned())]);
+        assert_eq!(oob.set_ids, [None, Some("set3".into())]);
+
         // When one copy lacks a setVideoId, prefer the copy that has one.
         let mut mixed = playlist("PL2", &[("a", None), ("a", Some("set3"))]);
-        let taken = take_one_row(&mut mixed, "a");
+        let taken = take_one_row(&mut mixed, "a", 0);
         assert_eq!(undo::items(&taken), [("a".to_owned(), "set3".to_owned())]);
         assert_eq!(mixed.set_ids, [None]);
+    }
+
+    #[test]
+    fn source_occurrence_counts_earlier_source_duplicates_unless_shuffled() {
+        let mut q = Queue::new(Repeat::Off);
+        assert!(q.replace(vec![track("a"), track("b"), track("a")], 0, None));
+        q.play_next(track("a"));
+        // Entries: [a(source), a(play_next), b(source), a(source)]
+        assert_eq!(source_occurrence(&q, 0, "a"), 0);
+        assert_eq!(source_occurrence(&q, 3, "a"), 1);
+
+        q.toggle_shuffle();
+        assert!(q.shuffled());
+        let second_a = q.entries.iter().rposition(|e| e.track.id == "a").unwrap();
+        assert_eq!(source_occurrence(&q, second_a, "a"), 0);
     }
 
     #[test]
@@ -782,7 +836,7 @@ mod tests {
         assert!(!matches_removable_entry(&q, Some(&c), 0, "b"));
 
         // Once "a" is already removed from the playlist, its source queue entry is no longer removable.
-        let taken = take_one_row(&mut c, "a");
+        let taken = take_one_row(&mut c, "a", 0);
         assert_eq!(taken.len(), 1);
         assert!(!queue_entry_removable(&q, Some(&c), 0));
         assert!(!matches_removable_entry(&q, Some(&c), 0, "a"));

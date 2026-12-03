@@ -1,6 +1,6 @@
 ### App interface.
 
-transfer-current-pick = 目前選的
+transfer-current-pick = 目前所選
 
 transfer-title = 從 Spotify 轉移
 transfer-back-settings = 回到設定

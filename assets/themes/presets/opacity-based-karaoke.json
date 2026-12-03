@@ -152,8 +152,7 @@
       "hover_border": 0.15
     },
     "menu_look": {
-      "hover": 0.1,
-      "row_radius": 13.92
+      "hover": 0.1
     },
     "search_look": {
       "drop_radius": 20,

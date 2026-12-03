@@ -72,7 +72,7 @@
     "search_border": 0.08,
     "search_look": { "max_px": 700, "color": "#0e0e12", "drop_alpha": 0.55 },
     "nav_item": { "hover": 0.12, "selected": 0.10 },
-    "menu_look": { "hover": 0.12, "alpha": 0.86, "row_radius": 8, "shadow": [12, 40, 0.45] },
+    "menu_look": { "hover": 0.12, "alpha": 0.86, "shadow": [12, 40, 0.45] },
     "toast_look": { "secs": 1.5 },
     "tabular_digits": true,
     "glass": { "top_bar": [10, 1, 1], "bar": [28, 1.5, 1], "menu": [28, 1.5, 1], "search_drop": [24, 1.5, 1], "dialog": [28, 1.5, 1], "search": [24, 1, 1] },

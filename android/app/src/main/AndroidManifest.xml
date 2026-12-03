@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- The CPU and Wi-Fi stay up between songs with the screen off. -->
     <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- Needed to hand downloaded in-app APK updates to Android's package installer. -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:label="@string/app_name"
@@ -41,5 +43,11 @@
             android:exported="false"
             android:stopWithTask="true"
             android:foregroundServiceType="mediaPlayback" />
+
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="${applicationId}.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
     </application>
 </manifest>

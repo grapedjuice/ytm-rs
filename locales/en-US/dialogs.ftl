@@ -55,3 +55,15 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Add anyway
 dialog-skip-duplicates = Skip duplicates
+
+android-update-available = Update available: { $version }
+android-update-now = Update
+android-update-downloading = Downloading update… { $percent }%
+android-update-ready = Update ready ({ $version })
+android-update-install = Install
+android-update-failed = Update failed: { $error }
+android-update-retry = Retry
+android-install-perm-title = Allow app updates
+android-install-perm-body = Android asks for permission to "Install unknown apps" because this app is updated directly from GitHub instead of Google Play. Enabling this only lets ytm-rs launch Android's installer for its own updates—nothing installs automatically without your confirmation, and you can turn it off anytime in Settings.
+android-install-perm-open = Open settings
+android-install-perm-later = Not now

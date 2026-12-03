@@ -3,8 +3,10 @@ package io.github.lukitazr.ytmrs;
 import android.app.Activity;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
 import android.webkit.CookieManager;
 import android.webkit.WebStorage;
 
@@ -97,6 +99,39 @@ public final class Bridge {
     public static void setKeyboard(boolean show) {
         main.post(() -> {
             if (textInput != null) textInput.show(show);
+        });
+    }
+
+    /** Whether Android currently allows this app to launch the package installer for APKs. */
+    public static boolean canInstallPackages() {
+        return app != null && app.getPackageManager().canRequestPackageInstalls();
+    }
+
+    /** Open Android's "Install unknown apps" settings screen for this app. */
+    public static void openInstallSettings() {
+        main.post(() -> {
+            Activity a = activity.get();
+            Context c = a != null ? a : app;
+            if (c == null) return;
+            Intent i = new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + c.getPackageName()));
+            if (a == null) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
+        });
+    }
+
+    /** Hand a downloaded APK in cache/updates/ to Android's package installer. */
+    public static void installApk(String name) {
+        main.post(() -> {
+            Activity a = activity.get();
+            Context c = a != null ? a : app;
+            if (c == null) return;
+            Uri uri = Uri.parse("content://" + c.getPackageName() + ".apkprovider/" + name);
+            Intent i = new Intent(Intent.ACTION_VIEW)
+                    .setDataAndType(uri, "application/vnd.android.package-archive")
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            if (a == null) i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(i);
         });
     }
 

@@ -49,6 +49,16 @@ build_variant() {
     [[ "$variant" == release ]] && cargo_flags+=(--profile android)
 
     cd "$here/.."
+    local version_name="" version_code=""
+    if [[ -f "$here/version.properties" ]]; then
+        version_name="$(grep -E '^versionName=' "$here/version.properties" | head -n1 | cut -d= -f2- | tr -d '\r')"
+        version_code="$(grep -E '^versionCode=' "$here/version.properties" | head -n1 | cut -d= -f2- | tr -d '\r')"
+    fi
+    export YTM_ANDROID_COMMIT="${YTM_ANDROID_COMMIT:-$(git rev-parse HEAD 2>/dev/null || true)}"
+    export YTM_ANDROID_BUILT_AT="${YTM_ANDROID_BUILT_AT:-$(date +%s)}"
+    export YTM_ANDROID_VERSION_NAME="${YTM_ANDROID_VERSION_NAME:-$version_name}"
+    export YTM_ANDROID_VERSION_CODE="${YTM_ANDROID_VERSION_CODE:-$version_code}"
+
     local targets=()
     local default_abis="arm64-v8a x86_64"
     [[ "$variant" == release ]] && default_abis="arm64-v8a"

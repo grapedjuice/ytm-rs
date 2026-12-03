@@ -49,3 +49,15 @@ dialog-add-duplicates-body =
     }
 dialog-add-anyway = Añadir de todos modos
 dialog-skip-duplicates = Omitir duplicados
+
+android-update-available = Actualización disponible: { $version }
+android-update-now = Actualizar
+android-update-downloading = Descargando actualización… { $percent }%
+android-update-ready = Actualización lista ({ $version })
+android-update-install = Instalar
+android-update-failed = Error al actualizar: { $error }
+android-update-retry = Reintentar
+android-install-perm-title = Permitir actualizaciones de la app
+android-install-perm-body = Android pide el permiso «Instalar apps desconocidas» porque esta app se actualiza directamente desde GitHub en lugar de Google Play. Activarlo solo permite que ytm-rs abra el instalador de Android para sus propias actualizaciones: nada se instala sin tu confirmación y podés desactivarlo cuando quieras en Ajustes.
+android-install-perm-open = Abrir ajustes
+android-install-perm-later = Ahora no

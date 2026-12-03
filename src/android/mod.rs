@@ -18,6 +18,7 @@ use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
 
 mod text;
+mod update;
 
 /// The Java class every call goes to.
 const BRIDGE: &str = "io.github.lukitazr.ytmrs.Bridge";
@@ -189,6 +190,7 @@ fn create(cc: &eframe::CreationContext) -> anyhow::Result<Box<dyn eframe::App>> 
     let shell = Shell { app: Arc::new(Mutex::new(app)), clock: Arc::new(Mutex::new((0.0, Instant::now()))) };
     background::spawn(shell.app.clone(), shell.clock.clone(), ctx, status);
     let _ = APP.set(shell.app.clone());
+    update::init(&ctx);
     Ok(Box::new(shell))
 }
 
@@ -222,6 +224,7 @@ impl eframe::App for Shell {
             return;
         }
         self.app.lock().unwrap().ui(ui, frame);
+        update::ui(ui.ctx());
         // egui asks for text input while a text field has focus.
         text::follow_focus(ui.ctx().output(|o| o.ime.is_some()));
         // egui-winit has no clipboard on Android: copy through the system's.
@@ -260,6 +263,12 @@ impl eframe::App for Shell {
 /// `Bridge.onBack()`: the system's Back, in the app. False sends the app to the background.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_io_github_lukitazr_ytmrs_Bridge_onBack(_env: JNIEnv, _class: JClass) -> jni::sys::jboolean {
+    if update::on_back() {
+        if let Some(c) = CTX.get() {
+            c.request_repaint();
+        }
+        return 1;
+    }
     let Some(app) = APP.get() else { return 0 };
     let handled = app.lock().unwrap().phone_back();
     if let Some(c) = CTX.get() {
@@ -348,6 +357,7 @@ mod background {
         VISIBLE.store(visible != 0, Ordering::Relaxed);
         wake();
         if visible != 0 {
+            update::on_visible();
             // Frames were skipped while away: draw the current state.
             if let Some(ctx) = CTX.get() {
                 ctx.request_repaint();

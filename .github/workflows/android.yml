@@ -26,6 +26,8 @@ jobs:
   build:
     name: Build APK (arm64-v8a)
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
       - name: Checkout
         uses: actions/checkout@v5
@@ -105,3 +107,59 @@ jobs:
           name: ytm-rs-android-release-arm64-v8a
           path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
+
+      - name: Publish debug prerelease (android-dev)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/android'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="android/app/build/outputs/apk/debug/app-debug.apk"
+          ver_name="$(grep -E '^versionName=' android/version.properties | cut -d= -f2- | tr -d '\r')"
+          ver_code="$(grep -E '^versionCode=' android/version.properties | cut -d= -f2- | tr -d '\r')"
+          short_sha="${GITHUB_SHA::7}"
+          built_at="$(date +%s)"
+          cat > update-debug.json <<EOF
+          {
+            "channel": "debug",
+            "commit": "${GITHUB_SHA}",
+            "short_commit": "${short_sha}",
+            "version_name": "${ver_name}-debug",
+            "version_code": ${ver_code},
+            "built_at": ${built_at},
+            "apk_url": "https://github.com/${{ github.repository }}/releases/download/android-dev/app-debug.apk"
+          }
+          EOF
+          notes="Latest development build from \`android\` (\`${short_sha}\`)."
+          if gh release view android-dev >/dev/null 2>&1; then
+            gh release upload android-dev "$apk" update-debug.json --clobber
+            gh release edit android-dev --prerelease --title "Android Dev (debug)" --notes "$notes" --target "$GITHUB_SHA"
+          else
+            gh release create android-dev "$apk" update-debug.json --prerelease --title "Android Dev (debug)" --notes "$notes" --target "$GITHUB_SHA"
+          fi
+
+      - name: Publish production release (android-v*)
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/android-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${{ github.ref_name }}"
+          apk="android/app/build/outputs/apk/release/app-release.apk"
+          ver_name="${tag#android-v}"
+          ver_code="$(grep -E '^versionCode=' android/version.properties | cut -d= -f2- | tr -d '\r')"
+          built_at="$(date +%s)"
+          cat > update-release.json <<EOF
+          {
+            "channel": "release",
+            "commit": "${GITHUB_SHA}",
+            "short_commit": "${GITHUB_SHA::7}",
+            "version_name": "${ver_name}",
+            "version_code": ${ver_code},
+            "built_at": ${built_at},
+            "apk_url": "https://github.com/${{ github.repository }}/releases/download/${tag}/app-release.apk"
+          }
+          EOF
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release upload "$tag" "$apk" update-release.json --clobber
+          else
+            gh release create "$tag" "$apk" update-release.json --title "Android ${ver_name}" --generate-notes
+          fi

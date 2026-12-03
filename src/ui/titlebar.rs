@@ -108,13 +108,17 @@ pub fn init(data_dir: &std::path::Path) {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LIGHTS_X: f32 = 20.0;
 const LIGHTS_W: f32 = 84.0;
+const LIGHTS_SPAN: f32 = 60.0;
 
+#[cfg(target_os = "macos")]
 const SIDEBAR_BUTTON_SIZE: f32 = 34.0;
+#[cfg(target_os = "macos")]
 const SIDEBAR_BUTTON_GAP: f32 = 8.0;
 
-/// Keep the traffic lights and sidebar toggle inside the collapsed rail.
+/// Center the traffic lights over the collapsed rail. The toggle shares the top row
+/// with the content, so it doesn't need space down the full height of the sidebar.
 pub fn rail_min() -> f32 {
-    if inset() { LIGHTS_W + 2.0 * SIDEBAR_BUTTON_GAP + SIDEBAR_BUTTON_SIZE } else { 0.0 }
+    if inset() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
 }
 
 /// macOS: the system's window buttons over the app's top row, the system's title strip

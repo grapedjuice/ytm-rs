@@ -2076,13 +2076,16 @@ impl View {
             let b = &layout.blocks[i];
             !b.instrumental && states[i].selected && t >= b.start
         });
-        let Some(active) = active else {
+        let outgoing = (0..lines_n).rev().find(|&i| {
+            Some(i) != active
+                && !layout.blocks[i].instrumental
+                && states[i].exit.is_some()
+                && states[i].opacity.value(f.now) > 0.01
+        });
+        let Some(anchor) = active.or(outgoing) else {
             let animating = states.iter().any(|s| s.exit.is_some() && s.opacity.moving(f.now));
             return Out { seek: None, animating, user_scrolling: false, active_h: 0.0, active_w: 0.0 };
         };
-        let outgoing = (0..lines_n).rev().find(|&i| {
-            i != active && !layout.blocks[i].instrumental && states[i].exit.is_some()
-        });
         let painter = ui.painter_at(rect);
         let x0 = rect.left() + cfg.pad.0;
         let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
@@ -2092,9 +2095,9 @@ impl View {
         let mut animating = false;
         let mut active_h = 0.0;
         let mut active_w = 0.0;
-        for i in outgoing.into_iter().chain(std::iter::once(active)) {
+        for i in outgoing.into_iter().chain(active) {
             let b = &layout.blocks[i];
-            let on = i == active;
+            let on = Some(i) == active;
             let scale = if on { cfg.active_scale } else { cfg.scale };
             let st = states[i];
             states[i].opacity.set(if on { 1.0 } else { 0.0 }, f.now, 0.2, 0.0, cfg.line_ease);
@@ -2108,7 +2111,7 @@ impl View {
             let lit = LitState::new(cfg, st, t, f.now, on, b.start);
             let tints = (b.colors.0, b.colors.1);
             paint_words(&painter, ctx, cfg, &b.words, &b.groups, &xf, &lit, cfg.dim_alpha, opacity, tints, atlas, &mut glow_work, (f.key, i, 0));
-            if on {
+            if i == anchor {
                 active_h = b.height;
                 let (min, max) = b
                     .words

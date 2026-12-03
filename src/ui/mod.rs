@@ -676,6 +676,8 @@ pub struct App {
     /// The video on show or on its way, by id.
     video: Option<(String, Option<crate::video::Player>)>,
     video_frame: Option<egui::TextureHandle>,
+    /// The video lyric pill's one-line view and animated size.
+    video_line: nowplaying::VideoLine,
     /// Full screen fills the screen with the video, past the black bars that came with it.
     video_fill: bool,
     /// The video's picture inside those bars, as a fraction of the frame, widened frame by
@@ -1199,6 +1201,7 @@ impl App {
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
+            video_line: Default::default(),
             video_fill: get("video_fill").is_some_and(|v| v == "1"),
             video_content: None,
             video_content_at: 0.0,

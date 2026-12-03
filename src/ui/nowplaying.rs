@@ -19,6 +19,48 @@ pub(super) struct Glow {
     tex: egui::TextureHandle,
 }
 
+/// The video pill's size, easing from line to line with a small overshoot.
+#[derive(Clone, Copy, Default)]
+struct PillSize {
+    from: Vec2,
+    to: Vec2,
+    start: f64,
+    ready: bool,
+}
+
+impl PillSize {
+    fn set_target(&mut self, target: Vec2, now: f64) {
+        if !self.ready {
+            self.from = target;
+            self.to = target;
+            self.start = now;
+            self.ready = true;
+        } else if (target - self.to).length() > 0.5 {
+            self.from = self.value(now);
+            self.to = target;
+            self.start = now;
+        }
+    }
+
+    fn value(&self, now: f64) -> Vec2 {
+        if !self.ready {
+            return Vec2::ZERO;
+        }
+        let p = ((now - self.start) / 0.35).clamp(0.0, 1.0) as f32;
+        let k = karaoke::Bezier(0.34, 1.56, 0.64, 1.0).at(p);
+        self.from + (self.to - self.from) * k
+    }
+}
+
+/// The video pill's one-line view and its size animation.
+#[derive(Default)]
+pub(super) struct VideoLine {
+    view: karaoke::View,
+    key: u64,
+    lines: Option<Lyrics>,
+    size: PillSize,
+}
+
 /// Now playing's layer. The player bar keeps its own layer just above it while it's up.
 pub fn layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
@@ -617,13 +659,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if video_lyrics && app.np_tab == NpTab::Lyrics {
             let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
             let split = content.left() + content.width() * share;
-            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
+            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, false, now);
             let r = Rect::from_min_max(pos2(split, content.top()), content.max);
             let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
             rui.set_clip_rect(r.intersect(ui.clip_rect()));
             lyrics_panel(app, &mut rui, r, now, false);
         } else {
-            video_stage(app, ui, content, video);
+            video_stage(app, ui, content, video, true, now);
         }
         return;
     }
@@ -1530,7 +1572,7 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
 }
 
 /// The video as the whole view, with Up next or Comments beside it when that's open.
-fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
+fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, show_pill: bool, now: f64) {
     let frame = video_frame(app, ui.ctx(), track);
     // Up next, Related or Comments: beside the video, or under it when there's no room.
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
@@ -1599,8 +1641,8 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
     }
-    if look.now_playing.video_pill {
-        video_line_pill(app, ui, picture);
+    if show_pill {
+        video_line_pill(app, ui, picture, picture.bottom() - 34.0, now);
     }
     if side {
         let r = if queue_w > 0.0 { Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
@@ -1863,54 +1905,145 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
     }
 }
 
-/// The line being sung over the bottom of the video, in a small frosted pill.
-fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
+/// The line being sung over the bottom of the video, in a frosted pill.
+fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: f64) {
+    let look = app.look();
+    if !app.show_video || !app.show_video_lyrics || !look.now_playing.video_pill {
+        return;
+    }
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
-    // As the lyrics panel has it: what's audible, on the listener's timing.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
-    let pill = |size: Vec2| {
-        let r = Rect::from_center_size(pos2(picture.center().x, picture.bottom() - 34.0), size + vec2(24.0, 12.0));
-        if let Some(look) = app.look().app.glass.resume {
-            crate::shader::frost(ui.painter(), r, crate::shader::Frost { look, radius: r.height() / 2.0, opacity: 1.0, fade: 0.0 });
-        }
-        ui.painter().rect_filled(r, r.height() / 2.0, theme::shade(0.45));
-        r.center() - size / 2.0
+    if lyrics.sync == Sync::None {
+        return;
+    }
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        lyrics.provider.key().hash(&mut h);
+        lyrics.unison.hash(&mut h);
+        app.theme_id.hash(&mut h);
+        app.lyric_prefs.look.hash(&mut h);
+        h.finish()
     };
-    if let Some(line) = lyrics.lines.iter().find(|l| !l.instrumental && l.start <= t && t < l.start + l.dur) {
-        let g = widgets::galley(ui, &line.text, theme::semibold(15.0), Color32::WHITE, picture.width() - 64.0);
-        ui.painter().galley(pill(g.size()), g, Color32::WHITE);
-        return;
+    if app.video_line.key != key || app.video_line.lines.is_none() {
+        app.video_line.key = key;
+        app.video_line.view.reset();
+        app.video_line.size = PillSize::default();
+        // Keep the songwriters and Unison credit: the renderer appends them after the
+        // last line, and the pill's attribution must carry them too.
+        app.video_line.lines = Some(lyrics.clone());
     }
-    // After the last line, Unison's credit, as the lyrics panel has under it.
-    let Some(c) = &lyrics.unison else { return };
-    if !lyrics.lines.iter().rev().find(|l| !l.instrumental).is_some_and(|l| t >= l.end()) {
-        return;
-    }
-    let parts = karaoke::unison_parts(c);
-    let (color, dim) = (theme::with_alpha(Color32::WHITE, 0.85), theme::with_alpha(Color32::WHITE, 0.55));
-    let parts: Vec<_> = parts.into_iter().map(|(text, url)| (widgets::galley(ui, &text, theme::regular(11.0), color, f32::INFINITY), url)).collect();
-    let mut at = pill(vec2(parts.iter().map(|(g, _)| g.size().x).sum(), parts[0].0.size().y));
-    for (n, (g, url)) in parts.into_iter().enumerate() {
-        let r = Rect::from_min_size(at, g.size());
-        at.x += g.size().x;
-        let mut tint = dim;
-        if let Some(url) = url {
-            let resp = ui.interact(r, ui.scope_id().with(("pill-unison", n)), Sense::click());
-            // Announced as the link it is, as the lyrics panel's are.
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
-            if resp.hovered() {
-                tint = color;
-                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
-                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
-            }
-            if resp.clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            }
+    let id = id.clone();
+    let timing = super::lyrics_time::LyricTiming::of(lyrics);
+    let style = app.lyric_prefs.style(look);
+    let accent = app.accent_color();
+    let playing = app.playing();
+    let full = app.video_line.lines.take().expect("the video pill's lyrics were cached above");
+    let t = super::lyrics_time::lyric_time(app, &id, timing, now);
+    let max_w = (picture.width() - 64.0).max(40.0);
+    let max_h = (picture.height() * 0.5).min(160.0).min(bottom - picture.top() - 16.0).max(20.0);
+    // The same line bounds the one-line renderer selects.
+    let active_line = full.lines.iter().enumerate().any(|(i, l)| {
+        let next = full.lines.get(i + 1).map_or(f64::INFINITY, |n| n.start as f64 / 1000.0);
+        let start = l.start as f64 / 1000.0;
+        let end = next.max(start + l.dur as f64 / 1000.0 + 0.05);
+        !l.instrumental && !l.text.trim().is_empty() && t >= start && t < end
+    });
+    let last = full.lines.iter().rev().find(|l| !l.instrumental);
+    let credit = !active_line && full.unison.is_some() && last.is_some_and(|l| t >= l.end() as f64 / 1000.0);
+    let shown = active_line || credit;
+    let alpha = theme::anim_bool(ui.ctx(), "video-line-alpha", shown, 0.2);
+    let size = app.video_line.size.value(now);
+    let size = vec2(size.x.clamp(40.0, max_w), size.y.clamp(20.0, max_h));
+    let pill = Rect::from_min_size(pos2(picture.center().x - size.x / 2.0, bottom - size.y), size);
+    if alpha > 0.01 {
+        if let Some(glass) = look.app.glass.resume {
+            crate::shader::frost(ui.painter(), pill, crate::shader::Frost { look: glass, radius: pill.height() / 2.0, opacity: alpha, fade: 0.0 });
         }
-        ui.painter().galley_with_override_text_color(r.min, g, tint);
+        ui.painter().rect_filled(pill, pill.height() / 2.0, theme::with_alpha(theme::shade(0.45), 0.45 * alpha));
     }
+    let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(pill));
+    line_ui.set_clip_rect(pill.intersect(ui.clip_rect()));
+    line_ui.multiply_opacity(alpha);
+    let content = Rect::from_center_size(pill.center(), vec2((max_w - 24.0).max(1.0), (max_h - 12.0).max(1.0)));
+    let frame = karaoke::Frame {
+        lyrics: &full,
+        key,
+        roman: Vec::new(),
+        trans: Vec::new(),
+        t,
+        playing,
+        now,
+        rect: content,
+        style,
+        accent,
+        centered: true,
+        own: karaoke::Own {
+            scale: 1.0,
+            weight: Some(crate::preset::Weight::Semibold),
+            deco_scale: 1.0,
+            size: Some(15.0),
+            anchor: Some(0.5),
+            padding: Some(0.0),
+            ink: Some(Color32::WHITE),
+            follow: false,
+            active_row: false,
+        },
+        fullscreen: false,
+        glass_chip: None,
+        quick_scroll: false,
+        soft: false,
+        one_line: true,
+    };
+    let mut view = std::mem::take(&mut app.video_line.view);
+    let out = view.show(&mut line_ui, frame);
+    app.video_line.view = view;
+    let credit_draw = credit && out.active_h <= 0.0;
+    let credit_alpha = theme::anim_bool(ui.ctx(), "video-line-credit", credit_draw, 0.2);
+    let mut credit_target = None;
+    if credit_draw {
+        let parts: Vec<_> = karaoke::unison_parts(full.unison.as_ref().unwrap())
+            .into_iter()
+            .map(|(text, url)| (widgets::galley(ui, &text, theme::regular(11.0), Color32::WHITE, f32::INFINITY), url))
+            .collect();
+        let w: f32 = parts.iter().map(|(g, _)| g.size().x).sum();
+        let h = parts.iter().map(|(g, _)| g.size().y).fold(0.0, f32::max);
+        credit_target = Some(vec2((w + 24.0).min(max_w), (h + 12.0).min(max_h)));
+        let mut at = pos2(pill.center().x - w / 2.0, pill.center().y - h / 2.0);
+        for (n, (g, url)) in parts.into_iter().enumerate() {
+            let r = Rect::from_min_size(at, g.size());
+            at.x += g.size().x;
+            let color = theme::with_alpha(Color32::WHITE, 0.85 * credit_alpha);
+            let dim = theme::with_alpha(Color32::WHITE, 0.55 * credit_alpha);
+            let mut tint = dim;
+            if let Some(url) = url {
+                let resp = line_ui.interact(r, line_ui.scope_id().with(("video-line-unison", n)), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
+                if resp.hovered() {
+                    tint = color;
+                    line_ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    line_ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
+                }
+                if resp.clicked() {
+                    line_ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                }
+            }
+            line_ui.painter().galley_with_override_text_color(r.min, g, tint);
+        }
+    }
+    let target = if out.active_h > 0.0 {
+        vec2((out.active_w + 24.0).clamp(40.0, max_w), (out.active_h + 12.0).clamp(20.0, max_h))
+    } else if let Some(credit) = credit_target {
+        credit
+    } else {
+        size
+    };
+    app.video_line.size.set_target(target, now);
+    if out.animating || now - app.video_line.size.start < 0.35 || credit_alpha > 0.01 && credit_alpha < 0.99 {
+        super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
+    }
+    app.video_line.lines = Some(full);
 }
 
 /// A new frame into a texture that's shown frame after frame. The same size, it's written
@@ -2612,7 +2745,7 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{is_portrait, lyrics_panel_wanted, overwrite};
+    use super::{PillSize, is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
@@ -2694,5 +2827,15 @@ mod tests {
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));
+    }
+
+    #[test]
+    fn pill_size_overshoots_then_settles() {
+        let mut s = PillSize::default();
+        s.set_target(vec2(100.0, 40.0), 0.0);
+        assert_eq!(s.value(0.0), vec2(100.0, 40.0));
+        s.set_target(vec2(200.0, 60.0), 1.0);
+        assert!(s.value(1.1).x > 100.0);
+        assert_eq!(s.value(1.35), vec2(200.0, 60.0));
     }
 }

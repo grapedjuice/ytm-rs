@@ -709,12 +709,12 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
                     0.0
                 };
                 if collapse >= 0.999 {
-                    video_stage(app, ui, content, video, true, now);
+                    video_stage(app, ui, content, video);
                 } else {
                     let base = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
                     let share = base + (1.0 - base) * collapse;
                     let split = content.left() + content.width() * share;
-                    video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, false, now);
+                    video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
                     let r = Rect::from_min_max(pos2(split, content.top()), content.max);
                     let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
                     rui.set_clip_rect(r.intersect(ui.clip_rect()));
@@ -725,7 +725,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
                 lyrics_panel(app, ui, content, now, true);
             }
         } else {
-            video_stage(app, ui, content, video, true, now);
+            video_stage(app, ui, content, video);
         }
         return;
     }
@@ -1632,7 +1632,7 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
 }
 
 /// The video as the whole view, with Up next or Comments beside it when that's open.
-fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, show_pill: bool, now: f64) {
+fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let frame = video_frame(app, ui.ctx(), track);
     // Up next, Related or Comments: beside the video, or under it when there's no room.
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
@@ -1700,9 +1700,6 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         let ax = x_of(&line, theme::regular(artist_px), ui);
         widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
-    }
-    if show_pill {
-        video_line_pill(app, ui, picture, picture.bottom() - 34.0, now);
     }
     if side {
         let r = if queue_w > 0.0 { Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
@@ -1975,10 +1972,16 @@ pub(super) fn video_placeholder(ui: &Ui, picture: Rect, track: &crate::model::Tr
     }
 }
 
+/// Whether the video pill is the lyric view: only over a full-screen video, and only
+/// while the Lyrics tab is on. In a window the panel shows them; Lyrics off means off.
+fn video_pill_wanted(fullscreen: bool, lyrics: bool, show_video: bool, show_video_lyrics: bool, theme_pill: bool) -> bool {
+    fullscreen && lyrics && show_video && show_video_lyrics && theme_pill
+}
+
 /// The line being sung over the bottom of the video, in a frosted pill.
 fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: f64) {
     let look = app.look();
-    if !app.show_video || !app.show_video_lyrics || !look.now_playing.video_pill {
+    if !video_pill_wanted(app.fullscreen, app.np_tab == NpTab::Lyrics, app.show_video, app.show_video_lyrics, look.now_playing.video_pill) {
         return;
     }
     if app.lyrics_blocked() {
@@ -2832,7 +2835,7 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{PillSize, blocked_collapse, fullscreen_corner, fullscreen_pill_bottom, is_portrait, lyrics_panel_wanted, overwrite};
+    use super::{PillSize, blocked_collapse, fullscreen_corner, fullscreen_pill_bottom, is_portrait, lyrics_panel_wanted, overwrite, video_pill_wanted};
     use egui::{Vec2, vec2};
 
     #[test]
@@ -2842,6 +2845,18 @@ mod tests {
         assert!(!fullscreen_corner(true, true, false, true));
         assert!(!fullscreen_corner(false, true, true, true));
         assert!(!fullscreen_corner(true, false, true, true));
+    }
+
+    #[test]
+    fn the_video_pill_is_only_for_fullscreen_lyrics() {
+        assert!(video_pill_wanted(true, true, true, true, true));
+        // In a window the lyrics panel shows them, not the pill.
+        assert!(!video_pill_wanted(false, true, true, true, true));
+        // Lyrics off means off, in full screen too.
+        assert!(!video_pill_wanted(true, false, true, true, true));
+        assert!(!video_pill_wanted(true, true, false, true, true));
+        assert!(!video_pill_wanted(true, true, true, false, true));
+        assert!(!video_pill_wanted(true, true, true, true, false));
     }
 
     #[test]

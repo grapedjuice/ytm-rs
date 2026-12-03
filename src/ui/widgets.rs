@@ -1586,8 +1586,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if !ui.is_rect_visible(rect) {
         return base;
     }
-    // While dragging, only the drop place should show.
-    let hovered = pointer_on(&base) && ui.ctx().dragged_id().is_none();
+    // While dragging, only the drop place should show. Not from the press: the row's drag
+    // grip counts as dragged from then, which hid a hover-only ⋮ before its click landed.
+    let hovered = pointer_on(&base) && (ui.ctx().dragged_id().is_none() || !ui.input(|i| i.pointer.is_decidedly_dragging()));
     let like_on_hover = !o.pick && o.selected.is_none();
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
@@ -1603,9 +1604,15 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
     let rect = if rl.hover_scale != 1.0 || press != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (rl.hover_scale - 1.0) * h) * press) } else { rect };
     let rect = rect.translate(vec2(0.0, -rl.hover_lift * h));
+    // What the title sits on, for the playing one's accent to stay readable on its fill. A
+    // light page over art is the art under a white wash, gray 212 at its darkest
+    // (shell::background), well below the theme's own background.
+    let sum = |c: Color32| c.r() as u16 + c.g() as u16 + c.b() as u16;
+    let mut row_bg = [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default();
     if h > 0.0 || o.current {
         let a = if o.current { rl.current + 0.05 * h } else { rl.hover * h };
         let fill = if o.current && !rl.current_color.is_empty() { theme::with_alpha(crate::preset::paint(&rl.current_color, o.accent), a) } else { theme::glass(a) };
+        row_bg = theme::over(fill, row_bg);
         fill_rounded(ui, rect, rl.radius, fill);
         let outline = crate::preset::active().app.controls.ghost_outline.max(rl.hover_border);
         if outline > 0.0 && h > 0.0 {
@@ -1685,7 +1692,15 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         _ => (avail, None, None),
     };
     let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&crate::backend::compact(n))));
-    let title_col = if dimmed { theme::with_alpha(theme::text_dim(), opacity) } else if o.current { o.accent } else { theme::text() };
+    // On light pages the accent is deepened against the page, not the playing row's darker
+    // fill: a pale one fell to 2:1 there.
+    let title_col = if dimmed {
+        theme::with_alpha(theme::text_dim(), opacity)
+    } else if o.current {
+        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { o.accent }
+    } else {
+        theme::text()
+    };
     let sub = match (album_row, &plays, plays_x) {
         (true, Some(p), None) => Some(p.clone()),
         (true, _, _) => None,

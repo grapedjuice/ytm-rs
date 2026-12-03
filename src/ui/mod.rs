@@ -2847,19 +2847,26 @@ pub fn fmt_time(secs: u32) -> String {
 /// seconds of both, so the time so far and the time left add up to the length; never
 /// past it.
 fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
-    (left && total > 0.0).then(|| format!("-{}", fmt_time((total as u32).saturating_sub(pos as u32))))
+    // At the end it's none, though the length was rounded up past it.
+    (left && total > 0.0).then(|| format!("-{}", fmt_time(if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) })))
+}
+
+/// A stream's length in whole seconds, rounded as the song's listed length is: cut short,
+/// 369.6 s read 6:09 beside the 6:10 in its row.
+fn whole_length(total: f32) -> u32 {
+    total.round() as u32
 }
 
 /// The right end of a time split along a seek bar: the song's length, or with `left` the
 /// time still to go ("0:36 ... -0:51").
 pub fn fmt_end(pos: f32, total: f32, left: bool) -> String {
-    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(total as u32))
+    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(whole_length(total)))
 }
 
 /// A running time as one label: "0:36 / 1:27", or with `left` the time still to go of
 /// the length ("-0:51 / 1:27"), so one side runs and the other stays put either way.
 pub fn fmt_running(pos: f32, total: f32, left: bool) -> String {
-    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(total as u32))
+    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(whole_length(total)))
 }
 
 /// While a page says YouTube Music can't be reached, the first check whether it can be
@@ -2923,14 +2930,16 @@ mod time_tests {
 
     #[test]
     fn the_time_left_adds_up_to_the_length() {
-        assert_eq!(fmt_end(36.7, 87.9, false), "1:27");
-        assert_eq!(fmt_end(36.7, 87.9, true), "-0:51");
+        // 87.9 s is 1:28, as a song's listed length rounds it: 0:36 gone, 0:52 to go.
+        assert_eq!(fmt_end(36.7, 87.9, false), "1:28");
+        assert_eq!(fmt_end(36.7, 87.9, true), "-0:52");
+        assert_eq!(fmt_end(0.0, 369.6, false), "6:10");
         assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
         // At the very end, and a position a hair past it.
         assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
         assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");
         // A known length under a second is still one, with its time left.
-        assert_eq!(fmt_end(0.2, 0.9, true), "-0:00");
+        assert_eq!(fmt_end(0.2, 0.9, true), "-0:01");
         // No length (a live stream, or not known yet): nothing negative.
         assert_eq!(fmt_end(12.0, 0.0, true), "0:00");
         assert_eq!(fmt_end(f32::NAN, f32::NAN, true), "0:00");

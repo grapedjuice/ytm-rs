@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -184,9 +185,6 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
 /// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
 /// when there's no Node or Deno on the `PATH` for it to find.
 fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
-    // Unique name per call; removed on every exit path by the guard below.
-    let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let jar = data_dir.join(format!("cookies-{nonce}.txt"));
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
@@ -200,7 +198,17 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         }
     }
     use std::io::Write;
-    let mut file = create_cookie_file(&jar)?;
+    // Unique name per call (clock, process and a counter, retried on a clash); removed on
+    // every exit path by the guard below.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (jar, mut file) = loop {
+        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let jar = data_dir.join(format!("cookies-{nonce}-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        match create_cookie_file(&jar) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            result => break (jar, result?),
+        }
+    };
     // Only remove a file this call created, never a colliding file or symlink.
     let _guard = Remove(&jar);
     let written = file.write_all(txt.as_bytes());

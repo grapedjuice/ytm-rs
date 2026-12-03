@@ -11,6 +11,7 @@
   fontconfig,
   glib-networking,
   gsettings-desktop-schemas,
+  gst_all_1,
   gtk3,
   libayatana-appindicator,
   libGL,
@@ -51,6 +52,10 @@ rustPlatform.buildRustPackage {
     fontconfig
     glib-networking
     gsettings-desktop-schemas
+    # WebKitGTK plays sound through GStreamer; wrapGAppsHook3 puts these plugins on its
+    # path. Without the good ones, sign-in freezes at Google's captcha (#625).
+    gst_all_1.gst-plugins-base
+    gst_all_1.gst-plugins-good
     gtk3
     libayatana-appindicator
     libGL

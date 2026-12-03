@@ -35,14 +35,19 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Android SDK & NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Install Android NDK and platform 36
+      - name: Install Android SDK platform 36 & NDK
         run: |
-          sdkmanager "platforms;android-36" "build-tools;36.0.0" "ndk;29.0.14206865"
-          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/29.0.14206865" >> "$GITHUB_ENV"
-          echo "LIBCLANG_PATH=$ANDROID_HOME/ndk/29.0.14206865/toolchains/llvm/prebuilt/linux-x86_64/lib" >> "$GITHUB_ENV"
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          ndk_pkg="$("$sdkmanager" --list | grep -oE 'ndk;29\.[0-9]+\.[0-9]+' | sort -V | tail -n1 || true)"
+          if [[ -z "$ndk_pkg" ]]; then
+            ndk_pkg="$("$sdkmanager" --list | grep -oE 'ndk;[0-9]+\.[0-9]+\.[0-9]+' | sort -V | tail -n1)"
+          fi
+          echo "Installing $ndk_pkg"
+          "$sdkmanager" "platforms;android-36" "build-tools;36.0.0" "$ndk_pkg"
+          ndk_ver="${ndk_pkg#ndk;}"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ndk_ver" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=$ANDROID_HOME/ndk/$ndk_ver/toolchains/llvm/prebuilt/linux-x86_64/lib" >> "$GITHUB_ENV"
 
       - name: Install Rust & Android target
         uses: dtolnay/rust-toolchain@stable

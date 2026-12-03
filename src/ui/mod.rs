@@ -722,6 +722,9 @@ pub struct App {
     radio_pending: Option<u64>,
     /// How many radios have been asked for: the last one's ask.
     radio_asks: u64,
+    /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
+    /// Start radio: unchecking Autoplay before it comes drops it (#648).
+    radio_top_up: Option<u64>,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -1276,6 +1279,7 @@ impl App {
             media_cover: Default::default(),
             radio_pending: None,
             radio_asks: 0,
+            radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,

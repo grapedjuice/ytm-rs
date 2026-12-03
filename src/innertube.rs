@@ -168,7 +168,8 @@ pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &st
 /// lists too, and none of them marked default.
 fn hls_audio_playlist(master: &str, group: &str, track: Option<&str>) -> Option<String> {
     let group = format!("GROUP-ID=\"{group}\"");
-    let renditions = || master.lines().filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO") && l.contains(&group));
+    // A rendition without a URI plays from the video variants: of no use here.
+    let renditions = || master.lines().filter(|l| l.starts_with("#EXT-X-MEDIA:") && l.contains("TYPE=AUDIO") && l.contains(&group) && l.contains("URI=\""));
     let wanted = track.map(|t| format!("YT-EXT-AUDIO-CONTENT-ID=\"{t}\""));
     let l = wanted.and_then(|w| renditions().find(|l| l.contains(&w))).or_else(|| renditions().next())?;
     let uri = &l[l.find("URI=\"")? + 5..];
@@ -357,6 +358,9 @@ mod tests {
             #EXT-X-MEDIA:URI=\"https://m/234/en\",TYPE=AUDIO,GROUP-ID=\"234\",LANGUAGE=\"en-US\",NAME=\"American English - original\",YT-EXT-AUDIO-CONTENT-ID=\"en-US.4\",DEFAULT=NO\n";
         assert_eq!(hls_audio_playlist(master, "234", Some("en-US.4")).as_deref(), Some("https://m/234/en"));
         assert_eq!(hls_audio_playlist(master, "234", None).as_deref(), Some("https://m/234/ar"));
+        // One without a URI, first: skipped.
+        let uriless = format!("#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"234\",NAME=\"Muxed\"\n{master}");
+        assert_eq!(hls_audio_playlist(&uriless, "234", None).as_deref(), Some("https://m/234/ar"));
     }
 
     #[test]
@@ -371,8 +375,9 @@ mod tests {
             }
             f
         };
-        let dubbed = [f(140, Some(dub), "ar.3", false), f(140, Some(original), "en-US.4", true), f(251, Some(dub), "ar.3", false), f(251, Some(original), "en-US.4", true)];
+        let dubbed = [f(140, Some(dub), "ar.3", false), f(140, Some(original), "en-US.4", true), f(251, Some(dub), "ar.3", true), f(251, Some(original), "en-US.4", false)];
         assert_eq!(audio_format(&dubbed, 140).unwrap()["url"], "https://a/140/en-US.4");
+        // The original even where a dub is marked default.
         assert_eq!(audio_format(&dubbed, 251).unwrap()["url"], "https://a/251/en-US.4");
         // Without xtags, the default track.
         let untagged = [f(140, None, "ar.3", false), f(140, None, "en.4", true)];

@@ -1917,7 +1917,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let tip_text = crate::preset::hex(&chrome.tip_text).unwrap_or(Color32::WHITE);
             let g = widgets::time_galley(ui, &fmt_time(t as u32), theme::semibold(12.0), tip_text);
             let bg = Rect::from_center_size(tip, g.size() + vec2(12.0, 6.0));
-            over.rect_filled(bg, 6.0, crate::preset::hex(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
+            over.rect_filled(bg, theme::menu_radius() as f32, crate::preset::hex(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
             over.galley(bg.min + vec2(6.0, 3.0), g, tip_text);
         }
     }

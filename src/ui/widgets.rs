@@ -1133,7 +1133,7 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     if let Some(glass) = look.glass.dialog {
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dialog-frost"));
         ctx.move_to_top(layer);
-        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: look.menu_radius.unwrap_or(16.0), opacity: 1.0, fade: 0.0 });
+        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: theme::menu_radius() as f32, opacity: 1.0, fade: 0.0 });
     }
     if look.dialog_bottom_line {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dialog-line")));
@@ -1199,7 +1199,7 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.hovered() {
-        ui.painter().rect_filled(rect, m.row_radius, theme::glass(m.hover));
+        ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
@@ -1285,7 +1285,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
             let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let m = crate::preset::active().app.menu_look;
             if resp.hovered() {
-                ui.painter().rect_filled(r, m.row_radius, theme::glass(m.hover));
+                ui.painter().rect_filled(r, theme::menu_row_radius(), theme::glass(m.hover));
             }
             let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
             (r, resp, color)

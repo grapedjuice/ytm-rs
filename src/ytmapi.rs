@@ -604,7 +604,10 @@ impl std::error::Error for ApiError {}
 fn is_retryable(e: &anyhow::Error) -> bool {
     match e.downcast_ref::<ApiError>() {
         Some(a) => a.status == 400 || a.status == 403 || a.status == 429 || a.status >= 500,
-        None => e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_timeout() || r.is_connect()),
+        // Not a failed connect: offline, every try fails the same way and only holds the
+        // page up (about 15 s on Windows, where each refused connect takes 2 s). The page
+        // says so at once, and reloads by itself once YouTube Music answers again.
+        None => e.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout),
     }
 }
 

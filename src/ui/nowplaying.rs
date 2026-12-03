@@ -953,6 +953,9 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
     }
+    if cover.hovered() {
+        app.volume_wheel.pointed(art, None);
+    }
     let x = art.right() + 20.0;
     let w = (r.right() - x).max(40.0);
     let np = &look.now_playing;

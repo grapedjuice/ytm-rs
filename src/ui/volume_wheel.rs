@@ -62,9 +62,10 @@ impl VolumeWheel {
     /// Takes the wheel events of a scroll that started on the cover pointed at last frame out
     /// of one frame's `events`, at `time`, the pointer starting at `pointer`; a scroll starting
     /// on one of `bars` (the seek bars drawn last frame) isn't the cover's. Ctrl+wheel zoom
-    /// and Shift+wheel stay. Returns how far to move the volume.
+    /// and Shift+wheel stay, but never start one, nor take one from the cover. A button
+    /// pressed (a drag, or autoscroll) ends it. Returns how far to move the volume.
     fn take(&mut self, events: &mut Vec<Event>, time: f64, mut pointer: Option<Pos2>, bars: &[Rect]) -> f32 {
-        let over = self.over.take();
+        let mut over = self.over.take();
         // A notch anywhere in the frame makes it the wheel's, whatever order its events are in.
         if events.iter().any(|e| matches!(e, Event::MouseWheel { unit: MouseWheelUnit::Line | MouseWheelUnit::Page, modifiers, .. } if !(modifiers.command || modifiers.ctrl || modifiers.shift))) {
             self.notched = time;
@@ -74,11 +75,21 @@ impl VolumeWheel {
             match e {
                 Event::PointerMoved(p) => pointer = Some(*p),
                 Event::PointerGone => pointer = None,
+                Event::PointerButton { pressed: true, .. } => {
+                    over = None;
+                    self.ours = false;
+                }
                 _ => {}
             }
             let Event::MouseWheel { unit, delta, phase, modifiers, source } = e else { return true };
             if modifiers.command || modifiers.ctrl || modifiers.shift {
-                return true;
+                // Swallowed amid the cover's scroll, so it never goes on somewhere else; let go
+                // of the key, and one started with it doesn't come to the cover either.
+                if time - self.last > PAUSE {
+                    self.ours = false;
+                }
+                self.last = time;
+                return !self.ours;
             }
             let coast = *source == MouseWheelSource::Momentum;
             // A new scroll is the cover's if it starts on it. macOS's coast after a flick
@@ -115,12 +126,15 @@ impl App {
         let (down, pointer) = ctx.input(|i| (i.pointer.any_down(), i.pointer.latest_pos()));
         if down {
             self.volume_wheel.over = None;
+            self.volume_wheel.ours = false;
         }
         let before = events.len();
         let turned = self.volume_wheel.take(events, time, pointer, bars);
         if events.len() != before {
-            // Nor does a page coasting under it scroll on.
-            self.wheel.stop_coast();
+            // Nor does a page gliding or coasting under it scroll on.
+            self.wheel.stop();
+            // Full screen's cover player shows, its volume with it, as if the pointer moved.
+            super::nowplaying::wake_cover_player(ctx);
         }
         let vol = self.audio.volume();
         let to = (vol + turned).clamp(0.0, 1.0);
@@ -254,6 +268,31 @@ mod tests {
         let mut events = vec![notch(1.0)];
         assert_eq!(w.take(&mut events, 1.0, Some(pos2(3.0, 3.0)), &[]), 0.0);
         assert_eq!(events.len(), 1);
+    }
+
+    #[test]
+    fn a_key_held_or_let_go_mid_scroll_never_hands_it_on() {
+        let shift = |y: f32| Event::MouseWheel { unit: MouseWheelUnit::Line, delta: vec2(0.0, y), phase: TouchPhase::Move, modifiers: Modifiers::SHIFT, source: MouseWheelSource::Wheel };
+        // Shift+wheel elsewhere, onto the cover, Shift let go: still not the cover's.
+        let mut w = VolumeWheel::default();
+        frame(&mut w, vec![shift(1.0)], 1.0, Some(OUT));
+        let (v, left) = frame(&mut w, vec![shift(1.0), notch(1.0)], 1.05, IN);
+        assert_eq!((v, left.len()), (0.0, 2));
+        // The cover's scroll, then Shift held on: swallowed, nothing seeks or scrolls.
+        let mut w = VolumeWheel::default();
+        frame(&mut w, vec![notch(1.0)], 1.0, IN);
+        let mut events = vec![shift(1.0)];
+        assert_eq!(w.take(&mut events, 1.05, Some(OUT), &[]), 0.0);
+        assert!(events.is_empty());
+    }
+
+    #[test]
+    fn a_button_pressed_ends_the_covers_scroll() {
+        let mut w = VolumeWheel::default();
+        frame(&mut w, vec![notch(1.0)], 1.0, IN);
+        let press = Event::PointerButton { pos: pos2(50.0, 50.0), button: egui::PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE };
+        let (v, left) = frame(&mut w, vec![press, notch(1.0)], 1.05, IN);
+        assert_eq!((v, left.len()), (0.0, 2));
     }
 
     #[test]

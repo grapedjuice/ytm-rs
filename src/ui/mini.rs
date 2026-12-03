@@ -567,6 +567,10 @@ pub struct Mini {
     /// A full window size below the minimum, since when it's had it, and whether it's been
     /// asked to grow from it (once).
     small: Option<(Vec2, f64, bool)>,
+    /// The full window's place to save once it's been below the minimum (and whether it's
+    /// maximized): eframe only notes the normal place when it saves, and keeps its last one
+    /// while maximized, which would be the small one.
+    repaired: Option<(Place, bool)>,
 }
 
 impl Mini {
@@ -621,6 +625,7 @@ impl Mini {
             sized: None,
             asked_from: None,
             small: None,
+            repaired: None,
         }
     }
 
@@ -832,7 +837,7 @@ impl Mini {
         if self.active() || self.switch.is_some() {
             return self.full.map(|(p, max)| p.eframe_window(max));
         }
-        self.restored_max.map(|p| p.eframe_window(true))
+        self.restored_max.map(|p| p.eframe_window(true)).or_else(|| self.repaired.map(|(p, max)| p.eframe_window(max)))
     }
 
     /// The new layout fades in from `base` (the background's own colour): drawn over
@@ -860,6 +865,8 @@ impl Mini {
         if to_mini {
             VIDEO.store(video, std::sync::atomic::Ordering::Relaxed);
         }
+        // The switch keeps the full window's place from here.
+        self.repaired = None;
         // The window's title follows (`App::sync_title`).
         let mut step = Step::Resize;
         self.card = false;
@@ -882,7 +889,8 @@ impl Mini {
     }
 
     /// Once a frame: drive a switch, note the strip's place, keep the size limits right.
-    pub fn tick(&mut self, ctx: &egui::Context, now: f64) {
+    /// `fullscreen`: the app's own full screen, which winit doesn't know of.
+    pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
@@ -905,8 +913,13 @@ impl Mini {
             let p = self.pill_place(p, ctx.pixels_per_point());
             self.set_place(p);
         }
-        if !self.on && self.switch.is_none() && !minimized && !maximized {
-            self.grow_full(ctx, now);
+        // Full screen fills the monitor whatever the zoom: no minimum then.
+        let fullscreen = fullscreen || ctx.input(|i| i.viewport().fullscreen == Some(true));
+        if !self.on && self.switch.is_none() && !minimized && !fullscreen {
+            self.keep_full_place(ctx, maximized);
+            if !maximized {
+                self.grow_full(ctx, now);
+            }
         }
         self.keep_shape(ctx, now, !minimized && !maximized);
         let Some(sw) = &mut self.switch else { return };
@@ -969,7 +982,8 @@ impl Mini {
             return p;
         }
         let min = Vec2::from(crate::MIN_SIZE);
-        match (self.screens.work_area)() {
+        // Test runs stay off-screen, where they are.
+        match (self.screens.work_area)().filter(|_| std::env::var_os("YTM_BACKGROUND").is_none()) {
             Some(area) => {
                 let room = area.size() / (p.scale * p.zoom) - frame;
                 let size = Vec2::from(crate::DEFAULT_SIZE).min(room * 0.9).max(min);
@@ -979,14 +993,34 @@ impl Mini {
         }
     }
 
+    /// Once the full window has been below its minimum size, the place to save for it: a
+    /// fitted one while it's that small, then wherever it goes.
+    fn keep_full_place(&mut self, ctx: &egui::Context, maximized: bool) {
+        if maximized {
+            if let Some((_, max)) = &mut self.repaired {
+                *max = true;
+            }
+            return;
+        }
+        if self.repaired.is_none() && !too_small(ctx.content_rect().size()) {
+            return;
+        }
+        self.repaired = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), false));
+    }
+
     /// A full window below its minimum size grows to it, kept on its monitor. Windows
     /// doesn't hold a window restored down from maximized to its minimum, so one whose
     /// normal size is the strip's shows the full layout squeezed into it. It waits for the
     /// size to hold a moment: at launch, a saved one too small is already being reset.
     fn grow_full(&mut self, ctx: &egui::Context, now: f64) {
         let size = ctx.content_rect().size();
-        if !too_small(size) || ctx.input(|i| i.viewport().fullscreen == Some(true)) {
+        if !too_small(size) {
             self.small = None;
+            return;
+        }
+        // Not while Windows moves it (a drag right after restoring down): once let go.
+        if moving() {
+            ctx.request_repaint_after(Duration::from_millis(50));
             return;
         }
         match self.small {
@@ -2565,6 +2599,12 @@ mod tests {
         // No monitor to go by: its place, at least the minimum size.
         m.screens.work_area = || None;
         assert_eq!(m.full_place(strip, Vec2::ZERO), Place { w: 760.0, h: 480.0, ..strip });
+        // Once repaired, that place is what's saved, maximized or not; a switch takes over.
+        assert_eq!(m.full_window(), None);
+        m.repaired = Some((ok, true));
+        assert_eq!(m.full_window(), Some(ok.eframe_window(true)));
+        m.restored_max = Some(strip);
+        assert_eq!(m.full_window(), Some(strip.eframe_window(true)));
     }
 
     #[test]

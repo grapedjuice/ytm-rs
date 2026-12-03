@@ -953,6 +953,9 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
     }
+    if cover.hovered() {
+        app.volume_wheel.pointed(art, None);
+    }
     let x = art.right() + 20.0;
     let w = (r.right() - x).max(40.0);
     let np = &look.now_playing;
@@ -1339,6 +1342,10 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         widgets::icon_at(ui, art.center(), if app.playing() || app.buffering { icon::PAUSE } else { icon::PLAY }, np.cover_play_px * 0.49 * grown, theme::with_alpha(Color32::WHITE, hover));
     }
     if cover.clicked() && on_art { app.actions.push(Action::TogglePlay); }
+    // The wheel over the cover sets the volume. Full screen's controls on it keep the pointer.
+    if cover.hovered() && on_art {
+        app.volume_wheel.pointed(hit, round.then(|| (art.center(), art.width() / 2.0)));
+    }
     if player {
         cover_player(app, ui, track, art, hit, (cr, radius), round, on_art, now);
     }

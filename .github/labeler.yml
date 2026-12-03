@@ -30,7 +30,7 @@
           - "src/{airplay,audio,hls,media}/**"
           - "src/{awake,chromecast,destination,jsc,m4a,node,opus,sponsorblock,stream,video,webmusic,ytdlp}.rs"
           - src/testdata/opus.webm
-          - "src/ui/{ab_loop,playback,queue,resume,seek_wheel,shuffle}.rs"
+          - "src/ui/{ab_loop,playback,queue,resume,seek_wheel,shuffle,volume_wheel}.rs"
           - assets/ejs/**
           - vendor/souvlaki/**
 

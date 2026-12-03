@@ -61,6 +61,13 @@ pub(super) struct VideoLine {
     size: PillSize,
 }
 
+impl VideoLine {
+    /// Free the pill view's glow textures when it hasn't been drawn for a while.
+    pub(super) fn release_hidden(&mut self, pass: u64) {
+        self.view.release_hidden(pass);
+    }
+}
+
 /// Now playing's layer. The player bar keeps its own layer just above it while it's up.
 pub fn layer() -> egui::LayerId {
     egui::LayerId::new(egui::Order::Middle, egui::Id::unique("now-playing"))
@@ -1939,7 +1946,8 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
     if app.video_line.key != key || app.video_line.lines.is_none() {
         app.video_line.key = key;
         app.video_line.view.reset();
-        app.video_line.size = PillSize::default();
+        // Keep the size tween: a new source in the same video tweens from where the
+        // last line left it, rather than flashing a minimum-sized pill for one frame.
         // Keep the songwriters and Unison credit: the renderer appends them after the
         // last line, and the pill's attribution must carry them too.
         app.video_line.lines = Some(lyrics.clone());
@@ -1951,6 +1959,9 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
     let playing = app.playing();
     let full = app.video_line.lines.take().expect("the video pill's lyrics were cached above");
     let t = super::lyrics_time::lyric_time(app, &id, timing, now);
+    // The renderer shows lyrics slightly ahead of the media clock; gate the pill on the
+    // same time so its fade starts and ends with the line it paints.
+    let shown_t = t + if timing.sync == Sync::Word { karaoke::RICHSYNC_OFFSET } else { karaoke::LINE_OFFSET };
     let max_w = (picture.width() - 64.0).max(40.0);
     let max_h = (picture.height() * 0.5).min(160.0).min(bottom - picture.top() - 16.0).max(20.0);
     // The same line bounds the one-line renderer selects.
@@ -1958,10 +1969,10 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
         let next = full.lines.get(i + 1).map_or(f64::INFINITY, |n| n.start as f64 / 1000.0);
         let start = l.start as f64 / 1000.0;
         let end = next.max(start + l.dur as f64 / 1000.0 + 0.05);
-        !l.instrumental && !l.text.trim().is_empty() && t >= start && t < end
+        !l.instrumental && !l.text.trim().is_empty() && shown_t >= start && shown_t < end
     });
     let last = full.lines.iter().rev().find(|l| !l.instrumental);
-    let credit = !active_line && full.unison.is_some() && last.is_some_and(|l| t >= l.end() as f64 / 1000.0);
+    let credit = !active_line && full.unison.is_some() && last.is_some_and(|l| shown_t >= l.end() as f64 / 1000.0);
     let shown = active_line || credit;
     let alpha = theme::anim_bool(ui.ctx(), "video-line-alpha", shown, 0.2);
     let size = app.video_line.size.value(now);

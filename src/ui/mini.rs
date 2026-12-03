@@ -1603,8 +1603,9 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     let timing = super::lyrics_time::LyricTiming::of(&full);
     let playing = app.playing();
     let t = super::lyrics_time::lyric_time(app, &id, timing, now);
-    let t_ms = (t * 1000.0) as i32;
-    let has_line = full.lines.iter().any(|l| !l.instrumental && !l.text.trim().is_empty() && l.start <= t_ms);
+    // Before the first line the video's clock can be negative (an intro); no line is
+    // showing then, so don't let truncation turn it into 0.
+    let has_line = t >= 0.0 && full.lines.iter().any(|l| !l.instrumental && !l.text.trim().is_empty() && l.start as f64 / 1000.0 <= t);
     if !has_line {
         app.mini.pill_lyric_lines = Some(full);
         app.mini.pill_lyric_live = false;

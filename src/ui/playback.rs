@@ -454,7 +454,8 @@ impl App {
     }
 
     /// The video on show, when one is: the music video playing, or the one picked on a
-    /// song's switch. Lyrics are timed to the song, so they don't go with it.
+    /// song's switch. Its lyrics follow the video clock when the video-lyrics setting is
+    /// on; otherwise they stay timed to the song.
     pub(super) fn shown_video(&self) -> Option<&Track> {
         let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active())?;
         (self.show_video || self.playing_as().is_some()).then_some(t)
@@ -902,10 +903,7 @@ impl App {
     /// Ask SponsorBlock about the playing song, when that's switched on or the video
     /// lyrics need its intro marker.
     pub(super) fn request_segments(&mut self) {
-        let wanted = self.sponsorblock
-            || (self.show_video
-                && self.show_video_lyrics
-                && self.playing_track().is_some_and(|t| t.has_video()));
+        let wanted = segments_wanted(self.sponsorblock, self.show_video, self.show_video_lyrics, self.playing_track().is_some_and(|t| t.has_video()));
         if !wanted || self.segments.is_some() {
             return;
         }
@@ -1077,4 +1075,26 @@ impl App {
 /// `at` moved by `ms`, not before the start.
 fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
+}
+
+/// Whether SponsorBlock is needed: the skip setting, or the video lyrics' intro marker
+/// for a video that is actually playing.
+fn segments_wanted(sponsorblock: bool, show_video: bool, show_video_lyrics: bool, playing_is_video: bool) -> bool {
+    sponsorblock || (show_video && show_video_lyrics && playing_is_video)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::segments_wanted;
+
+    #[test]
+    fn only_a_video_fetches_segments_for_lyric_alignment() {
+        assert!(segments_wanted(false, true, true, true));
+        // A song or an album track never asks for SponsorBlock for timing.
+        assert!(!segments_wanted(false, true, true, false));
+        assert!(!segments_wanted(false, false, true, true));
+        assert!(!segments_wanted(false, true, false, true));
+        // The skip setting keeps its own fetch.
+        assert!(segments_wanted(true, false, false, false));
+    }
 }

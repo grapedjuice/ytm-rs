@@ -1699,11 +1699,11 @@ impl Backend {
                     Resp::PlayQueue { target, title, tracks }
                 }
                 Req::Delete { track: t } => {
-                let id = t.id.clone();
-                let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
-                Resp::Deleted { title: t.title, path }
-            }
-            Req::Download { track: t, for_video } => {
+                    let id = t.id.clone();
+                    let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
+                    Resp::Deleted { title: t.title, path }
+                }
+                Req::Download { track: t, for_video } => {
                     let (path, _) = self.download(&t, for_video, false, None).await?;
                     // Its lyrics too, for offline; the download is done without waiting for them.
                     let (this, song) = (self.clone(), t.clone());

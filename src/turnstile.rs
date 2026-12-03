@@ -58,13 +58,17 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut cmd = std::process::Command::new(exe);
     crate::proxy::pass_to(&mut cmd);
     crate::login::webkit_env(&mut cmd);
-    let out = cmd
-        .arg(FLAG)
+    cmd.arg(FLAG)
         .arg(&profile_dir)
         .arg(crate::i18n::current())
         .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()?;
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped());
+    let mut child = cmd.spawn()?;
+    if let Some(stderr) = child.stderr.take() {
+        crate::login::log_stderr("lyrics verification window", stderr);
+    }
+    let out = child.wait_with_output()?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().last().unwrap_or_default();
     if let Some(t) = line.strip_prefix("token ") {

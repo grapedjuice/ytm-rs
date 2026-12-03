@@ -157,9 +157,14 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
 }
 
 /// A page that couldn't load because YouTube Music can't be reached: a centered block
-/// that says so, with a retry and the way to the songs that still play.
+/// that says so, with a retry and the way to the songs that still play. In the middle of
+/// what's seen of the page, by the block's height last frame (it wraps with the width).
 fn offline(app: &mut App, ui: &mut Ui) {
-    ui.add_space(70.0);
+    let height_id = ui.scope_id().with("offline-height");
+    let height = ui.ctx().data(|d| d.get_temp::<f32>(height_id)).unwrap_or(200.0);
+    let room = ui.clip_rect().bottom() - app.page_insets[1] - ui.cursor().top();
+    ui.add_space(((room - height) / 2.0).max(24.0));
+    let top = ui.cursor().top();
     ui.vertical_centered(|ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         super::vector::lucide(ui, super::vector::WIFI_OFF, rect.center(), 56.0, theme::text_dim());
@@ -173,7 +178,7 @@ fn offline(app: &mut App, ui: &mut Ui) {
     let (retry, downloads) = (crate::tr!("ui-try-again"), LibTab::Downloads.label());
     let gap = 8.0 + ui.spacing().item_spacing.x;
     let row = widgets::pill_width(ui, retry, None) + gap + widgets::pill_width(ui, downloads, Some(icon::DOWNLOAD));
-    ui.horizontal(|ui| {
+    let bottom = ui.horizontal(|ui| {
         ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
         if pill(ui, retry, None, false).clicked() {
             app.refresh();
@@ -182,7 +187,11 @@ fn offline(app: &mut App, ui: &mut Ui) {
         if pill(ui, downloads, Some(icon::DOWNLOAD), false).clicked() {
             app.go(Page::Library(LibTab::Downloads));
         }
-    });
+    }).response.rect.bottom();
+    if (bottom - top - height).abs() > 0.5 {
+        ui.ctx().data_mut(|d| d.insert_temp(height_id, bottom - top));
+        ui.ctx().request_repaint();
+    }
 }
 
 /// A page's main Play button. Shows Pause while this page's album / playlist / artist

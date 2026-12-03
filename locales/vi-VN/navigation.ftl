@@ -58,4 +58,4 @@ nav-upload-drop = Hoặc thả tệp âm thanh vào bất cứ đâu trên cửa
 nav-no-uploads = Chưa có video tải lên nào
 nav-open-folder = Mở thư mục
 nav-offline-downloads = Bài hát được lưu trên máy tính này. Họ chơi từ các tập tin của mình nên họ làm việc ngoại tuyến và không cần đăng nhập.
-nav-no-downloads = Chưa có lượt tải xuống nào. Tải xuống một bài hát từ menu ⋯ hoặc toàn bộ album hoặc danh sách phát từ trang của bài hát đó.
+nav-no-downloads = Chưa có lượt tải xuống nào. Tải xuống một bài hát từ menu ⋮ hoặc toàn bộ album hoặc danh sách phát từ trang của bài hát đó.

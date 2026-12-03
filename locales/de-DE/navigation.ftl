@@ -58,4 +58,4 @@ nav-upload-drop = Du kannst Audiodateien auch ins Fenster ziehen. MP3, M4A, FLAC
 nav-no-uploads = Noch keine Uploads
 nav-open-folder = Ordner öffnen
 nav-offline-downloads = Auf diesem Computer gespeicherte Titel. Sie lassen sich direkt aus der Datei abspielen, auch offline und ohne Anmeldung.
-nav-no-downloads = Noch keine Downloads. Lade einen Titel über sein ⋯-Menü oder ein ganzes Album oder eine Playlist über die jeweilige Seite herunter.
+nav-no-downloads = Noch keine Downloads. Lade einen Titel über sein ⋮-Menü oder ein ganzes Album oder eine Playlist über die jeweilige Seite herunter.

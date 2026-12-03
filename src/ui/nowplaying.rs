@@ -666,6 +666,15 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
 }
 
+/// How far the blocked-lyrics panel has collapsed: 0 for the first two seconds, then an
+/// eased 0→1 over 0.35 s as the video takes the whole view.
+fn blocked_collapse(since: f64, now: f64) -> f32 {
+    const HOLD: f64 = 2.0;
+    const SLIDE: f64 = 0.35;
+    let p = ((now - since - HOLD) / SLIDE).clamp(0.0, 1.0) as f32;
+    p * p * (3.0 - 2.0 * p)
+}
+
 /// What's under the header: the video, or the cover and the panel beside it.
 #[allow(clippy::too_many_arguments)]
 fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track, video: Option<&crate::model::Track>, video_lyrics: bool, no_lyrics: bool, now: f64) {
@@ -679,13 +688,33 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         // narrow to share: the lyrics take the view and the video keeps playing.
         if video_lyrics && app.np_tab == NpTab::Lyrics {
             if content_wide(ui.ctx(), content) {
-                let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
-                let split = content.left() + content.width() * share;
-                video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, false, now);
-                let r = Rect::from_min_max(pos2(split, content.top()), content.max);
-                let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-                rui.set_clip_rect(r.intersect(ui.clip_rect()));
-                lyrics_panel(app, &mut rui, r, now, false);
+                // A blocked song keeps the message beside the video for two seconds, then
+                // fades it while the video slides out to the middle.
+                let blocked_at = egui::Id::unique(("blocked-lyrics-at", video.id.as_str()));
+                let blocked = app.lyrics_blocked();
+                let collapse = if blocked {
+                    let since = ui.ctx().data_mut(|d| d.get_temp::<f64>(blocked_at).unwrap_or_else(|| {
+                        d.insert_temp(blocked_at, now);
+                        now
+                    }));
+                    blocked_collapse(since, now)
+                } else {
+                    ui.ctx().data_mut(|d| d.remove::<f64>(blocked_at));
+                    0.0
+                };
+                if collapse >= 0.999 {
+                    video_stage(app, ui, content, video, true, now);
+                } else {
+                    let base = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
+                    let share = base + (1.0 - base) * collapse;
+                    let split = content.left() + content.width() * share;
+                    video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, false, now);
+                    let r = Rect::from_min_max(pos2(split, content.top()), content.max);
+                    let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                    rui.set_clip_rect(r.intersect(ui.clip_rect()));
+                    rui.multiply_opacity(1.0 - collapse);
+                    lyrics_panel(app, &mut rui, r, now, false);
+                }
             } else {
                 lyrics_panel(app, ui, content, now, true);
             }
@@ -2385,6 +2414,9 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let playing = app.playing();
     let timing = super::lyrics_time::LyricTiming::of(lyrics);
     let t = super::lyrics_time::lyric_time(app, id, timing, now);
+    // Unison's credit gets its turn before a crossfade can take the song away, as the
+    // mini player's card does; otherwise the panel is switched from under it.
+    let t = super::mini::credit_due(app, id, lyrics, t).map_or(t, |end| t.max(end + 0.05));
     let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
@@ -2797,8 +2829,19 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{PillSize, fullscreen_pill_bottom, is_portrait, lyrics_panel_wanted, overwrite};
+    use super::{PillSize, blocked_collapse, fullscreen_pill_bottom, is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
+
+    #[test]
+    fn a_blocked_lyrics_panel_holds_then_collapses() {
+        // Two seconds with the message, then a 0.35 s eased slide to the video alone.
+        assert_eq!(blocked_collapse(10.0, 11.999), 0.0);
+        assert_eq!(blocked_collapse(10.0, 12.0), 0.0);
+        let mid = blocked_collapse(10.0, 12.175);
+        assert!(mid > 0.0 && mid < 1.0, "{mid}");
+        assert_eq!(blocked_collapse(10.0, 12.35), 1.0);
+        assert_eq!(blocked_collapse(10.0, 20.0), 1.0);
+    }
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
     /// player bar taken off. Snapped sizes leave out a 48-point taskbar.

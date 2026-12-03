@@ -1535,7 +1535,7 @@ fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
 /// so it gets its own turn: after the last sung line, or [`CREDIT_SECS`] before the song
 /// ends or crossfades away if that comes first. Some: it's due, with the last line's end.
 /// `t` is lyric time.
-fn credit_due(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics, t: f64) -> Option<f64> {
+pub(super) fn credit_due(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics, t: f64) -> Option<f64> {
     lyrics.unison.as_ref().filter(|_| lyrics.provider.is_unison())?;
     // The renderer's last sung line, so the card's credits block is the one in focus.
     let last = lyrics.lines.iter().rev().find(|l| !l.instrumental)?;

@@ -47,6 +47,7 @@ dialog-add-duplicates-title = 已在播放清單中
 dialog-add-duplicates-some = 部分歌曲已在「{ $title }」中。仍要加入嗎？
 dialog-add-duplicates-body =
     { $count ->
+        [one] 「{ $songs }」已在「{ $title }」中。仍要加入嗎？
        *[other] { $more ->
             [0] 這 { $count } 首歌曲已在「{ $title }」中：{ $songs }。仍要加入嗎？
            *[other] 這 { $count } 首歌曲已在「{ $title }」中：{ $songs } 等另 { $more } 首。仍要加入嗎？

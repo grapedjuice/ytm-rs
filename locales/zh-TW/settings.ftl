@@ -401,7 +401,7 @@ settings-tray-click-plays-desc = 按一下圖示，過一下就播或暫停，�
 settings-tray-no-gtk = 系統匣圖示要 GTK 才跑得動，但 GTK 起不來（{ $error }）。
 settings-tray-no-appindicator = 系統匣圖示要 AppIndicator 套件，沒裝：Debian 和 Ubuntu 裝 libayatana-appindicator3-1，Fedora 裝 libayatana-appindicator-gtk3（Bazzite、Silverblue 等原子系統：rpm-ostree install libayatana-appindicator-gtk3 再重開機），Arch 裝 libayatana-appindicator。
 settings-song-notifications-desc = 視窗最小化、收到系統匣或被別的視窗蓋住時換了新歌，用通知顯示歌名、藝人和封面。
-settings-song-notifications-unavailable = 要裝好的版本才有：Windows 只會顯示開始功能表裡有的應用程式的通知。
+settings-song-notifications-unavailable = 需要安裝版才有：Windows 只會顯示開始功能表裡有的應用程式的通知。
 settings-song-notifications = 歌曲通知
 settings-close-to-tray-restart-desc = 在 Wayland 上，視窗重開後才能收到系統匣、叫回來。在那之前 × 只是最小化。
 settings-title-bar = 標題列
@@ -578,5 +578,5 @@ settings-about-background-credit = 移植 Kawarp，MIT © Better Lyrics
 settings-fonts-and-icons = 字型和圖示
 settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = 已下載 { $shown } 次，還在數
+settings-downloads-and-counting = 已下載 { $shown } 首，還在計算。
 settings-counting-downloads = 正在數下載量…

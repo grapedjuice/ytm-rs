@@ -31,7 +31,8 @@ impl Entry {
 
     /// `track` played from row `set_id` of `playlist`, if it has one.
     pub fn listed(track: Track, playlist: &str, set_id: Option<String>) -> Self {
-        let row = set_id.map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
+        // An empty one would remove the song by its video id: every copy.
+        let row = set_id.filter(|s| !s.is_empty()).map(|set_id| Arc::new(Row { playlist: playlist.to_owned(), set_id }));
         Self { track, jam: None, row }
     }
 
@@ -121,7 +122,7 @@ pub struct Saved {
     pages: Vec<(Vec<Entry>, bool)>,
 }
 
-type Fingerprint = (Vec<(String, Option<String>)>, Option<usize>);
+type Fingerprint = (Vec<(String, Option<String>, Option<Arc<Row>>)>, Option<usize>);
 
 /// How many songs before and after the current one a saved session keeps: liked-songs
 /// queues can run to 1000+ songs.
@@ -496,7 +497,7 @@ impl Queue {
     }
 
     fn fingerprint(&self) -> Fingerprint {
-        (self.entries.iter().map(|e| (e.track.id.clone(), e.jam_id().map(str::to_owned))).collect(), self.index)
+        (self.entries.iter().map(|e| (e.track.id.clone(), e.jam_id().map(str::to_owned), e.row.clone())).collect(), self.index)
     }
 
     /// Move song `from` to the gap `gap` between songs (0 is above the first), both counted

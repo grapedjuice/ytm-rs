@@ -2217,8 +2217,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let block = Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(kr.right() + 4.0, art.bottom() + 4.0));
             ui.painter().set(slot, egui::epaint::RectShape::filled(block, r, theme::glass(a)));
         }
-        // The playlist row the song was played from, when it can come out of your own playlist.
-        let remove = app.queue.current_entry().and_then(|e| e.row.clone()).filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
+        // The playlist row the song was played from, when it can come out of your own playlist:
+        // the one playing when the menu opened, even if the next copy of the song plays by now.
+        let row_id = ui.scope_id().with("menu-row");
+        let open = menu_on.iter().any(|r| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(r)));
+        let row = match ui.data(|d| d.get_temp::<Option<std::sync::Arc<super::queue::Row>>>(row_id)) {
+            Some(row) if open => row,
+            _ => app.queue.current_entry().and_then(|e| e.row.clone()),
+        };
+        ui.data_mut(|d| d.insert_temp(row_id, row.clone()));
+        let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
         for r in &menu_on {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
         }

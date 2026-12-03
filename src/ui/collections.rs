@@ -219,6 +219,7 @@ impl App {
         let tracks = o.c.tracks.clone();
         let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false });
         self.queue_source = Some(if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) });
+        let tracks = self.listed(tracks);
         if shuffled {
             self.play_shuffled(tracks, fill);
         } else {
@@ -227,7 +228,8 @@ impl App {
     }
 
     /// `tracks` to play, from the playlist the queue now plays from: each knows its row
-    /// when they're all of that playlist as kept here, in its order.
+    /// when they're all of that playlist as kept here, in its order. Only for songs taken
+    /// from the kept copy itself: a fresh fetch can have a song's copies in another order.
     pub(super) fn listed(&self, tracks: Vec<Track>) -> Vec<Entry> {
         let kept = match &self.queue_source {
             Some(Target::Playlist(id)) => self.opened(id).map(|o| &o.c).filter(|c| same_rows(c, &tracks)),
@@ -686,16 +688,43 @@ mod tests {
 
     #[test]
     fn songs_added_to_the_queue_have_no_playlist_row() {
-        let lists = kept(playlist("PL1", &[("x", Some("s1")), ("y", Some("s2"))], true));
+        let rows: Vec<(&str, Option<&str>)> = ["a", "b", "c", "d", "e", "f"].into_iter().zip(["s1", "s2", "s3", "s4", "s5", "s6"].map(Some)).collect();
+        let lists = kept(playlist("PL1", &rows, true));
         let mut q = playing(&lists.get("PL1").unwrap().c, 0);
-        q.play_next(track("x"));
-        q.enqueue(track("z"));
+        // Smart shuffle mixes in while shuffled.
+        q.toggle_shuffle();
         q.mix_in(vec![track("m")]);
-        q.add_radio("x", vec![track("r")]);
-        let rows: Vec<(&str, bool)> = q.entries.iter().map(|e| (e.track.id.as_str(), e.row.is_some())).collect();
-        assert!(rows.contains(&("x", true)) && rows.contains(&("y", true)));
-        assert!(rows.iter().filter(|(_, row)| !row).count() >= 3, "{rows:?}");
-        assert_eq!(q.entries.iter().filter(|e| e.row.is_some()).count(), 2);
+        assert!(q.is_mixed("m") && q.entries.iter().any(|e| e.track.id == "m"));
+        q.play_next(track("a"));
+        q.enqueue(track("z"));
+        q.add_radio("a", vec![track("r")]);
+        let mut added: Vec<&str> = q.entries.iter().filter(|e| e.row.is_none()).map(|e| e.track.id.as_str()).collect();
+        added.sort();
+        assert_eq!(added, ["a", "m", "r", "z"]);
+        assert_eq!(q.entries.iter().filter(|e| e.row.is_some()).count(), 6);
+    }
+
+    #[test]
+    fn an_empty_row_id_is_no_row() {
+        // Taken out by its video id, it would take every copy.
+        assert!(Entry::listed(track("x"), "PL1", Some(String::new())).row.is_none());
+        assert!(Entry::listed(track("x"), "PL1", None).row.is_none());
+        assert_eq!(Entry::listed(track("x"), "PL1", Some("s1".into())).row.unwrap().set_id, "s1");
+    }
+
+    #[test]
+    fn undo_in_the_queue_doesnt_bring_back_another_playlists_rows() {
+        let a = playlist("PLA", &[("x", Some("a1")), ("y", Some("a2"))], true);
+        let b = playlist("PLB", &[("x", Some("b1"))], true);
+        let mut q = playing(&a, 0);
+        let saved = q.remove(1).unwrap();
+        // The same songs, but another playlist's rows: Undo leaves them be.
+        let mut other = playing(&b, 0);
+        assert_eq!(other.restore(playing(&a, 0).remove(1).unwrap(), |_| false), None);
+        assert_eq!(other.entries[0].row.as_ref().unwrap().playlist, "PLB");
+        // Its own queue it does bring back.
+        assert_eq!(q.restore(saved, |_| false), Some(false));
+        assert_eq!(q.entries.len(), 2);
     }
 
     #[test]

@@ -96,12 +96,12 @@ impl App {
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 let fill = self.page_fill(&tracks);
-                self.play_list_filling(tracks, i, fill);
+                self.play_list_filling(self.listed(tracks), i, fill);
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
                 let fill = self.page_fill(&tracks);
-                self.play_shuffled(tracks, fill);
+                self.play_shuffled(self.listed(tracks), fill);
             }
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),

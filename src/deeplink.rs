@@ -476,6 +476,7 @@ mod tests {
     #[test]
     fn app_protocol() {
         assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
         assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
         assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
         assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));

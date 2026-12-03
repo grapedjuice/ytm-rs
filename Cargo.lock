@@ -8163,6 +8163,7 @@ dependencies = [
  "windows 0.62.2",
  "winresource",
  "wry",
+ "x11rb",
  "zip",
 ]
 

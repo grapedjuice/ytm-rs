@@ -1,8 +1,8 @@
 #!/bin/sh
 # Build the AppImage: one file holding the app, its menu entry and icon. Like the
-# tarballs it runs on the system's own libraries (GTK, WebKitGTK, ALSA, …), so it needs
-# what they need. Beside the app goes appimage.txt, which has it update by putting the
-# new AppImage in place of the file it was started from.
+# tarballs it runs on the system's own libraries (GTK, WebKitGTK and GStreamer's good
+# plugins, ALSA, …), so it needs what they need. Beside the app goes appimage.txt, which
+# has it update by putting the new AppImage in place of the file it was started from.
 #
 #   linux/appimage.sh <binary> <version> <out dir>
 #

@@ -99,6 +99,7 @@ keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"]
 gtk = "0.18"
 # Keeping the computer awake while playing (awake.rs); souvlaki's MPRIS uses it already.
 dbus = "0.9"
+x11rb = { version = "0.13.2", default-features = false, features = ["screensaver"] }
 # OpenSSL (for native-tls) built in rather than the system's libssl.so.3, which some
 # distros don't have (#496). Nix builds set OPENSSL_NO_VENDOR to link its own.
 openssl = { version = "0.10", features = ["vendored"] }

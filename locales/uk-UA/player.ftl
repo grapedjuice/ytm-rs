@@ -14,7 +14,6 @@ player-fit-video = Вписати в екран
 player-fill-video = Заповнити екран
 player-comments = Коментарі
 player-no-lyrics = Для цього треку немає тексту
-player-video-lyrics = Текст синхронізовано з аудіо. Перемкніться на «Трек».
 player-loading-lyrics = Завантаження тексту…
 player-resume-autoscroll = Відновити автопрокручування
 player-lyrics-unsynced = Цей текст не синхронізовано

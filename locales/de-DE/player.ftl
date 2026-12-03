@@ -15,7 +15,6 @@ player-fit-video = In Bildschirm einpassen
 player-fill-video = Bildschirm ausfüllen
 player-comments = Kommentare
 player-no-lyrics = Kein Liedtext für diesen Titel
-player-video-lyrics = Der Liedtext ist auf den Titel abgestimmt. Wechsle zu „Titel“.
 player-loading-lyrics = Liedtext wird geladen…
 player-resume-autoscroll = Automatisch weiterscrollen
 player-lyrics-unsynced = Dieser Liedtext ist nicht synchronisiert

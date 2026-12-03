@@ -14,7 +14,6 @@ player-fit-video = Ajustar ao ecrã
 player-fill-video = Preencher o ecrã
 player-comments = Comentários
 player-no-lyrics = Sem letra para esta faixa
-player-video-lyrics = A letra está sincronizada com o áudio. Alterne para Faixa.
 player-loading-lyrics = A carregar letra…
 player-resume-autoscroll = Retomar deslocamento automático
 player-lyrics-unsynced = Esta letra não está sincronizada

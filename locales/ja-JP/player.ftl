@@ -14,7 +14,6 @@ player-fit-video = 画面内に収める
 player-fill-video = 画面いっぱいに表示
 player-comments = コメント
 player-no-lyrics = この曲の歌詞はありません
-player-video-lyrics = 歌詞は曲の音源と同期します。「曲」に切り替えてください。
 player-loading-lyrics = 歌詞を読み込み中…
 player-resume-autoscroll = 自動スクロールを再開
 player-lyrics-unsynced = この歌詞は同期されていません

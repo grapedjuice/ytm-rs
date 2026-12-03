@@ -267,27 +267,6 @@ pub fn should_skip(seg: &Segment, duration: f64, ab_start: Option<f64>) -> bool 
         && !ab_start.is_some_and(|a| a >= seg.start && a < seg.end)
 }
 
-/// How much of the video the app would skip, in seconds: `skip` segments merged so an
-/// overlap counts once. `segments` must be sorted by start, as `segments` returns them.
-/// Kept for the video pill's estimate, which is not wired on this branch yet.
-#[allow(dead_code)]
-pub fn skipped_duration(segments: &[Segment], video_duration: f64) -> f64 {
-    let mut total = 0.0;
-    let mut end = f64::NEG_INFINITY;
-    for s in segments {
-        if s.action != Action::Skip || !s.fits(video_duration) {
-            continue;
-        }
-        let start = s.start.max(end);
-        let stop = s.end.min(video_duration);
-        if stop > start {
-            total += stop - start;
-            end = stop;
-        }
-    }
-    total
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -463,22 +442,4 @@ mod tests {
         assert_eq!(intro_end(&[]), 0.0);
     }
 
-    #[test]
-    fn skipped_time_merges_overlaps_and_counts_only_skips() {
-        let mut s = vec![
-            at(0.0, 10.0, Category::MusicOfftopic),
-            at(5.0, 15.0, Category::Sponsor),
-            at(30.0, 40.0, Category::SelfPromo),
-            Segment { action: Action::Mute, ..at(20.0, 25.0, Category::MusicOfftopic) },
-            Segment { action: Action::Full, ..at(50.0, 60.0, Category::MusicOfftopic) },
-            at(80.0, 90.0, Category::Interaction),
-        ];
-        // 0–15 once, 30–40, and 80–90; the mute and full labels are not skipped.
-        assert!((skipped_duration(&s, 200.0) - 35.0).abs() < 1e-9);
-        // Another cut's markers are ignored: 0–10 drops out, 5–15 still counts.
-        s[0].video_duration = 100.0;
-        assert!((skipped_duration(&s, 200.0) - 30.0).abs() < 1e-9);
-        // The end of the video clamps a marker running past it.
-        assert!((skipped_duration(&[at(190.0, 210.0, Category::Sponsor)], 200.0) - 10.0).abs() < 1e-9);
-    }
 }

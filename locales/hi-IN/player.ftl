@@ -14,7 +14,6 @@ player-fit-video = स्क्रीन पर फिट
 player-fill-video = स्क्रीन भरें
 player-comments = टिप्पणियाँ
 player-no-lyrics = इस गीत के लिए कोई गीत नहीं है
-player-video-lyrics = बोल गाने के समय पर हैं: गाने पर स्विच करें
 player-loading-lyrics = गीत लोड हो रहे हैं...
 player-resume-autoscroll = ऑटोस्क्रॉल फिर से शुरू करें
 player-lyrics-unsynced = ये गीत समन्वयित नहीं हैं

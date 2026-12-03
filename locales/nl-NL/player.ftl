@@ -14,7 +14,6 @@ player-fit-video = Aan scherm aanpassen
 player-fill-video = Scherm vullen
 player-comments = Reacties
 player-no-lyrics = Geen songtekst voor dit nummer
-player-video-lyrics = De tekst loopt gelijk met de audio. Schakel over naar Nummer.
 player-loading-lyrics = Songtekst laden…
 player-resume-autoscroll = Automatisch scrollen hervatten
 player-lyrics-unsynced = Deze songtekst loopt niet gelijk

@@ -227,6 +227,7 @@ impl App {
                 if video {
                     self.play_music_video();
                 } else {
+                    self.video_mode = false;
                     self.play_listed_upload();
                 }
             }

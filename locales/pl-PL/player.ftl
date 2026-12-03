@@ -14,7 +14,6 @@ player-fit-video = Dopasuj do ekranu
 player-fill-video = Wypełnij ekran
 player-comments = Komentarze
 player-no-lyrics = Brak tekstu tego utworu
-player-video-lyrics = Tekst jest zsynchronizowany z wersją audio. Przełącz na Utwór.
 player-loading-lyrics = Wczytywanie tekstu…
 player-resume-autoscroll = Wznów przewijanie automatyczne
 player-lyrics-unsynced = Ten tekst nie jest zsynchronizowany

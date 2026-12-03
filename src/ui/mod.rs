@@ -739,6 +739,9 @@ pub struct App {
     /// The song version playing in place of the current music video, or the music video
     /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
+    /// Whether the last play was a video: "Keep playing video versions" carries it to
+    /// songs after it, even when Show music videos is off.
+    video_mode: bool,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -1086,15 +1089,15 @@ impl App {
         let stream = self.audio.status.stream_duration(self.generation).map(|d| d.as_secs_f64());
         let listed = self.playing_track().and_then(|t| t.duration).map(f64::from);
         let listed_is_playing = self.playing_as().is_none();
-        let built = build_video_timeline(id, Some(segments), stream, listed, listed_is_playing);
-        let unchanged = match (&self.video_timeline, &built) {
-            (Some(old), Some(new)) => old.id == new.id && (old.duration - new.duration).abs() < 1e-6,
-            (None, None) => true,
-            _ => false,
-        };
-        if !unchanged {
-            self.video_timeline = built;
+        // This runs once a frame: an unchanged upload length means nothing to rebuild.
+        let upload = crate::sponsorblock::upload_duration(stream, segments, listed, listed_is_playing);
+        if let (Some(old), Some(upload)) = (&self.video_timeline, upload)
+            && old.id == id.as_str()
+            && (old.duration - upload).abs() < 1e-6
+        {
+            return;
         }
+        self.video_timeline = build_video_timeline(id, Some(segments), stream, listed, listed_is_playing);
     }
 }
 
@@ -1317,6 +1320,7 @@ impl App {
             restricted_mode,
             locale,
             playing_as: None,
+            video_mode: false,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),

@@ -14,7 +14,6 @@ player-fit-video = 화면에 맞춤
 player-fill-video = 화면을 가득 채우세요
 player-comments = 댓글
 player-no-lyrics = 이 노래에는 가사가 없습니다.
-player-video-lyrics = 가사가 노래에 맞춰져 있음: 노래로 전환
 player-loading-lyrics = 가사 불러오는 중…
 player-resume-autoscroll = 자동 스크롤 재개
 player-lyrics-unsynced = 이 가사는 동기화되지 않습니다

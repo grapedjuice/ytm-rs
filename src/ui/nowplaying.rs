@@ -25,7 +25,7 @@ pub(super) const VIDEO_LYRIC_SIZE_DEFAULT: f32 = 37.0;
 pub(super) const VIDEO_PILL_OPACITY_RANGE: (f32, f32, f32) = (0.0, 100.0, 1.0);
 pub(super) const VIDEO_PILL_OPACITY_DEFAULT: f32 = 80.0;
 
-/// The video pill's size, easing from line to line with a small overshoot.
+/// How long the video pill takes to ease from one line's size to the next.
 const PILL_TWEEN: f64 = 0.35;
 
 /// The video pill's size, easing from line to line with a small overshoot.
@@ -556,7 +556,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
             ui.disable();
             ui.multiply_opacity(0.45);
         }
-        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode && !app.no_lyrics() { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
+        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode && !app.no_lyrics() { crate::tr!("player-video-lyrics-off") } else { crate::tr!("player-no-lyrics") })
     });
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
@@ -666,10 +666,10 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
     PanelMotion { tab: state.last_panel, p, panel_vis, art_vis }
 }
 
-/// The full-screen corner cover, except on the Lyrics tab: there the cover keeps the
-/// layout it has outside full screen instead of jumping to the bottom-left card.
-fn fullscreen_corner(fullscreen: bool, wide: bool, lyrics: bool, theme_corner: bool) -> bool {
-    fullscreen && wide && !lyrics && theme_corner
+/// The full-screen corner cover, only on the Art tab: every other tab keeps the layout
+/// the cover has outside full screen instead of jumping to the bottom-left card.
+fn fullscreen_corner(fullscreen: bool, wide: bool, art: bool, theme_corner: bool) -> bool {
+    fullscreen && wide && art && theme_corner
 }
 
 /// How far the blocked-lyrics panel has collapsed: 0 for the first two seconds, then an
@@ -743,7 +743,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let wide = content_wide(ui.ctx(), content);
     let narrow = !portrait && !wide;
     let corner = wide && layout == Layout::Corner;
-    let fs_corner = fullscreen_corner(app.fullscreen, wide, app.np_tab == NpTab::Lyrics, cs.fullscreen.is_some_and(|f| f.corner_layout));
+    let fs_corner = fullscreen_corner(app.fullscreen, wide, app.np_tab == NpTab::Art, cs.fullscreen.is_some_and(|f| f.corner_layout));
     let lyrics_only = narrow || corner || fs_corner || layout == Layout::LyricsOnly;
     // reCover: the backdrop cover sits on the left, so the lyrics take the right side.
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
@@ -2836,12 +2836,12 @@ mod tests {
     use egui::{Vec2, vec2};
 
     #[test]
-    fn fullscreen_lyrics_keep_the_normal_cover_layout() {
-        // The theme's corner layout is for the Art tab; lyrics keep the large cover.
-        assert!(!fullscreen_corner(true, true, true, true));
-        assert!(fullscreen_corner(true, true, false, true));
-        assert!(!fullscreen_corner(false, true, false, true));
-        assert!(!fullscreen_corner(true, false, false, true));
+    fn the_fullscreen_corner_cover_is_only_for_art() {
+        // Art keeps the theme's corner card; every other tab keeps the large cover.
+        assert!(fullscreen_corner(true, true, true, true));
+        assert!(!fullscreen_corner(true, true, false, true));
+        assert!(!fullscreen_corner(false, true, true, true));
+        assert!(!fullscreen_corner(true, false, true, true));
     }
 
     #[test]

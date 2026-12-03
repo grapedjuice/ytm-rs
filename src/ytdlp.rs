@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -168,26 +169,51 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     Ok(s)
 }
 
+// Cookie contents must be private from creation, even with a permissive umask.
+// Exclusive creation also rejects an existing file or symlink without touching it.
+fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
 /// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
 /// when there's no Node or Deno on the `PATH` for it to find.
 fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
-    // Unique name per call; removed on every exit path by the guard below.
-    let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let jar = data_dir.join(format!("cookies-{nonce}.txt"));
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(self.0);
         }
     }
-    let _guard = Remove(&jar);
     let mut txt = String::from("# Netscape HTTP Cookie File\n");
     for kv in cookie.split(';') {
         if let Some((k, v)) = kv.trim().split_once('=') {
             txt.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n"));
         }
     }
-    std::fs::write(&jar, txt)?;
+    use std::io::Write;
+    // Unique name per call (clock, process and a counter, retried on a clash); removed on
+    // every exit path by the guard below.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (jar, mut file) = loop {
+        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let jar = data_dir.join(format!("cookies-{nonce}-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        match create_cookie_file(&jar) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            result => break (jar, result?),
+        }
+    };
+    // Only remove a file this call created, never a colliding file or symlink.
+    let _guard = Remove(&jar);
+    let written = file.write_all(txt.as_bytes());
+    drop(file);
+    written?;
 
     let mut cmd = Command::new(bin);
     let selector = match format {
@@ -391,5 +417,74 @@ mod tests {
             }
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cookie_file_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ytm-cookie-{name}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_existing_cookie_file_is_left_untouched() {
+        let dir = scratch("collision");
+        let path = dir.join("cookies.txt");
+        std::fs::write(&path, b"original").unwrap();
+        assert_eq!(create_cookie_file(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cookie_file_is_private_from_creation() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("permissions");
+        let path = dir.join("cookies.txt");
+        let file = create_cookie_file(&path).unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_cookie_symlink_is_not_followed() {
+        let dir = scratch("symlink");
+        let target = dir.join("target");
+        let path = dir.join("cookies.txt");
+        std::fs::write(&target, b"original").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(create_cookie_file(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(path.is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cookie_files_are_removed_after_success_and_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("cleanup");
+        let bin = dir.join("fake-yt-dlp");
+        for success in [true, false] {
+            let script = if success {
+                "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\nif [ \"$1\" = --cookies ]; then test -r \"$2\" || exit 2; fi\nshift\ndone\nprintf '%s' '{\"url\":\"https://example.com/audio\",\"filesize\":1,\"duration\":1}'\n"
+            } else {
+                "#!/bin/sh\nexit 1\n"
+            };
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let result = run(&bin, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
+            assert_eq!(result.is_ok(), success);
+            assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("cookies-")));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

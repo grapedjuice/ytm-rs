@@ -1273,7 +1273,8 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
                 crate::downloads::show_file(&path);
             }
-            if menu_action(ui, Some(icon::TRASH_2), crate::tr!("settings-delete")) {
+            // A music video's row finds its song version's file, which is kept under the song's id.
+            if crate::downloads::path(&t.id).is_some() && menu_action(ui, Some(icon::TRASH_2), crate::tr!("settings-delete")) {
                 acts.push(Action::DeleteDownload(t.clone()));
             }
         }

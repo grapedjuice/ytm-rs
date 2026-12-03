@@ -37,6 +37,13 @@ fi
 strip=""
 if [[ -n "$ndk_dir" ]]; then
     strip="$(ls -1 "$ndk_dir"/toolchains/llvm/prebuilt/*/bin/llvm-strip 2>/dev/null | head -n1 || true)"
+    # On Windows, cargo-ndk's CLANG_PATH lacks .exe, so bindgen's libclang.dll misses
+    # Clang's resource include dir (stdbool.h). C_INCLUDE_PATH is preserved by cargo-ndk.
+    clang_res="$(ls -1d "$ndk_dir"/toolchains/llvm/prebuilt/*/lib/clang/* 2>/dev/null | head -n1 || true)"
+    if [[ -n "$clang_res" && -d "$clang_res/include" ]]; then
+        command -v cygpath >/dev/null 2>&1 && clang_res="$(cygpath -m "$clang_res")"
+        export C_INCLUDE_PATH="${C_INCLUDE_PATH:+$C_INCLUDE_PATH:}$clang_res/include"
+    fi
 fi
 
 # Clean any legacy shared jniLibs so debug and release native libraries stay isolated.

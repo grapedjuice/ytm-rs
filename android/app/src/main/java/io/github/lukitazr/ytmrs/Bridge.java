@@ -95,6 +95,21 @@ public final class Bridge {
                 .setPrimaryClip(android.content.ClipData.newPlainText("ytm-rs", text)));
     }
 
+    /** Open Android's native share sheet for a link or text. */
+    public static void shareText(String text) {
+        main.post(() -> {
+            Activity a = activity.get();
+            Context c = a != null ? a : app;
+            if (c == null) return;
+            Intent send = new Intent(Intent.ACTION_SEND)
+                    .setType("text/plain")
+                    .putExtra(Intent.EXTRA_TEXT, text);
+            Intent chooser = Intent.createChooser(send, null);
+            if (a == null) chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            c.startActivity(chooser);
+        });
+    }
+
     /** Show the keyboard (an egui text field has focus) or hide it. */
     public static void setKeyboard(boolean show) {
         main.post(() -> {
@@ -150,6 +165,9 @@ public final class Bridge {
 
     /** The system's Back, in the app; false when there's nowhere back to go. */
     static native boolean onBack();
+
+    /** A music.youtube.com URL opened the app via ACTION_VIEW. */
+    static native void onDeepLink(String url);
 
     /** Stop playback before the process is killed (swiped from Recents). */
     static native void onClosing();

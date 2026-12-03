@@ -926,9 +926,16 @@ fn room(app: &mut App, ui: &mut Ui) {
         }
         ui.add_space(10.0);
         ui.horizontal(|ui| {
-            if pill(ui, crate::tr!("ui-copy-link"), Some(icon::LINK), true).clicked() {
-                app.share_pending = Some(crate::jam::share_link(&code));
-                app.toast(crate::tr!("status-link-copied"));
+            let share_label = if cfg!(target_os = "android") { crate::tr!("ui-share") } else { crate::tr!("ui-copy-link") };
+            if pill(ui, share_label, Some(icon::LINK), true).clicked() {
+                let url = crate::jam::share_link(&code);
+                #[cfg(target_os = "android")]
+                crate::android::share_text(&url);
+                #[cfg(not(target_os = "android"))]
+                {
+                    app.share_pending = Some(url);
+                    app.toast(crate::tr!("status-link-copied"));
+                }
             }
             ui.add_space(8.0);
             if pill(ui, crate::tr!("jam-copy-code"), Some(icon::COPY), false).clicked() {

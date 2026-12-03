@@ -293,8 +293,14 @@ impl App {
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
             Action::Share(target) => {
-                self.share_pending = Some(share_url(&target));
-                self.toast(crate::tr!("status-link-copied"));
+                let url = share_url(&target);
+                #[cfg(target_os = "android")]
+                crate::android::share_text(&url);
+                #[cfg(not(target_os = "android"))]
+                {
+                    self.share_pending = Some(url);
+                    self.toast(crate::tr!("status-link-copied"));
+                }
             }
             Action::Pin(id, on) => {
                 self.pinned.retain(|p| *p != id);

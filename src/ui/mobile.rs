@@ -638,6 +638,8 @@ impl App {
     pub fn phone_back(&mut self) -> bool {
         if self.dialog.is_some() {
             self.dialog = None;
+        } else if self.notes_dialog.is_some() {
+            self.notes_dialog = None;
         } else if self.np_open {
             self.np_open = false;
         } else if self.settings_open {

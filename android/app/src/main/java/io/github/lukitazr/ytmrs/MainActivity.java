@@ -45,6 +45,27 @@ public class MainActivity extends NativeActivity {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, () -> {
             if (!Bridge.onBack()) moveTaskToBack(true);
         });
+        handleIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void handleIntent(Intent intent) {
+        if (intent == null) return;
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && intent.getDataString() != null) {
+            Bridge.onDeepLink(intent.getDataString());
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    @Override
+    public void onBackPressed() {
+        if (!Bridge.onBack()) moveTaskToBack(true);
     }
 
     @Override

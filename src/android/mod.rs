@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::unbounded;
-use jni::objects::{GlobalRef, JClass, JObject, JValue};
+use jni::objects::{GlobalRef, JClass, JObject, JString, JValue};
 use jni::{JNIEnv, JavaVM};
 use winit::platform::android::activity::AndroidApp;
 
@@ -277,6 +277,18 @@ pub extern "system" fn Java_io_github_lukitazr_ytmrs_Bridge_onBack(_env: JNIEnv,
     handled as jni::sys::jboolean
 }
 
+/// `Bridge.onDeepLink(url)`: a `music.youtube.com` link opened the app.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_io_github_lukitazr_ytmrs_Bridge_onDeepLink(mut env: JNIEnv, _class: JClass, url: JString) {
+    let url = rust_string(&mut env, &url);
+    if let Some(link) = crate::link::parse(&url) {
+        crate::deeplink::push(link);
+        if let Some(c) = CTX.get() {
+            c.request_repaint();
+        }
+    }
+}
+
 /// `Bridge.onClosing()`: stop playback before the process is killed (swiped from Recents,
 /// or the activity is destroyed for good).
 #[unsafe(no_mangle)]
@@ -289,6 +301,11 @@ pub fn stop_audio() {
     if let Some(audio) = AUDIO.get() {
         audio.send(crate::audio::AudioCmd::Stop);
     }
+}
+
+/// Open Android's native share sheet for `text`.
+pub fn share_text(text: &str) {
+    call("shareText", "(Ljava/lang/String;)V", |env| Ok(vec![jstr(env, text)?]));
 }
 
 /// The safe area's margins in pixels (left, top, right, bottom), from `Bridge.onInsets`.

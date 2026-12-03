@@ -1261,6 +1261,9 @@ pub struct Frame<'a> {
     pub quick_scroll: bool,
     /// The mini card's look: neighbor lines are dimmed and softly blurred, still readable.
     pub soft: bool,
+    /// The video overlay: only the line being sung (and the line leaving it) at the
+    /// frame's centre, with no scrolling or credits.
+    pub one_line: bool,
 }
 
 /// Settings › Lyrics over the theme's own look.
@@ -1301,6 +1304,8 @@ pub struct Out {
     pub user_scrolling: bool,
     /// The line being sung's block height, for a one-line mini viewport.
     pub active_h: f32,
+    /// The line being sung's painted width, for the video pill. 0 outside one-line mode.
+    pub active_w: f32,
 }
 
 impl View {
@@ -1376,7 +1381,7 @@ impl View {
         // The mini card's lyrics area changes height as its chrome slides. In soft mode the
         // view simply centres the line being sung, so the height isn't part of its layout:
         // rebuilding the lines for every step of the slide only made them jitter.
-        let layout_key = hash((image_key, if f.soft { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits()));
+        let layout_key = hash((image_key, if f.soft || f.one_line { 0 } else { rect.height().round() as i32 }, cfg.target_ratio.to_bits()));
         if self.layout.as_ref().is_none_or(|l| l.key != layout_key) {
             self.relayout(ui, &cfg, &f, layout_key, rect);
         }
@@ -1420,6 +1425,11 @@ impl View {
             }
             animating |= st.exit.is_some();
         }
+
+        if f.one_line {
+            return self.paint_one_line(ui, &ctx, &cfg, &f, rect, t);
+        }
+        let layout = self.layout.as_ref().unwrap();
 
         // ---- scrolling
         let view_h = rect.height();
@@ -2052,7 +2062,66 @@ impl View {
         // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
         fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
-        Out { seek, animating, user_scrolling: user, active_h }
+        Out { seek, animating, user_scrolling: user, active_h, active_w: 0.0 }
+    }
+
+    /// The video overlay: only the sung line, and the one leaving it, at the frame's
+    /// centre. It reports the sung line's size for the pill and asks for frames while
+    /// the crossfade moves.
+    fn paint_one_line(&mut self, ui: &mut egui::Ui, ctx: &egui::Context, cfg: &Cfg, f: &Frame, rect: Rect, t: f64) -> Out {
+        let layout = self.layout.as_ref().unwrap();
+        let lines_n = layout.blocks.iter().filter(|b| b.line.is_some()).count();
+        let states = &mut self.states;
+        let active = (0..lines_n).rev().find(|&i| {
+            let b = &layout.blocks[i];
+            !b.instrumental && states[i].selected && t >= b.start
+        });
+        let Some(active) = active else {
+            let animating = states.iter().any(|s| s.exit.is_some() && s.opacity.moving(f.now));
+            return Out { seek: None, animating, user_scrolling: false, active_h: 0.0, active_w: 0.0 };
+        };
+        let outgoing = (0..lines_n).rev().find(|&i| {
+            i != active && !layout.blocks[i].instrumental && states[i].exit.is_some()
+        });
+        let painter = ui.painter_at(rect);
+        let x0 = rect.left() + cfg.pad.0;
+        let line_w = rect.width() - cfg.pad.0 - cfg.pad.1;
+        let atlas = ctx.fonts(|fv| fv.font_image_size());
+        let ppp = ctx.pixels_per_point();
+        let mut glow_work: Vec<GlowJob> = Vec::new();
+        let mut animating = false;
+        let mut active_h = 0.0;
+        let mut active_w = 0.0;
+        for i in outgoing.into_iter().chain(std::iter::once(active)) {
+            let b = &layout.blocks[i];
+            let on = i == active;
+            let scale = if on { cfg.active_scale } else { cfg.scale };
+            let st = states[i];
+            states[i].opacity.set(if on { 1.0 } else { 0.0 }, f.now, 0.2, 0.0, cfg.line_ease);
+            animating |= states[i].opacity.moving(f.now) || st.exit.is_some();
+            let opacity = states[i].opacity.value(f.now);
+            let top = rect.center().y - b.height / 2.0;
+            let block_rect = Rect::from_min_size(pos2(x0, top), vec2(line_w, b.height));
+            let content = pos2(x0 + cfg.size * 0.25, top);
+            let origin = transform_origin(block_rect, b.align, content.x);
+            let xf = Xf { origin, scale, content };
+            let lit = LitState::new(cfg, st, t, f.now, on, b.start);
+            let tints = (b.colors.0, b.colors.1);
+            paint_words(&painter, ctx, cfg, &b.words, &b.groups, &xf, &lit, cfg.dim_alpha, opacity, tints, atlas, &mut glow_work, (f.key, i, 0));
+            if on {
+                active_h = b.height;
+                let (min, max) = b
+                    .words
+                    .iter()
+                    .filter(|w| !w.text.trim().is_empty())
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| (lo.min(w.pos.x), hi.max(w.pos.x + w.w)));
+                if max > min {
+                    active_w = (max - min) * scale;
+                }
+            }
+        }
+        self.glow.finish(ctx, &painter, glow_work, atlas, ppp);
+        Out { seek: None, animating, user_scrolling: false, active_h, active_w }
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
@@ -3836,7 +3905,7 @@ mod tests {
             let mut animating = false;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: false };
                 animating = view.show(ui, f).animating;
             });
             out.textures_delta.clear();
@@ -3862,6 +3931,60 @@ mod tests {
         }
     }
 
+    #[test]
+    fn one_line_reports_the_sung_line_size() {
+        let ctx = shot_ctx();
+        let lines = vec![
+            Line { start: 0, dur: 4_000, text: "first line".into(), ..Default::default() },
+            Line { start: 4_000, dur: 4_000, text: "second line".into(), ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut out = None;
+        let input = egui::RawInput { time: Some(10.0), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let frame = Frame {
+                lyrics: &lyrics, key: 1, roman: vec![None, None], trans: vec![None, None], t: 1.0,
+                playing: true, now: 10.0, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                style, accent: Color32::RED, centered: true,
+                own: Own { size: Some(15.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+            };
+            out = Some(view.show(ui, frame));
+        })
+        .textures_delta
+        .clear();
+        let out = out.unwrap();
+        assert!(out.active_w > 0.0 && out.active_w <= 600.0);
+        assert!(out.active_h > 0.0);
+    }
+
+    #[test]
+    fn one_line_hides_an_instrumental_gap() {
+        let ctx = shot_ctx();
+        let lines = vec![Line { start: 0, dur: 4_000, text: String::new(), instrumental: true, ..Default::default() }];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut out = None;
+        let input = egui::RawInput { time: Some(10.0), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            let frame = Frame {
+                lyrics: &lyrics, key: 1, roman: vec![None], trans: vec![None], t: 1.0,
+                playing: true, now: 10.0, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                style, accent: Color32::RED, centered: true,
+                own: Own { size: Some(15.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+            };
+            out = Some(view.show(ui, frame));
+        })
+        .textures_delta
+        .clear();
+        let out = out.unwrap();
+        assert_eq!((out.active_w, out.active_h), (0.0, 0.0));
+    }
+
     /// A finger on a touch screen scrolls the lyrics and a flick coasts on, while a tap on
     /// a line still jumps to it.
     #[test]
@@ -3882,7 +4005,7 @@ mod tests {
             let mut seek = None;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: false };
                 seek = view.show(ui, f).seek;
             });
             out.textures_delta.clear();

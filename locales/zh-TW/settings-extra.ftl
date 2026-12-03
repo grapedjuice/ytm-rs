@@ -17,5 +17,5 @@ extra-shortcut-wait = 等待按鍵
 extra-shortcuts-wayland = Wayland 不允許應用程式在背景監聽按鍵。請改用桌面環境的媒體快速鍵來控制 ytm-rs。
 extra-shortcuts-blocked = 系統不允許 ytm-rs 設定快速鍵。
 extra-unavailable-here = 在這裡無法使用
-extra-shortcut-app-conflict = 可能有別的應用程式也在用這個
+extra-shortcut-app-conflict = 可能有別的應用程式也在用這組快速鍵
 extra-reset = 重設

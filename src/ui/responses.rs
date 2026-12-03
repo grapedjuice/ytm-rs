@@ -185,6 +185,7 @@ impl App {
         self.ensure_video_timeline();
         self.apply_pending_switch_seek();
         self.maybe_correct_lyrics();
+        self.ensure_current_video();
     }
 
     fn on_remote(&mut self, cmd: Cmd) {
@@ -774,7 +775,17 @@ impl App {
                 }
             }
             Resp::MusicVideo { song, video } => {
-                self.music_videos.insert(song, video);
+                let found = video.is_some();
+                self.music_videos.insert(song.clone(), video);
+                // In video mode a song's video that arrived after it started (or whose
+                // switch was picked before the lookup finished) takes over now.
+                if found
+                    && self.in_video_mode()
+                    && self.current_id() == Some(song.as_str())
+                    && self.playing_as().is_none()
+                {
+                    self.play_music_video();
+                }
             }
             Resp::PlayError { generation, msg, offer_backup_at } => self.on_play_error(generation, msg, offer_backup_at),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),

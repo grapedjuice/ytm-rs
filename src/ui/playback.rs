@@ -205,6 +205,11 @@ impl App {
         self.play_songs && !self.show_video && !self.jam.active()
     }
 
+    /// Whether queue playback should prefer video versions, as the current play does.
+    pub(super) fn in_video_mode(&self) -> bool {
+        prefers_video(self.show_video, self.playing_track().is_some_and(|t| t.has_video()), self.jam.active())
+    }
+
     fn wants_song_version(&self, t: &Track, force: bool) -> bool {
         song_version_wanted(self.play_songs, self.show_video, self.jam.active(), t.music_video, force)
     }
@@ -554,22 +559,42 @@ impl App {
         // Artist "Top songs" rows have no length column. The search needs one, so wait
         // for the stream's rather than caching "no video" for a lookup that never ran.
         let t = video_lookup_track(t, self.audio.status.stream_duration(self.generation))?;
-        if !self.music_videos.contains_key(&t.id) {
-            if self.music_videos.len() >= 1000 {
-                self.music_videos.clear();
-            }
-            if let Some(id) = &t.stands_for {
-                // A video liked on YouTube, listed as its matched song: that video is its own.
-                let video = Track { id: id.clone(), video: true, stands_for: None, ..t.clone() };
-                self.music_videos.insert(t.id.clone(), Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
-            } else {
-                self.music_videos.insert(t.id.clone(), None);
-                self.backend.request(Req::MusicVideo(t));
-                return None;
-            }
-        }
+        self.request_music_video(t.clone());
         let found = self.music_videos.get(&t.id)?.as_ref()?;
         (!(self.hide_explicit && found.video.explicit)).then_some(found)
+    }
+
+    /// In video mode, find the current song's video even when now playing is closed, so
+    /// it can take over as soon as its length is known.
+    pub(super) fn ensure_current_video(&mut self) {
+        if !self.in_video_mode() || self.playing_track().is_some_and(|t| t.has_video()) {
+            return;
+        }
+        let Some(track) = self.current().cloned() else { return };
+        if self.music_videos.contains_key(&track.id) {
+            return;
+        }
+        if let Some(track) = video_lookup_track(&track, self.audio.status.stream_duration(self.generation)) {
+            self.request_music_video(track);
+        }
+    }
+
+    /// Ask for (or reuse) a song's music video. A video liked on YouTube and listed as
+    /// its matched song needs no lookup.
+    fn request_music_video(&mut self, track: Track) {
+        if self.music_videos.contains_key(&track.id) {
+            return;
+        }
+        if self.music_videos.len() >= 1000 {
+            self.music_videos.clear();
+        }
+        if let Some(id) = &track.stands_for {
+            let video = Track { id: id.clone(), video: true, stands_for: None, ..track.clone() };
+            self.music_videos.insert(track.id, Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
+        } else {
+            self.music_videos.insert(track.id.clone(), None);
+            self.backend.request(Req::MusicVideo(track));
+        }
     }
 
     /// Where the current track is: where it's to start from when it's waiting to (a
@@ -579,8 +604,7 @@ impl App {
     }
 
     /// How far the music video playing for the current song runs ahead of the song.
-    pub(super) fn video_offset(&self) -> i64 {
-        let (Some(song), Some(video)) = (self.current(), self.playing_as()) else { return 0 };
+    pub(super) fn video_offset(&self) -> i64 {        let (Some(song), Some(video)) = (self.current(), self.playing_as()) else { return 0 };
         self.music_videos.get(&song.id).and_then(Option::as_ref).filter(|m| m.video.id == video.id).map_or(0, |m| m.offset_ms)
     }
 
@@ -654,11 +678,6 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
-        // A music-video lookup that failed last time is tried again on the next play, so
-        // the switch can appear when the video is findable now.
-        if self.music_videos.get(&track.id).is_some_and(Option::is_none) {
-            self.music_videos.remove(&track.id);
-        }
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays
@@ -668,9 +687,21 @@ impl App {
         // Picking up mid-song (a resume, a download that broke off): the position is the
         // song version's when one was playing, so that goes on; a music video stays one.
         // Likewise a song's music video.
-        let carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        let mut carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
-        let from = linked.unwrap_or(at);
+        let mut from = linked.unwrap_or(at);
+        // Video mode carries to the queue: a song with a known video starts as that video.
+        if carried.is_none() && !swap && !kept && !track.has_video() && self.in_video_mode()
+            && let Some(mv) = self.music_videos.get(&track.id).cloned().flatten().filter(|m| !(self.hide_explicit && m.video.explicit))
+        {
+            let song_pos = from.as_secs_f64();
+            let (video_at, pending) = self.song_to_video_at(from, &mv.video, mv.offset_ms);
+            from = video_at;
+            if pending {
+                self.pending_switch_seek = Some(PendingSwitchSeek { video_id: mv.video.id.clone(), song_pos, pair_offset_ms: mv.offset_ms });
+            }
+            carried = Some(mv.video);
+        }
         self.queue.started();
         self.clear_staged();
         self.resume_at = None;
@@ -1191,11 +1222,15 @@ impl App {
     }
 
     /// Fetch whatever plays after the current track so skipping is instant.
-    pub(super) fn prefetch_next(&self) {
-        if let Some(t) = self.queue.upcoming()
-            && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
-        {
-            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
+    pub(super) fn prefetch_next(&mut self) {
+        let Some(t) = self.queue.upcoming().cloned() else { return };
+        if self.staged.as_ref().is_none_or(|s| s.track.id != t.id) {
+            self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(&t) });
+        }
+        // In video mode the next song's video is looked up now, so it can start as the
+        // video without a song-version flash.
+        if self.in_video_mode() && !t.has_video() && t.duration.is_some() {
+            self.request_music_video(t.clone());
         }
     }
 
@@ -1317,6 +1352,12 @@ fn song_version_wanted(play_songs: bool, show_video: bool, jam: bool, music_vide
     !jam && music_video && (force || (play_songs && !show_video))
 }
 
+/// Whether the play should be a video version: the picture is on, or the track that is
+/// playing is itself a video (an audio-only one).
+fn prefers_video(show_video: bool, current_is_video: bool, jam: bool) -> bool {
+    !jam && (show_video || current_is_video)
+}
+
 /// Whether the header can offer Song/Video: a video, a song version standing in for one,
 /// or a song whose music video was found.
 pub(super) fn video_switch_available(has_video: bool, playing_as: bool, song_video: bool, jam: bool) -> bool {
@@ -1378,8 +1419,16 @@ fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video
 
 #[cfg(test)]
 mod tests {
-    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, segments_wanted, song_version_wanted, switch_seek, video_lookup_track, video_switch_available};
+    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, prefers_video, segments_wanted, song_version_wanted, switch_seek, video_lookup_track, video_switch_available};
     use std::time::Duration;
+
+    #[test]
+    fn video_mode_carries_across_the_queue() {
+        assert!(prefers_video(true, false, false));
+        assert!(prefers_video(false, true, false));
+        assert!(!prefers_video(false, false, false));
+        assert!(!prefers_video(true, false, true));
+    }
 
     #[test]
     fn a_song_without_a_row_length_uses_the_stream_for_video_lookup() {

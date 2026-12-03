@@ -60,7 +60,6 @@ const QJS_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 pub enum Format {
     File,
     SafariHls,
-    TvFile,
 }
 
 pub struct Stream {
@@ -70,6 +69,25 @@ pub struct Stream {
     pub user_agent: String,
     /// youtube.com cookies yt-dlp saved changed, as `Set-Cookie` lines.
     pub replaced: Vec<String>,
+    /// When the stream may be fetched (Unix time, s). The TV player's URLs come with
+    /// the length of the ad before the song, and googlevideo refuses them (403) until
+    /// it would have played.
+    pub available_at: Option<f64>,
+}
+
+/// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
+/// for more is passed over.
+const MAX_WAIT: Duration = Duration::from_secs(45);
+
+/// How long to wait at `now` (Unix time, s) before a stream that's `available_at` can
+/// be fetched.
+fn wait_for(available_at: Option<f64>, now: f64) -> anyhow::Result<Duration> {
+    let secs = available_at.map_or(0.0, |at| at - now);
+    if !secs.is_finite() || secs <= 0.0 {
+        return Ok(Duration::ZERO);
+    }
+    anyhow::ensure!(secs <= MAX_WAIT.as_secs_f64(), "YouTube holds this stream back for {secs:.0} s");
+    Ok(Duration::from_secs_f64(secs))
 }
 
 /// Path to an up-to-date `name` in the data folder, downloading `asset` from the latest
@@ -158,12 +176,14 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
     let mut s = tokio::task::spawn_blocking(move || run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)).await??;
-    // The media URL can be refused immediately after it is issued.
-    if format == Format::TvFile {
-        tokio::time::sleep(Duration::from_millis(3500)).await;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let wait = wait_for(s.available_at, now)?;
+    if !wait.is_zero() {
+        log::info!("waiting {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
+        tokio::time::sleep(wait).await;
     }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
-    if format != Format::SafariHls && s.size == 0 {
+    if format == Format::File && s.size == 0 {
         // Errors leave the URL out: it carries the client's IP address and signatures (logs).
         let head = http.head(&s.url).header("User-Agent", &s.user_agent).send().await.and_then(reqwest::Response::error_for_status).map_err(reqwest::Error::without_url)?;
         // Not `content_length()`: for a HEAD response that reports the empty body.
@@ -199,10 +219,6 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         // A video with dubbed audio has no plain "140" (it's 140-0, 140-1, …), and
         // `bestaudio` puts its original track first.
         Format::File => "140/bestaudio[ext=m4a]".to_owned(),
-        Format::TvFile => {
-            cmd.args(["--extractor-args", "youtube:player_client=tv_samsung"]);
-            "140/bestaudio[ext=m4a]".to_owned()
-        }
         Format::SafariHls => {
             cmd.args(["--extractor-args", "youtube:player_client=web_safari"]);
             // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
@@ -296,6 +312,7 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         size: v["filesize"].as_u64().unwrap_or(0),
         duration_ms: v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64),
         user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+        available_at: v["available_at"].as_f64(),
     })
 }
 
@@ -345,18 +362,34 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
-    fn tv_file_selects_the_tv_client_and_cleans_up_its_cookie_file() {
+    fn the_file_stream_keeps_when_it_may_be_fetched_and_cleans_up_its_cookie_file() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("ytm-tv-test-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("ytm-ytdlp-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let bin = dir.join("fake-ytdlp");
-        std::fs::write(&bin, "#!/bin/sh\ncase \" $* \" in *\" youtube:player_client=tv_samsung \"*) printf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1}';; *) exit 1;; esac\n").unwrap();
+        std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1,\"available_at\":1796321737.5}'\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::TvFile).unwrap();
+        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
         assert_eq!(stream.size, 123);
-        assert!(run(&bin, None, &dir, "video", "test_cookie=value", Format::File).is_err());
+        assert_eq!(stream.available_at, Some(1796321737.5));
         assert!(std::fs::read_dir(&dir).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().starts_with("cookies-")));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stream_waits_until_it_is_available_and_no_longer_than_max_wait() {
+        let now = 1_796_321_720.25;
+        // No ad, or its time is past (yt-dlp gives whole seconds then).
+        assert_eq!(wait_for(None, now).unwrap(), Duration::ZERO);
+        assert_eq!(wait_for(Some(1_796_321_720.0), now).unwrap(), Duration::ZERO);
+        // A 5.5 s skippable ad: fractions count.
+        assert_eq!(wait_for(Some(now + 5.5), now).unwrap(), Duration::from_millis(5500));
+        // A 30 s ad.
+        assert_eq!(wait_for(Some(now + 30.0), now).unwrap(), Duration::from_secs(30));
+        assert_eq!(wait_for(Some(now + MAX_WAIT.as_secs_f64()), now).unwrap(), MAX_WAIT);
+        // Longer: this stream is passed over, not waited for.
+        assert!(wait_for(Some(now + MAX_WAIT.as_secs_f64() + 1.0), now).is_err());
+        assert_eq!(wait_for(Some(f64::NAN), now).unwrap(), Duration::ZERO);
     }
 
     #[test]

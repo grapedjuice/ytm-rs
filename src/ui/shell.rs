@@ -2621,8 +2621,7 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
     ui.horizontal(|ui| {
         ui.add_space(pad);
-        ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
-        ui.checkbox(on, egui::RichText::new(text).color(theme::text_dim())).on_hover_cursor(egui::CursorIcon::PointingHand);
+        widgets::check(ui, on, text);
     });
 }
 

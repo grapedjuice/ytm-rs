@@ -363,6 +363,24 @@ pub fn plain_words(l: &Lyrics) -> String {
     l.lines.iter().filter(|l| !l.instrumental).map(|l| l.text.trim()).collect::<Vec<_>>().join("\n").trim().to_owned()
 }
 
+/// A line's words as shown: its timed words joined, then the background vocals sung under
+/// it. Lines without timed words are their text. Line breaks and indents between timed
+/// words (formatted TTML) show as one space, and copy as one.
+pub fn line_words(l: &Line) -> String {
+    let joined = |bg: bool| l.parts.iter().filter(|p| p.bg == bg).map(|p| p.text.as_str()).collect::<String>().split_whitespace().collect::<Vec<_>>().join(" ");
+    let main = joined(false);
+    if main.is_empty() {
+        return l.text.trim().to_owned();
+    }
+    let bg = joined(true);
+    if bg.is_empty() { main } else { format!("{main} {bg}") }
+}
+
+/// The lyrics to copy: a line each as shown, without times or the breaks nobody sings over.
+pub fn copy_text(l: &Lyrics) -> String {
+    l.lines.iter().filter(|l| !l.instrumental).map(line_words).collect::<Vec<_>>().join("\n").trim().to_owned()
+}
+
 // ------------------------------------------------------------------- API client
 
 pub struct Client {
@@ -2237,6 +2255,28 @@ Two");
         assert_eq!(t.lines[2].agent.as_deref(), Some("v2"));
         assert!(t.lines[2].parts.is_empty());
         assert!(t.lines.last().unwrap().instrumental);
+        // Copied, the timed words are joined with the background vocals after them, and
+        // the translation, romanization, times and breaks stay out.
+        assert_eq!(line_words(l), "こんに ちは (yeah)");
+        let lyrics = Lyrics::new(Provider::UnisonRich, t.lines, None, vec![]).unwrap();
+        assert_eq!(copy_text(&lyrics), "こんに ちは (yeah)\nLine two");
+    }
+
+    #[test]
+    fn copied_lines_are_their_text_without_timed_words() {
+        let line = |text: &str| Line { start: 1000, dur: 500, text: text.into(), ..Default::default() };
+        assert_eq!(line_words(&line("  Hello there ")), "Hello there");
+        // Timed words that carry no text (LRC stamps) leave the line's own text.
+        let stamped = Line { parts: vec![Part { start: 1000, dur: 0, text: String::new(), bg: false }], ..line("Stamped") };
+        assert_eq!(line_words(&stamped), "Stamped");
+        // Formatted TTML: the break and indent between two spans is one space, not a new line.
+        let part = |text: &str| Part { start: 1000, dur: 100, text: text.into(), bg: false };
+        let formatted = Line { parts: vec![part("Hello"), part("\n      "), part("world ")], ..line("Hello world") };
+        assert_eq!(line_words(&formatted), "Hello world");
+        let break_ = Line { instrumental: true, ..Default::default() };
+        let lyrics = Lyrics::new(Provider::LrclibSynced, vec![line("One"), break_, line(""), line("Two")], None, vec![]).unwrap();
+        // A blank line between verses stays, as it's shown.
+        assert_eq!(copy_text(&lyrics), "One\n\nTwo");
     }
 
     #[test]

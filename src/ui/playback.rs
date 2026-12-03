@@ -551,22 +551,24 @@ impl App {
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
         let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
+        // Artist "Top songs" rows have no length column. The search needs one, so wait
+        // for the stream's rather than caching "no video" for a lookup that never ran.
+        let t = video_lookup_track(t, self.audio.status.stream_duration(self.generation))?;
         if !self.music_videos.contains_key(&t.id) {
-            let t = t.clone();
             if self.music_videos.len() >= 1000 {
                 self.music_videos.clear();
             }
             if let Some(id) = &t.stands_for {
                 // A video liked on YouTube, listed as its matched song: that video is its own.
                 let video = Track { id: id.clone(), video: true, stands_for: None, ..t.clone() };
-                self.music_videos.insert(t.id, Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
+                self.music_videos.insert(t.id.clone(), Some(crate::ytm::MusicVideo { video, offset_ms: 0 }));
             } else {
                 self.music_videos.insert(t.id.clone(), None);
                 self.backend.request(Req::MusicVideo(t));
                 return None;
             }
         }
-        let found = self.current().and_then(|t| self.music_videos.get(&t.id))?.as_ref()?;
+        let found = self.music_videos.get(&t.id)?.as_ref()?;
         (!(self.hide_explicit && found.video.explicit)).then_some(found)
     }
 
@@ -1301,6 +1303,14 @@ impl App {
     }
 }
 
+/// The track to find a music video for: a row with no length gets the stream's once it is
+/// known. `None` while neither is known, so the caller can wait instead of caching a
+/// failed lookup.
+fn video_lookup_track(track: &Track, stream: Option<Duration>) -> Option<Track> {
+    let duration = track.duration.or_else(|| stream.map(|d| d.as_secs() as u32))?;
+    Some(Track { duration: Some(duration), ..track.clone() })
+}
+
 /// Whether a music video's song version is wanted: automatically with "Play songs, not
 /// music videos" and no picture, or when the listener picks Song on the switch (`force`).
 fn song_version_wanted(play_songs: bool, show_video: bool, jam: bool, music_video: bool, force: bool) -> bool {
@@ -1368,8 +1378,20 @@ fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video
 
 #[cfg(test)]
 mod tests {
-    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, segments_wanted, song_version_wanted, switch_seek, video_switch_available};
+    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, segments_wanted, song_version_wanted, switch_seek, video_lookup_track, video_switch_available};
     use std::time::Duration;
+
+    #[test]
+    fn a_song_without_a_row_length_uses_the_stream_for_video_lookup() {
+        let track = crate::model::Track { id: "s".into(), ..Default::default() };
+        // Nothing known yet: don't cache a "no video" answer, ask again next frame.
+        assert!(video_lookup_track(&track, None).is_none());
+        let stream = Some(Duration::from_secs(176));
+        assert_eq!(video_lookup_track(&track, stream).and_then(|t| t.duration), Some(176));
+        // A row's own length still wins.
+        let with_row = crate::model::Track { duration: Some(200), ..track };
+        assert_eq!(video_lookup_track(&with_row, stream).and_then(|t| t.duration), Some(200));
+    }
 
     #[test]
     fn a_manual_song_switch_ignores_the_play_songs_preference() {

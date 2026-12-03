@@ -31,7 +31,7 @@ pub const CODE_LEN: usize = 6;
 
 /// Link that opens the app (through the website) and joins the room.
 pub fn share_link(code: &str) -> String {
-    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={}", display_code(code))
+    format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
 }
 
 /// A fresh random room code.
@@ -51,17 +51,12 @@ pub fn new_code() -> String {
         .collect()
 }
 
-/// Format a canonical relay code for sharing in an eight-character entry field.
-pub fn display_code(code: &str) -> String {
-    let (first, rest) = code.split_at(2);
-    format!("JM{first}-{rest}")
-}
-
-/// Decode the public JM code to the key used by the relay.
+/// `code` cleaned up (case, spaces, dashes) if it's a valid room code: the 6 characters
+/// themselves, or Morphe Music's 8-character form of them, `JM` in front (`JMAB-C234`).
 pub fn normalize_code(code: &str) -> Option<String> {
     let c: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_uppercase();
-    let key = c.strip_prefix("JM")?;
-    (key.len() == CODE_LEN && key.bytes().all(|ch| ALPHABET.as_bytes().contains(&ch))).then(|| key.to_owned())
+    let key = if c.len() == CODE_LEN + 2 { c.strip_prefix("JM")? } else { &c };
+    (key.len() == CODE_LEN && key.chars().all(|ch| ALPHABET.contains(ch))).then(|| key.to_owned())
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -555,18 +550,19 @@ mod tests {
     fn codes() {
         for _ in 0..50 {
             let c = new_code();
-            assert_eq!(normalize_code(&display_code(&c)).as_deref(), Some(c.as_str()));
+            assert_eq!(normalize_code(&c).as_deref(), Some(c.as_str()));
+            assert_eq!(normalize_code(&format!("JM{c}")).as_deref(), Some(c.as_str()));
         }
-        assert_eq!(normalize_code(" abc-234 "), None);
-        assert_eq!(display_code("ABC234"), "JMAB-C234");
-        for key in ["ABC234", "JMAB23"] {
-            assert_eq!(normalize_code(&display_code(key)).as_deref(), Some(key));
-            assert_eq!(normalize_code(key), None);
-        }
+        assert_eq!(normalize_code(" abc-234 ").as_deref(), Some("ABC234"));
+        // Morphe Music's form: JM in front, with or without its hyphen, any case.
         assert_eq!(normalize_code(" jmab-c234 ").as_deref(), Some("ABC234"));
         assert_eq!(normalize_code("JMABC234").as_deref(), Some("ABC234"));
+        // A plain code may start with JM itself.
+        assert_eq!(normalize_code("JMAB23").as_deref(), Some("JMAB23"));
+        assert_eq!(normalize_code("JMJMAB23").as_deref(), Some("JMAB23"));
         assert_eq!(normalize_code("XXAB-C234"), None);
         assert_eq!(normalize_code("JMAB-C23O"), None);
+        assert_eq!(normalize_code("JMABC2345"), None);
         assert_eq!(normalize_code("ABC23O"), None);
         assert_eq!(normalize_code("ABC2345"), None);
     }

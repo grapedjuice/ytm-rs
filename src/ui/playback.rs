@@ -931,6 +931,7 @@ impl App {
         let pos = self.audio.status.position().as_secs_f64();
         // Not one an A-B loop starts in: picked to be heard, and skipped it'd only go back there.
         let from = self.ab_stretch().map(|(start, _)| start);
+        let intro = crate::sponsorblock::music_start(segs, duration);
         let mut segs = segs.iter().filter(|s| {
             s.action == crate::sponsorblock::Action::Skip
                 && s.fits(duration)
@@ -944,19 +945,20 @@ impl App {
             return;
         };
         self.segment_skipped = now;
-        log::info!("sponsorblock: skipping {:.1}–{:.1} s", seg.start, seg.end);
+        let target = crate::sponsorblock::seek_target(&seg, intro);
+        log::info!("sponsorblock: skipping {:.1}–{:.1} s", seg.start, target);
         match self.ab_stretch() {
             // With A-B repeat, a skip to its end or past goes back to its start, as reaching
             // the end would; any other stays in the song, which doesn't finish while it loops.
-            Some((start, end)) if pos >= end || seg.end >= end => self.loop_back(start),
-            None if seg.end >= duration - 1.0 => {
+            Some((start, end)) if pos >= end || target >= end => self.loop_back(start),
+            None if target >= duration - 1.0 => {
                 if self.repeats_one() {
                     self.play_current();
                 } else {
                     self.next();
                 }
             }
-            _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(seg.end))),
+            _ => self.audio.send(AudioCmd::Seek(Duration::from_secs_f64(target))),
         }
     }
 

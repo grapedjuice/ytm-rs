@@ -138,6 +138,16 @@ pub fn music_start(segments: &[Segment], video_duration: f64) -> Option<f64> {
     (end > 1.0).then_some(end)
 }
 
+/// Where to seek for `seg`: the merged intro's end when it is part of the intro, else
+/// its own end.
+pub fn seek_target(seg: &Segment, music_start: Option<f64>) -> f64 {
+    if seg.category == Category::MusicOfftopic {
+        music_start.filter(|end| seg.start < *end).unwrap_or(seg.end)
+    } else {
+        seg.end
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +207,20 @@ mod tests {
         let mut s = [seg(0.0, 21.6, Category::MusicOfftopic, Action::Skip)];
         s[0].video_duration = 100.0;
         assert_eq!(music_start(&s, 200.0), None);
+    }
+
+    fn at(start: f64, end: f64, category: Category) -> Segment {
+        Segment { start, end, video_duration: 200.0, category, action: Action::Skip }
+    }
+
+    #[test]
+    fn an_intro_segment_seeks_to_the_merged_end() {
+        let s = at(0.0, 10.0, Category::MusicOfftopic);
+        assert_eq!(seek_target(&s, Some(20.0)), 20.0);
+        let mid = at(10.0, 15.0, Category::MusicOfftopic);
+        assert_eq!(seek_target(&mid, Some(20.0)), 20.0);
+        assert_eq!(seek_target(&s, None), 10.0);
+        let sponsor = at(100.0, 110.0, Category::Sponsor);
+        assert_eq!(seek_target(&sponsor, Some(20.0)), 110.0);
     }
 }

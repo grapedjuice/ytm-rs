@@ -290,8 +290,8 @@ impl App {
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
-    /// unless a link opened the app to another song or a Jam. A song that can't play takes
-    /// the usual error path.
+    /// unless the app was opened with a link (see `logic`) or is in a Jam. A song that
+    /// can't play takes the usual error path.
     pub(super) fn resume_on_open(&mut self) {
         if self.resume_at.is_none() || self.queue.index.is_none() || self.jam.active() {
             return;

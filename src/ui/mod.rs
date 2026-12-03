@@ -1962,6 +1962,9 @@ impl eframe::App for App {
             self.bring_back(ctx, wayland);
         }
         for link in crate::deeplink::take() {
+            // Opened with a link (a song, a playlist, a Jam invite): that's what's wanted,
+            // not last session's song, even while the link is still being looked up.
+            self.resume_on_open_pending = false;
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
             self.actions.push(Action::OpenLink(link, false));

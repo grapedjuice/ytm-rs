@@ -873,6 +873,19 @@ pub async fn playlist(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> 
 /// playlist, under this id.
 pub const LIBRARY_SONGS: &str = "FEmusic_liked_videos";
 
+/// YouTube answered for a playlist with a bare page, no contents at all: the playlist
+/// doesn't exist, or was made a moment ago and this server doesn't know of it yet (#641).
+#[derive(Debug)]
+pub struct NoPlaylist;
+
+impl std::fmt::Display for NoPlaylist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("YouTube Music returned an empty playlist")
+    }
+}
+
+impl std::error::Error for NoPlaylist {}
+
 /// A playlist's first page (about 100 songs), the next page's token, and how many
 /// songs to stop at: `limit` (`None`: all), or fewer when a mix's header says so.
 pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> anyhow::Result<(Collection, Option<String>, usize)> {
@@ -887,6 +900,9 @@ pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize
     let Some((mut pl, token, count)) = parse_playlist(&v, id) else {
         // A session Google has revoked still gets answers, just signed-out ones.
         anyhow::ensure!(!(auth && api.account().is_some() && crate::ytmapi::logged_out(&v)), "Your YouTube sign-in has expired");
+        if v["contents"].is_null() {
+            return Err(NoPlaylist.into());
+        }
         anyhow::bail!("YouTube Music returned an empty playlist");
     };
     // Mixes (RD…) continue without end: stop at the length the header gives, or at 500.

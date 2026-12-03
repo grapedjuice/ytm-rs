@@ -1110,11 +1110,12 @@ fn note_new_playlist(made: &NewPlaylists, id: &str) {
 
 /// A playlist made a moment ago reads as missing now and then for a few seconds:
 /// YouTube's servers learn of it one by one, and one that has it can be followed by one
-/// that doesn't yet (#641). Its loads ask again, `wait` apart, until it's no longer new.
+/// that doesn't yet (#641). While it's new, a load answered that way asks again, `wait`
+/// apart; other errors fail at once.
 async fn load_new_playlist<T, F: std::future::Future<Output = anyhow::Result<T>>>(made: &NewPlaylists, id: &str, wait: std::time::Duration, mut load: impl FnMut() -> F) -> anyhow::Result<T> {
     loop {
         match load().await {
-            Err(e) if made.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(m, at)| m == id && at.elapsed() < NEW_PLAYLIST_FOR) => {
+            Err(e) if e.downcast_ref::<ytm::NoPlaylist>().is_some() && made.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|(m, at)| m == id && at.elapsed() < NEW_PLAYLIST_FOR) => {
                 log::debug!("new playlist {id} not there yet: {e:#}");
                 tokio::time::sleep(wait).await;
             }
@@ -3480,7 +3481,7 @@ mod new_playlist_tests {
         let calls = AtomicUsize::new(0);
         let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
         let r = rt.block_on(load_new_playlist(made, id, wait, || async {
-            if calls.fetch_add(1, Relaxed) < fails { anyhow::bail!("YouTube Music returned an empty playlist") } else { Ok(()) }
+            if calls.fetch_add(1, Relaxed) < fails { Err(ytm::NoPlaylist.into()) } else { Ok(()) }
         }));
         (r, calls.load(Relaxed))
     }
@@ -3520,6 +3521,18 @@ mod new_playlist_tests {
             assert!(r.is_err());
             assert_eq!(calls, 1, "{id}");
         }
+    }
+
+    #[test]
+    fn a_playlist_just_made_fails_at_once_on_any_other_error() {
+        let calls = AtomicUsize::new(0);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_time().build().unwrap();
+        let r: anyhow::Result<()> = rt.block_on(load_new_playlist(&made(&[("PLnew", Duration::ZERO)]), "PLnew", Duration::ZERO, || async {
+            calls.fetch_add(1, Relaxed);
+            anyhow::bail!("Your YouTube sign-in has expired")
+        }));
+        assert_eq!(r.unwrap_err().to_string(), "Your YouTube sign-in has expired");
+        assert_eq!(calls.load(Relaxed), 1);
     }
 }
 

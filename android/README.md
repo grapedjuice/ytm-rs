@@ -33,7 +33,12 @@ Needs the NDK, `cargo-ndk`, JDK 17 and `LIBCLANG_PATH` pointing at the NDK's
 android/build.sh                   # debug APK (arm64 phone + x86_64 emulator)
 android/build.sh release           # optimized; slow to build (fat LTO)
 android/build.sh debug --install   # and adb install it
+android/build.sh both --install    # build and install debug + release side-by-side
 ```
+
+Debug builds use `io.github.lukitazr.ytmrs.debug` (`ytm-rs Debug`, `-debug` version suffix)
+while release builds use `io.github.lukitazr.ytmrs` (`ytm-rs`), so both can stay installed
+side-by-side on the same device with isolated data directories.
 
 The APK lands in `android/app/build/outputs/apk/<profile>/`. With more than one device
 connected, set `ANDROID_SERIAL` for `--install`.

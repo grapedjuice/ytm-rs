@@ -54,6 +54,8 @@ settings-switching = 切換中…
 
 settings-autoplay = 自動播放
 settings-autoplay-desc = 待播清單播完後，繼續播類似的歌。
+settings-pick-up-queue = 從其他裝置接續待播清單
+settings-pick-up-queue-desc = 這裡沒播東西時，將上次在其他裝置上播放的佇列匯入並暫停。需要 Premium。
 settings-smart-shuffle = 智慧隨機播放
 settings-smart-shuffle-desc = 隨機播放時，每三首會混入一首和現在這首相近的歌。關掉隨機播放後，這些歌就不會再出現。
 settings-gapless-playback = 無縫播放
@@ -348,6 +350,8 @@ settings-lastfm-allow = 在瀏覽器開啟的 Last.fm 頁面上允許 ytm-rs。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = 來不及在那頁允許
 settings-lastfm-desc = 把你聽的歌記錄到你的 Last.fm 個人檔案。
+settings-lastfm-unavailable = 這個版本的 ytm-rs 無法使用 Last.fm。
+settings-lastfm-signed-out = Last.fm 已將你登出，請在設定中重新連線以繼續記錄。
 settings-disconnect = 中斷連線
 settings-connect = 連線
 settings-listenbrainz-connected = 正在把你聽的歌傳到 { $name } 的個人檔案。

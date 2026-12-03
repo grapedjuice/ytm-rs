@@ -292,8 +292,8 @@ pub enum Action {
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
-    /// Remove one queue entry from both the playing playlist and the queue, if `id` is still at `index`.
-    RemoveQueueFromPlaylist { index: usize, id: String },
+    /// The playlist row a queued song was played from, to take out of that playlist.
+    RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
@@ -1909,18 +1909,15 @@ impl eframe::App for App {
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
-        let has_current = self.current().is_some();
         if let Some(m) = &mut self.media {
             // Play and pause from the OS skip the frame while they'd do what `toggle` does.
             m.set_direct(self.queue.index.is_some() && self.resume_at.is_none() && !self.jam.guest());
-            if has_current {
-                // Not for a song shown without loading, while the last one may still be stopping.
-                if self.resume_at.is_none() {
-                    m.sync_length(self.audio.status.stream_duration(self.generation));
-                }
-                // A song not loaded yet is at its start point; the player may still be stopping.
-                m.sync(playing, self.buffering, self.resume_at.unwrap_or_else(|| self.audio.status.position()));
+            // Not for a song shown without loading, while the last one may still be stopping.
+            if self.resume_at.is_none() {
+                m.sync_length(self.audio.status.stream_duration(self.generation));
             }
+            // A song not loaded yet is at its start point; the player may still be stopping.
+            m.sync(playing, self.buffering, self.resume_at.unwrap_or_else(|| self.audio.status.position()));
             if let Some(wait) = m.sync_volume(self.audio.volume()) {
                 ctx.request_repaint_after(wait);
             }

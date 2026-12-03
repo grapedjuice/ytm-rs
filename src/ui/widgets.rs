@@ -1236,11 +1236,11 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
 pub enum PlaylistRemove {
     /// A row on the open playlist's page.
     PageRow(usize),
-    /// An entry in the active queue (from the player bar or queue list), with its listed video id.
-    QueueEntry(usize, String),
+    /// The row a queued song was played from.
+    Queued(std::sync::Arc<super::queue::Row>),
 }
 
-/// `remove`: where the song can come out of your own playlist.
+/// `remove`: the song's row in your own playlist, when the song can come out.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
     song_actions(ui, t, album, liked, remove, acts);
@@ -1257,12 +1257,12 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
         acts.push(Action::AddToPlaylist(vec![t.clone()]));
     }
-    if let Some(target) = remove
+    if let Some(remove) = remove
         && menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-playlist"))
     {
-        acts.push(match target {
+        acts.push(match remove {
             PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
-            PlaylistRemove::QueueEntry(i, id) => Action::RemoveQueueFromPlaylist { index: *i, id: id.clone() },
+            PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
         });
     }
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
@@ -1559,7 +1559,7 @@ pub struct RowOpts {
     pub pick: bool,
     /// Selecting songs: a checkbox leads the row; `Some(true)` when this one is picked.
     pub selected: Option<bool>,
-    /// Where the row's menu can take it out of your own playlist.
+    /// The row in your own playlist, so its menu can take it out.
     pub remove: Option<PlaylistRemove>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
     pub queue_remove: Option<usize>,

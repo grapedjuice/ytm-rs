@@ -191,26 +191,6 @@ impl Media {
         self.resend = true;
     }
 
-    /// Nothing is playing anymore: clear the OS media metadata and report Stopped.
-    pub fn clear(&mut self) {
-        self.track = None;
-        self.sent = None;
-        self.resend = false;
-        #[cfg(windows)]
-        let empty = MediaMetadata { title: Some(""), artist: Some(""), album: Some(""), cover_url: None, duration: None };
-        #[cfg(not(windows))]
-        let empty = MediaMetadata::default();
-        let _ = self.controls.set_metadata(empty);
-        let _ = self.controls.set_playback(MediaPlayback::Stopped);
-        if self.playing != Some(false) {
-            self.playing = Some(false);
-            #[cfg(windows)]
-            if let Some(bar) = self.thumbbar.as_ref().and_then(|c| c.try_borrow_mut().ok()).as_mut().and_then(|b| b.as_mut()) {
-                bar.set_playing(false);
-            }
-        }
-    }
-
     /// A song starts playing at `at`.
     pub fn start(&mut self, at: Duration) {
         self.send(true, at, Instant::now());

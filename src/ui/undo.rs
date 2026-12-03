@@ -10,19 +10,12 @@ use crate::model::{Card, Target, Track};
 use super::lists::{LIKED_MUSIC, Taken, Unliked};
 use super::{App, LibTab, Page, queue};
 
-/// Queue state before taking a song out of the playing playlist, for Undo.
-pub struct QueueUndo {
-    pub saved: queue::Saved,
-    pub was_current: bool,
-    pub source: Option<Target>,
-}
-
 pub enum Undo {
     Queue(queue::Saved),
     /// The exact uploads being unrated, their prior liked state and rows, and the request.
     Unlike { targets: Vec<String>, liked: Vec<String>, was: Unliked, send: Box<Req> },
-    /// Rows taken out of a playlist, and the queue before when taken from the player or queue.
-    Removal { id: String, rows: Vec<Taken>, queue: Option<QueueUndo> },
+    /// Rows taken out of a playlist.
+    Removal { id: String, rows: Vec<Taken> },
     /// A playlist deleted, and its card with its place in the library.
     Delete { id: String, card: Option<(usize, Card)> },
 }
@@ -33,7 +26,7 @@ impl Undo {
         match self {
             Undo::Queue(_) => None,
             Undo::Unlike { send, .. } => Some(*send),
-            Undo::Removal { id, rows, .. } => Some(Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id }),
+            Undo::Removal { id, rows } => Some(Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id }),
             Undo::Delete { id, .. } => Some(Req::DeletePlaylist(id)),
         }
     }
@@ -173,14 +166,14 @@ impl App {
     /// ones still waiting for their Undo.
     pub(super) fn removal_failed(&mut self, id: &str) {
         self.lists.edits.removal_failed(id);
-        if let Some(Undo::Removal { id: p, rows, .. }) = &self.undo && p == id {
+        if let Some(Undo::Removal { id: p, rows }) = &self.undo && p == id {
             self.lists.edits.remove(id, &items(rows));
         }
     }
 
     /// Whether the Undo standing is for song `video_id` taken out of playlist `id`.
     pub(super) fn removal_pending(&self, id: &str, video_id: &str) -> bool {
-        matches!(&self.undo, Some(Undo::Removal { id: p, rows, .. }) if p == id && rows.iter().any(|r| r.track.id == video_id))
+        matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if p == id && rows.iter().any(|r| r.track.id == video_id))
     }
 
     /// Settled before playlist `id` changes order: rows put back go by the rows near them.
@@ -192,7 +185,15 @@ impl App {
 
     /// Playlist `id` waits to be deleted: a library load still listing it leaves it out.
     pub(super) fn deleting_soon(&self, id: &str) -> bool {
-        matches!(&self.undo, Some(Undo::Delete { id: d, .. }) if d == id)
+        self.deleting() == Some(id)
+    }
+
+    /// The playlist waiting to be deleted, if one is.
+    pub(super) fn deleting(&self) -> Option<&str> {
+        match &self.undo {
+            Some(Undo::Delete { id, .. }) => Some(id),
+            _ => None,
+        }
     }
 
     pub(super) fn undo(&mut self) {
@@ -200,10 +201,22 @@ impl App {
         match undo {
             Undo::Queue(_) if self.jam.guest() => self.toast(crate::tr!("jam-host-only-queue")),
             Undo::Queue(saved) => {
-                if !self.restore_queue(saved) {
+                let source = &self.queue_source;
+                let Some(go_on) = self.queue.restore(saved, |id| matches!(source, Some(Target::Playlist(p)) if p == id)) else {
                     return self.toast(crate::tr!("status-queue-changed"));
+                };
+                // Its load ended or gave way to another meanwhile: nothing more comes.
+                let live = self.queue.fill.as_ref().is_some_and(|f| self.receiving(&f.id) && self.opened(&f.id).is_some_and(|o| o.load == f.load));
+                if !live {
+                    self.queue.fill = None;
                 }
+                super::jam::queue_came_back(self);
                 self.toast = None;
+                if go_on {
+                    self.next();
+                } else {
+                    self.prefetch_next();
+                }
             }
             Undo::Unlike { liked, was, .. } => {
                 self.toast = None;
@@ -211,7 +224,7 @@ impl App {
                 self.lists.unlike_undone(was);
                 self.after_put_back(LIKED_MUSIC);
             }
-            Undo::Removal { id, rows, queue } => {
+            Undo::Removal { id, rows } => {
                 self.toast = None;
                 // Unticked in the Add to playlist dialog, still open: ticked again.
                 if let Some(super::Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
@@ -219,13 +232,8 @@ impl App {
                 {
                     ticks.put_back(&id);
                 }
-                let was_current = queue.as_ref().is_some_and(|q| q.was_current);
-                let restore = queue.filter(|_| !self.jam.guest()).map(|q| (q.saved, q.source));
-                let restored = undo_removal_state(&mut self.lists, &mut self.queue, &mut self.queue_source, &id, rows, restore);
+                self.lists.put_back(&id, rows);
                 self.after_put_back(&id);
-                if let Some(go_on) = restored {
-                    self.finish_queue_restore(was_current, go_on);
-                }
             }
             Undo::Delete { card, .. } => {
                 self.toast = None;
@@ -235,31 +243,6 @@ impl App {
                     _ => self.request_library(),
                 }
             }
-        }
-    }
-
-    /// Put the queue back as it was before a removal or clear, if nothing changed it since.
-    fn restore_queue(&mut self, saved: queue::Saved) -> bool {
-        let Some(go_on) = self.queue.restore(saved, |id| matches!(&self.queue_source, Some(Target::Playlist(p)) if p == id)) else {
-            return false;
-        };
-        self.finish_queue_restore(false, go_on);
-        true
-    }
-
-    fn finish_queue_restore(&mut self, was_current: bool, go_on: bool) {
-        // Its load ended or gave way to another meanwhile: nothing more comes.
-        let live = self.queue.fill.as_ref().is_some_and(|f| self.receiving(&f.id) && self.opened(&f.id).is_some_and(|o| o.load == f.load));
-        if !live {
-            self.queue.fill = None;
-        }
-        super::jam::queue_came_back(self);
-        if was_current {
-            self.play_current();
-        } else if go_on {
-            self.next();
-        } else {
-            self.prefetch_next();
         }
     }
 
@@ -274,106 +257,6 @@ impl App {
         if self.page_list() == Some(list) {
             self.selection.clear();
         }
-    }
-}
-
-/// Restore the removed playlist rows and, when `restore` is given and the queue has not
-/// changed since, restore the queue and its source too.
-fn undo_removal_state(
-    lists: &mut super::lists::Lists,
-    queue: &mut queue::Queue,
-    queue_source: &mut Option<Target>,
-    id: &str,
-    rows: Vec<Taken>,
-    restore: Option<(queue::Saved, Option<Target>)>,
-) -> Option<bool> {
-    lists.put_back(id, rows);
-    let (saved, source) = restore?;
-    let playing_source = queue_source.as_ref().or(source.as_ref());
-    let go_on = queue.restore(saved, |p| matches!(playing_source, Some(Target::Playlist(s)) if s == p))?;
-    if queue_source.is_none() {
-        *queue_source = source;
-    }
-    Some(go_on)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{items, undo_removal_state};
-    use super::super::Repeat;
-    use super::super::lists::{Lists, taken};
-    use super::super::queue::{Queue, RemovedTrack};
-    use crate::backend::Collection;
-    use crate::model::{Target, Track};
-
-    fn track(id: &str) -> Track {
-        Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
-    }
-
-    fn playlist(id: &str, rows: &[(&str, Option<&str>)]) -> Collection {
-        Collection {
-            id: id.into(),
-            is_album: false,
-            save_id: None,
-            mix: None,
-            title: String::new(),
-            subtitle: String::new(),
-            artists: vec![],
-            description: None,
-            thumbs: vec![],
-            tracks: rows.iter().map(|(v, _)| track(v)).collect(),
-            set_ids: rows.iter().map(|(_, s)| s.map(str::to_owned)).collect(),
-            count: Some(rows.len() as u64),
-            owned: true,
-            sorts: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn undo_removal_with_stale_queue_still_restores_playlist() {
-        let mut lists = Lists::default();
-        let load = lists.load("PL1", false, false).unwrap().load;
-        lists.arrived(load, playlist("PL1", &[("a", Some("set1")), ("b", Some("set2"))]), false, &[]);
-
-        let mut q = Queue::new(Repeat::Off);
-        assert!(q.replace(vec![track("a"), track("b")], 0, None));
-        let mut source = Some(Target::Playlist("PL1".into()));
-        let (saved, outcome) = q.remove_at(0).unwrap();
-        assert_eq!(outcome, RemovedTrack::Advanced);
-        let c = lists.collection_mut("PL1").unwrap();
-        let rows = taken(c, &[0]);
-        c.remove_rows(&[0]);
-        lists.edits.remove("PL1", &items(&rows));
-
-        // Queue changes before Undo: queue restore declines, playlist row still comes back.
-        q.play_next(track("x"));
-        assert_eq!(undo_removal_state(&mut lists, &mut q, &mut source, "PL1", rows, Some((saved, Some(Target::Playlist("PL1".into()))))), None);
-        assert_eq!(lists.get("PL1").unwrap().c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a", "b"]);
-        assert_eq!(q.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["b", "x"]);
-    }
-
-    #[test]
-    fn undo_removal_of_only_track_restores_playlist_queue_and_source() {
-        let mut lists = Lists::default();
-        let load = lists.load("PL1", false, false).unwrap().load;
-        lists.arrived(load, playlist("PL1", &[("a", Some("set1"))]), false, &[]);
-
-        let mut q = Queue::new(Repeat::Off);
-        assert!(q.replace(vec![track("a")], 0, None));
-        let prev_source = Some(Target::Playlist("PL1".into()));
-        let mut source = None;
-        let (saved, outcome) = q.remove_at(0).unwrap();
-        assert_eq!(outcome, RemovedTrack::Emptied);
-        let c = lists.collection_mut("PL1").unwrap();
-        let rows = taken(c, &[0]);
-        c.remove_rows(&[0]);
-        lists.edits.remove("PL1", &items(&rows));
-
-        assert_eq!(undo_removal_state(&mut lists, &mut q, &mut source, "PL1", rows, Some((saved, prev_source.clone()))), Some(false));
-        assert_eq!(lists.get("PL1").unwrap().c.tracks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["a"]);
-        assert_eq!(q.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["a"]);
-        assert_eq!(q.index, Some(0));
-        assert_eq!(source, prev_source);
     }
 }
 

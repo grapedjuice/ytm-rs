@@ -163,6 +163,7 @@ impl App {
     pub(super) fn play_list_filling(&mut self, tracks: Vec<Track>, start: usize, fill: Option<QueueFill>) {
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|t| self.hide_explicit && t.explicit);
+        let tracks = self.listed(tracks);
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
@@ -224,7 +225,7 @@ impl App {
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
     pub(super) fn play_shuffled(&mut self, tracks: Vec<Track>, fill: Option<QueueFill>) {
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|t| t.explicit);
-        let played = self.queue.replace_shuffled(tracks, fill);
+        let played = self.queue.replace_shuffled(self.listed(tracks), fill);
         if played {
             super::jam::queue_came_back(self);
         }
@@ -1000,30 +1001,6 @@ impl App {
         }
     }
 
-    /// Stop playback after the playing song itself was taken out of the queue and nothing
-    /// follows it yet.
-    pub(super) fn stop_removed_current(&mut self) {
-        self.drop_pending_play();
-        self.note_where_left();
-        self.left_from = None;
-        self.clear_staged();
-        self.generation = self.alloc_generation();
-        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
-        self.audio.status.duration_ms.store(0, Ordering::Relaxed);
-        self.audio.send(AudioCmd::Stop);
-        self.buffering = false;
-        self.playing_as = None;
-        self.seek_drag = None;
-        self.ab_loop = None;
-        self.resume_at = None;
-        self.resume_counts = false;
-        self.radio_pending = None;
-        self.ended = false;
-        if let Some(m) = &mut self.media {
-            m.clear();
-        }
-    }
-
     pub(super) fn prev(&mut self) {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Prev);
@@ -1078,7 +1055,7 @@ impl App {
         self.queue.toggle_shuffle();
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.
-        if self.queue.index.is_some() && !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {
+        if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {
             return self.next();
         }
         // Off can leave the song playing last, so autoplay's songs are wanted now.

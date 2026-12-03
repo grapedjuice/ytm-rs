@@ -87,8 +87,8 @@ if [ -n "$missing" ]; then
         echo "(The others come from webkit2gtk4.1, gtk3, alsa-lib and desktop-file-utils.)"
     elif command -v apt-get >/dev/null; then
         # Ubuntu 24.04 renamed some of these with a t64 suffix (64-bit time) and apt-get
-        # refuses the old name, which installs none of them: the new name where there is one.
-        t64() { for p in "$@"; do if apt-cache show "${p}t64" >/dev/null 2>&1; then echo "${p}t64"; else echo "$p"; fi; done; }
+        # refuses the old name, which installs none of them: the new name where apt can install it.
+        t64() { for p in "$@"; do if LC_ALL=C apt-cache policy "${p}t64" 2>/dev/null | grep -q 'Candidate: [^(]'; then echo "${p}t64"; else echo "$p"; fi; done; }
         $sudo apt-get install -y $(t64 libwebkit2gtk-4.1-0 libgtk-3-0 libayatana-appindicator3-1 libasound2 libxkbcommon-x11-0) desktop-file-utils || installed=0
     elif command -v dnf >/dev/null; then
         $sudo dnf install -y webkit2gtk4.1 gtk3 libayatana-appindicator-gtk3 alsa-lib libxkbcommon-x11 desktop-file-utils || installed=0

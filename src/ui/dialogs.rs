@@ -1,6 +1,6 @@
 //! Dialogs: new and edited playlists, collaborators, confirmations, and their parts.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 
 use egui::{Color32, Ui};
 
@@ -186,41 +186,67 @@ impl App {
                 ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
                 ui.add_space(18.0);
                 match &mut dialog {
-                    Dialog::PickPlaylist { tracks, query } => {
-                        if dialog_row(ui, None, Some(theme::icon::LIST_PLUS), crate::tr!("ui-new-playlist")) {
+                    Dialog::PickPlaylist { tracks, query, ticks } => {
+                        if dialog_row(ui, None, Some(theme::icon::LIST_PLUS), crate::tr!("ui-new-playlist"), None) {
                             self.actions.push(Action::NewPlaylist(tracks.clone()));
                             done = true;
                         }
                         ui.add_space(6.0);
                         pages::divider(ui);
                         ui.add_space(6.0);
-                        let cards = self.library.as_ref().map(|l| l.playlists.clone()).unwrap_or_default();
-                        let order = super::collections::pinned_first(&self.pinned, &cards, 0..cards.len());
-                        let changed = search_field(ui, query);
+                        let changed = search_field(ui, query, 38.0);
+                        let cards = self.playlists_to_add_to(query);
                         ui.add_space(6.0);
-                        let mut shown = 0;
-                        // As tall as the list, up to 340: the modal's last size caps the room
-                        // the list gets, so without a floor it stays one row high after a search.
-                        let mut list = egui::ScrollArea::vertical().max_height(340.0).min_scrolled_height(340.0).auto_shrink([false, true]);
+                        // A press that started before YouTube said which have the song was
+                        // on a box that wasn't ticked yet: its release doesn't untick.
+                        let down = ui.input(|i| i.pointer.any_down());
+                        if ticks.known == Membership::Asking {
+                            ticks.held = down;
+                        }
+                        // As tall as the list, up to 340 and leaving room for the rest of the
+                        // dialog in a short window: the modal's last size caps the room the
+                        // list gets, so without a floor it stays one row high after a search.
+                        let tall = (ctx.content_rect().height() - 300.0).clamp(120.0, 340.0);
+                        let mut list = egui::ScrollArea::vertical().max_height(tall).min_scrolled_height(tall).auto_shrink([false, true]);
                         if changed { list = list.vertical_scroll_offset(0.0); }
                         list.show(ui, |ui| {
-                            for card in order.into_iter().map(|i| &cards[i]) {
+                            for card in &cards {
                                 if let Target::Playlist(id) = &card.target {
-                                    if !id.starts_with("PL") || !(query.trim().is_empty() || super::find::has_words(&card.title, query)) { continue; }
-                                    shown += 1;
                                     // Keyed by playlist, so a row the list shifts under a press
                                     // isn't clicked in its place.
-                                    if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title)).inner {
-                                        self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
-                                        done = true;
+                                    let tick = ticks.tick(id);
+                                    if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title, Some(tick))).inner {
+                                        match tick {
+                                            Tick::Off | Tick::Unknown => {
+                                                // Ticked again while its untick can be undone:
+                                                // that's the Undo (an add would find it there
+                                                // and the removal would still go).
+                                                if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
+                                                    self.undo();
+                                                } else {
+                                                    self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
+                                                }
+                                                ticks.on.insert(id.clone());
+                                            }
+                                            Tick::On if ticks.held => {}
+                                            Tick::On => {
+                                                ticks.on.remove(id);
+                                                self.untick(id.clone(), &tracks[0]);
+                                            }
+                                            Tick::Stays => {}
+                                        }
                                     }
                                 }
                             }
                         });
-                        if shown == 0 && !query.trim().is_empty() {
+                        ticks.held &= down;
+                        if cards.is_empty() && !query.trim().is_empty() {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
                         }
+                        // Each tick applies right away, so there's nothing to cancel.
+                        ui.add_space(18.0);
+                        done |= done_button(ui);
                     }
                     Dialog::NewPlaylist { title, tracks } => {
                         let name = text_field(ui, crate::tr!("dialog-name"), title, false, crate::tr!("dialog-my-playlist"));
@@ -492,10 +518,10 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
 
 /// The playlist picker's search box, focused as it opens so typing narrows the list at once.
 /// Whether the query changed.
-fn search_field(ui: &mut Ui, query: &mut String) -> bool {
+pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool {
     use egui::{Sense, pos2, vec2};
-    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-    ui.painter().rect_filled(rect, 19.0, theme::glass(0.08));
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    ui.painter().rect_filled(rect, height / 2.0, theme::glass(0.08));
     widgets::icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), theme::icon::SEARCH, 15.0, theme::text_dim());
     let inner = egui::Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
     let edit = ui.put(
@@ -640,8 +666,78 @@ fn done_button(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
-/// A playlist (or "New playlist") row in the Add to playlist dialog.
-fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str) -> bool {
+/// Which playlists the Add to playlist dialog ticks: the ones the songs were added to
+/// here, and for one song, the ones YouTube Music says have it.
+pub(super) struct Ticks {
+    pub on: HashSet<String>,
+    known: Membership,
+    /// The pointer went down while YouTube was being asked, and hasn't come up.
+    held: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Membership {
+    /// YouTube Music is being asked which playlists have the song.
+    Asking,
+    /// `on` is every playlist that has the song: an untick takes it out.
+    Known,
+    /// `on` is only the ones ticked here (several songs, or YouTube Music didn't say),
+    /// which stay ticked.
+    AddOnly,
+}
+
+/// A playlist row's box.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tick {
+    Off,
+    On,
+    /// Ticked, and unticking can't take the songs out.
+    Stays,
+    /// Not known yet.
+    Unknown,
+}
+
+impl Ticks {
+    pub fn new(known: Membership) -> Self {
+        Ticks { on: HashSet::new(), known, held: false }
+    }
+
+    /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
+    /// Only where unticks take songs out, one song's, YouTube having said which have it.
+    pub fn put_back(&mut self, id: &str) {
+        if self.known == Membership::Known {
+            self.on.insert(id.to_owned());
+        }
+    }
+
+    /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
+    /// say. Ones ticked meanwhile stay.
+    pub fn answered(&mut self, ids: Option<HashSet<String>>) {
+        if self.known != Membership::Asking {
+            return;
+        }
+        match ids {
+            Some(ids) => {
+                self.on.extend(ids);
+                self.known = Membership::Known;
+            }
+            None => self.known = Membership::AddOnly,
+        }
+    }
+
+    fn tick(&self, id: &str) -> Tick {
+        match (self.on.contains(id), self.known) {
+            (true, Membership::Known) => Tick::On,
+            (true, _) => Tick::Stays,
+            (false, Membership::Asking) => Tick::Unknown,
+            (false, _) => Tick::Off,
+        }
+    }
+}
+
+/// A playlist (or "New playlist") row in the Add to playlist dialog, with its box
+/// (`tick`) for a playlist.
+fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str, tick: Option<Tick>) -> bool {
     use egui::{Sense, pos2, vec2};
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -657,7 +753,23 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
         _ => {}
     }
     let x = art.right() + 14.0;
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), rect.right() - x - 10.0);
+    let right = match tick {
+        Some(tick) => {
+            let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), matches!(tick, Tick::On | Tick::Stays), 0.15);
+            let b = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
+            // Faint while YouTube Music is asked which have the song.
+            let a = if tick == Tick::Unknown { 0.4 } else { 1.0 };
+            let edge = theme::with_alpha(theme::text_dim(), a * (1.0 - on));
+            ui.painter().rect_stroke(b, 6.0, egui::Stroke::new(1.5, edge), egui::StrokeKind::Inside);
+            if on > 0.0 {
+                ui.painter().rect_filled(b, 6.0, theme::with_alpha(theme::text(), on));
+                widgets::icon_at(ui, b.center(), theme::icon::CHECK, 14.0, theme::with_alpha(theme::on_text(), on));
+            }
+            b.left() - 12.0
+        }
+        None => rect.right() - 10.0,
+    };
+    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), right - x);
     resp.clicked()
 }
 

@@ -7,7 +7,7 @@ use crate::backend::{Collection, Req};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::ytm::Duplicates;
 
-use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start};
+use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start, Taken};
 use super::pages::thousands;
 use super::queue::QueueFill;
 use super::{App, Dialog};
@@ -84,6 +84,29 @@ impl App {
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
     }
 
+    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
+    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
+    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
+    pub(super) fn untick(&mut self, id: String, track: &Track) {
+        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
+        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
+            Some(c) => {
+                let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
+                let taken = super::lists::taken(c, &rows);
+                c.remove_rows(&rows);
+                taken
+            }
+            None => Vec::new(),
+        };
+        let taken = if taken.is_empty() { vec![Taken::song(track.clone())] } else { taken };
+        if self.page_list() == Some(id.as_str()) {
+            self.selection.clear();
+        }
+        self.lists.edits.remove(&id, &super::undo::items(&taken));
+        self.sync_card_count(&id);
+        self.toast_undo(crate::tr!("status-removed-playlist"), super::undo::Undo::Removal { id, rows: taken });
+    }
+
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of
     /// it here again, and the listener chooses.
     pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>) {
@@ -104,11 +127,31 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
-        // Another dialog opened meanwhile stays; the answer is a toast instead.
-        match self.dialog {
-            None => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
-            Some(_) => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
+        // Another dialog opened meanwhile stays, and the mini player shows none: the answer
+        // is a toast instead. The Add to playlist dialog gives way to the question for
+        // several songs, which ones are there being the question; for one, it's ticked,
+        // and that says it's there.
+        match &self.dialog {
+            None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            Some(Dialog::PickPlaylist { tracks: picked, .. })
+                if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
+            {
+                self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
+            }
+            _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
         }
+    }
+
+    /// The listener's playlists songs can be added to, pinned ones first, that `query` matches.
+    pub(super) fn playlists_to_add_to(&self, query: &str) -> Vec<Card> {
+        let cards = self.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
+        pinned_first(&self.pinned, cards, 0..cards.len())
+            .into_iter()
+            .map(|i| &cards[i])
+            .filter(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL")))
+            .filter(|c| query.trim().is_empty() || super::find::has_words(&c.title, query))
+            .cloned()
+            .collect()
     }
 
     /// The sidebar's and Library's playlist cards ("Suko • 4 tracks") count what YouTube

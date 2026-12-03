@@ -217,6 +217,10 @@ impl App {
                 Err(e) => self.toast(crate::tr!("backend-error", operation = "Last.fm", error = e.to_string())),
             }
         }
+        // Wait until the window shows, so the notice isn't spent in the tray.
+        if !self.window_hidden && crate::lastfm::take_revoked() && self.lastfm_user.take().is_some() {
+            self.toast(crate::tr!("settings-lastfm-signed-out"));
+        }
         let result = self.listenbrainz_result.lock().unwrap().take();
         if let Some(r) = result {
             match r {
@@ -371,7 +375,7 @@ impl App {
                 self.update_announced = true;
                 self.notes_dialog = Some(notes::NotesDialog { version, ready: true });
             }
-            // A packaged copy (.deb, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
+            // A packaged copy (.deb, .rpm, Arch, Flatpak): once per version, not every launch (the sidebar keeps saying so).
             State::Available { version, .. } if !self.update_announced && self.update_seen.as_ref() != Some(&version) => {
                 self.update_announced = true;
                 self.update_seen = Some(version.clone());

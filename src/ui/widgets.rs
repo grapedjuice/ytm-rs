@@ -20,6 +20,18 @@ pub fn named(resp: Response, name: &str) -> Response {
     resp
 }
 
+/// `on_hover_text`, but beside the widget, not under it: on the collapsed rail, a tip under
+/// an item covers the next one.
+pub fn side_tip(resp: Response, text: &str) -> Response {
+    let mut tip = egui::containers::Tooltip::for_enabled(&resp);
+    tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
+    tip.show(|ui| {
+        ui.set_max_width(ui.spacing().tooltip_width);
+        ui.label(text);
+    });
+    resp
+}
+
 /// Single-line text truncated with an ellipsis to `width`. Right-to-left text is put in
 /// display order (`bidi`), and cut at its end (the left) when it doesn't fit.
 pub fn galley(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
@@ -551,6 +563,12 @@ pub fn pill(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool) -> Res
     pill_button(ui, label, glyph, primary, true, None).0
 }
 
+/// How wide `pill` draws this label, for centering a row of them.
+pub fn pill_width(ui: &Ui, label: &str, glyph: Option<char>) -> f32 {
+    let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
+    text.size().x + if glyph.is_some() { 24.0 } else { 0.0 } + 36.0
+}
+
 pub(super) fn unlike_pill(ui: &mut Ui, label: &str, wide: bool, target: egui::Id) -> bool {
     pill_button(ui, label, Some(icon::HEART), false, wide, Some(target)).1
 }
@@ -559,7 +577,7 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
     // Laid out once; the colour is given when it's painted.
     let text = galley(ui, label, theme::semibold(14.0), Color32::PLACEHOLDER, f32::INFINITY);
     let icon_w = if glyph.is_some() { 24.0 } else { 0.0 };
-    let width = if labelled { text.size().x + icon_w + 36.0 } else { 38.0 };
+    let width = if labelled { pill_width(ui, label, glyph) } else { 38.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(width, 38.0), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, None));
@@ -1115,7 +1133,7 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     if let Some(glass) = look.glass.dialog {
         let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dialog-frost"));
         ctx.move_to_top(layer);
-        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: look.menu_radius.unwrap_or(16.0), opacity: 1.0, fade: 0.0 });
+        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: theme::menu_radius() as f32, opacity: 1.0, fade: 0.0 });
     }
     if look.dialog_bottom_line {
         let p = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("dialog-line")));
@@ -1181,7 +1199,7 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if response.hovered() {
-        ui.painter().rect_filled(rect, m.row_radius, theme::glass(m.hover));
+        ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
@@ -1267,7 +1285,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
             let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let m = crate::preset::active().app.menu_look;
             if resp.hovered() {
-                ui.painter().rect_filled(r, m.row_radius, theme::glass(m.hover));
+                ui.painter().rect_filled(r, theme::menu_row_radius(), theme::glass(m.hover));
             }
             let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
             (r, resp, color)
@@ -1586,8 +1604,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if !ui.is_rect_visible(rect) {
         return base;
     }
-    // While dragging, only the drop place should show.
-    let hovered = pointer_on(&base) && ui.ctx().dragged_id().is_none();
+    // While dragging, only the drop place should show. Not from the press: the row's drag
+    // grip counts as dragged from then, which hid a hover-only ⋮ before its click landed.
+    let hovered = pointer_on(&base) && (ui.ctx().dragged_id().is_none() || !ui.input(|i| i.pointer.is_decidedly_dragging()));
     let like_on_hover = !o.pick && o.selected.is_none();
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
@@ -1603,9 +1622,15 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
     let rect = if rl.hover_scale != 1.0 || press != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (rl.hover_scale - 1.0) * h) * press) } else { rect };
     let rect = rect.translate(vec2(0.0, -rl.hover_lift * h));
+    // What the title sits on, for the playing one's accent to stay readable on its fill. A
+    // light page over art is the art under a white wash, gray 212 at its darkest
+    // (shell::background), well below the theme's own background.
+    let sum = |c: Color32| c.r() as u16 + c.g() as u16 + c.b() as u16;
+    let mut row_bg = [theme::bg(), Color32::from_gray(212)].into_iter().min_by_key(|&c| sum(c)).unwrap_or_default();
     if h > 0.0 || o.current {
         let a = if o.current { rl.current + 0.05 * h } else { rl.hover * h };
         let fill = if o.current && !rl.current_color.is_empty() { theme::with_alpha(crate::preset::paint(&rl.current_color, o.accent), a) } else { theme::glass(a) };
+        row_bg = theme::over(fill, row_bg);
         fill_rounded(ui, rect, rl.radius, fill);
         let outline = crate::preset::active().app.controls.ghost_outline.max(rl.hover_border);
         if outline > 0.0 && h > 0.0 {
@@ -1632,7 +1657,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let mut x = rect.left() + rl.pad;
     let cy = rect.center().y;
     if let Some(on) = o.selected {
-        checkbox(ui, pos2(x + 9.0, cy), on);
+        checkbox(ui, base.id.with("pick"), pos2(x + 10.0, cy), on, resp.hovered(), resp.is_pointer_button_down_on());
         x += 30.0;
     }
     if let Some(n) = o.number {
@@ -1685,7 +1710,15 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         _ => (avail, None, None),
     };
     let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&crate::backend::compact(n))));
-    let title_col = if dimmed { theme::with_alpha(theme::text_dim(), opacity) } else if o.current { o.accent } else { theme::text() };
+    // On light pages the accent is deepened against the page, not the playing row's darker
+    // fill: a pale one fell to 2:1 there.
+    let title_col = if dimmed {
+        theme::with_alpha(theme::text_dim(), opacity)
+    } else if o.current {
+        if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { o.accent }
+    } else {
+        theme::text()
+    };
     let sub = match (album_row, &plays, plays_x) {
         (true, Some(p), None) => Some(p.clone()),
         (true, _, _) => None,
@@ -1882,15 +1915,65 @@ pub fn time_at(ui: &Ui, pos: Pos2, align: Align2, s: &str, font: egui::FontId, c
     rect
 }
 
-/// An 18 px tick box centred on `c`, white like a primary pill when ticked.
-fn checkbox(ui: &Ui, c: Pos2, on: bool) {
-    let r = Rect::from_center_size(c, Vec2::splat(18.0));
-    if on {
-        ui.painter().rect_filled(r, 5.0, theme::text());
-        icon_at(ui, c, icon::CHECK, 13.0, theme::on_text());
-    } else {
-        ui.painter().rect_stroke(r, 5.0, egui::Stroke::new(1.5, theme::text_dim()), egui::StrokeKind::Inside);
+/// The round 20 px tick box centered on `c`: the accent with a tick when on, an outline when
+/// off. `id` keys its animation; `hover` and `press` are its row's or label's.
+fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) {
+    let ctx = ui.ctx();
+    let t = theme::anim_bool_linear(ctx, id.with("on"), on, 0.3);
+    let h = theme::anim_bool(ctx, id.with("h"), hover, 0.12);
+    let p = theme::anim_bool(ctx, id.with("p"), press, 0.08);
+    let accent = ctx.data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    // The fill comes first and the tick draws in after it; going off, the other way round.
+    let fill = theme::ease_out(t / 0.6);
+    let tick = theme::ease_out((t - 0.3) / 0.7);
+    // Going on, it swells a little past its size; pressed, it gives.
+    let pop = if on { 0.14 * (t * std::f32::consts::PI).sin() } else { 0.0 };
+    let r = 10.0 * (1.0 + pop - 0.1 * p);
+    let painter = ui.painter();
+    if fill < 1.0 {
+        painter.circle_filled(c, r, theme::glass(0.06 * h * (1.0 - fill)));
+        let line = theme::lerp_color(theme::text_dim(), theme::text(), h);
+        painter.circle_stroke(c, r - 0.75, egui::Stroke::new(1.5, theme::with_alpha(line, 1.0 - fill)));
     }
+    if fill > 0.0 {
+        painter.circle_filled(c, r, theme::with_alpha(accent, fill));
+    }
+    if tick > 0.0 {
+        // On a pale accent a white tick would vanish into it.
+        let ink = if theme::luma(accent) > 160.0 { Color32::from_gray(20) } else { Color32::WHITE };
+        let s = r / 10.0;
+        let [a, b, e] = [vec2(-4.0, 0.3), vec2(-1.3, 3.0), vec2(4.0, -3.0)].map(|v| c + v * s);
+        let (l1, l2) = ((b - a).length(), (e - b).length());
+        let d = tick * (l1 + l2);
+        let points = if d <= l1 { vec![a, a + (b - a) * (d / l1)] } else { vec![a, b, b + (e - b) * ((d - l1) / l2)] };
+        let w = 2.2 * s;
+        for end in [points[0], points[points.len() - 1]] {
+            painter.circle_filled(end, w / 2.0, ink);
+        }
+        painter.add(egui::Shape::line(points, egui::Stroke::new(w, ink)));
+    }
+}
+
+/// A [`checkbox`] and its label beside it, all of it one click: Autoplay in Up next. A long
+/// label wraps, the box staying by its first line.
+pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
+    let gap = 10.0;
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    let galley = ui.painter().layout(text.to_owned(), font, Color32::PLACEHOLDER, (ui.available_width() - 20.0 - gap).max(40.0));
+    let (rect, mut resp) = ui.allocate_exact_size(vec2(20.0 + gap + galley.size().x, galley.size().y.max(22.0)), Sense::click());
+    if resp.clicked() {
+        *on = !*on;
+        resp.mark_changed();
+    }
+    let value = *on;
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, text));
+    let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let first = galley.rows.first().map_or(galley.size().y, |r| r.rect().height());
+    let top = rect.top() + ((rect.height() - galley.size().y) / 2.0).max(0.0);
+    checkbox(ui, resp.id, pos2(rect.left() + 10.0, top + first / 2.0), value, resp.hovered(), resp.is_pointer_button_down_on());
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("label"), resp.hovered(), 0.12);
+    ui.painter().galley(pos2(rect.left() + 20.0 + gap, top), galley, theme::lerp_color(theme::text_dim(), theme::text(), h));
+    resp
 }
 
 /// Section header with optional strapline/avatar and ‹ › scroll arrows, which of them have

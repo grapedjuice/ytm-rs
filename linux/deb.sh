@@ -47,14 +47,16 @@ install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/doc/ytm-rs/LICE
 chmod 644 "$pkg/usr/lib/ytm-rs/deb.txt"
 
 # The libraries it links, at the versions it was built against. The tray's
-# appindicator is loaded at run time, so it's added by hand. desktop-file-utils
+# appindicator is loaded at run time, so it's added by hand. So are the window's
+# libraries: GTK and WebKitGTK bring Wayland's, EGL and most of X11's, but not
+# libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils
 # builds the MIME cache that `ytm-rs://` links are found through. Recognize song
 # records with pulseaudio-utils' parec (no library linked: it's only recommended).
 mkdir -p "$work/debian"
 printf 'Source: ytm-rs\n\nPackage: ytm-rs\nArchitecture: any\n' > "$work/debian/control"
 shlibs=$(cd "$work" && dpkg-shlibdeps -O "$pkg/usr/lib/ytm-rs/ytm-rs" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')
 [ -n "$shlibs" ] || { echo "dpkg-shlibdeps found no libraries"; exit 1; }
-depends="$shlibs, libayatana-appindicator3-1 | libappindicator3-1, desktop-file-utils"
+depends="$shlibs, libayatana-appindicator3-1 | libappindicator3-1, libxkbcommon-x11-0, desktop-file-utils"
 
 mkdir -p "$pkg/DEBIAN"
 cat > "$pkg/DEBIAN/control" <<EOF

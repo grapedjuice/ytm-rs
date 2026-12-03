@@ -58,4 +58,4 @@ nav-upload-drop = Tu também pode soltar ficheiros de áudio na janela. MP3, M4A
 nav-no-uploads = Ainda não há uploads
 nav-open-folder = Abrir pasta
 nav-offline-downloads = Faixas guardadas neste computador. Podes reproduzir os ficheiros offline e sem entrar na conta.
-nav-no-downloads = Ainda não há transferências. Transfira uma faixa pelo menu ⋯ ou um álbum ou lista de reprodução inteira pela página.
+nav-no-downloads = Ainda não há transferências. Transfira uma faixa pelo menu ⋮ ou um álbum ou lista de reprodução inteira pela página.

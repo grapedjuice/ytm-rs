@@ -341,7 +341,7 @@ enum NewCover {
 
 enum Dialog {
     /// `query` narrows the list down to the playlists whose names have its words.
-    PickPlaylist { tracks: Vec<Track>, query: String },
+    PickPlaylist { tracks: Vec<Track>, query: String, ticks: dialogs::Ticks },
     NewPlaylist { title: String, tracks: Vec<Track> },
     /// `thumbs`: its cover now; `cover`: what Save does to it.
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, thumbs: Vec<crate::model::Thumb>, cover: Option<NewCover> },
@@ -485,6 +485,7 @@ pub struct App {
     /// device has played since. When the cross-device queue was last asked for (`now`).
     listened_at: u64,
     queue_checked: Option<f64>,
+    pick_up_queue: bool,
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
@@ -906,7 +907,7 @@ pub struct App {
     /// When the last automatic update check ran (app time, s).
     update_checked: Option<f64>,
     update_announced: bool,
-    /// The last version the .deb copy said was out, so it says so once per version.
+    /// The last version a packaged copy said was out, so it says so once per version.
     update_seen: Option<String>,
     /// Release notes dialog (update ready, or "See all notes").
     notes_dialog: Option<notes::NotesDialog>,
@@ -1092,6 +1093,7 @@ impl App {
             listenbrainz_busy: Default::default(),
             listenbrainz_result: Default::default(),
             queue_checked: None,
+            pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
             was_focused: false,
             queue_source: None,
             played_title: None,
@@ -1946,10 +1948,10 @@ impl eframe::App for App {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
         }
-        for code in crate::deeplink::take() {
+        for link in crate::deeplink::take() {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
-            jam::open_link(self, code);
+            self.actions.push(Action::OpenLink(link, false));
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
@@ -2141,6 +2143,8 @@ impl eframe::App for App {
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
         }
+        // Before the mini player's early returns: its card's menu copies links too.
+        if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
@@ -2400,7 +2404,6 @@ impl eframe::App for App {
         hotkeys::capture_dialog(self, &ctx);
         notes::card(self, &ctx);
         notes::dialog(self, &ctx);
-        if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx, now);
@@ -2489,6 +2492,7 @@ impl eframe::App for App {
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
+        storage.set_string("pick_up_queue", b(self.pick_up_queue));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
@@ -2832,9 +2836,9 @@ fn too_big(size: egui::Vec2, monitor: egui::Vec2) -> bool {
     size.x > monitor.x + 24.0 || size.y > monitor.y + 24.0
 }
 
-/// Whether this is the installed or the portable app, or the .deb, the Arch package or
-/// a Flatpak (which only say a new version is out): updates only apply there. It
-/// can't change while running, and the check touches the disk, so it runs once.
+/// Whether this is the installed or the portable app, or the .deb, the .rpm, the Arch
+/// package or a Flatpak (which only say a new version is out): updates only apply there.
+/// It can't change while running, and the check touches the disk, so it runs once.
 fn updatable() -> bool {
     static UPDATABLE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     *UPDATABLE.get_or_init(|| crate::update::installed() || crate::update::portable_dir().is_some() || crate::update::packaged())
@@ -2848,19 +2852,26 @@ pub fn fmt_time(secs: u32) -> String {
 /// seconds of both, so the time so far and the time left add up to the length; never
 /// past it.
 fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
-    (left && total > 0.0).then(|| format!("-{}", fmt_time((total as u32).saturating_sub(pos as u32))))
+    // At the end it's none, though the length was rounded up past it.
+    (left && total > 0.0).then(|| format!("-{}", fmt_time(if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) })))
+}
+
+/// A stream's length in whole seconds, rounded as the song's listed length is: cut short,
+/// 369.6 s read 6:09 beside the 6:10 in its row.
+fn whole_length(total: f32) -> u32 {
+    total.round() as u32
 }
 
 /// The right end of a time split along a seek bar: the song's length, or with `left` the
 /// time still to go ("0:36 ... -0:51").
 pub fn fmt_end(pos: f32, total: f32, left: bool) -> String {
-    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(total as u32))
+    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(whole_length(total)))
 }
 
 /// A running time as one label: "0:36 / 1:27", or with `left` the time still to go of
 /// the length ("-0:51 / 1:27"), so one side runs and the other stays put either way.
 pub fn fmt_running(pos: f32, total: f32, left: bool) -> String {
-    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(total as u32))
+    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(whole_length(total)))
 }
 
 /// While a page says YouTube Music can't be reached, the first check whether it can be
@@ -2924,14 +2935,16 @@ mod time_tests {
 
     #[test]
     fn the_time_left_adds_up_to_the_length() {
-        assert_eq!(fmt_end(36.7, 87.9, false), "1:27");
-        assert_eq!(fmt_end(36.7, 87.9, true), "-0:51");
+        // 87.9 s is 1:28, as a song's listed length rounds it: 0:36 gone, 0:52 to go.
+        assert_eq!(fmt_end(36.7, 87.9, false), "1:28");
+        assert_eq!(fmt_end(36.7, 87.9, true), "-0:52");
+        assert_eq!(fmt_end(0.0, 369.6, false), "6:10");
         assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
         // At the very end, and a position a hair past it.
         assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
         assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");
         // A known length under a second is still one, with its time left.
-        assert_eq!(fmt_end(0.2, 0.9, true), "-0:00");
+        assert_eq!(fmt_end(0.2, 0.9, true), "-0:01");
         // No length (a live stream, or not known yet): nothing negative.
         assert_eq!(fmt_end(12.0, 0.0, true), "0:00");
         assert_eq!(fmt_end(f32::NAN, f32::NAN, true), "0:00");

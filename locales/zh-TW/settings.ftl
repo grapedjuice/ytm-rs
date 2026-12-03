@@ -80,10 +80,10 @@ settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它
 
 ## Song ratings
 
-settings-song-ratings = 歌曲分級
+settings-song-ratings = 歌曲評分
 settings-ratings-player-button = 播放器裡的「不喜歡」按鈕
 settings-ratings-player-button-desc = 在愛心旁邊顯示倒讚按鈕。
-settings-ratings-list-icons = 歌曲清單裡的分級圖示
+settings-ratings-list-icons = 歌曲清單裡的評分圖示
 settings-ratings-list-icons-desc = 在時間長度旁顯示分級。停在還沒分級的歌上會出現喜歡按鈕。
 settings-ratings-dim-disliked = 調暗不喜歡的歌
 settings-ratings-dim-disliked-desc = 在歌曲清單裡用比較淡的顏色顯示不喜歡的歌。
@@ -334,7 +334,7 @@ settings-app-icon-named = 應用程式圖示：{ $name }
 # The app icons' names. "YT Music" and "Fluent" stay as they are.
 settings-app-icon-classic = 經典
 settings-app-icon-smile-ring = 微笑圈
-settings-app-icon-rust-gear = 銹齒輪
+settings-app-icon-rust-gear = 鏽齒輪
 settings-app-icon-waveform = 波形
 settings-app-icon-record = 唱片
 settings-app-icon-lit-line = 發光線
@@ -389,7 +389,7 @@ settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視�
 settings-close-to-tray-desc = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示叫回來，右鍵可以隱藏、顯示或結束。
 settings-close-to-tray = 關閉時收到系統匣
 settings-autostart = 隨系統啟動
-settings-autostart-desc = 登入電腦時就啟動應用程式。選「收到系統閘」也會一起開啟「關閉時收到系統匣」。
+settings-autostart-desc = 登入電腦時就啟動應用程式。選「收到系統匣」也會一起開啟「關閉時收到系統匣」。
 settings-autostart-off = 關閉
 settings-autostart-window = 視窗化
 settings-autostart-minimized = 最小化

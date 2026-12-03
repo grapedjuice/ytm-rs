@@ -92,12 +92,17 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
                     .arg(&profile_dir)
                     .arg(crate::i18n::current())
                     .stdin(std::process::Stdio::null())
-                    .output()
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                let mut child = cmd.spawn()?;
+                if let Some(stderr) = child.stderr.take() {
+                    log_stderr("sign-in window", stderr);
+                }
+                child.wait_with_output()
             });
             done(match res {
                 Err(e) => Outcome::Failed(format!("could not start sign-in window: {e}")),
                 Ok(out) => {
-                    log_stderr("sign-in window", &out.stderr);
                     let text = String::from_utf8_lossy(&out.stdout);
                     let line = text.lines().last().unwrap_or_default();
                     if let Some(c) = line.strip_prefix("cookie ") {
@@ -115,32 +120,81 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
         .expect("spawn login thread");
 }
 
-/// What a webview window's process wrote to stderr, in the log: WebKitGTK, GTK and
-/// GStreamer say there why a page hangs or stays blank ("GStreamer element
-/// autoaudiosink not found", #625), which nothing else shows.
-pub fn log_stderr(window: &str, stderr: &[u8]) {
-    for line in stderr_lines(&String::from_utf8_lossy(stderr)) {
-        log::info!("{window}: {line}");
+/// What a webview window's process writes to stderr, in the log as it comes: WebKitGTK,
+/// GTK and GStreamer say there why a page hangs or stays blank ("GStreamer element
+/// autoaudiosink not found", #625), which nothing else shows. Read on its own thread, so
+/// the window's outcome never waits for its helpers to let go of stderr.
+pub fn log_stderr(window: &'static str, stderr: impl std::io::Read + Send + 'static) {
+    let spawned = std::thread::Builder::new()
+        .name("window-stderr".into())
+        .spawn(move || watch_stderr(stderr, |m| log::info!("{window}: {m}")));
+    if let Err(e) = spawned {
+        log::debug!("{window}: stderr not read: {e}");
     }
 }
 
-/// The lines worth logging, each once. One with an address goes: the page's own
-/// addresses can carry a sign-in's tokens.
-fn stderr_lines(stderr: &str) -> Vec<String> {
+/// Reads stderr to its end, a line at a time and only its start, and hands on each
+/// diagnostic it knows, once. Anything else can quote the page's addresses, cookies or
+/// account, so it's only counted.
+fn watch_stderr(stderr: impl std::io::Read, mut log: impl FnMut(&str)) {
+    use std::io::{BufRead, Read};
+    const LONGEST: u64 = 1024;
     const MOST: usize = 20;
-    let mut out: Vec<String> = Vec::new();
-    let mut left_out = 0;
-    for line in stderr.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        if line.contains("://") {
-            left_out += 1;
-        } else if out.len() < MOST && !out.iter().any(|o| o == line) {
-            out.push(line.chars().take(300).collect());
+    let mut r = std::io::BufReader::new(stderr);
+    let mut line = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    let mut other = 0;
+    loop {
+        line.clear();
+        match (&mut r).take(LONGEST).read_until(b'\n', &mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) => {}
+        }
+        // A longer line: the rest of it goes unread.
+        if line.last() != Some(&b'\n') && r.skip_until(b'\n').is_err() {
+            break;
+        }
+        let text = String::from_utf8_lossy(&line);
+        if text.trim().is_empty() {
+            continue;
+        }
+        match diagnostic(text.trim()) {
+            Some(d) if seen.contains(&d) => {}
+            Some(d) if seen.len() < MOST => {
+                log(&d);
+                seen.push(d);
+            }
+            _ => other += 1,
         }
     }
-    if left_out > 0 {
-        out.push(format!("{left_out} line(s) with an address, not shown: they can carry a sign-in's tokens"));
+    if other > 0 {
+        log(&format!("{other} other line(s) not shown: they can quote the page's addresses, cookies or account"));
     }
-    out
+}
+
+/// A stderr line we know, in words that can't carry anything from the page.
+fn diagnostic(line: &str) -> Option<String> {
+    let name = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if let Some((_, rest)) = line.split_once("GStreamer element ") {
+        let element = rest.split_once(" not found")?.0;
+        let plain = element.len() <= 32 && element.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        return (!element.is_empty() && plain).then(|| format!("GStreamer element {element} not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)"));
+    }
+    if line.contains("Failed to create GBM buffer") {
+        return Some("WebKit couldn't create a GBM buffer; WEBKIT_DISABLE_DMABUF_RENDERER=1 may help".into());
+    }
+    if line.contains("EGL display") {
+        return Some("WebKit couldn't open an EGL display".into());
+    }
+    if line.contains("Error 71 (Protocol error)") {
+        return Some("Wayland protocol error 71: the window lost its connection to the compositor".into());
+    }
+    // GLib's own form, "(WebKitWebProcess:6120): GLib-GObject-CRITICAL **: …": who and how
+    // bad, not what.
+    let (who, rest) = line.strip_prefix('(')?.split_once("): ")?;
+    let (process, _) = who.split_once(':')?;
+    let (domain, level) = rest.split_once(" **")?.0.rsplit_once('-')?;
+    (name(process) && name(domain) && matches!(level, "CRITICAL" | "WARNING" | "ERROR")).then(|| format!("{process}: {domain} {level} (what it said isn't shown)"))
 }
 
 /// For a webview window's process. WebKitGTK's DMA-BUF renderer draws nothing at all
@@ -305,20 +359,32 @@ mod tests {
     use super::domain_matches;
 
     #[test]
-    fn the_window_process_stderr_is_logged_without_addresses() {
-        let stderr = "GStreamer element autoaudiosink not found. Please install it\n\n\
+    fn only_known_window_errors_reach_the_log_and_in_our_words() {
+        let long = "x".repeat(5000);
+        let stderr = format!(
+            "GStreamer element autoaudiosink not found. Please install it\n\n\
             (WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance\n\
-            (WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance\n\
-            Failed to load https://accounts.google.com/x?token=secret\n";
+            (WebKitWebProcess:6121): GLib-GObject-CRITICAL **: 22:29:05.006: SAPISID=secret\n\
+            {long}GStreamer element secret not found\n\
+            GStreamer element pulsesink not found\n\
+            Cookie: SAPISID=secret; SID=secret\n\
+            (x:1): SAPISID=secret-WARNING **: token\n\
+            GStreamer element autoaudiosink not found. Please install it"
+        );
+        let mut logged = Vec::new();
+        super::watch_stderr(stderr.as_bytes(), |m| logged.push(m.to_owned()));
         assert_eq!(
-            super::stderr_lines(stderr),
+            logged,
             [
-                "GStreamer element autoaudiosink not found. Please install it",
-                "(WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance",
-                "1 line(s) with an address, not shown: they can carry a sign-in's tokens",
+                "GStreamer element autoaudiosink not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)",
+                "WebKitWebProcess: GLib-GObject CRITICAL (what it said isn't shown)",
+                "GStreamer element pulsesink not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)",
+                "3 other line(s) not shown: they can quote the page's addresses, cookies or account",
             ]
         );
-        assert!(super::stderr_lines("").is_empty());
+        let mut none = Vec::new();
+        super::watch_stderr(&b""[..], |m| none.push(m.to_owned()));
+        assert!(none.is_empty());
     }
 
     #[test]

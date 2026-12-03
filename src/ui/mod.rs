@@ -668,6 +668,8 @@ pub struct App {
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
     show_video: bool,
+    /// Show the sung line in a pill over a music video.
+    show_video_lyrics: bool,
     /// The tallest a music video plays at, one of [`VIDEO_QUALITIES`].
     video_quality: u32,
     /// The video on show or on its way, by id.
@@ -1192,6 +1194,7 @@ impl App {
             backup_setting_highlight_until: 0.0,
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
+            show_video_lyrics: get("show_video_lyrics").is_some_and(|v| v == "1"),
             video_quality: get("video_quality").and_then(|v| v.parse().ok()).filter(|h| VIDEO_QUALITIES.contains(h)).unwrap_or(720),
             video: None,
             video_frame: None,
@@ -2495,6 +2498,7 @@ impl eframe::App for App {
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
+        storage.set_string("show_video_lyrics", b(self.show_video_lyrics));
         storage.set_string("video_quality", self.video_quality.to_string());
         storage.set_string("video_fill", b(self.video_fill));
         storage.set_string("ambient_light", b(self.ambient_light));

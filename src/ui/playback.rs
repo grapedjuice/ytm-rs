@@ -899,9 +899,14 @@ impl App {
         self.backend.set_hide_explicit(self.hide_explicit, self.restricted_mode);
     }
 
-    /// Ask SponsorBlock about the playing song, when that's switched on.
+    /// Ask SponsorBlock about the playing song, when that's switched on or the video
+    /// lyrics need its intro marker.
     pub(super) fn request_segments(&mut self) {
-        if !self.sponsorblock || self.segments.is_some() {
+        let wanted = self.sponsorblock
+            || (self.show_video
+                && self.show_video_lyrics
+                && self.playing_track().is_some_and(|t| t.has_video()));
+        if !wanted || self.segments.is_some() {
             return;
         }
         // What plays: a song version's segments are its own.

@@ -2659,6 +2659,14 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        ui.add_enabled_ui(app.show_video, |ui| {
+            setting_row(ui, tr!("settings-show-video-lyrics"), Some(tr!("settings-show-video-lyrics-desc")), |ui| {
+                if toggle(ui, &mut app.show_video_lyrics, tr!("settings-show-video-lyrics")).changed() && app.show_video_lyrics {
+                    app.request_segments();
+                }
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-video-quality"), Some(tr!("settings-video-quality-desc")), |ui| {
             let label = |h: u32| format!("{h}p");
             let btn = dropdown_button(ui, &label(app.video_quality), 120.0, tr!("settings-video-quality"));

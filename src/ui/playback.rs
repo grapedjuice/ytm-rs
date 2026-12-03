@@ -785,7 +785,6 @@ impl App {
     }
 
     /// The paired song already in state, when the playing music video stands in for it.
-    #[allow(dead_code)] // Task 6's views are the caller.
     fn paired_song_length(&self, video_id: &str) -> Option<u32> {
         self.playing_as()
             .filter(|t| t.id == video_id)
@@ -798,7 +797,6 @@ impl App {
     /// content and the released song's known length differ by more than 3 s. A failed
     /// segment request, an unknown length, and video-timed or unsynced sources all fail
     /// open.
-    #[allow(dead_code)] // Task 6's views are the caller.
     pub(super) fn lyrics_blocked(&self) -> bool {
         if !self.playing_track().is_some_and(|t| t.has_video()) {
             return false;
@@ -1262,7 +1260,6 @@ impl App {
 }
 
 /// The released song's length: the paired song already in state wins over the lookup.
-#[allow(dead_code)] // Task 6's views reach it through `lyrics_blocked`.
 pub(super) fn actual_song_length(paired: Option<u32>, looked_up: Option<u32>) -> Option<u32> {
     paired.or(looked_up)
 }

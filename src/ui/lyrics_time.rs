@@ -77,7 +77,6 @@ pub(super) fn switch_song_to_video(song: f64, blocks: &[Block], duration: f64, p
 /// Whether the chosen source cannot belong to this video: the video's song content
 /// differs from the song's known length by more than 3 s. Video-timed and unsynced
 /// sources are never gated, and an unknown length fails open.
-#[allow(dead_code)] // Task 6's views are the caller.
 pub(super) fn blocked(expected: f64, actual: Option<u32>, video_timed: bool, synced: bool) -> bool {
     if video_timed || !synced {
         return false;

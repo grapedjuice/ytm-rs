@@ -172,13 +172,20 @@ fn watch_stderr(stderr: impl std::io::Read, mut log: impl FnMut(&str)) {
     }
 }
 
-/// A stderr line we know, in words that can't carry anything from the page.
+/// A stderr line we know, in words that can't carry anything from the page: names are
+/// only repeated when they're on these lists.
 fn diagnostic(line: &str) -> Option<String> {
-    let name = |s: &str| !s.is_empty() && s.len() <= 40 && s.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    const ELEMENTS: &[&str] = &[
+        "autoaudiosink", "autovideosink", "pulsesink", "pipewiresink", "alsasink", "fakesink", "fakeaudiosink", "fakevideosink",
+        "appsink", "appsrc", "playbin", "playbin3", "decodebin", "decodebin3", "uridecodebin", "uridecodebin3",
+        "audioconvert", "audioresample", "volume", "videoconvert", "videoscale",
+    ];
+    const PROCESSES: &[&str] = &["WebKitWebProcess", "WebKitNetworkProcess", "WebKitGPUProcess", "ytm-rs"];
+    const DOMAINS: &[&str] = &["GLib", "GLib-GObject", "GLib-GIO", "GLib-Net", "Gtk", "Gdk", "GStreamer", "WebKit", "libsoup", "Pango", "Atk", "dconf"];
     if let Some((_, rest)) = line.split_once("GStreamer element ") {
         let element = rest.split_once(" not found")?.0;
-        let plain = element.len() <= 32 && element.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
-        return (!element.is_empty() && plain).then(|| format!("GStreamer element {element} not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)"));
+        let element = if ELEMENTS.contains(&element) { element } else { "(name not shown)" };
+        return Some(format!("GStreamer element {element} not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)"));
     }
     if line.contains("Failed to create GBM buffer") {
         return Some("WebKit couldn't create a GBM buffer; WEBKIT_DISABLE_DMABUF_RENDERER=1 may help".into());
@@ -194,7 +201,8 @@ fn diagnostic(line: &str) -> Option<String> {
     let (who, rest) = line.strip_prefix('(')?.split_once("): ")?;
     let (process, _) = who.split_once(':')?;
     let (domain, level) = rest.split_once(" **")?.0.rsplit_once('-')?;
-    (name(process) && name(domain) && matches!(level, "CRITICAL" | "WARNING" | "ERROR")).then(|| format!("{process}: {domain} {level} (what it said isn't shown)"))
+    (PROCESSES.contains(&process) && DOMAINS.contains(&domain) && matches!(level, "CRITICAL" | "WARNING" | "ERROR"))
+        .then(|| format!("{process}: {domain} {level} (what it said isn't shown)"))
 }
 
 /// For a webview window's process. WebKitGTK's DMA-BUF renderer draws nothing at all
@@ -361,25 +369,33 @@ mod tests {
     #[test]
     fn only_known_window_errors_reach_the_log_and_in_our_words() {
         let long = "x".repeat(5000);
-        let stderr = format!(
+        let mut stderr = format!(
             "GStreamer element autoaudiosink not found. Please install it\n\n\
             (WebKitWebProcess:6120): GLib-GObject-CRITICAL **: 22:29:05.005: invalid (NULL) pointer instance\n\
             (WebKitWebProcess:6121): GLib-GObject-CRITICAL **: 22:29:05.006: SAPISID=secret\n\
             {long}GStreamer element secret not found\n\
             GStreamer element pulsesink not found\n\
+            GStreamer element 0123456789abcdef0123456789abcdef not found\n\
             Cookie: SAPISID=secret; SID=secret\n\
             (x:1): SAPISID=secret-WARNING **: token\n\
-            GStreamer element autoaudiosink not found. Please install it"
-        );
+            (secret:1): GLib-WARNING **: token\n\
+            (WebKitWebProcess:1): secret-WARNING **: token\n\
+            GStreamer element autoaudiosink not found. Please install it\n"
+        )
+        .into_bytes();
+        stderr.extend_from_slice(b"\xff\xfe SID=\xc3 secret\n");
+        stderr.extend_from_slice(b"Failed to create GBM buffer of size 480x720: Invalid argument");
         let mut logged = Vec::new();
-        super::watch_stderr(stderr.as_bytes(), |m| logged.push(m.to_owned()));
+        super::watch_stderr(&stderr[..], |m| logged.push(m.to_owned()));
         assert_eq!(
             logged,
             [
                 "GStreamer element autoaudiosink not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)",
                 "WebKitWebProcess: GLib-GObject CRITICAL (what it said isn't shown)",
                 "GStreamer element pulsesink not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)",
-                "3 other line(s) not shown: they can quote the page's addresses, cookies or account",
+                "GStreamer element (name not shown) not found: a GStreamer plugins package is missing (autoaudiosink is in gst-plugins-good)",
+                "WebKit couldn't create a GBM buffer; WEBKIT_DISABLE_DMABUF_RENDERER=1 may help",
+                "6 other line(s) not shown: they can quote the page's addresses, cookies or account",
             ]
         );
         let mut none = Vec::new();

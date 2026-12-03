@@ -11,8 +11,9 @@ use crate::link::Link;
 use crate::lyrics::Lyrics;
 use crate::model::Track;
 
+use super::lyrics_time::{switch_song_to_video, switch_video_to_song};
 use super::queue::QueueFill;
-use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs, widgets};
+use super::{App, PendingSwitchSeek, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoTimeline, jam, lyric_prefs, widgets};
 
 /// A later effective length this close to the one already corrected is not asked again:
 /// stream durations jitter, and a correction is a full lyrics request.
@@ -167,13 +168,26 @@ impl App {
         if self.playing_as().is_none() {
             return;
         }
-        let at = shifted(self.current_at(), -self.video_offset());
+        let song_pos = self.current_at().as_secs_f64();
+        let from_video = self.playing_track().is_some_and(|t| t.has_video());
+        let to_video = self.current().is_some_and(|t| t.has_video());
+        let offset_ms = self.video_offset();
+        let (at, pending, video_id) = if from_video {
+            (self.video_to_song_at(self.current_at()), false, None)
+        } else if to_video {
+            let Some(video) = self.current().cloned() else { return };
+            let (at, pending) = self.song_to_video_at(self.current_at(), &video, offset_ms);
+            (at, pending, Some(video.id))
+        } else {
+            (shifted(self.current_at(), -offset_ms), false, None)
+        };
         self.playing_as = None;
         if self.playing() || self.buffering {
             self.play_current_at(at, false);
         } else {
             self.resume_at = Some(at);
         }
+        self.pending_switch_seek = video_id.filter(|_| pending).map(|video_id| PendingSwitchSeek { video_id, song_pos, pair_offset_ms: offset_ms });
     }
 
     pub(super) fn allows_song_versions(&self) -> bool {
@@ -559,9 +573,38 @@ impl App {
         self.music_videos.get(&song.id).and_then(Option::as_ref).filter(|m| m.video.id == video.id).map_or(0, |m| m.offset_ms)
     }
 
+    /// The target video's non-song timeline from its cached segments, when they are known.
+    fn version_timeline(&self, video: &Track) -> Option<VideoTimeline> {
+        let segments = self.segment_cache.get(&video.id)?;
+        let duration = crate::sponsorblock::upload_duration(None, segments, video.duration.map(f64::from), true)?;
+        let blocks = crate::sponsorblock::timeline(segments, duration);
+        let effective = crate::sponsorblock::effective_duration(duration, &blocks);
+        Some(VideoTimeline { id: video.id.clone(), duration, blocks, effective })
+    }
+
+    /// A video position as the song position to continue from, through the playing
+    /// video's timeline when it is known, else the Premium pair's offset.
+    fn video_to_song_at(&self, pos: Duration) -> Duration {
+        if let Some(id) = self.playing_id()
+            && let Some(vt) = self.video_timeline_for(id)
+        {
+            return Duration::from_secs_f64(switch_video_to_song(pos.as_secs_f64(), &vt.blocks, vt.duration, self.video_offset()));
+        }
+        shifted(pos, -self.video_offset())
+    }
+
+    /// A song position as the target video's position. `true` when the target's timeline
+    /// is not cached and the caller should correct once its segments arrive.
+    fn song_to_video_at(&self, pos: Duration, video: &Track, offset_ms: i64) -> (Duration, bool) {
+        match self.version_timeline(video) {
+            Some(vt) => (Duration::from_secs_f64(switch_song_to_video(pos.as_secs_f64(), &vt.blocks, vt.duration, offset_ms)), false),
+            None => (shifted(pos, offset_ms), true),
+        }
+    }
+
     /// From its video to its song version, at about the same place.
     pub(super) fn play_song_version(&mut self) {
-        let at = self.audio.status.position();
+        let at = self.video_to_song_at(self.current_at());
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
@@ -578,13 +621,17 @@ impl App {
         }
         let Some(found) = self.song_video().cloned() else { return };
         let Some(listed) = self.current_id().map(str::to_owned) else { return };
-        let at = shifted(self.current_at(), found.offset_ms);
+        let song_pos = self.current_at().as_secs_f64();
+        let (at, pending) = self.song_to_video_at(self.current_at(), &found.video, found.offset_ms);
+        let video_id = found.video.id.clone();
+        let offset_ms = found.offset_ms;
         self.playing_as = Some(PlayingAs { generation: self.generation, listed, song: found.video });
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
         } else {
             self.resume_at = Some(at);
         }
+        self.pending_switch_seek = pending.then_some(PendingSwitchSeek { video_id, song_pos, pair_offset_ms: offset_ms });
     }
 
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
@@ -686,6 +733,9 @@ impl App {
 
     /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
+        if self.pending_switch_seek.as_ref().is_none_or(|p| p.video_id != playing.id) {
+            self.pending_switch_seek = None;
+        }
         self.lyrics = None;
         self.lyrics_extras = None;
         self.extras_asked = None;
@@ -1112,6 +1162,7 @@ impl App {
     }
 
     pub(super) fn seek_to(&mut self, at: Duration) {
+        self.pending_switch_seek = None;
         self.seek_wheel_seeked(at.as_secs_f32());
         if self.resume_at.is_some() {
             // Restored but not loaded yet (nothing for the player to seek): move the start point instead.
@@ -1166,8 +1217,6 @@ fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
-/// Whether SponsorBlock is needed: the skip setting, or the video lyrics' intro marker
-/// for a video that is actually playing.
 /// Segments are fetched for skipping when that setting is on, and for lyric alignment
 /// whenever a video plays with video lyrics enabled, even when the picture is hidden.
 fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video: bool) -> bool {

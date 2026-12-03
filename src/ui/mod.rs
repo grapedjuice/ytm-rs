@@ -453,6 +453,14 @@ pub(super) struct VideoTimeline {
     pub effective: f64,
 }
 
+/// A Song→Video switch that started on the pair offset because the target's timeline was
+/// not cached: correct it once when that video's segments arrive.
+pub(super) struct PendingSwitchSeek {
+    pub video_id: String,
+    pub song_pos: f64,
+    pub pair_offset_ms: i64,
+}
+
 pub struct App {
     backend: Backend,
     audio: AudioHandle,
@@ -832,6 +840,8 @@ pub struct App {
     lyrics_correction: playback::Correction,
     /// The playing video's non-song timeline, built from `segments` and its length.
     video_timeline: Option<VideoTimeline>,
+    /// A Song→Video switch waiting for the target's segments to correct its start.
+    pending_switch_seek: Option<PendingSwitchSeek>,
     segment_skipped: f64,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
@@ -1395,6 +1405,7 @@ impl App {
             segment_cache: HashMap::new(),
             lyrics_correction: Default::default(),
             video_timeline: None,
+            pending_switch_seek: None,
             segment_skipped: f64::NEG_INFINITY,
             ab_loop: None,
             loop_sought: None,

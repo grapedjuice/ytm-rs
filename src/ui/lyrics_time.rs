@@ -54,6 +54,26 @@ pub(super) fn video_time(song: f64, intro_end: f64, blocks: &[Block], duration: 
     if duration > 0.0 { video.min(duration) } else { video }
 }
 
+/// Where a Song/Video switch starts the other version: where the video's song begins.
+/// The opening block's end when there is one, else the Premium pair's offset. Using
+/// both would count an intro twice.
+pub(super) fn switch_start(blocks: &[Block], pair_offset_ms: i64) -> f64 {
+    let intro = sponsorblock::intro_end(blocks);
+    if intro > 0.0 { intro } else { pair_offset_ms as f64 / 1000.0 }
+}
+
+/// A video position as the song position to continue from: through the same timeline
+/// as the lyric clock, never below the song's start.
+pub(super) fn switch_video_to_song(video: f64, blocks: &[Block], duration: f64, pair_offset_ms: i64) -> f64 {
+    song_time(video, switch_start(blocks, pair_offset_ms), blocks, duration).max(0.0)
+}
+
+/// A song position as the video position to continue from. With no target timeline yet,
+/// the pair offset stands in for the intro and the video's length is unknown.
+pub(super) fn switch_song_to_video(song: f64, blocks: &[Block], duration: f64, pair_offset_ms: i64) -> f64 {
+    video_time(song, switch_start(blocks, pair_offset_ms), blocks, duration)
+}
+
 /// What the lyric clock needs from the video `id`: its merged non-song timeline, while
 /// the actual audio is that video and the source is song-timed.
 struct VideoTiming<'a> {
@@ -176,6 +196,43 @@ mod tests {
         assert!((video_time(160.0, 20.0, &blocks, 200.0) - 180.0).abs() < 1e-9);
         // Song 170 would fall inside the block; it must not seek to the video's end.
         assert!((video_time(170.0, 20.0, &blocks, 200.0) - 180.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_switch_maps_a_video_position_to_the_equivalent_song_position() {
+        // 15 s intro: 2:30 in the video is 2:15 in the song.
+        let intro = vec![block(0.0, 15.0)];
+        assert!((switch_video_to_song(150.0, &intro, 200.0, 0) - 135.0).abs() < 1e-9);
+        assert!((switch_song_to_video(135.0, &intro, 200.0, 0) - 150.0).abs() < 1e-9);
+        // A mid-song break adds its length after 80 s. Five seconds into it, the song
+        // holds at its break start: 65 s, not 70.
+        let both = vec![block(0.0, 15.0), block(80.0, 95.0)];
+        assert!((switch_video_to_song(100.0, &both, 200.0, 0) - 70.0).abs() < 1e-9);
+        assert!((switch_video_to_song(85.0, &both, 200.0, 0) - 65.0).abs() < 1e-9);
+        assert!((switch_song_to_video(70.0, &both, 200.0, 0) - 100.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_switch_start_prefers_an_opening_block_over_the_pair_offset() {
+        assert!((switch_start(&[block(0.0, 20.0)], 927) - 20.0).abs() < 1e-9);
+        assert!((switch_start(&[], 927) - 0.927).abs() < 1e-9);
+        assert!((switch_start(&[block(5.0, 20.0)], 927) - 0.927).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_switch_round_trips_and_clamps() {
+        let blocks = vec![block(0.0, 15.0), block(80.0, 95.0)];
+        for song in [0.0, 60.0, 70.0, 100.0, 150.0] {
+            let video = switch_song_to_video(song, &blocks, 200.0, 0);
+            assert!((switch_video_to_song(video, &blocks, 200.0, 0) - song).abs() < 1e-9, "song {song}");
+        }
+        assert!((switch_video_to_song(5.0, &blocks, 200.0, 0) - 0.0).abs() < 1e-9);
+        assert!((switch_song_to_video(1_000.0, &blocks, 200.0, 0) - 200.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_missing_target_timeline_uses_the_pair_offset() {
+        assert!((switch_song_to_video(100.0, &[], 0.0, 927) - 100.927).abs() < 1e-9);
     }
 
     #[test]

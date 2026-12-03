@@ -383,7 +383,7 @@ settings-song-info-country-desc = 排行榜和推薦要用的地區。
 
 settings-window = 視窗
 settings-open-on = 啟動頁面
-settings-open-on-desc = 應用程式打開時停哪一頁。媒體庫的分頁要登入才進得去（下載除外）；沒登入就停在首頁。
+settings-open-on-desc = 應用程式開啟時停哪一頁。媒體庫的分頁要登入才進得去（下載除外）；沒登入就停在首頁。
 settings-home = 首頁
 settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。圖示的選單可以叫回來、藏起來或結束。點系統媒體控制裡的歌也可以叫回來，Ctrl+Q 直接結束。
 settings-close-to-tray-desc = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示叫回來，右鍵可以隱藏、顯示或結束。
@@ -423,7 +423,7 @@ settings-download-folder = 下載資料夾
 settings-change = 變更
 settings-open = 開啟
 settings-download-liked = 下載喜歡的歌
-settings-download-liked-desc = 你按喜歡的歌馬上就下。打開時，以及每次啟動應用程式時，還沒下的喜歡歌曲也會補下。只有登入才有；一首大約 4 MB。
+settings-download-liked-desc = 你按喜歡的歌馬上就下。開啟時，以及每次啟動應用程式時，還沒下的喜歡歌曲也會補下。只有登入才有；一首大約 4 MB。
 settings-folder-per-list = 專輯和播放清單各存一個資料夾
 settings-folder-per-list-desc = 從專輯或播放清單的頁面、選單下載時，存在以它命名的資料夾裡。已經下好的歌留在原地。
 settings-file-lyrics = 歌詞寫進檔案

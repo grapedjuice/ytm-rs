@@ -8,12 +8,12 @@ use std::time::Duration;
 use crate::audio::AudioCmd;
 use crate::backend::{self, Req};
 use crate::link::Link;
-use crate::lyrics::Lyrics;
+use crate::lyrics::{Lyrics, Sync};
 use crate::model::Track;
 
-use super::lyrics_time::{switch_song_to_video, switch_video_to_song};
+use super::lyrics_time::{blocked, switch_song_to_video, switch_video_to_song};
 use super::queue::QueueFill;
-use super::{App, PendingSwitchSeek, PlayingAs, Repeat, Session, Sleep, StagedNext, VideoTimeline, jam, lyric_prefs, widgets};
+use super::{App, PendingSwitchSeek, PlayingAs, Repeat, Session, Sleep, SongLength, StagedNext, VideoTimeline, jam, lyric_prefs, widgets};
 
 /// A later effective length this close to the one already corrected is not asked again:
 /// stream durations jitter, and a correction is a full lyrics request.
@@ -765,7 +765,7 @@ impl App {
     /// Whether the lyrics held for the playing song include a synced source.
     fn has_synced_lyrics(&self) -> bool {
         let Some((id, set)) = self.lyrics.as_ref() else { return false };
-        self.playing_id() == Some(id.as_str()) && set.sources.iter().any(|l| l.sync != crate::lyrics::Sync::None)
+        self.playing_id() == Some(id.as_str()) && set.sources.iter().any(|l| l.sync != Sync::None)
     }
 
     /// One corrected lyrics request, after the first answer, when a playing video's
@@ -782,6 +782,39 @@ impl App {
         self.lyrics_correction.corrected(content);
         log::info!("lyrics: asking again for {id} at {content} s of song (video has {effective:.1} s)");
         self.backend.request(Req::Lyrics { track, content_duration: Some(content) });
+    }
+
+    /// The paired song already in state, when the playing music video stands in for it.
+    #[allow(dead_code)] // Task 6's views are the caller.
+    fn paired_song_length(&self, video_id: &str) -> Option<u32> {
+        self.playing_as()
+            .filter(|t| t.id == video_id)
+            .and_then(|_| self.current())
+            .filter(|t| !t.has_video())
+            .and_then(|t| t.duration)
+    }
+
+    /// Whether the shown lyrics cannot belong to the playing video: the video's song
+    /// content and the released song's known length differ by more than 3 s. A failed
+    /// segment request, an unknown length, and video-timed or unsynced sources all fail
+    /// open.
+    #[allow(dead_code)] // Task 6's views are the caller.
+    pub(super) fn lyrics_blocked(&self) -> bool {
+        if !self.playing_track().is_some_and(|t| t.has_video()) {
+            return false;
+        }
+        let Some((id, set)) = self.lyrics.as_ref() else { return false };
+        if self.playing_id() != Some(id.as_str()) {
+            return false;
+        }
+        let Some(lyrics) = self.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return false };
+        let Some(vt) = self.video_timeline_for(id) else { return false };
+        let looked_up = match self.song_lengths.get(id) {
+            Some(SongLength::Found(d)) => Some(*d),
+            _ => None,
+        };
+        let actual = actual_song_length(self.paired_song_length(id), looked_up);
+        blocked(vt.effective, actual, lyrics.provider.is_video_timed(), lyrics.sync != Sync::None)
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -1047,12 +1080,28 @@ impl App {
     /// lyrics need its intro marker.
     pub(super) fn request_segments(&mut self) {
         let wanted = segments_wanted(self.sponsorblock, self.show_video_lyrics, self.playing_track().is_some_and(|t| t.has_video()));
-        if !wanted || self.segments.is_some() {
+        if !wanted {
+            return;
+        }
+        // Sought alongside the segments; a cached list still needs the song's length.
+        self.request_song_length();
+        if self.segments.is_some() {
             return;
         }
         // What plays: a song version's segments are its own.
         let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
         self.backend.request(Req::Segments { video_id });
+    }
+
+    /// Ask for the released song's length behind a playing music video, once, so the
+    /// lyric gate can compare it with the video's content length. Other tracks need none.
+    fn request_song_length(&mut self) {
+        let Some(track) = self.playing_track().cloned() else { return };
+        if !track.has_video() || !track.music_video || self.song_lengths.contains_key(&track.id) {
+            return;
+        }
+        self.song_lengths.insert(track.id.clone(), SongLength::Pending);
+        self.backend.request(Req::SongLength { video: track });
     }
 
     /// Jump over a SponsorBlock segment once playback is inside it; one that runs to the
@@ -1212,6 +1261,12 @@ impl App {
     }
 }
 
+/// The released song's length: the paired song already in state wins over the lookup.
+#[allow(dead_code)] // Task 6's views reach it through `lyrics_blocked`.
+pub(super) fn actual_song_length(paired: Option<u32>, looked_up: Option<u32>) -> Option<u32> {
+    paired.or(looked_up)
+}
+
 /// `at` moved by `ms`, not before the start.
 fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
@@ -1225,7 +1280,14 @@ fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video
 
 #[cfg(test)]
 mod tests {
-    use super::{Correction, segments_wanted};
+    use super::{Correction, actual_song_length, segments_wanted};
+
+    #[test]
+    fn the_paired_song_length_is_preferred_over_the_lookup() {
+        assert_eq!(actual_song_length(Some(180), Some(240)), Some(180));
+        assert_eq!(actual_song_length(None, Some(240)), Some(240));
+        assert_eq!(actual_song_length(None, None), None);
+    }
 
     #[test]
     fn the_correction_is_never_sent_while_a_request_is_in_flight() {

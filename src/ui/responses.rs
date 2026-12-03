@@ -15,7 +15,7 @@ use crate::ytm::{HomePage, Scope};
 use crate::remote::{Cmd, RepeatMode};
 
 use super::dialogs::DownloadConfirmation;
-use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
+use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, SongLength, dev_var};
 
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
@@ -459,6 +459,10 @@ impl App {
                     }
                     self.maybe_correct_lyrics();
                 }
+            }
+            Resp::SongLength { video_id, duration } => {
+                let state = duration.map_or(SongLength::Unavailable, SongLength::Found);
+                self.song_lengths.insert(video_id, state);
             }
             Resp::LyricsExtras { video_id, source, target, extras } => {
                 if self.playing_id() == Some(video_id.as_str()) {

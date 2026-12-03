@@ -461,6 +461,13 @@ pub(super) struct PendingSwitchSeek {
     pub pair_offset_ms: i64,
 }
 
+/// The released song's length behind a playing music video, from the app's lookup.
+pub(super) enum SongLength {
+    Pending,
+    Found(u32),
+    Unavailable,
+}
+
 pub struct App {
     backend: Backend,
     audio: AudioHandle,
@@ -838,6 +845,9 @@ pub struct App {
     segment_cache: HashMap<String, Vec<crate::sponsorblock::Segment>>,
     /// The one corrected lyrics request a video's timeline can prompt.
     lyrics_correction: playback::Correction,
+    /// The released song's length by video id, kept across plays; `Pending`/`Unavailable`
+    /// fail the gate open.
+    song_lengths: HashMap<String, SongLength>,
     /// The playing video's non-song timeline, built from `segments` and its length.
     video_timeline: Option<VideoTimeline>,
     /// A Song→Video switch waiting for the target's segments to correct its start.
@@ -1404,6 +1414,7 @@ impl App {
             segments: None,
             segment_cache: HashMap::new(),
             lyrics_correction: Default::default(),
+            song_lengths: HashMap::new(),
             video_timeline: None,
             pending_switch_seek: None,
             segment_skipped: f64::NEG_INFINITY,

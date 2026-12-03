@@ -74,6 +74,17 @@ pub(super) fn switch_song_to_video(song: f64, blocks: &[Block], duration: f64, p
     video_time(song, switch_start(blocks, pair_offset_ms), blocks, duration)
 }
 
+/// Whether the chosen source cannot belong to this video: the video's song content
+/// differs from the song's known length by more than 3 s. Video-timed and unsynced
+/// sources are never gated, and an unknown length fails open.
+#[allow(dead_code)] // Task 6's views are the caller.
+pub(super) fn blocked(expected: f64, actual: Option<u32>, video_timed: bool, synced: bool) -> bool {
+    if video_timed || !synced {
+        return false;
+    }
+    actual.is_some_and(|a| (expected - f64::from(a)).abs() > 3.0)
+}
+
 /// What the lyric clock needs from the video `id`: its merged non-song timeline, while
 /// the actual audio is that video and the source is song-timed.
 struct VideoTiming<'a> {
@@ -233,6 +244,29 @@ mod tests {
     #[test]
     fn a_missing_target_timeline_uses_the_pair_offset() {
         assert!((switch_song_to_video(100.0, &[], 0.0, 927) - 100.927).abs() < 1e-9);
+    }
+
+    #[test]
+    fn exactly_three_seconds_passes() {
+        assert!(!blocked(200.0, Some(203), false, true));
+        assert!(!blocked(200.0, Some(197), false, true));
+    }
+
+    #[test]
+    fn a_hair_over_three_seconds_blocks() {
+        assert!(blocked(200.0, Some(204), false, true));
+        assert!(blocked(200.0, Some(196), false, true));
+    }
+
+    #[test]
+    fn an_unknown_length_never_blocks() {
+        assert!(!blocked(200.0, None, false, true));
+    }
+
+    #[test]
+    fn video_timed_and_unsynced_sources_never_gate() {
+        assert!(!blocked(200.0, Some(240), true, true));
+        assert!(!blocked(200.0, Some(240), false, false));
     }
 
     #[test]

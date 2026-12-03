@@ -207,7 +207,7 @@ impl App {
 
     /// Whether queue playback should prefer video versions, as the current play does.
     pub(super) fn in_video_mode(&self) -> bool {
-        prefers_video(self.show_video, self.playing_track().is_some_and(|t| t.has_video()), self.jam.active())
+        queue_video_mode(self.video_mode_carry, self.show_video, self.playing_track().is_some_and(|t| t.has_video()), self.jam.active())
     }
 
     fn wants_song_version(&self, t: &Track, force: bool) -> bool {
@@ -1358,6 +1358,12 @@ fn prefers_video(show_video: bool, current_is_video: bool, jam: bool) -> bool {
     !jam && (show_video || current_is_video)
 }
 
+/// Whether a queued song should also play as its video: only with the setting on, in
+/// video mode. Off by default, so existing queue behavior is unchanged.
+fn queue_video_mode(enabled: bool, show_video: bool, current_is_video: bool, jam: bool) -> bool {
+    enabled && prefers_video(show_video, current_is_video, jam)
+}
+
 /// Whether the header can offer Song/Video: a video, a song version standing in for one,
 /// or a song whose music video was found.
 pub(super) fn video_switch_available(has_video: bool, playing_as: bool, song_video: bool, jam: bool) -> bool {
@@ -1419,7 +1425,7 @@ fn segments_wanted(sponsorblock: bool, show_video_lyrics: bool, playing_is_video
 
 #[cfg(test)]
 mod tests {
-    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, prefers_video, segments_wanted, song_version_wanted, switch_seek, video_lookup_track, video_switch_available};
+    use super::{Correction, SwitchSeek, actual_song_length, correction_baseline, prefers_video, queue_video_mode, segments_wanted, song_version_wanted, switch_seek, video_lookup_track, video_switch_available};
     use std::time::Duration;
 
     #[test]
@@ -1428,6 +1434,9 @@ mod tests {
         assert!(prefers_video(false, true, false));
         assert!(!prefers_video(false, false, false));
         assert!(!prefers_video(true, false, true));
+        // The queue setting is off unless explicitly turned on.
+        assert!(!queue_video_mode(false, true, false, false));
+        assert!(queue_video_mode(true, true, false, false));
     }
 
     #[test]

@@ -21,7 +21,7 @@ pub(super) struct Glow {
 
 /// The video pill's text size, in points, and its background opacity, 0–100.
 pub(super) const VIDEO_LYRIC_SIZE_RANGE: (f32, f32, f32) = (12.0, 40.0, 1.0);
-pub(super) const VIDEO_LYRIC_SIZE_DEFAULT: f32 = 22.0;
+pub(super) const VIDEO_LYRIC_SIZE_DEFAULT: f32 = 37.0;
 pub(super) const VIDEO_PILL_OPACITY_RANGE: (f32, f32, f32) = (0.0, 100.0, 1.0);
 pub(super) const VIDEO_PILL_OPACITY_DEFAULT: f32 = 80.0;
 
@@ -2420,9 +2420,6 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let playing = app.playing();
     let timing = super::lyrics_time::LyricTiming::of(lyrics);
     let t = super::lyrics_time::lyric_time(app, id, timing, now);
-    // Unison's credit gets its turn before a crossfade can take the song away, as the
-    // mini player's card does; otherwise the panel is switched from under it.
-    let t = super::mini::credit_due(app, id, lyrics, t).map_or(t, |end| t.max(end + 0.05));
     let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};

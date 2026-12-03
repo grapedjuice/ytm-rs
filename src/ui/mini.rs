@@ -38,9 +38,9 @@ const CLOSE: CloseButton = CloseButton::LikeFullWindow;
 /// From the work area's corner, the first time.
 const MARGIN: f32 = 16.0;
 const RATING_ICON_SIZE: f32 = 17.0;
-/// Unison's credit shows this long before a song's end (or its crossfade), even when the
-/// last line is timed to the very end.
-const CREDIT_LEAD: f64 = 1.0;
+/// Unison's credit shows at least this long before a song's end (or its crossfade), even
+/// when the last line is timed to the very end.
+const CREDIT_SECS: f64 = 6.0;
 /// The open pill's button that grows it into a card with more of the song: only where the
 /// window can be clipped to a shape (Windows). Elsewhere a window big enough for the card
 /// would take the clicks meant for what's around the pill.
@@ -1531,17 +1531,11 @@ fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
     credit_due(app, id, lyrics, t).and(lyrics.unison.clone())
 }
 
-/// The song time Unison's credit becomes due: one second before the crossfade, or before
-/// the end when crossfade is off.
-fn credit_due_time(len: f64, fade: f64) -> f64 {
-    (len - fade - CREDIT_LEAD).max(0.0)
-}
-
 /// Unison asks for its credit under the last line. The mini views show one line at a time,
-/// so it gets its own turn: after the last sung line, or [`credit_due_time`] before the
-/// song ends or crossfades away. Some: it's due, with the last line's end. `t` is lyric
-/// time.
-pub(super) fn credit_due(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics, t: f64) -> Option<f64> {
+/// so it gets its own turn: after the last sung line, or [`CREDIT_SECS`] before the song
+/// ends or crossfades away if that comes first. Some: it's due, with the last line's end.
+/// `t` is lyric time.
+fn credit_due(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics, t: f64) -> Option<f64> {
     lyrics.unison.as_ref().filter(|_| lyrics.provider.is_unison())?;
     // The renderer's last sung line, so the card's credits block is the one in focus.
     let last = lyrics.lines.iter().rev().find(|l| !l.instrumental)?;
@@ -1554,7 +1548,7 @@ pub(super) fn credit_due(app: &App, id: &str, lyrics: &crate::lyrics::Lyrics, t:
     let fade = if len > 2.0 * fade { fade } else { 0.0 };
     let due = if len > 0.0 {
         let timing = super::lyrics_time::LyricTiming::of(lyrics);
-        let due = super::lyrics_time::lyric_at(app, id, timing, credit_due_time(len, fade));
+        let due = super::lyrics_time::lyric_at(app, id, timing, (len - fade - CREDIT_SECS * speed).max(0.0));
         due.min(end).max(start)
     } else {
         end
@@ -2429,13 +2423,6 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn the_unison_credit_is_due_one_second_before_the_crossfade() {
-        assert_eq!(credit_due_time(200.0, 5.0), 194.0);
-        assert_eq!(credit_due_time(200.0, 0.0), 199.0);
-        assert_eq!(credit_due_time(3.0, 5.0), 0.0);
-    }
 
     #[test]
     fn picture_in_picture_takes_the_videos_shape_within_its_limits() {

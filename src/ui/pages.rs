@@ -2659,6 +2659,10 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-video-mode-carry"), Some(tr!("settings-video-mode-carry-desc")), |ui| {
+            toggle(ui, &mut app.video_mode_carry, tr!("settings-video-mode-carry"));
+        });
+        divider(ui);
         ui.add_enabled_ui(app.show_video, |ui| {
             setting_row(ui, tr!("settings-show-video-lyrics"), Some(tr!("settings-show-video-lyrics-desc")), |ui| {
                 if toggle(ui, &mut app.show_video_lyrics, tr!("settings-show-video-lyrics")).changed() && app.show_video_lyrics {

@@ -694,6 +694,8 @@ pub struct App {
     play_songs: bool,
     /// Show music videos moving, playing their own audio to stay in time.
     show_video: bool,
+    /// While video mode is on, keep playing video versions for queued songs too.
+    video_mode_carry: bool,
     /// Show the sung line in a pill over a music video.
     show_video_lyrics: bool,
     /// The video lyric pill's text size, in points.
@@ -1288,6 +1290,7 @@ impl App {
             backup_setting_highlight_until: 0.0,
             play_songs: get("play_songs").is_none_or(|v| v == "1"),
             show_video: dev_var("YTM_VIDEO").is_some() || get("show_video").is_some_and(|v| v == "1"),
+            video_mode_carry: get("video_mode_carry").is_some_and(|v| v == "1"),
             show_video_lyrics: get("show_video_lyrics").is_some_and(|v| v == "1"),
             video_lyric_size: get("video_lyric_size")
                 .and_then(|v| v.parse::<f32>().ok())
@@ -2605,6 +2608,7 @@ impl eframe::App for App {
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));
+        storage.set_string("video_mode_carry", b(self.video_mode_carry));
         storage.set_string("show_video_lyrics", b(self.show_video_lyrics));
         storage.set_string("video_lyric_size", self.video_lyric_size.to_string());
         storage.set_string("video_pill_opacity", self.video_pill_opacity.to_string());

@@ -109,8 +109,9 @@ const SWIPE_END: (f32, f32) = (-0.1, 1.5);
 const GLOW_RATIO: f64 = 1.2;
 const GLOW_MIN: f64 = 1.2;
 const FADE_OUT: f64 = 0.5;
-/// The video pill's line change: long enough to read as a crossfade, not a cut.
-pub(super) const ONE_LINE_FADE: f64 = 0.35;
+/// The video pill's line change: the old line leaves first, then the new one arrives.
+const ONE_LINE_FADE_OUT: f64 = 0.16;
+const ONE_LINE_FADE_IN: f64 = 0.16;
 const ONE_LINE_EASE: Bezier = Bezier(0.4, 0.0, 0.2, 1.0);
 const LETTER_WAVE_CREST: f32 = 0.4;
 /// `blyrics-long-word-threshold` (ms → s): held words swell their letters.
@@ -1175,6 +1176,17 @@ impl Trans {
         }
     }
 
+    /// [`set`](Self::set), but an uninitialized value starts from `from` instead of its
+    /// target: a line first fading in starts transparent, not already at full opacity.
+    fn set_from(&mut self, to: f32, from: f32, now: f64, dur: f64, delay: f64, ease: Option<Bezier>) {
+        if !self.init {
+            *self = Trans { from, to, start: now, dur, delay, init: true, ease };
+        } else if (to - self.to).abs() > 1e-4 {
+            let from = self.value(now);
+            *self = Trans { from, to, start: now, dur, delay, init: true, ease };
+        }
+    }
+
     fn moving(&self, now: f64) -> bool {
         self.init && (self.from - self.to).abs() > 1e-4 && now < self.start + self.delay + self.dur
     }
@@ -2114,12 +2126,21 @@ impl View {
         let mut animating = false;
         let mut active_h: f32 = 0.0;
         let mut active_w: f32 = 0.0;
+        let had_outgoing = outgoing.is_some();
         for i in outgoing.into_iter().chain(active) {
             let b = &layout.blocks[i];
             let on = Some(i) == active;
             let scale = if on { cfg.active_scale } else { cfg.scale };
             let st = states[i];
-            states[i].opacity.set(if on { 1.0 } else { 0.0 }, f.now, ONE_LINE_FADE, 0.0, Some(ONE_LINE_EASE));
+            // The old line gets the stage to itself for its fade; the new one waits its
+            // turn, then fades in. They never overlap.
+            let current = states[i].opacity.value(f.now);
+            let (dur, delay) = if on {
+                (ONE_LINE_FADE_IN, if had_outgoing { ONE_LINE_FADE_OUT } else { 0.0 })
+            } else {
+                (ONE_LINE_FADE_OUT, 0.0)
+            };
+            states[i].opacity.set_from(if on { 1.0 } else { 0.0 }, current, f.now, dur, delay, Some(ONE_LINE_EASE));
             animating |= states[i].opacity.moving(f.now) || st.exit.is_some();
             let opacity = states[i].opacity.value(f.now);
             let top = rect.center().y - b.height / 2.0;
@@ -2130,17 +2151,19 @@ impl View {
             let lit = LitState::new(cfg, st, t, f.now, on, b.start);
             let tints = (b.colors.0, b.colors.1);
             paint_words(&painter, ctx, cfg, &b.words, &b.groups, &xf, &lit, cfg.dim_alpha, opacity, tints, atlas, &mut glow_work, (f.key, i, 0));
-            // The pill holds the larger of the two lines while they crossfade, so the
-            // outgoing text is not clipped by a pill already shrinking to the new line.
-            let (min, max) = b
-                .words
-                .iter()
-                .filter(|w| !w.text.trim().is_empty())
-                .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| (lo.min(w.pos.x), hi.max(w.pos.x + w.w)));
-            if max > min {
-                active_w = active_w.max((max - min) * scale);
+            // The pill holds the visible line's size through a fade, and the incoming
+            // line's size as it fades in, so neither is clipped by the other.
+            if opacity > 0.01 || (on && !had_outgoing) {
+                let (min, max) = b
+                    .words
+                    .iter()
+                    .filter(|w| !w.text.trim().is_empty())
+                    .fold((f32::INFINITY, f32::NEG_INFINITY), |(lo, hi), w| (lo.min(w.pos.x), hi.max(w.pos.x + w.w)));
+                if max > min {
+                    active_w = active_w.max((max - min) * scale);
+                }
+                active_h = active_h.max(b.height);
             }
-            active_h = active_h.max(b.height);
         }
         self.glow.finish(ctx, &painter, glow_work, atlas, ppp);
         Out { seek: None, animating, user_scrolling: false, active_h, active_w }
@@ -4397,6 +4420,41 @@ mod tests {
         let out = out.unwrap();
         assert!(out.active_h > 30.0, "a long line should wrap onto more rows: {}", out.active_h);
         assert!(out.active_w > 0.0 && out.active_w <= 300.0, "width {}", out.active_w);
+    }
+
+    #[test]
+    fn one_line_fades_out_before_the_next_line_fades_in() {
+        let ctx = shot_ctx();
+        let lines = vec![
+            Line { start: 0, dur: 4_000, text: "first line".into(), ..Default::default() },
+            Line { start: 4_000, dur: 4_000, text: "second line".into(), ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let frame = |view: &mut View, t: f64, now: f64| {
+            let input = egui::RawInput { time: Some(now), screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), ..Default::default() };
+            ctx.run_ui(input, |ui| {
+                let frame = Frame {
+                    lyrics: &lyrics, key: 1, roman: vec![None, None], trans: vec![None, None], t,
+                    playing: true, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 120.0)),
+                    style, accent: Color32::RED, centered: true,
+                    own: Own { size: Some(22.0), ink: Some(Color32::WHITE), padding: Some(0.0), ..Default::default() },
+                    fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, one_line: true,
+                };
+                view.show(ui, frame);
+            })
+            .textures_delta
+            .clear();
+        };
+        frame(&mut view, 3.7, 9.5);
+        frame(&mut view, 4.05, 10.05);
+        // The old line has the stage to itself while it fades.
+        assert!(view.states[0].opacity.value(10.05) > 0.9, "the old line was not visible at the change");
+        assert!(view.states[1].opacity.value(10.05) <= 0.01, "the new line started before the old one left");
+        frame(&mut view, 4.05, 10.30);
+        assert!(view.states[0].opacity.value(10.30) <= 0.01, "the old line was still visible");
+        assert!(view.states[1].opacity.value(10.30) > 0.4, "the new line had not faded in");
     }
 
     #[test]

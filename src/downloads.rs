@@ -1092,7 +1092,6 @@ pub fn delete(video_id: &str) -> anyhow::Result<PathBuf> {
         let mut st = STATE.write().unwrap();
         st.index.remove(video_id);
         st.gone.remove(video_id);
-        st.saved.retain(|id| id != video_id);
         st.relink();
     }
     write_index();

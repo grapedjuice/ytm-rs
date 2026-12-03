@@ -1729,6 +1729,14 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     seek
 }
 
+/// The pill's bottom in full screen: its normal place, lifted above the controls only
+/// when they overlap it.
+fn fullscreen_pill_bottom(picture_bottom: f32, viewport_bottom: f32, controls: f32) -> f32 {
+    let normal = picture_bottom - 34.0;
+    let safe = viewport_bottom - 160.0 - 16.0;
+    normal + (normal.min(safe) - normal) * controls.clamp(0.0, 1.0)
+}
+
 /// Full screen with just the video, on black, as on YouTube: the song's title and the
 /// controls come up while the pointer moves, and go, the pointer with them, once it has
 /// been still a moment away from them. A click plays or pauses, a double-click leaves.
@@ -1783,6 +1791,8 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     } else if pointer.is_some() {
         ctx.set_cursor_icon(egui::CursorIcon::None);
     }
+    let pill_bottom = fullscreen_pill_bottom(picture.bottom(), rect.bottom(), shown);
+    video_line_pill(app, ui, picture, pill_bottom, now);
     if shown <= 0.02 {
         return;
     }
@@ -2745,7 +2755,7 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
-    use super::{PillSize, is_portrait, lyrics_panel_wanted, overwrite};
+    use super::{PillSize, fullscreen_pill_bottom, is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
 
     /// Now playing's content in a window of `w`×`h` points: its padding, header and the
@@ -2837,5 +2847,14 @@ mod tests {
         s.set_target(vec2(200.0, 60.0), 1.0);
         assert!(s.value(1.1).x > 100.0);
         assert_eq!(s.value(1.35), vec2(200.0, 60.0));
+    }
+
+    #[test]
+    fn the_full_screen_pill_lifts_only_when_the_controls_overlap_it() {
+        // Normal bottom already above the controls' top: no movement.
+        assert_eq!(fullscreen_pill_bottom(700.0, 1000.0, 1.0), 666.0);
+        // Normal bottom below it: lift to 16 px above the gradient, animated by `controls`.
+        assert!((fullscreen_pill_bottom(1000.0, 1000.0, 1.0) - 824.0).abs() < 0.01);
+        assert!((fullscreen_pill_bottom(1000.0, 1000.0, 0.0) - 966.0).abs() < 0.01);
     }
 }

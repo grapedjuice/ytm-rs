@@ -84,7 +84,7 @@ content-language-uz = 烏茲別克文
 content-language-vi = 越南文
 content-language-zh-cn = 簡體中文
 content-language-zh-hk = 繁體中文（香港）
-content-language-zh-tw = 繁體中文 (台灣)
+content-language-zh-tw = 繁體中文（台灣）
 content-language-zu = 祖魯文
 
 ## Countries

@@ -24,6 +24,11 @@ player-video-lyrics = Lyrics are timed to the song: switch to Song
 player-loading-lyrics = Loading lyrics…
 player-resume-autoscroll = Resume autoscroll
 player-lyrics-unsynced = These lyrics aren't synced
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Copy line
+player-copy-lyrics = Copy lyrics
+player-lyric-line-copied = Line copied
+player-lyrics-copied = Lyrics copied
 player-sync-syllable = Syllable synced
 player-sync-word = Word synced
 player-sync-line = Line synced

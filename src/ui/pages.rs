@@ -2215,8 +2215,14 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
                     settings_tab(app, ui, tab);
                 }
                 if FILTER.with_borrow(|f| f.total == 0) {
-                    ui.add_space(40.0);
-                    ui.label(RichText::new(tr!("settings-no-match", query = app.settings_query.trim())).font(theme::regular(14.0)).color(theme::text_dim()));
+                    // In the middle of the column, as the other empty pages, not a line in its corner.
+                    ui.add_space(96.0);
+                    ui.vertical_centered(|ui| {
+                        let (r, _) = ui.allocate_exact_size(vec2(36.0, 36.0), Sense::hover());
+                        widgets::icon_at(ui, r.center(), icon::SEARCH, 32.0, theme::text_faint());
+                        ui.add_space(14.0);
+                        ui.label(RichText::new(tr!("settings-no-match", query = app.settings_query.trim())).font(theme::semibold(16.0)).color(theme::text_dim()));
+                    });
                 }
             } else {
                 FILTER.with_borrow_mut(|f| f.tab = app.settings_tab.label());
@@ -2351,6 +2357,10 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Too long for the column, it ends in "…", in full on hover.
+    let room = rect.width() - 40.0 - if chevron { 32.0 } else { 10.0 };
+    let text = widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
+    let resp = if widgets::is_elided(&text, tab.label()) { resp.on_hover_text(tab.label()) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     if h + s > 0.0 {
@@ -2358,8 +2368,7 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
     tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
-    let label = ui.painter().with_clip_rect(rect.shrink(2.0).intersect(ui.clip_rect()));
-    label.text(pos2(rect.left() + 40.0, rect.center().y), Align2::LEFT_CENTER, tab.label(), theme::semibold(13.5), color);
+    ui.painter().galley(pos2(rect.left() + 40.0, rect.center().y - text.size().y / 2.0), text, color);
     if chevron {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHEVRON_RIGHT, 15.0, theme::text_faint());
     }

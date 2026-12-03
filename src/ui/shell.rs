@@ -977,6 +977,9 @@ fn search_box_layout(
     (box_left - left_edge, width)
 }
 
+/// The least shade behind a frosted top row while the page is scrolled under it.
+const MIN_BAND_SHADE: f32 = 0.55;
+
 pub fn top_bar(app: &mut App, ui: &mut Ui) {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
@@ -1010,6 +1013,16 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             // Down to where the page starts, so nothing at rest sits in the blur.
             let frosted = band.with_max_y(r.top() + search_h.max(42.0) + 6.0);
             crate::shader::frost(ui.painter(), frosted, crate::shader::Frost { look: g, radius: 0.0, opacity: on, fade: 12.0 });
+            // Bright art scrolled under it shows through the blur and the controls get lost in
+            // it: once the page moves, an even shade over the row, as much as the theme's own
+            // band leaves out. It fades out slowly across the search box's lower half and on
+            // past it, so it doesn't end in a line through what's scrolled under the box.
+            let s = MIN_BAND_SHADE * (app.page_scrolled / 40.0).clamp(0.0, 1.0) - a * on;
+            if s > 0.0 {
+                let (from, to) = (frosted.bottom() - 24.0, frosted.bottom() + 28.0);
+                ui.painter().rect_filled(frosted.with_max_y(from), 0.0, theme::shade(s));
+                vgradient(ui.painter(), frosted.with_min_y(from).with_max_y(to), theme::shade(s), Color32::TRANSPARENT);
+            }
         }
         if a > 0.0 {
             let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));

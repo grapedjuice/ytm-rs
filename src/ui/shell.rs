@@ -2217,8 +2217,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let block = Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(kr.right() + 4.0, art.bottom() + 4.0));
             ui.painter().set(slot, egui::epaint::RectShape::filled(block, r, theme::glass(a)));
         }
+        // The playlist row the song was played from, when it can come out of your own playlist:
+        // the one playing when the menu opened, even if the next copy of the song plays by now.
+        let row_id = ui.scope_id().with("menu-row");
+        let open = menu_on.iter().any(|r| egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(r)));
+        let row = match ui.data(|d| d.get_temp::<Option<std::sync::Arc<super::queue::Row>>>(row_id)) {
+            Some(row) if open => row,
+            _ => app.queue.current_entry().and_then(|e| e.row.clone()),
+        };
+        ui.data_mut(|d| d.insert_temp(row_id, row.clone()));
+        let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
         for r in &menu_on {
-            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
+            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
         }
         let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
         let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
@@ -2254,7 +2264,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
             // Up from the bar: below it is the window's edge.
-            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
+            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
@@ -2687,6 +2697,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
     area.show(ui, |ui| {
         let accent = app.accent_color();
+        // Songs played from your own playlist can come out of it, by their row.
+        let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
+        let lists = &app.lists;
+        let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
         let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
         let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
@@ -2709,7 +2723,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
-            let o = widgets::RowOpts { current, added, queue_remove, ..rows.opts(liked, t, None, false) };
+            let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
+            let o = widgets::RowOpts { current, added, remove, queue_remove, ..rows.opts(liked, t, None, false) };
             if widgets::track_row(ui, t, &o, acts).clicked() {
                 // The playing row pauses/resumes instead of doing nothing.
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });

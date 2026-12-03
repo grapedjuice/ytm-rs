@@ -52,7 +52,11 @@ install -Dm644 "$root/linux/LICENSE-openssl.txt" "$pkg/usr/share/licenses/ytm-rs
 # Ayatana's when neither is there yet. The window's libraries (Wayland's, X11's keyboard
 # one, EGL) are loaded at run time too: GTK brings most of them, but not
 # libxkbcommon-x11, without which the app can't open on X11. desktop-file-utils builds
-# the MIME cache that `ytm-rs://` links are found through. Recognize song records with
+# the MIME cache that `ytm-rs://` links are found through. WebKitGTK plays sound through
+# GStreamer's good plugins, without which sign-in freezes at Google's captcha (#625);
+# WebKitGTK only recommends them, which dnf and zypper skip when set to, so they're
+# required here, by Fedora's name or openSUSE's, for the app's architecture (a 32-bit
+# copy, Steam's or Wine's, doesn't do). Recognize song records with
 # parec (no library linked: it's only recommended). The binary is shipped as built: no
 # debug package, and none of rpmbuild's stripping or other changes to it. There's no
 # %changelog, so the build time isn't taken from it.
@@ -72,6 +76,7 @@ URL: https://github.com/grapedjuice/ytm-rs
 Requires: (libayatana-appindicator3.so.1()(64bit) or libappindicator3.so.1()(64bit))
 Suggests: libayatana-appindicator3.so.1()(64bit)
 Requires: libxkbcommon.so.0()(64bit) libxkbcommon-x11.so.0()(64bit) libwayland-client.so.0()(64bit) libwayland-egl.so.1()(64bit) libEGL.so.1()(64bit)
+Requires: (gstreamer1-plugins-good%{_isa} or gstreamer-plugins-good%{_isa})
 Requires: desktop-file-utils
 Recommends: /usr/bin/parec
 

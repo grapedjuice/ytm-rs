@@ -880,7 +880,6 @@ fn lobby(app: &mut App, ui: &mut Ui) {
                 egui::TextEdit::singleline(&mut app.jam.code_input)
                     .hint_text(RichText::new("ABC234").color(theme::text_faint()))
                     .font(theme::semibold(16.0))
-                    .char_limit(8)
                     .frame(egui::Frame::NONE)
                     .align(egui::Align2::LEFT_CENTER)
                     .desired_width(inner.width()),

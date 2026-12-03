@@ -26,6 +26,9 @@ pub(super) const VIDEO_PILL_OPACITY_RANGE: (f32, f32, f32) = (0.0, 100.0, 1.0);
 pub(super) const VIDEO_PILL_OPACITY_DEFAULT: f32 = 80.0;
 
 /// The video pill's size, easing from line to line with a small overshoot.
+const PILL_TWEEN: f64 = 0.35;
+
+/// The video pill's size, easing from line to line with a small overshoot.
 #[derive(Clone, Copy, Default)]
 struct PillSize {
     from: Vec2,
@@ -52,7 +55,7 @@ impl PillSize {
         if !self.ready {
             return Vec2::ZERO;
         }
-        let p = ((now - self.start) / 0.35).clamp(0.0, 1.0) as f32;
+        let p = ((now - self.start) / PILL_TWEEN).clamp(0.0, 1.0) as f32;
         let k = karaoke::Bezier(0.34, 1.56, 0.64, 1.0).at(p);
         self.from + (self.to - self.from) * k
     }
@@ -373,8 +376,9 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     let video_mode = video.is_some();
     let (header, content) = np_rects(area, app.fullscreen);
     // Decided every frame, a video's too, so what it was is never one from before a resize.
-    let wide = content_wide(ui.ctx(), content);
-    let video_lyrics = video_mode && look.now_playing.video_lyrics && !app.no_lyrics() && wide;
+    // A video can show the lyrics panel too, not just the pill: the user's video-lyrics
+    // setting opens it, and themes with `video_lyrics` keep their own opt-in.
+    let video_lyrics = video_mode && !app.no_lyrics() && (look.now_playing.video_lyrics || app.show_video_lyrics);
     let no_lyrics = app.no_lyrics() || (video_mode && !video_lyrics);
     // In some themes full screen's header leaves until the pointer moves. It comes back at once, and for the keyboard too.
     let hide = look.now_playing.header_autohide && app.fullscreen;
@@ -549,7 +553,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
             ui.disable();
             ui.multiply_opacity(0.45);
         }
-        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
+        chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode && !app.no_lyrics() { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
     });
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
@@ -668,15 +672,20 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
     if let Some(video) = video {
-        // Lyrics beside the video, with the video keeping the rest of the view.
+        // Lyrics beside the video, with the video keeping the rest of the view. Too
+        // narrow to share: the lyrics take the view and the video keeps playing.
         if video_lyrics && app.np_tab == NpTab::Lyrics {
-            let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
-            let split = content.left() + content.width() * share;
-            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, false, now);
-            let r = Rect::from_min_max(pos2(split, content.top()), content.max);
-            let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
-            rui.set_clip_rect(r.intersect(ui.clip_rect()));
-            lyrics_panel(app, &mut rui, r, now, false);
+            if content_wide(ui.ctx(), content) {
+                let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
+                let split = content.left() + content.width() * share;
+                video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video, false, now);
+                let r = Rect::from_min_max(pos2(split, content.top()), content.max);
+                let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
+                rui.set_clip_rect(r.intersect(ui.clip_rect()));
+                lyrics_panel(app, &mut rui, r, now, false);
+            } else {
+                lyrics_panel(app, ui, content, now, true);
+            }
         } else {
             video_stage(app, ui, content, video, true, now);
         }
@@ -1934,6 +1943,9 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
     if !app.show_video || !app.show_video_lyrics || !look.now_playing.video_pill {
         return;
     }
+    if app.lyrics_blocked() {
+        return;
+    }
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
     if lyrics.sync == Sync::None {
@@ -2070,7 +2082,7 @@ fn video_line_pill(app: &mut App, ui: &mut Ui, picture: Rect, bottom: f32, now: 
         size
     };
     app.video_line.size.set_target(target, now);
-    if out.animating || now - app.video_line.size.start < karaoke::ONE_LINE_FADE || credit_alpha > 0.01 && credit_alpha < 0.99 {
+    if out.animating || now - app.video_line.size.start < PILL_TWEEN || credit_alpha > 0.01 && credit_alpha < 0.99 {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
     }
     app.video_line.lines = Some(full);
@@ -2288,6 +2300,13 @@ pub(super) fn video_frame(app: &mut App, ctx: &egui::Context, track: &crate::mod
 // ------------------------------------------------------------------ lyrics
 
 fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool) {
+    if app.lyrics_blocked() {
+        ui.add_space(rect.height() * 0.4);
+        ui.vertical_centered(|ui| {
+            ui.label(egui::RichText::new(crate::tr!("player-lyrics-video-unavailable")).font(theme::semibold(20.0)).color(theme::text_dim()));
+        });
+        return;
+    }
     // Lent out for the frame rather than cloned (the drawing needs `app` mutably).
     let Some((id, set)) = app.lyrics.take() else {
         ui.add_space(rect.height() * 0.35);

@@ -1517,6 +1517,9 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
 
 /// Unison's credit, when it's the pill's turn to show it.
 fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
+    if app.lyrics_blocked() {
+        return None;
+    }
     let (id, set) = app.lyrics.as_ref()?;
     let lyrics = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p))?;
     if lyrics.sync == crate::lyrics::Sync::None {
@@ -1574,6 +1577,10 @@ fn credit_link(ui: &Ui, pos: Pos2, text: &str, url: &str, font: egui::FontId, co
 /// The pill's lyric line: Lucid's look and word sweep, always, whatever theme the rest of
 /// the app uses. It gets the whole lyrics set so its normal scroll rolls the next line in.
 fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
+    if app.lyrics_blocked() {
+        app.mini.pill_lyric_live = false;
+        return;
+    }
     let Some((id, set)) = app.lyrics.as_ref() else {
         app.mini.pill_lyric_live = false;
         return;
@@ -1672,6 +1679,10 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         let g = widgets::galley(ui, msg, theme::regular(13.0), theme::text_dim(), area.width() - 24.0);
         ui.painter().galley(area.center() - g.size() / 2.0, g, theme::text_dim());
     };
+    if app.lyrics_blocked() {
+        app.mini.lyric_h = 0.0;
+        return message(ui, crate::tr!("player-lyrics-video-unavailable"));
+    }
     let Some((id, set)) = app.lyrics.as_ref() else {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-loading-lyrics"));

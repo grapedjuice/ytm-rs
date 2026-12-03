@@ -863,9 +863,9 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 
-/// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
-/// `card_menu_contents`.
-pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
+/// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin` and `saved`:
+/// see `card_menu_contents`.
+pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, saved: Option<bool>, acts: &mut Vec<Action>) {
     let height = width + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -947,10 +947,10 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
-    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, saved, acts));
     // Right-click anywhere on the card opens the same menu, even on the play button,
     // a linked name or ⋮, which take the click themselves.
-    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, saved, acts));
 
     if play_hit {
         match &c.target {
@@ -1019,9 +1019,10 @@ pub fn download_veil(ui: &Ui, img: Rect, radius: f32, id: &str) {
 }
 
 /// A card's menu. `pin`: whether the playlist is pinned, where pinning it is offered.
-pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
+/// `saved`: whether the album or song is in the signed-in account's library.
+pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, saved: Option<bool>, acts: &mut Vec<Action>) {
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, acts),
+        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, saved, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
@@ -1040,6 +1041,12 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             }
             if menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
+            }
+            if let (Some(is_saved), Target::Album(id)) = (saved, t)
+                && !crate::ytm::uploaded(id)
+                && menu_action(ui, Some(icon::LIBRARY), if is_saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+            {
+                acts.push(Action::SaveAlbum(id.clone(), !is_saved));
             }
             if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
@@ -1241,13 +1248,13 @@ pub enum PlaylistRemove {
 }
 
 /// `remove`: the song's row in your own playlist, when the song can come out.
-pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, saved: Option<bool>, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, album, liked, remove, acts);
+    song_actions(ui, t, album, liked, saved, remove, acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
-pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, saved: Option<bool>, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
@@ -1264,6 +1271,12 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
             PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
         });
+    }
+    if let Some(is_saved) = saved
+        && !crate::ytm::uploaded(&t.id)
+        && menu_action(ui, Some(icon::LIBRARY), if is_saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+    {
+        acts.push(Action::SaveSong(t.id.clone(), !is_saved));
     }
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
         acts.push(Action::Share(Target::Song(t.clone())));
@@ -1553,6 +1566,8 @@ pub struct RowOpts {
     pub accent: Color32,
     pub time: f64,
     pub liked: bool,
+    /// Whether the song is in the signed-in account's library (`None` when signed out).
+    pub saved: Option<bool>,
     /// In the queue: who or what added the song, as shown ("Added by Sam").
     pub added: Option<String>,
     /// Choosing a match for the Spotify transfer: a click picks the song and its cover plays it.
@@ -1844,14 +1859,14 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let open_id = more_id.with("open");
     if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), acts));
+        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.saved, o.remove.as_ref(), acts));
         if rl.hover_menu {
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
     }
     // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), acts));
+    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.saved, o.remove.as_ref(), acts));
     resp
 }
 

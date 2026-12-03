@@ -422,6 +422,22 @@ impl App {
                 if self.logged_in { self.backend.request(Req::SaveCollection { id, save }); }
                 else { self.toast(crate::tr!("status-sign-in-save")); }
             }
+            Action::SaveAlbum(id, save) => {
+                if !self.logged_in {
+                    self.toast(crate::tr!("status-sign-in-save"));
+                } else if let Some(save_id) = self.opened(&id).and_then(|o| o.c.save_id.clone()) {
+                    self.backend.request(Req::SaveCollection { id: save_id, save });
+                } else {
+                    self.backend.request(Req::SaveAlbum { id, save });
+                }
+            }
+            Action::SaveSong(video_id, save) => {
+                if self.logged_in {
+                    self.backend.request(Req::SaveSong { video_id, save });
+                } else {
+                    self.toast(crate::tr!("status-sign-in-save"));
+                }
+            }
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));

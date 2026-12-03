@@ -637,6 +637,13 @@ impl App {
                 self.go(Page::Playlist(id));
             }
             Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change),
+            Resp::SongLibraryChanged { video_id, saved } => {
+                self.song_library.insert(video_id, saved);
+                if self.lists.known(super::LIBRARY_SONGS) {
+                    self.load_list(super::LIBRARY_SONGS, false, true);
+                }
+                self.toast(if saved { crate::tr!("status-library-saved") } else { crate::tr!("status-library-removed") });
+            }
             Resp::Subscribed { channel_id, on, ok } => {
                 // As it now stands, over a reload fetched before the change.
                 let now = self.subscriptions.finish(&channel_id, on, ok);
@@ -1010,7 +1017,8 @@ impl App {
             // Kept for going back (or playing): reload it. What YouTube Music still
             // lists after a removal is dropped as it arrives.
             if self.lists.known(&id) {
-                self.load_list(&id, false, true);
+                let album = self.opened(&id).is_some_and(|o| o.c.is_album);
+                self.load_list(&id, album, true);
             }
         }
         let message = match change {
@@ -1088,6 +1096,7 @@ impl App {
         self.account_avatar = None;
         self.sidebar_cache = None;
         self.library = None;
+        self.song_library.clear();
         self.history = None;
         self.uploads = None;
         self.scoped.clear();

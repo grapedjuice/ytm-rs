@@ -315,6 +315,8 @@ pub enum Action {
     /// Delete an uploaded song from the account, after asking.
     DeleteUpload(Track),
     SaveCollection(String, bool),
+    SaveAlbum(String, bool),
+    SaveSong(String, bool),
     /// Subscribe to the open artist (true), or unsubscribe.
     Subscribe(bool),
     HomeChip(Option<String>),
@@ -325,6 +327,44 @@ pub enum Action {
     TogglePlay,
     /// A song chosen on the search page as the Spotify transfer's match.
     TransferPick(Track),
+}
+
+/// Read-only view of library save state for rendering context menus without borrowing all of `App`.
+#[derive(Clone, Copy)]
+pub(super) struct Saved<'a> {
+    logged_in: bool,
+    library: Option<&'a Library>,
+    songs: Option<&'a [Track]>,
+    overrides: &'a HashMap<String, bool>,
+}
+
+impl<'a> Saved<'a> {
+    pub(super) fn new(logged_in: bool, library: Option<&'a Library>, songs: Option<&'a lists::Opened>, overrides: &'a HashMap<String, bool>) -> Self {
+        Self { logged_in, library, songs: songs.map(|o| o.c.tracks.as_slice()), overrides }
+    }
+
+    pub(super) fn album(&self, id: &str) -> Option<bool> {
+        self.logged_in.then(|| {
+            self.library.is_some_and(|l| l.albums.iter().any(|card| matches!(&card.target, Target::Album(a) if a == id)))
+        })
+    }
+
+    pub(super) fn song(&self, video_id: &str) -> Option<bool> {
+        self.logged_in.then(|| {
+            if let Some(&saved) = self.overrides.get(video_id) {
+                return saved;
+            }
+            self.songs.is_some_and(|tracks| tracks.iter().any(|t| t.id == video_id))
+        })
+    }
+
+    pub(super) fn card(&self, c: &Card) -> Option<bool> {
+        match &c.target {
+            Target::Album(id) => self.album(id),
+            Target::Song(t) => self.song(&t.id),
+            _ => None,
+        }
+    }
 }
 
 enum Unlike {
@@ -574,6 +614,8 @@ pub struct App {
     /// Subscribes and unsubscribes: the one under way, and what they settled.
     subscriptions: actions::Subscriptions,
     library: Option<Library>,
+    /// Song library state overrides from save/remove actions until `LIBRARY_SONGS` reloads.
+    song_library: HashMap<String, bool>,
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
@@ -1138,6 +1180,7 @@ impl App {
             artist: None,
             subscriptions: actions::Subscriptions::default(),
             library: None,
+            song_library: HashMap::new(),
             library_requested: std::time::Instant::now(),
             history: None,
             uploads: None,
@@ -1730,6 +1773,19 @@ impl App {
             (on, scope) if on == q && self.logged_in => *scope,
             _ => Scope::Everywhere,
         }
+    }
+
+    /// Whether album `id` is saved in the signed-in account's library.
+    pub(super) fn album_saved(&self, id: &str) -> bool {
+        self.library.as_ref().is_some_and(|l| l.albums.iter().any(|card| matches!(&card.target, Target::Album(a) if a == id)))
+    }
+
+    /// Whether song `video_id` is saved in the signed-in account's library.
+    pub(super) fn song_saved(&self, video_id: &str) -> bool {
+        if let Some(&saved) = self.song_library.get(video_id) {
+            return saved;
+        }
+        self.opened(LIBRARY_SONGS).is_some_and(|o| o.c.tracks.iter().any(|t| t.id == video_id))
     }
 
     /// The album or playlist the page shows (the Library's liked songs are Liked Music).

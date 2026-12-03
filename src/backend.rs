@@ -154,6 +154,8 @@ pub enum Req {
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
     SaveCollection { id: String, save: bool },
+    SaveAlbum { id: String, save: bool },
+    SaveSong { video_id: String, save: bool },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
     Logout,
@@ -212,7 +214,9 @@ impl Req {
             Req::Credits(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
-            Req::SaveCollection { .. } => crate::tr!("ui-save-library"),
+            Req::SaveCollection { save, .. } | Req::SaveAlbum { save, .. } | Req::SaveSong { save, .. } => {
+                if *save { crate::tr!("ui-save-library") } else { crate::tr!("ui-remove-library") }
+            }
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
@@ -581,6 +585,7 @@ pub enum Resp {
     Subscribed { channel_id: String, on: bool, ok: bool },
     PlaylistCreated { id: String, songs: usize },
     PlaylistChanged { id: String, change: PlaylistChange },
+    SongLibraryChanged { video_id: String, saved: bool },
     /// Songs (`video_ids`) weren't taken out of this playlist, though they've left it here
     /// already.
     RemoveFailed { id: String, video_ids: Vec<String>, error: String },
@@ -1846,6 +1851,15 @@ impl Backend {
                 Req::SaveCollection { id, save } => {
                     ytm::save_collection(api, &id, save).await?;
                     Resp::PlaylistChanged { id, change: if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary } }
+                }
+                Req::SaveAlbum { id, save } => {
+                    let save_id = ytm::album_save_id(api, &id).await?;
+                    ytm::save_collection(api, &save_id, save).await?;
+                    Resp::PlaylistChanged { id, change: if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary } }
+                }
+                Req::SaveSong { video_id, save } => {
+                    ytm::save_song(api, &video_id, save).await?;
+                    Resp::SongLibraryChanged { video_id, saved: save }
                 }
                 Req::Subscribe { channel_id, on } => {
                     let result = ytm::set_subscribed(api, &channel_id, on).await;

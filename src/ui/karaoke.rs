@@ -2640,10 +2640,16 @@ fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Op
 /// Draw a glyph quad, alpha following the lit gradient: 1 left of `a`, 0 right of `b`
 /// (screen x), linear between, so the soft edge is exact and never a box.
 fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(f32) -> f32, cuts: &[f32]) {
-    let mut xs = vec![r.left()];
-    xs.extend(cuts.iter().copied().filter(|&c| c > r.left() && c < r.right()));
-    xs.push(r.right());
-    for s in xs.windows(2) {
+    // Per glyph, every frame: on the stack (at most 3 cuts from the band gradient).
+    let mut xs = [0.0; 5];
+    let mut n = 0;
+    for x in std::iter::once(r.left()).chain(cuts.iter().copied().filter(|&c| c > r.left() && c < r.right())).chain(std::iter::once(r.right())) {
+        if n < xs.len() {
+            xs[n] = x;
+            n += 1;
+        }
+    }
+    for s in xs[..n].windows(2) {
         let (x0, x1) = (s[0], s[1]);
         if x1 - x0 <= 0.0 {
             continue;
@@ -2666,29 +2672,34 @@ fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(
 /// The lit gradient over one glyph, in screen x: (alpha function, cut points).
 /// Letter mode follows the per-letter masks (index space); otherwise the word box.
 /// `rtl`: the word reads right to left, so it's lit from the right.
-fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &WordLook, by_letter: bool, rtl: bool) -> (Box<dyn Fn(f32) -> f32>, Vec<f32>) {
+/// Per glyph, every frame: one closure type and no allocation.
+fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &WordLook, by_letter: bool, rtl: bool) -> (impl Fn(f32) -> f32, [f32; 2]) {
     let (s, e) = (look.start, look.end);
-    if rtl && !by_letter {
-        let xs = word.right() - word.width() * s;
-        let xe = word.right() - word.width() * e - 1.0;
-        let f = move |x: f32| if x >= xs { 1.0 } else if x <= xe { 0.0 } else { 1.0 - (xs - x) / (xs - xe) };
-        return (Box::new(f), vec![xe, xs]);
-    }
-    if by_letter {
+    let from_right = rtl && !by_letter;
+    let (xs, xe) = if from_right {
+        (word.right() - word.width() * s, word.right() - word.width() * e - 1.0)
+    } else if by_letter {
         let n = letters.max(1) as f32;
         // In letter units across this glyph: X = letter + (x - left) / width.
         let (l, w) = (q.left(), q.width().max(1e-6));
         let i = letter as f32;
         let x_at = |v: f32| l + (v * n - i) * w; // where X/n == v
-        let (xs, xe) = (x_at(s), x_at(e) + 1.0);
-        let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
-        (Box::new(f), vec![xs, xe])
+        (x_at(s), x_at(e) + 1.0)
     } else {
-        let xs = word.left() + word.width() * s;
-        let xe = word.left() + word.width() * e + 1.0;
-        let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
-        (Box::new(f), vec![xs, xe])
-    }
+        (word.left() + word.width() * s, word.left() + word.width() * e + 1.0)
+    };
+    let f = move |x: f32| {
+        if from_right {
+            if x >= xs { 1.0 } else if x <= xe { 0.0 } else { 1.0 - (xs - x) / (xs - xe) }
+        } else if x <= xs {
+            1.0
+        } else if x >= xe {
+            0.0
+        } else {
+            1.0 - (x - xs) / (xe - xs)
+        }
+    };
+    (f, if from_right { [xe, xs] } else { [xs, xe] })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2800,10 +2811,10 @@ fn paint_words(
                 // A text stroke: the lit glyph in the stroke's colour around itself.
                 let c = theme::with_alpha(stroke, look.opacity * opacity);
                 for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
-                    push_quad(&mut m, r.translate(d * width), q.uv, c, alpha.as_ref(), &cuts);
+                    push_quad(&mut m, r.translate(d * width), q.uv, c, &alpha, &cuts);
                 }
             }
-            push_quad(&mut m, r, q.uv, color, alpha.as_ref(), &cuts);
+            push_quad(&mut m, r, q.uv, color, &alpha, &cuts);
             // A coloured band behind the sweep's edge, one stop after another.
             let stops = cfg.band.len();
             if stops > 0 && look.start < cfg.sweep_end.0 - 1e-3 && lit.exit.is_none() && !w.line_synced {

@@ -1042,21 +1042,23 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             }
             ui.add_space(10.0);
         }
-        if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+        // A phone has Back, and pulls nothing to refresh: just the box.
+        let phone = super::mobile::phone(ui.ctx());
+        if !phone && icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
             app.nav_back(ui.ctx());
         }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+        if !phone && icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
             app.nav_forward();
         }
-        if refresh_button(ui).clicked() {
+        if !phone && refresh_button(ui).clicked() {
             app.refresh();
         }
-        ui.add_space(12.0);
+        ui.add_space(if phone { 4.0 } else { 12.0 });
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
         let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
-        let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
+        let narrowest = if super::titlebar::custom() || phone { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
             ui.max_rect().x_range(),
@@ -2355,7 +2357,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, if app.np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, crate::tr!("ui-now-playing"), app.np_open).clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
-    if right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
+    // Android: the window can't shrink to a mini player.
+    if !cfg!(target_os = "android") && right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
     if right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {

@@ -43,7 +43,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     // and around a floating bar it shows the whole way.
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
-    let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
+    // A phone's now playing fills the screen; its controls go over the bottom (mobile.rs).
+    let content_h = if app.fullscreen || super::mobile::phone(ctx) { screen.height() } else { screen.height() - app.bar_height() };
     let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
@@ -86,7 +87,7 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 }
             }
             let [pad_x, pad_y] = look.now_playing.fullscreen_padding.filter(|_| app.fullscreen).unwrap_or([32.0, 20.0]);
-            let area = rect.shrink2(vec2(pad_x, pad_y));
+            let area = super::mobile::np_body(ctx, rect.shrink2(vec2(pad_x, pad_y)));
             let behind = behind_panel(app, ui.ctx(), area, now);
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
@@ -386,7 +387,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         // Around the ⋯ button and where they'll show, a little below the header too.
         let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
-        let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
+        // A phone has them under the artwork, and no pointer to come near.
+        let t = theme::anim_bool(ui.ctx(), "np-header-extras", (hovered || focused) && !super::mobile::phone(ui.ctx()), 0.2);
         if t <= 0.0 {
             ui.ctx().data_mut(|d| d.insert_temp(id, (full_w, false)));
             return;
@@ -395,6 +397,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
+    super::mobile::np_header(app, ui, header, &track);
 }
 
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
@@ -1202,6 +1205,9 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
 #[allow(clippy::too_many_arguments)]
 fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Track, no_lyrics: bool, now: f64, px: u32, stacked: Option<(f32, f32)>) {
     use crate::preset::Shape;
+    if super::mobile::np_cover(app, ui, col, track) {
+        return;
+    }
     let look = app.look();
     let cs = &look.cover;
     let np = &look.now_playing;
@@ -2194,7 +2200,7 @@ fn decorations<'a>(
 }
 
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool) {
-    let style = app.lyric_prefs.style(app.look());
+    let style = super::mobile::lyric_style(app.lyric_prefs.style(app.look()));
     let accent = app.accent_color();
     let centered = narrow;
     let playing = app.playing();

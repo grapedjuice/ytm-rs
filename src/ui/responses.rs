@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use souvlaki::MediaControlEvent;
+use crate::media::MediaControlEvent;
 
 use crate::audio::{AudioCmd, AudioEvent};
 use crate::backend::{LinkTo, LinkUse, PlaylistChange, Req, Resp, SearchSection};

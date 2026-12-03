@@ -1106,6 +1106,15 @@ impl Output {
         self.connecting = None;
     }
 
+    /// Lets the device go while nothing plays: a phone's output stream keeps a thread
+    /// busy feeding it silence. `Start` and `Resume` open it again.
+    fn close_on_phone(&mut self) {
+        if cfg!(target_os = "android") {
+            self.close();
+            self.device = None;
+        }
+    }
+
     /// Whether the speakers in use pause themselves: see `destination::Stream::pauses`.
     fn pauses(&self) -> bool {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
@@ -1257,7 +1266,12 @@ impl Output {
             log::warn!("audio: output device error: {e}");
             report();
         };
-        let sink = match DeviceSinkBuilder::from_device(device).and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback()) {
+        let builder = DeviceSinkBuilder::from_device(device).map(|b| b.with_error_callback(on_error));
+        // A phone's audio thread wakes for every buffer: twice rodio's ~43 ms halves that,
+        // and music needs no low latency (the position allows for it, `latency_ms`).
+        #[cfg(target_os = "android")]
+        let builder = builder.map(|b| b.with_buffer_size(rodio::cpal::BufferSize::Fixed(4096)));
+        let sink = match builder.and_then(|b| b.open_sink_or_fallback()) {
             Ok(s) => s,
             Err(e) => {
                 log::warn!("audio: couldn't open the output device: {e}");
@@ -2383,6 +2397,7 @@ fn run(
             status.silence();
             player.pause();
             fading.iter().for_each(|f| f.player.pause());
+            output.close_on_phone();
             // A speaker would otherwise play on for its buffer's length: it stops now, and
             // playing again goes back to what it last played.
             if output.remote.is_some() && !output.pauses() && current != 0 {

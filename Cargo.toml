@@ -3,8 +3,8 @@ name = "ytm-rs"
 version = "0.4.1"
 edition = "2024"
 license = "GPL-3.0-only"
-repository = "https://github.com/grapedjuice/ytm-rs"
-description = "Native YouTube Music client"
+repository = "https://github.com/lukitazr/ytm-rs-android"
+description = "Native YouTube Music client (with Android port)"
 
 [dependencies]
 anyhow = "1.0.104"
@@ -12,8 +12,7 @@ base64 = "0.22.1"
 bytes = "1.12.1"
 crossbeam-channel = "0.5.17"
 directories = "6.0.0"
-discord-rich-presence = "1.1.0"
-eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
+eframe = { version = "0.37", default-features = false, features = ["glow", "default_fonts", "system_fonts", "links", "clipboard", "persistence"] }
 egui = { version = "0.37.0", features = ["monochrome_emoji_fonts"] }
 futures-util = { version = "0.3.34", default-features = false, features = ["std", "sink"] }
 egui_extras = { version = "0.37.0", default-features = false, features = ["image"] }
@@ -23,28 +22,19 @@ localzone = "0.3.1"
 log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
-reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
+reqwest = { version = "0.12", default-features = false, features = ["gzip", "json", "socks"] }
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
 rquickjs = "0.14.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
 skrifa = "0.44.0"
-# Music videos: YouTube's H.264, decoded on the CPU. Built from source; faster with nasm installed.
-openh264 = "0.8"
 sha1 = "0.10.7"
 sha2 = "0.10.9"
 hmac = "0.12.1"
 serde_json = "1.0.151"
-souvlaki = "0.8.3"
-tao = "0.37.1"
 tokio = { version = "1.53.2", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util"] }
-wry = "0.57.0"
-rfd = "0.17.2"
-tray-icon = "0.26.1"
 url = "2.5.8"
-# The opt-in renderer: Vulkan, Metal on macOS (renderer.rs).
-wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
-tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "native-tls"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect"] }
 mp4ameta = "0.13.0"
 # Tags of Opus downloads (Vorbis comments in Ogg), and the Ogg pages they are written in.
 lofty = "0.25.5"
@@ -55,14 +45,36 @@ symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "o
 mpeg2ts-reader = "0.18.2"
 rusty-opus = "1.0.2"
 unicode-bidi = "0.3"
-# Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
-unicode-segmentation = "1.13.3"
-# System-wide media shortcuts (hotkeys.rs).
-global-hotkey = "0.9"
 # The interface in the listener's language, from locales/, built in (i18n.rs).
 fluent-templates = "0.15.1"
 # The system's languages, for the default one.
 sys-locale = "0.3.2"
+# Recognize song (recognize/): Shazam's signature, and its request's IDs.
+realfft = "3.5"
+crc32fast = "1.5.2"
+uuid = { version = "1.27", features = ["v4"] }
+
+# Everything a desktop build has and the Android port leaves out (see .github/README.md):
+# webview sign-in, tray, OS media controls, file dialogs, Discord, video, casting,
+# global hotkeys, and bundled Node.js downloader.
+[target.'cfg(not(target_os = "android"))'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["accesskit", "wayland", "x11", "wgpu_no_default_features"] }
+# The opt-in renderer: Vulkan, Metal on macOS (renderer.rs). Android draws with OpenGL only.
+wgpu = { version = "30.0.1", default-features = false, features = ["std", "parking_lot", "wgsl", "vulkan", "metal"] }
+reqwest = { version = "0.12", default-features = false, features = ["default-tls"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["native-tls"] }
+discord-rich-presence = "1.1.0"
+souvlaki = "0.8.3"
+tao = "0.37.1"
+wry = "0.57.0"
+rfd = "0.17.2"
+tray-icon = "0.26.1"
+# Music videos: YouTube's H.264, decoded on the CPU. Built from source; faster with nasm installed.
+openh264 = "0.8"
+# Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
+unicode-segmentation = "1.13.3"
+# System-wide media shortcuts (hotkeys.rs).
+global-hotkey = "0.9"
 # Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
 # nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux).
 zip = { version = "9.8.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -82,10 +94,21 @@ getrandom = "0.3.4"
 # AirPlay 2's requests and answers are binary plists (airplay/ap2.rs).
 plist = "1.10.4"
 
-# Recognize song (recognize/): Shazam's signature, and its request's IDs.
-realfft = "3.5"
-crc32fast = "1.5.2"
-uuid = { version = "1.27", features = ["v4"] }
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { version = "0.37", default-features = false, features = ["android-native-activity"] }
+# rustls: no OpenSSL to cross-build for the NDK.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["rustls-tls-webpki-roots"] }
+jni = "0.21.1"
+# The same winit eframe uses, for its `AndroidApp`.
+winit = { version = "0.30", default-features = false, features = ["android-native-activity"] }
+ndk-context = "0.1.1"
+android_logger = "0.15"
+# The allocator (lib.rs): Android's own is slow at egui's many small allocations.
+mimalloc = { version = "0.1", default-features = false, features = ["local_dynamic_tls"] }
+# rquickjs ships no prebuilt bindings for Android: generate them (needs LIBCLANG_PATH,
+# see android/README.md).
+rquickjs = { version = "0.14.0", features = ["bindgen"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
@@ -128,9 +151,109 @@ strip = true
 # must fail that request, not close the app.
 panic = "unwind"
 
+# The Android release (android/build.sh): a phone pays for every megabyte twice (the
+# download, and the install, since the library isn't compressed). Dependencies built for
+# size, except what runs every frame or every sample (drawing, text, audio decoding,
+# the download's TLS, cover decoding), and the app itself, built for speed.
+[profile.android]
+inherits = "release"
+
+[profile.android.package."*"]
+opt-level = "s"
+
+[profile.android.package.egui]
+opt-level = 3
+
+[profile.android.package.epaint]
+opt-level = 3
+
+[profile.android.package.emath]
+opt-level = 3
+
+[profile.android.package.ecolor]
+opt-level = 3
+
+[profile.android.package.eframe]
+opt-level = 3
+
+[profile.android.package.egui_glow]
+opt-level = 3
+
+[profile.android.package.egui-winit]
+opt-level = 3
+
+[profile.android.package.glow]
+opt-level = 3
+
+[profile.android.package.harfrust]
+opt-level = 3
+
+[profile.android.package.skrifa]
+opt-level = 3
+
+[profile.android.package.read-fonts]
+opt-level = 3
+
+[profile.android.package.vello_cpu]
+opt-level = 3
+
+[profile.android.package.rodio]
+opt-level = 3
+
+[profile.android.package.cpal]
+opt-level = 3
+
+[profile.android.package.symphonia-core]
+opt-level = 3
+
+[profile.android.package.symphonia-codec-aac]
+opt-level = 3
+
+[profile.android.package.symphonia-format-isomp4]
+opt-level = 3
+
+[profile.android.package.rusty-opus]
+opt-level = 3
+
+[profile.android.package.ring]
+opt-level = 3
+
+[profile.android.package.rustls]
+opt-level = 3
+
+[profile.android.package.zune-jpeg]
+opt-level = 3
+
+[profile.android.package.image-webp]
+opt-level = 3
+
+[profile.android.package.png]
+opt-level = 3
+
+[profile.android.package.fdeflate]
+opt-level = 3
+
+[profile.android.package.libmimalloc-sys]
+opt-level = 3
+
+[profile.android.package.mimalloc]
+opt-level = 3
+
+# QuickJS parses and preprocesses each new YouTube player (~2.5 MB of script): built
+# for size it took 7 s on the phone.
+[profile.android.package.rquickjs-sys]
+opt-level = 3
+
+[profile.android.package.rquickjs-core]
+opt-level = 3
+
 # Keep debug builds usable: optimize dependencies (decoders, egui) even in dev.
 [profile.dev.package."*"]
 opt-level = 2
+
+[lib]
+# Android loads the app as libytm_rs.so; on desktop the library is empty (src/lib.rs).
+crate-type = ["cdylib"]
 
 [dev-dependencies]
 egui_system_font_provider = "0.37.0"

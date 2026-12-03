@@ -19,16 +19,31 @@ pub struct Variant {
     pub badge: &'static [u8],
 }
 
+/// An icon file's bytes. Android has its launcher icon and no window, tray or Discord
+/// badge to set one on, so it carries none.
+#[cfg(not(target_os = "android"))]
+macro_rules! asset_bytes {
+    ($path:expr) => {
+        include_bytes!($path)
+    };
+}
+#[cfg(target_os = "android")]
+macro_rules! asset_bytes {
+    ($path:expr) => {
+        &[]
+    };
+}
+
 macro_rules! variant {
     ($id:literal, $label:expr) => {
-        Variant { id: $id, label: $label, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: include_bytes!(concat!("../site/badge/", $id, ".png")) }
+        Variant { id: $id, label: $label, ico: asset_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: asset_bytes!(concat!("../site/badge/", $id, ".png")) }
     };
 }
 
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png") },
+    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: asset_bytes!("../assets/icon/icon.ico"), badge: asset_bytes!("../site/badge/classic.png") },
     variant!("official", || "YT Music"),
     variant!("smilering", || crate::tr!("settings-app-icon-smile-ring")),
     variant!("gear", || crate::tr!("settings-app-icon-rust-gear")),

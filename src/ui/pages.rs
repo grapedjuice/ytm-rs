@@ -39,6 +39,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
     let mut area = egui::ScrollArea::vertical().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
+    super::mobile::page_scroll(ui, ("page", &page, app.search_all_shown()), app.back.len());
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
@@ -47,7 +48,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
-        ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        ui.add_space(if super::mobile::phone(ui.ctx()) { 0.0 } else { 18.0 * (1.0 - t) } + insets[0]);
         match &page {
             Page::Home => home(app, ui, now),
             Page::Explore => explore(app, ui, now),
@@ -202,10 +203,11 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, None, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let w = super::mobile::card_width(ui, CARD, 18.0);
+    h_scroll(ui, id, nudge, cards.len(), w, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, w, false, None, acts));
         }
     }).1
 }
@@ -218,7 +220,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
-    let col_w = (ui.available_width() / 2.6).clamp(300.0, 420.0);
+    let col_w = super::mobile::column_width(ui, (ui.available_width() / 2.6).clamp(300.0, 420.0));
     let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
     let mut picked = None;
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
@@ -535,7 +537,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
     {
         ui.add_space(6.0);
         let g = arrive::group(ui, "home-chips");
-        ui.horizontal_wrapped(|ui| {
+        super::mobile::wrapped_or_scroll(ui, "home-chips", |ui| {
             ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
             for (i, c) in h.chips.iter().enumerate() {
                 if arrive::item(ui, g, i, 6.0, |ui| chip(ui, browse_label(&c.title), c.selected)).clicked() {
@@ -603,11 +605,12 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false))));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+    let w = super::mobile::card_width(ui, CARD, 18.0);
+    h_scroll(ui, id, nudge, cards.len(), w, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
         for (i, c) in cards.iter().enumerate() {
             let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, w, is_liked, None, acts));
         }
     });
 }
@@ -751,8 +754,9 @@ fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
 }
 
 pub(super) fn page_title(ui: &mut Ui, title: &str) {
+    let size = if super::mobile::phone(ui.ctx()) { 24.0 } else { 34.0 };
     ui.add_space(14.0);
-    ui.label(RichText::new(title).font(theme::bold(34.0)).color(theme::text()));
+    ui.label(RichText::new(title).font(theme::bold(size)).color(theme::text()));
 }
 
 // ------------------------------------------------------------------ search
@@ -1176,8 +1180,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
-    ui.horizontal_top(|ui| {
-        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable { Sense::click() } else { Sense::hover() });
+    super::mobile::row_or_column(ui, |ui| {
+        let (img, img_resp) = super::mobile::cover_slot(ui, 232.0, if editable { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
@@ -1203,7 +1207,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.set_max_width(full.min(760.0));
                 let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
                 ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
-                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+                ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, super::mobile::title_size(ui.ctx(), look.app.header_title_px))).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
@@ -1460,7 +1464,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(super::mobile::title_size(ui.ctx(), 58.0)), Color32::WHITE);
     if let Some(s) = a.subscribers {
         ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s))), theme::regular(14.0), theme::text_dim());
     }
@@ -1587,7 +1591,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let podcasts = app.show_podcasts;
-        for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
+        for t in LibTab::ALL.into_iter().filter(|t| (podcasts || *t != LibTab::Podcasts) && (!cfg!(target_os = "android") || !matches!(t, LibTab::Uploads | LibTab::Downloads))) {
             if chip(ui, t.label(), tab == t).clicked() {
                 // Tabs swap in place (no history entry); the current one refreshes.
                 if tab == t {
@@ -1613,11 +1617,12 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     // `pinned`: on Library › Playlists, where playlists are pinned.
     let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], pinned: Option<&[String]>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
+        let w = super::mobile::card_width(ui, CARD, 20.0);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
             for (k, &i) in order.iter().enumerate() {
                 let pin = pinned.map(|p| matches!(&cards[i].target, Target::Playlist(id) if p.contains(id)));
-                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
+                arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], w, false, pin, acts));
             }
         });
     };
@@ -1827,6 +1832,7 @@ mod tab_icons {
 
 impl SettingsTab {
     /// In the order they're listed.
+    #[cfg(not(target_os = "android"))]
     pub(super) const ALL: [Self; 18] = [
         Self::Playback,
         Self::Sound,
@@ -1847,8 +1853,21 @@ impl SettingsTab {
         Self::Advanced,
         Self::About,
     ];
+    #[cfg(target_os = "android")]
+    pub(super) const ALL: [Self; 9] = [
+        Self::Playback,
+        Self::Sound,
+        Self::Equalizer,
+        Self::Lyrics,
+        Self::Content,
+        Self::Appearance,
+        Self::Account,
+        Self::General,
+        Self::About,
+    ];
 
     /// The categories under their group's heading.
+    #[cfg(not(target_os = "android"))]
     fn groups() -> [(&'static str, &'static [Self]); 4] {
         use SettingsTab::*;
         [
@@ -1856,6 +1875,16 @@ impl SettingsTab {
             (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
             (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
+        ]
+    }
+    #[cfg(target_os = "android")]
+    fn groups() -> [(&'static str, &'static [Self]); 4] {
+        use SettingsTab::*;
+        [
+            (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Content]),
+            (tr!("settings-group-look"), &[Appearance]),
+            (tr!("settings-group-accounts"), &[Account]),
+            (tr!("settings-group-app"), &[General, About]),
         ]
     }
 
@@ -3815,7 +3844,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         // The row only senses hover, so it's no extra Tab stop: the pill is the one for
         // the keyboard and screen readers.
         let (mut copy, mut on_pill) = (false, false);
-        let row = setting_row_response(ui, &format!("ytm-rs {version}"), Some(tr!("settings-about-tagline")), 210.0, |ui| {
+        let row = setting_row_response(ui, &super::mobile::about_title(), Some(tr!("settings-about-tagline")), 210.0, |ui| {
             let p = pill(ui, tr!("settings-copy"), Some(icon::COPY), false);
             (copy, on_pill) = (p.clicked(), p.contains_pointer());
         });
@@ -3855,6 +3884,16 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         ] {
             divider(ui);
             setting_row(ui, title, Some(desc), |_| {});
+        }
+        #[cfg(target_os = "android")]
+        {
+            divider(ui);
+            setting_row(
+                ui,
+                "Credits",
+                Some("Built on grapedjuice/ytm-rs (by grapedjuice & contributors) and the Android port architecture by gabialonso/ytm-rs-android. Licensed under GPL-3.0."),
+                |_| {},
+            );
         }
     });
 }
@@ -4711,6 +4750,10 @@ pub(super) fn settings_card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
 /// A section of Settings: its heading, a line about it, and a card of rows. In a search
 /// it shows only the rows that match, and nothing at all if none do.
 pub(super) fn settings_section(ui: &mut Ui, title: &str, value: Option<&str>, note: Option<&str>, body: impl FnOnce(&mut Ui)) {
+    if super::mobile::hidden_setting(title) {
+        return;
+    }
+    super::mobile::divider_reset(ui);
     if !filtering() {
         // The page's own name, above its first card, is already in the header.
         if FILTER.with_borrow(|f| f.tab == title) {
@@ -4759,8 +4802,15 @@ pub(super) fn setting_row_wide(ui: &mut Ui, title: &str, desc: Option<&str>, con
 
 /// A settings row, and its hover response; `None` when a search leaves it out.
 fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w: f32, control: impl FnOnce(&mut Ui)) -> Option<egui::Response> {
-    if !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
+    if super::mobile::hidden_setting(title) || !filter_show(ui, &format!("{title} {}", desc.unwrap_or_default())) {
         return None;
+    }
+    if super::mobile::divider_due(ui) && !filtering() {
+        divider_line(ui);
+        ui.add_space(4.0);
+    }
+    if super::mobile::phone(ui.ctx()) {
+        return Some(super::mobile::setting_row(ui, title, desc, control));
     }
     let w = ui.available_width();
     // A control wider than its room (a long button label, in some languages) takes
@@ -4797,6 +4847,9 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
 }
 
 pub(super) fn divider(ui: &mut Ui) {
+    if super::mobile::divider_defer(ui) {
+        return;
+    }
     // A search has rows left out: each one it shows draws its own.
     if !filtering() {
         divider_line(ui);

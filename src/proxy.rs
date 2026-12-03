@@ -342,6 +342,7 @@ async fn relay_one(client: &mut TcpStream) -> anyhow::Result<()> {
 /// authenticated proxy asks for it in the window.) WebKitGTK goes by the desktop's
 /// proxy settings, which outside GNOME and KDE are usually none: it's told whichever
 /// proxy is in effect. `unbound`: no device-bound sessions (see `login::run`).
+#[cfg(not(target_os = "android"))]
 pub fn webview(b: wry::WebViewBuilder<'_>, unbound: bool) -> wry::WebViewBuilder<'_> {
     #[cfg(windows)]
     {

@@ -16,13 +16,28 @@ mod related;
 mod dev;
 mod dialogs;
 mod find;
+#[cfg(not(target_os = "android"))]
 mod hotkeys;
+#[cfg(target_os = "android")]
+mod hotkeys {
+    use std::path::Path;
+    pub(super) struct State;
+    impl State {
+        pub(super) fn new(_data_dir: &Path) -> Self { Self }
+        pub(super) fn capturing(&self) -> bool { false }
+    }
+    pub(super) fn poll(_app: &mut super::App, _ctx: &egui::Context, _frame: &eframe::Frame) {}
+    pub(super) fn capture_dialog(_app: &mut super::App, _ctx: &egui::Context) {}
+    pub(super) fn settings_section(_app: &mut super::App, _ui: &mut egui::Ui) {}
+}
 mod integrations;
 mod jam;
 mod karaoke;
 mod lists;
 mod lyric_prefs;
 mod mini;
+// The Android build held upright: the phone layout.
+mod mobile;
 mod notes;
 mod presence;
 mod nowplaying;
@@ -57,7 +72,7 @@ use std::time::Duration;
 
 use crossbeam_channel::Receiver;
 use egui::{Color32, Ui};
-use souvlaki::MediaControlEvent;
+use crate::media::MediaControlEvent;
 
 use crate::audio::{AudioEvent, AudioHandle};
 use crate::backend::{ArtistPage, Backend, Explore, Library, Req, Resp, SearchResults};
@@ -1289,15 +1304,16 @@ impl App {
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
             accent_source: AccentSource::from_key(&get("custom_accent").unwrap_or_default()),
             accent_controls: get("accent_controls").is_some_and(|v| v == "1"),
-            anim_bg: get("anim_bg").is_none_or(|v| v == "1"),
+            // Android: a still background and no frosted glass (those settings are hidden there).
+            anim_bg: !cfg!(target_os = "android") && get("anim_bg").is_none_or(|v| v == "1"),
             bg_speed: shell::load_factor(get("bg_speed"), shell::BG_SPEED),
             bg_brightness: shell::load_factor(get("bg_brightness"), shell::BG_BRIGHTNESS),
             anim_speed: shell::load_anim_speed(get("anim_speed")),
             flat_bg: get("flat_bg").is_some_and(|v| v == "1"),
             flat_color: get("flat_color").as_deref().and_then(crate::preset::hex),
-            glass_on: get("glass_on").is_none_or(|v| v == "1"),
+            glass_on: !cfg!(target_os = "android") && get("glass_on").is_none_or(|v| v == "1"),
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
-            reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
+            reactive_bg: !cfg!(target_os = "android") && get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
@@ -1832,6 +1848,9 @@ impl App {
     }
 
     fn bar_height(&self) -> f32 {
+        if let Some(h) = mobile::bar_height() {
+            return h;
+        }
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
     }
@@ -1871,23 +1890,16 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
-impl eframe::App for App {
-    /// With a window material, nothing under the pages but what they paint.
-    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
-            return [0.0; 4];
-        }
-        // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
-        let [r, g, b, _] = Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
-        [r, g, b, 1.0]
+impl App {
+    /// Everything `logic` does each frame but pacing: the player bookkeeping, replies,
+    /// integrations. `now` is egui's clock. The Android build also runs it while the
+    /// app has no window (screen off), when eframe runs no frames.
+    #[cfg_attr(not(target_os = "android"), allow(dead_code))]
+    pub fn tick(&mut self, ctx: &egui::Context, now: f64) {
+        self.tick_inner(ctx, now, None);
     }
 
-    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        pace::frame(ctx);
-        // Before anything is timed this frame: toasts and the recognize window expire here.
-        theme::set_anim_speed(ctx, self.anim_speed);
-        self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
-        let now = ctx.input(|i| i.time);
+    fn tick_inner(&mut self, ctx: &egui::Context, now: f64, frame: Option<&mut eframe::Frame>) {
         let focused = ctx.input(|i| i.focused);
         let refocused = window_refocused(&mut self.was_focused, focused);
         if refocused && self.ratings.refresh_if_stale(now) {
@@ -1904,7 +1916,9 @@ impl eframe::App for App {
         }
         self.skip_segments(ctx, now);
         self.keep_looping(ctx);
-        hotkeys::poll(self, ctx, frame);
+        if let Some(f) = frame.as_deref() {
+            hotkeys::poll(self, ctx, f);
+        }
         // System media controls and taskbar buttons follow the player however it changed.
         let playing = self.playing() || self.buffering;
         if let Some(m) = &mut self.media {
@@ -1938,7 +1952,7 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         transfer::poll(self, ctx, now);
-        let wayland = integrations::is_wayland(frame);
+        let wayland = frame.as_deref().is_some_and(integrations::is_wayland);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
         if crate::deeplink::take_show() {
             self.start_hidden = None;
@@ -1998,7 +2012,9 @@ impl eframe::App for App {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now);
-        self.tray_window(ctx, frame);
+        if let Some(f) = frame {
+            self.tray_window(ctx, f);
+        }
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
@@ -2054,7 +2070,8 @@ impl eframe::App for App {
         // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
         // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
-        if self.window_hidden {
+        if mobile::pace(self, ctx) {
+        } else if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
             if playing || self.buffering {
                 ctx.request_repaint_after(Duration::from_millis(250));
@@ -2069,6 +2086,27 @@ impl eframe::App for App {
         } else if playing || self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
+    }
+}
+
+impl eframe::App for App {
+    /// With a window material, nothing under the pages but what they paint.
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
+            return [0.0; 4];
+        }
+        // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
+        let [r, g, b, _] = Color32::from_rgba_unmultiplied(12, 12, 12, 180).to_normalized_gamma_f32();
+        [r, g, b, 1.0]
+    }
+
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        pace::frame(ctx);
+        // Before anything is timed this frame: toasts and the recognize window expire here.
+        theme::set_anim_speed(ctx, self.anim_speed);
+        self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
+        let now = ctx.input(|i| i.time);
+        self.tick_inner(ctx, now, Some(frame));
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
@@ -2188,7 +2226,8 @@ impl eframe::App for App {
         } else {
             shell::background(self, ui, screen, now);
         }
-        if !self.fullscreen && !covered {
+        let phone = mobile::phone(&ctx);
+        if !self.fullscreen && !covered && !phone {
             // The top of the window, down to the search box's row: what's on it comes after.
             titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
@@ -2196,12 +2235,14 @@ impl eframe::App for App {
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
-        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+        let over_np = (!self.fullscreen && !phone && np > 0.001).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !self.fullscreen {
+        if phone {
+            mobile::layout(self, ui, now, covered);
+        } else if !self.fullscreen {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -2250,7 +2291,7 @@ impl eframe::App for App {
         if self.fullscreen || covered {
             shell::sidebar_resize_settle(self, &ctx);
         }
-        if !self.fullscreen && !covered {
+        if !self.fullscreen && !covered && !phone {
             use crate::preset::SidebarStyle;
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.

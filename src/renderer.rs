@@ -63,6 +63,7 @@ pub fn api_name() -> &'static str {
     if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
 }
 
+#[cfg(not(target_os = "android"))]
 pub fn backends() -> wgpu::Backends {
     if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
 }
@@ -72,6 +73,7 @@ pub fn backends() -> wgpu::Backends {
 /// front, and eframe's keeps three window-sized images in flight. At a Retina window's
 /// size that was over 1.2 GB of video memory, which a Mac counts as the app's own; the
 /// UI needs neither.
+#[cfg(not(target_os = "android"))]
 pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let mut setup = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
     setup.instance_descriptor.backends = backends();
@@ -84,6 +86,13 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     }
 }
 
+/// No wgpu in the Android build: it draws with OpenGL.
+#[cfg(target_os = "android")]
+pub fn available() -> bool {
+    false
+}
+
+#[cfg(not(target_os = "android"))]
 pub fn available() -> bool {
     let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
     desc.backends = backends();

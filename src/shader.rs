@@ -113,6 +113,7 @@ void main() {
 "#;
 
 /// [`VERTEX`] and [`FRAGMENT`] in WGSL, for wgpu; keep the two in step.
+#[cfg(not(target_os = "android"))]
 const WGSL: &str = r#"
 struct U {
   blend: f32,
@@ -238,11 +239,103 @@ struct Gl {
     /// Uniform locations, looked up once: u_a, u_b, u_blend, u_time, u_intensity,
     /// u_scale, u_saturation, u_dim, u_resolution, u_contrast, u_dither, u_rotate, u_alpha.
     loc: [Option<glow::UniformLocation>; 13],
+    #[cfg(target_os = "android")]
+    still: Still,
+}
+
+/// A background that stopped moving (paused, no animation, the crossfade done), kept
+/// as drawn: on a phone the shader's noise over every pixel of the screen is most of
+/// what a frame costs the GPU, and the same picture is copied instead.
+#[cfg(target_os = "android")]
+#[derive(Default)]
+struct Still {
+    /// What the last whole-screen draw was: the uniforms, the art in use and the size.
+    last: Option<[u32; 13]>,
+    /// The copy, its size, and what it holds.
+    copy: Option<(glow::Framebuffer, glow::Texture, [i32; 2])>,
+    holds: Option<[u32; 13]>,
+    /// Bumped with each new art.
+    art: u32,
+}
+
+#[cfg(target_os = "android")]
+impl Still {
+    /// Draw the background through the copy, if it's the same as last frame's and the
+    /// whole of it shows. False: draw it directly.
+    unsafe fn paint(&mut self, gl: &glow::Context, key: [u32; 13], vp: egui::epaint::ViewportInPixels, full: bool, draw: impl Fn()) -> bool {
+        // Only whole-screen draws count: the pages' background, drawn under the bottom
+        // bar only while now playing covers them, is a few rows of pixels.
+        if !full {
+            return false;
+        }
+        let same = self.last == Some(key);
+        self.last = Some(key);
+        if !same {
+            return false;
+        }
+        unsafe {
+            let size = [vp.width_px, vp.height_px];
+            let target = |id: i32| std::num::NonZeroU32::new(id as u32).map(glow::NativeFramebuffer);
+            let (draw_fb, read_fb) = (target(gl.get_parameter_i32(glow::DRAW_FRAMEBUFFER_BINDING)), target(gl.get_parameter_i32(glow::READ_FRAMEBUFFER_BINDING)));
+            if self.copy.is_some_and(|c| c.2 != size) {
+                self.drop_copy(gl);
+            }
+            if self.copy.is_none() {
+                let (Ok(fb), Ok(tex)) = (gl.create_framebuffer(), gl.create_texture()) else { return false };
+                // The art stays bound where the shader samples it.
+                let art = std::num::NonZeroU32::new(gl.get_parameter_i32(glow::TEXTURE_BINDING_2D) as u32).map(glow::NativeTexture);
+                gl.bind_texture(glow::TEXTURE_2D, Some(tex));
+                gl.tex_storage_2d(glow::TEXTURE_2D, 1, glow::RGBA8, size[0], size[1]);
+                gl.bind_texture(glow::TEXTURE_2D, art);
+                gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fb));
+                gl.framebuffer_texture_2d(glow::FRAMEBUFFER, glow::COLOR_ATTACHMENT0, glow::TEXTURE_2D, Some(tex), 0);
+                let ok = gl.check_framebuffer_status(glow::FRAMEBUFFER) == glow::FRAMEBUFFER_COMPLETE;
+                gl.bind_framebuffer(glow::FRAMEBUFFER, draw_fb);
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read_fb);
+                self.copy = Some((fb, tex, size));
+                if !ok {
+                    self.drop_copy(gl);
+                    return false;
+                }
+            }
+            let (fb, ..) = self.copy.unwrap();
+            if self.holds != Some(key) {
+                // The same draw as on screen, into the copy: same size, same picture.
+                let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(fb));
+                gl.viewport(0, 0, size[0], size[1]);
+                gl.disable(glow::SCISSOR_TEST);
+                draw();
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, draw_fb);
+                gl.viewport(vp.left_px, vp.from_bottom_px, size[0], size[1]);
+                if scissor {
+                    gl.enable(glow::SCISSOR_TEST);
+                }
+                self.holds = Some(key);
+            }
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(fb));
+            let (x, y) = (vp.left_px, vp.from_bottom_px);
+            gl.blit_framebuffer(0, 0, size[0], size[1], x, y, x + size[0], y + size[1], glow::COLOR_BUFFER_BIT, glow::NEAREST);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, read_fb);
+        }
+        true
+    }
+
+    unsafe fn drop_copy(&mut self, gl: &glow::Context) {
+        if let Some((fb, tex, _)) = self.copy.take() {
+            unsafe {
+                gl.delete_framebuffer(fb);
+                gl.delete_texture(tex);
+            }
+        }
+        self.holds = None;
+    }
 }
 
 const UNIFORMS: [&str; 13] = ["u_a", "u_b", "u_blend", "u_time", "u_intensity", "u_scale", "u_saturation", "u_dim", "u_resolution", "u_contrast", "u_dither", "u_rotate", "u_alpha"];
 
 /// The wgpu side, kept in egui-wgpu's callback resources.
+#[cfg(not(target_os = "android"))]
 struct Wgpu {
     pipeline: wgpu::RenderPipeline,
     tex: [wgpu::Texture; 2],
@@ -255,6 +348,7 @@ struct Wgpu {
     cur: usize,
 }
 
+#[cfg(not(target_os = "android"))]
 struct WgpuDraw {
     uniforms: wgpu::Buffer,
     /// Bind group `i` samples `tex[i]` as the current art and the other as the previous.
@@ -262,6 +356,7 @@ struct WgpuDraw {
 }
 
 /// More than the background is ever drawn in one frame.
+#[cfg(not(target_os = "android"))]
 const WGPU_DRAWS: usize = 8;
 
 #[derive(Clone)]
@@ -271,10 +366,12 @@ pub struct Background {
     /// A video's picture, replacing the current art with no crossfade.
     live: Arc<Mutex<Option<Art>>>,
     /// Drawn through wgpu, whose state lives with the renderer (`gl` stays empty).
+    #[cfg_attr(target_os = "android", allow(dead_code))]
     wgpu: bool,
 }
 
 impl Background {
+    #[cfg(not(target_os = "android"))]
     pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
@@ -418,7 +515,15 @@ impl Background {
             let tex = [mk()?, mk()?];
             let loc = UNIFORMS.map(|n| gl.get_uniform_location(program, n));
             let this = Self {
-                gl: Arc::new(Mutex::new(Some(Gl { program, vao, tex, cur: 0, loc }))),
+                gl: Arc::new(Mutex::new(Some(Gl {
+                    program,
+                    vao,
+                    tex,
+                    cur: 0,
+                    loc,
+                    #[cfg(target_os = "android")]
+                    still: Still::default(),
+                }))),
                 pending: Default::default(),
                 live: Default::default(),
                 wgpu: false,
@@ -443,6 +548,7 @@ impl Background {
     }
 
     pub fn paint(&self, painter: &egui::Painter, rect: egui::Rect, p: Params) {
+        #[cfg(not(target_os = "android"))]
         if self.wgpu {
             painter.add(eframe::egui_wgpu::Callback::new_paint_callback(rect, WgpuPaint { pending: self.pending.clone(), live: self.live.clone(), rect, p, draw: Default::default() }));
             return;
@@ -457,9 +563,17 @@ impl Background {
                     // New art goes into the other slot; the app animates `blend` 0→1.
                     s.cur ^= 1;
                     upload(gl, s.tex[s.cur], &art);
+                    #[cfg(target_os = "android")]
+                    {
+                        s.still.art = s.still.art.wrapping_add(1);
+                    }
                 }
                 if let Some(art) = live.lock().unwrap().take() {
                     upload(gl, s.tex[s.cur], &art);
+                    #[cfg(target_os = "android")]
+                    {
+                        s.still.art = s.still.art.wrapping_add(1);
+                    }
                 }
                 gl.use_program(Some(s.program));
                 gl.bind_vertex_array(Some(s.vao));
@@ -483,6 +597,16 @@ impl Background {
                 gl.uniform_1_f32(alpha.as_ref(), p.alpha);
                 let vp = info.viewport_in_pixels();
                 gl.uniform_2_f32(resolution.as_ref(), vp.width_px as f32, vp.height_px as f32);
+                #[cfg(target_os = "android")]
+                {
+                    let k = [p.blend, p.time, p.intensity, p.scale, p.saturation, p.dim, p.contrast, p.dither, p.rotate, p.alpha].map(f32::to_bits);
+                    let key = [k[0], k[1], k[2], k[3], k[4], k[5], k[6], k[7], k[8], k[9], s.still.art, vp.width_px as u32, vp.height_px as u32];
+                    let clip = info.clip_rect_in_pixels();
+                    let full = clip.left_px <= vp.left_px && clip.from_bottom_px <= vp.from_bottom_px && clip.width_px >= vp.width_px && clip.height_px >= vp.height_px;
+                    if s.still.paint(gl, key, vp, full, || gl.draw_arrays(glow::TRIANGLES, 0, 3)) {
+                        return;
+                    }
+                }
                 gl.draw_arrays(glow::TRIANGLES, 0, 3);
             }
         });
@@ -494,6 +618,11 @@ impl Background {
             unsafe {
                 gl.delete_program(s.program);
                 gl.delete_vertex_array(s.vao);
+                #[cfg(target_os = "android")]
+                {
+                    let mut still = s.still;
+                    still.drop_copy(gl);
+                }
                 for t in s.tex {
                     gl.delete_texture(t);
                 }
@@ -502,6 +631,7 @@ impl Background {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 struct WgpuPaint {
     pending: Arc<Mutex<Option<Art>>>,
     live: Arc<Mutex<Option<Art>>>,
@@ -511,6 +641,7 @@ struct WgpuPaint {
     draw: std::sync::atomic::AtomicUsize,
 }
 
+#[cfg(not(target_os = "android"))]
 impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
     fn prepare(
         &self,
@@ -548,6 +679,7 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
     }
 }
 
+#[cfg(not(target_os = "android"))]
 fn upload_wgpu(queue: &wgpu::Queue, tex: &wgpu::Texture, art: &Art) {
     queue.write_texture(
         wgpu::TexelCopyTextureInfo { texture: tex, mip_level: 0, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },

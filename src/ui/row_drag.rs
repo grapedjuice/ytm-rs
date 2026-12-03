@@ -110,7 +110,7 @@ fn grip_track(ui: &mut Ui, drag: &mut Option<RowDrag>, list: Id, i: usize, t: &T
 /// to what was under it the frame before, so the grips have to be gone before a finger
 /// comes down: one there would take the swipe, and the list wouldn't scroll (#190).
 fn finger(ui: &Ui) -> bool {
-    ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
+    super::mobile::phone(ui.ctx()) || ui.data(|d| d.get_temp::<bool>(finger_id())).unwrap_or(false)
 }
 
 fn finger_id() -> Id {

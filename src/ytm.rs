@@ -3158,6 +3158,27 @@ mod tests {
     }
 
     #[test]
+    fn a_playlist_just_created_has_no_contents_until_its_page_has_a_header() {
+        // Trimmed from a playlist's page asked for right after it was created (December 2026):
+        // no contents at all, which `playlist_start` reads as `NoPlaylist`, so it's asked for
+        // again (#641).
+        let fresh = json!({
+            "microformat": {"microformatDataRenderer": {"noindex": true}},
+            "responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "1"}]}]},
+        });
+        assert!(parse_playlist(&fresh, "PLx").is_none() && fresh["contents"].is_null());
+        // A moment later it has a header, and no songs yet: that loads, so a new empty
+        // playlist opens without waiting.
+        let listed = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {
+                "title": {"runs": [{"text": "New playlist"}]}
+            }}]}}}}]
+        }}});
+        let (p, token, _) = parse_playlist(&listed, "PLx").unwrap();
+        assert!(p.tracks.is_empty() && token.is_none());
+    }
+
+    #[test]
     fn revoked_session_reads_as_logged_out() {
         // Trimmed from Liked Music as answered to a revoked session (October 2026).
         let v = json!({

@@ -1523,7 +1523,9 @@ fn pill_credit(app: &App) -> Option<crate::lyrics::UnisonCredit> {
         return None;
     }
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
+    let timing = super::lyrics_time::LyricTiming::of(lyrics);
+    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word)
+        + super::lyrics_time::video_shift(app, id, timing);
     credit_due(app, lyrics, pos - off, off).and(lyrics.unison.clone())
 }
 
@@ -1579,16 +1581,6 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
-    let playing = app.playing();
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
-    let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
-    let t_ms = (t * 1000.0) as i32;
-    let has_line = lyrics.lines.iter().any(|l| !l.instrumental && !l.text.trim().is_empty() && l.start <= t_ms);
-    if !has_line {
-        app.mini.pill_lyric_live = false;
-        return;
-    }
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1606,7 +1598,18 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         // last line, and the lyrics must carry their attribution here too.
         app.mini.pill_lyric_lines = Some(lyrics.clone());
     }
-    let full = app.mini.pill_lyric_lines.as_ref().expect("the pill's lyrics were cached above");
+    let id = id.clone();
+    let full = app.mini.pill_lyric_lines.take().expect("the pill's lyrics were cached above");
+    let timing = super::lyrics_time::LyricTiming::of(&full);
+    let playing = app.playing();
+    let t = super::lyrics_time::lyric_time(app, &id, timing, now);
+    let t_ms = (t * 1000.0) as i32;
+    let has_line = full.lines.iter().any(|l| !l.instrumental && !l.text.trim().is_empty() && l.start <= t_ms);
+    if !has_line {
+        app.mini.pill_lyric_lines = Some(full);
+        app.mini.pill_lyric_live = false;
+        return;
+    }
     let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
     let band_h = ui.ctx().animate_value_with_time(egui::Id::unique(("pill-lyric-band", key)), target_h, 0.2);
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
@@ -1614,7 +1617,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     line_ui.set_clip_rect(band.intersect(area).intersect(clip));
     let lucid = crate::preset::get("lucid");
     let frame = super::karaoke::Frame {
-        lyrics: full,
+        lyrics: &full,
         key,
         roman: Vec::new(),
         trans: Vec::new(),
@@ -1651,6 +1654,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     if out.animating {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
     }
+    app.mini.pill_lyric_lines = Some(full);
     app.mini.pill_lyric_live = true;
 }
 
@@ -1691,14 +1695,15 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         // last line, and the lyrics must carry their attribution here too.
         app.mini.lyric_lines = Some(lyrics.clone());
     }
-    let full = app.mini.lyric_lines.as_ref().expect("the lyrics were cached above");
+    let id = id.clone();
+    let full = app.mini.lyric_lines.take().expect("the lyrics were cached above");
+    let timing = super::lyrics_time::LyricTiming::of(&full);
     let playing = app.playing();
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
-    let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
-    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
-    let t = pos - off;
+    let t = super::lyrics_time::lyric_time(app, &id, timing, now);
+    let off = app.lyric_prefs.offset(&id, timing.provider, timing.sync == crate::lyrics::Sync::Word)
+        + super::lyrics_time::video_shift(app, &id, timing);
     // Unison's credit gets its turn before a crossfade can take the song away.
-    let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
+    let t = credit_due(app, &full, t, off).map_or(t, |end| t.max(end + 0.05));
     // The whole lyrics are fed to the renderer, so its normal scroll runs between lines.
     // With the chrome showing, the band is only the line being sung: the next line rolls
     // through during the transition, but at rest only the active line is in the card. With
@@ -1711,7 +1716,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area));
     let frame = super::karaoke::Frame {
-        lyrics: full,
+        lyrics: &full,
         key,
         roman: Vec::new(),
         trans: Vec::new(),
@@ -1748,13 +1753,14 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     if let Some(s) = out.seek {
         // A line clicked in the card seeks like one in Now playing: leave any reader
         // scrolling behind, and put the line's time on the player's clock.
-        let at = s + app.lyric_prefs.offset(id, full.provider, full.sync == crate::lyrics::Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
+        let at = super::lyrics_time::seek_time(app, &id, timing, s);
         app.mini.lyric_view.resume();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
     if out.animating {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
     }
+    app.mini.lyric_lines = Some(full);
 }
 
 /// The pill's card: where it's playing from, the cover, song details and rating controls,

@@ -47,14 +47,14 @@ player-nothing-playing = 沒有在播放
 player-full-window = 全視窗
 player-more = 更多
 player-less = 更少
-player-volume-level = 音量 { $percent}%
+player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
 player-pitch-semitones =
     { $count ->
         [one] { $pitch } 個半音
        *[other] { $pitch } 個半音
     }
-player-reverb-amount = 殘響 { $percent}%
+player-reverb-amount = 殘響 { $percent }%
 player-playing-playlist = 來自播放清單
 player-playing-album = 來自專輯
 player-playing-artist = 來自藝人

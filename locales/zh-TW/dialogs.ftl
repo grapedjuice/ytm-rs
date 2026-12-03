@@ -18,7 +18,7 @@ dialog-visibility = 可見性
 dialog-private = 私人
 dialog-unlisted = 不公開
 dialog-public = 公開
-dialog-visibility-prompt = 維持不變。請選擇一個選項以決定誰可以看到它。
+dialog-visibility-prompt = 尚未變更。請選擇誰可以看到它。
 dialog-turn-off = 關閉
 dialog-stop-collaboration = 關閉協作？
 dialog-stop-collaboration-desc = 協作者將從播放清單中移除，但他們新增的歌曲會保留。
@@ -27,15 +27,15 @@ dialog-collaboration-allow-private = 協作者可以新增歌曲。這會將此�
 dialog-new-collaborators = 允許新協作者
 dialog-new-collaborators-desc = 關閉後，新使用者將無法透過此連結加入。
 dialog-copy-invite = 複製邀請連結
-dialog-invite-copied = 已複製邀請連結。任何取得此連結的人都可以新增歌曲。
+dialog-invite-copied = 已複製邀請連結。取得連結的人都可以新增歌曲。
 dialog-invite-instructions = 將連結傳送給你想邀請的人。他們將透過 YouTube Music 加入。
 dialog-invites-off = 新協作者無法加入。請開啟「允許新協作者」以取得邀請連結。
 dialog-collaborators = 協作者
 dialog-no-collaborators = 尚未有人加入。
-dialog-no-credits = YouTube Music 沒有這首的製作名單。只有歌曲有，影片沒有。
+dialog-no-credits = YouTube Music 沒有這個項目的製作名單。只有歌曲有，影片沒有。
 dialog-credits-failed = 無法載入製作名單。
-dialog-delete-playlist-body = 「{ $title }」將從您的媒體庫中移除。此操作無法復原。
-dialog-delete-upload-body = 「{ $title }」將從您上傳的音樂中刪除。此操作無法復原。
+dialog-delete-playlist-body = 「{ $title }」將從你的媒體庫中移除。此操作無法復原。
+dialog-delete-upload-body = 「{ $title }」將從你上傳的音樂中刪除。此操作無法復原。
 dialog-download-count = 下載 ({ $count })
 dialog-edit-playlist = 編輯播放清單
 dialog-picture = 圖片
@@ -47,6 +47,7 @@ dialog-add-duplicates-title = 已在播放清單中
 dialog-add-duplicates-some = 部分歌曲已在「{ $title }」中。仍要加入嗎？
 dialog-add-duplicates-body =
     { $count ->
+        [one] 「{ $songs }」已在「{ $title }」中。仍要加入嗎？
        *[other] { $more ->
             [0] 這 { $count } 首歌曲已在「{ $title }」中：{ $songs }。仍要加入嗎？
            *[other] 這 { $count } 首歌曲已在「{ $title }」中：{ $songs } 等另 { $more } 首。仍要加入嗎？

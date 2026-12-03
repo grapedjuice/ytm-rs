@@ -20,7 +20,7 @@ player-loading-related = 正在載入相關內容…
 player-no-related = 這首歌沒有相關內容
 player-related-load-failed = 無法載入相關音樂
 player-no-lyrics = 沒有歌詞
-player-video-lyrics = 歌詞是跟著歌曲走的：請切換到歌曲
+player-video-lyrics = 歌詞是跟著歌曲走的：請切換到歌曲模式
 player-loading-lyrics = 正在載入歌詞…
 player-resume-autoscroll = 繼續自動捲動
 player-lyrics-unsynced = 這些歌詞沒有對時
@@ -47,14 +47,10 @@ player-nothing-playing = 沒有在播放
 player-full-window = 全視窗
 player-more = 更多
 player-less = 更少
-player-volume-level = 音量 { $percent}%
+player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
-player-pitch-semitones =
-    { $count ->
-        [one] { $pitch } 個半音
-       *[other] { $pitch } 個半音
-    }
-player-reverb-amount = 殘響 { $percent}%
+player-pitch-semitones = { $pitch } 個半音
+player-reverb-amount = 殘響 { $percent }%
 player-playing-playlist = 來自播放清單
 player-playing-album = 來自專輯
 player-playing-artist = 來自藝人
@@ -78,4 +74,4 @@ player-go-to-artist = 前往藝人
 player-sleep-timer = 睡眠定時器
 player-sleep-off = 關閉
 player-sleep-minutes = { $minutes } 分鐘
-player-sleep-song-end = 在歌曲結束時
+player-sleep-song-end = 歌曲結束時

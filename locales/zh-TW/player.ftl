@@ -49,7 +49,7 @@ player-more = 更多
 player-less = 更少
 player-volume-level = 音量 { $percent }%
 player-speed-pitch-details = { $name } · { $details }
-player-pitch-semitones = player-pitch-semitones = { $pitch } 個半音
+player-pitch-semitones = { $pitch } 個半音
 player-reverb-amount = 殘響 { $percent }%
 player-playing-playlist = 來自播放清單
 player-playing-album = 來自專輯

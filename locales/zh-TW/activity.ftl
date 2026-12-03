@@ -8,10 +8,7 @@ status-keeping-awake = 正在播放音樂
 status-removed-queue = 已從佇列中刪除
 status-cleared-queue = 已清除佇列
 status-removed-playlist = 已從播放清單中刪除
-status-not-added-duplicates =
-    { $count ->
-       *[other] 未加入：這些歌曲已在「{ $title }」中
-    }
+status-not-added-duplicates = 未加入：已在「{ $title }」中
 status-playlist-deleted = 播放清單已刪除
 status-added-liked = 已加入喜歡的音樂
 status-sign-in-like = 登入以按讚歌曲
@@ -23,11 +20,11 @@ status-sign-in-subscribe = 登入以訂閱
 status-sign-in-upload = 登入以上傳音樂
 status-upload-formats = YouTube Music 只接受 MP3、M4A、FLAC、OGG 和 WMA 格式
 status-uploading = 正在上傳曲目：{ $count }…
-status-liking = 正在將 { $count } 首歌曲標為喜歡
+status-liking = 正在將 { $count } 首歌曲標為喜歡…
 status-downloading = 正在下載「{ $title }」
 status-downloaded = 已下載「{ $title }」
 status-playlist-loading = 播放清單仍在載入中。請稍後再試。
-status-playlist-reload = YouTube Music 沒有提供這些歌曲在播放清單中的位置。請重新載入並稍後再試
+status-playlist-reload = YouTube Music 沒有提供這些歌曲在播放清單中的位置。請重新載入並稍後再試。
 status-queue-changed = 佇列已經變更，無法復原
 status-video-unavailable = 無法顯示這部影片
 status-upload-deleted = 已從你的上傳內容中刪除

@@ -151,7 +151,7 @@ fn start_with(app: &mut App, code: String) {
 
 pub fn join(app: &mut App, code: &str) {
     let Some(code) = crate::jam::normalize_code(code) else {
-        app.jam.error = Some(crate::tr!("jam-code-format").into());
+        app.jam.error = Some(crate::tr!("jam-code-length.eight-character").into());
         return;
     };
     if app.jam.conn.as_ref().is_some_and(|c| c.code == code) {

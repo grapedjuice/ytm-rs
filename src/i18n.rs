@@ -238,7 +238,15 @@ mod tests {
                         }
                         let rest = &src[i + 5..];
                         let id = &rest[..rest.find('"').unwrap()];
-                        out.push((id.to_owned(), p.display().to_string()));
+                        // Fluent attributes belong to their parent message in the catalog.
+                        let message = if let Some((message, _)) = id.split_once('.') {
+                            LOCALES.lookup_single_language::<&str>(&english(), id, None)
+                                .unwrap_or_else(|error| panic!("{}: {id}: {error}", p.display()));
+                            message
+                        } else {
+                            id
+                        };
+                        out.push((message.to_owned(), p.display().to_string()));
                     }
                 }
             }

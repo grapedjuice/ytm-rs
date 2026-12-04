@@ -1078,9 +1078,12 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
 }
 
 /// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
-pub fn delete(video_id: &str) -> anyhow::Result<PathBuf> {
+/// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
+pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let path = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()).ok_or_else(|| anyhow::anyhow!("not downloaded"))?;
+    let Some(path) = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()) else {
+        return Ok(None);
+    };
     match std::fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -1095,7 +1098,7 @@ pub fn delete(video_id: &str) -> anyhow::Result<PathBuf> {
         st.relink();
     }
     write_index();
-    Ok(path)
+    Ok(Some(path))
 }
 
 /// "Artists - Title", safe as a Windows file name.
@@ -1487,6 +1490,16 @@ mod tests {
             assert!(playback_file(&vc.id, allow_song, false).is_some_and(|f| f.song.is_none()));
         }
         assert!(open(&vc.id).is_some());
+
+        // Deleted, a song goes off disk, out of the index and out of the lists.
+        assert_eq!(delete("b").unwrap(), Some(b.clone()));
+        assert!(!b.exists());
+        assert_eq!(path("b"), None);
+        assert!(!is_listed(&song("b", "Same")));
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert!(!written.contains_key("b") && written.contains_key("a"));
+        // Nothing left to delete the second time.
+        assert_eq!(delete("b").unwrap(), None);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

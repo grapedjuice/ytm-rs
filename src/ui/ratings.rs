@@ -250,7 +250,7 @@ pub(super) fn unlike_hint(ui: &Ui, response: &Response) {
     let left = (anchor.center().x - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left() + 4.0);
     let top = (anchor.top() - size.y - 4.0).max(screen.top() + 4.0);
     let rect = Rect::from_min_size(pos2(left, top), size);
-    painter.rect_filled(rect, 7.0, theme::menu_fill_solid());
+    painter.rect_filled(rect, theme::corner(7.0), theme::menu_fill_solid());
     painter.galley(rect.min + vec2(8.0, 4.0), g, text);
     ctx.move_to_top(layer);
 }

@@ -497,7 +497,7 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
     let art = egui::Rect::from_min_size(row.min, vec2(88.0, 88.0));
     match change {
         Some(NewCover::Picked(uri, jpeg)) => {
-            egui::Image::from_bytes(uri.clone(), egui::load::Bytes::Shared(jpeg.clone())).corner_radius(8).paint_at(ui, art);
+            egui::Image::from_bytes(uri.clone(), egui::load::Bytes::Shared(jpeg.clone())).corner_radius(theme::corner(8.0)).paint_at(ui, art);
         }
         // YouTube Music picks its own once Save is done; until then, no picture.
         Some(NewCover::Removed) => widgets::paint_cover(ui, art, &[], 8.0, 1.0),
@@ -554,8 +554,8 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
     );
     let focus = theme::anim_bool(ui.ctx(), resp.id.with("focus"), resp.has_focus(), 0.15);
     ui.painter().set(bg, egui::Shape::Vec(vec![
-        egui::Shape::rect_filled(rect, 10.0, theme::glass(0.08 + 0.03 * focus)),
-        egui::Shape::rect_stroke(rect, 10.0, egui::Stroke::new(1.0, theme::glass(0.06 + 0.18 * focus)), egui::StrokeKind::Inside),
+        egui::Shape::rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.03 * focus)),
+        egui::Shape::rect_stroke(rect, theme::corner(10.0), egui::Stroke::new(1.0, theme::glass(0.06 + 0.18 * focus)), egui::StrokeKind::Inside),
     ]));
     resp
 }
@@ -564,7 +564,7 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
 fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
     use egui::{Sense, vec2};
     let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
-    ui.painter().rect_filled(track, 10.0, theme::glass(0.08));
+    ui.painter().rect_filled(track, theme::corner(10.0), theme::glass(0.08));
     let options = [("PRIVATE", crate::tr!("dialog-private")), ("UNLISTED", crate::tr!("dialog-unlisted")), ("PUBLIC", crate::tr!("dialog-public"))];
     let w = (track.width() - 6.0) / options.len() as f32;
     for (i, (value, label)) in options.into_iter().enumerate() {
@@ -574,7 +574,7 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.15);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
         let fill = theme::lerp_color(theme::glass(0.06 * h), theme::text(), s);
-        if fill.a() > 0 { ui.painter().rect_filled(r, 8.0, fill); }
+        if fill.a() > 0 { ui.painter().rect_filled(r, theme::corner(8.0), fill); }
         let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.7 + 0.3 * h), theme::on_text(), s);
         ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
         if resp.clicked() {
@@ -742,12 +742,12 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-    if h > 0.0 { ui.painter().rect_filled(rect, 10.0, theme::glass(0.08 * h)); }
+    if h > 0.0 { ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 * h)); }
     let art = egui::Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
     match (thumbs, glyph) {
-        (Some(t), _) => widgets::paint_cover(ui, art, t, 6.0, 1.0),
+        (Some(t), _) => widgets::paint_cover(ui, art, t, theme::corner(6.0), 1.0),
         (None, Some(g)) => {
-            ui.painter().rect_filled(art, 6.0, theme::glass_panel(0.1));
+            ui.painter().rect_filled(art, theme::corner(6.0), theme::glass_panel(0.1));
             widgets::icon_at(ui, art.center(), g, 18.0, theme::text());
         }
         _ => {}

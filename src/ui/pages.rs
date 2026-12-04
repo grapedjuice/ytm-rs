@@ -2311,6 +2311,9 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
         SettingsTab::Shortcuts => {
+            settings_section(ui, tab.label(), None, None, |ui| {
+                super::hotkeys::settings_rows(app, ui, &[crate::hotkeys::Cmd::OpenSettings]);
+            });
             super::hotkeys::settings_section(app, ui);
             settings_shortcuts(ui);
         }
@@ -3808,9 +3811,9 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Keyboard shortcuts.
+/// The fixed in-window shortcuts, below the editable ones.
 fn settings_shortcuts(ui: &mut Ui) {
-    settings_section(ui, tr!("settings-keyboard-shortcuts"), None, None, |ui| {
+    settings_section(ui, tr!("settings-other-keyboard-shortcuts"), None, None, |ui| {
         let keys: &[(&str, &[&str])] = &[
             (tr!("settings-play-pause"), &[tr!("settings-space")]),
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),

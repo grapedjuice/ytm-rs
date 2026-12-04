@@ -376,6 +376,30 @@ impl App {
                     self.reload_downloads();
                 }
             }
+            Resp::Deleted { id, title, path } => {
+                if let Some(path) = &path {
+                    log::info!("deleted {}", path.display());
+                    self.toast(crate::tr!("status-deleted", title = title.as_str()));
+                }
+                self.all_downloaded.clear();
+
+                if let Some(list) = &mut self.downloads
+                    && let Some(i) = list.iter().position(|t| t.id == id)
+                {
+                    list.remove(i);
+
+                    if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
+                        // the deleted row drops out; the picks below it move up with their songs
+                        let shift = |r: usize| match r {
+                            r if r == i => None,
+                            r if r > i => Some(r - 1),
+                            r => Some(r),
+                        };
+                        self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
+                        self.selection.anchor = self.selection.anchor.and_then(shift);
+                    }
+                }
+            }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, count, kept } => {

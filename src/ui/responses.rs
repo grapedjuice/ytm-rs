@@ -1140,8 +1140,8 @@ impl App {
     }
 
     /// A request failed: what waited for it stops waiting, and the error shows. `load`: the
-    /// load it was for (`Backend::request_load`). Only the page's own load fails the page:
-    /// not another request, nor a slow one for a page left meanwhile.
+    /// load it was for (`Backend::request_load`), if a page's: a slow one for a page left
+    /// meanwhile doesn't fail the page shown.
     fn on_error(&mut self, e: String, load: Option<u64>, offline: bool) {
         if let Some(Dialog::Collaborate { info, busy, .. }) = &mut self.dialog {
             *busy = false;
@@ -1170,11 +1170,12 @@ impl App {
     }
 }
 
-/// Which waits a failed request ends: the page shown's, and Home's. `load` is the load it
-/// was asked for (None: no page waits for it), `page` the page shown's load, `home` the
-/// last Home request's; that one is the page's too while Home is shown.
+/// Which waits a failed request ends: the page shown's, and Home's. `load` is the page
+/// load it was asked for, `page` the page shown's load, `home` the last Home request's;
+/// that one is the page's too while Home is shown. One asked for without a load (a page
+/// asked for again on a sign-in or a setting, an action) ends both, as any error did.
 fn ends_waits(load: Option<u64>, page: u64, home: u64, on_home: bool) -> (bool, bool) {
-    let Some(load) = load else { return (false, false) };
+    let Some(load) = load else { return (true, true) };
     let home = load == home;
     (load == page || (home && on_home), home)
 }
@@ -1189,8 +1190,8 @@ mod ends_waits_tests {
         assert_eq!(ends_waits(Some(5), 5, 3, false), (true, false));
         // A slow load for a page left meanwhile: the page shown keeps waiting for its own.
         assert_eq!(ends_waits(Some(4), 5, 3, false), (false, false));
-        // Not a page's load at all (an action, a list's songs): it only shows the error.
-        assert_eq!(ends_waits(None, 5, 3, false), (false, false));
+        // Without a load (asked for again on a sign-in, say): it may be the page's own.
+        assert_eq!(ends_waits(None, 5, 3, false), (true, true));
         // Home's own request stops Home's wait wherever you are, and fails Home if shown.
         assert_eq!(ends_waits(Some(3), 5, 3, false), (false, true));
         assert_eq!(ends_waits(Some(3), 5, 3, true), (true, true));

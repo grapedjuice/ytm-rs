@@ -27,8 +27,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 set=$tmp/ytm-rs.iconset
 mkdir "$set"
-for spec in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x 128:128x128 256:128x128@2x 256:256x256; do
-    sips -z "${spec%%:*}" "${spec%%:*}" "$icon" --out "$set/icon_${spec#*:}.png" >/dev/null
+for spec in 16:13:16x16 32:26:16x16@2x 32:26:32x32 64:52:32x32@2x 128:104:128x128 256:208:128x128@2x 256:208:256x256; do
+    size=${spec%%:*}
+    rest=${spec#*:}
+    inner=${rest%%:*}
+    dst="$set/icon_${rest#*:}.png"
+    sips -z "$inner" "$inner" "$icon" --out "$dst" >/dev/null
+    sips -p "$size" "$size" "$dst" --out "$dst" >/dev/null
 done
 iconutil -c icns "$set" -o "$app/Contents/Resources/ytm-rs.icns"
 

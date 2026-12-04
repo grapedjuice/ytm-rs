@@ -79,7 +79,15 @@ impl Variant {
     }
 
     pub fn icon_data(&self) -> Option<egui::IconData> {
-        let img = self.rgba(256)?;
+        let img = if cfg!(target_os = "macos") {
+            // macOS Dock icons leave ~10% transparent padding around the art.
+            let inner = self.rgba(208)?;
+            let mut canvas = image::RgbaImage::new(256, 256);
+            image::imageops::replace(&mut canvas, &inner, 24, 24);
+            canvas
+        } else {
+            self.rgba(256)?
+        };
         Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })
     }
 }
@@ -735,5 +743,17 @@ mod tests {
         assert_eq!(w(v.png(50)), 64);
         assert_eq!(w(v.png(300)), 256);
         assert_eq!(get("nonsense").id, CLASSIC);
+    }
+
+    #[test]
+    fn icon_data_size_and_padding() {
+        let icon = get(CLASSIC).icon_data().unwrap();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        let alpha_at = |x: u32, y: u32| icon.rgba[((y * icon.width + x) * 4 + 3) as usize];
+        assert!(alpha_at(128, 128) > 0);
+        if cfg!(target_os = "macos") {
+            assert_eq!(alpha_at(0, 0), 0);
+            assert_eq!(alpha_at(20, 128), 0);
+        }
     }
 }

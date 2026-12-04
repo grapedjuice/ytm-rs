@@ -8,6 +8,7 @@
 
 use std::path::{Path, PathBuf};
 
+#[derive(Clone, Copy)]
 pub struct Variant {
     pub id: &'static str,
     /// Its name in the app's language; looked up when shown, once the language is picked.
@@ -17,18 +18,23 @@ pub struct Variant {
     /// A 128 px square of it filled to the edges, for a badge cut to a circle (Discord's
     /// card): the website serves the same file, at [`Variant::badge_url`].
     pub badge: &'static [u8],
+    /// An ICO like `ico` for the window and taskbar while music plays, for an icon that has one.
+    playing: Option<&'static [u8]>,
 }
 
 macro_rules! variant {
     ($id:literal, $label:expr) => {
-        Variant { id: $id, label: $label, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: include_bytes!(concat!("../site/badge/", $id, ".png")) }
+        Variant { id: $id, label: $label, ico: include_bytes!(concat!("../assets/icon/variants/", $id, ".ico")), badge: include_bytes!(concat!("../site/badge/", $id, ".png")), playing: None }
+    };
+    ($id:literal, $label:expr, playing) => {
+        Variant { playing: Some(include_bytes!(concat!("../assets/icon/variants/", $id, "-playing.ico"))), ..variant!($id, $label) }
     };
 }
 
 pub const CLASSIC: &str = "classic";
 
 pub static ALL: &[Variant] = &[
-    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png") },
+    Variant { id: CLASSIC, label: || crate::tr!("settings-app-icon-classic"), ico: include_bytes!("../assets/icon/icon.ico"), badge: include_bytes!("../site/badge/classic.png"), playing: None },
     variant!("official", || "YT Music"),
     variant!("smilering", || crate::tr!("settings-app-icon-smile-ring")),
     variant!("gear", || crate::tr!("settings-app-icon-rust-gear")),
@@ -38,7 +44,8 @@ pub static ALL: &[Variant] = &[
     variant!("duet", || crate::tr!("settings-app-icon-duet")),
     variant!("kawarp", || crate::tr!("settings-app-icon-warp")),
     variant!("fluent", || "Fluent"),
-    variant!("ripe", || crate::tr!("settings-app-icon-ripe")),
+    // Sound bars in the ring while music plays.
+    variant!("ripe", || crate::tr!("settings-app-icon-ripe"), playing),
 ];
 
 /// Where the website serves the icons' badges (`site/badge`).
@@ -55,6 +62,19 @@ impl Variant {
 
     pub fn badge_url(&self) -> String {
         format!("{BADGE_BASE}{}.png", self.id)
+    }
+
+    /// This icon as the window and taskbar show it: its art for while music plays, if it has
+    /// any and `playing`.
+    pub fn shown(&self, playing: bool) -> Self {
+        match self.playing {
+            Some(ico) if playing => Self { ico, ..*self },
+            _ => *self,
+        }
+    }
+
+    pub fn has_playing_art(&self) -> bool {
+        self.playing.is_some()
     }
 
     /// The icon whose badge is at `url`.
@@ -718,7 +738,8 @@ mod tests {
 
     #[test]
     fn every_icon_has_every_size() {
-        for v in ALL {
+        // Art for while music plays included.
+        for v in ALL.iter().flat_map(|v| [*v, v.shown(true)]) {
             let sizes: Vec<u32> = ico_entries(v.ico).iter().map(|(w, _)| *w).collect();
             assert!(sizes.contains(&16) && sizes.contains(&32) && sizes.contains(&256), "{}: {sizes:?}", v.id);
             for size in [16, 24, 32, 56, 256] {
@@ -736,5 +757,14 @@ mod tests {
         assert_eq!(w(v.png(50)), 64);
         assert_eq!(w(v.png(300)), 256);
         assert_eq!(get("nonsense").id, CLASSIC);
+    }
+
+    #[test]
+    fn art_for_while_playing_shows_only_then() {
+        for v in ALL {
+            assert_eq!(v.shown(false).png(32), v.png(32), "{}", v.id);
+            assert_eq!(v.shown(true).png(32) != v.png(32), v.has_playing_art(), "{}", v.id);
+        }
+        assert!(get("ripe").has_playing_art());
     }
 }

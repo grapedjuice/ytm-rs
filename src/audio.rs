@@ -1111,9 +1111,9 @@ impl Output {
         self.remote.as_ref().is_some_and(destination::Stream::pauses)
     }
 
-    /// Whether a Chromecast speaker has the mixer.
+    /// Whether speakers that fetch the stream (Chromecast, Sonos) have the mixer.
     fn casting(&self) -> bool {
-        matches!(self.remote, Some(destination::Stream::Chromecast(_)))
+        self.remote.as_ref().is_some_and(|r| r.pulled().is_some())
     }
 
     /// Drops what the speaker has buffered, so a pause, seek or new song is heard now
@@ -1190,7 +1190,7 @@ impl Output {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
-                status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
+                status.cast_clock.store(kind.pulls(), Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
                 self.remote = Some(stream);
@@ -1917,7 +1917,7 @@ fn run(
                 position_start = at + lead;
                 player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), fade_in, fade_out.clone()).with_norm(norm.clone()));
                 player.play();
-                if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
+                if let Some(cast) = output.remote.as_ref().and_then(destination::Stream::pulled) {
                     cast.track_ready();
                 }
                 // 0 means the stream didn't say; keep the length the UI already knows.
@@ -2137,10 +2137,7 @@ fn run(
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
                 clear_queued(&mut queued, &mut prepare_sent, true);
-                let cast = match &output.remote {
-                    Some(destination::Stream::Chromecast(cast)) => Some(cast),
-                    _ => None,
-                };
+                let cast = output.remote.as_ref().and_then(destination::Stream::pulled);
                 // Cut short (a skip, or stop), not a song that ended: a speaker's buffer of
                 // it goes too. One that ended keeps it, the end of the song still to be heard.
                 if let Some(cast) = cast {
@@ -2270,9 +2267,10 @@ fn run(
                 // A speaker that hung up (on to another device, or turned off) isn't taken
                 // straight back: playing again tries it.
                 if let Some(remote) = &output.remote {
-                    let reason = match remote {
-                        destination::Stream::AirPlay(_) => crate::tr!("airplay-lost"),
-                        destination::Stream::Chromecast(_) => crate::tr!("cast-lost"),
+                    let reason = match remote.kind() {
+                        Kind::AirPlay => crate::tr!("airplay-lost"),
+                        Kind::Chromecast => crate::tr!("cast-lost"),
+                        Kind::Sonos => crate::tr!("sonos-lost"),
                     };
                     output.remote_retry = false;
                     output.notice = Some(reason.to_owned());

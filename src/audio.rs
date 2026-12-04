@@ -193,6 +193,11 @@ impl AudioStatus {
         self.speed.get()
     }
 
+    /// Automix is on: each song comes in on the playing one's beat.
+    pub fn automix(&self) -> bool {
+        self.automix.load(Ordering::Relaxed)
+    }
+
     pub fn speed_arc(&self) -> Arc<tempo::Speed> {
         self.speed.clone()
     }
@@ -840,9 +845,13 @@ impl Scan {
 }
 
 /// How much of a song's end is looked at for its beats, and how much of a song's start
-/// (at most: what's in memory, less a margin, may be less).
+/// (at most: what's in memory, less a margin, may be less). Many songs open quietly: on
+/// real songs, 8 s of a start often missed a beat that 20 s found.
 const BEAT_TAIL: Duration = Duration::from_secs(24);
-const BEAT_HEAD: Duration = Duration::from_secs(12);
+const BEAT_HEAD: Duration = Duration::from_secs(20);
+/// How much of the next song Automix wants in memory when it comes in: its beats' stretch
+/// and the margin kept off the download's edge. More than a prefetch holds by itself.
+pub const AUTOMIX_HEAD: Duration = Duration::from_secs(BEAT_HEAD.as_secs() + LEAD_MARGIN.as_secs());
 /// The crossfade, in ms, of two songs Automix can't line up.
 const AUTOMIX_PLAIN_MS: u32 = 6000;
 /// How long after a crossfade a song's tempo takes to come back to the listener's.

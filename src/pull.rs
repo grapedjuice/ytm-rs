@@ -89,6 +89,8 @@ pub struct Pulled<C: Control> {
 impl<C: Control> Pulled<C> {
     /// Serves the stream on `local` (the address the speaker reaches this computer at) and
     /// has the speaker fetch it: blocks for as long as that takes (`FETCH_WAIT` at most).
+    /// One told to play only once there's sound (`Control::REFETCHES`) isn't told yet, so
+    /// whether it can reach this computer shows only once it plays.
     pub fn start(mut control: C, local: IpAddr, speaker: IpAddr) -> anyhow::Result<Self> {
         let server = Server::start(C::LABEL, local, speaker)?;
         let client = if C::REFETCHES { None } else { Some(fetch(&mut control, &server, 0, &AtomicBool::new(false))?) };
@@ -124,6 +126,8 @@ impl<C: Control> Pulled<C> {
         let mut kept = Kept::default();
         // When a speaker that hung up the stream has to have fetched it again by.
         let mut refetch_by: Option<Instant> = None;
+        // When the speaker's current fetch began.
+        let mut fetched_at = Instant::now();
         let gone = 'stream: loop {
             if stop.load(Ordering::Relaxed) {
                 break false;
@@ -179,6 +183,7 @@ impl<C: Control> Pulled<C> {
                         if kept.replay(&mut c).is_ok() {
                             client = Some(c);
                             refetch_by = None;
+                            fetched_at = Instant::now();
                         }
                     }
                     Err(e) if Instant::now() >= by => {
@@ -212,7 +217,10 @@ impl<C: Control> Pulled<C> {
             // Sound now: the speaker is told to play, if it waited for it.
             if unloaded && playback == Playback::Streaming {
                 match fetch(&mut self.control, &self.server, n, stop) {
-                    Ok(c) => client = Some(c),
+                    Ok(c) => {
+                        client = Some(c);
+                        fetched_at = Instant::now();
+                    }
                     Err(_) if stop.load(Ordering::Relaxed) => break false,
                     Err(e) => {
                         log::warn!("{label}: starting the stream: {e:#}");
@@ -231,8 +239,15 @@ impl<C: Control> Pulled<C> {
                 {
                     hung_up = Some(e);
                 }
-            } else if let Some(c) = &mut client {
+            } else if client.is_some() || refetch_by.is_some() {
+                // A fetch that has gone on past the speaker's looks is the one it plays:
+                // fetched again after that, it carries on from where it is.
+                if client.is_some() && fetched_at.elapsed() > LOOKS {
+                    kept.close();
+                }
                 // Up to `BURST` ahead of what's played: the speaker reads it as it plays.
+                // Waiting for it to fetch again, the music goes on all the same (kept for
+                // it while it's still looking), rather than hold up the song.
                 let due = ((started.elapsed() + BURST).as_secs_f64() * RATE as f64) as u64;
                 while sent < due && ctls.is_empty() && !stop.load(Ordering::Relaxed) {
                     chunk.clear();
@@ -241,7 +256,9 @@ impl<C: Control> Pulled<C> {
                         sent += 1;
                     }
                     kept.add::<C>(&chunk);
-                    if let Err(e) = c.write_all(&chunk) {
+                    if let Some(c) = &mut client
+                        && let Err(e) = c.write_all(&chunk)
+                    {
                         hung_up = Some(e);
                         break;
                     }
@@ -284,6 +301,9 @@ struct Kept {
 /// How much of a stream's start is kept for a fetch again: its looks come in its first
 /// moments, and a burst's worth goes out at once.
 const REPLAY: Duration = Duration::from_secs(20);
+/// How long a speaker's looks at a stream last at most: a fetch longer than this is
+/// the one it plays, and nothing is replayed after it.
+const LOOKS: Duration = Duration::from_secs(2);
 
 impl Kept {
     fn add<C: Control>(&mut self, bytes: &[u8]) {
@@ -291,11 +311,16 @@ impl Kept {
             return;
         }
         if self.bytes.len() as f64 >= REPLAY.as_secs_f64() * RATE as f64 * 4.0 {
-            self.full = true;
-            self.bytes = Vec::new();
+            self.close();
             return;
         }
         self.bytes.extend_from_slice(bytes);
+    }
+
+    /// Nothing more is kept, nor replayed.
+    fn close(&mut self) {
+        self.full = true;
+        self.bytes = Vec::new();
     }
 
     fn replay(&self, c: &mut TcpStream) -> std::io::Result<()> {
@@ -542,6 +567,43 @@ mod tests {
         let server = Server::start("test", local, local).unwrap();
         // Answered, and still waiting for the real fetch, which doesn't come.
         assert!(fetch(&server, "HEAD").unwrap_err().downcast_ref::<Unreachable>().is_some());
+    }
+
+    struct Refetching;
+    impl Control for Refetching {
+        const LABEL: &'static str = "test";
+        const REFETCHES: bool = true;
+        fn load(&mut self, _: &str) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn stop(&mut self) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn set_volume(&mut self, _: f32) {}
+        fn poll(&mut self, _: bool) -> anyhow::Result<()> {
+            Ok(())
+        }
+        fn goodbye(&mut self) {}
+    }
+
+    #[test]
+    fn only_the_start_of_a_stream_is_replayed() {
+        let mut kept = Kept::default();
+        kept.add::<Refetching>(&[1, 2, 3, 4]);
+        kept.add::<Refetching>(&[5, 6, 7, 8]);
+        assert_eq!(kept.bytes, [1, 2, 3, 4, 5, 6, 7, 8]);
+        // Once the speaker plays a fetch, a later one carries on from where it is.
+        kept.close();
+        kept.add::<Refetching>(&[9, 9, 9, 9]);
+        assert!(kept.bytes.is_empty());
+        // Past `REPLAY`, the same.
+        let mut long = Kept::default();
+        let second = vec![0u8; RATE as usize * 4];
+        for _ in 0..=REPLAY.as_secs() {
+            long.add::<Refetching>(&second);
+        }
+        long.add::<Refetching>(&second);
+        assert!(long.full && long.bytes.is_empty());
     }
 
     #[test]

@@ -304,7 +304,14 @@ fn soap(addr: SocketAddr, service: (&str, &str), action: &str, args: &str) -> an
 }
 
 /// `soap`, waiting up to `wait` for the answer.
-fn soap_waiting(addr: SocketAddr, (path, service): (&str, &str), action: &str, args: &str, wait: Duration) -> anyhow::Result<String> {
+fn soap_waiting(addr: SocketAddr, service: (&str, &str), action: &str, args: &str, wait: Duration) -> anyhow::Result<String> {
+    let sent = soap_send(addr, service, action, args)?;
+    soap_answer(sent, action, wait)
+}
+
+/// Sends a call (see `soap`) without waiting for its answer: calls sent one after another
+/// reach the speaker in that order, whenever each is answered.
+fn soap_send(addr: SocketAddr, (path, service): (&str, &str), action: &str, args: &str) -> anyhow::Result<TcpStream> {
     let body = format!(
         r#"<?xml version="1.0" encoding="utf-8"?><s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/" s:encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"><s:Body><u:{action} xmlns:u="{service}">{args}</u:{action}></s:Body></s:Envelope>"#
     );
@@ -313,11 +320,16 @@ fn soap_waiting(addr: SocketAddr, (path, service): (&str, &str), action: &str, a
         body.len()
     );
     log::debug!("sonos: {action} to {addr}");
-    let asked = Instant::now();
     let mut s = TcpStream::connect_timeout(&addr, TIMEOUT).context("connecting")?;
-    s.set_read_timeout(Some(wait))?;
     s.set_write_timeout(Some(TIMEOUT))?;
     s.write_all(request.as_bytes()).context("sending to the speaker")?;
+    Ok(s)
+}
+
+/// The answer to a call `soap_send` sent, waiting up to `wait` for it.
+fn soap_answer(s: TcpStream, action: &str, wait: Duration) -> anyhow::Result<String> {
+    let asked = Instant::now();
+    s.set_read_timeout(Some(wait))?;
     let mut answer = Vec::new();
     // Its answers are a few KB; a big household's ZoneGroupState some tens.
     s.take(4 << 20).read_to_end(&mut answer).context("reading from the speaker")?;
@@ -402,8 +414,8 @@ struct Sonos {
     url: String,
     playing: bool,
     checked: Instant,
-    /// Why it wouldn't play, if it said so.
-    refused: std::sync::Arc<Mutex<Option<anyhow::Error>>>,
+    /// Why it wouldn't play a stream (by its URL), if it said so.
+    refused: std::sync::Arc<Mutex<Option<(String, anyhow::Error)>>>,
 }
 
 impl pull::Control for Sonos {
@@ -414,15 +426,15 @@ impl pull::Control for Sonos {
     fn load(&mut self, url: &str) -> anyhow::Result<()> {
         let args = format!("<InstanceID>0</InstanceID><CurrentURI>{}</CurrentURI><CurrentURIMetaData>{}</CurrentURIMetaData>", escape(url), escape(&metadata(url)));
         soap_waiting(self.addr, AV_TRANSPORT, "SetAVTransportURI", &args, PLAY_TIMEOUT)?;
-        // Not waited for: the speaker answers once it hears sound in the stream, which
+        // Sent now, so it reaches the speaker before anything sent after it (a Stop), but
+        // not waited for: the speaker answers once it hears sound in the stream, which
         // comes only once it's fetching it. A refusal is told by `poll`.
-        let (addr, refused) = (self.addr, self.refused.clone());
-        std::thread::Builder::new().name("sonos-play".into()).spawn(move || {
-            match soap_waiting(addr, AV_TRANSPORT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>", PLAY_TIMEOUT) {
-                Ok(_) => {}
-                Err(e) if e.downcast_ref::<Failure>().is_some() => *lock(&refused) = Some(e),
-                Err(e) => log::info!("sonos: no answer to Play: {e:#}"),
-            }
+        let sent = soap_send(self.addr, AV_TRANSPORT, "Play", "<InstanceID>0</InstanceID><Speed>1</Speed>")?;
+        let (refused, for_url) = (self.refused.clone(), url.to_owned());
+        std::thread::Builder::new().name("sonos-play".into()).spawn(move || match soap_answer(sent, "Play", PLAY_TIMEOUT) {
+            Ok(_) => {}
+            Err(e) if e.downcast_ref::<Failure>().is_some() => *lock(&refused) = Some((for_url, e)),
+            Err(e) => log::info!("sonos: no answer to Play: {e:#}"),
         })?;
         url.clone_into(&mut self.url);
         self.playing = true;
@@ -432,11 +444,18 @@ impl pull::Control for Sonos {
 
     fn stop(&mut self) -> anyhow::Result<()> {
         if std::mem::take(&mut self.playing) {
-            // Not waited for: the speaker can be seconds answering, and the next track's
-            // `SetAVTransportURI` replaces what it plays whether it stopped or not.
-            let addr = self.addr;
+            // Sent now, so it can't reach the speaker after the next stream's calls (and
+            // goes out before the app quits); its answer isn't waited for: the speaker can be
+            // seconds answering, and the next stream replaces what it plays anyway.
+            let sent = match soap_send(self.addr, AV_TRANSPORT, "Stop", "<InstanceID>0</InstanceID>") {
+                Ok(sent) => sent,
+                Err(e) => {
+                    log::info!("sonos: sending Stop: {e:#}");
+                    return Ok(());
+                }
+            };
             std::thread::Builder::new().name("sonos-stop".into()).spawn(move || {
-                if let Err(e) = soap_waiting(addr, AV_TRANSPORT, "Stop", "<InstanceID>0</InstanceID>", PLAY_TIMEOUT) {
+                if let Err(e) = soap_answer(sent, "Stop", PLAY_TIMEOUT) {
                     log::info!("sonos: no answer to Stop: {e:#}");
                 }
             })?;
@@ -452,7 +471,10 @@ impl pull::Control for Sonos {
     }
 
     fn poll(&mut self, streaming: bool) -> anyhow::Result<()> {
-        if let Some(e) = lock(&self.refused).take() {
+        // Only for the stream it's playing now: an older one's answer can come late.
+        if let Some((url, e)) = lock(&self.refused).take()
+            && url == self.url
+        {
             return Err(e.context("it wouldn't play the stream"));
         }
         if !streaming || !self.playing || self.checked.elapsed() < CHECK {

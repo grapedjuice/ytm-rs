@@ -20,6 +20,52 @@ pub fn vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Colo
     gradient(painter, rect, [top, top, bottom, bottom]);
 }
 
+/// `vgradient` along a smoothstep, so it has no visible start or end.
+pub fn smooth_vgradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) {
+    const ROWS: usize = 12;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=ROWS {
+        let t = i as f32 / ROWS as f32;
+        let c = top.lerp_to_gamma(bottom, t * t * (3.0 - 2.0 * t));
+        let y = lerp(rect.top()..=rect.bottom(), t);
+        mesh.colored_vertex(pos2(rect.left(), y), c);
+        mesh.colored_vertex(pos2(rect.right(), y), c);
+        if i > 0 {
+            let at = (i * 2) as u32;
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at + 1, at);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// The same ramp across `rect`, from `left` to `right`.
+pub fn smooth_hgradient(painter: &egui::Painter, rect: Rect, left: Color32, right: Color32) {
+    const COLS: usize = 12;
+    let mut mesh = egui::Mesh::default();
+    for i in 0..=COLS {
+        let t = i as f32 / COLS as f32;
+        let c = left.lerp_to_gamma(right, t * t * (3.0 - 2.0 * t));
+        let x = lerp(rect.left()..=rect.right(), t);
+        mesh.colored_vertex(pos2(x, rect.top()), c);
+        mesh.colored_vertex(pos2(x, rect.bottom()), c);
+        if i > 0 {
+            let at = (i * 2) as u32;
+            mesh.add_triangle(at - 2, at - 1, at);
+            mesh.add_triangle(at - 1, at + 1, at);
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// `color` over `rect`, held down to the last `fade` points and fading out along a smoothstep
+/// over those, as the frosted top row's own fade does.
+fn fade_out_down(painter: &egui::Painter, rect: Rect, fade: f32, color: Color32) {
+    let from = (rect.bottom() - fade).max(rect.top());
+    painter.rect_filled(rect.with_max_y(from), 0.0, color);
+    smooth_vgradient(painter, rect.with_min_y(from), color, Color32::TRANSPARENT);
+}
+
 /// A darkening over a picture drawn by `widgets::paint_remote`: black at alpha `top` down to
 /// where `ys` starts, fading to `bottom` where it ends, and `bottom` on down. It's drawn in
 /// one piece the way the picture was (corners rounded by `cr`, or a squircle of `radius`), so
@@ -1003,7 +1049,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let screen = ui.ctx().content_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
         let band = Rect::from_min_max(pos2(r.left() - 28.0, screen.top()), pos2(r.right(), r.top() + px));
-        let on = if tb.band_on_scroll { (app.page_scrolled / 40.0).clamp(0.0, 1.0) } else { 1.0 };
+        let scrolled = (app.page_scrolled / 40.0).clamp(0.0, 1.0);
+        let on = if tb.band_on_scroll { scrolled } else { 1.0 };
         // The band takes the pointer from what's scrolled under it.
         if let Some(g) = glass {
             let back = Rect::from_min_size(band.min, vec2(band.width(), r.top() + search_h + 6.0 - screen.top()));
@@ -1012,21 +1059,25 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             super::titlebar::drag_area(ui, back, "band-back");
             // Down to where the page starts, so nothing at rest sits in the blur.
             let frosted = band.with_max_y(r.top() + search_h.max(42.0) + 6.0);
-            crate::shader::frost(ui.painter(), frosted, crate::shader::Frost { look: g, radius: 0.0, opacity: on, fade: 12.0 });
+            // It's there once the page has moved under it, and fades out down its lower edge
+            // and at its ends, so it never ends in a visible line.
+            let fade = (search_h.max(42.0) * 0.8).round();
+            crate::shader::frost_contained(ui.painter(), frosted, crate::shader::Frost { look: g, radius: 0.0, opacity: scrolled, fade }, 28.0);
             // Bright art scrolled under it shows through the blur and the controls get lost in
             // it: once the page moves, an even shade over the row, as much as the theme's own
-            // band leaves out. It fades out slowly across the search box's lower half and on
-            // past it, so it doesn't end in a line through what's scrolled under the box.
-            let s = MIN_BAND_SHADE * (app.page_scrolled / 40.0).clamp(0.0, 1.0) - a * on;
+            // band leaves out. It fades out over the same stretch as the frost, so there's
+            // only the one fade to see.
+            let s = MIN_BAND_SHADE * scrolled - a * on;
             if s > 0.0 {
-                let (from, to) = (frosted.bottom() - 24.0, frosted.bottom() + 28.0);
-                ui.painter().rect_filled(frosted.with_max_y(from), 0.0, theme::shade(s));
-                vgradient(ui.painter(), frosted.with_min_y(from).with_max_y(to), theme::shade(s), Color32::TRANSPARENT);
+                fade_out_down(ui.painter(), frosted, fade, theme::shade(s));
             }
-        }
-        if a > 0.0 {
+            if a > 0.0 {
+                let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));
+                fade_out_down(ui.painter(), frosted, fade, top);
+            }
+        } else if a > 0.0 {
             let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));
-            vgradient(ui.painter(), band, top, Color32::TRANSPARENT);
+            smooth_vgradient(ui.painter(), band, top, Color32::TRANSPARENT);
         }
     }
     if let Some(max) = tb.capsule_px {
@@ -1040,7 +1091,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click());
             super::titlebar::drag_area(ui, pill, "capsule-back");
-            crate::shader::frost(ui.painter(), pill, crate::shader::Frost { look: g, radius: tb.capsule[1].min(127.0), opacity: 1.0, fade: 0.0 });
+            crate::shader::frost_contained(ui.painter(), pill, crate::shader::Frost { look: g, radius: tb.capsule[1].min(127.0), opacity: 1.0, fade: 0.0 }, 0.0);
         }
         ui.painter().rect_filled(pill, tb.capsule[1].min(127.0), fill);
         ui.painter().rect_stroke(pill, tb.capsule[1].min(127.0), egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);

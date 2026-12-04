@@ -1203,9 +1203,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let shown = look.app.header_image_alpha.unwrap_or(a) * if theme::light() { 0.35 } else { 1.0 };
         widgets::paint_cover_fill(ui, band, &c.thumbs, theme::with_alpha(Color32::WHITE, shown));
         match look.app.header_gradient {
-            Some([from, to]) => super::shell::vgradient(ui.painter(), band, theme::shade(from), theme::shade(to)),
-            None => super::shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, look.solid()),
+            Some([from, to]) => super::shell::smooth_vgradient(ui.painter(), band, theme::shade(from), theme::shade(to)),
+            None => super::shell::smooth_vgradient(ui.painter(), band, Color32::TRANSPARENT, look.solid()),
         }
+        // Feathered into the page at the top and both sides, so the picture has no hard edge.
+        let (page, clear) = (look.solid(), Color32::TRANSPARENT);
+        let edge = 90.0_f32.min(band.width() / 4.0);
+        super::shell::smooth_vgradient(ui.painter(), band.with_max_y(band.top() + 70.0), page, clear);
+        super::shell::smooth_hgradient(ui.painter(), band.with_max_x(band.left() + edge), page, clear);
+        super::shell::smooth_hgradient(ui.painter(), band.with_min_x(band.right() - edge), clear, page);
     }
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.

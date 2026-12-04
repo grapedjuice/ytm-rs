@@ -590,7 +590,9 @@ out vec4 frag_color;
 uniform sampler2D u_tex;
 uniform vec4 u_src;
 uniform vec2 u_step;
-vec4 at(vec2 uv) { return texture(u_tex, clamp(uv, u_src.xy, u_src.zw)); }
+// Where a sample may land: its source's region, or for a contained frost the panel's own box.
+uniform vec4 u_lim;
+vec4 at(vec2 uv) { return texture(u_tex, clamp(uv, u_lim.xy, u_lim.zw)); }
 "#;
 
 const GLASS_DOWN: &str = r#"
@@ -626,6 +628,7 @@ uniform float u_saturate;
 uniform float u_contrast;
 uniform float u_fade;
 uniform float u_bright;
+uniform float u_feather;
 void main() {
   vec3 c = at(mix(u_src.xy, u_src.zw, v_uv)).rgb;
   float gray = dot(c, vec3(0.299, 0.587, 0.114));
@@ -636,8 +639,18 @@ void main() {
   vec2 q = abs(p) - u_size * 0.5 + u_radius;
   float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - u_radius;
   float a = clamp(0.5 - d, 0.0, 1.0) * u_opacity;
-  // A band fading out downward, over its bottom u_fade px.
-  if (u_fade > 0.0) { a *= clamp(v_uv.y * u_size.y / u_fade, 0.0, 1.0); }
+  // A band fading out downward, over its bottom u_fade px, along a smoothstep so the fade
+  // has no visible start or end.
+  if (u_fade > 0.0) {
+    float t = clamp(v_uv.y * u_size.y / u_fade, 0.0, 1.0);
+    a *= t * t * (3.0 - 2.0 * t);
+  }
+  // And out at its left and right ends, over u_feather px.
+  if (u_feather > 0.0) {
+    float x = v_uv.x * u_size.x;
+    float t = clamp(min(x, u_size.x - x) / u_feather, 0.0, 1.0);
+    a *= t * t * (3.0 - 2.0 * t);
+  }
   frag_color = vec4(c * a, a);
 }
 "#;
@@ -653,12 +666,23 @@ pub struct Frost {
     pub fade: f32,
 }
 
+/// How a frost differs from the usual one that blurs in what's around its panel too.
+#[derive(Clone, Copy, Default)]
+struct Edges {
+    /// Samples only from inside the panel, its edge pixels repeated past it, so nothing
+    /// outside it bleeds in.
+    contained: bool,
+    /// Fades out at the left and right ends over this many points.
+    feather: f32,
+}
+
 const LEVELS: usize = 6;
 
 struct GlassProgram {
     program: glow::Program,
     tex: Option<glow::UniformLocation>,
     src: Option<glow::UniformLocation>,
+    lim: Option<glow::UniformLocation>,
     step: Option<glow::UniformLocation>,
 }
 
@@ -666,8 +690,8 @@ struct GlassGl {
     down: GlassProgram,
     up: GlassProgram,
     show: GlassProgram,
-    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright.
-    show_loc: [Option<glow::UniformLocation>; 7],
+    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright, u_feather.
+    show_loc: [Option<glow::UniformLocation>; 8],
     vao: glow::VertexArray,
     fbo: glow::Framebuffer,
     tex: [glow::Texture; LEVELS],
@@ -739,10 +763,10 @@ fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
                 gl.detach_shader(p, s);
                 gl.delete_shader(s);
             }
-            Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), step: gl.get_uniform_location(p, "u_step") })
+            Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), lim: gl.get_uniform_location(p, "u_lim"), step: gl.get_uniform_location(p, "u_step") })
         };
         let (down, up, show) = (program(GLASS_DOWN)?, program(GLASS_UP)?, program(GLASS_SHOW)?);
-        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright"].map(|n| gl.get_uniform_location(show.program, n));
+        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright", "u_feather"].map(|n| gl.get_uniform_location(show.program, n));
         let vao = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
         let fbo = gl.create_framebuffer().map_err(anyhow::Error::msg)?;
         let mut tex = Vec::new();
@@ -763,8 +787,19 @@ pub fn frost(painter: &egui::Painter, rect: egui::Rect, f: Frost) {
     frost_bright(painter, rect, f, 1.0);
 }
 
+/// `frost` that blurs only what's inside `rect`, its edge pixels repeated past it, so what's
+/// beside the panel doesn't smear in. With `feather` points, it also fades out at its left
+/// and right ends.
+pub fn frost_contained(painter: &egui::Painter, rect: egui::Rect, f: Frost, feather: f32) {
+    frost_with(painter, rect, f, 1.0, Edges { contained: true, feather });
+}
+
 /// `frost`, with `brightness()` in the filter too.
 pub fn frost_bright(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32) {
+    frost_with(painter, rect, f, bright, Edges::default());
+}
+
+fn frost_with(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32, edges: Edges) {
     if f.opacity <= 0.0 || f.look[0] <= 0.0 || !glass_ready() {
         return;
     }
@@ -773,12 +808,12 @@ pub fn frost_bright(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright:
         let Some(lock) = GLASS.get() else { return };
         let mut guard = lock.lock().unwrap();
         let Some(g) = guard.as_mut() else { return };
-        unsafe { draw_frost(gl, g, &info, f, bright) };
+        unsafe { draw_frost(gl, g, &info, f, bright, edges) };
     });
     painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
 }
 
-unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32) {
+unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32, edges: Edges) {
     unsafe {
         let [sw, sh] = info.screen_size_px.map(|v| v as i32);
         if sw <= 0 || sh <= 0 {
@@ -797,7 +832,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         // Each level about doubles the blur; the sample distance covers what's in between.
         let n = ((sigma / 1.5).log2().ceil() as i32).clamp(1, LEVELS as i32 - 1) as usize;
         let offset = (sigma / (1.5 * (1u32 << (n - 1)) as f32)).clamp(0.6, 2.0);
-        let pad = (sigma * 2.5) as i32 + (2 << n);
+        let pad = if edges.contained { 0 } else { (sigma * 2.5) as i32 + (2 << n) };
         // The region to read, with room around it so its edges have something to blur with,
         // on a grid so every level lines up.
         let snap = 1 << n;
@@ -816,6 +851,23 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             let (w, h) = tex_size(i);
             [a as f32 / w, b as f32 / h, c as f32 / w, d as f32 / h]
         };
+        // Where level `i`'s samples may land. Usually its whole region; contained, the panel's
+        // box in it, taken in to the middle of its edge texels so none of what's outside is
+        // mixed in.
+        let lim = |i: usize| {
+            if !edges.contained {
+                return src_box(i);
+            }
+            let s = (2u32 << i) as f32;
+            let (w, h) = tex_size(i);
+            let inset = |lo: i32, hi: i32| {
+                let (lo, hi) = (lo as f32 / s + 0.5, hi as f32 / s - 0.5);
+                if lo <= hi { (lo, hi) } else { ((lo + hi) / 2.0, (lo + hi) / 2.0) }
+            };
+            let (xl, xh) = inset(vp.left_px.max(0), (vp.left_px + vp.width_px).min(sw));
+            let (yl, yh) = inset(vp.from_bottom_px.max(0), (vp.from_bottom_px + vp.height_px).min(sh));
+            [xl / w, yl / h, xh / w, yh / h]
+        };
         gl.disable(glow::SCISSOR_TEST);
         gl.disable(glow::BLEND);
         gl.bind_vertex_array(Some(g.vao));
@@ -825,10 +877,11 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         let (a, b, c, d) = lv(0);
         gl.blit_framebuffer(x0, y0, x1, y1, a, b, c, d, glow::COLOR_BUFFER_BIT, glow::LINEAR);
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(g.fbo));
-        let set = |p: &GlassProgram, src: [f32; 4], step: [f32; 2]| {
+        let set = |p: &GlassProgram, src: [f32; 4], lim: [f32; 4], step: [f32; 2]| {
             gl.use_program(Some(p.program));
             gl.uniform_1_i32(p.tex.as_ref(), 0);
             gl.uniform_4_f32(p.src.as_ref(), src[0], src[1], src[2], src[3]);
+            gl.uniform_4_f32(p.lim.as_ref(), lim[0], lim[1], lim[2], lim[3]);
             gl.uniform_2_f32(p.step.as_ref(), step[0], step[1]);
         };
         // Down...
@@ -838,7 +891,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             gl.viewport(a, b, c - a, d - b);
             gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i - 1]));
             let (w, h) = tex_size(i - 1);
-            set(&g.down, src_box(i - 1), [offset / w, offset / h]);
+            set(&g.down, src_box(i - 1), lim(i - 1), [offset / w, offset / h]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         // ... and back up.
@@ -848,7 +901,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             gl.viewport(a, b, c - a, d - b);
             gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i + 1]));
             let (w, h) = tex_size(i + 1);
-            set(&g.up, src_box(i + 1), [offset * 0.5 / w, offset * 0.5 / h]);
+            set(&g.up, src_box(i + 1), lim(i + 1), [offset * 0.5 / w, offset * 0.5 / h]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         // Onto the frame, in the panel's shape.
@@ -862,9 +915,9 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         // The part of level 0 that's under the panel.
         let (w, h) = tex_size(0);
         let src = [vp.left_px as f32 * 0.5 / w, vp.from_bottom_px as f32 * 0.5 / h, (vp.left_px + vp.width_px) as f32 * 0.5 / w, (vp.from_bottom_px + vp.height_px) as f32 * 0.5 / h];
-        set(&g.show, src, [0.0, 0.0]);
+        set(&g.show, src, if edges.contained { lim(0) } else { src }, [0.0, 0.0]);
         let ppp = info.pixels_per_point;
-        let [size, radius, opacity, saturate, contrast, fade, brightness] = g.show_loc.each_ref();
+        let [size, radius, opacity, saturate, contrast, fade, brightness, feather] = g.show_loc.each_ref();
         gl.uniform_2_f32(size.as_ref(), vp.width_px as f32, vp.height_px as f32);
         gl.uniform_1_f32(radius.as_ref(), (f.radius * ppp).min(vp.width_px.min(vp.height_px) as f32 / 2.0));
         gl.uniform_1_f32(opacity.as_ref(), f.opacity.clamp(0.0, 1.0));
@@ -872,6 +925,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         gl.uniform_1_f32(contrast.as_ref(), f.look[2]);
         gl.uniform_1_f32(fade.as_ref(), f.fade * ppp);
         gl.uniform_1_f32(brightness.as_ref(), bright);
+        gl.uniform_1_f32(feather.as_ref(), edges.feather * ppp);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
     }
 }

@@ -45,13 +45,34 @@ pub fn refresh_rate() -> Option<f64> {
 
 /// Clip the window to a rounded rectangle (left, top, right and bottom edges and corner
 /// diameter, in pixels from the window's corner), or back to all of it. Outside the
-/// shape Windows neither draws its frame nor gives the window the mouse. Nothing where
-/// windows have no such frame.
-pub fn set_window_shape(shape: Option<(i32, i32, i32, i32, i32)>) {
+/// shape Windows neither draws its frame nor gives the window the mouse; the frame's own
+/// border, shadow and rounding are switched off for as long as there is a shape. Nothing
+/// where windows have no such frame. False when it couldn't be applied yet (no window handle).
+pub fn set_window_shape(shape: Option<(i32, i32, i32, i32, i32)>) -> bool {
     #[cfg(windows)]
-    imp::set_window_shape(shape);
+    return imp::set_window_shape(shape);
     #[cfg(not(windows))]
-    let _ = shape;
+    {
+        let _ = shape;
+        true
+    }
+}
+
+/// Hide the window from the screen without hiding it from Windows (no taskbar blink, no
+/// lost focus), or show it again. Nothing where windows can't be cloaked.
+pub fn set_cloaked(on: bool) {
+    #[cfg(windows)]
+    imp::set_cloaked(on);
+    #[cfg(not(windows))]
+    let _ = on;
+}
+
+/// Whether the window still has the shape it was given. True where windows have none.
+pub fn window_shaped() -> bool {
+    #[cfg(windows)]
+    return imp::window_shaped();
+    #[cfg(not(windows))]
+    true
 }
 
 /// Move the window's corner to `x`, `y` (pixels) now, not after the frame the way eframe
@@ -146,14 +167,46 @@ mod imp {
         })
     }
 
-    pub fn set_window_shape(shape: Option<(i32, i32, i32, i32, i32)>) {
+    pub fn set_window_shape(shape: Option<(i32, i32, i32, i32, i32)>) -> bool {
+        use windows::Win32::Graphics::Dwm::{
+            DWM_WINDOW_CORNER_PREFERENCE, DWMNCRENDERINGPOLICY, DWMNCRP_DISABLED, DWMNCRP_USEWINDOWSTYLE, DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DWMWA_COLOR_NONE, DWMWA_NCRENDERING_POLICY,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DEFAULT, DWMWCP_DONOTROUND, DwmSetWindowAttribute,
+        };
         use windows::Win32::Graphics::Gdi::{CreateRoundRectRgn, SetWindowRgn};
-        let Some(&h) = WINDOW.get() else { return };
-        // SAFETY: the app's own window; once set, the system owns the region.
+        let Some(&h) = WINDOW.get() else { return false };
+        let hwnd = HWND(h as *mut _);
+        let (policy, border, corners): (DWMNCRENDERINGPOLICY, u32, DWM_WINDOW_CORNER_PREFERENCE) = match shape {
+            Some(_) => (DWMNCRP_DISABLED, DWMWA_COLOR_NONE, DWMWCP_DONOTROUND),
+            None => (DWMNCRP_USEWINDOWSTYLE, DWMWA_COLOR_DEFAULT, DWMWCP_DEFAULT),
+        };
+        // SAFETY: the app's own window; once set, the system owns the region. The border color
+        // and corners are Windows 11's: older Windows says no, which is fine.
         unsafe {
             let region = shape.map(|(left, top, right, bottom, d)| CreateRoundRectRgn(left, top, right + 1, bottom + 1, d, d));
-            SetWindowRgn(HWND(h as *mut _), region, true);
+            SetWindowRgn(hwnd, region, true);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_NCRENDERING_POLICY, &policy as *const _ as *const _, size_of_val(&policy) as u32);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_BORDER_COLOR, &border as *const _ as *const _, size_of_val(&border) as u32);
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &corners as *const _ as *const _, size_of_val(&corners) as u32);
         }
+        true
+    }
+
+    pub fn set_cloaked(on: bool) {
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAK, DwmSetWindowAttribute};
+        let Some(&h) = WINDOW.get() else { return };
+        let v = i32::from(on);
+        // SAFETY: the app's own window; `v` is ours.
+        unsafe {
+            let _ = DwmSetWindowAttribute(HWND(h as *mut _), DWMWA_CLOAK, &v as *const _ as *const _, size_of_val(&v) as u32);
+        }
+    }
+
+    pub fn window_shaped() -> bool {
+        use windows::Win32::Graphics::Gdi::GetWindowRgnBox;
+        let Some(&h) = WINDOW.get() else { return true };
+        let mut r = RECT::default();
+        // SAFETY: the app's own window; `r` is ours. Zero is an error: no region.
+        unsafe { GetWindowRgnBox(HWND(h as *mut _), &mut r) }.0 != 0
     }
 
     pub fn move_window(x: i32, y: i32) {

@@ -2836,16 +2836,27 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
     // eframe restores as-is) would open a window too small to see: start over centred.
     let min = egui::Vec2::from(crate::MIN_SIZE);
     if maximized != Some(true) && (outer.width() < min.x || outer.height() < min.y) {
-        let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(monitor * 0.9).max(min);
-        log::info!("window {outer:?} is below the minimum size; resetting to {size:?}");
+        // On its own monitor, which on a second one doesn't start at the desktop's (0, 0).
+        // Only Windows says where that is; elsewhere the monitor's size from there.
+        let ppp = ctx.pixels_per_point();
+        let area = crate::fullscreen::work_area()
+            .map_or(egui::Rect::from_min_size(egui::Pos2::ZERO, monitor), |r| egui::Rect::from_min_max(r.min / ppp, r.max / ppp));
+        let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(area.size() * 0.9).max(min);
+        log::info!("window {outer:?} is below the minimum size; resetting to {size:?} in {area:?}");
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(((monitor - size) / 2.0).max(egui::Vec2::ZERO).to_pos2()));
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(centered_in(area, size)));
         return;
     }
     if maximized != Some(true) && too_big(outer.size(), monitor) {
         log::info!("window {outer:?} exceeds monitor {monitor:?}; maximizing");
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
     }
+}
+
+/// The corner of a window of `size` in the middle of `area` (a monitor's, placed on the
+/// whole desktop), kept inside it from the top left.
+fn centered_in(area: egui::Rect, size: egui::Vec2) -> egui::Pos2 {
+    (area.center() - size / 2.0).max(area.min)
 }
 
 /// Whether a window of `size` can't fit on a monitor of `monitor` size. Sizes only: the
@@ -3007,8 +3018,24 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::too_big;
-    use egui::vec2;
+    use super::{centered_in, too_big};
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn a_window_reset_at_start_stays_on_its_own_monitor() {
+        let size = vec2(1200.0, 780.0);
+        // The main monitor.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1040.0)), size), pos2(360.0, 130.0));
+        // A second one left of it, at negative x.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(-2560.0, 0.0), vec2(2560.0, 1400.0)), size), pos2(-1880.0, 310.0));
+        // Right of it.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(1920.0, 0.0), vec2(2560.0, 1400.0)), size), pos2(2600.0, 310.0));
+        // Stacked above it, and below.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, -1440.0), vec2(2560.0, 1400.0)), size), pos2(680.0, -1130.0));
+        assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, 1080.0), vec2(1920.0, 1040.0)), size), pos2(360.0, 1210.0));
+        // A monitor smaller than the window: its corner stays on that monitor.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(-1024.0, 0.0), vec2(1024.0, 728.0)), size), pos2(-1024.0, 0.0));
+    }
 
     #[test]
     fn only_a_window_larger_than_its_monitor_is_maximized_at_start() {

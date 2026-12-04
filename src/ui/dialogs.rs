@@ -306,7 +306,7 @@ impl App {
                     }
                     Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
                         let body = duplicates_body(playlist_title, duplicates);
-                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
                         ui.add_space(22.0);
                         // Of several songs, adding just the new ones is the likely answer.
                         let (add, skip, cancel) = if tracks.len() > 1 {
@@ -360,7 +360,7 @@ impl App {
                 ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
                 ui.add_space(10.0);
                 let body = tr!("settings-backup-stream-prompt-body");
-                ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
                 ui.add_space(22.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -455,7 +455,7 @@ impl App {
                     ui.label(egui::RichText::new(crate::tr!("dialog-no-collaborators")).font(theme::regular(13.5)).color(theme::text_dim()));
                 }
                 for name in &c.collaborators {
-                    ui.label(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text()));
+                    ui.add(egui::Label::new(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text())).selectable(true));
                     ui.add_space(4.0);
                 }
             }
@@ -625,6 +625,8 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
 
 /// Song info: the song, its length, then each credited role with its names, one per line.
 fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
+    // All of it is read-only, so it can be selected and copied: names are hard to type.
+    ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
         ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
     };
@@ -788,7 +790,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new(crate::tr!("settings-download")).font(theme::bold(22.0)).color(theme::text()));
             ui.add_space(18.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
             let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
             (ok, cancel)
@@ -815,7 +817,7 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
             ui.add_space(10.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;

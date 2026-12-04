@@ -238,9 +238,58 @@ pub fn describe(e: &anyhow::Error) -> String {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+type Tls = native_tls::TlsStream<TcpStream>;
+#[cfg(target_os = "android")]
+type Tls = rustls::StreamOwned<rustls::ClientConnection, TcpStream>;
+
+#[cfg(not(target_os = "android"))]
+fn tls_connect(tcp: TcpStream) -> anyhow::Result<Tls> {
+    let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
+    tls.connect("cast", tcp).map_err(|e| anyhow!("TLS: {e}"))
+}
+
+/// Android has no OpenSSL: rustls, taking whatever certificate the speaker shows, as
+/// native-tls is told to above.
+#[cfg(target_os = "android")]
+fn tls_connect(mut tcp: TcpStream) -> anyhow::Result<Tls> {
+    use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
+    use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
+    use rustls::{DigitallySignedStruct, SignatureScheme};
+
+    #[derive(Debug)]
+    struct AnyCert(Arc<rustls::crypto::CryptoProvider>);
+    impl ServerCertVerifier for AnyCert {
+        fn verify_server_cert(&self, _: &CertificateDer<'_>, _: &[CertificateDer<'_>], _: &ServerName<'_>, _: &[u8], _: UnixTime) -> Result<ServerCertVerified, rustls::Error> {
+            Ok(ServerCertVerified::assertion())
+        }
+        fn verify_tls12_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls12_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        }
+        fn verify_tls13_signature(&self, message: &[u8], cert: &CertificateDer<'_>, dss: &DigitallySignedStruct) -> Result<HandshakeSignatureValid, rustls::Error> {
+            rustls::crypto::verify_tls13_signature(message, cert, dss, &self.0.signature_verification_algorithms)
+        }
+        fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+            self.0.signature_verification_algorithms.supported_schemes()
+        }
+    }
+
+    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let config = rustls::ClientConfig::builder_with_provider(provider.clone())
+        .with_safe_default_protocol_versions()?
+        .dangerous()
+        .with_custom_certificate_verifier(Arc::new(AnyCert(provider)))
+        .with_no_client_auth();
+    let mut conn = rustls::ClientConnection::new(Arc::new(config), ServerName::try_from("cast")?.to_owned())?;
+    while conn.is_handshaking() {
+        conn.complete_io(&mut tcp).map_err(|e| anyhow!("TLS: {e}"))?;
+    }
+    Ok(rustls::StreamOwned::new(conn, tcp))
+}
+
 /// Cast's control channel to a speaker.
 struct Channel {
-    tls: native_tls::TlsStream<TcpStream>,
+    tls: Tls,
     /// Bytes read but not yet a whole message.
     pending: Vec<u8>,
     next_id: u64,
@@ -255,8 +304,7 @@ impl Channel {
         tcp.set_nodelay(true)?;
         // Cast devices present certificates of their own, signed by Google's device CA
         // rather than a web one: there's no name to check them against.
-        let tls = native_tls::TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
-        let tls = tls.connect("cast", tcp).map_err(|e| anyhow!("TLS: {e}"))?;
+        let tls = tls_connect(tcp)?;
         let mut ch = Self { tls, pending: Vec::new(), next_id: 0, pinged: Instant::now() };
         ch.connect(RECEIVER)?;
         Ok(ch)

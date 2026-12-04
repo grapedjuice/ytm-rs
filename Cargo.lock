@@ -8426,6 +8426,7 @@ dependencies = [
  "rodio",
  "roxmltree",
  "rquickjs",
+ "rustls",
  "rusty-opus",
  "serde",
  "serde_json",

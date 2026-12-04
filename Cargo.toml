@@ -65,8 +65,6 @@ liblzma = { version = "0.4.9", features = ["static"] }
 # AirPlay speakers (airplay.rs): finding them on the network (only with Settings ›
 # Network › Allow local network scan on).
 mdns-sd = "0.22.0"
-# Chromecast speakers' control channel is TLS (chromecast.rs); already here for reqwest.
-native-tls = "0.2"
 # AirPlay 2's transient pairing (SRP over RFC 5054's 3072-bit group) and its
 # encryption (airplay/pair.rs).
 num-bigint = "0.4.8"
@@ -82,6 +80,8 @@ crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
+# Chromecast speakers' control channel is TLS (chromecast.rs); already here for reqwest.
+native-tls = "0.2"
 discord-rich-presence = "1.1.0"
 eframe = { version = "0.37", default-features = false, features = ["glow", "wgpu_no_default_features", "default_fonts", "system_fonts", "links", "clipboard", "accesskit", "persistence", "wayland", "x11"] }
 localzone = "0.3.1"
@@ -99,6 +99,9 @@ jni = "0.21.1"
 rquickjs = { version = "0.14.0", features = ["bindgen"] }
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-webpki-roots", "gzip", "json", "socks"] }
 tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+# Chromecast's control channel (chromecast.rs): no OpenSSL on Android, so rustls,
+# already here for reqwest.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 winit = { version = "0.30.13", default-features = false, features = ["android-native-activity"] }
 
 [target.'cfg(windows)'.dependencies]

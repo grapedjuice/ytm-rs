@@ -198,6 +198,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, now: f64) {
         NpTab::Lyrics => lyrics_panel(app, &mut child, stage, now, false),
         NpTab::UpNext => super::shell::queue_list(app, &mut child, "phone-now-playing"),
         NpTab::Comments => super::comments::panel(app, &mut child),
+        NpTab::Related => super::related::panel(app, &mut child, now),
     }
 
     let center_text = |ui: &Ui, text: &str, font: egui::FontId, color, y| {
@@ -250,7 +251,7 @@ fn phone_body(app: &mut App, ui: &mut Ui, now: f64) {
         app.queue.repeat = match repeat { Repeat::Off => Repeat::All, Repeat::All => Repeat::One, Repeat::One => Repeat::Off };
     }
 
-    let mut tabs = vec![(NpTab::Art, "Track"), (NpTab::Lyrics, "Lyrics"), (NpTab::UpNext, "Up next")];
+    let mut tabs = vec![(NpTab::Art, "Track"), (NpTab::Lyrics, "Lyrics"), (NpTab::UpNext, "Up next"), (NpTab::Related, "Related")];
     if app.show_comments { tabs.push((NpTab::Comments, "Comments")); }
     let tab_y = y + if compact { 47.0 } else { 54.0 };
     let tab_w = (rect.width() - 10.0) / tabs.len() as f32;

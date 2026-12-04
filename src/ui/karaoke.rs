@@ -1356,6 +1356,10 @@ impl View {
         self.user_until = 0.0;
     }
 
+    pub fn user_scrolling(&self, now: f64) -> bool {
+        now < self.user_until
+    }
+
     /// CSS `text-shadow: 0 0 <blur>` for a laid-out text at `at`: the same Gaussian the
     /// lyric glow uses (σ = blur / 2), as a white mask to tint when painting.
     pub fn text_glow(&mut self, ctx: &egui::Context, g: Arc<Galley>, at: Pos2, blur: f32) -> Option<(TextureId, Rect, Rect)> {
@@ -3778,6 +3782,17 @@ pub fn dev_off(what: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resume_stops_user_scrolling() {
+        let mut v = View::default();
+        assert!(!v.user_scrolling(1.0));
+        v.user_until = 2.0;
+        assert!(v.user_scrolling(1.0));
+        assert!(!v.user_scrolling(2.0));
+        v.resume();
+        assert!(!v.user_scrolling(1.0));
+    }
 
     #[test]
     fn slots_are_rewritten_in_place() {

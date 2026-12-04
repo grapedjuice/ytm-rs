@@ -4,6 +4,7 @@
 //! content → player bar → now-playing overlay (slides up) → toasts.
 
 mod ab_loop;
+mod ai_translation;
 mod account;
 mod actions;
 mod arrive;
@@ -881,7 +882,8 @@ pub struct App {
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
-    extras_asked: Option<(String, String, String)>,
+    extras_asked: Option<(String, String, String, Option<u64>)>,
+    ai_translation: ai_translation::Form,
     show_roman: bool,
     show_trans: bool,
     /// Lines move on quickly, the extension's way, whatever the theme's timing.
@@ -1082,6 +1084,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let ai_translation = ai_translation::Form::new(&backend);
         let mut app = Self {
             backend,
             audio,
@@ -1385,6 +1388,7 @@ impl App {
             lyrics: None,
             lyrics_extras: None,
             extras_asked: None,
+            ai_translation,
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),

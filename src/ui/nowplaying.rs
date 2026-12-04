@@ -472,15 +472,19 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     // the same in every theme.
     // Comments, rightmost of the three (right to left: drawn first), with Settings ›
     // Playback › Show comments on.
+    let online = app.playing_track().is_none_or(|t| !t.is_local());
+    if !online && matches!(app.np_tab, NpTab::Comments | NpTab::Related) {
+        app.np_tab = NpTab::Art;
+    }
     if !app.show_comments && app.np_tab == NpTab::Comments {
         app.np_tab = NpTab::Art;
     }
-    let com = app.show_comments.then(|| chip(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments));
+    let com = (app.show_comments && online).then(|| chip(ui, crate::tr!("player-comments"), app.np_tab == NpTab::Comments));
     if com.as_ref().is_some_and(|c| c.clicked()) {
         app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
     }
-    let rel = chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related);
-    if rel.clicked() {
+    let rel = online.then(|| chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related));
+    if rel.as_ref().is_some_and(|r| r.clicked()) {
         app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
     }
     let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
@@ -499,7 +503,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
-    focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    focused |= up.has_focus() || rel.is_some_and(|r| r.has_focus()) || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     (ui.min_rect().width(), focused)
 }
 
@@ -1976,7 +1980,7 @@ impl CoverClip {
 /// The animated cover's latest frame, and how far it has faded in. Keeps the clip in step
 /// with the song.
 fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, px: u32, now: f64) -> Option<(egui::TextureHandle, f32)> {
-    if !app.animated_covers {
+    if track.is_local() || !app.animated_covers {
         app.drop_cover_clip(now);
         return None;
     }

@@ -412,7 +412,7 @@ pub(super) fn rated_track(track: &Track) -> Track {
 pub(super) fn row(ui: &Ui, track: &Track, liked: bool, hovered: bool) -> (Option<SongRating>, bool, bool) {
     let (rating, icons, dim, added) = ui.data_mut(|d| {
         let rows = d.get_temp_mut_or_default::<Rows>(rows_id());
-        if !rows.enabled || track.id.is_empty() {
+        if !rows.enabled || track.youtube_id().is_none_or(str::is_empty) {
             return (None, false, false, false);
         }
         let id = rating_id(track);
@@ -431,6 +431,7 @@ pub(super) fn row(ui: &Ui, track: &Track, liked: bool, hovered: bool) -> (Option
 }
 
 pub(super) fn player_button(app: &mut App, ui: &Ui, rect: Rect, track: &Track, size: f32, visible: bool) {
+    if track.is_local() { return; }
     let disliked = app.ratings.get(&track.id) == Some(SongRating::Dislike);
     let name = if disliked { crate::tr!("ui-remove-dislike") } else { crate::tr!("ui-dislike-song") };
     let resp = widgets::named(ui.interact(rect, ui.scope_id().with("dislike"), Sense::click()), name)

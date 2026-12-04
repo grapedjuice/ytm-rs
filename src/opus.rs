@@ -149,6 +149,12 @@ impl OpusSource {
         })
     }
 
+    /// Verify that the file produces PCM while keeping its first samples queued.
+    pub fn prime(&mut self) -> anyhow::Result<()> {
+        anyhow::ensure!(self.pos < self.buf.len() || self.refill(), "the Opus stream has no decodable samples");
+        Ok(())
+    }
+
     fn next_track_packet(&mut self) -> Option<Packet> {
         if self.eof {
             return None;
@@ -488,6 +494,35 @@ mod tests {
         d.try_seek(Duration::from_millis(500)).unwrap();
         let left = d.count() / 2;
         assert!((left as i64 - 24_480).abs() < 960, "a seek lands at 0.5 s: {left} frames left");
+    }
+
+    /// The vendored decoder (vendor/rusty-opus) leaves a loud master's peaks past full
+    /// scale, as libopus's float decoder does, so the limiter and headroom get them rather
+    /// than a clamp inside the decoder.
+    #[test]
+    fn loud_masters_decode_past_full_scale() {
+        use rusty_opus::{Application, OpusDecoder, OpusEncoder};
+        const FRAME: usize = 960;
+        // A chord driven into full scale, as loud releases are mastered.
+        let pcm: Vec<f32> = (0..FRAME * 50)
+            .flat_map(|n| {
+                let t = n as f32 / 48_000.0;
+                let w = |f: f32, a: f32| a * (2.0 * std::f32::consts::PI * f * t).sin();
+                let x = (1.6 * (w(110.0, 1.0) + w(277.2, 0.6) + w(3_300.0, 0.4) + w(9_100.0, 0.25))).clamp(-1.0, 1.0);
+                [x, x * 0.97]
+            })
+            .collect();
+        let mut enc = OpusEncoder::new(48_000, 2, Application::Audio).unwrap();
+        enc.bitrate_bps = 160_000;
+        let mut dec = OpusDecoder::new(48_000, 2).unwrap();
+        let (mut packet, mut out) = ([0u8; 4000], vec![0.0; FRAME * 2]);
+        let mut peak = 0.0f32;
+        for frame in pcm.chunks(FRAME * 2) {
+            let n = enc.encode(frame, FRAME, &mut packet).unwrap();
+            dec.decode(&packet[..n], FRAME, &mut out).unwrap();
+            peak = out.iter().fold(peak, |p, s| p.max(s.abs()));
+        }
+        assert!(peak > 1.01, "the decoder clamped the peaks: {peak}");
     }
 
     /// The first `left` samples of a source, keeping its spans as they are.

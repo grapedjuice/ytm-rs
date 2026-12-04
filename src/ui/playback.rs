@@ -39,7 +39,7 @@ impl App {
     /// Ask for romanization/translation of the shown source once, when they're switched on
     /// and some line needs one the lyrics don't ship.
     pub(super) fn request_lyric_extras(&mut self) {
-        if !(self.show_roman || self.show_trans) {
+        if self.playing_track().is_some_and(Track::is_local) || !(self.show_roman || self.show_trans) {
             return;
         }
         let Some(l) = self.lyric_choice() else { return };
@@ -190,6 +190,10 @@ impl App {
     /// A radio after `t`, which plays first; `mix`: a list's own mix (`Action::Mix`) rather
     /// than `t`'s radio.
     pub(super) fn start_radio(&mut self, t: Track, mix: Option<String>) {
+        if t.is_local() {
+            self.toast(crate::tr!("local-online-action-unavailable"));
+            return;
+        }
         if self.explicit_hidden(&t) {
             return;
         }
@@ -216,6 +220,9 @@ impl App {
 
     /// Ask for `seed`'s radio (or `mix`'s) for the queue, as the one now awaited.
     fn ask_radio(&mut self, seed: Track, mix: Option<String>) {
+        if seed.is_local() {
+            return;
+        }
         self.radio_asks += 1;
         self.radio_pending = Some(self.radio_asks);
         self.backend.request(Req::Radio { song_of: self.song_of(&seed), seed: seed.id, smart: false, mix, ask: self.radio_asks });
@@ -241,7 +248,7 @@ impl App {
         if !self.smart_shuffle || !self.queue.shuffled() || self.jam.guest() {
             return;
         }
-        let Some(t) = self.current().cloned() else { return };
+        let Some(t) = self.current().filter(|t| !t.is_local()).cloned() else { return };
         self.smart_seed = Some(t.id.clone());
         self.backend.request(Req::Radio { song_of: self.song_of(&t), seed: t.id, smart: true, mix: None, ask: 0 });
     }
@@ -284,7 +291,9 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        if !shown.is_local() {
+            self.backend.request(Req::Lyrics(shown));
+        }
     }
 
     /// Ask for the queue YouTube Music keeps across devices when the app starts and
@@ -296,7 +305,9 @@ impl App {
         }
         let idle = !self.playing() && !self.buffering && !self.jam.active() && self.smoke.is_none();
         let due = self.queue_checked.is_none_or(|t| refocused && now - t > 60.0);
-        if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none() {
+        if self.pick_up_queue && self.logged_in && idle && due && std::env::var_os("YTM_SMOKE").is_none()
+            && !self.queue.entries.iter().any(|e| e.track.is_local())
+        {
             self.queue_checked = Some(now);
             self.backend.request(Req::ServerQueue);
         }
@@ -309,7 +320,9 @@ impl App {
         let idle = !self.playing() && !self.buffering && !self.jam.active();
         // A minute's slack: this app's own plays reach that queue too.
         let hidden = self.hide_explicit && track.explicit;
-        if !self.pick_up_queue || !idle || hidden ||q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str()) {
+        if !self.pick_up_queue || !idle || hidden || q.watched_at <= self.listened_at + 60 || self.current_id() == Some(track.id.as_str())
+            || self.queue.entries.iter().any(|e| e.track.is_local())
+        {
             return;
         }
         log::info!("picking up {} from another device ({} in its queue)", track.id, q.tracks.len());
@@ -335,7 +348,9 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        if !track.is_local() {
+            self.backend.request(Req::Lyrics(track.clone()));
+        }
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -360,7 +375,7 @@ impl App {
                 if self.buffering {
                     let at = self.audio.status.position();
                     self.generation += 1;
-                    self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+                    self.audio.status.want_generation(self.generation);
                     self.audio.send(AudioCmd::Stop);
                     self.seek_drag = None;
                     self.resume_counts = at.is_zero();
@@ -406,6 +421,10 @@ impl App {
     pub(super) fn recover(&mut self, at: Duration, failure: crate::stream::DownloadFailure) {
         const MAX_RECOVERIES: u32 = 3;
         let reason = failure.reason;
+        if self.current().is_some_and(Track::is_local) {
+            self.on_play_error(self.generation, reason, None);
+            return;
+        }
         if failure.offer_backup && self.offer_backup_stream(at) {
             log::warn!("playback interrupted at {at:?} ({reason}); offering the backup stream");
             return;
@@ -472,7 +491,7 @@ impl App {
     /// The current song's music video, for its Song/Video switch. Asked for the first
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
-        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
+        let t = self.current().filter(|t| !t.is_local() && !t.has_video() && !self.jam.active())?;
         if !self.music_videos.contains_key(&t.id) {
             let t = t.clone();
             if self.music_videos.len() >= 1000 {
@@ -568,7 +587,7 @@ impl App {
         {
             *g = self.generation;
         }
-        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.status.want_generation(self.generation);
         let shown = carried.clone().unwrap_or_else(|| track.clone());
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
@@ -581,7 +600,7 @@ impl App {
         // A kept row uses the current preference even when its play starts partway in.
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
-        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
+        self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new), local: track.local.clone() });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
@@ -623,6 +642,15 @@ impl App {
         // Windows fetches a cover URL on its own, through its own proxy setting only.
         let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
         let art = backend::art_url(&track);
+        if track.is_local() {
+            m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), None, shown.duration);
+            if let Some(uri) = art.as_deref().and_then(|uri| crate::local::cover_path(self.backend.data_dir(), uri))
+                .and_then(|path| url::Url::from_file_path(path).ok())
+            {
+                m.set_cover(uri.as_str());
+            }
+            return;
+        }
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {
             self.fetch_media_cover(track.id.clone(), url);
@@ -635,7 +663,9 @@ impl App {
         self.lyrics_extras = None;
         self.extras_asked = None;
         self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
+        if !playing.is_local() {
+            self.backend.request(Req::Lyrics(playing));
+        }
         self.segments = None;
         self.request_segments();
     }
@@ -671,11 +701,20 @@ impl App {
 
     /// Speed, transpose or reverb moved off normal.
     pub(super) fn tempo_changed(&self) -> bool {
-        (self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0
+        !self.bypass_effects && ((self.speed - 1.0).abs() > 0.001 || self.transpose != 0 || self.reverb > 0)
+    }
+
+    pub(super) fn crossfade_active(&self) -> bool {
+        self.crossfade && !self.bypass_effects
+    }
+
+    pub(super) fn apply_bypass_effects(&mut self) {
+        self.audio.set_bypass_effects(self.bypass_effects);
+        self.set_crossfade();
     }
 
     pub(crate) fn set_crossfade(&mut self) {
-        if self.crossfade {
+        if self.crossfade_active() {
             self.clear_staged();
         }
         self.audio.set_crossfade(if self.crossfade { self.crossfade_secs } else { 0 });
@@ -709,7 +748,7 @@ impl App {
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
     pub(super) fn stage_next(&mut self, after: u64) {
-        if after != self.generation || !self.gapless || self.crossfade || self.jam.guest() || !self.audio.status.started(after) {
+        if after != self.generation || !self.gapless || self.crossfade_active() || self.jam.guest() || !self.audio.status.started(after) {
             return;
         }
         // A-B repeat goes back before the end: no next song to fetch on every pass.
@@ -723,7 +762,7 @@ impl App {
         let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
         self.audio.status.staged_gen.store(generation, Ordering::Release);
         self.staged = Some(StagedNext { after, generation, repeat_one, want_song: song_of.is_some(), track: track.clone(), song: None });
-        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms });
+        self.backend.request(Req::StageNext { video_id: track.id, after, generation, song_of, fallback_duration_ms, local: track.local });
     }
 
     /// Drop any staged gapless next track (when the queue, repeat/shuffle, or settings change).
@@ -741,7 +780,7 @@ impl App {
         let repeat_one = self.repeats_one();
         let expected = self.gapless_next(repeat_one);
         let matches = self.gapless
-            && !self.crossfade
+            && !self.crossfade_active()
             && !self.jam.guest()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
@@ -754,7 +793,7 @@ impl App {
     /// Stop an already-started gapless track that has no queue slot to advance into.
     fn stop_untracked_gapless(&mut self) {
         self.generation = self.alloc_generation();
-        self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+        self.audio.status.want_generation(self.generation);
         self.audio.send(AudioCmd::Stop);
         if !self.jam.guest() {
             self.ended = self.queue.at_end();
@@ -905,7 +944,7 @@ impl App {
             return;
         }
         // What plays: a song version's segments are its own.
-        let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
+        let Some(video_id) = self.playing_track().and_then(Track::youtube_id).map(str::to_owned) else { return };
         self.backend.request(Req::Segments { video_id });
     }
 
@@ -953,7 +992,7 @@ impl App {
 
     /// Fetch whatever plays after the current track so skipping is instant.
     pub(super) fn prefetch_next(&self) {
-        if let Some(t) = self.queue.upcoming()
+        if let Some(t) = self.queue.upcoming().filter(|t| !t.is_local())
             && self.staged.as_ref().is_none_or(|s| s.track.id != t.id)
         {
             self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
@@ -989,7 +1028,7 @@ impl App {
             self.left_from = None;
             self.clear_staged();
             self.generation = self.alloc_generation();
-            self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
+            self.audio.status.want_generation(self.generation);
             self.audio.send(AudioCmd::Stop);
             self.buffering = false;
             self.seek_drag = None;

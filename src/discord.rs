@@ -207,6 +207,7 @@ impl Presence {
     fn url(&self, page: Page) -> Option<String> {
         match page {
             Page::None => None,
+            Page::Song if self.video_id.is_empty() => None,
             Page::Song => Some(format!("https://music.youtube.com/watch?v={}", self.video_id)),
             Page::Artist => self.artist_id.as_ref().map(|id| format!("https://music.youtube.com/channel/{id}")),
             Page::Album => self.album_id.as_ref().map(|id| format!("https://music.youtube.com/browse/{id}")),

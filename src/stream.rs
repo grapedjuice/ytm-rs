@@ -66,6 +66,7 @@ pub enum Media {
     /// A podcast feed's file on its own server: the same ranges, asked for in a
     /// `Range` header (googlevideo's `&range=` means nothing there).
     Feed(String),
+    Local(std::path::PathBuf),
     /// An HLS playlist's segments, one block each.
     Segments(Vec<String>),
     /// HLS segments carrying audio and video in MPEG-TS. Only the AAC is buffered.
@@ -98,6 +99,7 @@ struct Inner {
     /// what's near these).
     wants: Vec<(u64, usize)>,
     windowed: bool,
+    local: bool,
     /// Blocks fetched at least once, and how many: the download counts as finished
     /// once each was, even if a windowed file has dropped some since.
     ever: Vec<bool>,
@@ -107,7 +109,8 @@ struct Inner {
 impl Inner {
     /// Whether block `i` belongs in memory now.
     fn in_window(&self, i: usize) -> bool {
-        !self.windowed || self.wants.is_empty() || self.wants.iter().any(|&(_, w)| i + BEHIND >= w && i < w + AHEAD)
+        let (behind, ahead) = if self.local { (1, 3) } else { (BEHIND, AHEAD) };
+        !self.windowed || self.wants.is_empty() || self.wants.iter().any(|&(_, w)| i + behind >= w && i < w + ahead)
     }
 }
 
@@ -127,13 +130,15 @@ impl Drop for Shared {
     }
 }
 
+pub mod info;
+
 pub struct Shared {
     inner: Mutex<Inner>,
     ready: Condvar,
     pub total: u64,
     /// Track length reported by the stream metadata (0 if unknown).
     pub duration_ms: u64,
-    /// YouTube's loudness for this stream, in dB above its -14 LUFS target.
+    /// The stream's measured loudness in dB above the player's -14 LUFS target.
     pub loudness_db: Option<f32>,
     /// Opus in WebM (or Ogg, a saved .opus); otherwise AAC in MP4, or ADTS in HLS segments.
     pub opus: bool,
@@ -142,6 +147,9 @@ pub struct Shared {
     pub feed: bool,
     /// HLS: each segment's start (s). Its blocks are the segments.
     pub segments: Option<Arc<[f64]>>,
+    pub info: info::StreamInfo,
+    pub video_id: Option<Box<str>>,
+    pub local_name: Option<String>,
     /// Flips to true once the download task has stopped (complete, failed or cancelled).
     done: tokio::sync::watch::Sender<bool>,
     /// Wakes waiting workers: `limit` lifted, a reader moved or left, or stopped.
@@ -151,6 +159,15 @@ pub struct Shared {
 }
 
 impl Shared {
+    pub fn local(id: &str, file: &crate::local::AudioFile) -> Arc<Self> {
+        let mut shared = Self::build(block_count(file.size), file.size, true, file.duration_ms, file.loudness_db(), false, false, None, true)
+            .with_info(id, file.info());
+        let s = Arc::get_mut(&mut shared).unwrap();
+        s.local_name = Some(file.name());
+        s.inner.get_mut().unwrap().local = true;
+        shared
+    }
+
     /// A buffer for `total` bytes. `head_only` (a prefetch) fetches just the start until
     /// a reader opens it.
     pub fn new(total: u64, duration_ms: u64, loudness_db: Option<f32>, opus: bool, head_only: bool) -> Arc<Self> {
@@ -186,6 +203,7 @@ impl Shared {
                 limit,
                 wants: Vec::new(),
                 windowed,
+                local: false,
                 ever: vec![false; n],
                 fetched: 0,
             }),
@@ -196,10 +214,21 @@ impl Shared {
             opus,
             feed,
             segments,
+            info: info::StreamInfo::default(),
+            video_id: None,
+            local_name: None,
             done: tokio::sync::watch::Sender::new(false),
             changed: tokio::sync::Notify::new(),
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
+    }
+
+    /// Metadata is fixed before any downloader or decoder takes a reference.
+    pub fn with_info(mut self: Arc<Self>, video_id: &str, info: info::StreamInfo) -> Arc<Self> {
+        let shared = Arc::get_mut(&mut self).expect("stream published before its metadata was attached");
+        shared.info = info;
+        shared.video_id = Some(video_id.into());
+        self
     }
 
     /// A buffer that already holds the whole file (a downloaded song).
@@ -234,7 +263,8 @@ impl Shared {
 
     /// Every block is in memory: readers never wait and the buffer can be replayed.
     pub fn is_complete(&self) -> bool {
-        self.inner.lock().unwrap().blocks.iter().all(Option::is_some)
+        let inner = self.inner.lock().unwrap();
+        !inner.local && inner.blocks.iter().all(Option::is_some)
     }
 
     /// How much of the song's start is in memory, unbroken: reading that far won't wait
@@ -329,6 +359,10 @@ impl Shared {
 
     fn claim(&self) -> Claim {
         let mut inner = self.inner.lock().unwrap();
+        Self::claim_block(&mut inner)
+    }
+
+    fn claim_block(inner: &mut Inner) -> Claim {
         if inner.cancelled || inner.error.is_some() {
             return Claim::Done;
         }
@@ -346,7 +380,7 @@ impl Shared {
             }
         }
         // A windowed file may need dropped blocks again while it's being read.
-        if missing || (inner.windowed && inner.readers > 0) { Claim::Wait } else { Claim::Done }
+        if missing || inner.local || (inner.windowed && inner.readers > 0) { Claim::Wait } else { Claim::Done }
     }
 
     fn put(&self, idx: usize, data: Bytes) {
@@ -443,6 +477,7 @@ impl UrlSlot {
             Media::File(url) => std::slice::from_mut(url),
             Media::Segments(urls) | Media::TransportStream(urls) => urls,
             Media::Feed(_) => return false,
+            Media::Local(_) => return false,
         };
         if !urls.iter().any(|u| host_of(u) == Some(tried_host)) {
             return true;
@@ -517,6 +552,47 @@ pub async fn download(http: reqwest::Client, media: Media, ua: String, shared: A
     download_behind(http, media, ua, shared, refresh, None).await;
 }
 
+pub fn read_local(media: Media, file: &crate::local::AudioFile, shared: &Shared) {
+    let Media::Local(path) = media else { unreachable!("expected a local file") };
+    let io_error = |e| crate::local::file_error(&path, &e);
+    let result = (|| -> Result<(), String> {
+        let mut reader = std::fs::File::open(&path).map_err(io_error)?;
+        let verify = |reader: &std::fs::File| {
+            if file.unchanged(&reader.metadata().map_err(io_error)?)
+                && file.unchanged(&std::fs::metadata(&path).map_err(io_error)?)
+            {
+                Ok(())
+            } else {
+                Err(crate::local::changed(file))
+            }
+        };
+        loop {
+            verify(&reader)?;
+            let idx = {
+                let mut inner = shared.inner.lock().unwrap();
+                match Shared::claim_block(&mut inner) {
+                    Claim::Block(idx) => idx,
+                    Claim::Done => return Ok(()),
+                    Claim::Wait => {
+                        // Also recheck a paused file whose blocks are already buffered.
+                        drop(shared.ready.wait_timeout(inner, Duration::from_millis(250)).unwrap());
+                        continue;
+                    }
+                }
+            };
+            let (start, end) = shared.range(idx);
+            let mut bytes = vec![0; (end - start + 1) as usize];
+            reader.seek(SeekFrom::Start(start)).and_then(|_| reader.read_exact(&mut bytes)).map_err(io_error)?;
+            verify(&reader)?;
+            shared.put(idx, Bytes::from(bytes));
+        }
+    })();
+    if let Err(error) = result {
+        shared.fail(error, false);
+    }
+    shared.done.send_replace(true);
+}
+
 /// `download`, but before each block it waits while `ahead`'s buffer still has blocks
 /// to come that a reader may need: the playing song gets the bandwidth first.
 pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, shared: Arc<Shared>, refresh: Option<Refresh>, ahead: Option<Ahead>) {
@@ -559,6 +635,7 @@ pub async fn download_behind(http: reqwest::Client, media: Media, ua: String, sh
                             Media::File(url) => (format!("{url}&range={a}-{b}"), Range::Param(a, b), slot.1),
                             Media::Feed(url) => (url.clone(), Range::Header(a, b), slot.1),
                             Media::Segments(urls) | Media::TransportStream(urls) => (urls[idx].clone(), Range::Whole, slot.1),
+                            Media::Local(_) => unreachable!("disk workers never make HTTP requests"),
                         }
                     };
                     // A refreshed URL is tied to the address that resolved it, which is the
@@ -708,9 +785,17 @@ async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> any
     Ok(buf.freeze())
 }
 
+/// Check the last byte with the same range convention as the file downloader.
+pub async fn file_tail_available(http: &reqwest::Client, url: &str, ua: &str, size: u64) -> bool {
+    let Some(last) = size.checked_sub(1) else { return false };
+    let url = format!("{url}&range={last}-{last}");
+    tokio::time::timeout(std::time::Duration::from_secs(2), fetch(http, &url, ua, Range::Param(last, last)))
+        .await.is_ok_and(|result| result.is_ok())
+}
+
 /// Where a podcast feed's file ends up after its redirects (trackers, mostly), and its
 /// size: asked with a one-byte range, which also shows the server serves ranges.
-pub async fn probe_feed(http: &reqwest::Client, url: &str, ua: &str) -> anyhow::Result<(String, u64)> {
+pub async fn probe_feed(http: &reqwest::Client, url: &str, ua: &str) -> anyhow::Result<(String, u64, info::Codec)> {
     let resp = tokio::time::timeout(STALL, http.get(url).header("User-Agent", ua).header("Range", "bytes=0-0").send())
         .await
         .map_err(|_| anyhow::anyhow!("the podcast's server didn't answer"))?
@@ -724,7 +809,8 @@ pub async fn probe_feed(http: &reqwest::Client, url: &str, ua: &str) -> anyhow::
         .and_then(|v| v.rsplit_once('/'))
         .and_then(|(_, t)| t.parse().ok())
         .ok_or_else(|| anyhow::anyhow!("the podcast's server didn't give the file's size"))?;
-    Ok((resp.url().to_string(), total))
+    let mime = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    Ok((resp.url().to_string(), total, info::Codec::from_format(None, mime)))
 }
 
 pub struct StreamReader {
@@ -746,6 +832,9 @@ impl StreamReader {
             inner.wants.push((id, 0));
         }
         shared.changed.notify_waiters();
+        if shared.local_name.is_some() {
+            shared.ready.notify_all();
+        }
         Self { shared, pos: 0, id, block: 0 }
     }
 }
@@ -760,6 +849,9 @@ impl Drop for StreamReader {
             inner.cancelled = true;
         }
         self.shared.changed.notify_waiters();
+        if inner.local {
+            self.shared.ready.notify_all();
+        }
     }
 }
 
@@ -777,7 +869,13 @@ impl StreamReader {
                 self.shared.changed.notify_waiters();
             }
         }
+        if inner.local {
+            self.shared.ready.notify_all();
+        }
         loop {
+            if inner.local && let Some(e) = &inner.error {
+                return Err(io::Error::other(e.clone()));
+            }
             if let Some(b) = &inner.blocks[idx] {
                 return Ok(b.clone());
             }
@@ -827,6 +925,21 @@ impl Seek for StreamReader {
 /// fragment; seekable ones index every fragment first (i.e. effectively wait for the
 /// download). Opus ones are always seekable: WebM's index is at the start.
 pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecoder> {
+    if shared.info.codec == info::Codec::Flac {
+        let channels = shared.info.channels.unwrap_or_default();
+        if !(1..=2).contains(&channels) {
+            anyhow::bail!(crate::tr!("local-file-channels", channels = channels));
+        }
+        let size = shared.total;
+        let decoder = rodio::Decoder::builder()
+            .with_data(StreamReader::new(shared))
+            .with_byte_len(size)
+            .with_seekable(true)
+            .with_gapless(true)
+            .with_hint("flac")
+            .build()?;
+        return Ok(TrackDecoder::Flac(decoder));
+    }
     if let Some(starts) = shared.segments.clone() {
         let duration_ms = shared.duration_ms;
         return Ok(TrackDecoder::Hls(Box::new(crate::hls::HlsSource::new(StreamReader::new(shared), starts, duration_ms)?)));
@@ -834,7 +947,22 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
     let size = shared.total;
     if shared.opus {
         let duration_ms = shared.duration_ms;
-        return Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(StreamReader::new(shared), size, duration_ms)?)));
+        let verify = shared.info.itag == Some(774);
+        let open = move || -> anyhow::Result<TrackDecoder> {
+            let mut source = crate::opus::OpusSource::new(StreamReader::new(shared), size, duration_ms)?;
+            if verify {
+                source.prime()?;
+            }
+            Ok(TrackDecoder::Opus(Box::new(source)))
+        };
+        // A malformed EBML header can panic in the demuxer. Surface it as a decode
+        // error so playback can open the next available format.
+        return if verify {
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(open))
+                .unwrap_or_else(|_| Err(anyhow::anyhow!("invalid high-bitrate Opus container")))
+        } else {
+            open()
+        };
     }
     let feed = shared.feed;
     // A feed's file is probed for what it is: MP3, or AAC in an MP4 whose index may
@@ -1020,6 +1148,7 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
 /// A song's decoder: rodio's own (AAC, or a podcast feed's MP3) or Opus.
 pub enum TrackDecoder {
     Aac(Mp4Trim<rodio::Decoder<StreamReader>>),
+    Flac(rodio::Decoder<StreamReader>),
     /// Boxed: its decoder state is about 11 KB.
     Opus(Box<crate::opus::OpusSource>),
     /// AAC from HLS segments.
@@ -1032,6 +1161,7 @@ impl Iterator for TrackDecoder {
     fn next(&mut self) -> Option<rodio::Sample> {
         match self {
             Self::Aac(d) => d.next(),
+            Self::Flac(d) => d.next(),
             Self::Opus(d) => d.next(),
             Self::Hls(d) => d.next(),
         }
@@ -1042,6 +1172,7 @@ impl rodio::Source for TrackDecoder {
     fn current_span_len(&self) -> Option<usize> {
         match self {
             Self::Aac(d) => d.current_span_len(),
+            Self::Flac(d) => d.current_span_len(),
             Self::Opus(d) => d.current_span_len(),
             Self::Hls(d) => d.current_span_len(),
         }
@@ -1049,6 +1180,7 @@ impl rodio::Source for TrackDecoder {
     fn channels(&self) -> rodio::ChannelCount {
         match self {
             Self::Aac(d) => d.channels(),
+            Self::Flac(d) => d.channels(),
             Self::Opus(d) => d.channels(),
             Self::Hls(d) => d.channels(),
         }
@@ -1056,6 +1188,7 @@ impl rodio::Source for TrackDecoder {
     fn sample_rate(&self) -> rodio::SampleRate {
         match self {
             Self::Aac(d) => d.sample_rate(),
+            Self::Flac(d) => d.sample_rate(),
             Self::Opus(d) => d.sample_rate(),
             Self::Hls(d) => d.sample_rate(),
         }
@@ -1063,6 +1196,7 @@ impl rodio::Source for TrackDecoder {
     fn total_duration(&self) -> Option<Duration> {
         match self {
             Self::Aac(d) => d.total_duration(),
+            Self::Flac(d) => d.total_duration(),
             Self::Opus(d) => d.total_duration(),
             Self::Hls(d) => d.total_duration(),
         }
@@ -1070,6 +1204,7 @@ impl rodio::Source for TrackDecoder {
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
         match self {
             Self::Aac(d) => d.try_seek(pos),
+            Self::Flac(d) => d.try_seek(pos),
             Self::Opus(d) => d.try_seek(pos),
             Self::Hls(d) => d.try_seek(pos),
         }
@@ -1471,7 +1606,7 @@ mod tests {
         let rss = http.get("https://feeds.npr.org/510289/podcast.xml").header("User-Agent", ua).send().await.unwrap().text().await.unwrap();
         let tag = &rss[rss.find("<enclosure").unwrap()..];
         let url = tag[tag.find(" url=\"").unwrap() + 6..].split('"').next().unwrap().replace("&amp;", "&");
-        let (file, size) = super::probe_feed(&http, &url, ua).await.unwrap();
+        let (file, size, _) = super::probe_feed(&http, &url, ua).await.unwrap();
         println!("{url}\n  -> {file}: {size} bytes");
         let shared = super::Shared::feed(size, 0, false);
         let t = Instant::now();

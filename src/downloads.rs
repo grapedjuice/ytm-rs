@@ -140,15 +140,18 @@ pub enum FileFormat {
     Aac,
     /// Opus in an .opus (Ogg): YouTube's best stream for most songs.
     Opus,
+    /// Either supported codec, ranked by available quality.
+    Best,
 }
 
 impl FileFormat {
-    pub const ALL: [Self; 2] = [Self::Aac, Self::Opus];
+    pub const ALL: [Self; 3] = [Self::Aac, Self::Opus, Self::Best];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Aac => "aac",
             Self::Opus => "opus",
+            Self::Best => "best",
         }
     }
 
@@ -990,12 +993,19 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
     let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
     let data = std::fs::read(&file.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
+    use crate::stream::info::{Bitrate, Codec, Origin, StreamInfo};
+    let mp4 = data.get(4..8) == Some(b"ftyp");
+    let shared = Shared::from_bytes(data, file.duration_ms, file.loudness_db);
+    // A saved MP4 is opened by the AAC-LC decoder. Other containers can only play
+    // here if the Opus decoder recognized the file.
+    let codec = if shared.opus { Codec::Opus } else if mp4 { Codec::AacLc } else { Codec::Unknown };
+    let info = StreamInfo { codec, bitrate: Bitrate::from_size(shared.total, shared.duration_ms), origin: Origin::Download, ..StreamInfo::default() };
+    Some(shared.with_info(video_id, info))
 }
 
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
 /// Returns the file. `stands_for`: the music video `t` is the song version of.
-pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
+pub fn save(t: &Track, audio: SaveAudio<'_>, duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
     // One save at a time: two songs of the same name would otherwise both find it free,
     // and two lists of the same name the same folder.
     static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -1014,11 +1024,17 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     };
     std::fs::create_dir_all(&folder)?;
     // Opus comes as WebM, and is saved as Ogg, which other players and tag editors take.
+    let SaveAudio { bytes: audio, expected_codec } = audio;
     let mp4 = audio.get(4..8) == Some(b"ftyp");
     let ogg = match mp4 {
         true => None,
+        false if expected_codec == Some(crate::stream::info::Codec::Opus) => Some(crate::opus::webm_to_ogg(audio)?),
         false => crate::opus::webm_to_ogg(audio).inspect_err(|e| log::warn!("{}: kept as WebM, not Ogg: {e:#}", t.id)).ok(),
     };
+    if let Some(codec) = expected_codec {
+        use crate::stream::info::Codec;
+        anyhow::ensure!(matches!((codec, mp4, ogg.is_some()), (Codec::AacLc, true, false) | (Codec::Opus, false, true)), "the download did not contain the selected audio format");
+    }
     let ext = if mp4 { "m4a" } else if ogg.is_some() { "opus" } else { "webm" };
     // A file already there for this song is replaced; another song's isn't.
     let mine = mine.map(|(p, _)| p);
@@ -1075,6 +1091,12 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     }
     write_index();
     Ok(path)
+}
+
+pub struct SaveAudio<'a> {
+    pub bytes: &'a [u8],
+    /// Best available requires the requested container. Older presets tolerate WebM.
+    pub expected_codec: Option<crate::stream::info::Codec>,
 }
 
 /// "Artists - Title", safe as a Windows file name.
@@ -1232,6 +1254,10 @@ fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()
 
 #[cfg(test)]
 mod tests {
+    fn save(t: &Track, bytes: &[u8], duration_ms: u64, loudness_db: Option<f32>, cover: Option<Vec<u8>>, stands_for: Option<String>, list: Option<&ListFolder>) -> anyhow::Result<PathBuf> {
+        super::save(t, SaveAudio { bytes, expected_codec: None }, duration_ms, loudness_db, cover, stands_for, list)
+    }
+
     use super::*;
     use crate::model::Link;
 

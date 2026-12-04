@@ -92,6 +92,8 @@ pub struct RoomState {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<Option<QueueEntry>>,
     pub vid: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_unavailable: bool,
     /// Position in ms at `ts`.
     pub pos: u64,
     pub playing: bool,
@@ -302,7 +304,7 @@ impl RoomState {
 /// video ID, which ends up in file names, and only pictures from YouTube's own image
 /// hosts over https, which are fetched and handed to the system's media controls.
 fn peer_track(mut t: Track) -> Option<Track> {
-    if !is_video_id(&t.id) || t.stands_for.as_deref().is_some_and(|v| !is_video_id(v)) {
+    if t.is_local() || !is_video_id(&t.id) || t.stands_for.as_deref().is_some_and(|v| !is_video_id(v)) {
         return None;
     }
     t.thumbs.retain(|th| youtube_image(&th.url));

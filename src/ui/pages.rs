@@ -1634,8 +1634,11 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
     });
     ui.add_space(12.0);
-    // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads {
+    if tab == LibTab::Local {
+        super::local::page(app, ui, now);
+        return;
+    }
+    if !app.logged_in && tab != LibTab::Downloads && (tab != LibTab::History || app.local.history.is_empty()) {
         ui.add_space(10.0);
         widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
         ui.add_space(12.0);
@@ -1659,11 +1662,17 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     let plain = |_: usize, _: &Track| None;
     match tab {
         LibTab::History => {
-            if app.history.is_none() {
+            if app.history.is_none() && app.local.history.is_empty() {
                 placeholder(app, ui, now, 1, 48.0);
                 return;
             }
-            let Some(h) = &app.history else { return };
+            let combined;
+            let h: &[Track] = if app.local.history.is_empty() {
+                app.history.as_deref().unwrap_or_default()
+            } else {
+                combined = app.local.history.iter().chain(app.history.iter().flatten()).cloned().collect::<Vec<_>>();
+                &combined
+            };
             ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
             ui.add_space(8.0);
             list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
@@ -1793,7 +1802,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::Local => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {
@@ -2503,7 +2512,9 @@ fn channel_picker(app: &mut App, ui: &mut Ui) {
 
 /// Settings › Playback.
 fn settings_playback(app: &mut App, ui: &mut Ui) {
-    settings_section(ui, tr!("settings-playback"), None, None, |ui| {
+    let bypass = app.bypass_effects;
+    let bypass_note = bypass.then(|| tr!("settings-audio-effects-bypassed"));
+    settings_section(ui, tr!("settings-playback"), None, bypass_note, |ui| {
         setting_row(ui, tr!("settings-autoplay"), Some(tr!("settings-autoplay-desc")), |ui| {
             toggle(ui, &mut app.autoplay, tr!("settings-autoplay"));
         });
@@ -2523,9 +2534,9 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
-        ui.add_enabled_ui(!app.crossfade, |ui| {
+        ui.add_enabled_ui(!app.crossfade_active(), |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {
-                let mut on = !app.crossfade && app.gapless;
+                let mut on = !app.crossfade_active() && app.gapless;
                 if toggle(ui, &mut on, tr!("settings-gapless-playback")).changed() {
                     app.gapless = on;
                     app.set_gapless();
@@ -2534,25 +2545,28 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), |ui| {
-            if toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed() {
+            let changed = ui.add_enabled_ui(!bypass, |ui| toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed()).inner;
+            if changed {
                 app.set_crossfade();
             }
         });
         if app.crossfade {
             divider(ui);
             setting_row_wide(ui, tr!("settings-crossfade-length"), None, SLIDER_W, |ui| {
-                if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
+                let changed = ui.add_enabled_ui(!bypass, |ui| seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed()).inner;
+                if changed {
                     app.set_crossfade();
                 }
             });
             divider(ui);
             setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
-                toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
+                ui.add_enabled_ui(!bypass, |ui| toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping")));
             });
         }
         divider(ui);
         setting_row(ui, tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), |ui| {
-            if toggle(ui, &mut app.skip_silence, tr!("settings-skip-silence")).changed() {
+            let changed = ui.add_enabled_ui(!bypass, |ui| toggle(ui, &mut app.skip_silence, tr!("settings-skip-silence")).changed()).inner;
+            if changed {
                 app.audio.set_skip_silence(app.skip_silence);
             }
         });
@@ -2629,16 +2643,38 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
 /// Settings › Sound.
 fn settings_sound(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-sound"), None, None, |ui| {
-        let desc = normalization_desc(app);
+        let label = tr!("settings-bypass-audio-effects");
+        setting_row(ui, label, Some(tr!("settings-bypass-audio-effects-desc")), |ui| {
+            if toggle(ui, &mut app.bypass_effects, label).changed() {
+                app.apply_bypass_effects();
+            }
+        });
+        divider(ui);
+        let desc = if app.bypass_effects { tr!("settings-audio-effects-bypassed").to_owned() } else { normalization_desc(app) };
         setting_row(ui, tr!("settings-volume-normalization"), Some(&desc), |ui| {
             use crate::audio::Normalize;
-            let btn = dropdown_button(ui, app.normalize.label(), 120.0, tr!("settings-volume-normalization"));
+            let btn = ui.add_enabled_ui(!app.bypass_effects, |ui| dropdown_button(ui, app.normalize.label(), 120.0, tr!("settings-volume-normalization"))).inner;
             widgets::menu_popup(&btn).show(|ui| {
                 widgets::menu_body(ui, 120.0);
                 for level in Normalize::ALL {
                     if option_row(ui, level.label(), level == app.normalize).clicked() {
                         app.normalize = level;
                         app.audio.set_normalize(level);
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
+        let label = tr!("settings-audio-headroom");
+        setting_row(ui, label, Some(tr!("settings-audio-headroom-desc")), |ui| {
+            let btn = dropdown_button(ui, app.headroom.label(), 120.0, label);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 120.0);
+                for headroom in crate::audio::Headroom::ALL {
+                    if option_row(ui, headroom.label(), headroom == app.headroom).clicked() {
+                        app.headroom = headroom;
+                        app.audio.set_headroom(headroom);
                         ui.close();
                     }
                 }
@@ -2662,8 +2698,15 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
                 app.backend.set_high_quality(app.high_quality);
             }
         });
+        if app.high_quality {
+            setting_row(ui, tr!("settings-wait-for-high-quality"), Some(tr!("settings-wait-for-high-quality-desc")), |ui| {
+                if toggle(ui, &mut app.wait_for_high_quality, tr!("settings-wait-for-high-quality")).changed() {
+                    app.backend.set_wait_for_high_quality(app.wait_for_high_quality);
+                }
+            });
+        }
         divider(ui);
-        stereo_settings(app, ui);
+        ui.add_enabled_ui(!app.bypass_effects, |ui| stereo_settings(app, ui));
         divider(ui);
         let desc = if cfg!(windows) { tr!("settings-output-device-desc") } else { tr!("settings-output-device-desc-system") };
         setting_row(ui, tr!("settings-output-device"), Some(desc), |ui| {
@@ -2783,6 +2826,7 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         let label = |f: FileFormat| match f {
             FileFormat::Aac => tr!("settings-file-format-aac"),
             FileFormat::Opus => tr!("settings-file-format-opus"),
+            FileFormat::Best => tr!("settings-file-format-best"),
         };
         let now = crate::downloads::format();
         setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
@@ -4394,13 +4438,15 @@ fn eq_preset_message(name: &str) -> Option<&'static str> {
 /// Settings › Playback › Equalizer.
 fn settings_equalizer(app: &mut App, ui: &mut Ui) {
     use crate::audio::eq;
-    settings_section(ui, tr!("settings-equalizer"), None, None, |ui| {
+    let bypass = app.bypass_effects;
+    settings_section(ui, tr!("settings-equalizer"), None, bypass.then(|| tr!("settings-audio-effects-bypassed")), |ui| {
         setting_row(ui, tr!("settings-equalizer"), Some(tr!("settings-equalizer-desc")), |ui| {
-            if toggle(ui, &mut app.eq_on, tr!("settings-equalizer")).changed() {
+            let changed = ui.add_enabled_ui(!bypass, |ui| toggle(ui, &mut app.eq_on, tr!("settings-equalizer")).changed()).inner;
+            if changed {
                 app.set_eq();
             }
         });
-        ui.add_enabled_ui(app.eq_on, |ui| {
+        ui.add_enabled_ui(app.eq_on && !bypass, |ui| {
             divider(ui);
             setting_row(ui, tr!("settings-preset"), None, |ui| {
                 let btn = dropdown_button(ui, eq::preset_name(&app.eq_gains).map_or(tr!("settings-custom"), eq_preset_label), 180.0, tr!("settings-equalizer-preset"));
@@ -4439,11 +4485,13 @@ fn settings_equalizer(app: &mut App, ui: &mut Ui) {
 
 fn settings_tempo(app: &mut App, ui: &mut Ui) {
     let jam = app.jam.active();
-    settings_section(ui, tr!("settings-playback-speed"), None, jam.then(tempo_in_jam), |ui| {
+    let bypass = app.bypass_effects;
+    let note = if bypass { Some(tr!("settings-audio-effects-bypassed")) } else { jam.then(tempo_in_jam) };
+    settings_section(ui, tr!("settings-playback-speed"), None, note, |ui| {
         setting_row(ui, tr!("settings-playback-speed"), Some(tr!("settings-playback-speed-desc")), |ui| {
-            toggle(ui, &mut app.tempo_on, tr!("settings-playback-speed"));
+            ui.add_enabled_ui(!bypass, |ui| toggle(ui, &mut app.tempo_on, tr!("settings-playback-speed")));
         });
-        ui.add_enabled_ui(app.tempo_on && !jam, |ui| {
+        ui.add_enabled_ui(app.tempo_on && !jam && !bypass, |ui| {
             use crate::audio::tempo::{MAX_SPEED, MIN_SPEED};
             divider(ui);
             setting_row_wide(ui, tr!("settings-speed"), None, SLIDER_W, |ui| {

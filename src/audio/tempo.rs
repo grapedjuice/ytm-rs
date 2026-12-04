@@ -26,6 +26,10 @@ pub const MAX_SEMITONES: i32 = 12;
 /// The most the resampler ever shifts by: the top speed without keeping the pitch,
 /// transposed an octave up.
 const MAX_RATIO: f32 = MAX_SPEED * 2.0;
+const LOCAL_RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+const MIN_LOCAL_RATE: u32 = LOCAL_RATES[0];
+const MAX_LOCAL_RATE: u32 = LOCAL_RATES[LOCAL_RATES.len() - 1];
+const MAX_RATE_RATIO: f64 = MAX_LOCAL_RATE as f64 / MIN_LOCAL_RATE as f64;
 
 /// The listener's speed and pitch, read by every song's `Tempo`.
 pub struct Speed {
@@ -34,11 +38,12 @@ pub struct Speed {
     keep_pitch: AtomicBool,
     /// The transpose, as a ratio (f32 bits): 1 leaves it.
     pitch: AtomicU32,
+    bypass: AtomicBool,
 }
 
 impl Default for Speed {
     fn default() -> Self {
-        Self { bits: AtomicU32::new(1f32.to_bits()), keep_pitch: AtomicBool::new(true), pitch: AtomicU32::new(1f32.to_bits()) }
+        Self { bits: AtomicU32::new(1f32.to_bits()), keep_pitch: AtomicBool::new(true), pitch: AtomicU32::new(1f32.to_bits()), bypass: AtomicBool::new(false) }
     }
 }
 
@@ -60,6 +65,14 @@ pub fn lowest_semitones(speed: f32, keep_pitch: bool) -> i32 {
 }
 
 impl Speed {
+    pub(super) fn set_bypass(&self, on: bool) -> bool {
+        self.bypass.swap(on, Ordering::Relaxed) != on
+    }
+
+    pub(super) fn bypassed(&self) -> bool {
+        self.bypass.load(Ordering::Relaxed)
+    }
+
     /// Rounded, so a slider's steps land on exactly 1x, which costs nothing.
     pub fn set(&self, speed: f32) {
         let speed = (speed.clamp(MIN_SPEED, MAX_SPEED) * 1000.0).round() / 1000.0;
@@ -67,7 +80,7 @@ impl Speed {
     }
 
     pub fn get(&self) -> f32 {
-        f32::from_bits(self.bits.load(Ordering::Relaxed))
+        if self.bypassed() { 1.0 } else { f32::from_bits(self.bits.load(Ordering::Relaxed)) }
     }
 
     /// Faster or slower without sounding higher or lower; off, like a record.
@@ -92,7 +105,10 @@ impl Speed {
     /// resample by the second (tempo and pitch, like a record). Together they make the
     /// speed's tempo at the pitch asked for. Each is exactly 1 when it has nothing to do.
     fn stages(&self) -> (f32, f32) {
-        let speed = self.get();
+        if self.bypassed() {
+            return (1.0, 1.0);
+        }
+        let speed = f32::from_bits(self.bits.load(Ordering::Relaxed));
         let resample = if self.keeps_pitch() { 1.0 } else { speed } * self.pitch();
         // The stretch skips over the song past the top speed: each window would come from
         // further on than the last one's end, dropping what's between (a drum hit, even).
@@ -119,6 +135,7 @@ struct Stretch {
     h: usize,
     /// Frames it may look either way.
     s: usize,
+    coarse: usize,
     /// A periodic Hann window: its two halves add up to 1, so overlapping ones do too.
     hann: Vec<f32>,
     /// The second half of the last window laid down, already weighted: the first half
@@ -132,11 +149,11 @@ struct Stretch {
 }
 
 impl Stretch {
-    fn new(rate: u32, ch: usize) -> Self {
+    fn new(rate: u32, ch: usize, coarse: usize) -> Self {
         let n = ((rate as f64 * STRETCH_WINDOW) as usize).max(64) & !1;
         let s = (rate as f64 * STRETCH_SEARCH) as usize;
         let hann = (0..n).map(|i| (0.5 - 0.5 * (std::f64::consts::TAU * i as f64 / n as f64).cos()) as f32).collect();
-        Self { n, h: n / 2, s, hann, tail: vec![0.0; n / 2 * ch], natural: 0, on: false }
+        Self { n, h: n / 2, s, coarse, hann, tail: vec![0.0; n / 2 * ch], natural: 0, on: false }
     }
 
     /// Silence kept past the song's end, for windows reaching over it.
@@ -163,7 +180,7 @@ struct Kernel {
 impl Kernel {
     fn new() -> Self {
         // Room for the widest, at the top ratio: changing speed or pitch never allocates.
-        let widest = ZEROS / (0.95 / MAX_RATIO as f64);
+        let widest = ZEROS / (0.95 / (MAX_RATIO as f64 * MAX_RATE_RATIO));
         let mut k = Self { ratio: 0.0, half: 0, table: Vec::with_capacity((widest * RES as f64).ceil() as usize + 2) };
         k.set(1.0);
         k
@@ -199,8 +216,8 @@ impl Kernel {
 }
 
 /// Frames kept before the one going out, for the filter to reach back over.
-const HISTORY: usize = 48;
-const _: () = assert!(HISTORY as f64 > ZEROS / (0.95 / MAX_RATIO as f64) + 1.0, "HISTORY must cover the filter at MAX_RATIO");
+const HISTORY: usize = 160;
+const _: () = assert!(HISTORY as f64 > ZEROS / (0.95 / (MAX_RATIO as f64 * MAX_RATE_RATIO)) + 1.0, "HISTORY must cover the widest filter");
 /// Frames read from the song at a time.
 const CHUNK: usize = 256;
 /// Frames played before letting go of them.
@@ -217,6 +234,8 @@ pub struct Tempo<S> {
     /// The song's format when it started: one for its whole length.
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
+    output_rate: rodio::SampleRate,
+    rate_ratio: f64,
     /// The song's position (ms) at the frame last handed out.
     pos: Arc<AtomicU64>,
     /// Read from the song, for the stretch: interleaved frames.
@@ -246,10 +265,28 @@ pub struct Tempo<S> {
 
 impl<S: rodio::Source> Tempo<S> {
     /// `inner` starts `at` into the song; `pos` follows where it's up to.
-    pub fn new(inner: S, speed: Arc<Speed>, at: Duration, pos: Arc<AtomicU64>) -> Self {
+    pub fn new(inner: S, speed: Arc<Speed>, at: Duration, pos: Arc<AtomicU64>, mixer_rate: Option<rodio::SampleRate>) -> Self {
+        let source = inner.sample_rate().get();
+        let mixer = mixer_rate.filter(|m| matches!((source, m.get()), (44_100, 48_000) | (48_000, 44_100)));
+        Self::with_rate(inner, speed, at, pos, mixer, COARSE)
+    }
+
+    pub fn new_local(inner: S, speed: Arc<Speed>, at: Duration, pos: Arc<AtomicU64>, mixer_rate: Option<rodio::SampleRate>) -> Self {
+        let source = inner.sample_rate().get();
+        let mixer = mixer_rate.filter(|m| LOCAL_RATES.contains(&source) && (MIN_LOCAL_RATE..=MAX_LOCAL_RATE).contains(&m.get()));
+        // A fixed stride makes both the number of candidate offsets and the cost of
+        // scoring each grow with the sample rate. Keep the first pass at the same
+        // density in time as 48 kHz, then refine around its winning offset.
+        let coarse = (source as usize * COARSE).div_ceil(48_000).max(COARSE);
+        Self::with_rate(inner, speed, at, pos, mixer, coarse)
+    }
+
+    fn with_rate(inner: S, speed: Arc<Speed>, at: Duration, pos: Arc<AtomicU64>, mixer_rate: Option<rodio::SampleRate>, coarse: usize) -> Self {
         let (channels, rate) = (inner.channels(), inner.sample_rate());
+        let output_rate = mixer_rate.unwrap_or(rate);
+        let rate_ratio = f64::from(rate.get()) / f64::from(output_rate.get());
         let ch = channels.get() as usize;
-        let stretch = Stretch::new(rate.get(), ch);
+        let stretch = Stretch::new(rate.get(), ch, coarse);
         // Room for what the stretch keeps either side of where it's up to, too.
         let reach = 4 * (stretch.n + stretch.s) + stretch.pad();
         let mut t = Self {
@@ -257,6 +294,8 @@ impl<S: rodio::Source> Tempo<S> {
             speed,
             channels,
             rate,
+            output_rate,
+            rate_ratio,
             pos,
             // All they'll hold, so nothing allocates on the device's thread.
             buf: Vec::with_capacity((DRAIN + CHUNK + 4 * HISTORY + reach) * ch),
@@ -277,6 +316,10 @@ impl<S: rodio::Source> Tempo<S> {
         };
         t.reset(at);
         t
+    }
+
+    pub fn input(&self) -> &S {
+        &self.inner
     }
 
     fn ch(&self) -> usize {
@@ -463,27 +506,39 @@ impl<S: rodio::Source> Tempo<S> {
         let best_of = |from: usize, to: usize, by: usize, step: usize| {
             (from..=to).step_by(by).map(|c| (c, score(c, step))).fold((target, f32::MIN), |b, x| if x.1 > b.1 { x } else { b })
         };
-        let (rough, sc) = best_of(lo, hi, COARSE, COARSE);
+        let coarse = self.stretch.coarse;
+        let (rough, sc) = best_of(lo, hi, coarse, coarse);
         if sc == f32::MIN {
             // Silence: anywhere fits.
             return target;
         }
-        best_of(rough.saturating_sub(COARSE - 1).max(lo), (rough + COARSE - 1).min(hi), 1, 1).0
+        let mut center = rough;
+        let mut radius = coarse - 1;
+        let refine = coarse.div_ceil(COARSE);
+        if refine > 1 {
+            center = best_of(center.saturating_sub(radius).max(lo), (center + radius).min(hi), refine, refine).0;
+            radius = refine - 1;
+        }
+        best_of(center.saturating_sub(radius).max(lo), (center + radius).min(hi), 1, 1).0
     }
 
     /// The next frame, resampled to the pitch (and, not keeping it, the speed), onto
     /// `out`. False once the song's over.
     fn next_frame(&mut self) -> bool {
-        let (_, ratio) = self.speed.stages();
+        let (_, pitch) = self.speed.stages();
+        // One filter handles both pitch and the conversion to the mixer's fixed rate.
+        let ratio = f64::from(pitch) * self.rate_ratio;
         if ratio == 1.0 {
             self.mid_t = self.mid_t.round();
-        } else if self.kernel.ratio != ratio {
-            self.kernel.set(ratio);
+        } else if self.kernel.ratio != ratio as f32 {
+            self.kernel.set(ratio as f32);
         }
         let half = if ratio == 1.0 { 0 } else { self.kernel.half };
         // Silence past the end, for the filter to reach over.
         self.mid_to(self.mid_t as usize + half + 1);
-        if self.mid_end.is_some_and(|end| self.mid_t >= end as f64) {
+        // The fractional rate step can land just below a mathematically exact endpoint.
+        let rounding = if self.rate_ratio == 1.0 { 0.0 } else { 1e-7 };
+        if self.mid_end.is_some_and(|end| self.mid_t + rounding >= end as f64) {
             return false;
         }
         let (ch, start, base) = (self.ch(), self.out.len(), self.mid_t as usize);
@@ -510,7 +565,7 @@ impl<S: rodio::Source> Tempo<S> {
         let b = self.mid_ms.get(base + 1).copied().unwrap_or(a);
         let ms = a + (b - a) * (self.mid_t - base as f64);
         self.out_ms.push(ms.max(0.0) as u64);
-        self.mid_t += ratio as f64;
+        self.mid_t += ratio;
         // Let go of what's played, keeping the history.
         let done = (self.mid_t as usize).saturating_sub(HISTORY);
         if done >= DRAIN {
@@ -549,7 +604,7 @@ impl<S: rodio::Source> rodio::Source for Tempo<S> {
         self.channels
     }
     fn sample_rate(&self) -> rodio::SampleRate {
-        self.rate
+        self.output_rate
     }
     /// On the song's clock, like the position.
     fn total_duration(&self) -> Option<Duration> {
@@ -566,6 +621,89 @@ impl<S: rodio::Source> rodio::Source for Tempo<S> {
 mod tests {
     use super::*;
     use std::num::NonZero;
+
+    #[test]
+    fn resampling_to_the_mixer_keeps_the_rate_and_suppresses_aliases() {
+        use rodio::Source;
+        let mono = NonZero::new(1).unwrap();
+        for (from, to, tone, artifact, ceiling) in [
+            (44_100, 48_000, 20_500.0, 23_600.0, 0.20),
+            (48_000, 44_100, 23_000.0, 21_100.0, 0.25),
+        ] {
+            let phase = |n: usize, hz: f64, rate: u32| std::f64::consts::TAU * n as f64 * hz / f64::from(rate);
+            let samples: Vec<_> = (0..from as usize).map(|n| phase(n, tone, from).sin() as f32).collect();
+            let source = rodio::buffer::SamplesBuffer::new(mono, NonZero::new(from).unwrap(), samples);
+            let tempo = Tempo::new(source, Arc::new(Speed::default()), Duration::ZERO, Default::default(), NonZero::new(to));
+            assert_eq!(tempo.sample_rate().get(), to);
+            assert_eq!(tempo.input().sample_rate().get(), from);
+            let samples: Vec<_> = tempo.collect();
+            assert_eq!(samples.len(), to as usize);
+            let mid = &samples[to as usize / 4..3 * to as usize / 4];
+            let (re, im) = mid.iter().enumerate().fold((0.0, 0.0), |(re, im), (n, &s)| {
+                let p = phase(n, artifact, to);
+                (re + f64::from(s) * p.cos(), im + f64::from(s) * p.sin())
+            });
+            let amplitude = 2.0 * re.hypot(im) / mid.len() as f64;
+            assert!(amplitude < ceiling, "{from} -> {to} Hz left artifact amplitude {amplitude:.3}");
+        }
+    }
+
+    #[test]
+    fn high_resolution_local_rates_suppress_aliasing_and_imaging() {
+        use rodio::Source;
+        let mono = NonZero::new(1).unwrap();
+        for (from, to, tone, artifact, ceiling) in [
+            (96_000, 48_000, 28_000.0, 20_000.0, 0.025),
+            (192_000, 48_000, 32_000.0, 16_000.0, 0.001),
+            (88_200, 48_000, 28_000.0, 20_000.0, 0.025),
+            (96_000, 192_000, 40_000.0, 56_000.0, 0.025),
+            // This image is close to the input Nyquist, in the filter's transition band.
+            (88_200, 96_000, 41_000.0, 47_200.0, 0.16),
+        ] {
+            let phase = |n: usize, hz: f64, rate| std::f64::consts::TAU * n as f64 * hz / f64::from(rate);
+            let input: Vec<_> = (0..from as usize).map(|n| phase(n, tone, from).sin() as f32).collect();
+            let source = rodio::buffer::SamplesBuffer::new(mono, NonZero::new(from).unwrap(), input);
+            let tempo = Tempo::new_local(source, Arc::new(Speed::default()), Duration::ZERO, Default::default(), NonZero::new(to));
+            assert_eq!(tempo.sample_rate().get(), to);
+            let output: Vec<_> = tempo.collect();
+            assert_eq!(output.len(), to as usize);
+            let mid = &output[to as usize / 4..3 * to as usize / 4];
+            let (re, im) = mid.iter().enumerate().fold((0.0, 0.0), |(re, im), (n, &s)| {
+                let p = phase(n, artifact, to);
+                (re + f64::from(s) * p.cos(), im + f64::from(s) * p.sin())
+            });
+            let amplitude = 2.0 * re.hypot(im) / mid.len() as f64;
+            assert!(amplitude < ceiling, "{from} -> {to} Hz left artifact amplitude {amplitude:.3}");
+        }
+    }
+
+    #[test]
+    fn local_bypass_at_equal_rates_keeps_every_pcm_sample() {
+        let fmt = NonZero::new(96_000).unwrap();
+        let samples: Vec<_> = (0..20_000).map(|i| (i as f32 * 0.01).sin()).collect();
+        let src = rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), fmt, samples.clone());
+        let speed = Arc::new(Speed::default());
+        speed.set(2.0);
+        speed.set_pitch(12);
+        speed.set_bypass(true);
+        let exact: Vec<_> = Tempo::new_local(src, speed, Duration::ZERO, Default::default(), Some(fmt)).collect();
+        assert_eq!(samples, exact);
+    }
+
+    #[test]
+    fn fast_local_playback_at_192_khz_keeps_the_requested_duration_and_pitch() {
+        let rate = 192_000;
+        let samples: Vec<_> = (0..rate / 2).map(|i| (std::f64::consts::TAU * 997.0 * f64::from(i) / f64::from(rate)).sin() as f32).collect();
+        let source = rodio::buffer::SamplesBuffer::new(NonZero::new(1).unwrap(), NonZero::new(rate).unwrap(), samples);
+        let speed = Arc::new(Speed::default());
+        speed.set(2.0);
+        speed.set_pitch(12);
+        speed.set_keep_pitch(false);
+        let output: Vec<_> = Tempo::new_local(source, speed, Duration::ZERO, Default::default(), NonZero::new(48_000)).collect();
+        assert!(output.len().abs_diff(12_000) < 480, "output has {} samples", output.len());
+        let mid = &output[output.len() / 4..output.len() * 3 / 4];
+        assert!((hz(mid) - 3988.0).abs() < 40.0);
+    }
 
     const RATE: u32 = 48_000;
 
@@ -589,7 +727,7 @@ mod tests {
         speed.set(at);
         speed.set_keep_pitch(keep_pitch);
         let pos = Arc::new(AtomicU64::new(0));
-        (Tempo::new(src, speed.clone(), Duration::ZERO, pos.clone()), speed, pos)
+        (Tempo::new(src, speed.clone(), Duration::ZERO, pos.clone(), None), speed, pos)
     }
 
     /// The pitch of the left channel, by counting upward zero crossings.
@@ -737,7 +875,7 @@ mod tests {
         speed.set_keep_pitch(keep_pitch);
         speed.set_pitch(semitones);
         let pos = Arc::new(AtomicU64::new(0));
-        (Tempo::new(src, speed.clone(), Duration::ZERO, pos.clone()), speed, pos)
+        (Tempo::new(src, speed.clone(), Duration::ZERO, pos.clone(), None), speed, pos)
     }
 
     #[test]

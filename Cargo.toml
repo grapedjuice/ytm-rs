@@ -24,7 +24,7 @@ log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
-rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
+rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3", "symphonia-flac"] }
 rquickjs = "0.14.0"
 roxmltree = "0.21.1"
 serde = { version = "1.0.229", features = ["derive"] }
@@ -51,7 +51,7 @@ lofty = "0.25.5"
 ogg = "0.9.2"
 md-5 = "0.10"
 unicode-normalization = "0.1.26"
-symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "ogg", "aac"] }
+symphonia = { version = "0.5.5", default-features = false, features = ["mkv", "ogg", "aac", "flac"] }
 mpeg2ts-reader = "0.18.2"
 rusty-opus = "1.0.2"
 unicode-bidi = "0.3"
@@ -155,7 +155,12 @@ winresource = "0.1.31"
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size
 # from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
+# rusty-opus with the decoder's float output left unclamped, as libopus's is, so a loud
+# master's peaks past full scale reach the limiter and headroom rather than being clipped
+# inside the decoder: see the ytm-rs notes in vendor/rusty-opus/src/lib.rs. Only src/ and
+# the manifests are kept; the crate's tests, examples and benches stay upstream.
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
+rusty-opus = { path = "vendor/rusty-opus" }
 souvlaki = { path = "vendor/souvlaki" }
 winit = { path = "vendor/winit" }

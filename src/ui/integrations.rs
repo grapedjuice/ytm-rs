@@ -32,20 +32,20 @@ impl App {
         let start_ms = now - (self.audio.status.position().as_millis() as f64 / speed) as i64;
         let dur = (self.audio.status.duration_ms.load(Ordering::Relaxed) as f64 / speed) as i64;
         Some(crate::discord::Presence {
-            video_id: t.id.clone(),
+            video_id: t.youtube_id().unwrap_or_default().to_owned(),
             title: t.title.clone(),
             artist: t.artist_line(),
             // Not an uploaded song's artist or album: only its uploader can open those.
             artist_id: t.first_artist_id().filter(|id| !crate::ytm::uploaded(id)).map(str::to_owned),
             album: t.album.as_ref().map(|a| a.name.clone()),
             album_id: t.album.as_ref().and_then(|a| a.id.clone()).filter(|id| !crate::ytm::uploaded(id)),
-            art: backend::art_url(t),
+            art: t.youtube_id().and_then(|_| backend::art_url(t)),
             artist_pic: t.first_artist_id().and_then(|id| self.artist_pics.get(id).cloned().flatten()),
             app_icon: self.app_icon,
             start_ms,
             end_ms: (dur > 0).then_some(start_ms + dur),
             paused: !self.playing() || self.buffering,
-            jam: self.jam.code().map(crate::jam::share_link),
+            jam: t.youtube_id().and_then(|_| self.jam.code()).map(crate::jam::share_link),
         })
     }
 
@@ -140,6 +140,10 @@ impl App {
         };
         let (art, id, generation) = (backend::art_url(&t), t.id, self.generation);
         n.expect(generation);
+        if let Some(cover) = art.as_deref().and_then(|uri| crate::local::cover_path(self.backend.data_dir(), uri)) {
+            n.show(generation, crate::notify::Song { cover: Some(cover), ..song });
+            return;
+        }
         let dir = self.backend.data_dir().join("notification-cover");
         let http = self.backend.http();
         self.backend.spawn(async move {
@@ -241,6 +245,7 @@ impl App {
         }
         // A song's music video picked on its switch is still that song.
         let Some(t) = self.heard_song().filter(|_| self.playing() && !self.buffering) else { return };
+        if t.is_local() && !t.local.as_ref().is_some_and(|f| f.tagged_title) { return; }
         let pos = self.audio.status.position();
         let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
         let now = crate::unix_secs() as i64;
@@ -261,7 +266,7 @@ impl App {
             album: play.album.clone(),
             duration: play.duration,
             timestamp: play.timestamp,
-            video_id: t.id.clone(),
+            video_id: t.youtube_id().unwrap_or_default().to_owned(),
         };
         let http = self.backend.http();
         if self.scrobble.is_none_or(|(g, _)| g != self.generation) {

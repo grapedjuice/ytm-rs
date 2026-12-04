@@ -242,10 +242,12 @@ fn metadata(l: &Listen) -> Value {
         "media_player": "ytm-rs",
         "submission_client": "ytm-rs",
         "submission_client_version": env!("CARGO_PKG_VERSION"),
-        "music_service": "music.youtube.com",
-        "music_service_name": "YouTube Music",
-        "origin_url": format!("https://music.youtube.com/watch?v={}", l.video_id),
     });
+    if !l.video_id.is_empty() {
+        info["music_service"] = json!("music.youtube.com");
+        info["music_service_name"] = json!("YouTube Music");
+        info["origin_url"] = json!(format!("https://music.youtube.com/watch?v={}", l.video_id));
+    }
     if let Some(d) = l.duration {
         info["duration_ms"] = json!(u64::from(d) * 1000);
     }

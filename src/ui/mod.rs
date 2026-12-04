@@ -21,6 +21,7 @@ mod integrations;
 mod jam;
 mod karaoke;
 mod lists;
+mod local;
 mod lyric_prefs;
 mod mini;
 mod notes;
@@ -109,12 +110,13 @@ pub enum LibTab {
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
+    Local,
 }
 
 impl LibTab {
-    pub(super) const ALL: [Self; 9] = [
+    pub(super) const ALL: [Self; 10] = [
         Self::Playlists, Self::Saved, Self::Songs, Self::Albums, Self::Artists,
-        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads,
+        Self::Podcasts, Self::History, Self::Uploads, Self::Downloads, Self::Local,
     ];
 
     pub(super) fn label(self) -> &'static str {
@@ -128,6 +130,7 @@ impl LibTab {
             Self::History => crate::tr!("nav-history"),
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
+            Self::Local => crate::tr!("nav-local-library"),
         }
     }
 }
@@ -146,7 +149,7 @@ pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
-pub(super) const START_PAGES: [(&str, Page); 11] = [
+pub(super) const START_PAGES: [(&str, Page); 12] = [
     ("home", Page::Home),
     ("explore", Page::Explore),
     ("library", Page::Library(LibTab::Playlists)),
@@ -158,6 +161,7 @@ pub(super) const START_PAGES: [(&str, Page); 11] = [
     ("history", Page::Library(LibTab::History)),
     ("uploads", Page::Library(LibTab::Uploads)),
     ("downloads", Page::Library(LibTab::Downloads)),
+    ("local", Page::Library(LibTab::Local)),
 ];
 
 fn start_page_label(page: &Page) -> String {
@@ -178,7 +182,7 @@ fn start_choice(saved: &str) -> Page {
 fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     match choice {
         Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && *t != LibTab::Downloads => Page::Home,
+        Page::Library(t) if !logged_in && !matches!(t, LibTab::Downloads | LibTab::Local) => Page::Home,
         p => p.clone(),
     }
 }
@@ -326,7 +330,7 @@ pub enum Action {
 
 enum Unlike {
     Track(Track),
-    Versions(Track, Track),
+    Versions(Track, Box<Track>),
     Selection(Vec<Track>),
     Rating(Track),
 }
@@ -592,6 +596,7 @@ pub struct App {
     /// found (with how many songs it had then); cleared when a download finishes.
     all_downloaded: HashMap<String, (u64, bool)>,
     /// Files chosen in the upload dialog, handed over from its thread.
+    local: local::State,
     picked_uploads: Arc<std::sync::Mutex<Option<Vec<std::path::PathBuf>>>>,
     /// A picture chosen for Edit playlist, made a cover (`art::playlist_cover`) on the
     /// picker's thread, with the playlist it's for.
@@ -658,6 +663,9 @@ pub struct App {
     /// Music keeps the screen on and unlocked too, not only a video.
     keep_screen_on: bool,
     high_quality: bool,
+    wait_for_high_quality: bool,
+    bypass_effects: bool,
+    headroom: crate::audio::Headroom,
     backup_stream: bool,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
@@ -1036,6 +1044,7 @@ impl App {
         let logged_in = backend.is_logged_in();
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
+        backend.set_wait_for_high_quality(get("wait_for_high_quality").is_some_and(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
@@ -1064,6 +1073,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let local = local::State::new(get("local_history").and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default(), backend.data_dir());
         let mut app = Self {
             backend,
             audio,
@@ -1145,6 +1155,7 @@ impl App {
             download_runs: Vec::new(),
             kept_failed: HashSet::new(),
             all_downloaded: HashMap::new(),
+            local,
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             liked: HashSet::new(),
@@ -1185,6 +1196,9 @@ impl App {
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
+            wait_for_high_quality: get("wait_for_high_quality").is_some_and(|v| v == "1"),
+            bypass_effects: get("bypass_effects").is_some_and(|v| v == "1"),
+            headroom: crate::audio::Headroom::from_key(&get("audio_headroom").unwrap_or_default()),
             backup_stream,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
@@ -1431,6 +1445,7 @@ impl App {
             Ok("liked") => app.go(Page::Library(LibTab::Songs)),
             Ok("history") => app.go(Page::Library(LibTab::History)),
             Ok("downloads") => app.go(Page::Library(LibTab::Downloads)),
+            Ok("local") => app.go(Page::Library(LibTab::Local)),
             Ok("settings") => app.go(Page::Settings),
             Ok("transfer") => app.go(Page::Transfer),
             Ok("jam") => app.go(Page::Jam),
@@ -1440,6 +1455,12 @@ impl App {
             Ok(p) if p.starts_with("playlist:") => app.go(Page::Playlist(p[9..].to_owned())),
             Ok(p) if p.starts_with("search:") => app.go(Page::Search(p[7..].to_owned())),
             _ => {}
+        }
+        if let Some(paths) = dev_var("YTM_LOCAL_FILES") {
+            app.dev_local_files(paths);
+        }
+        if let Some(paths) = dev_var("YTM_LOCAL_DROP") {
+            app.dev_local_drop(paths);
         }
         // YTM_UPLOAD=<file>[|<file>…] uploads those files as if they had been picked together.
         if let Some(f) = std::env::var("YTM_UPLOAD").ok().filter(|f| !f.is_empty()) {
@@ -1487,9 +1508,10 @@ impl App {
         }
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
+        app.audio.set_headroom(app.headroom);
         app.set_gapless();
         app.audio.set_spectrum(app.visualizer);
-        app.set_crossfade();
+        app.apply_bypass_effects();
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
@@ -1667,7 +1689,7 @@ impl App {
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
-            Page::Library(LibTab::Downloads) => true,
+            Page::Library(LibTab::Downloads | LibTab::Local) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };
@@ -1930,13 +1952,13 @@ impl eframe::App for App {
         if let Some(a) = &mut self.awake {
             a.set(crate::awake::Keep::of(playing, video, self.keep_screen_on));
         }
+        self.poll_local(ctx);
         self.request_lyric_extras();
-        // Upload: files from the picker, or dropped onto the window.
-        let mut files = self.picked_uploads.lock().unwrap().take().unwrap_or_default();
-        files.extend(ctx.input(|i| i.raw.dropped_files.iter().map(|f| f.path().to_owned()).filter(|p| !p.as_os_str().is_empty()).collect::<Vec<_>>()));
-        if !files.is_empty() {
+        let picked = self.picked_uploads.lock().unwrap().take();
+        if let Some(files) = picked.filter(|files| !files.is_empty()) {
             self.upload_files(files);
         }
+        self.dropped_files(ctx);
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
@@ -2491,6 +2513,9 @@ impl eframe::App for App {
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
+        storage.set_string("wait_for_high_quality", b(self.wait_for_high_quality));
+        storage.set_string("bypass_effects", b(self.bypass_effects));
+        storage.set_string("audio_headroom", self.headroom.key().to_owned());
         storage.set_string("backup_stream", b(self.backup_stream));
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
@@ -2616,6 +2641,7 @@ impl eframe::App for App {
         }
         if !test_run {
             self.note_where_left();
+            storage.set_string("local_history", serde_json::to_string(&self.local.history).unwrap_or_default());
             storage.set_string("resume_points", serde_json::to_string(&self.resume).unwrap_or_default());
         }
     }
@@ -3029,6 +3055,7 @@ mod start_page_tests {
         assert_eq!(start_page(&lib(LibTab::Playlists), true, false), lib(LibTab::Playlists));
         assert_eq!(start_page(&lib(LibTab::Playlists), false, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Downloads), false, false), lib(LibTab::Downloads));
+        assert_eq!(start_page(&lib(LibTab::Local), false, false), lib(LibTab::Local));
         assert_eq!(start_page(&Page::Explore, false, false), Page::Explore);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));

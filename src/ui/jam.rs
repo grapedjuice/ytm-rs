@@ -65,6 +65,7 @@ pub struct Session {
     sent: Option<(Tick, Instant)>,
     /// Index in our queue of the first song sent (guests' indexes are relative to it).
     sent_from: usize,
+    sent_to: usize,
 
     // guest
     /// The host's latest position.
@@ -350,7 +351,7 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
     let index = app.queue.index.unwrap_or(0);
     let from = index.saturating_sub(BEFORE);
     let to = (index + AFTER).min(app.queue.entries.len()).max(from);
-    let vid = app.current().map(|t| t.id.clone()).unwrap_or_default();
+    let vid = app.current().and_then(Track::youtube_id).unwrap_or_default().to_owned();
     let (pos, playing) = match app.resume_at {
         Some(at) => (at, false),
         None => (app.audio.status.position(), app.playing()),
@@ -368,6 +369,9 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
 }
 
 fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
+    let local_unavailable = rows.get(index).is_some_and(|e| e.track.is_local());
+    let index = rows.iter().take(index).filter(|e| !e.track.is_local()).count();
+    let rows: Vec<_> = rows.iter().filter(|e| !e.track.is_local()).collect();
     let queue = rows.iter().map(|e| e.track.clone()).collect();
     let by = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.by.clone()?))).collect();
     let owner = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.owner.clone()))).collect();
@@ -376,7 +380,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
     } else {
         Vec::new()
     };
-    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing }
+    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), local_unavailable, pos: if local_unavailable { 0 } else { tick.pos }, playing: !local_unavailable && tick.playing }
 }
 
 fn host_send(app: &mut App) {
@@ -391,7 +395,7 @@ fn host_send(app: &mut App) {
     }
     let state = (sig != app.jam.sent_sig).then(|| {
         let index = app.queue.index.unwrap_or(0) - range.start;
-        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick)
+        host_state(app.queue.entries.get(range.clone()).unwrap_or_default(), index, &tick)
     });
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
@@ -406,12 +410,16 @@ fn host_send(app: &mut App) {
         );
         conn.send_state(&state);
         s.sent_sig = sig;
-        s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
+        s.sent_from = range.start;
+        s.sent_to = range.end;
         s.sent = Some((tick, now));
         return;
     }
     let Some((sent, at)) = &s.sent else { return };
     // A seek: the position moved away from where it should be.
+    if tick.vid.is_empty() {
+        return;
+    }
     let expected = sent.position_at(*at).as_millis() as i64;
     let jumped = (expected - tick.pos as i64).abs() > 1500;
     if jumped || (tick.playing && at.elapsed() >= TICK_EVERY) {
@@ -484,7 +492,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
         Cmd::Prev => app.prev(),
         Cmd::Seek { pos } => app.apply(Action::Seek(pos as f32 / 1000.0)),
         Cmd::Jump { index } => {
-            if let Some(i) = jump_target(app.jam.sent_from, index, app.queue.entries.len()) {
+            if let Some(i) = jump_target(app.jam.sent_from..app.jam.sent_to, index, &app.queue.entries) {
                 app.queue.index = Some(i);
                 app.queue.drop_explicit();
                 app.play_current();
@@ -633,8 +641,11 @@ pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
 /// Where a guest's jump goes in the host's queue: `index` counts from the first song the
 /// guests were sent (`sent_from`). None past the queue's end, including for an index too
 /// large to add, which a guest's app can send as it likes.
-fn jump_target(sent_from: usize, index: usize, len: usize) -> Option<usize> {
-    sent_from.checked_add(index).filter(|&i| i < len)
+fn jump_target(range: std::ops::Range<usize>, index: usize, entries: &[Entry]) -> Option<usize> {
+    let within = range.start..range.end.min(entries.len());
+    entries.get(within)?.iter().enumerate()
+        .filter(|(_, row)| !row.track.is_local())
+        .nth(index).map(|(i, _)| range.start + i)
 }
 
 /// Host: what guests may do (control playback, add songs).
@@ -649,6 +660,16 @@ fn set_control(app: &mut App, on: bool, queue: bool) {
 // ----------------------------------------------------------------------- guest
 
 fn apply_state(app: &mut App, state: RoomState, at: Instant) {
+    if state.local_unavailable {
+        app.audio.send(AudioCmd::Stop);
+        app.jam.loaded = None;
+        app.jam.last = None;
+        app.queue.index = None;
+        app.queue.entries = room_entries(state);
+        app.buffering = false;
+        app.toast(crate::tr!("local-queue-unavailable"));
+        return;
+    }
     let tick = Tick { vid: state.vid.clone(), pos: state.pos, playing: state.playing };
     app.queue_source = None;
     app.queue.fill = None;
@@ -757,6 +778,10 @@ fn guest_follow(app: &mut App) {
 
 /// Ask the host to do something (as a guest).
 pub fn request(app: &mut App, cmd: Cmd) {
+    if matches!(&cmd, Cmd::Add { track } | Cmd::Next { track } if track.is_local()) {
+        app.toast(crate::tr!("local-queue-unavailable"));
+        return;
+    }
     if cmd.is_control() && !app.jam.control {
         app.toast(crate::tr!("jam-host-only-playback"));
         return;
@@ -1091,11 +1116,31 @@ mod order_tests {
 
 #[cfg(test)]
 mod jump_tests {
+    use super::{Entry, Tick, Track};
+
     #[test]
     fn a_jump_lands_in_the_queue_or_nowhere() {
-        assert_eq!(super::jump_target(3, 2, 10), Some(5));
-        assert_eq!(super::jump_target(3, 7, 10), None);
-        assert_eq!(super::jump_target(3, usize::MAX, 10), None);
+        let mut entries = (0..10).map(|_| Entry::new(Track::default(), None)).collect::<Vec<_>>();
+        entries[4].track.id = "local:private".into();
+        assert_eq!(super::jump_target(3..10, 2, &entries), Some(6));
+        assert_eq!(super::jump_target(3..10, 6, &entries), None);
+        assert_eq!(super::jump_target(3..10, usize::MAX, &entries), None);
+    }
+
+    #[test]
+    fn a_host_shares_a_notice_instead_of_the_local_track() {
+        let video = Entry::new(Track { id: "dQw4w9WgXcQ".into(), ..Default::default() }, None);
+        let local = Entry::new(Track { id: "local:private".into(), title: "Private name".into(), ..Default::default() }, None);
+        let tick = Tick { vid: String::new(), pos: 54_321, playing: true };
+        let room = super::host_state(&[video, local], 1, &tick);
+        assert!(room.local_unavailable);
+        assert!(!room.playing);
+        assert_eq!(room.pos, 0);
+        assert_eq!(room.queue.len(), 1);
+        let wire = serde_json::to_string(&room).unwrap();
+        assert!(wire.contains("local_unavailable"));
+        assert!(!wire.contains("Private name"));
+        assert!(!wire.contains("local:private"));
     }
 }
 

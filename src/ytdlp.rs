@@ -59,10 +59,41 @@ const QJS_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
     File,
+    PlaybackFile,
+    BestFile,
     SafariHls,
 }
 
+fn file_selector(format: Format) -> String {
+    match format {
+        // Keep the historical download selection and container.
+        Format::File => "140/bestaudio[ext=m4a]".to_owned(),
+        Format::PlaybackFile | Format::BestFile => {
+            let itags: &[u64] = if format == Format::BestFile { &[774, 141, 251, 140] } else { &[251, 140] };
+            ["[language_preference>=10]", "[language_preference>0]", ""]
+                .into_iter().flat_map(|language| itags.iter().flat_map(move |itag| {
+                    // Suffixed IDs include language tracks and the optional DRC variant.
+                    [r#"[format_id!~="-drc(?:-|$)"]"#, ""].map(|drc| format!("bestaudio[format_id~=\"^{itag}(?:-|$)\"]{language}{drc}"))
+                })).chain((format == Format::PlaybackFile).then(|| "bestaudio[ext=m4a]".to_owned())).collect::<Vec<_>>().join("/")
+        }
+        Format::SafariHls => unreachable!("HLS uses a separate selector"),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn playback_selector_prefers_opus_in_each_language_group() {
+    let play = file_selector(Format::PlaybackFile);
+    let choices = play.split('/').collect::<Vec<_>>();
+    assert!(choices[0].contains("^251") && choices[0].contains("language_preference>=10"));
+    assert!(choices[2].contains("^140") && choices[2].contains("language_preference>=10"));
+    assert!(choices[4].contains("^251") && choices[4].contains("language_preference>0"));
+    assert!(choices[8].contains("^251") && !choices[8].contains("language_preference"));
+    assert_eq!(file_selector(Format::File), "140/bestaudio[ext=m4a]");
+}
+
 pub struct Stream {
+    pub info: crate::stream::info::StreamInfo,
     pub url: String,
     pub size: u64,
     pub duration_ms: u64,
@@ -158,7 +189,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
     let mut s = tokio::task::spawn_blocking(move || run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)).await??;
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
-    if format == Format::File && s.size == 0 {
+    if format != Format::SafariHls && s.size == 0 {
         // Errors leave the URL out: it carries the client's IP address and signatures (logs).
         let head = http.head(&s.url).header("User-Agent", &s.user_agent).send().await.and_then(reqwest::Response::error_for_status).map_err(reqwest::Error::without_url)?;
         // Not `content_length()`: for a HEAD response that reports the empty body.
@@ -191,9 +222,7 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
 
     let mut cmd = Command::new(bin);
     let selector = match format {
-        // A video with dubbed audio has no plain "140" (it's 140-0, 140-1, …), and
-        // `bestaudio` puts its original track first.
-        Format::File => "140/bestaudio[ext=m4a]".to_owned(),
+        Format::File | Format::PlaybackFile | Format::BestFile => file_selector(format),
         Format::SafariHls => {
             cmd.args(["--extractor-args", "youtube:player_client=web_safari"]);
             // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
@@ -281,11 +310,25 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
             (f.len() >= 7 && f[0].trim_start_matches('.').eq_ignore_ascii_case("youtube.com")).then(|| format!("{}={}; Domain=.youtube.com", f[5], f[6]))
         })
         .collect();
+    use crate::stream::info::{Bitrate, Codec, StreamInfo};
+    let format_id = v["format_id"].as_str().unwrap_or_default();
+    let mut id = format_id.split('-');
+    let itag = id.next().and_then(|itag| itag.parse().ok());
+    let drc = id.any(|suffix| suffix == "drc");
+    let size = v["filesize"].as_u64().unwrap_or(0);
+    let duration_ms = v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64);
+    // The extractor may estimate `abr` from the manifest or the file size.
+    let bitrate = v["abr"].as_f64().filter(|v| *v > 0.0).map_or_else(
+        || Bitrate::from_size(v["filesize_approx"].as_u64().unwrap_or(size), duration_ms),
+        |kbps| Bitrate::Estimated((kbps * 1000.0).round() as u32),
+    );
+    let info = StreamInfo { codec: Codec::from_format(itag, v["acodec"].as_str().unwrap_or_default()), itag, drc, bitrate, ..StreamInfo::default() };
     Ok(Stream {
+        info,
         replaced,
         url: v["url"].as_str().ok_or_else(|| anyhow::anyhow!("yt-dlp returned no URL"))?.to_owned(),
-        size: v["filesize"].as_u64().unwrap_or(0),
-        duration_ms: v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64),
+        size,
+        duration_ms,
         user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
     })
 }

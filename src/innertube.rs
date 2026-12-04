@@ -20,13 +20,26 @@ pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPh
 pub enum Want {
     /// To play: whichever sounds best, Opus or AAC.
     Play,
+    /// Playback after the high-bitrate Opus decoder rejected the first stream.
+    PlayAfter774,
+    /// Refresh the URL of an already opened stream without changing its itag.
+    Itag(u64),
     /// A download saved as .m4a: AAC only.
     Aac,
     /// A download saved as .opus: Opus first, AAC where the song has none.
     Opus,
+    /// A download that keeps whichever supported codec is offered at the best quality.
+    Best,
+}
+
+impl Want {
+    pub fn is_playback(self) -> bool {
+        matches!(self, Self::Play | Self::PlayAfter774)
+    }
 }
 
 pub struct Stream {
+    pub info: crate::stream::info::StreamInfo,
     pub url: String,
     pub size: u64,
     pub duration_ms: u64,
@@ -50,8 +63,39 @@ pub fn loudness(resp: &Value, format: &Value) -> Option<f32> {
 /// lists each itag once for every language, the dubs first (Arabic leads, alphabetically).
 /// The original track says so in its `xtags`; failing that, the default one.
 pub fn audio_format(formats: &[Value], itag: u64) -> Option<&Value> {
-    let same = || formats.iter().filter(move |f| f["itag"] == itag);
-    same().find(|f| f["xtags"].as_str().is_some_and(is_original)).or_else(|| same().find(|f| f["audioTrack"]["audioIsDefault"] == true)).or_else(|| same().next())
+    formats.iter().filter(|f| f["itag"] == itag).min_by_key(|f| {
+        let language = if f["xtags"].as_str().is_some_and(is_original) { 0 }
+            else if f["audioTrack"]["audioIsDefault"] == true { 1 }
+            else { 2 };
+        (language, f["isDrc"] == true)
+    })
+}
+
+pub fn log_audio_formats(client: &str, video_id: &str, formats: &[Value]) {
+    let video_id = if video_id.len() == 11 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_')) {
+        video_id
+    } else {
+        "unknown"
+    };
+    let formats = formats.iter().filter_map(|format| {
+        format["mimeType"].as_str().filter(|m| m.starts_with("audio/"))?;
+        let itag = format["itag"].as_u64()?;
+        let track = if format["xtags"].as_str().is_some_and(is_original) { "original" }
+            else if format["audioTrack"]["audioIsDefault"] == true { "default" }
+            else if format["audioTrack"].is_object() { "alternate" }
+            else { "unmarked" };
+        let drc = format["isDrc"].as_bool().map_or("unmarked", |on| if on { "yes" } else { "no" });
+        Some((itag, track, drc))
+    });
+    let mut counts = std::collections::BTreeMap::new();
+    for format in formats {
+        *counts.entry(format).or_insert(0) += 1;
+    }
+    let entries = counts.into_iter().map(|((itag, track, drc), count)| {
+        if count == 1 { format!("{itag}:{track}:drc={drc}") }
+        else { format!("{itag}:{track}:drc={drc} x{count}") }
+    }).collect::<Vec<_>>();
+    log::info!("audio formats {client} {video_id}: {}", entries.join(", "));
 }
 
 /// `xtags` (URL-safe base64 of a protobuf of key/value pairs) holds `acont=original` for a
@@ -108,24 +152,47 @@ pub async fn audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: 
 }
 
 /// [`audio_stream`] as iOS Producer, for a Made for Kids song (see [`IOS_PRODUCER`]).
-pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Stream> {
+pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str, want: Want) -> anyhow::Result<Stream> {
     let resp = player_with(http, video_id, visitor_data, &IOS_PRODUCER).await?;
-    pick_audio(&resp, video_id, Want::Aac, "iOS Producer")
+    let picked = pick_audio(&resp, video_id, want, "iOS Producer")?;
+    if want.is_playback() || want == Want::Best {
+        // This player usually advertises only AAC. If it advertises Opus, verify a
+        // range near the end before switching to it, since the CDN can reject it.
+        if picked.opus && !crate::stream::file_tail_available(http, &picked.url, IOS_PRODUCER_UA, picked.size).await {
+            log::info!("iOS Producer: Opus file range unavailable; using AAC");
+            let aac = if want == Want::Best { Want::Itag(140) } else { Want::Aac };
+            return pick_audio(&resp, video_id, aac, "iOS Producer");
+        }
+        if !picked.opus {
+            log::info!("iOS Producer: no usable Opus format advertised; using AAC");
+        }
+    }
+    Ok(picked)
 }
 
 fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
     // Opus in WebM (251) when it's wanted; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let itags: &[u64] = if want == Want::Aac { &[140, 139] } else { &[251, 140, 139] };
+    log_audio_formats(client_label, video_id, formats);
+    let itags: &[u64] = match &want {
+        Want::Aac => &[140, 139],
+        Want::Best => &[251, 140],
+        Want::Itag(itag) => std::slice::from_ref(itag),
+        _ => &[251, 140, 139],
+    };
     itags
         .iter()
         .find_map(|itag| {
             let f = audio_format(formats, *itag)?;
-            log::info!("{client_label}: {video_id} itag {itag} ({} kbps)", f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
+            let size = f["contentLength"].as_str()?.parse().ok()?;
+            let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
+            let info = crate::stream::info::StreamInfo::youtube(f, size, duration_ms);
+            log::info!("{client_label}: {video_id} itag {itag} ({:?}) drc={}", info.bitrate, info.drc);
             Some(Stream {
+                info,
                 url: f["url"].as_str()?.to_owned(),
-                size: f["contentLength"].as_str()?.parse().ok()?,
-                duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
+                size,
+                duration_ms,
                 loudness_db: loudness(resp, f),
                 opus: *itag == 251,
             })
@@ -153,6 +220,7 @@ pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &st
     };
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
     let aac = audio_format(formats, 140);
+    log_audio_formats("visionOS HLS", video_id, formats);
     let track = aac.and_then(|f| f["audioTrack"]["id"].as_str());
     let master = get(master_url.to_owned()).await?;
     let media_url = hls_audio_playlist(&master, "234", track).ok_or_else(|| anyhow::anyhow!("no AAC audio (234) in the HLS manifest"))?;
@@ -386,6 +454,20 @@ mod tests {
         let song = [json!({"itag": 140, "url": "https://a/140"})];
         assert_eq!(audio_format(&song, 140).unwrap()["url"], "https://a/140");
         assert_eq!(audio_format(&song, 251), None);
+    }
+
+    #[test]
+    fn prefers_non_drc_within_the_original_or_default_audio() {
+        let original = "ChEKBWFjb250EghvcmlnaW5hbAoNCgRsYW5nEgVlbi1VUw";
+        let plain = json!({"itag":251, "xtags":original});
+        let compressed = json!({"itag":251, "xtags":original, "isDrc":true});
+        let dub = json!({"itag":251, "audioTrack":{"audioIsDefault":true}});
+        let compressed_dub = json!({"itag":251, "isDrc":true, "audioTrack":{"audioIsDefault":true}});
+        assert_eq!(audio_format(&[compressed.clone(), plain.clone()], 251), Some(&plain));
+        assert_eq!(audio_format(&[compressed_dub, plain.clone()], 251), Some(&plain));
+        assert_eq!(audio_format(&[dub, compressed.clone()], 251), Some(&compressed));
+        let only = [compressed];
+        assert!(crate::stream::info::StreamInfo::youtube(audio_format(&only, 251).unwrap(), 1, 1).drc);
     }
 
     #[test]

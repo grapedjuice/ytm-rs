@@ -461,6 +461,16 @@ impl Client {
         Ok(set)
     }
 
+    pub async fn fetch_local(&self, query: &Query<'_>) -> anyhow::Result<LyricsSet> {
+        let netease = async {
+            if NETEASE_ENABLED.load(Ordering::Relaxed) { self.fetch_netease(query).await } else { Ok(Vec::new()) }
+        };
+        let (lrc, netease) = tokio::join!(self.fetch_lrclib(query), netease);
+        let mut sources = lrc.unwrap_or_default();
+        sources.extend(netease.unwrap_or_default());
+        Ok(LyricsSet { sources })
+    }
+
     async fn fetch_stream(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
         let mut jwt = self.token(false).await?;
         for attempt in 0..2 {

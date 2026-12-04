@@ -60,9 +60,20 @@ pub struct Track {
     /// as the song YouTube Music matched it to, and the like is the video's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stands_for: Option<String>,
+    /// Stored with each queue entry so a library index is unnecessary to resume it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<Box<crate::local::AudioFile>>,
 }
 
 impl Track {
+    pub fn is_local(&self) -> bool {
+        self.local.is_some() || crate::local::is_id(&self.id)
+    }
+
+    pub fn youtube_id(&self) -> Option<&str> {
+        (!self.is_local()).then_some(self.id.as_str())
+    }
+
     pub fn artist_line(&self) -> String {
         self.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")
     }

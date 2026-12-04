@@ -14,7 +14,7 @@ use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, 
 
 impl App {
     pub(super) fn heard_like_action(&self, like: bool) -> Option<Action> {
-        Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
+        Some(Action::LikeHeard { like, video_id: self.playing_track()?.youtube_id()?.to_owned(), generation: self.generation })
     }
 
     fn request_unlike(&mut self, unlike: Unlike) {
@@ -32,7 +32,7 @@ impl App {
                 let send = Req::Like { video_id: track.id.clone(), like: false };
                 self.unlike_soon(vec![track], send);
             }
-            Unlike::Versions(song, video) => self.unlike_versions(song, video),
+            Unlike::Versions(song, video) => self.unlike_versions(song, *video),
             Unlike::Selection(tracks) => self.set_many_likes(tracks, false),
             Unlike::Rating(track) => {
                 let send = Req::RemoveRating { video_id: track.id.clone(), was_disliked: false };
@@ -55,7 +55,7 @@ impl App {
         if like && tracks.iter().any(|t| self.unliking_soon(&t.id)) {
             self.undo();
         }
-        let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.liked.contains(&t.id) != like).collect();
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| !t.is_local() && self.liked.contains(&t.id) != like).collect();
         if tracks.is_empty() { return; }
         let stand_ins = tracks.iter().filter(|_| !like).filter_map(|t| Some((t.id.clone(), t.stands_for.clone()?))).collect();
         let versions = UnlikeVersions { stand_ins, ..Default::default() };
@@ -141,6 +141,8 @@ impl App {
                 super::jam::reorder(self);
                 self.play_current();
             }
+            Action::Open(Target::Song(t)) if t.is_local() => self.play_list(vec![t], 0),
+            Action::Radio(t) if t.is_local() => self.toast(crate::tr!("local-online-action-unavailable")),
             Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
             Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
@@ -245,6 +247,8 @@ impl App {
                 self.clear_staged();
                 self.audio.send(crate::audio::AudioCmd::ClearNext);
             }
+            Action::Like(t, _) | Action::Dislike(t) | Action::RemoveLike(t) | Action::Download(t)
+            | Action::Share(Target::Song(t)) if t.is_local() => self.toast(crate::tr!("local-online-action-unavailable")),
             Action::Like(t, false) => self.request_unlike(Unlike::Track(t)),
             Action::Like(t, true) => {
                 if !self.logged_in {
@@ -272,7 +276,7 @@ impl App {
                     return self.undo();
                 }
                 match video.filter(|_| !like) {
-                    Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
+                    Some(video) => self.request_unlike(Unlike::Versions(heard, Box::new(video))),
                     _ => self.apply(Action::Like(heard, like)),
                 }
             }
@@ -309,6 +313,8 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
+                let tracks = tracks.map(|ts| ts.into_iter().filter(|t| !t.is_local()).collect::<Vec<_>>());
+                if tracks.as_ref().is_some_and(Vec::is_empty) { return; }
                 self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
             Action::CancelDownload(key) => {
@@ -320,6 +326,8 @@ impl App {
             }
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
+                let tracks: Vec<_> = tracks.into_iter().filter(|t| !t.is_local()).collect();
+                if tracks.is_empty() { return; }
                 if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
                 // One song: YouTube Music says which playlists have it, to tick them.
                 let ticks = match &tracks[..] {

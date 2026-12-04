@@ -705,7 +705,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let takes = matches!(&c.target, Target::Playlist(id) if id.starts_with("PL") || id == "LM");
                 let over = if takes { row_drag::target(ui, &mut app.row_drag, rect) } else { None };
                 if let (Some(row_drag::Over::Dropped(t)), Target::Playlist(id)) = (&over, &c.target) {
-                    dropped = Some((id.clone(), t.clone()));
+                    dropped = Some((id.clone(), (**t).clone()));
                 }
                 let mut resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
                 if collapsed {
@@ -1651,7 +1651,10 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
             });
             ui.add_space(6.0);
         }
-        ui.add_enabled_ui(!jam, |ui| {
+        if app.bypass_effects {
+            ui.label(crate::tr!("settings-audio-effects-bypassed"));
+        }
+        ui.add_enabled_ui(!jam && !app.bypass_effects, |ui| {
             tempo_slider(ui, crate::tr!("settings-speed"), &p::times(if jam { 1.0 } else { app.speed }), &mut app.speed, (MIN_SPEED, MAX_SPEED, 0.05), 1.0);
             let mut transpose = app.transpose as f32;
             let max = MAX_SEMITONES as f32;
@@ -1710,6 +1713,113 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
 /// How far above the player bar's progress line, along its top edge, a press still grabs it.
 const SEEK_LIP: f32 = 6.0;
 
+fn stream_codec(info: crate::stream::info::StreamInfo) -> &'static str {
+    use crate::stream::info::Codec;
+    match info.codec {
+        Codec::Opus => crate::tr!("player-audio-opus"),
+        Codec::AacLc => crate::tr!("player-audio-aac-lc"),
+        Codec::Flac => crate::tr!("player-audio-flac"),
+        Codec::Mp3 => crate::tr!("player-audio-mp3"),
+        Codec::Unknown => crate::tr!("player-audio-unknown"),
+    }
+}
+
+fn stream_frequency(rate: u32) -> String {
+    crate::tr!("player-audio-frequency", rate = f64::from(rate) / 1000.0)
+}
+
+fn stream_label(info: crate::stream::info::StreamInfo) -> Option<String> {
+    let codec = stream_codec(info);
+    if let Some((depth, rate)) = info.bit_depth.zip(info.sample_rate) {
+        return Some(crate::tr!("player-audio-lossless-label", codec = codec, depth = depth, rate = stream_frequency(rate)));
+    }
+    info.bitrate.kbps().map(|rate| crate::tr!("player-audio-codec-bitrate", codec = codec, rate = rate))
+}
+
+fn stream_details(ui: &mut Ui, info: crate::stream::info::StreamInfo, mixer: Option<u32>, output: Option<u32>, headroom: crate::audio::Headroom) {
+    use crate::backend::Source;
+    use crate::stream::info::{Bitrate, Fallback, Origin};
+    let unknown = || crate::tr!("player-audio-unknown").to_owned();
+    let frequency = stream_frequency;
+    let itag = info.itag.map_or_else(unknown, |itag| itag.to_string());
+    let channels = info.channels.map_or_else(unknown, |channels| crate::tr!("player-audio-channels", channels = channels));
+    let input = info.sample_rate.map_or_else(unknown, frequency);
+    let rate = match (info.sample_rate, mixer, output) {
+        (Some(from), Some(mixer), Some(to)) if mixer != from && mixer != to => {
+            crate::tr!("player-audio-resampled-through", from = frequency(from), mixer = frequency(mixer), to = frequency(to))
+        }
+        (Some(from), _, Some(to)) if from != to => crate::tr!("player-audio-resampled", from = frequency(from), to = frequency(to)),
+        (_, _, output) => output.map_or_else(unknown, frequency),
+    };
+    let bitrate = info.bitrate.kbps().map_or_else(unknown, |rate| match info.bitrate {
+        Bitrate::Average(_) => crate::tr!("player-audio-average-bitrate", rate = rate),
+        _ => crate::tr!("player-audio-estimated-bitrate", rate = rate),
+    });
+    let origin = match info.origin {
+        Origin::Local => crate::tr!("player-audio-local"),
+        Origin::Download => crate::tr!("player-audio-download"),
+        Origin::Stream(Source::Feed) => crate::tr!("player-audio-rss"),
+        Origin::Stream(Source::SafariHls | Source::VisionOsHls) => crate::tr!("player-audio-hls"),
+        Origin::Stream(Source::YtDlp | Source::YtDlpAfterBotCheck) => crate::tr!("player-audio-ytdlp"),
+        Origin::Stream(_) => crate::tr!("player-audio-youtube"),
+        Origin::Unknown => crate::tr!("player-audio-unknown"),
+    };
+    let fallback = match info.fallback {
+        Some(Fallback::HlsAfterFile) => crate::tr!("player-audio-fallback-file"),
+        Some(Fallback::BotCheck) => crate::tr!("player-audio-fallback-bot"),
+        Some(Fallback::PremiumRequired) => crate::tr!("player-audio-fallback-premium"),
+        Some(Fallback::PremiumCheckFailed) => crate::tr!("player-audio-fallback-premium-check"),
+        Some(Fallback::SolverPending) => crate::tr!("player-audio-fallback-pending"),
+        Some(Fallback::SolverDeferred) => crate::tr!("player-audio-fallback-deferred"),
+        Some(Fallback::SolverTimedOut) => crate::tr!("player-audio-fallback-timeout"),
+        Some(Fallback::SolverFailed) => crate::tr!("player-audio-fallback-solver"),
+        Some(Fallback::HighQualityFailed) => crate::tr!("player-audio-fallback-web"),
+        Some(Fallback::HighQualityDecodeFailed) => crate::tr!("player-audio-fallback-decode"),
+        Some(Fallback::HighQualityUnavailable) => crate::tr!("player-audio-fallback-unavailable"),
+        None => crate::tr!("player-audio-unknown"),
+    };
+    ui.set_min_width(220.0);
+    ui.strong(crate::tr!("player-audio-details"));
+    ui.label(crate::tr!("player-audio-detail-codec", codec = stream_codec(info)));
+    if info.origin != Origin::Local {
+        ui.label(crate::tr!("player-audio-detail-itag", itag = itag));
+    }
+    if let Some(depth) = info.bit_depth {
+        ui.label(crate::tr!("player-audio-detail-depth", depth = depth));
+    }
+    if info.replay_gain {
+        ui.label(crate::tr!("player-audio-detail-replaygain"));
+    }
+    if info.drc {
+        ui.label(crate::tr!("player-audio-detail-drc"));
+    }
+    ui.label(crate::tr!("player-audio-detail-bitrate", bitrate = bitrate));
+    ui.label(crate::tr!("player-audio-detail-decoded", rate = input, channels = channels));
+    if info.origin == Origin::Local {
+        ui.label(crate::tr!("player-audio-detail-output", rate = output.map_or_else(unknown, frequency)));
+        let khz = |rate: u32| f64::from(rate) / 1000.0;
+        let change = match (info.sample_rate, mixer, output) {
+            (Some(from), Some(middle), Some(to)) if from != middle && middle != to => {
+                Some(crate::tr!("player-audio-local-resampled-through", from = khz(from), mixer = khz(middle), to = khz(to)))
+            }
+            (Some(from), _, Some(to)) if from != to => {
+                Some(crate::tr!("player-audio-local-resampled", from = khz(from), to = khz(to)))
+            }
+            _ => None,
+        };
+        if let Some(change) = change {
+            ui.label(crate::tr!("player-audio-detail-resampling", rate = change));
+        }
+    } else {
+        ui.label(crate::tr!("player-audio-detail-output", rate = rate));
+        ui.label(crate::tr!("player-audio-detail-fallback", reason = fallback));
+    }
+    ui.label(crate::tr!("player-audio-detail-source", source = origin));
+    if headroom != crate::audio::Headroom::Off {
+        ui.label(crate::tr!("player-audio-detail-headroom", gain = headroom.label()));
+    }
+}
+
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
@@ -1753,7 +1863,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     let status = app.audio.status.clone();
-    let track = app.current().cloned();
+    let track = app.playing_track().cloned();
+    let stream_info = track.as_ref().and_then(|track| status.stream_info(app.generation, &track.id));
+    let codec_font = theme::regular(11.0);
+    let codec_text = |text: String| ui.painter().layout_no_wrap(text, codec_font.clone(), theme::text_dim());
+    let (long_codec, short_codec) = stream_info.map_or((None, None), |info| {
+        let codec = stream_codec(info);
+        let long = stream_label(info).map(&codec_text);
+        (long, Some(codec_text(codec.to_owned())))
+    });
     let playing = app.playing();
     let total = status
         .duration()
@@ -1954,7 +2072,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Where the song starts: at the left, or just right of the left-hand transport, the
     // middle of what's left then being about the bar's.
     let art_side = chrome.thumb_px.unwrap_or(full.height() - 26.0).clamp(28.0, 64.0);
-    let show_dislike = app.rating_settings.player_button;
+    let show_dislike = app.rating_settings.player_button && track.as_ref().is_some_and(|t| !t.is_local());
     let song_tail = if show_dislike { 116.0 } else { 80.0 };
     let title_w = |room: f32| (row.width() * 0.3 - 110.0).max(80.0).min(room).max(10.0);
     // How wide the longer of the title and byline really is, buttons excluded: without the
@@ -1963,7 +2081,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let width = |s: String, font: egui::FontId| ui.painter().layout_no_wrap(s, font, Color32::PLACEHOLDER).size().x;
         let byline = theme::regular(chrome.bar_byline_px);
         let artists = width(t.artist_line(), byline.clone());
-        let plain = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px)).max(artists);
+        let title = width(t.title.clone(), theme::weighted(chrome.bar_title_weight, chrome.bar_title_px));
+        let badge = long_codec.as_ref().or(short_codec.as_ref()).map_or(0.0, |g| g.size().x + 6.0);
+        let plain = (title + badge).max(artists);
         let album = t.album.as_ref().filter(|a| !a.name.trim().is_empty()).map_or(plain, |a| {
             let before = if t.artists.is_empty() { 0.0 } else { artists + width(" \u{2022} ".to_owned(), byline.clone()) };
             if before + ALBUM_MIN_W > title_w(f32::INFINITY) { plain } else { plain.max(before + width(a.name.clone(), byline)) }
@@ -2079,13 +2199,29 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if ar.clicked() {
             app.actions.push(Action::OpenNowPlaying(!np_open));
         }
-        let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, theme::weighted(chrome.bar_title_weight, chrome.bar_title_px), theme::text(), w);
+        let title_font = theme::weighted(chrome.bar_title_weight, chrome.bar_title_px);
+        let title_need = ui.painter().layout_no_wrap(t.title.clone(), title_font.clone(), Color32::PLACEHOLDER).size().x;
+        let title_min = (title_need + if t.explicit { 20.0 } else { 0.0 }).min(MIN_TITLE_W);
+        let badge_room = if song_middle { (song_end - song_tail - x).min(w) } else { w };
+        let badge = long_codec.iter().chain(short_codec.iter()).find(|g| title_min + 6.0 + g.size().x <= badge_room);
+        let title_max = badge.map_or(w, |g| badge_room - 6.0 - g.size().x);
+        let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, title_font, theme::text(), title_max);
         let tresp = ui.interact(tr, ui.scope_id().with("np-title"), Sense::click());
         menu_on.push(tresp.clone());
         let tresp = named(tresp, &widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
         let tresp = if title_elided { tresp.on_hover_text(&t.title) } else { tresp };
         if tresp.clicked() {
             app.actions.push(Action::OpenNowPlaying(true));
+        }
+        let mut title_end = tr.right();
+        if let (Some(galley), Some(info)) = (badge, stream_info) {
+            let r = Rect::from_min_size(pos2(tr.right() + 6.0, tr.center().y - galley.size().y / 2.0), galley.size());
+            title_end = r.right();
+            let resp = named(ui.interact(r, ui.scope_id().with(("stream-details", app.generation)), Sense::click()), crate::tr!("player-audio-details"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().galley(r.min, galley.clone(), theme::text_dim());
+            widgets::focus_ring(ui, &resp, r, 2.0);
+            widgets::menu_popup(&resp).align(egui::RectAlign::TOP_START).show(|ui| stream_details(ui, info, status.mixer_rate().map(|rate| rate.get()), status.output_rate(), app.headroom));
         }
         let mut ax = x;
         // A byline too long for its room scrolls while hovered, and still opens the artist.
@@ -2180,7 +2316,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
-        let text_end = tr.right().max(ax).min(x + w);
+        let text_end = title_end.max(ax).min(x + w);
         let lpos = pos2(text_end + 24.0, cy);
         let lr = Rect::from_center_size(lpos, Vec2::splat(36.0));
         let dpos = lpos + vec2(36.0, 0.0);
@@ -2194,33 +2330,35 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         for r in &menu_on {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, None, &mut app.actions));
         }
-        let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
-        let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
-        let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
-        // Named on hover like the bar's other buttons, but not over "hold to remove".
-        let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
-        let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
-        let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
-        ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
-        let rating_size = 19.0;
-        let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-        // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
-        let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
-        let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
-        let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
-        let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
-        if like_a > 0.0 {
-            super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
-        }
-        if gesture.hint {
-            super::ratings::unlike_hint(ui, &lresp);
-        }
-        if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
-            app.actions.push(action);
-        }
-        if show_dislike {
-            super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
+        if !t.is_local() {
+            let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
+            let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+            let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+            // Named on hover like the bar's other buttons, but not over "hold to remove".
+            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+            let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
+            let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
+            ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
+            let rating_size = 19.0;
+            let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
+            // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
+            let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
+            let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
+            let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
+            let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
+            if like_a > 0.0 {
+                super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
+            }
+            if gesture.hint {
+                super::ratings::unlike_hint(ui, &lresp);
+            }
+            if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+                app.actions.push(action);
+            }
+            if show_dislike {
+                super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
+            }
         }
         // Hidden at rest with the heart in the same themes; kept while its menu is open.
         let kid = ui.scope_id().with("song-more");
@@ -2783,6 +2921,13 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn lossless_label_shows_source_precision() {
+        use crate::stream::info::{Codec, StreamInfo};
+        let info = StreamInfo { codec: Codec::Flac, bit_depth: Some(16), sample_rate: Some(44_100), ..Default::default() };
+        let label = super::stream_label(info).unwrap();
+        assert_eq!(label.replace(['\u{2068}', '\u{2069}'], ""), "FLAC · 16-bit / 44.1 kHz");
+    }
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, tempo_parts};
 
     #[test]

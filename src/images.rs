@@ -111,7 +111,7 @@ impl BytesLoader for HttpImages {
     }
 
     fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        if !is_http(uri) && !uri.starts_with(FILE_COVER) {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !crate::local::is_cover(uri) {
             return Err(LoadError::NotSupported);
         }
         let mut cache = self.cache.lock().unwrap();
@@ -135,6 +135,17 @@ impl BytesLoader for HttpImages {
         let turns = self.turns.clone();
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
+            if crate::local::is_cover(&uri) {
+                let path = crate::local::cover_path(backend.data_dir(), &uri);
+                let bytes = tokio::task::spawn_blocking(move || path.and_then(|p| std::fs::read(p).ok())).await;
+                let entry = match bytes {
+                    Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), Some("image/jpeg".to_owned())),
+                    _ => Entry::Failed("no cached cover for the file".to_owned(), Instant::now()),
+                };
+                store(&cache, &uri, entry);
+                backend.wake();
+                return;
+            }
             // From the song's file, which is kept anyway: not copied to the disk cache.
             if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
                 let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await {
@@ -244,7 +255,9 @@ impl TextureLoader for Textures {
     fn load(&self, ctx: &egui::Context, uri: &str, options: TextureOptions, size_hint: SizeHint) -> TextureLoadResult {
         // Also the bundled theme covers and icon previews: egui's own loader would keep
         // each one decoded, as well as its texture, until the app closes.
-        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !crate::local::is_cover(uri)
+            && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/")
+        {
             return Err(LoadError::NotSupported);
         }
         {

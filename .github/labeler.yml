@@ -27,12 +27,14 @@
   - changed-files:
       - any-glob-to-any-file:
           - "src/{airplay,audio,hls,media}.rs"
-          - "src/{airplay,audio,hls,media}/**"
+          - "src/{airplay,audio,hls,media,stream}/**"
           - "src/{awake,chromecast,destination,jsc,m4a,node,opus,sponsorblock,stream,video,webmusic,ytdlp}.rs"
           - src/testdata/opus.webm
+          - src/testdata/*.flac
           - "src/ui/{ab_loop,playback,queue,resume,seek_wheel,shuffle}.rs"
           - assets/ejs/**
           - vendor/souvlaki/**
+          - vendor/rusty-opus/**
 
 "area: interface":
   - changed-files:
@@ -44,9 +46,11 @@
 "area: library":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{cache,downloads}.rs"
+          - "src/{cache,downloads,local}.rs"
+          - src/local/**
+          - src/ui/local/**
           - src/transfer/**
-          - "src/ui/{collections,find,lists,offline_playlists,ratings,related,transfer,undo}.rs"
+          - "src/ui/{collections,find,lists,local,offline_playlists,ratings,related,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:

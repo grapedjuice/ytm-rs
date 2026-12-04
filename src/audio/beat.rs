@@ -20,9 +20,11 @@ const MAX_BPM: f64 = 180.0;
 /// The analysis frame, and how far apart its frames start (so about 86 a second at 44.1 kHz).
 const FRAME: usize = 1024;
 const HOP: usize = 512;
-/// Only what's below this (Hz) is looked at: drums and bass say where the beat is, cymbals
-/// and hiss say little more.
-const TOP_HZ: f64 = 6000.0;
+/// The bands (Hz) the onsets are found in, and what each counts for. Summed bin by bin, the
+/// hundred-odd bins of voice, hi-hats and guitar would outvote the three or so of the kick
+/// drum that keeps the beat; as bands, each has a say, the kick's twice. Above 6 kHz, cymbals
+/// and hiss say little more. (Bin 0, the DC, is left out.)
+const BANDS: [(f64, f64, f32); 4] = [(40.0, 130.0, 2.0), (130.0, 350.0, 1.0), (350.0, 1200.0, 1.0), (1200.0, 6000.0, 1.0)];
 /// How long the envelope's running average is, in seconds: what rises above it is an onset.
 const TREND_SECS: f64 = 0.4;
 /// An onset shows up in the envelope a little after it happens: its frame is centered
@@ -31,15 +33,15 @@ const ONSET_LAG: f64 = 0.010;
 /// The least stretch of a song worth looking at, in seconds: a dozen beats or so.
 pub const MIN_SECS: f64 = 6.0;
 /// The comb's best phase must score this many times the average phase for the song to count
-/// as keeping time. Measured on synthetic audio: noise alone gets up to about 2.3 (the best
-/// of thousands of tempos and phases always beats the average), a drum pattern 25 to 30,
-/// and one under a noise bed half its own loudness still about 9.
+/// as keeping time. Measured on synthetic audio: noise alone gets up to about 1.9 (the best
+/// of thousands of tempos and phases always beats the average), a pop groove (kick, hi-hats,
+/// off-beat synth) 9 to 22, and one deep under noise still 4 or so.
 pub const MIN_STRENGTH: f32 = 4.0;
 /// A beat this strong is trusted too, if it agrees with the other song's clear one (its
-/// tempo within `MAX_NUDGE` of it). On synthetic audio the tempo and beats stay right down
-/// to about 2.8 and go wrong below about 2.1, where noise alone reaches 2.3; a wrong
-/// guess that is also weak and also lands within a few percent of the other song's tempo
-/// is rare.
+/// tempo within `MAX_NUDGE` of it, or half or twice that). On synthetic audio the tempo and
+/// beats stayed right down to about 2.6 and went wrong at about 2.0, where noise alone
+/// reaches 1.9; a wrong guess that is also weak and also lands within a few percent of the
+/// other song's tempo is rare.
 pub const AGREEING_STRENGTH: f32 = 2.8;
 /// How far from one song's tempo the other's can be brought, as a ratio: further than this
 /// the stretch is heard.
@@ -73,7 +75,7 @@ impl Grid {
     /// with `other`, which keeps time clearly: two songs agreeing is evidence a weak beat
     /// is the real one.
     pub fn trusted(&self, other: &Grid) -> bool {
-        self.clear() || (self.strength >= AGREEING_STRENGTH && other.clear() && (self.period / other.period - 1.0).abs() <= MAX_NUDGE)
+        self.clear() || (self.strength >= AGREEING_STRENGTH && other.clear() && (fold(self.period / other.period) - 1.0).abs() <= MAX_NUDGE)
     }
 
     /// The song keeps time clearly enough to line up with.
@@ -93,7 +95,11 @@ fn analyze(mono: &[f32], rate: u32) -> Option<Grid> {
 /// The best fit for beats in `mono`, however weak: `Grid::clear` says whether to trust it.
 /// None where there's too little of it to say anything.
 pub fn measure(mono: &[f32], rate: u32) -> Option<Grid> {
-    let env = onset_envelope(mono, rate)?;
+    grid_of(soften(&onset_envelope(mono, rate)?), rate)
+}
+
+/// The best fit for beats in an onset envelope (frames `HOP` apart at `rate`).
+fn grid_of(env: Vec<f32>, rate: u32) -> Option<Grid> {
     let fps = rate as f64 / HOP as f64;
     let (lo, hi) = ((fps * 60.0 / MAX_BPM).floor() as usize, (fps * 60.0 / MIN_BPM).ceil() as usize);
     if env.len() < hi * 3 {
@@ -103,7 +109,10 @@ pub fn measure(mono: &[f32], rate: u32) -> Option<Grid> {
     if energy <= 1e-9 {
         return None;
     }
-    let repeats = |lag: usize| env.iter().zip(&env[lag..]).map(|(a, b)| a * b).sum::<f32>() / energy;
+    // Per pair of frames it was taken over: a longer lag has fewer, which would favor fast
+    // tempos (short lags) by as much as one part in ten.
+    let n = env.len() as f32;
+    let repeats = |lag: usize| env.iter().zip(&env[lag..]).map(|(a, b)| a * b).sum::<f32>() / energy * n / (n - lag as f32);
     // Between two tempos that repeat about as well (a beat and its double), the usual one.
     let prior = |lag: usize| {
         let bpm = 60.0 * fps / lag as f64;
@@ -126,18 +135,19 @@ pub fn measure(mono: &[f32], rate: u32) -> Option<Grid> {
 }
 
 /// How much each frame of `mono` has more sound than the one before (half-wave rectified
-/// spectral flux over log-compressed bands), less its running average. Frame `i` is
-/// centered `i × HOP + FRAME / 2` samples in.
+/// flux of the log-compressed `BANDS`), less its running average. Frame `i` is centered
+/// `i × HOP + FRAME / 2` samples in.
 fn onset_envelope(mono: &[f32], rate: u32) -> Option<Vec<f32>> {
     if mono.len() < FRAME * 8 {
         return None;
     }
-    let bins = ((TOP_HZ * FRAME as f64 / rate as f64) as usize).clamp(8, FRAME / 2);
+    let bin = |hz: f64| ((hz * FRAME as f64 / rate as f64).round() as usize).clamp(1, FRAME / 2);
+    let bands: Vec<(usize, usize, f32)> = BANDS.iter().map(|&(lo, hi, weight)| (bin(lo), bin(hi).max(bin(lo) + 1), weight)).collect();
     let fft = RealFftPlanner::<f32>::new().plan_fft_forward(FRAME);
     let mut input = fft.make_input_vec();
     let mut spectrum = fft.make_output_vec();
     let window: Vec<f32> = (0..FRAME).map(|i| (0.5 - 0.5 * (TAU * i as f64 / FRAME as f64).cos()) as f32).collect();
-    let mut before = vec![0.0f32; bins];
+    let mut before = vec![0.0f32; bands.len()];
     let mut flux = Vec::with_capacity(mono.len() / HOP);
     for (n, start) in (0..=mono.len() - FRAME).step_by(HOP).enumerate() {
         for ((x, w), s) in input.iter_mut().zip(&window).zip(&mono[start..start + FRAME]) {
@@ -145,9 +155,10 @@ fn onset_envelope(mono: &[f32], rate: u32) -> Option<Vec<f32>> {
         }
         fft.process(&mut input, &mut spectrum).ok()?;
         let mut sum = 0.0;
-        for (b, c) in before.iter_mut().zip(&spectrum[..bins]) {
-            let level = (1.0 + 1000.0 * c.norm() / FRAME as f32).ln();
-            sum += (level - *b).max(0.0);
+        for (b, &(lo, hi, weight)) in before.iter_mut().zip(&bands) {
+            let mean = spectrum[lo..hi].iter().map(|c| c.norm()).sum::<f32>() / (hi - lo) as f32;
+            let level = (1.0 + 1000.0 * mean / FRAME as f32).ln();
+            sum += weight * (level - *b).max(0.0);
             *b = level;
         }
         // The first frame has nothing before it: all of its sound would count as an onset.
@@ -172,6 +183,13 @@ fn onset_envelope(mono: &[f32], rate: u32) -> Option<Vec<f32>> {
     )
 }
 
+/// `env` spread a frame either way (`[¼, ½, ¼]`): a drummer a few milliseconds early or late,
+/// as in music played live, still lands under the comb's teeth. Even, so it moves no peak.
+fn soften(env: &[f32]) -> Vec<f32> {
+    let at = |i: usize| env[i.min(env.len() - 1)];
+    (0..env.len()).map(|i| 0.25 * at(i.saturating_sub(1)) + 0.5 * env[i] + 0.25 * at(i + 1)).collect()
+}
+
 /// How well beats every `period` frames (fractional) fit `env`, at the best of the phases
 /// tried: that best (the mean of the envelope under its beats), the phase in frames, and the
 /// mean over every phase tried.
@@ -194,47 +212,61 @@ fn comb(env: &[f32], period: f64) -> (f32, f64, f32) {
     (best, best_phase, total / steps as f32)
 }
 
-/// How to bring the next song in under the playing one: `skip` seconds of its start dropped,
-/// so its beat lands on one of the playing song's, and played at `nudge` times the listener's
-/// speed to keep it there.
+/// A ratio of two songs' beats taken half or twice where that's nearer 1: a song found at
+/// double time (its hi-hats counted) or half time still lines up, beat for every other beat.
+pub fn fold(ratio: f64) -> f64 {
+    [0.5, 1.0, 2.0].into_iter().map(|m| ratio * m).min_by(|a, b| (a - 1.0).abs().total_cmp(&(b - 1.0).abs())).unwrap_or(ratio)
+}
+
+/// How to bring the next song in under the playing one: held back `delay` seconds before it
+/// starts, so its beat lands on one of the playing song's without any of its start cut, and
+/// played at `nudge` times the listener's speed to keep it there.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Plan {
-    pub skip: f64,
+    pub delay: f64,
     pub nudge: f32,
     /// How long a beat is, in real time at the speed it's playing: what the fade is cut to.
     pub beat: f64,
+    /// Real seconds from now until the beat the next song's lands on: where the fade's bars
+    /// are counted from, so it ends on a beat.
+    pub until: f64,
 }
 
-/// The incoming song `next`, read up to `next_pos` seconds in, under `out` (playing at
+/// The incoming song `next`, to start `next_pos` seconds in, under `out` (playing at
 /// `out_pos`, at `speed`). None unless both keep time clearly and their tempos are close
-/// enough to match without the stretch showing.
+/// enough (or half or twice that) to match without the stretch showing.
 pub fn plan(out: &Grid, out_pos: f64, speed: f32, next: &Grid, next_pos: f64) -> Option<Plan> {
     if !out.trusted(next) || !next.trusted(out) {
         return None;
     }
-    let nudge = next.period / out.period;
+    let nudge = fold(next.period / out.period);
     if (nudge - 1.0).abs() > MAX_NUDGE {
         return None;
     }
     let speed = speed as f64;
+    let beat = out.period / speed;
     // Real seconds until the playing song's next beat.
     let until = (out.next_beat(out_pos + MIN_LEAD * speed) - out_pos) / speed;
-    // The incoming song plays `speed × nudge` times faster than it was recorded: its first
-    // beat after the skip must come `until` from now, which it does when what's between
-    // where it starts and its beat is `until` of its time, a beat of it more or less.
-    let rate = speed * nudge;
-    let skip = (next.anchor - next_pos - until * rate).rem_euclid(next.period);
-    Some(Plan { skip, nudge: nudge as f32, beat: out.period / speed })
+    // The incoming song plays `speed × nudge` times faster than it was recorded, so its
+    // first beat comes this long after it starts; held back by `delay`, that lands on one of
+    // the playing song's beats. (Its beats come every beat of the playing song's, or every
+    // other, or twice in one: any of them lines up.)
+    let lead = (next.next_beat(next_pos) - next_pos) / (speed * nudge);
+    let delay = (until - lead).rem_euclid(beat);
+    Some(Plan { delay, nudge: nudge as f32, beat, until })
 }
 
-/// A crossfade of `len_ms` cut down to whole bars (four beats of `beat_ms`), or beats where it
-/// is shorter than a bar, so it ends where a beat does. Left as it is if that's under a beat.
-pub fn snap(len_ms: u32, beat_ms: f64) -> u32 {
-    let len = len_ms as f64;
+/// A crossfade of at most `len_ms` that ends on a beat: the first beat comes `first_ms` in,
+/// then whole bars (four beats of `beat_ms`) after it, or beats where not even a bar fits.
+/// Left as it is if not even a beat after the first one fits.
+pub fn snap(len_ms: u32, beat_ms: f64, first_ms: f64) -> u32 {
+    let len = len_ms as f64 - first_ms;
+    if len < beat_ms {
+        return len_ms;
+    }
     let bar = beat_ms * 4.0;
     let unit = if len >= bar { bar } else { beat_ms };
-    let n = (len / unit).floor();
-    if n < 1.0 { len_ms } else { (n * unit).round() as u32 }
+    ((len / unit).floor() * unit + first_ms).round() as u32
 }
 
 #[cfg(test)]
@@ -290,6 +322,30 @@ mod tests {
             .collect()
     }
 
+    /// A pop groove: a kick (a falling 55 Hz thump) on every beat from `offset`, hi-hats on
+    /// every half beat, and a synth stab (a bright 880 Hz chord) on every off-beat, `stab`
+    /// loud: the busy middle and top that would pull a beat finder off the kick.
+    fn groove(bpm: f64, offset: f64, secs: f64, stab: f32) -> Vec<f32> {
+        let n = (secs * RATE as f64) as usize;
+        let hiss = noise(4242, n, 1.0);
+        let beat = 60.0 / bpm;
+        (0..n)
+            .map(|i| {
+                let t = i as f64 / RATE as f64;
+                if t < offset {
+                    return 0.0;
+                }
+                let since = (t - offset).rem_euclid(beat);
+                let half = (t - offset).rem_euclid(beat / 2.0);
+                let off = (t - offset - beat / 2.0).rem_euclid(beat);
+                let kick = (-since * 30.0).exp() * (TAU * 55.0 * since * (1.0 + 2.0 * (-since * 40.0).exp())).sin();
+                let hat = (-half * 300.0).exp() * (hiss[i] as f64 - hiss[i.saturating_sub(1)] as f64);
+                let chord = (-off * 18.0).exp() * ((TAU * 880.0 * t).sin() + (TAU * 1108.7 * t).sin() + (TAU * 1318.5 * t).sin()) / 3.0;
+                (0.7 * kick + 0.25 * hat + stab as f64 * chord) as f32
+            })
+            .collect()
+    }
+
     #[test]
     fn steady_noise_has_no_beat() {
         for seed in [7, 99, 1000, 1077, 1154, 1231, 1308, 1385] {
@@ -300,26 +356,29 @@ mod tests {
     }
 
     #[test]
-    fn a_beat_under_a_noisy_mix_is_still_found() {
-        // Noise half as loud as the drum's own peaks.
-        let mut mix = clicks(120.0, 0.13, 12.0);
-        for (s, n) in mix.iter_mut().zip(noise(7, RATE as usize * 12, 0.4)) {
-            *s += n;
+    fn a_busy_groove_is_found_on_its_kick_not_its_off_beats() {
+        // Hi-hats on every half beat and a synth stab three times as loud on every off-beat,
+        // under a bed of noise: the beat is the kick's, not half a beat off it. (Every bin
+        // summed alike found these songs' tempos but put their beats on the off-beats.)
+        for (bpm, offset) in [(128.0, 0.21), (96.0, 0.05), (140.0, 0.33)] {
+            let mut mix = groove(bpm, offset, 12.0, 3.0);
+            for (s, n) in mix.iter_mut().zip(noise(7, RATE as usize * 12, 0.3)) {
+                *s += n;
+            }
+            let grid = analyze(&mix, RATE).unwrap_or_else(|| panic!("no beat found at {bpm}"));
+            assert!((grid.bpm() - bpm).abs() < bpm * 0.01, "{bpm} BPM found as {}", grid.bpm());
+            let off = apart(grid.anchor, offset, grid.period);
+            assert!(off < 0.02, "{bpm} BPM: beats {off:.3} s off");
         }
-        let grid = analyze(&mix, RATE).expect("the beat is lost under the noise");
-        assert!((grid.bpm() - 120.0).abs() < 1.2, "found {} BPM", grid.bpm());
-        assert!(apart(grid.anchor, 0.13, grid.period) < 0.02);
     }
 
     fn grid(anchor: f64, period: f64) -> Grid {
         Grid { anchor, period, strength: 5.0 }
     }
 
-    /// Real seconds from the start until the incoming song's first beat, once `plan` has
-    /// skipped into it.
+    /// Real seconds from now until the incoming song's first beat, held back as `plan` says.
     fn first_beat(plan: &Plan, next: &Grid, next_pos: f64, speed: f32) -> f64 {
-        let at = next_pos + plan.skip;
-        (next.next_beat(at) - at) / (speed as f64 * plan.nudge as f64)
+        plan.delay + (next.next_beat(next_pos) - next_pos) / (speed as f64 * plan.nudge as f64)
     }
 
     #[test]
@@ -329,7 +388,8 @@ mod tests {
             let out_pos = 31.337;
             let plan = plan(&out, out_pos, speed, &next, 0.4).unwrap();
             assert!((plan.nudge - 1.04).abs() < 1e-6);
-            assert!(plan.skip >= 0.0 && plan.skip < next.period);
+            // Held back less than a beat, and nothing of its start cut.
+            assert!(plan.delay >= 0.0 && plan.delay < out.period / speed as f64, "{}", plan.delay);
             // The playing song's beat, in real seconds from now.
             let until = (out.next_beat(out_pos + MIN_LEAD * speed as f64) - out_pos) / speed as f64;
             let got = first_beat(&plan, &next, 0.4, speed);
@@ -350,6 +410,29 @@ mod tests {
     }
 
     #[test]
+    fn songs_found_at_half_or_double_time_still_line_up() {
+        assert_eq!(fold(1.03), 1.03);
+        assert!((fold(0.515) - 1.03).abs() < 1e-12);
+        assert!((fold(1.94) - 0.97).abs() < 1e-12);
+        // 71 BPM into 69 BPM found at 138 (its hi-hats counted): 2.9% apart, not 49%.
+        let slow = grid(0.25, 60.0 / 71.0);
+        let doubled = grid(0.1, 60.0 / 138.0);
+        let plan = plan(&slow, 200.0, 1.0, &doubled, 0.0).expect("half time should line up");
+        assert!((plan.nudge - (2.0 * 71.0 / 138.0) as f32).abs() < 1e-4, "{}", plan.nudge);
+        let until = slow.next_beat(200.0 + MIN_LEAD) - 200.0;
+        let got = first_beat(&plan, &doubled, 0.0, 1.0);
+        assert!(apart(got, until, slow.period) < 1e-6, "{got} vs {until}");
+        // And the other way round, with a weak beat beside a clear one.
+        let weak = Grid { strength: 3.0, ..grid(0.1, 60.0 / 71.0) };
+        assert!(weak.trusted(&grid(0.0, 60.0 / 140.0)));
+        assert!(plan_ok(&grid(0.0, 60.0 / 140.0), &weak));
+    }
+
+    fn plan_ok(out: &Grid, next: &Grid) -> bool {
+        plan(out, 100.0, 1.0, next, 0.0).is_some()
+    }
+
+    #[test]
     fn a_fairly_weak_beat_is_trusted_only_beside_a_clear_one_in_step_with_it() {
         let clear = grid(0.2, 60.0 / 125.0);
         // 130 BPM at 3.2 (a real song's first seconds): beside a clear 125 BPM, yes.
@@ -367,10 +450,10 @@ mod tests {
 
     #[test]
     fn a_beat_just_above_the_noise_is_still_placed_right() {
-        // Drums under noise 0.65 as loud as their peaks: strength about 3.2, between what
-        // `clear` asks and what noise reaches, and the tempo and beats are still right.
-        let mut mix = clicks(125.0, 0.05, 12.0);
-        for (s, n) in mix.iter_mut().zip(noise(7, RATE as usize * 12, 0.65)) {
+        // A groove deep under noise: strength about 3.4, between what `clear` asks and what
+        // noise reaches, and the tempo and beats are still right.
+        let mut mix = groove(125.0, 0.05, 12.0, 1.0);
+        for (s, n) in mix.iter_mut().zip(noise(7, RATE as usize * 12, 2.2)) {
             *s += n;
         }
         let grid = measure(&mix, RATE).unwrap();
@@ -387,19 +470,25 @@ mod tests {
         let plan = plan(&out, 252.0, 1.0, &next, 0.0).expect("124 into 130 BPM should line up");
         assert!((plan.nudge - 124.0 / 130.0).abs() < 1e-4, "{}", plan.nudge);
         assert!((plan.beat - 60.0 / 124.0).abs() < 1e-9);
-        let overlap = snap(12_000, plan.beat * 1000.0);
-        assert!((11_500..=12_000).contains(&overlap), "{overlap}");
-        let bars = overlap as f64 / (plan.beat * 4000.0);
-        assert!((bars - 6.0).abs() < 0.01, "{bars} bars");
+        let overlap = snap(12_000, plan.beat * 1000.0, plan.until * 1000.0);
+        assert!(overlap <= 12_000, "{overlap}");
+        // Whole bars after the first beat: it ends on a beat.
+        let bars = (overlap as f64 - plan.until * 1000.0) / (plan.beat * 4000.0);
+        assert!((bars - bars.round()).abs() < 0.01 && bars.round() >= 5.0, "{bars} bars");
     }
 
     #[test]
     fn a_fade_ends_on_a_bar_or_a_beat() {
-        // 120 BPM: 500 ms beats, 2000 ms bars.
-        assert_eq!(snap(5000, 500.0), 4000);
-        assert_eq!(snap(12_000, 500.0), 12_000);
-        assert_eq!(snap(1700, 500.0), 1500);
+        // 120 BPM: 500 ms beats, 2000 ms bars, the first beat right away.
+        assert_eq!(snap(5000, 500.0, 0.0), 4000);
+        assert_eq!(snap(12_000, 500.0, 0.0), 12_000);
+        assert_eq!(snap(1700, 500.0, 0.0), 1500);
         // Under a beat: as it was.
-        assert_eq!(snap(300, 500.0), 300);
+        assert_eq!(snap(300, 500.0, 0.0), 300);
+        // The first beat 300 ms in: bars counted from there, so it ends on a beat too.
+        assert_eq!(snap(5000, 500.0, 300.0), 4300);
+        assert_eq!(snap(2000, 500.0, 300.0), 1800);
+        // Not a beat after the first one fits: as it was.
+        assert_eq!(snap(700, 500.0, 300.0), 700);
     }
 }

@@ -94,8 +94,11 @@ impl Speed {
     /// The speed is taken `nudge` times faster: one song's own tempo, nudged to match
     /// another's (Automix) without moving the listener's.
     fn stages_by(&self, nudge: f32) -> (f32, f32) {
-        let speed = (self.get() * nudge).clamp(MIN_SPEED, MAX_SPEED);
-        let resample = if self.keeps_pitch() { 1.0 } else { speed } * self.pitch();
+        let own = self.get();
+        let speed = (own * nudge).clamp(MIN_SPEED, MAX_SPEED);
+        // Only the listener's own speed goes with the pitch (like a record): a nudge is the
+        // tempo alone, or two songs mixed would be in different keys.
+        let resample = if self.keeps_pitch() { 1.0 } else { own } * self.pitch();
         // The stretch skips over the song past the top speed: each window would come from
         // further on than the last one's end, dropping what's between (a drum hit, even).
         // Fast and transposed down, the tempo wins and the pitch drops only as far as that
@@ -648,6 +651,22 @@ mod tests {
         assert!((hz(&left(&out)[4800..50000]) - 440.0).abs() < 4.0);
         assert_eq!(speed.get(), 1.0);
         assert!(pos.load(Ordering::Relaxed) >= 1990, "{}", pos.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_nudge_keeps_the_pitch_even_when_the_listener_plays_like_a_record() {
+        // Pitch not kept: the listener's 1.25x is higher, but a nudge on top is tempo alone.
+        let speed = Speed::default();
+        speed.set_keep_pitch(false);
+        speed.set(1.25);
+        let (stretch, resample) = speed.stages_by(1.04);
+        assert!((resample - 1.25).abs() < 1e-6, "{resample}");
+        assert!((stretch * resample - 1.25 * 1.04).abs() < 1e-5, "{stretch} {resample}");
+        // Heard: still 440 Hz at 1x, only quicker.
+        let (t, _, _) = tempo_with(sine(440.0, 2.0), 1.0, false);
+        let out: Vec<f32> = t.with_nudge(Arc::new(AtomicU32::new(1.08f32.to_bits()))).collect();
+        assert!((hz(&left(&out)[4800..50000]) - 440.0).abs() < 4.0, "{}", hz(&left(&out)[4800..50000]));
+        assert!((out.len() as f32 / 2.0 / RATE as f32 - 2.0 / 1.08).abs() < 0.02, "{}", out.len());
     }
 
     #[test]

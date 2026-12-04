@@ -2843,8 +2843,10 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
             .map_or(egui::Rect::from_min_size(egui::Pos2::ZERO, monitor), |r| egui::Rect::from_min_max(r.min / ppp, r.max / ppp));
         let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(area.size() * 0.9).max(min);
         log::info!("window {outer:?} is below the minimum size; resetting to {size:?} in {area:?}");
-        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+        // Moved first: grown where it was, it could reach onto the next monitor and take
+        // that one's scale before the move (in points) is converted.
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(centered_in(area, size)));
+        ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
         return;
     }
     if maximized != Some(true) && too_big(outer.size(), monitor) {

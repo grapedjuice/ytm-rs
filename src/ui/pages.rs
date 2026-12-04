@@ -2552,12 +2552,16 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
+        // Crossfade and Automix are two ways for songs to overlap: one at a time.
         setting_row(ui, tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), |ui| {
-            if toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed() {
+            let mut on = app.crossfade && !app.automix;
+            if toggle(ui, &mut on, tr!("settings-crossfade-songs")).changed() {
+                app.crossfade = on;
+                app.automix = false;
                 app.set_crossfade();
             }
         });
-        if app.crossfade {
+        if app.crossfade && !app.automix {
             divider(ui);
             setting_row_wide(ui, tr!("settings-crossfade-length"), None, SLIDER_W, |ui| {
                 if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
@@ -2569,6 +2573,13 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
             });
         }
+        divider(ui);
+        setting_row(ui, tr!("settings-automix"), Some(tr!("settings-automix-desc")), |ui| {
+            if toggle(ui, &mut app.automix, tr!("settings-automix")).changed() {
+                app.crossfade = app.automix;
+                app.set_crossfade();
+            }
+        });
         divider(ui);
         setting_row(ui, tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), |ui| {
             if toggle(ui, &mut app.skip_silence, tr!("settings-skip-silence")).changed() {

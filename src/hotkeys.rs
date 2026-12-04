@@ -1,5 +1,5 @@
-//! System-wide media shortcuts: they work while another app has the keyboard, or the
-//! window is minimized or in the tray.
+//! Configurable shortcuts, including system-wide media shortcuts that work while
+//! another app has the keyboard or the window is minimized or in the tray.
 //!
 //! The combinations live in `hotkeys.json` in the app data folder, one readable string
 //! each (`"shift+alt+KeyP"`).
@@ -22,10 +22,15 @@ pub enum Cmd {
     VolumeUp,
     VolumeDown,
     Recognize,
+    OpenSettings,
 }
 
 impl Cmd {
-    pub const ALL: [Cmd; 6] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize];
+    pub const GLOBAL: [Cmd; 6] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize];
+
+    fn all() -> impl Iterator<Item = Cmd> {
+        Self::GLOBAL.into_iter().chain([Self::OpenSettings])
+    }
 
     pub fn label(self) -> &'static str {
         match self {
@@ -35,6 +40,7 @@ impl Cmd {
             Self::VolumeUp => crate::tr!("window-keyboard-volume-up"),
             Self::VolumeDown => crate::tr!("window-keyboard-volume-down"),
             Self::Recognize => crate::tr!("recognize-song"),
+            Self::OpenSettings => crate::tr!("settings-shortcut-open-settings"),
         }
     }
 }
@@ -49,6 +55,7 @@ pub struct Bindings {
     volume_up: String,
     volume_down: String,
     recognize: String,
+    open_settings: String,
 }
 
 impl Default for Bindings {
@@ -62,6 +69,7 @@ impl Default for Bindings {
             volume_down: combo("Minus"),
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
+            open_settings: "control+Comma".to_owned(),
         }
     }
 }
@@ -75,6 +83,7 @@ impl Bindings {
             Cmd::VolumeUp => &self.volume_up,
             Cmd::VolumeDown => &self.volume_down,
             Cmd::Recognize => &self.recognize,
+            Cmd::OpenSettings => &self.open_settings,
         }
     }
 
@@ -86,13 +95,14 @@ impl Bindings {
             Cmd::VolumeUp => &mut self.volume_up,
             Cmd::VolumeDown => &mut self.volume_down,
             Cmd::Recognize => &mut self.recognize,
+            Cmd::OpenSettings => &mut self.open_settings,
         };
         *slot = combo;
     }
 
     /// The other command already on `hotkey`, if any.
     pub fn used_by(&self, hotkey: HotKey, except: Cmd) -> Option<Cmd> {
-        Cmd::ALL.into_iter().find(|c| *c != except && self.get(*c).parse::<HotKey>().is_ok_and(|h| h.id() == hotkey.id()))
+        Cmd::all().find(|c| *c != except && self.get(*c).parse::<HotKey>().is_ok_and(|h| h.id() == hotkey.id()))
     }
 
     /// The saved combinations, or the defaults when there's no readable file.
@@ -195,7 +205,7 @@ impl GlobalHotkeys {
     /// common: the others still register, and [`Self::failed`] says which didn't.
     pub fn register(&mut self, bindings: &Bindings) {
         self.unregister_all();
-        for cmd in Cmd::ALL {
+        for cmd in Cmd::GLOBAL {
             let combo = bindings.get(cmd);
             // Not set: nothing to take.
             if combo.is_empty() {
@@ -263,6 +273,7 @@ mod tests {
         let bindings: Bindings = serde_json::from_str(r#"{ "next": "control+alt+KeyJ" }"#).unwrap();
         assert_eq!(bindings.get(Cmd::Next), "control+alt+KeyJ");
         assert_eq!(bindings.get(Cmd::Prev), Bindings::default().get(Cmd::Prev));
+        assert_eq!(bindings.get(Cmd::OpenSettings), "control+Comma");
     }
 
     #[test]
@@ -271,7 +282,7 @@ mod tests {
         // Recognize song starts unset.
         assert_eq!(d.get(Cmd::Recognize), "");
         assert!(keycaps(d.get(Cmd::Recognize)).is_empty());
-        for cmd in Cmd::ALL.into_iter().filter(|c| *c != Cmd::Recognize) {
+        for cmd in Cmd::all().filter(|c| *c != Cmd::Recognize) {
             let hotkey: HotKey = d.get(cmd).parse().unwrap();
             assert!(safe_to_grab(hotkey.mods));
             assert_eq!(d.used_by(hotkey, cmd), None);

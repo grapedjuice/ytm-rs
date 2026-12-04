@@ -1117,7 +1117,10 @@ impl App {
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);
-        if self.page_list().is_some() || matches!(self.page, Page::Artist(_)) {
+        // History, Uploads and a search's Library or Uploads tab went above: asked for again
+        // with a new load, so the page waits for this account's and its failure shows.
+        let scoped = matches!(&self.page, Page::Search(q) if self.scope_for(q) != Scope::Everywhere);
+        if self.page_list().is_some() || scoped || matches!(self.page, Page::Artist(_) | Page::Library(LibTab::History | LibTab::Uploads)) {
             self.refresh();
         }
         self.home = None;

@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 const FILE: &str = "hotkeys.json";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Cmd {
     TogglePlay,
     Next,
@@ -49,6 +50,10 @@ pub struct Bindings {
     volume_up: String,
     volume_down: String,
     recognize: String,
+    /// Off: none of them is registered, and each keeps its combination.
+    pub enabled: bool,
+    /// The commands switched off one by one.
+    off: Vec<Cmd>,
 }
 
 impl Default for Bindings {
@@ -62,6 +67,8 @@ impl Default for Bindings {
             volume_down: combo("Minus"),
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
+            enabled: true,
+            off: Vec::new(),
         }
     }
 }
@@ -88,6 +95,18 @@ impl Bindings {
             Cmd::Recognize => &mut self.recognize,
         };
         *slot = combo;
+    }
+
+    /// Its own switch, whatever the one for all of them says.
+    pub fn is_on(&self, cmd: Cmd) -> bool {
+        !self.off.contains(&cmd)
+    }
+
+    pub fn set_on(&mut self, cmd: Cmd, on: bool) {
+        self.off.retain(|c| *c != cmd);
+        if !on {
+            self.off.push(cmd);
+        }
     }
 
     /// The other command already on `hotkey`, if any.
@@ -122,6 +141,12 @@ impl Bindings {
 /// capital letter away from every app.
 pub fn safe_to_grab(mods: Modifiers) -> bool {
     mods.intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
+}
+
+/// F13 to F24 type nothing, so they can be a shortcut on their own.
+pub fn safe_alone(key: Code) -> bool {
+    use Code::*;
+    matches!(key, F13 | F14 | F15 | F16 | F17 | F18 | F19 | F20 | F21 | F22 | F23 | F24)
 }
 
 /// The keycaps for a saved combination (`["Alt", "Shift", "P"]`). One that doesn't
@@ -197,8 +222,8 @@ impl GlobalHotkeys {
         self.unregister_all();
         for cmd in Cmd::ALL {
             let combo = bindings.get(cmd);
-            // Not set: nothing to take.
-            if combo.is_empty() {
+            // Not set, or switched off: nothing to take.
+            if combo.is_empty() || !bindings.enabled || !bindings.is_on(cmd) {
                 continue;
             }
             let result = combo.parse::<HotKey>().map_err(|e| e.to_string()).and_then(|hotkey| {
@@ -298,6 +323,21 @@ mod tests {
         assert!(!safe_to_grab(Modifiers::SHIFT));
         assert!(safe_to_grab(Modifiers::SHIFT | Modifiers::ALT));
         assert!(safe_to_grab(Modifiers::CONTROL));
+        assert!(safe_alone(Code::F13) && safe_alone(Code::F24));
+        assert!(!safe_alone(Code::F12) && !safe_alone(Code::KeyP));
+    }
+
+    #[test]
+    fn switches_round_trip_and_an_old_file_has_them_on() {
+        let old: Bindings = serde_json::from_str(r#"{ "next": "control+alt+KeyJ" }"#).unwrap();
+        assert!(old.enabled && Cmd::ALL.iter().all(|c| old.is_on(*c)));
+        let mut b = Bindings { enabled: false, ..Bindings::default() };
+        b.set_on(Cmd::Next, false);
+        b.set_on(Cmd::Prev, false);
+        b.set_on(Cmd::Prev, true);
+        let back: Bindings = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(back, b);
+        assert!(!back.is_on(Cmd::Next) && back.is_on(Cmd::Prev));
     }
 
     #[test]
@@ -307,6 +347,7 @@ mod tests {
         assert_eq!(keycaps("control+Digit7"), ["Ctrl", "7"]);
         assert_eq!(keycaps("alt+Equal"), [alt, "="]);
         assert_eq!(keycaps("alt+F9"), [alt, "F9"]);
+        assert_eq!(keycaps("F16"), ["F16"]);
         assert_eq!(keycaps("not a key"), ["not a key"]);
     }
 }

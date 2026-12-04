@@ -79,7 +79,17 @@ impl Variant {
     }
 
     pub fn icon_data(&self) -> Option<egui::IconData> {
-        let img = self.rgba(256)?;
+        const SIZE: u32 = 256;
+        let img = if cfg!(target_os = "macos") {
+            // The Dock fits the whole canvas into its tile. Inset the artwork to match nearby icons.
+            const INSET: u32 = 24;
+            let artwork = self.rgba(SIZE - 2 * INSET)?;
+            let mut canvas = image::RgbaImage::new(SIZE, SIZE);
+            image::imageops::replace(&mut canvas, &artwork, i64::from(INSET), i64::from(INSET));
+            canvas
+        } else {
+            self.rgba(SIZE)?
+        };
         Some(egui::IconData { width: img.width(), height: img.height(), rgba: img.into_raw() })
     }
 }

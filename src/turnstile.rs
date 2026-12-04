@@ -60,6 +60,11 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     let mut cmd = std::process::Command::new(exe);
     crate::proxy::pass_to(&mut cmd);
     crate::login::webkit_env(&mut cmd);
+    // The player can use XWayland for window controls while verification uses native Wayland.
+    #[cfg(target_os = "linux")]
+    if let Some(display) = std::env::var_os("YTM_WAYLAND_DISPLAY") {
+        cmd.env("WAYLAND_DISPLAY", display).env("XDG_SESSION_TYPE", "wayland").env("GDK_BACKEND", "wayland");
+    }
     cmd.arg(FLAG)
         .arg(&profile_dir)
         .arg(crate::i18n::current())

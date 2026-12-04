@@ -60,12 +60,17 @@ fn rest(app: &App, ui: &mut Ui, prefs: &mut Prefs) {
     let on = !prefs.hide_details;
     settings_section(ui, crate::tr!("discord-status"), None, None, |ui| {
         ui.add_enabled_ui(on, |ui| {
-            setting_row(ui, crate::tr!("discord-status-text"), Some(crate::tr!("discord-status-text-desc")), |ui| {
+            let desc = match prefs.status {
+                Status::Both => crate::tr!("discord-status-both-desc"),
+                _ => crate::tr!("discord-status-text-desc"),
+            };
+            setting_row(ui, crate::tr!("discord-status-text"), Some(desc), |ui| {
                 let lines = prefs.lines;
                 let label = |s: Status| match s {
                     Status::Name => crate::tr!("discord-app-name").to_owned(),
                     Status::Line1 => format!("{} · {}", crate::tr!("discord-line-one"), lines[0].label()),
                     Status::Line2 => format!("{} · {}", crate::tr!("discord-line-two"), lines[1].label()),
+                    Status::Both => format!("{} + {}", crate::tr!("discord-line-one"), crate::tr!("discord-line-two")),
                 };
                 dropdown(ui, crate::tr!("discord-status-text"), &mut prefs.status, &Status::ALL, label);
             });
@@ -166,6 +171,9 @@ fn dropdown<T: Copy + PartialEq>(ui: &mut Ui, name: &str, value: &mut T, all: &[
             if option_row(ui, &label(v), v == *value).clicked() {
                 *value = v;
                 ui.close();
+                // The row, its description and the preview above it are drawn before this
+                // choice, so ask for the frame that shows it.
+                ui.ctx().request_repaint();
             }
         }
     });
@@ -419,7 +427,7 @@ fn member_row(ui: &mut Ui, c: &Card, name: &str, avatar: Option<&str>, width: f3
     widgets::text_at(ui, pos2(x, rect.top() + 8.0), name, theme::semibold(14.0), theme::text(), w);
     let y = rect.top() + 36.0;
     widgets::icon_at(ui, pos2(x + 6.0, y), icon::MUSIC, 12.0, GREEN);
-    widgets::text_at(ui, pos2(x + 17.0, y - 8.0), &c.member_text(), theme::regular(12.5), theme::text_dim(), w - 17.0);
+    widgets::text_at(ui, pos2(x + 17.0, y - 8.0), c.status_text(), theme::regular(12.5), theme::text_dim(), w - 17.0);
 }
 
 fn full_uv() -> Rect {

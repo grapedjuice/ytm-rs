@@ -269,6 +269,19 @@ pub fn snap(len_ms: u32, beat_ms: f64, first_ms: f64) -> u32 {
     ((len / unit).floor() * unit + first_ms).round() as u32
 }
 
+/// Where in a fade of `len_ms` (its first shared beat `first_ms` in, beats `beat_ms` apart) a
+/// DJ would trade the songs' basses: on the first bar, counted from that beat, past the
+/// fade's middle, or the first beat where fewer than two bars fit. At least a bar or a beat
+/// before its end, for the playing song to fade out over. None where not even two beats fit.
+pub fn swap(len_ms: u32, beat_ms: f64, first_ms: f64) -> Option<u32> {
+    let room = len_ms as f64 - first_ms;
+    let bar = beat_ms * 4.0;
+    let unit = if room >= 2.0 * bar { bar } else { beat_ms };
+    // (A fade cut to whole bars is rounded to the ms: five bars may come to 4.9999.)
+    let units = (room / unit + 0.01).floor();
+    (units >= 2.0).then(|| (first_ms + (units / 2.0).ceil() * unit).round() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -475,6 +488,23 @@ mod tests {
         // Whole bars after the first beat: it ends on a beat.
         let bars = (overlap as f64 - plan.until * 1000.0) / (plan.beat * 4000.0);
         assert!((bars - bars.round()).abs() < 0.01 && bars.round() >= 5.0, "{bars} bars");
+    }
+
+    #[test]
+    fn the_basses_trade_on_a_bar_past_the_middle() {
+        // 123 BPM (488 ms beats, 1951 ms bars), the first shared beat 464 ms in, five bars
+        // after it: the third bar's start, 6.3 s in, leaving two bars to fade out over.
+        let (beat, first) = (60_000.0f64 / 123.0, 464.0f64);
+        let len = (first + 5.0 * 4.0 * beat).round() as u32;
+        assert_eq!(swap(len, beat, first), Some((first + 3.0 * 4.0 * beat).round() as u32));
+        // Four bars: on the third.
+        assert_eq!(swap(8000, 500.0, 0.0), Some(4000));
+        // Under two bars: on a beat past the middle.
+        assert_eq!(swap(3000, 500.0, 0.0), Some(1500));
+        assert_eq!(swap(2300, 500.0, 300.0), Some(1300));
+        // Not two beats: none.
+        assert_eq!(swap(900, 500.0, 0.0), None);
+        assert_eq!(swap(1200, 500.0, 300.0), None);
     }
 
     #[test]

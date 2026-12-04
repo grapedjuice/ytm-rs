@@ -456,7 +456,7 @@ impl App {
                     }
                 }
                 self.home_mood = params.is_some();
-                self.backend.request(Req::Home(params));
+                self.request_home(params);
             }
             Action::OpenNowPlaying(open) => {
                 if self.current().is_some() {

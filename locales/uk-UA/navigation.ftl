@@ -18,6 +18,10 @@ nav-sign-in = Увійти
 nav-sign-in-playlists = Увійдіть, щоб побачити списки відтворення
 nav-playlists-failed = Не вдалося завантажити ваші списки відтворення
 nav-load-failed = Не вдалося завантажити сторінку
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Ви офлайн
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Не вдається підключитися
 nav-empty = Тут поки нічого немає
 nav-back = Назад
 nav-forward = Уперед

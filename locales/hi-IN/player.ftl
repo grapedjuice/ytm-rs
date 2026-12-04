@@ -24,6 +24,11 @@ player-video-lyrics = बोल गाने के समय पर हैं: 
 player-loading-lyrics = गीत लोड हो रहे हैं...
 player-resume-autoscroll = ऑटोस्क्रॉल फिर से शुरू करें
 player-lyrics-unsynced = ये गीत समन्वयित नहीं हैं
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = पंक्ति कॉपी करें
+player-copy-lyrics = गीत कॉपी करें
+player-lyric-line-copied = पंक्ति कॉपी की गई
+player-lyrics-copied = गीत कॉपी किए गए
 player-sync-syllable = शब्दांश समन्वयित
 player-sync-word = शब्द समन्वयित
 player-sync-line = लाइन सिंक हो गई

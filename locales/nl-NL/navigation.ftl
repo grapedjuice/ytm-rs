@@ -18,6 +18,10 @@ nav-sign-in = Inloggen
 nav-sign-in-playlists = Log in om je afspeellijsten te zien
 nav-playlists-failed = Je afspeellijsten konden niet worden geladen
 nav-load-failed = Deze pagina kon niet worden geladen
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Je bent offline
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Kan geen verbinding maken
 nav-empty = Hier staat nog niets
 nav-back = Terug
 nav-forward = Vooruit

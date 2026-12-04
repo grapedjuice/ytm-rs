@@ -24,6 +24,11 @@ player-video-lyrics = เนื้อเพลงตั้งเวลาให�
 player-loading-lyrics = กำลังโหลดเนื้อเพลง...
 player-resume-autoscroll = เลื่อนอัตโนมัติต่อ
 player-lyrics-unsynced = เนื้อเพลงเหล่านี้ไม่ได้รับการซิงค์
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = คัดลอกบรรทัด
+player-copy-lyrics = คัดลอกเนื้อเพลง
+player-lyric-line-copied = คัดลอกบรรทัดแล้ว
+player-lyrics-copied = คัดลอกเนื้อเพลงแล้ว
 player-sync-syllable = พยางค์ซิงค์แล้ว
 player-sync-word = ซิงค์คำแล้ว
 player-sync-line = ซิงค์สายแล้ว

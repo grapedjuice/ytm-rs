@@ -24,6 +24,11 @@ player-video-lyrics = A letra está sincronizada com o áudio. Alterne para Faix
 player-loading-lyrics = A carregar letra…
 player-resume-autoscroll = Retomar deslocamento automático
 player-lyrics-unsynced = Esta letra não está sincronizada
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Copiar linha
+player-copy-lyrics = Copiar letra
+player-lyric-line-copied = Linha copiada
+player-lyrics-copied = Letra copiada
 player-sync-syllable = Sincronizada por sílaba
 player-sync-word = Sincronizada por palavra
 player-sync-line = Sincronizada por linha

@@ -18,6 +18,10 @@ nav-sign-in = Oturum aç
 nav-sign-in-playlists = Çalma listelerinizi görmek için oturum açın
 nav-playlists-failed = Çalma listeleriniz yüklenemedi
 nav-load-failed = Bu sayfa yüklenemedi
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Çevrimdışısınız
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Bağlanılamıyor
 nav-empty = Henüz burada hiçbir şey yok
 nav-back = Geri
 nav-forward = İleri

@@ -24,6 +24,11 @@ player-video-lyrics = Les paroles sont synchronisées avec le titre audio. Passe
 player-loading-lyrics = Chargement des paroles…
 player-resume-autoscroll = Reprendre le défilement automatique
 player-lyrics-unsynced = Ces paroles ne sont pas synchronisées
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Copier la ligne
+player-copy-lyrics = Copier les paroles
+player-lyric-line-copied = Ligne copiée
+player-lyrics-copied = Paroles copiées
 player-sync-syllable = Synchronisé par syllabe
 player-sync-word = Synchronisé par mot
 player-sync-line = Synchronisé par ligne

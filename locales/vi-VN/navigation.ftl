@@ -18,6 +18,10 @@ nav-sign-in = Đăng nhập
 nav-sign-in-playlists = Đăng nhập để xem danh sách phát của bạn
 nav-playlists-failed = Không thể tải danh sách phát của bạn
 nav-load-failed = Không thể tải trang này
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Bạn đang ngoại tuyến
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Không thể kết nối
 nav-empty = Chưa có gì ở đây
 nav-back = Trở lại
 nav-forward = Chuyển tiếp

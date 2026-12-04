@@ -18,6 +18,10 @@ nav-sign-in = 로그인
 nav-sign-in-playlists = 재생 목록을 보려면 로그인하세요.
 nav-playlists-failed = 재생목록을 로드할 수 없습니다.
 nav-load-failed = 이 페이지를 로드할 수 없습니다.
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = 오프라인 상태입니다
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = 연결할 수 없음
 nav-empty = 아직 아무것도 없습니다
 nav-back = 뒤로
 nav-forward = 앞으로

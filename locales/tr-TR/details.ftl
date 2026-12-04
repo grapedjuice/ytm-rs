@@ -18,6 +18,7 @@ backend-offline = YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmay
 backend-offline-in-downloads = YouTube Music'e ulaşılamıyor. İndirilen şarkılar çalmaya devam eder.
 backend-offline-proxy = Proxy üzerinden YouTube Music'e ulaşılamıyor (Ayarlar › Ağ › Vekil). İndirilen şarkılar çalmaya devam eder.
 backend-unreachable = YouTube Music'e ulaşılamıyor
+backend-stream-refused = YouTube son zamanlarda bu şarkı için sunduğu tüm akışları reddetti; daha sonra tekrar deneyin
 backend-proxy-region = YouTube Music, proxy’nizin bağlandığı bölgede kullanılamıyor. Başka bir proxy veya sunucu deneyin (Ayarlar › Ağ)
 backend-signed-out = YouTube Music bu oturumu kapattı; tekrar giriş yapın
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.

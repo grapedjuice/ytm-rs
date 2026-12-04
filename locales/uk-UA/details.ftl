@@ -18,6 +18,7 @@ backend-offline = Не вдається зв’язатися з YouTube Music. 
 backend-offline-in-downloads = Не вдається зв’язатися з YouTube Music. Завантажені треки грають далі.
 backend-offline-proxy = Не вдається зв’язатися з YouTube Music через проксі (Налаштування › Мережа › Проксі). Завантажені треки грають далі.
 backend-unreachable = не вдається зв’язатися з YouTube Music
+backend-stream-refused = YouTube останнім часом відхиляв кожен доступний потік для цього треку; спробуйте ще раз пізніше
 backend-proxy-region = YouTube Music недоступний у регіоні вашого проксі. Спробуйте інший проксі або сервер (Налаштування › Мережа)
 backend-signed-out = YouTube Music завершив цю сесію; увійдіть знову
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.

@@ -18,6 +18,7 @@ backend-offline = YouTube Music ist nicht erreichbar. Heruntergeladene Titel spi
 backend-offline-in-downloads = YouTube Music ist nicht erreichbar. Heruntergeladene Titel spielen weiter.
 backend-offline-proxy = YouTube Music ist über den Proxy nicht erreichbar (Einstellungen › Netzwerk › Proxy). Heruntergeladene Titel spielen weiter.
 backend-unreachable = YouTube Music ist nicht erreichbar
+backend-stream-refused = YouTube hat für diesen Titel zuletzt jeden verfügbaren Stream abgelehnt; versuch es später noch einmal
 backend-proxy-region = YouTube Music ist am Standort deines Proxys nicht verfügbar. Versuche einen anderen Proxy oder Server (Einstellungen › Netzwerk)
 backend-signed-out = YouTube Music hat diese Sitzung abgemeldet. Melde dich erneut an
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.

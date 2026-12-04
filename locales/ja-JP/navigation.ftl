@@ -18,6 +18,10 @@ nav-sign-in = ログイン
 nav-sign-in-playlists = ログインしてプレイリストを表示
 nav-playlists-failed = プレイリストを読み込めませんでした
 nav-load-failed = このページを読み込めませんでした
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = オフラインです
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = 接続できません
 nav-empty = まだ何もありません
 nav-back = 戻る
 nav-forward = 進む

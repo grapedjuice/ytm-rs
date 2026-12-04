@@ -24,6 +24,11 @@ player-video-lyrics = Sözler şarkıya göre zamanlanmıştır: Şarkıya geç
 player-loading-lyrics = Şarkı sözleri yükleniyor…
 player-resume-autoscroll = Otomatik kaydırmayı sürdür
 player-lyrics-unsynced = Bu şarkı sözleri senkronize edilmiyor
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Satırı kopyala
+player-copy-lyrics = Şarkı sözlerini kopyala
+player-lyric-line-copied = Satır kopyalandı
+player-lyrics-copied = Şarkı sözleri kopyalandı
 player-sync-syllable = Hece senkronize edildi
 player-sync-word = Kelime senkronize edildi
 player-sync-line = Hat senkronize edildi

@@ -24,6 +24,11 @@ player-video-lyrics = Текст синхронізовано з аудіо. П�
 player-loading-lyrics = Завантаження тексту…
 player-resume-autoscroll = Відновити автопрокручування
 player-lyrics-unsynced = Цей текст не синхронізовано
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Копіювати рядок
+player-copy-lyrics = Копіювати текст
+player-lyric-line-copied = Рядок скопійовано
+player-lyrics-copied = Текст скопійовано
 player-sync-syllable = Синхронізація за складами
 player-sync-word = Синхронізація за словами
 player-sync-line = Синхронізація за рядками

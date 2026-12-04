@@ -18,6 +18,10 @@ nav-sign-in = 登录
 nav-sign-in-playlists = 登录以查看您的播放列表
 nav-playlists-failed = 无法加载您的播放列表
 nav-load-failed = 无法加载此页面
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = 你已离线
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = 无法连接
 nav-empty = 这里还没有任何内容
 nav-back = 返回
 nav-forward = 转发

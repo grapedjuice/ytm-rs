@@ -24,6 +24,11 @@ player-video-lyrics = 歌詞は曲の音源と同期します。「曲」に切�
 player-loading-lyrics = 歌詞を読み込み中…
 player-resume-autoscroll = 自動スクロールを再開
 player-lyrics-unsynced = この歌詞は同期されていません
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = 行をコピー
+player-copy-lyrics = 歌詞をコピー
+player-lyric-line-copied = 行をコピーしました
+player-lyrics-copied = 歌詞をコピーしました
 player-sync-syllable = 音節同期
 player-sync-word = 単語同期
 player-sync-line = 行同期

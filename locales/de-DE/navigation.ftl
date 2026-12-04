@@ -18,6 +18,10 @@ nav-sign-in = Anmelden
 nav-sign-in-playlists = Melde dich an, um deine Playlists zu sehen
 nav-playlists-failed = Deine Playlists konnten nicht geladen werden
 nav-load-failed = Diese Seite konnte nicht geladen werden
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Du bist offline
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Keine Verbindung
 nav-empty = Hier ist noch nichts
 nav-back = Zurück
 nav-forward = Vor

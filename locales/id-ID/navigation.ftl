@@ -18,6 +18,10 @@ nav-sign-in = Masuk
 nav-sign-in-playlists = Masuk untuk melihat playlist Anda
 nav-playlists-failed = Gagal memuat playlist Anda
 nav-load-failed = Gagal memuat halaman ini
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = Anda sedang offline
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Tidak dapat terhubung
 nav-empty = Belum ada apa-apa
 nav-back = Kembali
 nav-forward = Maju

@@ -18,6 +18,10 @@ nav-sign-in = เข้าสู่ระบบ
 nav-sign-in-playlists = ลงชื่อเข้าใช้เพื่อดูเพลย์ลิสต์ของคุณ
 nav-playlists-failed = ไม่สามารถโหลดเพลย์ลิสต์ของคุณได้
 nav-load-failed = ไม่สามารถโหลดหน้านี้ได้
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = คุณออฟไลน์อยู่
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = เชื่อมต่อไม่ได้
 nav-empty = ยังไม่มีสิ่งใดที่นี่
 nav-back = กลับ
 nav-forward = ไปข้างหน้า

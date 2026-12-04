@@ -24,6 +24,11 @@ player-video-lyrics = Lirik disinkronkan dengan lagunya: pindah ke Lagu
 player-loading-lyrics = Memuat lirik…
 player-resume-autoscroll = Lanjutkan gulir otomatis
 player-lyrics-unsynced = Lirik ini tidak disinkronkan
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Salin baris
+player-copy-lyrics = Salin lirik
+player-lyric-line-copied = Baris disalin
+player-lyrics-copied = Lirik disalin
 player-sync-syllable = Sinkron per suku kata
 player-sync-word = Sinkron per kata
 player-sync-line = Sinkron per baris

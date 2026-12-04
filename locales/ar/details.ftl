@@ -18,6 +18,7 @@ backend-offline = تعذّر الوصول إلى YouTube Music. الأغاني �
 backend-offline-in-downloads = تعذّر الوصول إلى YouTube Music. الأغاني المنزَّلة ما زالت تُشغَّل.
 backend-offline-proxy = تعذّر الوصول إلى YouTube Music عبر الوكيل (الإعدادات › الشبكة › الوكيل). الأغاني المنزَّلة ما زالت تُشغَّل.
 backend-unreachable = تعذّر الوصول إلى YouTube Music
+backend-stream-refused = رفض YouTube كل بثّ توفّر لهذه الأغنية مؤخراً؛ أعد المحاولة لاحقاً
 backend-proxy-region = YouTube Music غير متاح من الموقع الذي يتصل منه الوكيل. جرّب وكيلاً أو خادماً آخر (الإعدادات › الشبكة)
 backend-signed-out = قام YouTube Music بتسجيل خروج هذه الجلسة؛ سجّل الدخول مجدداً
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.

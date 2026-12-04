@@ -24,6 +24,11 @@ player-video-lyrics = De tekst loopt gelijk met de audio. Schakel over naar Numm
 player-loading-lyrics = Songtekst laden…
 player-resume-autoscroll = Automatisch scrollen hervatten
 player-lyrics-unsynced = Deze songtekst loopt niet gelijk
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Regel kopiëren
+player-copy-lyrics = Songtekst kopiëren
+player-lyric-line-copied = Regel gekopieerd
+player-lyrics-copied = Songtekst gekopieerd
 player-sync-syllable = Per lettergreep gesynchroniseerd
 player-sync-word = Per woord gesynchroniseerd
 player-sync-line = Per regel gesynchroniseerd

@@ -24,6 +24,11 @@ player-video-lyrics = I testi sono sincronizzati con l’audio. Passa a Brano.
 player-loading-lyrics = Caricamento del testo…
 player-resume-autoscroll = Riprendi scorrimento automatico
 player-lyrics-unsynced = Questo testo non è sincronizzato
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Copia riga
+player-copy-lyrics = Copia testo
+player-lyric-line-copied = Riga copiata
+player-lyrics-copied = Testo copiato
 player-sync-syllable = Sincronizzato per sillaba
 player-sync-word = Sincronizzato per parola
 player-sync-line = Sincronizzato per riga

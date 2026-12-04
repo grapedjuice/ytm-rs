@@ -813,11 +813,18 @@ struct Scan {
 
 /// Says a beat's too weak to line up with, for the log.
 fn too_weak(g: &beat::Grid) -> String {
-    format!("its beat is too weak: strength {:.1} at about {:.0} BPM, {:.1} needed", g.strength, g.bpm(), beat::MIN_STRENGTH)
+    format!(
+        "its beat is too weak: strength {:.1} at about {:.0} BPM, {:.1} needed, or {:.1} in step with the other song's clear beat",
+        g.strength,
+        g.bpm(),
+        beat::MIN_STRENGTH,
+        beat::AGREEING_STRENGTH
+    )
 }
 
 impl Scan {
-    /// The song's beats, or why there are none (for the log).
+    /// The song's beats, or why there are none (for the log). A fairly weak beat is kept:
+    /// the next song's clear one, in step with it, may yet back it up (`beat::Grid::trusted`).
     fn grid(scan: Option<&Scan>) -> Result<beat::Grid, String> {
         match scan {
             None => Err("its end hadn't been scanned (not all downloaded when it neared its end, or skipped to)".into()),
@@ -825,7 +832,7 @@ impl Scan {
             Some(s) => match s.beats.get() {
                 None => Err("its end was still being scanned".into()),
                 Some(None) => Err("nothing like a beat in its last stretch".into()),
-                Some(Some(g)) if !g.clear() => Err(too_weak(g)),
+                Some(Some(g)) if g.strength < beat::AGREEING_STRENGTH => Err(too_weak(g)),
                 Some(Some(g)) => Ok(*g),
             },
         }
@@ -885,16 +892,28 @@ fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Du
     let found = beats(s.clone(), Duration::ZERO, window);
     let took = started.elapsed();
     let next_grid = match found {
-        Some(g) if g.trusted(&out_grid) => g,
-        Some(g) => {
+        Some(g) if g.strength < beat::AGREEING_STRENGTH => {
             log::debug!("audio: automix: in the first {window:?} of the next song, {} (looked for {took:?})", too_weak(&g));
             return None;
         }
+        Some(g) => g,
         None => {
             log::debug!("audio: automix: nothing like a beat in the first {window:?} of the next song (looked for {took:?})");
             return None;
         }
     };
+    // A fairly weak beat needs the other song's to be clear.
+    if !out_grid.clear() && !next_grid.clear() {
+        log::debug!(
+            "audio: automix: neither song keeps time clearly: the ending one at strength {:.1} (about {:.0} BPM), the next at {:.1} (about {:.0} BPM); one of them needs {:.1} (looked for {took:?})",
+            out_grid.strength,
+            out_grid.bpm(),
+            next_grid.strength,
+            next_grid.bpm(),
+            beat::MIN_STRENGTH
+        );
+        return None;
+    }
     // The playing song's place is read now, after the analysis, which took a moment.
     let out_pos = Duration::from_millis(out.song_ms.load(Ordering::Relaxed));
     let plan = beat::plan(&out_grid, out_pos.as_secs_f64(), status.speed(), &next_grid, lead.as_secs_f64());
@@ -903,7 +922,13 @@ fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Du
     let apart = (beat::fold(ratio) - 1.0).abs() * 100.0;
     let octave = if beat::fold(ratio) == ratio { "" } else { ", at half or double time" };
     match plan {
-        Some(_) => log::debug!("audio: automix {:.1} BPM into {:.1} BPM ({apart:.1}% apart{octave}, looked for {took:?}): {plan:?}", out_grid.bpm(), next_grid.bpm()),
+        Some(_) => log::debug!(
+            "audio: automix {:.1} BPM (strength {:.1}) into {:.1} BPM (strength {:.1}), {apart:.1}% apart{octave}, looked for {took:?}: {plan:?}",
+            out_grid.bpm(),
+            out_grid.strength,
+            next_grid.bpm(),
+            next_grid.strength
+        ),
         None => log::debug!(
             "audio: automix {:.1} BPM into {:.1} BPM: not lined up, tempos {apart:.1}% apart (up to {:.0}% is matched)",
             out_grid.bpm(),
@@ -3337,13 +3362,19 @@ mod tests {
         assert!(Scan::grid(Some(&scan)).unwrap_err().contains("nothing like a beat"));
         // A beat found, but too weak: the log says how weak.
         let weak = Scan { with_beats: true, ..Scan::default() };
-        weak.beats.set(Some(beat::Grid { anchor: 0.1, period: 0.5, strength: 3.2 })).unwrap();
+        weak.beats.set(Some(beat::Grid { anchor: 0.1, period: 0.5, strength: 2.5 })).unwrap();
         let why = Scan::grid(Some(&weak)).unwrap_err();
-        assert!(why.contains("too weak") && why.contains("3.2") && why.contains("120 BPM"), "{why}");
+        assert!(why.contains("too weak") && why.contains("2.5") && why.contains("120 BPM"), "{why}");
         let found = beat::Grid { anchor: 0.1, period: 0.5, strength: 9.0 };
         let scan = Scan { with_beats: true, ..Scan::default() };
         scan.beats.set(Some(found)).unwrap();
         assert_eq!(Scan::grid(Some(&scan)), Ok(found));
+        // Fairly weak (a real song's 3.1 at its end): kept, for the next song's clear beat to
+        // back up.
+        let fair = beat::Grid { anchor: 0.1, period: 60.0 / 140.0, strength: 3.1 };
+        let scan = Scan { with_beats: true, ..Scan::default() };
+        scan.beats.set(Some(fair)).unwrap();
+        assert_eq!(Scan::grid(Some(&scan)), Ok(fair));
     }
 
     #[test]

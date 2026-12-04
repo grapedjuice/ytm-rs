@@ -2049,13 +2049,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     });
     let right_button_step = 40.0;
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
+    // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
+    let right_buttons = |fold: usize| bar_right_buttons(fold) + speed_w;
     // Where the song goes with its text `song_text` wide: (art's middle, text's left, room for
     // it with the song in the middle, where its buttons end).
-    let place = |song_text: f32| {
+    let place = |song_text: f32, fold: usize| {
         let art_x = if song_middle {
             // The song centred in the bar, never under the transport to its left.
             let block = art_side + 14.0 + song_text.min(title_w(f32::INFINITY)) + song_tail;
-            let min = if show_dislike { 290.0 } else { 300.0 };
+            // Shuffle and repeat folded away, the transport ends sooner.
+            let min = (if show_dislike { 290.0 } else { 300.0 }) - (transport_half(false, 0) - transport_half(false, fold));
             (row.center().x - block / 2.0 + art_side / 2.0).max(row.left() + min)
         } else {
             row.left() + 30.0
@@ -2063,33 +2066,47 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // A record peeking out of the thumbnail takes room before the title.
         let song_x = art_x + art_side / 2.0 + 14.0 + chrome.disc_secs.map_or(0.0, |_| art_side * 0.46);
         // Leave room for the right-hand controls even when volume has folded into its icon.
-        let middle_room = row.right() - 240.0 - speed_w - song_tail - song_x;
+        let middle_room = row.right() - right_buttons(fold) - 40.0 - song_tail - song_x;
         let song_end = song_x + if track.is_some() { song_text.min(title_w(middle_room)) + song_tail } else { 0.0 };
         (art_x, song_x, middle_room, song_end)
     };
+    // With the song on the left, where its title starts.
+    let left_x = track.is_some().then(|| place(plain_text, 0).1);
+    let mid_at = |half: f32, fold: usize| transport_mid(row.x_range(), half, right_buttons(fold), left_x, least_tail(fold));
     // Room between the repeat button's edge (plus a gap) and the speed/output/lyrics/queue/expand/
     // mini player buttons. The volume with its slider takes 140 px plus the time; the icon alone, 36.
-    // (Transport tightened, volume folded into its icon, room for the time.)
-    let fits = |song_end: f32| {
-        let free = |half: f32| row.right() - 200.0 - speed_w - if song_middle { song_end } else { row.center().x + half + 12.0 };
-        let tight = free(141.0) < 140.0 + time_w;
-        let half = if tight { 125.0 } else { 141.0 };
+    // (Transport tightened, volume folded into its icon, room right of the transport.)
+    let fits = |song_end: f32, fold: usize| {
+        let free = |half: f32| row.right() - right_buttons(fold) - if song_middle { song_end } else { mid_at(half, fold) + half + 12.0 };
+        let tight = free(transport_half(false, fold)) < 140.0 + time_w;
+        let half = transport_half(tight, fold);
         let compact_vol = free(half) < 140.0 + time_w || chrome.volume_on_hover || chrome.hide_volume;
-        (tight, compact_vol, free(half) >= if compact_vol { 36.0 } else { 140.0 } + time_w)
+        (tight, compact_vol, free(half))
+    };
+    let fold = if song_middle {
+        // As few folded as leave the volume's icon its room right of the song.
+        (0..6).find(|&fold| fits(place(plain_text, fold).3, fold).2 >= 36.0).unwrap_or(6)
+    } else {
+        song_left_fold(row.x_range(), left_x, speed_w, time_w)
     };
     // The album only takes room that's free: never the volume slider's or the time's.
-    let album_fits = fits(place(album_text).3) == fits(place(plain_text).3);
-    let (art_x, song_x, middle_room, song_end) = place(if album_fits { album_text } else { plain_text });
-    let (tight, compact_vol, time_fits) = fits(song_end);
-    let half = if tight { 125.0 } else { 141.0 };
+    let room_at = |song_end: f32| {
+        let (tight, compact_vol, free) = fits(song_end, fold);
+        (tight, compact_vol, free >= if compact_vol { 36.0 } else { 140.0 } + time_w)
+    };
+    let album_fits = room_at(place(album_text, fold).3) == room_at(place(plain_text, fold).3);
+    let (art_x, song_x, middle_room, song_end) = place(if album_fits { album_text } else { plain_text }, fold);
+    let (tight, compact_vol, time_fits) = room_at(song_end);
+    let half = transport_half(tight, fold);
+    let mid = mid_at(half, fold);
     let show_time = time_fits && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
     // In a narrow window the thumbs-down folds into the song's menu (Dislike is there too)
     // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
     // with the song on the left, where the room depends on the window's width alone. A disliked
     // song keeps it: the red thumb is all that shows it, and the menu can't take it back.
     let disliked = app.playing_track().is_some_and(|t| app.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike));
-    let show_dislike = show_dislike && (song_middle || disliked || row.center().x - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
-    let song_tail = if show_dislike { 116.0 } else { 80.0 };
+    let show_dislike = show_dislike && fold < 5 && (song_middle || disliked || mid - half - 32.0 - 116.0 - song_x >= MIN_TITLE_W);
+    let song_tail = if fold >= 5 { 0.0 } else if show_dislike { 116.0 } else { 80.0 };
 
     // Left: now playing
     if let Some(t) = &track {
@@ -2099,7 +2116,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let block_slot = chrome.track_block.map(|_| ui.painter().add(egui::Shape::Noop));
         let x = song_x;
         // With the song on the left, its buttons end before the shuffle button.
-        let room = if song_middle { middle_room } else { row.center().x - half - 18.0 - 14.0 - song_tail - x };
+        let room = if song_middle { middle_room } else { mid - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
@@ -2281,43 +2298,46 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         for r in &menu_on {
             widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
         }
-        let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
-        let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
-        let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
-        // Named on hover like the bar's other buttons, but not over "hold to remove".
-        let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
-        let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
-        let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
-        ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
-        let rating_size = 19.0;
-        let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
-        // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
-        let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
-        let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
-        let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
-        let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
-        if like_a > 0.0 {
-            super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
-        }
-        if gesture.hint {
-            super::ratings::unlike_hint(ui, &lresp);
-        }
-        if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
-            app.actions.push(action);
-        }
-        if show_dislike {
-            super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
-        }
-        // Hidden at rest with the heart in the same themes; kept while its menu is open.
-        let kid = ui.scope_id().with("song-more");
-        let open_id = kid.with("open");
-        if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
-            let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
-            // Up from the bar: below it is the window's edge.
-            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
-            let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
-            ui.data_mut(|d| d.insert_temp(open_id, open));
+        // Folded away in a very narrow window: a right click on the song has both.
+        if fold < 5 {
+            let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
+            let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+            let lresp = named(lresp, like_name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let gesture = super::ratings::like_gesture(ui, &lresp, (), liked, None);
+            // Named on hover like the bar's other buttons, but not over "hold to remove".
+            let lresp = if gesture.hint { lresp } else { lresp.on_hover_text(like_name) };
+            let lh = theme::anim_bool(ui.ctx(), lresp.id.with("h"), lresp.hovered(), 0.15);
+            let pop = theme::anim_bool(ui.ctx(), ("liked", &t.id), liked, 0.3);
+            ui.painter().circle_filled(lpos, 18.0, theme::glass(0.1 * lh));
+            let rating_size = 19.0;
+            let size = rating_size * (1.0 + (chrome.like_hover_scale - 1.0) * lh) * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
+            // Hidden at rest in some themes, there as soon as the pointer's on the song, and a liked song always shows it.
+            let show_like = !chrome.like_on_hover || liked || on_song || lresp.has_focus();
+            let like_a = theme::anim_bool(ui.ctx(), lresp.id.with("show"), show_like, 0.15);
+            let idle = theme::lerp_color(theme::text_dim(), theme::text(), lh);
+            let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), like_a);
+            if like_a > 0.0 {
+                super::ratings::unlike_heart(ui, lpos, size, pop, outline, theme::with_alpha(theme::RED, like_a), gesture.progress);
+            }
+            if gesture.hint {
+                super::ratings::unlike_hint(ui, &lresp);
+            }
+            if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+                app.actions.push(action);
+            }
+            if show_dislike {
+                super::ratings::player_button(app, ui, dr, t, rating_size, show_like);
+            }
+            // Hidden at rest with the heart in the same themes; kept while its menu is open.
+            let kid = ui.scope_id().with("song-more");
+            let open_id = kid.with("open");
+            if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
+                let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
+                // Up from the bar: below it is the window's edge.
+                widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
+                let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
+                ui.data_mut(|d| d.insert_temp(open_id, open));
+            }
         }
     }
 
@@ -2325,7 +2345,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let accent = app.accent_color();
     // Active dots stay inside a short bar, clear of a progress line along its bottom.
     let dot_floor = full.bottom() - 5.0 - if at_bottom { progress_px } else { 0.0 };
-    let center = if song_middle { pos2(row.left() + 130.0, cy) } else { pos2(row.center().x, cy) } + vec2(chrome.transport_shift + chrome.transport_shift_frac * full.width(), if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
+    let center = if song_middle { pos2(row.left() + 130.0, cy) } else { pos2(mid, cy) } + vec2(chrome.transport_shift + chrome.transport_shift_frac * full.width(), if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
     let ctl = |ui: &mut Ui, dx: f32, glyph: char, name: &str, active: bool, size: f32| -> bool {
         let size = size * bar_scale * chrome.transport_scale.clamp(0.75, 1.5);
         let dx = dx * chrome.transport_gap.clamp(0.7, 1.5);
@@ -2341,7 +2361,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         resp.clicked()
     };
     let (outer, inner) = if tight { (108.0, 56.0) } else { (124.0, 64.0) };
-    if ctl(ui, -outer, icon::SHUFFLE, crate::tr!("ui-shuffle"), app.queue.shuffled(), 18.0) {
+    let ends = fold < 4;
+    if ends && ctl(ui, -outer, icon::SHUFFLE, crate::tr!("ui-shuffle"), app.queue.shuffled(), 18.0) {
         app.toggle_shuffle();
     }
     if ctl(ui, -inner, icon::SKIP_BACK, crate::tr!("ui-previous"), false, 22.0) {
@@ -2355,7 +2376,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if ctl(ui, inner, icon::SKIP_FORWARD, crate::tr!("ui-next"), false, 22.0) {
         app.next();
     }
-    if ctl(ui, outer, rep_icon, crate::tr!("ui-repeat"), rep_on, 18.0) {
+    if ends && ctl(ui, outer, rep_icon, crate::tr!("ui-repeat"), rep_on, 18.0) {
         app.queue.repeat = app.queue.repeat.next();
     }
     let play_size = chrome.play_scale.clamp(0.8, 1.5);
@@ -2446,46 +2467,48 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if right_btn(ui, if app.np_open { icon::CHEVRON_DOWN } else { icon::CHEVRON_UP }, crate::tr!("ui-now-playing"), app.np_open).clicked() {
         app.actions.push(Action::OpenNowPlaying(!app.np_open));
     }
-    if right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
+    if fold < 2 && right_btn(ui, icon::PICTURE_IN_PICTURE, crate::tr!("ui-mini-shortcut"), false).clicked() {
         app.actions.push(Action::Mini(true));
     }
-    if right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
+    if fold < 6 && right_btn(ui, icon::LIST_MUSIC, &crate::tr!("player-with-shortcut", action = crate::tr!("ui-queue"), key = "Q"), app.queue_shown()).clicked() {
         app.toggle_queue();
     }
     // Not lit for a song without lyrics: now playing shows its artwork instead.
     let lyrics_on = app.np_open && app.np_tab == NpTab::Lyrics && !app.no_lyrics();
-    if right_btn(ui, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
+    if fold < 3 && right_btn(ui, icon::MIC_VOCAL, crate::tr!("settings-lyrics"), lyrics_on).clicked() {
         app.toggle_lyrics();
     }
     // Where the music plays: network speakers' kind, its name saying which, lit only while
     // the music goes (or is on its way) to them. Not found yet, or let go of while nothing
     // plays, they're only what's picked.
-    let kind = app.destination.kind();
-    let mut lit = false;
-    let name = match kind {
-        None => crate::tr!("settings-output-device").to_owned(),
-        Some(_) => {
-            use crate::audio::RemoteState;
-            let to = super::pages::destination_label(app);
-            let to = to.as_str();
-            match app.audio.remote_state() {
-                RemoteState::Connecting => {
-                    lit = true;
-                    crate::tr!("settings-connecting-to", name = to).to_owned()
+    if fold < 1 {
+        let kind = app.destination.kind();
+        let mut lit = false;
+        let name = match kind {
+            None => crate::tr!("settings-output-device").to_owned(),
+            Some(_) => {
+                use crate::audio::RemoteState;
+                let to = super::pages::destination_label(app);
+                let to = to.as_str();
+                match app.audio.remote_state() {
+                    RemoteState::Connecting => {
+                        lit = true;
+                        crate::tr!("settings-connecting-to", name = to).to_owned()
+                    }
+                    RemoteState::Playing => {
+                        lit = true;
+                        crate::tr!("settings-playing-on", name = to).to_owned()
+                    }
+                    RemoteState::Failed(_) => crate::tr!("settings-couldnt-play-on", name = to).to_owned(),
+                    RemoteState::Idle => crate::tr!("settings-play-on-picked", name = to).to_owned(),
                 }
-                RemoteState::Playing => {
-                    lit = true;
-                    crate::tr!("settings-playing-on", name = to).to_owned()
-                }
-                RemoteState::Failed(_) => crate::tr!("settings-couldnt-play-on", name = to).to_owned(),
-                RemoteState::Idle => crate::tr!("settings-play-on-picked", name = to).to_owned(),
             }
-        }
-    };
-    let out = right_btn(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), &name, lit);
-    let opened = out.clicked();
-    let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
-    super::pages::play_on_menu(app, opened, popup, 320.0);
+        };
+        let out = right_btn(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), &name, lit);
+        let opened = out.clicked();
+        let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+        super::pages::play_on_menu(app, opened, popup, 320.0);
+    }
     if app.tempo_on {
         tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
         rx -= right_button_step;
@@ -2596,6 +2619,56 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
 }
 
 // ------------------------------------------------------------------ queue drawer
+
+/// The player bar's right-hand buttons, with `fold` of the bar's buttons folded away (see
+/// `song_left_fold`): now playing, the mini player, the queue, lyrics and where it plays,
+/// 40 apart. Volume and speed aside.
+fn bar_right_buttons(fold: usize) -> f32 {
+    (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
+}
+
+/// Half the player bar's transport: `tight`ened, and without shuffle and repeat.
+fn transport_half(tight: bool, fold: usize) -> f32 {
+    if fold >= 4 {
+        73.0
+    } else if tight {
+        125.0
+    } else {
+        141.0
+    }
+}
+
+/// With the song on the left of a bar spanning `row`, the transport's middle, `half` its
+/// half width: the bar's, or off it so it never runs under the volume's icon and the
+/// buttons, `right` wide, right of it, nor, if it can help it, under the song's title
+/// starting at `song_x` with some room and its buttons, `tail` wide, after it.
+fn transport_mid(row: egui::Rangef, half: f32, right: f32, song_x: Option<f32>, tail: f32) -> f32 {
+    let least = song_x.map_or(f32::NEG_INFINITY, |x| x + 10.0 + tail + 32.0 + half);
+    row.center().max(least).min(row.max - right - 36.0 - 12.0 - half)
+}
+
+/// The song's heart and menu, as wide as they take at least, `fold` of the bar's buttons folded away.
+fn least_tail(fold: usize) -> f32 {
+    if fold >= 5 { 0.0 } else { 80.0 }
+}
+
+/// With the song on the left of a bar spanning `row`, its title starting at `song_x` (none
+/// without a song), and `speed` wide for the speed button: how many of the buttons that have
+/// another way in fold away. A window narrower than the least it asks for, as a tiling window
+/// manager makes it (#685), gives them up in turn, until the title has some room before the
+/// transport: where it plays (in Settings), the mini player and lyrics (in the command
+/// palette), shuffle and repeat (both), the song's heart and menu (a right click on the song
+/// has them), the queue (Q).
+fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32) -> usize {
+    (0..6)
+        .find(|&fold| {
+            let right = bar_right_buttons(fold) + speed;
+            let mid = |half: f32| transport_mid(row, half, right, song_x, least_tail(fold));
+            let half = transport_half(row.max - right - (mid(transport_half(false, fold)) + transport_half(false, fold) + 12.0) < 140.0 + time_w, fold);
+            song_x.is_none_or(|x| mid(half) - half - 32.0 - least_tail(fold) - x >= 10.0)
+        })
+        .unwrap_or(6)
+}
 
 /// The side Up next's width: narrowest, as it starts, and widest.
 pub const QUEUE_W: (f32, f32, f32) = (300.0, 340.0, 720.0);
@@ -2874,7 +2947,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, tempo_parts};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, least_tail, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_half, transport_mid};
 
     #[test]
     fn tempo_tooltip_only_lists_changes_from_normal() {
@@ -2980,6 +3053,35 @@ mod tests {
         assert_eq!(load_anim_speed(Some(save_anim_speed(2.5))), 2.5);
         assert_eq!(load_anim_speed(Some("1000".into())), 4.0);
         assert_eq!(load_anim_speed(None), 1.0);
+    }
+
+    #[test]
+    fn a_narrow_bar_folds_buttons_rather_than_overlap_them() {
+        // A song on the left, its title from 76 in; the time 80 wide (#685).
+        let mut folded = 0;
+        for width in (300..=1400).rev().step_by(5) {
+            let row = egui::Rangef::new(0.0, width as f32);
+            let fold = song_left_fold(row, Some(76.0), 0.0, 80.0);
+            assert!(fold >= folded, "{width}: a narrower bar folds less ({fold} < {folded})");
+            folded = fold;
+            let right = bar_right_buttons(fold);
+            let tail = least_tail(fold);
+            let wide = transport_half(false, fold);
+            let half = transport_half(row.max - right - (transport_mid(row, wide, right, Some(76.0), tail) + wide + 12.0) < 140.0 + 80.0, fold);
+            let mid = transport_mid(row, half, right, Some(76.0), tail);
+            // Clear of the volume's icon and the buttons on the right, ...
+            assert!(mid + half + 12.0 + 36.0 + right <= row.max, "{width}");
+            // ... and from 355 on (as in #685), of the song's title and its buttons on the left.
+            assert!(width < 355 || mid - half - 32.0 - tail - 76.0 >= 10.0, "{width}: fold {fold}");
+            // As wide as the window's least, or wider, nothing folds and it's in the middle.
+            if width >= 760 {
+                assert_eq!(fold, 0, "{width}");
+                assert_eq!(mid, row.center(), "{width}");
+            }
+        }
+        assert_eq!(folded, 6);
+        assert_eq!(song_left_fold(egui::Rangef::new(0.0, 355.0), Some(76.0), 0.0, 80.0), 6);
+        assert_eq!(song_left_fold(egui::Rangef::new(0.0, 355.0), None, 0.0, 80.0), 0);
     }
 
     /// Off by default, the search box stays beside the navigation buttons with no leading gap.

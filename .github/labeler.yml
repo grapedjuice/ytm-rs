@@ -51,7 +51,7 @@
 "area: lyrics":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{lyrics,translate,turnstile}.rs"
+          - "src/{lyrics,lyrics_cache,translate,turnstile}.rs"
           - src/testdata/unison-hey-boyyy.json
           - "src/ui/{karaoke,lyric_prefs}.rs"
 

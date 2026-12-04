@@ -342,6 +342,7 @@ settings-app-icon-record = Record
 settings-app-icon-lit-line = Lit line
 settings-app-icon-duet = Duet
 settings-app-icon-warp = Warp
+settings-app-icon-ripe = Ripe
 
 ## Connections
 

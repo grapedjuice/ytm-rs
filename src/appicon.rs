@@ -38,6 +38,7 @@ pub static ALL: &[Variant] = &[
     variant!("duet", || crate::tr!("settings-app-icon-duet")),
     variant!("kawarp", || crate::tr!("settings-app-icon-warp")),
     variant!("fluent", || "Fluent"),
+    variant!("ripe", || crate::tr!("settings-app-icon-ripe")),
 ];
 
 /// Where the website serves the icons' badges (`site/badge`).

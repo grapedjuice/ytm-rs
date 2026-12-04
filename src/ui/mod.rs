@@ -533,6 +533,11 @@ pub struct App {
     /// It failed because YouTube Music can't be reached: the retry says so, and offers
     /// Downloads, which play without it.
     offline: bool,
+    /// The last load number handed out: the page shown's request is `page_load`, the last
+    /// Home request `home_load`, so a failure for a page left meanwhile is told apart.
+    loads: u64,
+    page_load: u64,
+    home_load: u64,
     /// When to next ask whether it can be reached again (`Req::Reachable`), while it says
     /// so: `None` until the page has said so a while.
     online_check: Option<f64>,
@@ -1059,7 +1064,8 @@ impl App {
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
-        backend.request(Req::Home(None));
+        // Load 1, which Home waits for (`home_load`).
+        backend.request_load(Req::Home(None), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
         // Opening on the Library asks for it below, as visiting the page does.
@@ -1126,6 +1132,9 @@ impl App {
             loading: false,
             load_failed: false,
             offline: false,
+            loads: 1,
+            page_load: 0,
+            home_load: 1,
             online_check: None,
             online_wait: ONLINE_WAIT_FIRST,
             search_text: String::new(),
@@ -1692,9 +1701,16 @@ impl App {
         self.loading = (req.is_some() || coming) && !cached;
         self.load_failed = false;
         self.offline = false;
+        // Its requests carry this load, so only their failure fails the page. An album's or
+        // playlist's says so with its own load number (`Resp::CollectionMore`).
+        self.page_load = self.next_load();
         match req {
-            Some(Req::Library) => self.request_library(),
-            Some(r) => self.backend.request(r),
+            Some(Req::Home(params)) => self.request_home(params),
+            Some(Req::Library) => {
+                self.library_requested = std::time::Instant::now();
+                self.backend.request_load(Req::Library, self.page_load);
+            }
+            Some(r) => self.backend.request_load(r, self.page_load),
             None => {}
         }
         // The Library or Uploads tab of a search: only asked for once it's picked.
@@ -1704,9 +1720,20 @@ impl App {
             let scope = self.scope_for(&q);
             if scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope) {
                 self.loading = true;
-                self.backend.request(Req::SearchIn { query: q, scope });
+                self.backend.request_load(Req::SearchIn { query: q, scope }, self.page_load);
             }
         }
+    }
+
+    fn next_load(&mut self) -> u64 {
+        self.loads += 1;
+        self.loads
+    }
+
+    /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
+    pub(super) fn request_home(&mut self, params: Option<String>) {
+        self.home_load = self.next_load();
+        self.backend.request_load(Req::Home(params), self.home_load);
     }
 
     /// The Show all open on the search page shown.

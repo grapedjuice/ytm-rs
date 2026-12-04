@@ -882,7 +882,7 @@ impl App {
         }
         self.search = None;
         self.home_mood = false;
-        self.backend.request(Req::Home(None));
+        self.request_home(None);
         if self.logged_in {
             self.backend.request(Req::Library);
         }
@@ -896,7 +896,7 @@ impl App {
         self.mood = None;
         self.lists.outdate();
         self.home_mood = false;
-        self.backend.request(Req::Home(None));
+        self.request_home(None);
         if self.logged_in {
             self.backend.request(Req::Library);
         }

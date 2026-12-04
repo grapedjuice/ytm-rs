@@ -2312,8 +2312,8 @@ impl eframe::App for App {
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
             // The logo's row is 32 points tall.
-            // On macOS it starts below the traffic lights, which have the top row to themselves.
-            let below = titlebar::below_lights(&ctx) as i8;
+            // On macOS the window controls and sidebar toggle occupy the row above it.
+            let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
             let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
             let side_frame = match app_style.sidebar {
@@ -2329,7 +2329,8 @@ impl eframe::App for App {
             };
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
+            let collapse = shell::sidebar_collapse(self, &ctx);
+            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
@@ -2346,7 +2347,7 @@ impl eframe::App for App {
                     shell::sidebar(self, ui)
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
@@ -2382,7 +2383,7 @@ impl eframe::App for App {
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
-            egui::CentralPanel::default()
+            let _content = egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
@@ -2393,10 +2394,10 @@ impl eframe::App for App {
                     let page_id = egui::Id::unique("main-page");
                     if !under_top && !under_bar {
                         self.page_insets = [0.0, 0.0];
-                        shell::top_bar(self, ui);
+                        let back = shell::top_bar(self, ui);
                         ui.add_space(6.0);
                         ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
-                        return;
+                        return back;
                     }
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
@@ -2414,8 +2415,14 @@ impl eframe::App for App {
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
-                    shell::top_bar(self, &mut row);
+                    shell::top_bar(self, &mut row)
                 });
+            #[cfg(target_os = "macos")]
+            {
+                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+                let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
+                shell::macos_sidebar_button(self, ui, r);
+            }
         }
         if let Some(r) = floating_slot {
             let mut builder = egui::UiBuilder::new().max_rect(r);

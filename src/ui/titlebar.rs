@@ -108,16 +108,15 @@ pub fn init(data_dir: &std::path::Path) {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LIGHTS_X: f32 = 20.0;
 const LIGHTS_W: f32 = 84.0;
-
-/// The three window buttons, from the left edge of the first to the right edge of the
-/// last (macOS 26's; earlier ones are a little narrower). `LIGHTS_W` is the room kept
-/// for them at the top left; this is the buttons alone.
 const LIGHTS_SPAN: f32 = 60.0;
 
-/// The narrowest the sidebar's icon rail can be: on macOS the window buttons sit over its
-/// top, with as much room after them as before, so its edge doesn't run up against them.
-/// It stays this wide in fullscreen, where they're hidden, so the rail doesn't jump going
-/// in and out.
+#[cfg(target_os = "macos")]
+const SIDEBAR_BUTTON_SIZE: f32 = 34.0;
+#[cfg(target_os = "macos")]
+const SIDEBAR_BUTTON_INSET: f32 = 14.0;
+
+/// Center the traffic lights over the collapsed rail. The toggle shares the top row
+/// with the content, so it doesn't need space down the full height of the sidebar.
 pub fn rail_min() -> f32 {
     if inset() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
 }
@@ -400,10 +399,13 @@ pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     }
 }
 
-/// How far down the sidebar's content starts so the traffic lights have the top row to
-/// themselves: they and the sidebar's menu button and logo don't fit side by side.
-pub fn below_lights(ctx: &egui::Context) -> f32 {
-    if lights_rect(ctx).is_some() { HEIGHT } else { 0.0 }
+#[cfg(target_os = "macos")]
+pub fn sidebar_button_rect(ctx: &egui::Context, open_right: f32, back: Rect, collapse: f32) -> Rect {
+    let size = egui::lerp(SIDEBAR_BUTTON_SIZE..=back.height(), collapse);
+    // Stay at the expanded sidebar's trailing edge until Back needs that space.
+    let right = (open_right - SIDEBAR_BUTTON_INSET).min(back.left() - 4.0);
+    let y = egui::lerp(ctx.content_rect().top() + HEIGHT / 2.0..=back.center().y, collapse);
+    Rect::from_center_size(pos2(right - size / 2.0, y), egui::Vec2::splat(size))
 }
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and

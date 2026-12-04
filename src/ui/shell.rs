@@ -310,17 +310,43 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
 
 // ------------------------------------------------------------------ sidebar
 
-/// The ☰ button at the top of the sidebar: collapses it to an icon rail and back.
-fn menu_button(app: &mut App, ui: &mut Ui) {
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-    let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
+#[cfg(target_os = "macos")]
+pub(super) fn macos_sidebar_button(app: &mut App, ui: &Ui, r: Rect) {
+    // Keep keyboard focus when the button moves between the sidebar and the toolbar.
+    let resp = ui.interact(r, egui::Id::unique("macos-sidebar-toggle"), Sense::click());
+    sidebar_button(app, ui, r, resp);
+}
+
+fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
+    let rail = is_rail(app);
+    let label = if rail { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
-    for dy in [-5.5, 0.0, 5.5] {
-        let y = r.center().y + dy;
-        ui.painter().line_segment([pos2(r.center().x - 8.0, y), pos2(r.center().x + 8.0, y)], egui::Stroke::new(1.8, color));
+    if cfg!(target_os = "macos") {
+        let p = ui.painter();
+        let c = r.center();
+        let radius = r.height() / 2.0;
+        let fill = if resp.is_pointer_button_down_on() { 0.20 } else if rail { 0.10 * h } else { 0.08 + 0.07 * h };
+        p.circle_filled(c, radius, theme::glass(fill));
+        if !rail {
+            p.circle_stroke(c, radius, egui::Stroke::new(1.0, theme::glass(0.12)));
+        }
+        let glyph = Rect::from_center_size(c, vec2(16.0, 13.0));
+        let stroke = egui::Stroke::new(1.4, color);
+        p.rect_stroke(glyph, 3.0, stroke, egui::StrokeKind::Inside);
+        let divider = glyph.left() + 5.7;
+        p.line_segment([pos2(divider, glyph.top() + 1.0), pos2(divider, glyph.bottom() - 1.0)], stroke);
+        for dy in [-2.5, 0.0, 2.5] {
+            p.circle_filled(pos2(glyph.left() + 3.2, c.y + dy), 0.65, color);
+        }
+        widgets::focus_ring(ui, &resp, r, radius);
+    } else {
+        ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
+        for dy in [-5.5, 0.0, 5.5] {
+            let y = r.center().y + dy;
+            ui.painter().line_segment([pos2(r.center().x - 8.0, y), pos2(r.center().x + 8.0, y)], egui::Stroke::new(1.8, color));
+        }
     }
     if resp.clicked() {
         app.sidebar_collapsed = !app.sidebar_collapsed;
@@ -543,7 +569,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let shift = (rail_w - item.rail_px.max(60.0)).max(0.0) / 2.0 * t;
     let icon_x = ICON_X + shift;
 
-    // Menu button, logo. Laid out on its own, with only its height taken here: on the rail
+    // Brand row. Laid out on its own, with only its height taken here: on the rail
     // it's wider than the rail, and would widen every row under it past what's seen, their
     // highlights cut off at the rail's edge.
     let row_w = ui.available_width();
@@ -552,14 +578,22 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     {
         let ui = &mut head;
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(4.0 + shift);
-        menu_button(app, ui);
-        ui.add_space(8.0);
-        ui.multiply_opacity(a);
+        if cfg!(target_os = "macos") {
+            ui.add_space(icon_x - 16.0);
+        } else {
+            ui.add_space(4.0 + shift);
+            let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
+            sidebar_button(app, ui, r, resp);
+            ui.add_space(8.0);
+            ui.multiply_opacity(a);
+        }
         let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 16.0, theme::RED);
         ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
         widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
+        if cfg!(target_os = "macos") {
+            ui.multiply_opacity(a);
+        }
         ui.add_space(8.0);
         let logo = app.look().app.top_bar.clone();
         let text_r = if logo.logo_text.is_empty() {
@@ -567,10 +601,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         } else {
             logo_name(ui, &logo, app.accent_color())
         };
-        let resp = ui.interact(r.union(text_r), ui.scope_id().with("logo-home"), if collapsed { Sense::hover() } else { Sense::click() });
+        let clickable = !collapsed || cfg!(target_os = "macos");
+        let target = if collapsed { r } else { r.union(text_r) };
+        let resp = ui.interact(target, ui.scope_id().with("logo-home"), if clickable { Sense::click() } else { Sense::hover() });
         let resp = named(resp, crate::tr!("settings-home"));
-        let resp = if collapsed { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) };
-        if resp.clicked() && !collapsed {
+        let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+        if resp.clicked() {
             app.actions.push(Action::Go(Page::Home));
         }
     }
@@ -1026,7 +1062,7 @@ fn search_box_layout(
 /// The least shade behind a frosted top row while the page is scrolled under it.
 const MIN_BAND_SHADE: f32 = 0.55;
 
-pub fn top_bar(app: &mut App, ui: &mut Ui) {
+pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
     // is now playing's: the button doesn't come back to the row meanwhile.
@@ -1103,7 +1139,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if gap > 0.0 {
             ui.add_space(gap);
         }
-        if logo_in_bar(tb, is_rail(app), ui.available_width()) {
+        let show_logo = logo_in_bar(tb, is_rail(app), ui.available_width());
+        let brand = |app: &mut App, ui: &mut Ui| {
             ui.add_space(6.0);
             let accent = app.accent_color();
             let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
@@ -1112,8 +1149,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 app.actions.push(Action::Go(Page::Home));
             }
             ui.add_space(10.0);
+        };
+        if show_logo && !cfg!(target_os = "macos") {
+            brand(app, ui);
         }
-        if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+        #[cfg(target_os = "macos")]
+        ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
+        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+        if back.clicked() {
             app.nav_back(ui.ctx());
         }
         if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
@@ -1121,6 +1164,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         }
         if refresh_button(ui).clicked() {
             app.refresh();
+        }
+        if show_logo && cfg!(target_os = "macos") {
+            brand(app, ui);
         }
         ui.add_space(12.0);
 
@@ -1305,7 +1351,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 widgets::loader(ui);
             }
         });
-    });
+        back.rect
+    }).inner
 }
 
 /// The account button: the picture, or the name's first letter, or a person when signed

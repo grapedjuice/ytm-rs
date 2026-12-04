@@ -393,10 +393,15 @@ pub struct Client {
     challenge_failed: std::sync::Mutex<Option<std::time::Instant>>,
     /// The last few songs' lyrics, for replays and going back.
     recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    /// What's kept between runs, behind `recent`.
+    disk: std::sync::Arc<crate::lyrics_cache::DiskCache>,
 }
 
 const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
 const RECENT: usize = 8;
+/// How long lyrics kept on disk are believed, and a confirmed "no lyrics" (seconds).
+const CACHE_TTL: u64 = 14 * 24 * 3600;
+const CACHE_TTL_NONE: u64 = 3 * 24 * 3600;
 
 pub struct Query<'a> {
     pub video_id: &'a str,
@@ -413,6 +418,8 @@ impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
         let jwt_file = data_dir.join("lyrics_jwt");
         let cached = std::fs::read_to_string(&jwt_file).ok().filter(|t| jwt_seconds_left(t) > 3600);
+        let disk = std::sync::Arc::new(crate::lyrics_cache::DiskCache::new(data_dir.join("lyrics_cache"), CACHE_TTL, CACHE_TTL_NONE));
+        disk.sweep_in_background();
         Self {
             http,
             jwt_file,
@@ -420,6 +427,7 @@ impl Client {
             jwt: tokio::sync::Mutex::new(cached),
             challenge_failed: Default::default(),
             recent: Default::default(),
+            disk,
         }
     }
 
@@ -431,55 +439,104 @@ impl Client {
         if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
             return Ok(l.clone());
         }
+        let kept = tokio::task::spawn_blocking({
+            let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
+            move || disk.load(&id, netease_on, crate::unix_secs())
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(set) = kept {
+            log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
+            if !set.sources.is_empty() {
+                self.remember(q.video_id, netease_on, &set);
+            }
+            return Ok(set);
+        }
+        log::info!("lyrics cache: miss for {}", q.video_id);
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
         let (stream, unison, youtube, netease) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease);
         let mut sources = Vec::new();
+        // Whether every source answered, a "no lyrics" included: what's kept on disk is
+        // only what nothing failed to add to.
+        let mut all_ok = true;
         match stream {
-            Ok(s) => sources.extend(s),
-            Err(e) => log::warn!("better lyrics failed: {e:#}"),
+            Ok((s, clean)) => {
+                all_ok &= clean;
+                sources.extend(s);
+            }
+            Err(e) => {
+                all_ok = false;
+                log::warn!("better lyrics failed: {e:#}");
+            }
         }
         match unison {
             Ok(s) => sources.extend(s),
-            Err(e) => log::info!("unison: {e:#}"),
+            Err(e) => {
+                all_ok = false;
+                log::info!("unison: {e:#}");
+            }
         }
         match youtube {
             Ok(text) => sources.extend(text.and_then(|t| Lyrics::new(Provider::YoutubePlain, parse_plain(&t), None, vec![]))),
-            Err(e) => log::info!("youtube lyrics: {e:#}"),
+            Err(e) => {
+                all_ok = false;
+                log::info!("youtube lyrics: {e:#}");
+            }
         }
         match netease {
             Ok(source) => sources.extend(source),
-            Err(err) => log::info!("NetEase lyrics: {err:#}"),
+            Err(err) => {
+                all_ok = false;
+                log::info!("NetEase lyrics: {err:#}");
+            }
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
         if !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain)) {
             match self.fetch_lrclib(q).await {
                 Ok(s) => sources.extend(s),
-                Err(e) => log::info!("lrclib: {e:#}"),
+                Err(e) => {
+                    all_ok = false;
+                    log::info!("lrclib: {e:#}");
+                }
             }
         }
         if let Some((title, edit, duration)) = original_lookup(q, &sources) {
             match self.search_lrclib(&title, q.main_artist).await {
                 Ok(hits) => sources.extend(from_lrclib_original(&hits, &title, q.main_artist, edit, duration)),
-                Err(e) => log::info!("lrclib original: {e:#}"),
+                Err(e) => {
+                    all_ok = false;
+                    log::info!("lrclib original: {e:#}");
+                }
             }
-        }
-        if sources.is_empty() {
-            return Ok(LyricsSet::default());
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let set = LyricsSet { sources };
+        if crate::lyrics_cache::cacheable(all_ok, q.duration) {
+            let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
+            tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
+        } else {
+            log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
+        }
+        if !set.sources.is_empty() {
+            self.remember(q.video_id, netease_on, &set);
+        }
+        Ok(set)
+    }
+
+    fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
         let mut recent = self.recent.lock().unwrap();
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((q.video_id.to_owned(), netease_on, set.clone()));
-        Ok(set)
+        recent.push_back((video_id.to_owned(), netease_on, set.clone()));
     }
 
-    async fn fetch_stream(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+    /// The stream's lyrics, and whether it was a clean answer (see `stream_clean`).
+    async fn fetch_stream(&self, q: &Query<'_>) -> anyhow::Result<(Vec<Lyrics>, bool)> {
         let mut jwt = self.token(false).await?;
         for attempt in 0..2 {
             let mut form = vec![("videoId", q.video_id.to_owned())];
@@ -503,7 +560,11 @@ impl Client {
                 continue;
             }
             let body = resp.error_for_status()?.text().await?;
-            return Ok(from_stream(&body, q));
+            let clean = stream_clean(&body);
+            if !clean {
+                log::info!("better lyrics: unclean answer: {}", body.chars().take(200).collect::<String>().replace('\n', " "));
+            }
+            return Ok((from_stream(&body, q), clean));
         }
         unreachable!()
     }
@@ -642,6 +703,22 @@ fn jwt_seconds_left(jwt: &str) -> i64 {
 }
 
 // ------------------------------------------------------------------- provider results
+
+/// Whether a stream is a clean Better Lyrics answer: one with its `metadata` or `done`
+/// event, and no `error` event. An error or rate-limit payload also comes back as a 200,
+/// and would read as "no lyrics". Only the lyrics cache goes by this; what the stream
+/// holds is shown either way.
+fn stream_clean(body: &str) -> bool {
+    let (mut answered, mut error) = (false, false);
+    for line in body.lines() {
+        match line.strip_prefix("event:").map(str::trim) {
+            Some("metadata" | "done") => answered = true,
+            Some("error") => error = true,
+            _ => {}
+        }
+    }
+    answered && !error
+}
 
 /// Every provider's lyrics out of a complete SSE response (`processStreamData`).
 pub fn from_stream(body: &str, q: &Query) -> Vec<Lyrics> {
@@ -2140,6 +2217,24 @@ mod netease_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_stream_is_clean_with_its_events_and_no_error() {
+        assert!(stream_clean("event: metadata\ndata: {\"song\":\"a\"}\n\nevent: done\ndata: {}\n\n"));
+        assert!(stream_clean("event: done\ndata: {}\n\n"));
+        assert!(!stream_clean("event: error\ndata: {\"message\":\"rate limited\"}\n\n"));
+        assert!(!stream_clean("event: metadata\ndata: {}\n\nevent: error\ndata: {}\n\n"));
+        assert!(!stream_clean(""));
+        assert!(!stream_clean("<html>busy</html>"));
+    }
+
+    #[test]
+    fn an_unclean_stream_still_shows_its_lyrics() {
+        let q = Query { video_id: "v", song: "s", artist: "a", album: None, duration: Some(200), bare_song: "s", main_artist: "a" };
+        let body = "event: metadata\ndata: {\"song\":\"s\"}\n\nevent: error\ndata: {\"message\":\"kugou failed\"}\n\nevent: provider\ndata: {\"provider\":\"lrclib\",\"results\":{\"plain\":\"one\\ntwo\"}}\n\n";
+        assert!(!stream_clean(body));
+        assert!(from_stream(body, &q).iter().any(|l| l.provider == Provider::LrclibPlain));
+    }
 
     fn timed(lines: &[(i32, i32, &str, bool)], sync: Sync) -> Lyrics {
         let lines = lines.iter().map(|&(start, dur, text, instrumental)| Line { start, dur, text: text.into(), instrumental, ..Default::default() }).collect();

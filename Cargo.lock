@@ -8105,6 +8105,7 @@ dependencies = [
  "egui_extras",
  "egui_system_font_provider",
  "env_logger",
+ "flate2",
  "fluent-templates",
  "futures-util",
  "getrandom 0.3.4",

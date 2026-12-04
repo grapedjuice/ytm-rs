@@ -2251,8 +2251,7 @@ impl eframe::App for App {
         let covered = !self.fullscreen && np >= 1.0;
         titlebar::set_fullscreen(&ctx, self.fullscreen);
         titlebar::set_classic(&ctx, self.classic_titlebar);
-        // Mid-switch to or from the mini player, the frame stays as it is.
-        titlebar::sync(&ctx, (layout != mini::Layout::Blank).then_some(layout == mini::Layout::Full));
+        titlebar::sync(&ctx, layout == mini::Layout::Full);
         dev::dev_memory(&ctx, now);
         dev::dev_probe(&ctx);
         if layout == mini::Layout::Mini && mini::video_active() {

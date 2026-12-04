@@ -19,6 +19,10 @@ window-system-titlebar = System's
 window-app-titlebar = ytm-rs's
 window-minimize = Minimize
 window-maximize = Maximize
+# macOS menu bar: the app menu's item that opens Settings, the Window menu and its Close.
+window-mac-settings = Settings…
+window-mac-window = Window
+window-mac-close = Close
 window-restore = Restore
 window-tray-hide = Hide YT Music
 window-tray-show = Show YT Music

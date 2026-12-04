@@ -15,7 +15,7 @@ settings-account = 帳戶
 settings-general = 一般
 settings-keyboard-shortcuts = 鍵盤快速鍵
 settings-about = 關於
-settings-content-and-ratings = 內容與分級
+settings-content-and-ratings = 內容與評分
 settings-advanced = 進階
 # The headings the categories are grouped under, down the side.
 settings-group-listening = 聆聽
@@ -36,7 +36,7 @@ settings-restart-to-apply = 重新啟動以套用
 
 ## Account
 
-settings-signed-in-desc = 已用 Google 登入。首頁、媒體庫和喜歡的內容都來自這個帳戶。已加密存在 Windows 認證管理員裡。
+settings-signed-in-desc = 已用 Google 登入。首頁、媒體庫和喜歡的內容都來自這個帳戶。已加密並儲存在 Windows 認證管理員中。
 settings-signed-in-desc-system = 已用 Google 登入。首頁、媒體庫和喜歡的內容都來自這個帳戶。存在系統鑰匙圈裡；不能用時，就存在只有你能讀的檔案裡。
 settings-sign-out = 登出
 settings-channel = 頻道
@@ -54,10 +54,10 @@ settings-switching = 切換中…
 
 settings-autoplay = 自動播放
 settings-autoplay-desc = 待播清單播完後，繼續播類似的歌。
-settings-pick-up-queue = 從其他裝置接續佇列
-settings-pick-up-queue-desc = 當此處沒有播放時，將您在手機或其他地方上次播放的佇列以暫停狀態取回。需要 Premium。
+settings-pick-up-queue = 從其他裝置接續待播清單
+settings-pick-up-queue-desc = 這裡沒播東西時，將上次在其他裝置上播放的待播清單匯入並暫停。需要 Premium。
 settings-smart-shuffle = 智慧隨機播放
-settings-smart-shuffle-desc = 隨機播放時，每三首會混入一首和現在這首相近的歌。關掉隨機播放後，這些歌就不會再出現。
+settings-smart-shuffle-desc = 隨機播放時，每三首會混入一首和現在這首歌相近的歌。關掉隨機播放後，這些歌就不會再出現。
 settings-gapless-playback = 無縫播放
 settings-gapless-playback-desc = 歌和歌之間不停頓直接接著播，適合本來就連在一起的專輯和現場錄音。
 settings-crossfade-songs = 淡入淡出
@@ -74,17 +74,17 @@ settings-hide-explicit-songs-desc = 標了 E 的歌不進清單、搜尋、待�
 settings-show-podcasts = 顯示 Podcast
 settings-show-podcasts-desc = Podcast 節目和單集：首頁的 Podcast 篩選、搜尋結果，還有你存在媒體庫裡的。
 settings-show-comments = 顯示留言
-settings-show-comments-desc = 正在播放裡「接下來」和「歌詞」旁邊的「留言」分頁：大家對這首歌說了什麼，有熱門和最新留言，還有回覆。登入後你也可以留言、回覆和按喜歡。
+settings-show-comments-desc = 正在播放裡「接下來」和「歌詞」旁邊的「留言」分頁：大家對這首歌說了什麼，有熱門和最新留言，還有回覆。登入後你也可以留言、回覆和喜歡。
 settings-use-youtubes-restricted-mode = 使用 YouTube 受限模式
 settings-use-youtubes-restricted-mode-desc = 更嚴格：YouTube 還會拿掉它覺得成熟的其他內容，不只兒童不宜歌曲。只對之後載入的頁面有效。
 
 ## Song ratings
 
-settings-song-ratings = 歌曲分級
+settings-song-ratings = 歌曲評分
 settings-ratings-player-button = 播放器裡的「不喜歡」按鈕
-settings-ratings-player-button-desc = 在愛心旁邊顯示倒讚按鈕。
-settings-ratings-list-icons = 歌曲清單裡的分級圖示
-settings-ratings-list-icons-desc = 在時間長度旁顯示分級。停在還沒分級的歌上會出現喜歡按鈕。
+settings-ratings-player-button-desc = 在愛心旁邊顯示「不喜歡」按鈕。
+settings-ratings-list-icons = 歌曲清單裡的評分圖示
+settings-ratings-list-icons-desc = 在時間長度旁顯示評分。停在還沒評分的歌上會出現喜歡按鈕。
 settings-ratings-dim-disliked = 調暗不喜歡的歌
 settings-ratings-dim-disliked-desc = 在歌曲清單裡用比較淡的顏色顯示不喜歡的歌。
 settings-ratings-skip-disliked = 按不喜歡就跳下一首
@@ -92,7 +92,7 @@ settings-ratings-skip-disliked-desc = YouTube Music 確認不喜歡後就往前�
 settings-ratings-dislike-notices = 不喜歡通知
 settings-ratings-dislike-notices-desc = 存下或移除不喜歡時顯示訊息。
 settings-ratings-unlike-notices = 移除喜歡通知
-settings-ratings-unlike-notices-desc = 在把移除送到 YouTube Music 之前，先顯示復原按鈕。
+settings-ratings-unlike-notices-desc = 在將移除同步到 YouTube Music 之前，先顯示復原按鈕。
 settings-ratings-safe-likes = 保護喜歡的歌
 settings-ratings-safe-likes-desc = 要按住喜歡按鈕才會移除喜歡。
 settings-ratings-hold-to-remove = 按住以移除喜歡
@@ -155,7 +155,7 @@ settings-eq-acoustic = 不插電
 settings-eq-classical = 古典
 settings-eq-late-night = 深夜
 # Not shown: words a search in Settings finds the equalizer by.
-settings-equalizer-search-words = 等化器 低音 中音 高音 頻率
+settings-equalizer-search-words = 等化器 頻段 低音 中音 高音 頻率
 settings-prevent-clipping = 防止破音
 settings-prevent-clipping-desc = 照推高的量把整體先轉小，大聲的歌比較不會滋滋叫。
 settings-0-db = 0 dB
@@ -334,7 +334,7 @@ settings-app-icon-named = 應用程式圖示：{ $name }
 # The app icons' names. "YT Music" and "Fluent" stay as they are.
 settings-app-icon-classic = 經典
 settings-app-icon-smile-ring = 微笑圈
-settings-app-icon-rust-gear = 銹齒輪
+settings-app-icon-rust-gear = 鏽齒輪
 settings-app-icon-waveform = 波形
 settings-app-icon-record = 唱片
 settings-app-icon-lit-line = 發光線
@@ -344,16 +344,16 @@ settings-app-icon-warp = 穿梭
 ## Connections
 
 settings-stream-deck = Stream Deck
-settings-stream-deck-desc = 讓這部電腦上的 Stream Deck 插件控制播放。
+settings-stream-deck-desc = 讓這部電腦上的 Stream Deck 外掛控制播放。
 settings-lastfm-connected = 正在把你聽的歌記錄到 { $name } 的個人檔案。
 settings-lastfm-allow = 在瀏覽器開啟的 Last.fm 頁面上允許 ytm-rs。
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = 來不及在那頁允許
 settings-lastfm-desc = 把你聽的歌記錄到你的 Last.fm 個人檔案。
 # When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
-settings-lastfm-unavailable = 此 ytm-rs 組建無法使用 Last.fm。
+settings-lastfm-unavailable = 這個版本的 ytm-rs 無法使用 Last.fm。
 # A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
-settings-lastfm-signed-out = Last.fm 已將您登出。請在設定中重新連線以繼續記錄聽歌紀錄。
+settings-lastfm-signed-out = Last.fm 已將你登出，請在設定中重新連線以繼續記錄。
 settings-disconnect = 中斷連線
 settings-connect = 連線
 settings-listenbrainz-connected = 正在把你聽的歌傳到 { $name } 的個人檔案。
@@ -370,7 +370,7 @@ settings-listenbrainz-token-refused = ListenBrainz 不接受這個 token
 # { $language } is the system's language, in its own name.
 settings-language-system = 跟隨系統（{ $language }）
 settings-language = 語言
-settings-language-desc = 應用程式自己的字。歌名、人名和 YouTube Music 的內容區塊用下面的歌曲資訊語言。
+settings-language-desc = 應用程式自己的文字。歌名、人名和 YouTube Music 的內容區塊用下面的歌曲資訊語言。
 settings-language-restart-desc = 下次啟動時應用程式才換語言。
 
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
@@ -385,17 +385,17 @@ settings-song-info-country-desc = 排行榜和推薦要用的地區。
 
 settings-window = 視窗
 settings-open-on = 啟動頁面
-settings-open-on-desc = 應用程式打開時停哪一頁。媒體庫的分頁要登入才進得去（下載除外）；沒登入就停在首頁。
+settings-open-on-desc = 應用程式開啟時停哪一頁。媒體庫的分頁要登入才進得去（下載除外）；沒登入就停在首頁。
 settings-home = 首頁
 settings-close-to-tray-desc-linux = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。圖示的選單可以叫回來、藏起來或結束。點系統媒體控制裡的歌也可以叫回來，Ctrl+Q 直接結束。
 settings-close-to-tray-desc = 在系統匣留一個圖示。按 × 把視窗收到那裡，音樂繼續播。按一下圖示叫回來，右鍵可以隱藏、顯示或結束。
 settings-close-to-tray = 關閉時收到系統匣
-settings-autostart = 登入時開啟
-settings-autostart-desc = 登入電腦時就啟動應用程式。選「在系統匣裡」也會一起開啟「關閉時收到系統匣」。
+settings-autostart = 隨系統啟動
+settings-autostart-desc = 登入電腦時就啟動應用程式。選「收到系統匣」也會一起開啟「關閉時收到系統匣」。
 settings-autostart-off = 關閉
-settings-autostart-window = 開成視窗
+settings-autostart-window = 視窗化
 settings-autostart-minimized = 最小化
-settings-autostart-tray = 在系統匣裡
+settings-autostart-tray = 收到系統匣
 settings-autostart-failed = 改不了開機啟動：{ $error }
 settings-tray-click-plays = 按系統匣圖示就播/暫停
 settings-tray-click-plays-desc = 按一下圖示，過一下就播或暫停，而不是叫回視窗。按兩下叫回來；沒東西可播時按一下也是叫回來。
@@ -403,7 +403,7 @@ settings-tray-click-plays-desc = 按一下圖示，過一下就播或暫停，�
 settings-tray-no-gtk = 系統匣圖示要 GTK 才跑得動，但 GTK 起不來（{ $error }）。
 settings-tray-no-appindicator = 系統匣圖示要 AppIndicator 套件，沒裝：Debian 和 Ubuntu 裝 libayatana-appindicator3-1，Fedora 裝 libayatana-appindicator-gtk3（Bazzite、Silverblue 等原子系統：rpm-ostree install libayatana-appindicator-gtk3 再重開機），Arch 裝 libayatana-appindicator。
 settings-song-notifications-desc = 視窗最小化、收到系統匣或被別的視窗蓋住時換了新歌，用通知顯示歌名、藝人和封面。
-settings-song-notifications-unavailable = 要裝好的版本才有：Windows 只會顯示開始功能表裡有的應用程式的通知。
+settings-song-notifications-unavailable = 需要安裝版才有：Windows 只會顯示開始功能表裡有的應用程式的通知。
 settings-song-notifications = 歌曲通知
 settings-close-to-tray-restart-desc = 在 Wayland 上，視窗重開後才能收到系統匣、叫回來。在那之前 × 只是最小化。
 settings-title-bar = 標題列
@@ -425,7 +425,7 @@ settings-download-folder = 下載資料夾
 settings-change = 變更
 settings-open = 開啟
 settings-download-liked = 下載喜歡的歌
-settings-download-liked-desc = 你按喜歡的歌馬上就下。打開時，以及每次啟動應用程式時，還沒下的喜歡歌曲也會補下。只有登入才有；一首大約 4 MB。
+settings-download-liked-desc = 你標為喜歡的歌馬上就下。開啟時，以及每次啟動應用程式時，還沒下的喜歡歌曲也會補下。只有登入才有；一首大約 4 MB。
 settings-folder-per-list = 專輯和播放清單各存一個資料夾
 settings-folder-per-list-desc = 從專輯或播放清單的頁面、選單下載時，存在以它命名的資料夾裡。已經下好的歌留在原地。
 settings-file-lyrics = 歌詞寫進檔案
@@ -580,5 +580,5 @@ settings-about-background-credit = 移植 Kawarp，MIT © Better Lyrics
 settings-fonts-and-icons = 字型和圖示
 settings-about-fonts-credit = Inter、DM Sans、Google Sans Flex、Figtree、Instrument Sans (SIL OFL 1.1) • Lucide (ISC)
 # { $shown } is { $count } written with its thousands separators.
-settings-downloads-and-counting = 已下載 { $shown } 次，還在數
+settings-downloads-and-counting = 已下載 { $shown } 首，還在計算。
 settings-counting-downloads = 正在數下載量…

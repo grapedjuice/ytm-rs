@@ -64,4 +64,4 @@ nav-kept-playlists = 保存したプレイリスト
 nav-all-downloads = すべてのダウンロード
 nav-offline-track-missing = ファイルを利用できません
 nav-offline-downloads = この PC に保存した曲です。ファイルから再生するため、オフラインでもログインせずに聴けます。
-nav-no-downloads = まだダウンロードがありません。曲は ⋯ メニューから、アルバムやプレイリストは各ページからダウンロードできます。
+nav-no-downloads = まだダウンロードがありません。曲は ⋮ メニューから、アルバムやプレイリストは各ページからダウンロードできます。

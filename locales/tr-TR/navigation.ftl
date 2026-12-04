@@ -64,4 +64,4 @@ nav-kept-playlists = Saklanan çalma listeleri
 nav-all-downloads = Tüm indirilenler
 nav-offline-track-missing = Dosya kullanılamıyor
 nav-offline-downloads = Bu bilgisayarda kayıtlı şarkılar. Dosyalarından oynuyorlar, böylece çevrimdışı ve oturum açmadan çalışıyorlar.
-nav-no-downloads = Henüz indirme yok. ⋯ menüsünden bir şarkı veya sayfasından bir albümün veya çalma listesinin tamamını indirin.
+nav-no-downloads = Henüz indirme yok. ⋮ menüsünden bir şarkı veya sayfasından bir albümün veya çalma listesinin tamamını indirin.

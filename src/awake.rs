@@ -184,10 +184,13 @@ mod os {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::time::{Duration, Instant};
 
+    use crossbeam_channel::Sender;
     use dbus::Path;
     use dbus::arg::{OwnedFd, PropMap, Variant};
     use dbus::blocking::Connection;
     use dbus::message::MatchRule;
+    use x11rb::protocol::screensaver::ConnectionExt as _;
+    use x11rb::rust_connection::RustConnection;
 
     use super::{Keep, reason};
 
@@ -204,11 +207,47 @@ mod os {
         portal: Option<Path<'static>>,
         screensaver: Option<u32>,
         logind: Option<OwnedFd>,
+        /// The X11 blanking thread, once there's been a video to keep the screen on for.
+        x11: Option<Sender<bool>>,
+    }
+
+    /// X11's own screen blanking, which a window manager with no screensaver service on
+    /// D-Bus leaves to the X server. Its calls can hang on a stalled X server, so they're
+    /// made on a thread of their own rather than holding up the D-Bus requests. Not in a
+    /// Wayland session, where X11 is only XWayland and the portal has it covered.
+    fn x11_blanking() -> Sender<bool> {
+        let (tx, rx) = crossbeam_channel::unbounded::<bool>();
+        let spawned = std::thread::Builder::new().name("awake-x11".into()).spawn(move || {
+            let mut held = None;
+            for on in rx {
+                if !on {
+                    // The X server lifts a client's suspension when its connection closes.
+                    held = None;
+                } else if held.is_none() {
+                    held = suspend_x11_blanking().map_err(|e| log::debug!("keep awake: no X11 screensaver: {e}")).ok();
+                }
+            }
+        });
+        if let Err(e) = spawned {
+            log::debug!("keep awake: no X11 thread: {e}");
+        }
+        tx
+    }
+
+    fn suspend_x11_blanking() -> Result<RustConnection, Box<dyn std::error::Error>> {
+        let (x11, _) = x11rb::connect(None)?;
+        x11.screensaver_query_version(1, 1)?.reply()?;
+        x11.screensaver_suspend(1)?.check()?;
+        Ok(x11)
     }
 
     impl Hold {
         /// The new request goes in before the old one goes, so nothing lapses between.
         pub fn set(&mut self, keep: Keep) {
+            let display = keep == Keep::Display;
+            if (display || self.x11.is_some()) && !crate::wayland_session() {
+                let _ = self.x11.get_or_insert_with(x11_blanking).send(display);
+            }
             if self.bus.is_none() {
                 self.bus = Connection::new_session().map_err(|e| log::warn!("keep awake: no session bus: {e}")).ok();
             }

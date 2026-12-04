@@ -40,6 +40,7 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod titlebar;
+mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
 pub use titlebar::set_view as set_titlebar_view;
@@ -292,6 +293,8 @@ pub enum Action {
     AddToPlaylist(Vec<Track>),
     /// Rows (indices into the open playlist) to take out of it.
     RemoveFromPlaylist(Vec<usize>),
+    /// The playlist row a queued song was played from, to take out of that playlist.
+    RemoveQueuedFromPlaylist(std::sync::Arc<queue::Row>),
     /// A song of your own playlist dragged to the gap between rows, if `id` is still at `from`.
     PlaylistMove { from: usize, gap: usize, id: String },
     Download(Track),
@@ -486,6 +489,10 @@ pub struct App {
     listened_at: u64,
     queue_checked: Option<f64>,
     pick_up_queue: bool,
+    /// Settings › Playback: last session's song plays on from where it stopped when the
+    /// app opens. Pending until the first frame has taken the links it was opened with.
+    resume_on_open: bool,
+    resume_on_open_pending: bool,
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
@@ -526,6 +533,11 @@ pub struct App {
     /// It failed because YouTube Music can't be reached: the retry says so, and offers
     /// Downloads, which play without it.
     offline: bool,
+    /// The last load number handed out: the page shown's request is `page_load`, the last
+    /// Home request `home_load`, so a failure for a page left meanwhile is told apart.
+    loads: u64,
+    page_load: u64,
+    home_load: u64,
     /// When to next ask whether it can be reached again (`Req::Reachable`), while it says
     /// so: `None` until the page has said so a while.
     online_check: Option<f64>,
@@ -719,6 +731,9 @@ pub struct App {
     radio_pending: Option<u64>,
     /// How many radios have been asked for: the last one's ask.
     radio_asks: u64,
+    /// The last radio asked for by Autoplay at the queue's end (`top_up`), rather than by
+    /// Start radio: unchecking Autoplay before it comes drops it (#648).
+    radio_top_up: Option<u64>,
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
@@ -728,6 +743,8 @@ pub struct App {
     seek_drag: Option<f32>,
     /// The mouse wheel over a seek bar: where it's seeking to until it rests.
     seek_wheel: seek_wheel::SeekWheel,
+    /// The mouse wheel over a cover, which sets the volume.
+    volume_wheel: volume_wheel::VolumeWheel,
 
     // visuals
     art_key: Option<String>,
@@ -1047,7 +1064,8 @@ impl App {
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
-        backend.request(Req::Home(None));
+        // Load 1, which Home waits for (`home_load`).
+        backend.request_load(Req::Home(None), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
         // Opening on the Library asks for it below, as visiting the page does.
@@ -1091,6 +1109,8 @@ impl App {
             listenbrainz_result: Default::default(),
             queue_checked: None,
             pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
+            resume_on_open: get("resume_on_open").is_some_and(|v| v == "1"),
+            resume_on_open_pending: false,
             was_focused: false,
             queue_source: None,
             played_title: None,
@@ -1112,6 +1132,9 @@ impl App {
             loading: false,
             load_failed: false,
             offline: false,
+            loads: 1,
+            page_load: 0,
+            home_load: 1,
             online_check: None,
             online_wait: ONLINE_WAIT_FIRST,
             search_text: String::new(),
@@ -1271,11 +1294,13 @@ impl App {
             media_cover: Default::default(),
             radio_pending: None,
             radio_asks: 0,
+            radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
             seek_drag: None,
             seek_wheel: seek_wheel::SeekWheel::default(),
+            volume_wheel: volume_wheel::VolumeWheel::default(),
             art_key: None,
             art_uncovered: false,
             art_changed: -10.0,
@@ -1409,6 +1434,7 @@ impl App {
         // only searches; YTM_PAGE opens a page; YTM_NOWPLAYING opens the overlay.
         if let Some(s) = get(SESSION_KEY).filter(|_| std::env::var_os("YTM_SMOKE").is_none()) {
             app.restore_session(&s);
+            app.resume_on_open_pending = app.resume_on_open && app.resume_at.is_some();
         }
         let smoke = std::env::var("YTM_SMOKE").ok().filter(|q| !q.is_empty());
         if let Some(ids) = smoke.as_deref().and_then(|q| q.strip_prefix("id:")) {
@@ -1675,9 +1701,16 @@ impl App {
         self.loading = (req.is_some() || coming) && !cached;
         self.load_failed = false;
         self.offline = false;
+        // Its requests carry this load, so only their failure fails the page. An album's or
+        // playlist's says so with its own load number (`Resp::CollectionMore`).
+        self.page_load = self.next_load();
         match req {
-            Some(Req::Library) => self.request_library(),
-            Some(r) => self.backend.request(r),
+            Some(Req::Home(params)) => self.request_home(params),
+            Some(Req::Library) => {
+                self.library_requested = std::time::Instant::now();
+                self.backend.request_load(Req::Library, self.page_load);
+            }
+            Some(r) => self.backend.request_load(r, self.page_load),
             None => {}
         }
         // The Library or Uploads tab of a search: only asked for once it's picked.
@@ -1687,9 +1720,20 @@ impl App {
             let scope = self.scope_for(&q);
             if scope != Scope::Everywhere && !self.scoped.iter().any(|r| r.scope == scope) {
                 self.loading = true;
-                self.backend.request(Req::SearchIn { query: q, scope });
+                self.backend.request_load(Req::SearchIn { query: q, scope }, self.page_load);
             }
         }
+    }
+
+    fn next_load(&mut self) -> u64 {
+        self.loads += 1;
+        self.loads
+    }
+
+    /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
+    pub(super) fn request_home(&mut self, params: Option<String>) {
+        self.home_load = self.next_load();
+        self.backend.request_load(Req::Home(params), self.home_load);
     }
 
     /// The Show all open on the search page shown.
@@ -1945,12 +1989,18 @@ impl eframe::App for App {
             self.bring_back(ctx, wayland);
         }
         for link in crate::deeplink::take() {
+            // Opened with a link (a song, a playlist, a Jam invite): that's what's wanted,
+            // not last session's song, even while the link is still being looked up.
+            self.resume_on_open_pending = false;
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
             self.actions.push(Action::OpenLink(link, false));
         }
         for a in std::mem::take(&mut self.actions) {
             self.apply(a);
+        }
+        if std::mem::take(&mut self.resume_on_open_pending) {
+            self.resume_on_open();
         }
         jam::tick(self);
         self.poll_offline_play();
@@ -1997,7 +2047,7 @@ impl eframe::App for App {
         if let Some(on) = self.mini.take_request() {
             self.set_mini(ctx, on, now);
         }
-        self.mini.tick(ctx, now);
+        self.mini.tick(ctx, now, self.fullscreen);
         self.tray_window(ctx, frame);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
@@ -2432,9 +2482,11 @@ impl eframe::App for App {
                 log::info!("wheel t={:.3} {e:?}", raw.time.unwrap_or(0.0));
             }
         }
-        // Ahead of smooth scrolling: the wheel over a seek bar seeks rather than scrolls.
-        // Not while autoscroll is on, which drops the wheel.
+        // Ahead of smooth scrolling: the wheel over a cover sets the volume, and over a seek
+        // bar seeks, rather than scrolls. Not while autoscroll is on, which drops the wheel.
+        let bars = std::mem::take(&mut self.seek_wheel.drawn);
         if !self.autoscroll.active() {
+            self.volume_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0), &bars);
             self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));
         }
         let viewport_h = raw.screen_rect.map_or(800.0, |r| r.height());
@@ -2489,6 +2541,7 @@ impl eframe::App for App {
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
+        storage.set_string("resume_on_open", b(self.resume_on_open));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
@@ -2810,16 +2863,42 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
     // eframe restores as-is) would open a window too small to see: start over centred.
     let min = egui::Vec2::from(crate::MIN_SIZE);
     if maximized != Some(true) && (outer.width() < min.x || outer.height() < min.y) {
-        let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(monitor * 0.9).max(min);
-        log::info!("window {outer:?} is below the minimum size; resetting to {size:?}");
+        // On its own monitor, which on a second one doesn't start at the desktop's (0, 0).
+        // Only Windows says where that is; elsewhere the monitor's size from there.
+        let ppp = ctx.pixels_per_point();
+        let area = crate::fullscreen::work_area()
+            .map_or(egui::Rect::from_min_size(egui::Pos2::ZERO, monitor), |r| egui::Rect::from_min_max(r.min / ppp, r.max / ppp));
+        let Some(size) = reset_size(area, min) else {
+            // Even the minimum doesn't fit this monitor (a small one, zoomed in): grown, it
+            // would reach onto the next one. Still tiny and on it, it's maximized there.
+            log::info!("window {outer:?} is below the minimum size, which doesn't fit {area:?}; maximizing");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            return;
+        };
+        log::info!("window {outer:?} is below the minimum size; resetting to {size:?} in {area:?}");
+        // Moved first: grown where it was, it could reach onto the next monitor and take
+        // that one's scale before the move (in points) is converted.
+        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(centered_in(area, size)));
         ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
-        ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(((monitor - size) / 2.0).max(egui::Vec2::ZERO).to_pos2()));
         return;
     }
     if maximized != Some(true) && too_big(outer.size(), monitor) {
         log::info!("window {outer:?} exceeds monitor {monitor:?}; maximizing");
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
     }
+}
+
+/// The size a too-small window starts over at on a monitor's work `area`, or `None` when
+/// even the `min`imum doesn't fit there.
+fn reset_size(area: egui::Rect, min: egui::Vec2) -> Option<egui::Vec2> {
+    let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(area.size() * 0.9).max(min);
+    (size.x <= area.width() && size.y <= area.height()).then_some(size)
+}
+
+/// The corner of a window of `size` in the middle of `area` (a monitor's, placed on the
+/// whole desktop), kept inside it from the top left.
+fn centered_in(area: egui::Rect, size: egui::Vec2) -> egui::Pos2 {
+    (area.center() - size / 2.0).max(area.min)
 }
 
 /// Whether a window of `size` can't fit on a monitor of `monitor` size. Sizes only: the
@@ -2847,19 +2926,26 @@ pub fn fmt_time(secs: u32) -> String {
 /// seconds of both, so the time so far and the time left add up to the length; never
 /// past it.
 fn fmt_left(pos: f32, total: f32, left: bool) -> Option<String> {
-    (left && total > 0.0).then(|| format!("-{}", fmt_time((total as u32).saturating_sub(pos as u32))))
+    // At the end it's none, though the length was rounded up past it.
+    (left && total > 0.0).then(|| format!("-{}", fmt_time(if pos >= total { 0 } else { whole_length(total).saturating_sub(pos as u32) })))
+}
+
+/// A stream's length in whole seconds, rounded as the song's listed length is: cut short,
+/// 369.6 s read 6:09 beside the 6:10 in its row.
+fn whole_length(total: f32) -> u32 {
+    total.round() as u32
 }
 
 /// The right end of a time split along a seek bar: the song's length, or with `left` the
 /// time still to go ("0:36 ... -0:51").
 pub fn fmt_end(pos: f32, total: f32, left: bool) -> String {
-    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(total as u32))
+    fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(whole_length(total)))
 }
 
 /// A running time as one label: "0:36 / 1:27", or with `left` the time still to go of
 /// the length ("-0:51 / 1:27"), so one side runs and the other stays put either way.
 pub fn fmt_running(pos: f32, total: f32, left: bool) -> String {
-    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(total as u32))
+    format!("{} / {}", fmt_left(pos, total, left).unwrap_or_else(|| fmt_time(pos as u32)), fmt_time(whole_length(total)))
 }
 
 /// While a page says YouTube Music can't be reached, the first check whether it can be
@@ -2923,14 +3009,16 @@ mod time_tests {
 
     #[test]
     fn the_time_left_adds_up_to_the_length() {
-        assert_eq!(fmt_end(36.7, 87.9, false), "1:27");
-        assert_eq!(fmt_end(36.7, 87.9, true), "-0:51");
+        // 87.9 s is 1:28, as a song's listed length rounds it: 0:36 gone, 0:52 to go.
+        assert_eq!(fmt_end(36.7, 87.9, false), "1:28");
+        assert_eq!(fmt_end(36.7, 87.9, true), "-0:52");
+        assert_eq!(fmt_end(0.0, 369.6, false), "6:10");
         assert_eq!(fmt_end(0.0, 3725.0, true), "-62:05");
         // At the very end, and a position a hair past it.
         assert_eq!(fmt_end(87.9, 87.9, true), "-0:00");
         assert_eq!(fmt_end(90.0, 87.9, true), "-0:00");
         // A known length under a second is still one, with its time left.
-        assert_eq!(fmt_end(0.2, 0.9, true), "-0:00");
+        assert_eq!(fmt_end(0.2, 0.9, true), "-0:01");
         // No length (a live stream, or not known yet): nothing negative.
         assert_eq!(fmt_end(12.0, 0.0, true), "0:00");
         assert_eq!(fmt_end(f32::NAN, f32::NAN, true), "0:00");
@@ -2972,8 +3060,34 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::too_big;
-    use egui::vec2;
+    use super::{centered_in, reset_size, too_big};
+    use egui::{Rect, pos2, vec2};
+
+    #[test]
+    fn a_window_reset_at_start_stays_on_its_own_monitor() {
+        let size = vec2(1200.0, 780.0);
+        // The main monitor.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, 0.0), vec2(1920.0, 1040.0)), size), pos2(360.0, 130.0));
+        // A second one left of it, at negative x.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(-2560.0, 0.0), vec2(2560.0, 1400.0)), size), pos2(-1880.0, 310.0));
+        // Right of it.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(1920.0, 0.0), vec2(2560.0, 1400.0)), size), pos2(2600.0, 310.0));
+        // Stacked above it, and below.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, -1440.0), vec2(2560.0, 1400.0)), size), pos2(680.0, -1130.0));
+        assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, 1080.0), vec2(1920.0, 1040.0)), size), pos2(360.0, 1210.0));
+        // A monitor smaller than the window: its corner stays on that monitor.
+        assert_eq!(centered_in(Rect::from_min_size(pos2(-1024.0, 0.0), vec2(1024.0, 728.0)), size), pos2(-1024.0, 0.0));
+    }
+
+    #[test]
+    fn a_window_reset_fits_its_monitor_or_maximizes() {
+        let min = vec2(760.0, 480.0);
+        assert_eq!(reset_size(Rect::from_min_size(pos2(2560.0, 192.0), vec2(1920.0, 1032.0)), min), Some(vec2(1200.0, 780.0)));
+        // A small monitor: the minimum, which still fits.
+        assert_eq!(reset_size(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 560.0)), min), Some(vec2(760.0, 504.0)));
+        // A 720x1280 portrait one at 200%: 360 points wide, so not even the minimum fits.
+        assert_eq!(reset_size(Rect::from_min_size(pos2(-360.0, 150.0), vec2(360.0, 620.0)), min), None);
+    }
 
     #[test]
     fn only_a_window_larger_than_its_monitor_is_maximized_at_start() {

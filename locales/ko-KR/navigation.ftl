@@ -64,4 +64,4 @@ nav-kept-playlists = 저장된 재생목록
 nav-all-downloads = 모든 다운로드
 nav-offline-track-missing = 파일을 사용할 수 없음
 nav-offline-downloads = 이 컴퓨터에 저장된 노래입니다. 파일에서 재생하므로 로그인하지 않고도 오프라인으로 작업할 수 있습니다.
-nav-no-downloads = 아직 다운로드가 없습니다. ⋯ 메뉴에서 노래를 다운로드하거나 페이지에서 전체 앨범이나 재생목록을 다운로드하세요.
+nav-no-downloads = 아직 다운로드가 없습니다. ⋮ 메뉴에서 노래를 다운로드하거나 페이지에서 전체 앨범이나 재생목록을 다운로드하세요.

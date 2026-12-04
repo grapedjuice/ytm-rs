@@ -8105,6 +8105,7 @@ dependencies = [
  "egui_extras",
  "egui_system_font_provider",
  "env_logger",
+ "flate2",
  "fluent-templates",
  "futures-util",
  "getrandom 0.3.4",
@@ -8163,6 +8164,7 @@ dependencies = [
  "windows 0.62.2",
  "winresource",
  "wry",
+ "x11rb",
  "zip",
 ]
 

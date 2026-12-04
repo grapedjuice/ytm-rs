@@ -64,4 +64,4 @@ nav-kept-playlists = Zachowane playlisty
 nav-all-downloads = Wszystkie pobrane
 nav-offline-track-missing = Plik niedostępny
 nav-offline-downloads = Utwory zapisane na tym komputerze. Można odtwarzać pliki offline i bez logowania.
-nav-no-downloads = Brak pobranych plików. Pobierz utwór z menu ⋯ albo cały album lub playlistę z ich strony.
+nav-no-downloads = Brak pobranych plików. Pobierz utwór z menu ⋮ albo cały album lub playlistę z ich strony.

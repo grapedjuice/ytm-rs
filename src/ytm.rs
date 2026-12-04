@@ -873,6 +873,19 @@ pub async fn playlist(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> 
 /// playlist, under this id.
 pub const LIBRARY_SONGS: &str = "FEmusic_liked_videos";
 
+/// YouTube answered for a playlist with a bare page, no contents at all: the playlist
+/// doesn't exist, or was made a moment ago and this server doesn't know of it yet (#641).
+#[derive(Debug)]
+pub struct NoPlaylist;
+
+impl std::fmt::Display for NoPlaylist {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("YouTube Music returned an empty playlist")
+    }
+}
+
+impl std::error::Error for NoPlaylist {}
+
 /// A playlist's first page (about 100 songs), the next page's token, and how many
 /// songs to stop at: `limit` (`None`: all), or fewer when a mix's header says so.
 pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> anyhow::Result<(Collection, Option<String>, usize)> {
@@ -887,6 +900,9 @@ pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize
     let Some((mut pl, token, count)) = parse_playlist(&v, id) else {
         // A session Google has revoked still gets answers, just signed-out ones.
         anyhow::ensure!(!(auth && api.account().is_some() && crate::ytmapi::logged_out(&v)), "Your YouTube sign-in has expired");
+        if v["contents"].is_null() {
+            return Err(NoPlaylist.into());
+        }
         anyhow::bail!("YouTube Music returned an empty playlist");
     };
     // Mixes (RD…) continue without end: stop at the length the header gives, or at 500.
@@ -3139,6 +3155,27 @@ mod tests {
         assert_eq!((t.id.as_str(), t.artist_line().as_str()), ("xjZ31IKfu4Q", "Radiolab"));
         // Recent searches, with nothing typed, have no second section.
         assert!(parse_suggested_hits(&json!({"contents": [{"searchSuggestionsSectionRenderer": {"contents": []}}]})).is_empty());
+    }
+
+    #[test]
+    fn a_playlist_just_created_has_no_contents_until_its_page_has_a_header() {
+        // Trimmed from a playlist's page asked for right after it was created (December 2026):
+        // no contents at all, which `playlist_start` reads as `NoPlaylist`, so it's asked for
+        // again (#641).
+        let fresh = json!({
+            "microformat": {"microformatDataRenderer": {"noindex": true}},
+            "responseContext": {"serviceTrackingParams": [{"service": "GFEEDBACK", "params": [{"key": "logged_in", "value": "1"}]}]},
+        });
+        assert!(parse_playlist(&fresh, "PLx").is_none() && fresh["contents"].is_null());
+        // A moment later it has a header, and no songs yet: that loads, so a new empty
+        // playlist opens without waiting.
+        let listed = json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [{"musicResponsiveHeaderRenderer": {
+                "title": {"runs": [{"text": "New playlist"}]}
+            }}]}}}}]
+        }}});
+        let (p, token, _) = parse_playlist(&listed, "PLx").unwrap();
+        assert!(p.tracks.is_empty() && token.is_none());
     }
 
     #[test]

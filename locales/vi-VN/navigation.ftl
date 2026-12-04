@@ -64,4 +64,4 @@ nav-kept-playlists = Danh sách phát đã giữ
 nav-all-downloads = Tất cả nội dung tải xuống
 nav-offline-track-missing = Tệp không khả dụng
 nav-offline-downloads = Bài hát được lưu trên máy tính này. Họ chơi từ các tập tin của mình nên họ làm việc ngoại tuyến và không cần đăng nhập.
-nav-no-downloads = Chưa có lượt tải xuống nào. Tải xuống một bài hát từ menu ⋯ hoặc toàn bộ album hoặc danh sách phát từ trang của bài hát đó.
+nav-no-downloads = Chưa có lượt tải xuống nào. Tải xuống một bài hát từ menu ⋮ hoặc toàn bộ album hoặc danh sách phát từ trang của bài hát đó.

@@ -63,6 +63,8 @@ global-hotkey = "0.9"
 fluent-templates = "0.15.1"
 # The system's languages, for the default one.
 sys-locale = "0.3.2"
+# The lyrics cache's files (lyrics_cache.rs); already built for zip.
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 # Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
 # nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux).
 zip = { version = "9.8.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -99,6 +101,7 @@ keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"]
 gtk = "0.18"
 # Keeping the computer awake while playing (awake.rs); souvlaki's MPRIS uses it already.
 dbus = "0.9"
+x11rb = { version = "0.13.2", default-features = false, features = ["screensaver"] }
 # OpenSSL (for native-tls) built in rather than the system's libssl.so.3, which some
 # distros don't have (#496). Nix builds set OPENSSL_NO_VENDOR to link its own.
 openssl = { version = "0.10", features = ["vendored"] }

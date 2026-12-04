@@ -4,8 +4,8 @@
   "creators": [
     "snw-mint"
   ],
-  "blurb": "Clean and cinematic: a 24px-rounded cover capped at 520px with a tight shadow, a faint blurred cover behind, and depth-of-field blur on sung lines.",
-  "source": "Better Lyrics: snw-mint/better-lyrics-modern-player 1.0.1",
+  "blurb": "Clean and cinematic: an edge-to-edge 24px-rounded cover with a tight shadow, a faint blurred cover behind, and depth-of-field blur on sung lines.",
+  "source": "Better Lyrics: snw-mint/better-lyrics-modern-player 2.0.0",
   "background": {
     "mode": "cover_static",
     "layer": {
@@ -48,7 +48,6 @@
   },
   "cover": {
     "radius": 24,
-    "max_px": 520,
     "shadow": 0.2,
     "shadow_blur": 16,
     "shadow_offset": 4,
@@ -57,7 +56,8 @@
   "app": {
     "font": "Google Sans",
     "card_radius": 24,
-    "chip_radius": 5,
+    "thumb_radius": 24,
+    "chip_radius": 6,
     "scrollbar": [
       6,
       0.2
@@ -66,12 +66,18 @@
       "height": 26,
       "fill": 0.15,
       "text_color": "#d1d1d1"
+    },
+    "queue_look": {
+      "thumb_radius": 8,
+      "radius": 12
     }
   },
   "now_playing": {
     "switch": {
-      "back": 0.1,
-      "radius": 16,
+      "back": 0.08,
+      "selected": 0.15,
+      "stroke": 0.08,
+      "radius": 21,
       "plain": true
     }
   }

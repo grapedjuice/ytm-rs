@@ -38,6 +38,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod lyrics_cache;
 mod m4a;
 mod media;
 mod model;

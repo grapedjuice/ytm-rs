@@ -11,7 +11,7 @@ use crate::link::Link;
 use crate::lyrics::Lyrics;
 use crate::model::Track;
 
-use super::queue::QueueFill;
+use super::queue::{Entry, QueueFill};
 use super::{App, PlayingAs, Repeat, Session, Sleep, StagedNext, jam, lyric_prefs, widgets};
 
 enum Start {
@@ -160,9 +160,10 @@ impl App {
     }
 
     /// `fill`: the queue is a playlist still coming in, and its other songs follow.
-    pub(super) fn play_list_filling(&mut self, tracks: Vec<Track>, start: usize, fill: Option<QueueFill>) {
+    pub(super) fn play_list_filling(&mut self, tracks: Vec<impl Into<Entry>>, start: usize, fill: Option<QueueFill>) {
+        let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
-        let hidden = tracks.get(start).is_some_and(|t| self.hide_explicit && t.explicit);
+        let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
@@ -222,8 +223,9 @@ impl App {
     }
 
     /// Play `tracks` shuffled, with shuffle on; `fill` as for `play_list_filling`.
-    pub(super) fn play_shuffled(&mut self, tracks: Vec<Track>, fill: Option<QueueFill>) {
-        let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|t| t.explicit);
+    pub(super) fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
+        let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
+        let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
             super::jam::queue_came_back(self);
@@ -285,6 +287,17 @@ impl App {
         self.request_art();
         self.show_in_media(&shown);
         self.backend.request(Req::Lyrics(shown));
+    }
+
+    /// Settings › Resume playback when the app opens: last session's song plays on, once,
+    /// unless the app was opened with a link (see `logic`) or is in a Jam. A song that
+    /// can't play takes the usual error path.
+    pub(super) fn resume_on_open(&mut self) {
+        if self.resume_at.is_none() || self.queue.index.is_none() || self.jam.active() {
+            return;
+        }
+        log::info!("resuming last session's song on open");
+        self.toggle();
     }
 
     /// Ask for the queue YouTube Music keeps across devices when the app starts and
@@ -647,6 +660,7 @@ impl App {
             && let Some(t) = self.current().cloned()
         {
             self.ask_radio(t, None);
+            self.radio_top_up = Some(self.radio_asks);
         }
     }
 
@@ -868,7 +882,7 @@ impl App {
         }
         self.search = None;
         self.home_mood = false;
-        self.backend.request(Req::Home(None));
+        self.request_home(None);
         if self.logged_in {
             self.backend.request(Req::Library);
         }
@@ -882,7 +896,7 @@ impl App {
         self.mood = None;
         self.lists.outdate();
         self.home_mood = false;
-        self.backend.request(Req::Home(None));
+        self.request_home(None);
         if self.logged_in {
             self.backend.request(Req::Library);
         }

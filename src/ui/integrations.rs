@@ -264,8 +264,11 @@ impl App {
             video_id: t.id.clone(),
         };
         let http = self.backend.http();
+        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
         if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
-            self.scrobble = Some((self.generation, false));
+            // A play that starts past the mark (last session's song picked up, a long track
+            // where it was left) was counted when it got there before.
+            self.scrobble = Some((self.generation, due));
             if lastfm {
                 self.backend.spawn(crate::lastfm::now_playing(&http, &play));
             }
@@ -274,7 +277,7 @@ impl App {
             }
             return;
         }
-        if dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240)) && self.scrobble.is_some_and(|(_, done)| !done) {
+        if due && self.scrobble.is_some_and(|(_, done)| !done) {
             self.scrobble = Some((self.generation, true));
             if lastfm {
                 self.backend.spawn(crate::lastfm::scrobble(&http, play));
@@ -507,10 +510,7 @@ impl App {
                 crate::tray::Cmd::Click if !self.tray_click_plays => show(self),
                 // Playing or pausing waits to see it isn't a double-click, which shows the window.
                 crate::tray::Cmd::Click if self.tray_click.take().is_some() => show(self),
-                crate::tray::Cmd::Click => {
-                    self.tray_click = Some(std::time::Instant::now());
-                    ctx.request_repaint_after(crate::tray::double_click_time());
-                }
+                crate::tray::Cmd::Click => self.tray_click = Some(std::time::Instant::now()),
                 crate::tray::Cmd::Toggle if shown(self) => hide(self),
                 crate::tray::Cmd::Toggle => show(self),
                 // As the media keys do.
@@ -521,7 +521,7 @@ impl App {
                 crate::tray::Cmd::Quit => self.quit(ctx),
             }
         }
-        if self.tray_click.is_some_and(|at| at.elapsed() >= crate::tray::double_click_time()) {
+        if self.tray_click.is_some_and(|at| tray_click_due(ctx, at, crate::tray::double_click_time())) {
             self.tray_click = None;
             if self.queue.index.is_some() {
                 self.toggle();
@@ -619,9 +619,58 @@ fn file_safe(id: &str) -> String {
     id.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).collect()
 }
 
+/// Whether a tray click made `at` has waited out `wait` (the double-click time). Until
+/// then it asks for a repaint when it will have, on every pass: one asked for in the pass
+/// the tray's wake runs gets lost, as egui only passes on a delay shorter than the one
+/// already due, and a paused app in the tray has nothing else to wake it (#661).
+fn tray_click_due(ctx: &egui::Context, at: std::time::Instant, wait: std::time::Duration) -> bool {
+    let left = wait.saturating_sub(at.elapsed());
+    if !left.is_zero() {
+        ctx.request_repaint_after(left);
+    }
+    left.is_zero()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The repaint delays egui asks the window for after the tray's wake, once an idle app
+    /// (paused, in the tray) runs `pass` in the pass that sees the click and the ones after.
+    fn asked_after_tray_wake(pass: impl Fn(&egui::Context, usize)) -> Vec<std::time::Duration> {
+        use std::sync::{Arc, Mutex};
+        let ctx = egui::Context::default();
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let a = asked.clone();
+        ctx.set_request_repaint_callback(move |info| a.lock().unwrap().push(info.delay));
+        let run = |n| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| pass(ui.ctx(), n));
+            out.textures_delta.clear();
+        };
+        // Settle until nothing asks for a repaint any more.
+        for _ in 0..20 {
+            asked.lock().unwrap().clear();
+            run(usize::MAX);
+            if asked.lock().unwrap().is_empty() {
+                break;
+            }
+        }
+        assert!(asked.lock().unwrap().is_empty(), "never idle");
+        ctx.request_repaint();
+        for n in 0..3 {
+            run(n);
+        }
+        asked.lock().unwrap().clone()
+    }
+
+    /// A tray click waits out the double-click time before it plays or pauses, and the
+    /// app has to be woken then even when nothing else repaints (paused, in the tray) (#661).
+    #[test]
+    fn a_waiting_tray_click_wakes_the_app_when_it_is_due() {
+        let (at, wait) = (std::time::Instant::now(), std::time::Duration::from_secs(60));
+        let asked = asked_after_tray_wake(|ctx, n| assert!(n == usize::MAX || !tray_click_due(ctx, at, wait)));
+        assert!(asked.iter().any(|d| !d.is_zero() && *d <= wait), "asked: {asked:?}");
+    }
 
     #[test]
     fn window_title_is_the_song() {

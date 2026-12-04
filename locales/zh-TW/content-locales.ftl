@@ -82,9 +82,9 @@ content-language-uk = 烏克蘭文
 content-language-ur = 烏都文
 content-language-uz = 烏茲別克文
 content-language-vi = 越南文
-content-language-zh-cn = 中文（簡體）
-content-language-zh-hk = 中文（中國香港特別行政區）
-content-language-zh-tw = 中文（繁體）
+content-language-zh-cn = 簡體中文
+content-language-zh-hk = 繁體中文（香港）
+content-language-zh-tw = 繁體中文（台灣）
 content-language-zu = 祖魯文
 
 ## Countries
@@ -124,7 +124,7 @@ content-country-ge = 喬治亞
 content-country-gh = 迦納
 content-country-gr = 希臘
 content-country-gt = 瓜地馬拉
-content-country-hk = 中國香港特別行政區
+content-country-hk = 香港
 content-country-hn = 宏都拉斯
 content-country-hr = 克羅埃西亞
 content-country-hu = 匈牙利

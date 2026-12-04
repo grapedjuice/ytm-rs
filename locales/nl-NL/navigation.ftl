@@ -64,4 +64,4 @@ nav-kept-playlists = Bewaarde afspeellijsten
 nav-all-downloads = Alle downloads
 nav-offline-track-missing = Bestand niet beschikbaar
 nav-offline-downloads = Nummers op deze computer. Ze spelen af vanuit het bestand, ook offline en zonder inloggen.
-nav-no-downloads = Nog geen downloads. Download een nummer via het ⋯-menu, of een heel album of een afspeellijst via de bijbehorende pagina.
+nav-no-downloads = Nog geen downloads. Download een nummer via het ⋮-menu, of een heel album of een afspeellijst via de bijbehorende pagina.

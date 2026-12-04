@@ -156,7 +156,7 @@
       "resume": [22, 1, 1],
       "instrumental": [12, 1, 1]
     },
-    "menu_look": { "row_px": 40, "hover": 0.09, "alpha": 0.86, "shadow": [18, 60, 0.34], "row_radius": 9 },
+    "menu_look": { "row_px": 40, "hover": 0.09, "alpha": 0.86, "shadow": [18, 60, 0.34] },
     "controls": { "press_scale": 0.92, "press_rows": 0.992, "focus": { "color": "#fb5b70", "px": 2 } },
     "nav_item": { "radius": 11, "height": 44, "hover": 0.075, "selected": 0.13, "side_margin": 8 },
     "chip_look": { "height": 36, "fill": 0.075, "hover": 0.055, "selected_fill": "white", "selected_alpha": 0.94, "selected_text": "#111111", "border": 0.065, "selected_weight": "semibold" },

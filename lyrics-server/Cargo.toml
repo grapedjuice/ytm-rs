@@ -1,0 +1,24 @@
+[package]
+name = "ytm-rs-lyrics"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.82"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+worker = { version = "0.8.7" }
+serde_json = "1"
+futures-util = { version = "0.3", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.10", default-features = false }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+
+# Standalone crate: not part of the desktop app's build.
+[workspace]

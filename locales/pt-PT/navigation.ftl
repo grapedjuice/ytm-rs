@@ -64,4 +64,4 @@ nav-kept-playlists = Listas mantidas
 nav-all-downloads = Todas as transferências
 nav-offline-track-missing = Ficheiro indisponível
 nav-offline-downloads = Faixas guardadas neste computador. Podes reproduzir os ficheiros offline e sem entrar na conta.
-nav-no-downloads = Ainda não há transferências. Transfira uma faixa pelo menu ⋯ ou um álbum ou lista de reprodução inteira pela página.
+nav-no-downloads = Ainda não há transferências. Transfira uma faixa pelo menu ⋮ ou um álbum ou lista de reprodução inteira pela página.

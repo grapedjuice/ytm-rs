@@ -185,7 +185,15 @@ impl App {
 
     /// Playlist `id` waits to be deleted: a library load still listing it leaves it out.
     pub(super) fn deleting_soon(&self, id: &str) -> bool {
-        matches!(&self.undo, Some(Undo::Delete { id: d, .. }) if d == id)
+        self.deleting() == Some(id)
+    }
+
+    /// The playlist waiting to be deleted, if one is.
+    pub(super) fn deleting(&self) -> Option<&str> {
+        match &self.undo {
+            Some(Undo::Delete { id, .. }) => Some(id),
+            _ => None,
+        }
     }
 
     pub(super) fn undo(&mut self) {

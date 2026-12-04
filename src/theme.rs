@@ -133,7 +133,7 @@ pub fn surface_fill() -> Color32 {
     filed(F_SURFACE).unwrap_or(if light() { Color32::from_rgb(252, 251, 253) } else { Color32::from_rgb(28, 24, 32) })
 }
 
-fn luma(c: Color32) -> f32 {
+pub fn luma(c: Color32) -> f32 {
     0.299 * c.r() as f32 + 0.587 * c.g() as f32 + 0.114 * c.b() as f32
 }
 
@@ -717,10 +717,30 @@ pub fn panel_radius() -> u8 {
 /// How far a menu's content sits in from its edge.
 pub const MENU_INSET: i8 = 6;
 
+/// Corner radius of menus, dropdowns, tooltips and dialogs: the theme's menu radius, else
+/// its panels', but at least 12 so the rows inside still have a curve of their own.
+pub fn menu_radius() -> u8 {
+    let a = &crate::preset::active().app;
+    a.menu_radius.unwrap_or(a.panel_radius.max(12.0)).clamp(0.0, 32.0) as u8
+}
+
 /// Corner radius of a row or field inside a menu: the menu's less the inset, so the two
 /// curves run parallel instead of the inner one bulging into the corner.
 pub fn menu_item_radius() -> f32 {
-    (panel_radius() as f32 - MENU_INSET as f32).max(0.0)
+    (menu_radius() as f32 - MENU_INSET as f32).max(0.0)
+}
+
+/// A hovered menu row's corner radius: the theme's own, else [`menu_item_radius`].
+pub fn menu_row_radius() -> f32 {
+    crate::preset::active().app.menu_look.row_radius.map_or_else(menu_item_radius, |r| r.clamp(0.0, 32.0))
+}
+
+/// A corner that is `px` in the default theme, scaled to this theme's menus, so boxes
+/// with no radius setting of their own still look as round or square as the rest.
+pub fn corner(px: f32) -> f32 {
+    /// The default theme's menu radius, which these fixed corners were drawn against.
+    const BASE: f32 = 14.0;
+    (px * menu_radius() as f32 / BASE).round().clamp(0.0, 32.0)
 }
 
 /// Strength of card hover zoom/lift.
@@ -1736,7 +1756,7 @@ fn visuals() -> egui::Visuals {
     v.interact_cursor = Some(egui::CursorIcon::PointingHand);
     let pr = egui::CornerRadius::same(p.app.panel_radius.clamp(0.0, 32.0) as u8);
     v.window_corner_radius = pr;
-    v.menu_corner_radius = p.app.menu_radius.map_or(pr, |r| egui::CornerRadius::same(r.clamp(0.0, 32.0) as u8));
+    v.menu_corner_radius = egui::CornerRadius::same(menu_radius());
     v.window_stroke = egui::Stroke::new(1.0, if p.app.menu_border > 0.0 { with_alpha(if light() { Color32::BLACK } else { Color32::WHITE }, p.app.menu_border) } else { glass(0.08) });
     v.popup_shadow = egui::epaint::Shadow { offset: [0, 8], blur: 28, spread: 0, color: shade(if light() { 0.16 } else { 0.5 }) };
     if let Some([y, blur, a]) = p.app.menu_look.shadow {

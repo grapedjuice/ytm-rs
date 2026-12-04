@@ -1615,13 +1615,14 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let (font, width) = (theme::regular(14.5), ui.available_width().min(820.0));
         let g = widgets::galley_wrapped(ui, trimmed, font.clone(), theme::text_dim(), width, 8);
         if !widgets::is_elided(&g, trimmed) {
-            ui.label(g);
+            ui.add(egui::Label::new(g).selectable(true));
             return;
         }
         // It's the page's last part, so it opens where it is.
         let open_id = egui::Id::unique(("artist-about-open", id));
         let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-        ui.label(if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g });
+        let g = if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g };
+        ui.add(egui::Label::new(g).selectable(true));
         if more_link(ui, if open { crate::tr!("player-less") } else { crate::tr!("player-more") }) {
             ui.data_mut(|d| d.insert_temp(open_id, !open));
         }

@@ -1257,9 +1257,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     ui.add_space(6.0);
                     let trimmed = d.trim();
                     let g = widgets::galley_wrapped(ui, trimmed, theme::regular(13.5), theme::text_dim(), ui.available_width(), 2);
-                    let resp = ui.label(g.clone());
-                    if widgets::is_elided(&g, trimmed) {
-                        resp.on_hover_text(trimmed);
+                    ui.label(g.clone());
+                    // The rest opens in a dialog: the header stays the same height.
+                    if widgets::is_elided(&g, trimmed) && more_link(ui, crate::tr!("player-more")) {
+                        acts.push(Action::Description(c.title.clone(), trimmed.to_owned()));
                     }
                 }
             });
@@ -1611,12 +1612,34 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if let Some(d) = a.description.as_deref().filter(|d| !d.trim().is_empty()) {
         shelf_header(ui, crate::tr!("settings-about"), None, None, None);
         let trimmed = d.trim();
-        let g = widgets::galley_wrapped(ui, trimmed, theme::regular(14.5), theme::text_dim(), ui.available_width().min(820.0), 8);
-        let resp = ui.label(g.clone());
-        if widgets::is_elided(&g, trimmed) {
-            resp.on_hover_text(trimmed);
+        let (font, width) = (theme::regular(14.5), ui.available_width().min(820.0));
+        let g = widgets::galley_wrapped(ui, trimmed, font.clone(), theme::text_dim(), width, 8);
+        if !widgets::is_elided(&g, trimmed) {
+            ui.add(egui::Label::new(g).selectable(true));
+            return;
+        }
+        // It's the page's last part, so it opens where it is.
+        let open_id = egui::Id::unique(("artist-about-open", id));
+        let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+        let g = if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g };
+        ui.add(egui::Label::new(g).selectable(true));
+        if more_link(ui, if open { crate::tr!("player-less") } else { crate::tr!("player-more") }) {
+            ui.data_mut(|d| d.insert_temp(open_id, !open));
         }
     }
+}
+
+/// "More" (or "Less") under a description cut short, in the text's own size.
+fn more_link(ui: &mut Ui, label: &str) -> bool {
+    ui.add_space(4.0);
+    let g = widgets::galley(ui, label, theme::semibold(13.5), theme::text(), f32::INFINITY);
+    let (r, resp) = ui.allocate_exact_size(g.size(), Sense::click());
+    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if resp.hovered() {
+        ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, theme::text()));
+    }
+    ui.painter().galley(r.min, g, theme::text());
+    resp.clicked()
 }
 
 // ------------------------------------------------------------------ library

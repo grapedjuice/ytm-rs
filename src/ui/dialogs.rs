@@ -155,7 +155,8 @@ impl App {
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
-        };
+            Dialog::Description { title, .. } => title.as_str(),
+        }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
         // question after "Add to playlist") would otherwise get the stale, taller rect
@@ -165,6 +166,7 @@ impl App {
             "playlist-dialog",
             match &dialog {
                 Dialog::SongInfo { track, .. } => track.id.as_str(),
+                Dialog::Description { text, .. } => text.as_str(),
                 _ => "",
             },
             match &dialog {
@@ -174,6 +176,7 @@ impl App {
                 Dialog::ConfirmAddDuplicates { .. } => 3,
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
+                Dialog::Description { .. } => 8,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
@@ -323,6 +326,7 @@ impl App {
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
+                    Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
@@ -660,6 +664,16 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
         }
     }
     ui.add_space(24.0);
+    done_button(ui)
+}
+
+/// A description in full, selectable so it can be copied, scrolling when it's long.
+fn description_dialog(ui: &mut Ui, text: &str) -> bool {
+    let tall = (ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0);
+    egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+    });
+    ui.add_space(22.0);
     done_button(ui)
 }
 

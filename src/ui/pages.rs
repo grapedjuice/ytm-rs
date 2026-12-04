@@ -1125,7 +1125,7 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let (rect, resp) = ui.allocate_exact_size(vec2(w, 236.0), Sense::click());
         let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
-        ui.painter().rect_filled(rect, 14.0, theme::glass(0.07 + 0.05 * h));
+        ui.painter().rect_filled(rect, theme::corner(14.0), theme::glass(0.07 + 0.05 * h));
         let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
         paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
         let x = rect.left() + 20.0;
@@ -1411,7 +1411,7 @@ fn run_thumbs<'a>(app: &'a App, key: &str) -> &'a [crate::model::Thumb] {
 fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::model::Thumb], width: f32) -> bool {
     let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
     let p = ui.painter();
-    p.rect_filled(rect, 10.0, theme::glass(0.04));
+    p.rect_filled(rect, theme::corner(10.0), theme::glass(0.04));
     let img = Rect::from_min_size(rect.min + vec2(10.0, 10.0), Vec2::splat(44.0));
     if r.title.is_empty() {
         p.rect_filled(img, theme::thumb_radius(), theme::glass_panel(0.07));
@@ -1479,16 +1479,16 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         // Cover-fit: crop the image's top band to the hero's aspect.
         let vis_h = (img_ratio / (w / hero_h)).min(1.0);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
-        ui.painter().rect_filled(hero, 14.0, theme::glass_panel(0.07));
-        widgets::paint_remote(ui, &t.url, hero, 14.0, uv, Color32::WHITE);
+        ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
+        widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
     } else {
-        ui.painter().rect_filled(hero, 14.0, theme::with_alpha(accent, 0.25));
+        ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
     }
     // The theme's darkening, fading in from 40 px above the middle; its top alpha reaches up
     // to the banner's top edge instead of starting there in a hard line.
     let [from, to] = crate::preset::active().app.header_gradient.unwrap_or([0.0, 0.85]).map(|a| a.clamp(0.0, 1.0));
     let wash = egui::Rangef::new(hero.center().y - 40.0, hero.bottom());
-    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, wash, from, to);
+    super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), wash, from, to);
     let base = hero.left_bottom() + vec2(28.0, -30.0);
     // Behind the name and the subscriber count, at least as dark as the default darkening has
     // it, so they read on a pale picture whatever the theme's darkening leaves there. What
@@ -1498,7 +1498,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let t = egui::remap_clamp(base.y - 10.0, wash.min..=wash.max, 0.0..=1.0);
     let scrim = 1.0 - (1.0 - 0.85 * t) / (1.0 - egui::lerp(from..=to, t)).max(1e-3);
     if scrim > 0.002 {
-        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(14), 14.0, egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
+        super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
     if let Some(s) = a.subscribers {
@@ -2370,7 +2370,7 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     if h + s > 0.0 {
-        ui.painter().rect_filled(rect, 8.0, theme::glass(0.05 * h + 0.09 * s));
+        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + 0.09 * s));
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
     tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
@@ -2384,7 +2384,7 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
 fn settings_search(app: &mut App, ui: &mut Ui) {
     let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
-    ui.painter().rect_filled(rect, 9.0, theme::glass(0.07));
+    ui.painter().rect_filled(rect, theme::corner(9.0), theme::glass(0.07));
     widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
     let clearable = !app.settings_query.is_empty();
     let end = rect.right() - if clearable { 32.0 } else { 34.0 };
@@ -2415,7 +2415,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
     } else if !edit.has_focus() {
         // `/` goes to the search box, as on the web.
         let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
-        ui.painter().rect_stroke(key, 4.0, egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
         ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
     }
     if field.clicked() || (!ui.ctx().egui_wants_keyboard_input() && ui.input(|i| i.key_pressed(egui::Key::Slash))) {
@@ -4095,9 +4095,9 @@ fn app_icon_tile(ui: &mut Ui, v: &crate::appicon::Variant, w: f32, selected: boo
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     let painter = ui.painter();
-    painter.rect_filled(rect, 12.0, theme::glass(0.03 + 0.04 * h).lerp_to_gamma(theme::with_alpha(accent, 0.14), s));
+    painter.rect_filled(rect, theme::corner(12.0), theme::glass(0.03 + 0.04 * h).lerp_to_gamma(theme::with_alpha(accent, 0.14), s));
     let ring = theme::glass(0.06).lerp_to_gamma(accent, s);
-    painter.rect_stroke(rect, 12.0, egui::Stroke::new(2.0, ring), egui::StrokeKind::Inside);
+    painter.rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(2.0, ring), egui::StrokeKind::Inside);
     icon_at(ui, v, Rect::from_center_size(pos2(rect.center().x, rect.top() + 46.0), Vec2::splat(56.0)));
     // Narrow tiles get a smaller label so "YouTube Music" still fits.
     let font = theme::semibold(if w >= 108.0 { 13.0 } else { 12.0 });
@@ -4118,7 +4118,7 @@ fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
         x += 42.0;
     }
     let app = Rect::from_center_size(pos2(x + 20.0, rect.center().y), Vec2::splat(40.0));
-    painter.rect_filled(app, 6.0, Color32::from_white_alpha(18));
+    painter.rect_filled(app, theme::corner(6.0), Color32::from_white_alpha(18));
     icon_at(ui, v, Rect::from_center_size(app.center() - vec2(0.0, 3.0), Vec2::splat(24.0)));
     painter.rect_filled(Rect::from_center_size(pos2(app.center().x, app.bottom() - 5.0), vec2(14.0, 3.0)), 2.0, Color32::from_rgb(108, 180, 255));
     x = app.right() + 10.0;
@@ -4663,7 +4663,7 @@ pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) 
     let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
-    ui.painter().rect_filled(rect, 10.0, theme::glass(0.08 + 0.05 * h));
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.05 * h));
     widgets::text_at(ui, pos2(rect.left() + 14.0, rect.center().y - 9.0), value, theme::regular(14.0), theme::text(), rect.width() - 44.0);
     let glyph = if open { theme::icon::CHEVRON_UP } else { theme::icon::CHEVRON_DOWN };
     widgets::icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), glyph, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
@@ -4979,8 +4979,8 @@ pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
     let g = widgets::galley(ui, key, theme::semibold(12.5), theme::text(), 200.0);
     let size = vec2((g.size().x + 18.0).max(30.0), 26.0);
     let rect = Rect::from_min_size(pos2(right.x - size.x, right.y - size.y / 2.0), size);
-    ui.painter().rect_filled(rect, 7.0, theme::glass(0.08));
-    ui.painter().rect_stroke(rect, 7.0, egui::Stroke::new(1.0, theme::glass(0.12)), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(rect, theme::corner(7.0), theme::glass(0.08));
+    ui.painter().rect_stroke(rect, theme::corner(7.0), egui::Stroke::new(1.0, theme::glass(0.12)), egui::StrokeKind::Inside);
     ui.painter().rect_filled(Rect::from_min_max(pos2(rect.left() + 2.0, rect.bottom() - 2.0), pos2(rect.right() - 2.0, rect.bottom())), 2.0, theme::shade(0.25));
     ui.painter().galley(rect.center() - g.size() / 2.0, g, theme::text());
     rect.left()
@@ -5020,16 +5020,16 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     let img = Rect::from_min_size(rect.min, vec2(w, img_h));
     let painter = ui.painter();
-    painter.rect_filled(rect.expand(6.0), 16.0, theme::glass(0.04 * h + 0.06 * s));
+    painter.rect_filled(rect.expand(6.0), theme::corner(16.0), theme::glass(0.04 * h + 0.06 * s));
     match crate::preset::cover(&p.id) {
         Some(bytes) => {
             egui::Image::from_bytes(format!("bytes://theme-cover/{}.jpg", p.id), bytes)
-                .corner_radius(egui::CornerRadius::same(10))
+                .corner_radius(theme::corner(10.0))
                 .paint_at(ui, img);
         }
         None => {
             // The built-in look has no screenshot: a small abstract of it instead.
-            painter.rect_filled(img, 10.0, Color32::from_rgb(22, 18, 28));
+            painter.rect_filled(img, theme::corner(10.0), Color32::from_rgb(22, 18, 28));
             let c = img.center();
             painter.circle_filled(c - vec2(w * 0.18, 0.0), img_h * 0.42, theme::with_alpha(accent, 0.35));
             painter.circle_filled(c + vec2(w * 0.2, img_h * 0.1), img_h * 0.36, theme::with_alpha(Color32::from_rgb(110, 80, 200), 0.3));
@@ -5042,10 +5042,10 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
         }
     }
     if h > 0.0 {
-        painter.rect_filled(img, 10.0, theme::glass(0.06 * h));
+        painter.rect_filled(img, theme::corner(10.0), theme::glass(0.06 * h));
     }
     if s > 0.0 {
-        painter.rect_stroke(img.expand(2.0), 12.0, egui::Stroke::new(2.5, theme::with_alpha(Color32::WHITE, s)), egui::StrokeKind::Outside);
+        painter.rect_stroke(img.expand(2.0), theme::corner(12.0), egui::Stroke::new(2.5, theme::with_alpha(Color32::WHITE, s)), egui::StrokeKind::Outside);
         let badge = pos2(img.right() - 18.0, img.top() + 18.0);
         painter.circle_filled(badge, 12.0 * s, Color32::WHITE);
         widgets::icon_at(ui, badge, icon::CHECK, 14.0 * s, Color32::from_gray(15));

@@ -350,6 +350,14 @@ settings-file-lyrics-desc = เพลงที่ดาวน์โหลดม�
 settings-file-lyrics-synced = ซิงก์เวลา
 settings-file-lyrics-plain = เฉพาะเนื้อเพลง
 settings-file-lyrics-off = ไม่มี
+settings-file-format = รูปแบบไฟล์
+settings-file-format-desc = สำหรับเพลงที่ดาวน์โหลดต่อจากนี้ AAC เล่นได้แทบทุกที่ Opus เสียงดีกว่าเล็กน้อยในขนาดเท่ากัน แต่เครื่องเล่นและอุปกรณ์บางตัวเล่นไม่ได้
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = เมื่อเพลงไม่มี Opus
+settings-no-opus-desc = บางเพลงมีแค่ AAC
+settings-no-opus-aac = บันทึกเป็น AAC
+settings-no-opus-skip = ข้าม
 
 ## Network
 
@@ -458,7 +466,7 @@ settings-whats-new-in = มีอะไรใหม่ใน { $version }
 ## About
 
 settings-about-tagline = ไคลเอ็นต์ YouTube Music ที่รวดเร็วและเนทีฟ
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou และ Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou และ Better Lyrics TTML
 settings-about-themes-credit = ดัดแปลงมาจากที่เก็บธีม Better Lyrics การ์ดแต่ละใบให้เครดิตผู้สร้าง
 settings-background = พื้นหลัง
 settings-about-background-credit = พอร์ตของ Kawarp, MIT © Better Lyrics

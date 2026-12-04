@@ -353,6 +353,14 @@ settings-file-lyrics-desc = 下载的歌曲会带上你看到的歌词，方便�
 settings-file-lyrics-synced = 带时间轴
 settings-file-lyrics-plain = 仅歌词
 settings-file-lyrics-off = 无
+settings-file-format = 文件格式
+settings-file-format-desc = 用于今后下载的歌曲。AAC 几乎在哪都能播放。Opus 在同样大小下音质稍好，但有些播放器和设备无法播放。
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = 歌曲没有 Opus 时
+settings-no-opus-desc = 少数歌曲只有 AAC。
+settings-no-opus-aac = 保存为 AAC
+settings-no-opus-skip = 跳过
 
 ## Network
 
@@ -461,7 +469,7 @@ settings-whats-new-in = { $version } 的新功能
 ## About
 
 settings-about-tagline = 快速、本机 YouTube Music 客户端。
-settings-about-lyrics-sources = Better Lyrics API：Musixmatch、LRCLIB、QQ、酷狗和 Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、酷狗和 Better Lyrics TTML
 settings-about-themes-credit = 改编自Better Lyrics主题商店；每张卡都归功于其创造者
 settings-background = 背景
 settings-about-background-credit = Kawarp 的端口，麻省理工学院 © Better Lyrics

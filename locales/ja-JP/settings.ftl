@@ -350,6 +350,14 @@ settings-file-lyrics-desc = ダウンロードした曲には、表示してい�
 settings-file-lyrics-synced = タイミング付き
 settings-file-lyrics-plain = 歌詞のみ
 settings-file-lyrics-off = なし
+settings-file-format = ファイル形式
+settings-file-format-desc = これからダウンロードする曲に使います。AAC はほぼどこでも再生できます。Opus は同じサイズで少し音が良いものの、再生できないプレーヤーや機器もあります。
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Opus がない曲
+settings-no-opus-desc = AAC しかない曲もあります。
+settings-no-opus-aac = AAC で保存
+settings-no-opus-skip = スキップ
 
 ## Network
 
@@ -458,7 +466,7 @@ settings-whats-new-in = { $version } の新機能
 ## About
 
 settings-about-tagline = 高速なネイティブ YouTube Music クライアント。
-settings-about-lyrics-sources = Better Lyrics API：Musixmatch、LRCLIB、QQ、KuGou、Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou、Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics のテーマ ストアから移植。各カードに作者を記載しています。
 settings-background = 背景
 settings-about-background-credit = Kawarp の移植版、MIT © Better Lyrics

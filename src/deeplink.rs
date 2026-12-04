@@ -15,6 +15,9 @@ static SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 /// What a plain later launch sends instead of a code.
 #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 const SHOW_MSG: &str = "show";
+/// What a launch at sign-in sends: the app is running already, so this one only leaves.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+const HERE_MSG: &str = "here";
 /// Older versions' updater relaunches with this: the old copy may still be exiting, so
 /// don't hand over to it. (Relaunches now wait for it to exit: see `update::wait_for_predecessor`.)
 const RELAUNCH_FLAG: &str = "--relaunch";
@@ -80,7 +83,7 @@ pub fn take_show() -> bool {
 /// A plain launch while another copy runs: bring that one's window up instead, so only
 /// one copy uses (and refreshes) the Google session. Two copies refreshing it apart
 /// leave one with old cookies, which Google treats as stolen and signs out. True if
-/// a running copy took it.
+/// a running copy took it. A launch at sign-in only leaves: the app's open already.
 pub fn forward_show() -> bool {
     if std::env::args_os().any(|a| a == RELAUNCH_FLAG) {
         return false;
@@ -92,7 +95,7 @@ pub fn forward_show() -> bool {
         use windows::Win32::UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow};
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
-    forward_to_running(SHOW_MSG)
+    forward_to_running(if crate::autostart::launched() { HERE_MSG } else { SHOW_MSG })
 }
 
 /// Per-user pipe name. A dev profile (`YTM_DATA_DIR`) gets its own, so test runs
@@ -270,6 +273,9 @@ mod unix {
                 continue;
             }
             let msg = msg.trim();
+            if msg == super::HERE_MSG {
+                continue;
+            }
             if msg == super::SHOW_MSG {
                 log::info!("another launch asked for the window");
                 super::SHOW.store(true, std::sync::atomic::Ordering::Relaxed);
@@ -387,6 +393,9 @@ mod win {
             }
             unsafe {
                 let _ = DisconnectNamedPipe(pipe.0);
+            }
+            if String::from_utf8_lossy(&msg).trim() == super::HERE_MSG {
+                continue;
             }
             if String::from_utf8_lossy(&msg).trim() == super::SHOW_MSG {
                 log::info!("another launch asked for the window");

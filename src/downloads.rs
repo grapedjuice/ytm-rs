@@ -1,6 +1,7 @@
-//! Songs saved to disk: the audio as YouTube serves it (AAC in an .m4a, at the best
-//! quality the account gets), tagged with title, artists, album and cover, in the
-//! downloads folder. A downloaded song plays from its file, so it works offline.
+//! Songs saved to disk: the audio as YouTube serves it, at the best quality the account
+//! gets, tagged with title, artists, album and cover, in the downloads folder. AAC in an
+//! .m4a, or Opus in an .opus (Ogg) as the setting says. A downloaded song plays from its
+//! file, so it works offline.
 //!
 //! `downloads.json` in the data dir maps video ids to their files; a file that was
 //! moved or deleted just stops counting as downloaded. A downloaded song's lyrics are
@@ -69,6 +70,10 @@ struct State {
     per_list: bool,
     /// What goes in a file's lyrics tag (the setting).
     file_lyrics: FileLyrics,
+    /// The format songs are downloaded in (the setting).
+    format: FileFormat,
+    /// An Opus download of a song that has no Opus stream fails, rather than saving AAC.
+    opus_only: bool,
     /// Songs whose file wasn't there when last looked for. They stay in the index: a
     /// folder on a drive that's away has them back when it's back.
     gone: HashSet<String>,
@@ -93,7 +98,7 @@ impl State {
 }
 
 static STATE: LazyLock<RwLock<State>> =
-    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, file_lyrics: FileLyrics::Synced, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new() }));
+    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new() }));
 
 /// Music\ytm-rs.
 #[cfg(target_os = "android")]
@@ -134,9 +139,34 @@ impl FileLyrics {
     }
 }
 
+/// The format songs are downloaded in.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum FileFormat {
+    /// AAC in an .m4a, which nearly every player plays.
+    Aac,
+    /// Opus in an .opus (Ogg): YouTube's best stream for most songs.
+    Opus,
+}
+
+impl FileFormat {
+    pub const ALL: [Self; 2] = [Self::Aac, Self::Opus];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Aac => "aac",
+            Self::Opus => "opus",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL.into_iter().find(|f| f.key() == key).unwrap_or(Self::Aac)
+    }
+}
+
 /// Load the index; `folder` is the saved setting (empty for the default), `per_list` the
-/// folder-per-list one, `file_lyrics` the lyrics-in-the-file one.
-pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyrics) {
+/// folder-per-list one, `file_lyrics` the lyrics-in-the-file one, `format` and `opus_only`
+/// the format ones.
+pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyrics, format: FileFormat, opus_only: bool) {
     let file = data_dir.join("downloads.json");
     let index = match std::fs::read(&file) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
@@ -154,6 +184,7 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
     st.folder = if folder.is_empty() { default_folder() } else { PathBuf::from(folder) };
     st.per_list = per_list;
     st.file_lyrics = file_lyrics;
+    (st.format, st.opus_only) = (format, opus_only);
     drop(st);
     // Which files are gone: disk work, off the UI thread.
     std::thread::spawn(|| {
@@ -161,8 +192,56 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
             let st = STATE.read().unwrap();
             (st.index.iter().map(|(id, e)| (id.clone(), e.path.clone())).collect::<Vec<_>>(), st.saved.len())
         };
+        let mut paths: Vec<PathBuf> = entries.iter().map(|(_, p)| p.clone()).collect();
         set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
+        paths.sort();
+        paths.dedup();
+        unfragment_all(paths);
     });
+}
+
+/// One write to a downloaded file at a time: a lyrics retag, a save replacing it, or its
+/// layout fixed.
+static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Lay out plain the .m4a files that are fragmented as YouTube sends them (saved before
+/// they were laid out on download), which Windows' own player can't play. The audio and
+/// tags stay, and so does when the file was last changed, which the library sorts by.
+fn unfragment_all(paths: Vec<PathBuf>) {
+    let mut fixed = 0;
+    for path in paths.iter().filter(|p| p.extension().is_some_and(|e| e == "m4a")) {
+        let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        if !crate::m4a::is_fragmented(path).unwrap_or(false) {
+            continue;
+        }
+        let part = path.with_extension("m4a.plain.part");
+        let done = (|| -> anyhow::Result<Option<&str>> {
+            let was = |m: std::fs::Metadata| anyhow::Ok((m.len(), m.modified()?));
+            let before = was(std::fs::metadata(path)?)?;
+            let data = std::fs::read(path)?;
+            let Some(plain) = crate::m4a::unfragment(&data) else { return Ok(Some("laid out unlike YouTube's")) };
+            std::fs::write(&part, plain)?;
+            std::fs::File::options().write(true).open(&part)?.set_modified(before.1)?;
+            // Another program (a tag editor) changed it meanwhile: its change stays.
+            if was(std::fs::metadata(path)?)? != before {
+                std::fs::remove_file(&part)?;
+                return Ok(Some("changed meanwhile"));
+            }
+            std::fs::rename(&part, path)?;
+            Ok(None)
+        })();
+        match done {
+            Ok(None) => fixed += 1,
+            Ok(Some(why)) => log::warn!("{}: fragmented, but {why}; left as it is", path.display()),
+            Err(e) => {
+                let _ = std::fs::remove_file(&part);
+                log::warn!("couldn't lay out {} plain: {e:#}", path.display());
+            }
+        }
+    }
+    if fixed > 0 {
+        log::info!("laid out {fixed} downloaded songs plain, for players that need it");
+    }
 }
 
 /// Remember these songs' files as gone, from a look begun when `since` songs had been
@@ -216,6 +295,24 @@ pub fn per_list() -> bool {
 
 pub fn set_per_list(on: bool) {
     STATE.write().unwrap().per_list = on;
+}
+
+pub fn format() -> FileFormat {
+    STATE.read().unwrap().format
+}
+
+/// For songs downloaded from now on; those downloaded already stay as they are.
+pub fn set_format(f: FileFormat) {
+    STATE.write().unwrap().format = f;
+}
+
+/// An Opus download of a song without an Opus stream fails, rather than saving AAC.
+pub fn opus_only() -> bool {
+    STATE.read().unwrap().opus_only
+}
+
+pub fn set_opus_only(on: bool) {
+    STATE.write().unwrap().opus_only = on;
 }
 
 pub fn file_lyrics() -> FileLyrics {
@@ -437,17 +534,99 @@ pub fn all_listed(tracks: &[Track]) -> bool {
     tracks.iter().all(|t| listed_now(&st, &videos, t))
 }
 
-/// The songs not downloaded, as last looked (see `all_listed`).
-pub fn not_listed(tracks: &[Track]) -> Vec<Track> {
-    let st = STATE.read().unwrap();
-    let videos = song_versions(&st, tracks);
-    tracks.iter().filter(|t| !listed_now(&st, &videos, t)).cloned().collect()
-}
-
 /// Whether this song is downloaded (or, a music video, its song version), as last looked
 /// (see `all_listed`): for the mark on its row.
 pub fn is_listed(t: &Track) -> bool {
     entry_for(&STATE.read().unwrap(), t).is_some()
+}
+
+pub struct PlaybackFile {
+    pub song: Option<Track>,
+    path: PathBuf,
+    duration_ms: u64,
+    loudness_db: Option<f32>,
+}
+
+/// Playback prefers the listed upload, then a downloaded song version if allowed.
+/// The check uses either the last known availability or the file itself. Copy only
+/// the candidates so a disk check never holds the index lock.
+fn resolve_playback(id: &str, allow_song: bool, clean: bool, mut here: impl FnMut(&str, &Path, bool) -> bool) -> Option<PlaybackFile> {
+    let candidates = {
+        let st = STATE.read().unwrap();
+        let file = |id: &str, e: &Entry, song| (id.to_owned(), !st.gone.contains(id), PlaybackFile {
+            song, path: e.path.clone(), duration_ms: e.duration_ms, loudness_db: e.loudness_db,
+        });
+        let own = st.index.get(id).map(|e| file(id, e, None));
+        let songs = st.by_video.get(id).filter(|_| allow_song).into_iter().flatten().filter_map(|id| {
+            let e = st.index.get(id)?;
+            let song = e.song.as_ref().or(e.track.as_ref()).filter(|t| !(clean && t.explicit))?;
+            Some(file(id, e, Some(song.clone())))
+        });
+        own.into_iter().chain(songs).collect::<Vec<_>>()
+    };
+    candidates.into_iter().find_map(|(id, listed, file)| here(&id, &file.path, listed).then_some(file))
+}
+
+/// A kept playlist row's playability as last checked, without touching the disk.
+pub fn can_play(t: &Track, allow_song: bool, clean: bool) -> bool {
+    resolve_playback(&t.id, allow_song && t.music_video, clean, |_, _, listed| listed).is_some()
+}
+
+/// The downloaded file playback can use. Disk work.
+pub fn playback_file(id: &str, allow_song: bool, clean: bool) -> Option<PlaybackFile> {
+    resolve_playback(id, allow_song, clean, |_, path, _| path.is_file())
+}
+
+#[derive(Default)]
+pub struct CheckedPlaylist {
+    pub queue: Option<(Vec<Track>, usize)>,
+    pub missing: HashSet<String>,
+}
+
+/// Check only the files these rows could play, and keep each occurrence in order.
+pub fn check_playback_queue(tracks: Vec<Track>, picked: Option<usize>, allow_song: bool, clean: bool) -> CheckedPlaylist {
+    let since = saves();
+    let mut checked = HashMap::new();
+    let mut queue = Vec::new();
+    let mut start = picked.is_none().then_some(0);
+    for (i, t) in tracks.into_iter().enumerate() {
+        let file = resolve_playback(&t.id, allow_song && t.music_video, clean, |id, path, _| {
+            if let Some((checked_path, here)) = checked.get(id)
+                && checked_path == path
+            {
+                return *here;
+            }
+            let here = path.is_file();
+            checked.insert(id.to_owned(), (path.to_path_buf(), here));
+            here
+        });
+        if file.is_some() {
+            if picked == Some(i) {
+                start = Some(queue.len());
+            }
+            queue.push(t);
+        }
+    }
+    // Apply only these observations, leaving alone files saved again during the check.
+    let mut st = STATE.write().unwrap();
+    let saved: HashSet<_> = st.saved.get(since..).unwrap_or_default().iter().cloned().collect();
+    let mut missing = HashSet::new();
+    let mut changed = false;
+    for (id, (path, here)) in checked {
+        if !saved.contains(&id) && st.index.get(&id).is_some_and(|e| e.path == path) {
+            if here {
+                changed |= st.gone.remove(&id);
+            } else {
+                changed |= st.gone.insert(id.clone());
+                missing.insert(id);
+            }
+        }
+    }
+    if changed {
+        LOOKS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let queue = start.filter(|_| !queue.is_empty()).map(|i| (queue, i));
+    CheckedPlaylist { queue, missing }
 }
 
 /// Whether any of these songs are downloaded, as last looked (see `all_listed`).
@@ -507,8 +686,7 @@ fn file_of(id: &str) -> Option<PathBuf> {
 /// colours when the art can't be fetched, as offline. Reads the file: disk work.
 pub fn cover(id: &str) -> Option<Vec<u8>> {
     let path = file_of(id)?;
-    let tag = mp4ameta::Tag::read_from_path(&path).inspect_err(|e| log::debug!("no cover from {}: {e}", path.display())).ok()?;
-    tag.artwork().map(|img| img.data.to_vec())
+    read_tags(&path).inspect_err(|e| log::debug!("no cover from {}: {e:#}", path.display())).ok()?.cover
 }
 
 /// The downloaded song `song_id` is the song version of the music video `video_id` too.
@@ -614,18 +792,81 @@ fn listed(id: String, e: Entry) -> Track {
 /// A song downloaded before the index kept its details: title, artists and album from
 /// the file's tags, else the file's name.
 fn from_tags(id: &str, path: &Path) -> Track {
-    let tag = mp4ameta::Tag::read_from_path(path).ok();
+    let tags = read_tags(path).unwrap_or_default();
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_else(|| id.to_owned());
-    let link = |name: &str| crate::model::Link { name: name.to_owned(), id: None };
+    let link = |name: String| crate::model::Link { name, id: None };
     Track {
         id: id.to_owned(),
-        title: tag.as_ref().and_then(|t| t.title()).map(str::to_owned).unwrap_or(name),
-        artists: tag.as_ref().map(|t| t.artists().map(link).collect()).unwrap_or_default(),
-        album: tag.as_ref().and_then(|t| t.album()).map(link),
-        track_nr: tag.as_ref().and_then(|t| t.track_number()),
-        explicit: tag.as_ref().is_some_and(|t| t.advisory_rating() == Some(mp4ameta::AdvisoryRating::Explicit)),
+        title: tags.title.unwrap_or(name),
+        artists: tags.artists.into_iter().map(link).collect(),
+        album: tags.album.map(link),
+        track_nr: tags.track_nr,
+        explicit: tags.explicit,
         ..Default::default()
     }
+}
+
+/// What a downloaded file's tags say, .m4a or .opus.
+#[derive(Default, Debug, PartialEq)]
+struct FileTags {
+    title: Option<String>,
+    artists: Vec<String>,
+    album: Option<String>,
+    track_nr: Option<u16>,
+    explicit: bool,
+    cover: Option<Vec<u8>>,
+    lyrics: Option<String>,
+}
+
+/// Vorbis comment names: the usual ones, and Explicit as foobar2000 and MusicBrainz
+/// Picard write it.
+const TITLE: &str = "TITLE";
+const ARTIST: &str = "ARTIST";
+const ALBUM_ARTIST: &str = "ALBUMARTIST";
+const ALBUM: &str = "ALBUM";
+const TRACK_NUMBER: &str = "TRACKNUMBER";
+const ADVISORY: &str = "ITUNESADVISORY";
+const LYRICS: &str = "LYRICS";
+
+fn is_opus(path: &Path) -> bool {
+    path.extension().is_some_and(|e| e == "opus")
+}
+
+fn read_tags(path: &Path) -> anyhow::Result<FileTags> {
+    if is_opus(path) {
+        use lofty::ogg::OggPictureStorage;
+        let tag = opus_tags(path)?;
+        let text = |key| tag.get(key).map(str::to_owned);
+        let front = tag.pictures().iter().find(|(p, _)| p.pic_type() == lofty::picture::PictureType::CoverFront);
+        return Ok(FileTags {
+            title: text(TITLE),
+            artists: tag.get_all(ARTIST).map(str::to_owned).collect(),
+            album: text(ALBUM),
+            // "3" or "3/12".
+            track_nr: tag.get(TRACK_NUMBER).and_then(|n| n.split('/').next()?.trim().parse().ok()),
+            explicit: tag.get(ADVISORY) == Some("1"),
+            cover: front.or(tag.pictures().first()).map(|(p, _)| p.data().to_vec()),
+            lyrics: text(LYRICS),
+        });
+    }
+    let tag = mp4ameta::Tag::read_from_path(path)?;
+    Ok(FileTags {
+        title: tag.title().map(str::to_owned),
+        artists: tag.artists().map(str::to_owned).collect(),
+        album: tag.album().map(str::to_owned),
+        track_nr: tag.track_number(),
+        explicit: tag.advisory_rating() == Some(mp4ameta::AdvisoryRating::Explicit),
+        cover: tag.artwork().map(|img| img.data.to_vec()),
+        lyrics: tag.lyrics().map(str::to_owned),
+    })
+}
+
+/// An .opus file's Vorbis comments (with its pictures).
+fn opus_tags(path: &Path) -> anyhow::Result<lofty::ogg::tag::VorbisComments> {
+    use lofty::prelude::*;
+    let mut file = std::fs::File::open(path)?;
+    let opus = lofty::ogg::OpusFile::read_from(&mut file, lofty::config::ParseOptions::new().read_properties(false))?;
+    Ok(opus.vorbis_comments().clone())
 }
 
 /// A downloaded song that was saved without its plays (the list it came from had none).
@@ -688,42 +929,62 @@ fn retag(video_id: &str) {
 
 /// Write the lyrics tag `video_id`'s file should have, when it has something else.
 fn tag_lyrics(audio: &Path, video_id: &str, set: &LyricsSet) {
-    // Only .m4a files are tagged (title, cover and all).
-    if audio.extension().is_none_or(|e| e != "m4a") {
+    // Only .m4a and .opus files are tagged (title, cover and all).
+    if !audio.extension().is_some_and(|e| e == "m4a" || e == "opus") {
         return;
     }
-    // One write to a file at a time: a new pick and a play can both retag it. What it
-    // should hold is worked out once it's this one's turn, so a write that waited can't
-    // put back a pick or setting that a write before it already replaced.
-    static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
-    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    // What it should hold is worked out once it's this one's turn, so a write that waited
+    // can't put back a pick or setting that a write before it already replaced.
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let want = {
         let c = CHOICE.read().unwrap();
         let source = crate::lyrics::choose(&c.order, &c.pins, video_id, set);
         let shift = source.and_then(|p| c.offsets.get(&format!("{video_id}|{}", p.key()))).map_or(0, |s| (s * 1000.0).round() as i32);
         tag_text(set, source, file_lyrics(), shift)
     };
-    // Written to a copy that then takes the file's place, as a download is: a write cut
-    // short (the app quit, the disk full) leaves the song as it was, not half moved along.
-    let part = audio.with_extension("m4a.lyrics.part");
+    if let Err(e) = write_lyrics(audio, want.as_deref()) {
+        log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
+    }
+}
+
+/// Set an .m4a or .opus file's lyrics tag to `want` (none: no tag), when it holds
+/// something else. Written to a copy that then takes the file's place, as a download
+/// is: a write cut short (the app quit, the disk full) leaves the song as it was.
+fn write_lyrics(audio: &Path, want: Option<&str>) -> anyhow::Result<()> {
+    let ext = audio.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let part = audio.with_extension(format!("{ext}.lyrics.part"));
     let written = (|| -> anyhow::Result<()> {
-        let mut tag = mp4ameta::Tag::read_from_path(audio)?;
-        if tag.lyrics() == want.as_deref() {
-            return Ok(());
+        if is_opus(audio) {
+            use lofty::prelude::*;
+            let mut tag = opus_tags(audio)?;
+            if tag.get(LYRICS) == want {
+                return Ok(());
+            }
+            tag.remove(LYRICS).for_each(drop);
+            if let Some(w) = want {
+                tag.insert(LYRICS.to_owned(), w.to_owned());
+            }
+            std::fs::copy(audio, &part)?;
+            tag.save_to_path(&part, lofty::config::WriteOptions::default())?;
+        } else {
+            let mut tag = mp4ameta::Tag::read_from_path(audio)?;
+            if tag.lyrics() == want {
+                return Ok(());
+            }
+            match want {
+                Some(w) => tag.set_lyrics(w),
+                None => tag.remove_lyrics(),
+            }
+            std::fs::copy(audio, &part)?;
+            tag.write_to_path(&part)?;
         }
-        match &want {
-            Some(w) => tag.set_lyrics(w),
-            None => tag.remove_lyrics(),
-        }
-        std::fs::copy(audio, &part)?;
-        tag.write_to_path(&part)?;
         std::fs::rename(&part, audio)?;
         Ok(())
     })();
-    if let Err(e) = written {
+    if written.is_err() {
         let _ = std::fs::remove_file(&part);
-        log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
     }
+    written
 }
 
 /// What a file's lyrics tag holds: the `source`'s lyrics, as the setting says, timed
@@ -740,10 +1001,10 @@ fn tag_text(set: &LyricsSet, source: Option<Provider>, mode: FileLyrics, shift_m
 
 /// A downloaded song's audio, as a complete stream buffer for playback.
 pub fn open(video_id: &str) -> Option<Arc<Shared>> {
-    let entry = STATE.read().unwrap().index.get(video_id).cloned()?;
-    let data = std::fs::read(&entry.path).ok()?;
+    let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
+    let data = std::fs::read(&file.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, entry.duration_ms, entry.loudness_db))
+    Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
 }
 
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
@@ -766,7 +1027,13 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         (None, None) => (root, None),
     };
     std::fs::create_dir_all(&folder)?;
-    let ext = if audio.get(4..8) == Some(b"ftyp") { "m4a" } else { "webm" };
+    // Opus comes as WebM, and is saved as Ogg, which other players and tag editors take.
+    let mp4 = audio.get(4..8) == Some(b"ftyp");
+    let ogg = match mp4 {
+        true => None,
+        false => crate::opus::webm_to_ogg(audio).inspect_err(|e| log::warn!("{}: kept as WebM, not Ogg: {e:#}", t.id)).ok(),
+    };
+    let ext = if mp4 { "m4a" } else if ogg.is_some() { "opus" } else { "webm" };
     // A file already there for this song is replaced; another song's isn't.
     let mine = mine.map(|(p, _)| p);
     let stem = file_stem(t);
@@ -777,20 +1044,35 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         n += 1;
     }
     let part = path.with_extension(format!("{ext}.part"));
-    // YouTube's files say they're DASH segments ("dash" brand); as a file of its own,
-    // call it audio, which some players and Explorer go by.
-    let mut audio = audio.to_vec();
-    if audio.get(8..12) == Some(b"dash") {
-        audio[8..12].copy_from_slice(b"M4A ");
-    }
+    let audio = match ogg {
+        Some(ogg) => ogg,
+        None if mp4 => crate::m4a::unfragment(audio).unwrap_or_else(|| {
+            // YouTube's files say they're DASH segments ("dash" brand); as a file of its
+            // own, call it audio, which some players and Explorer go by.
+            let mut audio = audio.to_vec();
+            if audio.get(8..12) == Some(b"dash") {
+                log::warn!("{}: kept fragmented, laid out unlike YouTube's", t.id);
+                audio[8..12].copy_from_slice(b"M4A ");
+            }
+            audio
+        }),
+        None => audio.to_vec(),
+    };
+    // A retag of the file this replaces doesn't land between.
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     std::fs::write(&part, &audio)?;
-    if ext == "m4a"
-        && let Err(e) = tag(&part, t, cover)
-    {
-        // Untagged audio still plays; keep it.
+    let tagged = match ext {
+        "m4a" => tag(&part, t, cover),
+        "opus" => tag_opus(&part, t, cover),
+        _ => Ok(()),
+    };
+    if let Err(e) = tagged {
+        // Untagged audio still plays; keep it, as it was before a write cut short.
         log::warn!("couldn't tag {}: {e:#}", path.display());
+        std::fs::write(&part, &audio)?;
     }
     std::fs::rename(&part, &path)?;
+    drop(_writing);
     {
         let mut st = STATE.write().unwrap();
         // Saved again, it stays the song version of the videos it was already.
@@ -928,6 +1210,40 @@ fn tag(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `tag`, for an .opus file: Vorbis comments, an ARTIST each, and the cover as a picture.
+fn tag_opus(path: &Path, t: &Track, cover: Option<Vec<u8>>) -> anyhow::Result<()> {
+    use lofty::ogg::OggPictureStorage;
+    use lofty::prelude::*;
+    let mut tag = opus_tags(path)?;
+    tag.insert(TITLE.to_owned(), t.title.clone());
+    for a in &t.artists {
+        tag.push(ARTIST.to_owned(), a.name.clone());
+    }
+    if let Some(a) = t.artists.first() {
+        tag.insert(ALBUM_ARTIST.to_owned(), a.name.clone());
+    }
+    if let Some(album) = &t.album {
+        tag.insert(ALBUM.to_owned(), album.name.clone());
+    }
+    if let Some(n) = t.track_nr {
+        tag.insert(TRACK_NUMBER.to_owned(), n.to_string());
+    }
+    if t.explicit {
+        tag.insert(ADVISORY.to_owned(), "1".to_owned());
+    }
+    let mime = cover.as_ref().and_then(|c| match c.get(..4) {
+        Some([0xff, 0xd8, ..]) => Some(lofty::picture::MimeType::Jpeg),
+        Some([0x89, b'P', b'N', b'G']) => Some(lofty::picture::MimeType::Png),
+        _ => None,
+    });
+    if let (Some(c), Some(mime)) = (cover, mime) {
+        let picture = lofty::picture::Picture::unchecked(c).pic_type(lofty::picture::PictureType::CoverFront).mime_type(mime).build();
+        tag.insert_picture(picture, None)?;
+    }
+    tag.save_to_path(path, lofty::config::WriteOptions::default())?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,11 +1364,11 @@ mod tests {
     /// The only test that sets up `STATE`: saving, linking videos and what Library ›
     /// Downloads takes on, in a folder of its own.
     #[test]
-    fn saves_link_videos_and_are_taken_on() {
+    fn saved_files_are_linked_listed_and_playable() {
         let dir = std::env::temp_dir().join(format!("ytm-rs-downloads-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        init(&dir, &dir.join("music").display().to_string(), false, FileLyrics::Synced);
+        init(&dir, &dir.join("music").display().to_string(), false, FileLyrics::Synced, FileFormat::Aac, false);
         let song = |id: &str, title: &str| Track { id: id.into(), title: title.into(), ..Default::default() };
         let from = saves();
 
@@ -1105,7 +1421,6 @@ mod tests {
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert_eq!((written["c"].list.as_deref(), written["a"].list.as_deref()), (Some("PL1"), None));
         assert!(any_listed(&[song("x", "X"), song("c", "C")]) && !all_listed(&[song("x", "X"), song("c", "C")]));
-        assert_eq!(not_listed(&[song("x", "X"), song("c", "C")]).iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ["x"]);
         // A row's mark: the song itself, or a music video whose song version is downloaded.
         let video = |id: &str| Track { music_video: true, ..song(id, "V") };
         assert!(is_listed(&song("c", "C")) && is_listed(&video("vc")));
@@ -1127,6 +1442,112 @@ mod tests {
         std::fs::remove_file(save(&song("vf", "VF"), &m4a, 0, None, None, None, None).unwrap()).unwrap();
         assert_eq!(cover("vf").as_deref(), Some(&png[..]));
 
+        // Opus comes as WebM and is saved as a tagged .opus, which plays.
+        let o = save(&song("o", "O"), OPUS_WEBM, 1_010, None, Some(png.clone()), None, None).unwrap();
+        assert_eq!(o, music.join("O.opus"));
+        assert_eq!((read_tags(&o).unwrap().title.as_deref(), cover("o").as_deref()), (Some("O"), Some(&png[..])));
+        assert_eq!(open("o").map(|s| crate::stream::decoder(s, true).unwrap().count()), Some(48_480 * 2));
+
+        // Kept playlists and playback agree about a video whose song alone was saved.
+        let vc = video("vc");
+        assert!(can_play(&vc, true, false));
+        assert!(!can_play(&vc, false, false));
+        assert_eq!(playback_file(&vc.id, true, false).and_then(|f| f.song).map(|t| t.id), Some("a".into()));
+        assert!(playback_file(&vc.id, false, false).is_none());
+        assert!(open(&vc.id).is_none());
+
+        // The check keeps the picked occurrence, even when it skips a deleted file or
+        // a version the playback setting doesn't allow.
+        assert!(can_play(&song("c", "C"), true, false));
+        std::fs::remove_file(&c).unwrap();
+        let c = song("c", "C");
+        let a = song("a", "Same");
+        let tracks = vec![a.clone(), c.clone(), vc.clone(), a];
+        for (allow_song, ids) in [(true, &["a", "vc", "a"][..]), (false, &["a", "a"][..])] {
+            let result = check_playback_queue(tracks.clone(), Some(3), allow_song, false);
+            let (queue, start) = result.queue.unwrap();
+            assert_eq!(queue.iter().map(|t| t.id.as_str()).collect::<Vec<_>>(), ids);
+            assert_eq!(start, ids.len() - 1);
+            assert_eq!(result.missing, HashSet::from(["c".to_owned()]));
+        }
+        assert!(!can_play(&c, true, false));
+        assert!(check_playback_queue(tracks.clone(), Some(1), true, false).queue.is_none());
+        assert!(check_playback_queue(tracks, Some(2), false, false).queue.is_none());
+
+        save(&vc, b"not mp4", 0, None, None, None, None).unwrap();
+        for allow_song in [true, false] {
+            assert!(can_play(&vc, allow_song, false));
+            assert!(playback_file(&vc.id, allow_song, false).is_some_and(|f| f.song.is_none()));
+        }
+        assert!(open(&vc.id).is_some());
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// 1.01 s of stereo Opus in WebM, as YouTube sends it (see `opus::tests`).
+    const OPUS_WEBM: &[u8] = include_bytes!("testdata/opus.webm");
+
+    /// An Ogg file's packets after its two header packets: the audio.
+    fn ogg_audio(file: &Path) -> Vec<Vec<u8>> {
+        let mut r = ogg::reading::PacketReader::new(std::fs::File::open(file).unwrap());
+        std::iter::from_fn(|| r.read_packet().unwrap()).skip(2).map(|p| p.data).collect()
+    }
+
+    #[test]
+    fn opus_files_are_tagged_and_retagged_leaving_the_audio_as_it_is() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-opus-tags-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("song.opus");
+        std::fs::write(&file, crate::opus::webm_to_ogg(OPUS_WEBM).unwrap()).unwrap();
+        let audio = ogg_audio(&file);
+        assert_eq!(audio.len(), 51);
+
+        let link = |name: &str| Link { name: name.into(), id: None };
+        let t = Track { id: "o".into(), title: "Song".into(), artists: vec![link("A"), link("B")], album: Some(link("Album")), track_nr: Some(3), explicit: true, ..Default::default() };
+        let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 5000]].concat();
+        tag_opus(&file, &t, Some(jpeg.clone())).unwrap();
+        let tags = FileTags {
+            title: Some("Song".into()),
+            artists: vec!["A".into(), "B".into()],
+            album: Some("Album".into()),
+            track_nr: Some(3),
+            explicit: true,
+            cover: Some(jpeg),
+            lyrics: None,
+        };
+        assert_eq!(read_tags(&file).unwrap(), tags);
+        assert_eq!(opus_tags(&file).unwrap().get(ALBUM_ARTIST), Some("A"));
+        assert_eq!(ogg_audio(&file), audio);
+
+        write_lyrics(&file, Some("[00:00.50]la")).unwrap();
+        assert_eq!(read_tags(&file).unwrap(), FileTags { lyrics: Some("[00:00.50]la".into()), ..tags });
+        assert_eq!(ogg_audio(&file), audio);
+        write_lyrics(&file, None).unwrap();
+        assert_eq!(read_tags(&file).unwrap().lyrics, None);
+        assert_eq!(ogg_audio(&file), audio);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no part left");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn fragmented_downloads_are_laid_out_plain_keeping_their_date() {
+        use crate::m4a::tests::{fragmented, samples};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-unfragment-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (old, other) = (dir.join("old.m4a"), dir.join("other.webm"));
+        let data = fragmented(&[samples(10, 1), samples(10, 2)]);
+        std::fs::write(&old, &data).unwrap();
+        std::fs::write(&other, &data).unwrap();
+        let then = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+        std::fs::File::options().write(true).open(&old).unwrap().set_modified(then).unwrap();
+
+        unfragment_all(vec![old.clone(), other.clone(), dir.join("gone.m4a")]);
+        assert_eq!(std::fs::read(&old).unwrap(), crate::m4a::unfragment(&data).unwrap());
+        assert_eq!(std::fs::metadata(&old).unwrap().modified().unwrap(), then);
+        assert_eq!(std::fs::read(&other).unwrap(), data, "only .m4a files");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2, "no part left");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

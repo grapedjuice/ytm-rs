@@ -318,6 +318,58 @@ pub fn dislike(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
     paint_icon(ui, "thumbs-down", outline, center, size, color);
 }
 
+/// The heart's curve, x = 16 sin³ t, y = 13 cos t − 5 cos 2t − 2 cos 3t − cos 4t, in a box
+/// 34 units wide with its middle at 0, y flipped for the screen.
+fn heart_curve() -> &'static [[f32; 2]] {
+    static CURVE: std::sync::OnceLock<Vec<[f32; 2]>> = std::sync::OnceLock::new();
+    CURVE.get_or_init(|| {
+        (0..64)
+            .map(|i| {
+                let t = i as f32 / 64.0 * std::f32::consts::TAU;
+                let y = 13.0 * t.cos() - 5.0 * (2.0 * t).cos() - 2.0 * (3.0 * t).cos() - (4.0 * t).cos();
+                [16.0 * t.sin().powi(3), -y - 2.5]
+            })
+            .collect()
+    })
+}
+
+/// How much bigger than the heart its texture is: the outline lies on the curve, and half
+/// of it would be cut off at the widest point.
+const HEART_ROOM: f32 = 1.25;
+
+/// The heart in a texture `px` wide, its inside or its outline `line` pixels wide.
+fn heart_image(px: usize, filled: bool, line: f32) -> ColorImage {
+    let s = px as f32 / HEART_ROOM / 34.0;
+    let mut pts: Vec<[f32; 2]> = heart_curve().iter().map(|p| [p[0] * s + px as f32 / 2.0, p[1] * s + px as f32 / 2.0]).collect();
+    let polys = if filled {
+        vec![pts]
+    } else {
+        pts.push(pts[0]);
+        stroke_outline(&[pts], line)
+    };
+    let pixels = coverage(&polys, px, px).iter().map(|c| Color32::from_white_alpha((c.clamp(0.0, 1.0) * 255.0) as u8)).collect();
+    ColorImage { size: [px, px], source_size: Vec2::splat(px as f32), pixels }
+}
+
+/// The heart, its inside or its 1.7-point outline. Drawn into a texture like the icons above:
+/// as egui lines, each of its 64 pieces was smoothed on its own and the edge came out soft (#505).
+pub fn heart(ui: &Ui, center: Pos2, size: f32, filled: bool, color: Color32) {
+    let ppp = ui.ctx().pixels_per_point();
+    let side = size * HEART_ROOM;
+    // Sizes in steps of two pixels, so a growing heart doesn't make a texture every frame.
+    let px = (((side * ppp) as usize + 1) & !1).clamp(8, 320);
+    let key = egui::Id::unique(("vector-heart", filled, px, (ppp * 100.0) as u32));
+    let tex = ui.ctx().data_mut(|d| d.get_temp::<TextureHandle>(key)).unwrap_or_else(|| {
+        let tex = ui.ctx().load_texture(format!("icon-heart-{px}"), heart_image(px, filled, 1.7 * ppp), TextureOptions::LINEAR);
+        ui.ctx().data_mut(|d| d.insert_temp(key, tex.clone()));
+        tex
+    });
+    // One texel on one screen pixel: anywhere in between, the smoothing blurs the line again.
+    let min = ((center.to_vec2() * ppp - Vec2::splat(px as f32 / 2.0)).round() / ppp).to_pos2();
+    let rect = Rect::from_min_size(min, Vec2::splat(px as f32 / ppp));
+    ui.painter().image(tex.id(), rect, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), color);
+}
+
 /// Lucide's pencil (ISC, like the thumbs-down above): its body, and the line across it.
 const PENCIL: &str = "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497zm-6.174-1.812 4 4";
 
@@ -326,6 +378,10 @@ const PENCIL: &str = "M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0
 pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
     lucide(ui, PENCIL, center, size, color);
 }
+
+/// Lucide 0.460's sliders-horizontal (ISC): the player bar's speed and effects button,
+/// told apart from the equalizer's upright sliders.
+pub const SLIDERS_HORIZONTAL: &str = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4";
 
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.
 pub fn lucide(ui: &Ui, d: &'static str, center: Pos2, size: f32, color: Color32) {
@@ -408,6 +464,21 @@ mod tests {
         let cover: f32 = rasterize(&crate::preset::VectorIcon { view: [24.0, 24.0], origin: [0.0, 0.0], d: DISLIKE_HAND.into(), flip: false, stroke: 0.0 }, 24).pixels.iter().map(|p| f32::from(p.a()) / 255.0).sum();
         // A hand, not a sliver or the whole box.
         assert!((150.0..300.0).contains(&cover), "covers {cover} of 576 px");
+    }
+
+    /// The heart's outline fits in its texture with room to spare, and its line is solid
+    /// somewhere: a soft edge all the way round never reaches full cover (#505).
+    #[test]
+    fn the_heart_outline_is_whole_and_solid() {
+        for px in [18, 24, 48] {
+            let img = heart_image(px, false, 1.7);
+            let a = |x: usize, y: usize| img.pixels[y * px + x].a();
+            assert!((0..px).all(|i| a(i, 0) == 0 && a(i, px - 1) == 0 && a(0, i) == 0 && a(px - 1, i) == 0), "touches the edge at {px} px");
+            assert!(img.pixels.iter().any(|p| p.a() == 255), "no solid pixel at {px} px");
+            // The middle is empty, the inside drawn separately fills it.
+            assert_eq!(a(px / 2, px / 2), 0);
+            assert_eq!(heart_image(px, true, 1.7).pixels[px / 2 * px + px / 2].a(), 255);
+        }
     }
 
     #[test]

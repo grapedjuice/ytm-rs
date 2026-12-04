@@ -7,7 +7,7 @@ use crate::backend::{Collection, Req};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::ytm::Duplicates;
 
-use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start};
+use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start, Taken};
 use super::pages::thousands;
 use super::queue::QueueFill;
 use super::{App, Dialog};
@@ -74,9 +74,37 @@ impl App {
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates) {
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
-        // Kept downloaded: they're downloaded at once, as liked songs are.
-        self.download_kept(&playlist_id, tracks);
+        // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
+        // checked yet, they join its first check, which a check of these alone would end.
+        if self.kept_asking.contains(&playlist_id) && !self.kept_pending.contains_key(&playlist_id) {
+            self.kept_followup.entry(playlist_id.clone()).or_default().extend_from_slice(tracks);
+        } else {
+            self.download_kept(&playlist_id, tracks);
+        }
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
+    }
+
+    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
+    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
+    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
+    pub(super) fn untick(&mut self, id: String, track: &Track) {
+        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
+        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
+            Some(c) => {
+                let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
+                let taken = super::lists::taken(c, &rows);
+                c.remove_rows(&rows);
+                taken
+            }
+            None => Vec::new(),
+        };
+        let taken = if taken.is_empty() { vec![Taken::song(track.clone())] } else { taken };
+        if self.page_list() == Some(id.as_str()) {
+            self.selection.clear();
+        }
+        self.lists.edits.remove(&id, &super::undo::items(&taken));
+        self.sync_card_count(&id);
+        self.toast_undo(crate::tr!("status-removed-playlist"), super::undo::Undo::Removal { id, rows: taken });
     }
 
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of
@@ -99,11 +127,31 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
-        // Another dialog opened meanwhile stays; the answer is a toast instead.
-        match self.dialog {
-            None => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
-            Some(_) => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
+        // Another dialog opened meanwhile stays, and the mini player shows none: the answer
+        // is a toast instead. The Add to playlist dialog gives way to the question for
+        // several songs, which ones are there being the question; for one, it's ticked,
+        // and that says it's there.
+        match &self.dialog {
+            None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            Some(Dialog::PickPlaylist { tracks: picked, .. })
+                if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
+            {
+                self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
+            }
+            _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
         }
+    }
+
+    /// The listener's playlists songs can be added to, pinned ones first, that `query` matches.
+    pub(super) fn playlists_to_add_to(&self, query: &str) -> Vec<Card> {
+        let cards = self.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
+        pinned_first(&self.pinned, cards, 0..cards.len())
+            .into_iter()
+            .map(|i| &cards[i])
+            .filter(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL")))
+            .filter(|c| query.trim().is_empty() || super::find::has_words(&c.title, query))
+            .cloned()
+            .collect()
     }
 
     /// The sidebar's and Library's playlist cards ("Suko • 4 tracks") count what YouTube
@@ -188,7 +236,10 @@ impl App {
     /// counts: one from before a sign-in change or a deletion is dropped.
     pub(super) fn collection_in(&mut self, load: u64, c: Collection, more: bool) {
         let id = c.id.clone();
-        let keep = self.keep_lists();
+        let mut keep = self.keep_lists();
+        if self.wants_downloaded(&id) {
+            keep.push(id.clone());
+        }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(arrival) = self.lists.arrived(load, c, more, &keep) else { return };
         if self.page_list() == Some(id.as_str()) {
@@ -218,8 +269,11 @@ impl App {
 
     /// A playlist's next page: onto the kept copy, and onto the queue when that was played
     /// before all of it was in. An empty last one also ends a load that failed.
-    pub(super) fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool) {
-        let keep = self.keep_lists();
+    pub(super) fn collection_more(&mut self, id: String, load: u64, tracks: Vec<Track>, set_ids: Vec<Option<String>>, more: bool, failed: bool) {
+        let mut keep = self.keep_lists();
+        if self.wants_downloaded(&id) {
+            keep.push(id.clone());
+        }
         let keep: Vec<&str> = keep.iter().map(String::as_str).collect();
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
         if id == LIKED_MUSIC {
@@ -227,6 +281,9 @@ impl App {
                 self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
             }
             log::debug!("hearts: {} liked", self.liked.len());
+        }
+        if failed {
+            self.lists.load_failed(&id, load);
         }
         self.fill_queue(&id, load, page.tracks, more);
         if let Some(done) = page.done {
@@ -239,7 +296,7 @@ impl App {
     /// failed before anything came leaves its page with the retry.
     fn load_done(&mut self, id: &str, done: Done) {
         match done {
-            Done::Kept if self.keeps_downloaded(id) => self.download_all_kept(id),
+            Done::Kept if self.wants_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}
             Done::Reload(s) => self.start_load(s),
             Done::NotKept => {
@@ -260,22 +317,51 @@ impl App {
         self.logged_in && if id == LIKED_MUSIC { self.download_liked } else { self.kept_downloaded.iter().any(|k| k == id) }
     }
 
+    /// Kept downloaded, or turned on and waiting for its first download to be checked.
+    pub(super) fn wants_downloaded(&self, id: &str) -> bool {
+        self.keeps_downloaded(id) || (self.logged_in && self.kept_asking.contains(id))
+    }
+
     /// Keep playlist `id` downloaded, or stop: its songs not downloaded yet go now, and
     /// each time it loads (at launch, and when it's opened or changed), those that joined
-    /// it since. Stopping keeps what's downloaded.
+    /// it since. Stopping keeps what's downloaded. Another playlist is kept once its first
+    /// download is checked: more than 100 songs to go ask first, and Cancel leaves it not
+    /// kept, as it does when its later downloads ask.
     pub(super) fn keep_downloaded(&mut self, id: &str, on: bool) {
+        let was = self.keeps_downloaded(id);
+        self.cancel_kept_request(id);
+        self.kept_asking.remove(id);
         if id == LIKED_MUSIC {
             self.download_liked = on;
         } else {
             self.kept_downloaded.retain(|k| k != id);
             if on {
-                self.kept_downloaded.push(id.to_owned());
+                self.kept_asking.insert(id.to_owned());
             }
         }
         if on {
+            if id == LIKED_MUSIC {
+                self.toast(crate::tr!("status-kept-downloaded"));
+            }
             self.download_all_kept(id);
+        } else {
+            self.forget_offline_playlist(id);
+            if was {
+                self.toast(crate::tr!("status-not-kept-downloaded"));
+            }
         }
-        self.toast(if on { crate::tr!("status-kept-downloaded") } else { crate::tr!("status-not-kept-downloaded") });
+    }
+
+    /// A playlist turned on whose first download was checked (and confirmed) is kept now.
+    fn kept_now(&mut self, id: &str) {
+        if !self.kept_asking.remove(id) {
+            return;
+        }
+        self.kept_downloaded.push(id.to_owned());
+        if self.lists.get(id).is_some_and(|o| o.complete) {
+            self.remember_offline_playlist(id);
+        }
+        self.toast(crate::tr!("status-kept-downloaded"));
     }
 
     /// The playlists kept downloaded other than Liked Music (which loads anyway), loaded at
@@ -292,9 +378,15 @@ impl App {
     /// A list kept downloaded: its songs not downloaded yet, once all of it is in (asked
     /// for when it isn't).
     pub(super) fn download_all_kept(&mut self, id: &str) {
-        match self.lists.get(id).filter(|_| !self.receiving(id)) {
+        if !self.wants_downloaded(id) {
+            return;
+        }
+        match self.lists.get(id).filter(|o| o.complete && !self.receiving(id)) {
             Some(o) => {
                 let tracks = o.c.tracks.clone();
+                if self.keeps_downloaded(id) {
+                    self.remember_offline_playlist(id);
+                }
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),
@@ -302,27 +394,62 @@ impl App {
         }
     }
 
-    /// Download `tracks` of the list `id` kept downloaded (just liked, or all of it) as its
-    /// run: those not downloaded yet and not queued for it since launch.
+    pub(super) fn cancel_kept_request(&mut self, id: &str) {
+        if let Some(pending) = self.kept_pending.remove(id) {
+            pending.cancel();
+        }
+        self.download_confirmations.cancel_kept(id);
+        self.kept_followup.remove(id);
+    }
+
+    pub(super) fn kept_download_checked(&mut self, kept: crate::backend::KeptDownload) {
+        let id = &kept.id;
+        if self.kept_pending.get(id).is_some_and(|p| p.same(&kept))
+            && !self.download_confirmations.contains_kept(id)
+        {
+            self.kept_pending.remove(id);
+            self.kept_now(id);
+            if let Some(tracks) = self.kept_followup.remove(id) {
+                self.download_kept(id, &tracks);
+            }
+        }
+    }
+
+    /// The backend checks its queue and the files before deciding what still needs to go.
     fn download_kept(&mut self, id: &str, tracks: &[Track]) {
-        if !self.keeps_downloaded(id) {
+        if !self.wants_downloaded(id) {
             return;
         }
-        let todo: Vec<Track> = crate::downloads::not_listed(tracks).into_iter().filter(|t| self.kept_queued.insert((id.to_owned(), t.id.clone()))).collect();
-        if todo.is_empty() {
+        if tracks.is_empty() {
+            self.kept_now(id);
             return;
         }
+        if self.kept_pending.contains_key(id) {
+            self.kept_followup.entry(id.to_owned()).or_default().extend_from_slice(tracks);
+            return;
+        }
+        let mut check = self.kept_followup.remove(id).unwrap_or_default();
+        check.extend_from_slice(tracks);
+        // A song added while it waited can be in the list as well.
+        let mut seen = std::collections::HashSet::new();
+        check.retain(|t| seen.insert(t.id.clone()));
         // Its own title, as when it's downloaded from its page: the same folder, with that setting on.
         let title = match self.lists.get(id) {
             Some(o) => o.c.title.clone(),
             None if id == LIKED_MUSIC => crate::tr!("nav-liked-songs").to_owned(),
             None => String::new(),
         };
-        log::info!("download {id}, kept downloaded: {} to download", todo.len());
+        log::debug!("download {id}, kept downloaded: checking {} tracks", tracks.len());
         // Another playlist asks first when it's a large download, as from its page; the few
         // songs that join it later don't. Liked Music's setting is the asking.
         let confirmed = id == LIKED_MUSIC;
-        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(todo), confirmed });
+        self.request_kept_download(id, title, check, confirmed);
+    }
+
+    pub(super) fn request_kept_download(&mut self, id: &str, title: String, tracks: Vec<Track>, confirmed: bool) {
+        let kept = crate::backend::KeptDownload::new(id);
+        self.kept_pending.insert(id.to_owned(), kept.clone());
+        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(tracks), confirmed, kept: Some(kept) });
     }
 
     /// The kept albums and playlists not to drop for room: the page on screen and what's playing.
@@ -424,7 +551,7 @@ mod tests {
 
     #[test]
     fn pinned_playlists_come_first() {
-        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new() };
+        let card = |id: &str| Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
         let cards = [card("a"), card("b"), card("c"), card("d")];
         let pinned = ["d".to_owned(), "b".to_owned(), "gone".to_owned()];
         assert_eq!(pinned_first(&pinned, &cards, 0..4), [3, 1, 0, 2]);

@@ -350,6 +350,14 @@ settings-file-lyrics-desc = डाउनलोड किए गानों म�
 settings-file-lyrics-synced = समय के साथ
 settings-file-lyrics-plain = केवल शब्द
 settings-file-lyrics-off = कोई नहीं
+settings-file-format = फ़ाइल फ़ॉर्मैट
+settings-file-format-desc = अब से डाउनलोड होने वाले गानों के लिए। AAC लगभग हर जगह चलता है। Opus उतने ही साइज़ में थोड़ा बेहतर सुनाई देता है, पर कुछ प्लेयर और डिवाइस इसे नहीं चलाते।
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = जब गाने का Opus न हो
+settings-no-opus-desc = कुछ गाने सिर्फ़ AAC में मिलते हैं।
+settings-no-opus-aac = AAC में सेव करें
+settings-no-opus-skip = छोड़ दें
 
 ## Network
 
@@ -461,7 +469,7 @@ settings-whats-new-in = { $version } में नया क्या है
 ## About
 
 settings-about-tagline = एक तेज़, देशी YouTube Music क्लाइंट।
-settings-about-lyrics-sources = Better Lyrics API: म्यूसिक्समैच, LRCLIB, QQ, KuGou और Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou और Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics थीम स्टोर से अनुकूलित; प्रत्येक कार्ड अपने रचनाकारों को श्रेय देता है
 settings-background = पृष्ठभूमि
 settings-about-background-credit = Kawarp का एक बंदरगाह, एमआईटी © Better Lyrics

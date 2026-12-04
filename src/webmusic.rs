@@ -14,7 +14,7 @@ use reqwest::Url;
 use serde_json::{Value, json};
 use sha1::{Digest, Sha1};
 
-use crate::innertube::Stream;
+use crate::innertube::{Stream, Want};
 use crate::locale::ENGLISH;
 use crate::jsc::Solver;
 
@@ -29,8 +29,18 @@ async fn checked(resp: reqwest::Response) -> anyhow::Result<reqwest::Response> {
         return Ok(resp);
     }
     let body = resp.text().await.unwrap_or_default();
+    Err(status_error(status, &body))
+}
+
+fn status_error(status: reqwest::StatusCode, body: &str) -> anyhow::Error {
     let said: String = body.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(300).collect();
-    anyhow::bail!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+    anyhow::anyhow!("HTTP {status}{}", if said.is_empty() { String::new() } else { format!(": {said}") })
+}
+
+/// Whether an upload failed because the account already has that file: YouTube's upload
+/// server answers 409 Conflict to the same file a second time (#455).
+pub fn already_uploaded(e: &anyhow::Error) -> bool {
+    e.to_string().starts_with(&format!("HTTP {}", reqwest::StatusCode::CONFLICT))
 }
 
 /// The signed-in Google session: the youtube.com cookies the sign-in window captured,
@@ -42,6 +52,10 @@ pub struct Session {
     /// Brand channel to act as (X-Goog-PageId), when it isn't the account's own.
     #[serde(default)]
     page_id: Option<String>,
+    /// A local namespace for private playlist metadata. Cookie rotation keeps it;
+    /// a new sign-in gets its own even if it uses the same browser account slot.
+    #[serde(default)]
+    cache_id: String,
     /// The signed-in browser's visitor ID: signed-in requests carry it, as the site's do,
     /// not an anonymous visitor's.
     #[serde(default)]
@@ -84,7 +98,21 @@ const LEGACY: &str = "rustypipe_cache.json";
 
 impl Session {
     pub fn new(cookie: String, session_index: u32, page_id: Option<String>) -> Self {
-        Self { cookie, session_index, page_id, visitor_data: None, replaced: Default::default(), login: new_login() }
+        Self { cookie, session_index, page_id, cache_id: uuid::Uuid::new_v4().to_string(), visitor_data: None, replaced: Default::default(), login: new_login() }
+    }
+
+    pub fn cache_id(&self) -> &str {
+        &self.cache_id
+    }
+
+    /// Assign a persistent namespace to sessions saved before offline playlists.
+    fn add_cache_id(&mut self) -> bool {
+        if self.cache_id.is_empty() {
+            self.cache_id = uuid::Uuid::new_v4().to_string();
+            true
+        } else {
+            false
+        }
     }
 
     /// The brand channel this session acts as; `None` for the Google account's own.
@@ -99,12 +127,16 @@ impl Session {
 
     /// `None` when signed out. A session saved by an older version is carried over.
     pub fn load(data_dir: &Path) -> Option<Self> {
-        if let Some(s) = crate::vault::get(VAULT, data_dir).and_then(|b| serde_json::from_slice(&b).ok()) {
+        if let Some(mut s) = crate::vault::get(VAULT, data_dir).and_then(|b| serde_json::from_slice::<Self>(&b).ok()) {
+            if s.add_cache_id() {
+                s.save(data_dir);
+            }
             // No plain copy may outlive the move (an interrupted one, or an older version run since).
             Self::forget_plain(data_dir);
             return Some(s);
         }
-        if let Some(s) = std::fs::read(data_dir.join(FILE)).ok().and_then(|b| serde_json::from_slice::<Self>(&b).ok()) {
+        if let Some(mut s) = std::fs::read(data_dir.join(FILE)).ok().and_then(|b| serde_json::from_slice::<Self>(&b).ok()) {
+            s.add_cache_id();
             // Only delete the plain copies once the credential store has it.
             if s.save(data_dir) {
                 Self::forget_plain(data_dir);
@@ -375,15 +407,15 @@ impl Session {
         feed_of(&self.player(http, video_id, player.sts).await?)
     }
 
-    /// `opus`: Premium's Opus (774) first; otherwise AAC, which downloads save as .m4a.
-    pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, opus: bool) -> anyhow::Result<Audio> {
+    /// The stream `pick_format` takes for `want`.
+    pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, want: Want) -> anyhow::Result<Audio> {
         let player = solver.player(http).await?;
         let resp = self.player(http, video_id, player.sts).await?;
         if let Some(feed) = feed_of(&resp)? {
             return Ok(Audio::Feed(feed));
         }
         let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-        let f = pick_format(formats, opus).ok_or_else(|| anyhow::anyhow!("no audio stream in web player response"))?;
+        let f = pick_format(formats, want).ok_or_else(|| anyhow::anyhow!("no audio stream in web player response"))?;
         log::info!("web music: {video_id} itag {} ({} kbps)", f["itag"], f["bitrate"].as_u64().unwrap_or(0) / 1000);
         let size = f["contentLength"].as_str().and_then(|s| s.parse().ok()).ok_or_else(|| anyhow::anyhow!("unknown stream size"))?;
         let duration_ms = f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0);
@@ -461,10 +493,14 @@ fn feed_of(resp: &Value) -> anyhow::Result<Option<Feed>> {
 
 /// The audio format to play, best first. Premium has 774 (Opus, ~256 kbps) and 141
 /// (AAC-LC, ~256 kbps); 251 and 140 are the ~128 kbps pair. Opus sounds better at the
-/// same bitrate, but 256 kbps of either beats 128 of the other. Without `opus` it's
-/// AAC only, which downloads save as a tagged .m4a.
-fn pick_format(formats: &[Value], opus: bool) -> Option<&Value> {
-    let itags: &[u64] = if opus { &[774, 141, 251, 140, 139] } else { &[141, 140, 139] };
+/// same bitrate, but 256 kbps of either beats 128 of the other, to play. A download
+/// takes the format it's saved in first: AAC only for an .m4a, Opus first for an .opus.
+fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
+    let itags: &[u64] = match want {
+        Want::Play => &[774, 141, 251, 140, 139],
+        Want::Aac => &[141, 140, 139],
+        Want::Opus => &[774, 251, 141, 140, 139],
+    };
     itags.iter().find_map(|itag| formats.iter().find(|f| f["itag"] == *itag))
 }
 
@@ -475,6 +511,12 @@ fn is_opus(format: &Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_conflict_reads_as_already_uploaded() {
+        assert!(already_uploaded(&status_error(reqwest::StatusCode::CONFLICT, "")));
+        assert!(!already_uploaded(&status_error(reqwest::StatusCode::BAD_REQUEST, "")));
+    }
+
     use super::*;
 
     #[test]
@@ -503,21 +545,25 @@ mod tests {
     }
 
     #[test]
-    fn premium_plays_opus_first_and_downloads_stay_aac() {
+    fn premium_plays_opus_first_and_downloads_take_their_format() {
         let f = |itag: u64, mime: &str| json!({"itag": itag, "mimeType": mime});
         let (aac, opus) = ("audio/mp4; codecs=\"mp4a.40.2\"", "audio/webm; codecs=\"opus\"");
         let all = [f(140, aac), f(141, aac), f(249, opus), f(250, opus), f(251, opus), f(774, opus)];
-        let picked = |formats: &[Value], o: bool| pick_format(formats, o).map(|f| (f["itag"].as_u64().unwrap(), is_opus(f)));
-        assert_eq!(picked(&all, true), Some((774, true)));
-        assert_eq!(picked(&all, false), Some((141, false)));
-        // An account without 774 still gets 256 kbps, as AAC.
-        assert_eq!(picked(&all[..5], true), Some((141, false)));
-        // Without either 256 kbps stream: Opus 251 to play, AAC 140 to download.
+        let picked = |formats: &[Value], w: Want| pick_format(formats, w).map(|f| (f["itag"].as_u64().unwrap(), is_opus(f)));
+        assert_eq!(picked(&all, Want::Play), Some((774, true)));
+        assert_eq!(picked(&all, Want::Aac), Some((141, false)));
+        assert_eq!(picked(&all, Want::Opus), Some((774, true)));
+        // An account without 774 still plays 256 kbps, as AAC; an Opus download takes 251.
+        assert_eq!(picked(&all[..5], Want::Play), Some((141, false)));
+        assert_eq!(picked(&all[..5], Want::Opus), Some((251, true)));
+        // Without either 256 kbps stream: Opus 251 to play, AAC 140 to download as .m4a.
         let standard = [f(140, aac), f(251, opus)];
-        assert_eq!(picked(&standard, true), Some((251, true)));
-        assert_eq!(picked(&standard, false), Some((140, false)));
-        // Downloads never take Opus, even when it's all there is.
-        assert_eq!(picked(&[f(251, opus)], false), None);
+        assert_eq!(picked(&standard, Want::Play), Some((251, true)));
+        assert_eq!(picked(&standard, Want::Aac), Some((140, false)));
+        // An .m4a download never takes Opus, even when it's all there is; an .opus one
+        // takes AAC when that's all there is.
+        assert_eq!(picked(&[f(251, opus)], Want::Aac), None);
+        assert_eq!(picked(&[f(141, aac)], Want::Opus), Some((141, false)));
     }
 
     #[test]

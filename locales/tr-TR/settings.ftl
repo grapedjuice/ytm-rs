@@ -350,6 +350,14 @@ settings-file-lyrics-desc = İndirilen şarkılar, diğer çalarlar için görd�
 settings-file-lyrics-synced = Zamanlı
 settings-file-lyrics-plain = Yalnızca sözler
 settings-file-lyrics-off = Yok
+settings-file-format = Dosya biçimi
+settings-file-format-desc = Bundan sonra indirilen şarkılar için. AAC neredeyse her yerde çalar. Opus aynı boyutta biraz daha iyi duyulur, ancak bazı oynatıcılar ve cihazlar onu çalmaz.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Bir şarkının Opus'u yoksa
+settings-no-opus-desc = Bazı şarkılar yalnızca AAC olarak var.
+settings-no-opus-aac = AAC olarak kaydet
+settings-no-opus-skip = Atla
 
 ## Network
 
@@ -458,7 +466,7 @@ settings-whats-new-in = { $version }'deki yenilikler
 ## About
 
 settings-about-tagline = Hızlı, yerel bir YouTube Music istemcisi.
-settings-about-lyrics-sources = Better Lyrics API: Musixmatch, LRCLIB, QQ, KuGou ve Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou ve Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics tema mağazasından uyarlanmıştır; her kart yaratıcılarına kredi verir
 settings-background = Arkaplan
 settings-about-background-credit = Kawarp limanı, MIT © Better Lyrics

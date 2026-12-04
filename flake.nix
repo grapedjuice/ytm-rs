@@ -46,6 +46,8 @@
             dbus
             alsa-lib
           ];
+          # The shell's OpenSSL, not the copy other Linux builds compile in (Cargo.toml).
+          OPENSSL_NO_VENDOR = "1";
           LD_LIBRARY_PATH = (pkgs system).lib.makeLibraryPath (
             with (pkgs system);
             [

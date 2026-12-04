@@ -659,6 +659,10 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if com.as_ref().is_some_and(|c| c.clicked()) {
         app.np_tab = if app.np_tab == NpTab::Comments { NpTab::Art } else { NpTab::Comments };
     }
+    let rel = chip(ui, crate::tr!("player-related"), app.np_tab == NpTab::Related);
+    if rel.clicked() {
+        app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
+    }
     let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
     if up.clicked() {
         app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
@@ -675,7 +679,7 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if lyr.inner.clicked() {
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
-    focused |= up.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     (ui.min_rect().width(), focused)
 }
 
@@ -732,7 +736,7 @@ fn panel_motion(app: &App, ctx: &egui::Context, track_id: &str, no_lyrics: bool,
             }
             let want = match app.np_tab {
                 NpTab::Art => false,
-                NpTab::UpNext | NpTab::Comments => true,
+                NpTab::UpNext | NpTab::Related | NpTab::Comments => true,
                 NpTab::Lyrics => {
                     let loaded_lyrics = if no_lyrics {
                         Some(false)
@@ -932,7 +936,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     });
     // Switching between Lyrics, Up next and Comments: the old one fades out over the first 55%,
     // the new one fades in and rises into place from a third of the way.
-    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Comments, "np-tab-comments")] {
+    for (tab, key) in [(NpTab::Lyrics, "np-tab-lyrics"), (NpTab::UpNext, "np-tab-upnext"), (NpTab::Related, "np-tab-related"), (NpTab::Comments, "np-tab-comments")] {
         let w = ui.ctx().animate_bool_with_time(egui::Id::unique(key), panel_tab == tab, 0.45 * theme::speed());
         if w > 0.0 && w < 1.0 {
             ui.ctx().request_repaint();
@@ -957,6 +961,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         rui.multiply_opacity(panel_vis * vis);
         match tab {
             NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered),
+            NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),
             _ => super::shell::queue_list(app, &mut rui, "np"),
         }
@@ -1252,7 +1257,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         if round {
             ui.painter().circle_filled(c, r, theme::shade(0.22 * shown));
         } else {
-            super::shell::cover_vgradient(ui.painter(), art, cr, radius, theme::shade(0.0), theme::shade(0.42 * shown));
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), 0.0, 0.42 * shown);
         }
     }
     // Always, how far into the song it is: a hairline along the cover's bottom that rises into
@@ -1347,7 +1352,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         super::mini::toggle_mute(app, ui);
     }
     if vresp.hovered() || mute.hovered() {
-        let scroll = ui.input(|i| i.smooth_scroll_delta.y);
+        let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
             app.audio.set_volume((app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0));
         }
@@ -1479,7 +1484,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             ui.painter().rect_filled(art, cr, theme::shade(1.0 - brightness));
         }
         if let Some([from, to]) = cs.overlay_gradient {
-            super::shell::cover_vgradient(ui.painter(), art, cr, radius, theme::shade(from), theme::shade(to));
+            super::shell::picture_wash(ui.painter(), art, cr, radius, art.y_range(), from, to);
         }
     }
     if cs.opacity < 1.0 {
@@ -1707,9 +1712,10 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
 /// The video as the whole view, with Up next or Comments beside it when that's open.
 fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Track) {
     let frame = video_frame(app, ui.ctx(), track);
-    // Up next or Comments: beside the video, or under it when there's no room.
+    // Up next, Related or Comments: beside the video, or under it when there's no room.
     let comments = app.np_tab == NpTab::Comments && app.show_comments;
-    let side = app.np_tab == NpTab::UpNext || comments;
+    let related = app.np_tab == NpTab::Related;
+    let side = app.np_tab == NpTab::UpNext || related || comments;
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
     let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
@@ -1782,6 +1788,9 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         q.set_clip_rect(r.intersect(ui.clip_rect()));
         if comments {
             super::comments::panel(app, &mut q);
+        } else if related {
+            let now = q.ctx().input(|i| i.time);
+            super::related::panel(app, &mut q, now);
         } else {
             super::shell::queue_list(app, &mut q, "np");
         }
@@ -2039,7 +2048,7 @@ fn video_line_pill(app: &App, ui: &Ui, picture: Rect) {
     let Some((id, set)) = app.lyrics.as_ref() else { return };
     let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
     // As the lyrics panel has it: what's audible, on the listener's timing.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let t = ((pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word)) * 1000.0) as i32;
     let pill = |size: Vec2| {
         let r = Rect::from_center_size(pos2(picture.center().x, picture.bottom() - 34.0), size + vec2(24.0, 12.0));
@@ -2370,7 +2379,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     let centered = narrow;
     let playing = app.playing();
     // Audible position: the device plays what the player hands it a buffer later.
-    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.latency().as_secs_f64();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
     let t = pos - app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word);
     let (roman, trans) = decorations(app.show_roman, app.show_trans, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
@@ -2402,7 +2411,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     app.lyric_view = view;
     if let Some(s) = out.seek {
         // The line's time on the player's clock: `t` above, the other way round.
-        let at = s + app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word) + app.audio.status.latency().as_secs_f64();
+        let at = s + app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
         app.actions.push(Action::Seek(at.max(0.0) as f32));
     }
     if out.animating && !app.window_hidden {
@@ -2553,14 +2562,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Kept short: the song's first actions as icons, the lyrics sources behind one row.
         widgets::menu_body(ui, 256.0);
-        let liked = app.heard_liked();
-        let asked = app.actions.len();
-        widgets::song_action_icons(ui, track, liked, &mut app.actions);
-        if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
-            && let Some(rating) = app.heard_like_action(!liked)
-        {
-            app.actions[asked + index] = rating;
-        }
+        heard_action_icons(app, ui, track);
         menu_divider(ui);
         if lyrics {
             lyric_options(app, ui);
@@ -2575,9 +2577,22 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             sleep_row(app, ui);
             menu_divider(ui);
         }
-        widgets::song_actions_rest(ui, track, &mut app.actions);
+        widgets::song_actions_rest(ui, track, None, &mut app.actions);
     });
     open
+}
+
+/// The song's first actions as icons, for what's heard: its like goes to the song version
+/// standing in for a music video too, as the player's heart does.
+pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::model::Track) {
+    let liked = app.heard_liked();
+    let asked = app.actions.len();
+    widgets::song_action_icons(ui, track, liked, &mut app.actions);
+    if let Some(index) = app.actions[asked..].iter().position(|action| matches!(action, Action::Like(..)))
+        && let Some(rating) = app.heard_like_action(!liked)
+    {
+        app.actions[asked + index] = rating;
+    }
 }
 
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.
@@ -2589,7 +2604,7 @@ fn sleep_row(app: &mut App, ui: &mut Ui) {
         Some(Sleep::At(at)) => minutes(at.saturating_duration_since(Instant::now()).as_secs().div_ceil(60)),
     };
     let mut pick = None;
-    submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, true, |ui| {
+    submenu_row(ui, crate::tr!("player-sleep-timer"), &left, None, None, true, |ui| {
         widgets::menu_body(ui, 200.0);
         if widgets::menu_choice(ui, crate::tr!("player-sleep-off"), app.sleep.is_none()) {
             pick = Some(None);
@@ -2616,8 +2631,9 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     let n = available.len();
     let mut pick = None;
     // One row, the source shown on it; the others open beside the menu.
-    let label = if n > 1 { crate::tr!("player-lyrics-source") } else { crate::tr!("player-only-lyrics-source") };
-    submenu_row(ui, label, shown.name(), Some(sync_color(shown.sync())), n > 1, |ui| {
+    // With only one, the row says so in its tip, so the label stays short.
+    let tip = (n == 1).then(|| crate::tr!("player-only-lyrics-source"));
+    submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
         widgets::menu_body(ui, 300.0);
         for p in &available {
             if source_row(ui, p.name(), p.sync(), *p == shown) {
@@ -2655,8 +2671,9 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
 }
 
 /// A row naming something and what it's at (`value`, after `dot` when there is one); when
-/// `opens`, an arrow, and `contents` beside the menu on hover or click.
-fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, opens: bool, contents: impl FnOnce(&mut Ui)) {
+/// `opens`, an arrow, and `contents` beside the menu on hover or click. The value keeps up
+/// to half the row and the label what's left, each cut short (full text on hover) to fit.
+fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip: Option<&str>, opens: bool, contents: impl FnOnce(&mut Ui)) {
     let (row, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), if opens { Sense::click() } else { Sense::hover() });
     let resp = named(resp, label);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(resp.id));
@@ -2664,10 +2681,24 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, open
     if h > 0.0 {
         ui.painter().rect_filled(row, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
     let arrow = if opens { 22.0 } else { 0.0 };
     let value_g = widgets::galley(ui, value, theme::regular(13.0), theme::text_dim(), row.width() * 0.5);
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
+    let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
+    let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
+    let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
+    match tip {
+        // Over the label only, so the value keeps its own tip; laid out like the app's text,
+        // so right-to-left languages read in order.
+        Some(t) => {
+            ui.painter().galley(label_pos, label_g, theme::text());
+            let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
+            ui.interact(area, resp.id.with("tip"), Sense::hover()).on_hover_ui(|ui| {
+                ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
+            });
+        }
+        None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
+    }
     if let Some(c) = dot {
         ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
     }
@@ -2725,7 +2756,9 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
     let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
-    ui.painter().circle_filled(knob, 7.0, Color32::WHITE);
+    // On a pale accent a white knob would vanish into its track (as in Settings' toggles).
+    let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
+    ui.painter().circle_filled(knob, 7.0, if pale && t >= 0.5 { Color32::from_gray(24) } else { Color32::WHITE });
 }
 
 /// A small icon button (24 × 24).

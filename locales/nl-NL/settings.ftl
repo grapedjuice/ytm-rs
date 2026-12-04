@@ -350,6 +350,14 @@ settings-file-lyrics-desc = Gedownloade nummers bevatten de songtekst die je zie
 settings-file-lyrics-synced = Gesynchroniseerd
 settings-file-lyrics-plain = Alleen tekst
 settings-file-lyrics-off = Geen
+settings-file-format = Bestandsformaat
+settings-file-format-desc = Voor nummers die je vanaf nu downloadt. AAC speelt bijna overal af. Opus klinkt bij dezelfde grootte iets beter, maar sommige spelers en apparaten spelen het niet af.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Als een nummer geen Opus heeft
+settings-no-opus-desc = Een paar nummers zijn er alleen als AAC.
+settings-no-opus-aac = Opslaan als AAC
+settings-no-opus-skip = Overslaan
 
 ## Network
 
@@ -461,7 +469,7 @@ settings-whats-new-in = Nieuw in { $version }
 ## About
 
 settings-about-tagline = Een snelle, native client voor YouTube Music.
-settings-about-lyrics-sources = Better Lyrics-API: Musixmatch, LRCLIB, QQ, KuGou en Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics-API: LRCLIB, QQ, KuGou en Better Lyrics TTML
 settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op elke kaart staan de makers.
 settings-background = Achtergrond
 settings-about-background-credit = Een port van Kawarp, MIT © Better Lyrics

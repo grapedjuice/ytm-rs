@@ -166,7 +166,6 @@ settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, juga da
 settings-speed = Kecepatan
 settings-keep-pitch = Jaga nada
 settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
-settings-speed-pitch = Kecepatan dan nada
 settings-transpose = Transposisi
 settings-transpose-desc = Menaikkan atau menurunkan nada per semitone dengan kecepatan tetap. 12 adalah satu oktaf.
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
@@ -417,6 +416,14 @@ settings-file-lyrics-desc = Lagu yang diunduh membawa lirik yang kamu lihat untu
 settings-file-lyrics-synced = Tersinkron
 settings-file-lyrics-plain = Teks saja
 settings-file-lyrics-off = Tidak ada
+settings-file-format = Format file
+settings-file-format-desc = Untuk lagu yang diunduh mulai sekarang. AAC bisa diputar hampir di mana saja. Opus terdengar sedikit lebih baik dengan ukuran yang sama, tetapi beberapa pemutar dan perangkat tidak bisa memutarnya.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Jika lagu tidak punya Opus
+settings-no-opus-desc = Beberapa lagu hanya ada dalam AAC.
+settings-no-opus-aac = Simpan sebagai AAC
+settings-no-opus-skip = Lewati
 
 
 ## Network
@@ -547,7 +554,7 @@ settings-whats-new-in = Yang baru di { $version }
 ## About
 
 settings-about-tagline = Klien YouTube Music native yang cepat dan ringan.
-settings-about-lyrics-sources = API lirik: Musixmatch, LRCLIB, QQ, KuGou, dan Better Lyrics TTML
+settings-about-lyrics-sources = API lirik: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
 settings-about-themes-credit = Diadaptasi dari toko tema Better Lyrics; tiap kartu mencantumkan pembuatnya
 settings-background = Latar belakang
 settings-about-background-credit = Port dari Kawarp, MIT © Better Lyrics

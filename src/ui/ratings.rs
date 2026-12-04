@@ -684,8 +684,11 @@ mod tests {
                     played = widgets::track_row(ui, &track, &opts, &mut acts).clicked();
                 });
                 output.textures_delta.clear();
+                // The heart is a texture of its own, the thumbs-down another.
+                let textures = ctx.tex_manager();
                 let heart = output.shapes.iter().any(|s| {
-                    matches!(&s.shape, Shape::LineSegment { points, .. } if points.iter().all(|p| p.distance(slot) < 10.0))
+                    matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds().center().distance(slot) < 1.0
+                        && textures.read().meta(m.texture_id).is_some_and(|m| m.name.starts_with("icon-heart")))
                 });
                 (slot, row_middle, heart, played, acts)
             };

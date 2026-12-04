@@ -32,7 +32,7 @@ esac
 
 pacman -Syu --noconfirm --needed \
   base-devel git rust pkgconf clang cmake nasm \
-  openssl alsa-lib gtk3 webkit2gtk-4.1 \
+  perl alsa-lib gtk3 webkit2gtk-4.1 \
   libayatana-appindicator dbus zstd
 
 # makepkg refuses to run as root. Use the checkout's UID so its build
@@ -50,13 +50,14 @@ pkgrel=1
 pkgdesc='Native YouTube Music client'
 arch=('x86_64')
 url='https://github.com/grapedjuice/ytm-rs'
-license=('GPL-3.0-only')
-# The libraries it links. The tray's appindicator is loaded at run time.
-# libssl.so and libcrypto.so: makepkg turns them into the major version the app was
-# linked against here (libssl.so=4-64), so pacman refuses the package on a system with
-# an older OpenSSL instead of installing one that can't start (#331).
+license=('GPL-3.0-only' 'Apache-2.0')
+# The libraries it links. The tray's appindicator is loaded at run time, and so are the
+# window's libraries: GTK brings Wayland's, EGL and most of X11's, but not
+# libxkbcommon-x11, without which the app can't open on X11 (webkit2gtk-4.1's
+# GStreamer plugins happen to bring it today).
+# OpenSSL is built into the app (#496), so it doesn't depend on the system's (#331).
 # desktop-file-utils builds the MIME cache that `ytm-rs://` links are found through.
-depends=('alsa-lib' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'dbus' 'openssl' 'libssl.so' 'libcrypto.so' 'desktop-file-utils')
+depends=('alsa-lib' 'gtk3' 'webkit2gtk-4.1' 'libayatana-appindicator' 'libxkbcommon-x11' 'dbus' 'desktop-file-utils')
 optdepends=('libpulse: Recognize song, through its parec')
 options=('!debug')
 
@@ -75,6 +76,8 @@ package() {
     "$pkgdir/usr/share/icons/hicolor/256x256/apps/ytm-rs.png"
   install -Dm644 /src/LICENSE \
     "$pkgdir/usr/share/licenses/ytm-rs/LICENSE"
+  install -Dm644 /src/linux/LICENSE-openssl.txt \
+    "$pkgdir/usr/share/licenses/ytm-rs/LICENSE-openssl.txt"
 }
 PKGBUILD
 

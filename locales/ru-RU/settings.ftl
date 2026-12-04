@@ -350,6 +350,14 @@ settings-file-lyrics-desc = Скачанные треки содержат те�
 settings-file-lyrics-synced = С таймингом
 settings-file-lyrics-plain = Только текст
 settings-file-lyrics-off = Нет
+settings-file-format = Формат файла
+settings-file-format-desc = Для треков, которые вы скачаете с этого момента. AAC воспроизводится почти везде. Opus звучит немного лучше при том же размере, но некоторые плееры и устройства его не воспроизводят.
+settings-file-format-aac = AAC (.m4a)
+settings-file-format-opus = Opus (.opus)
+settings-no-opus = Если у трека нет Opus
+settings-no-opus-desc = Некоторые треки есть только в AAC.
+settings-no-opus-aac = Сохранить в AAC
+settings-no-opus-skip = Пропустить
 
 ## Network
 
@@ -463,7 +471,7 @@ settings-whats-new-in = Что нового в { $version }
 ## About
 
 settings-about-tagline = Быстрый нативный клиент для YouTube Music.
-settings-about-lyrics-sources = API Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou и Better Lyrics TTML
+settings-about-lyrics-sources = API Better Lyrics: LRCLIB, QQ, KuGou и Better Lyrics TTML
 settings-about-themes-credit = Адаптировано из магазина тем Better Lyrics. Авторы указаны на карточках тем.
 settings-background = Фон
 settings-about-background-credit = Порт Kawarp, MIT © Better Lyrics

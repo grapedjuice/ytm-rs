@@ -4,12 +4,14 @@
 #[macro_use]
 mod i18n;
 mod appicon;
+mod autostart;
 mod fullscreen;
 mod hls;
 mod proxy;
 mod renderer;
 mod rtss;
 mod airplay;
+mod chromecast;
 mod art;
 mod audio;
 mod awake;
@@ -38,6 +40,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod m4a;
 mod media;
 mod model;
 mod node;
@@ -189,6 +192,11 @@ fn run(
         .with_icon(appicon::get(appicon::load(&data_dir())).icon_data().expect("bundled icons are valid PNGs"));
     if background {
         viewport = viewport.with_position([-4000.0, 0.0]).with_inner_size([1920.0, 1057.0]).with_active(false).with_taskbar(false);
+    }
+    // Started at sign-in: open without taking focus from whatever the user opened first,
+    // also for the moment a start minimized or in the tray shows before it goes there.
+    if autostart::launched() {
+        viewport = viewport.with_active(false);
     }
     let renderer = renderer::init(&data_dir());
     // Both, so each settles this run's choice.

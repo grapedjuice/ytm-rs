@@ -10,12 +10,16 @@ const SIZES = [
   ['size: XXL', Infinity],
 ];
 
-// Lines nobody reviews by hand: lockfiles, translations synced from Crowdin
-// (en-US is written by hand, so it counts), and the site's vendored scripts.
-function skipped(path) {
+const TRANSLATIONS = 'area: translations';
+
+function isTranslatedLocale(path) {
+  return /^locales\/(?!en-US\/)[^/]+\//.test(path);
+}
+
+function skipped(path, translationsOnly) {
   return (
     /(^|\/)(Cargo|flake)\.lock$/.test(path) ||
-    (path.startsWith('locales/') && !path.startsWith('locales/en-US/')) ||
+    (!translationsOnly && isTranslatedLocale(path)) ||
     path.startsWith('site/vendor/')
   );
 }
@@ -25,14 +29,22 @@ module.exports = async ({ github, context }) => {
   const number = context.payload.pull_request.number;
 
   const files = await github.paginate(github.rest.pulls.listFiles, { ...repo, pull_number: number, per_page: 100 });
+  // Match the translations-only rule in labeler.yml, including edits to the guide.
+  const translationsOnly = files.length > 0 && files.every(({ filename }) =>
+    isTranslatedLocale(filename) || filename === 'TRANSLATING.md'
+  );
   const lines = files
-    .filter(({ filename }) => !skipped(filename))
+    .filter(({ filename }) => !skipped(filename, translationsOnly))
     .reduce((sum, { additions, deletions }) => sum + additions + deletions, 0);
   const [wanted] = SIZES.find(([, maximum]) => lines <= maximum);
 
   const issue = { ...repo, issue_number: number };
-  const { data: labels } = await github.rest.issues.listLabelsOnIssue(issue);
+  const { data: labels } = await github.rest.issues.listLabelsOnIssue({ ...issue, per_page: 100 });
   const current = new Set(labels.map(({ name }) => name));
+  // The labeler preserves manual area labels. Translations must stop matching when code is added.
+  if (!translationsOnly && current.has(TRANSLATIONS)) {
+    await github.rest.issues.removeLabel({ ...issue, name: TRANSLATIONS });
+  }
   for (const [name] of SIZES) {
     if (name !== wanted && current.has(name)) {
       await github.rest.issues.removeLabel({ ...issue, name });

@@ -2841,7 +2841,13 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
         let ppp = ctx.pixels_per_point();
         let area = crate::fullscreen::work_area()
             .map_or(egui::Rect::from_min_size(egui::Pos2::ZERO, monitor), |r| egui::Rect::from_min_max(r.min / ppp, r.max / ppp));
-        let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(area.size() * 0.9).max(min);
+        let Some(size) = reset_size(area, min) else {
+            // Even the minimum doesn't fit this monitor (a small one, zoomed in): grown, it
+            // would reach onto the next one. Still tiny and on it, it's maximized there.
+            log::info!("window {outer:?} is below the minimum size, which doesn't fit {area:?}; maximizing");
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+            return;
+        };
         log::info!("window {outer:?} is below the minimum size; resetting to {size:?} in {area:?}");
         // Moved first: grown where it was, it could reach onto the next monitor and take
         // that one's scale before the move (in points) is converted.
@@ -2853,6 +2859,13 @@ fn fit_window_to_monitor(ctx: &egui::Context) {
         log::info!("window {outer:?} exceeds monitor {monitor:?}; maximizing");
         ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
     }
+}
+
+/// The size a too-small window starts over at on a monitor's work `area`, or `None` when
+/// even the `min`imum doesn't fit there.
+fn reset_size(area: egui::Rect, min: egui::Vec2) -> Option<egui::Vec2> {
+    let size = egui::Vec2::from(crate::DEFAULT_SIZE).min(area.size() * 0.9).max(min);
+    (size.x <= area.width() && size.y <= area.height()).then_some(size)
 }
 
 /// The corner of a window of `size` in the middle of `area` (a monitor's, placed on the
@@ -3020,7 +3033,7 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{centered_in, too_big};
+    use super::{centered_in, reset_size, too_big};
     use egui::{Rect, pos2, vec2};
 
     #[test]
@@ -3037,6 +3050,16 @@ mod window_tests {
         assert_eq!(centered_in(Rect::from_min_size(pos2(0.0, 1080.0), vec2(1920.0, 1040.0)), size), pos2(360.0, 1210.0));
         // A monitor smaller than the window: its corner stays on that monitor.
         assert_eq!(centered_in(Rect::from_min_size(pos2(-1024.0, 0.0), vec2(1024.0, 728.0)), size), pos2(-1024.0, 0.0));
+    }
+
+    #[test]
+    fn a_window_reset_fits_its_monitor_or_maximizes() {
+        let min = vec2(760.0, 480.0);
+        assert_eq!(reset_size(Rect::from_min_size(pos2(2560.0, 192.0), vec2(1920.0, 1032.0)), min), Some(vec2(1200.0, 780.0)));
+        // A small monitor: the minimum, which still fits.
+        assert_eq!(reset_size(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 560.0)), min), Some(vec2(760.0, 504.0)));
+        // A 720x1280 portrait one at 200%: 360 points wide, so not even the minimum fits.
+        assert_eq!(reset_size(Rect::from_min_size(pos2(-360.0, 150.0), vec2(360.0, 620.0)), min), None);
     }
 
     #[test]

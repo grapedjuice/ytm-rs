@@ -109,10 +109,11 @@ openssl = { version = "0.10", features = ["vendored"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # The login Keychain for the sign-ins.
 keyring = { version = "3.6.3", features = ["apple-native"] }
-# The window's traffic lights on the app's own top row (ui/titlebar.rs).
+# The window's traffic lights on the app's own top row (ui/titlebar.rs), and the menu bar
+# and Dock icon (macos.rs).
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Recognize song: recording what plays (capture.rs). Newer than rodio's own cpal, for its

@@ -39,6 +39,8 @@ mod listenbrainz;
 mod locale;
 mod lyrics;
 mod lyrics_cache;
+#[cfg(target_os = "macos")]
+mod macos;
 mod m4a;
 mod media;
 mod model;
@@ -297,6 +299,9 @@ fn main() -> eframe::Result {
             {
                 ui::set_titlebar_view(h.ns_view.as_ptr());
             }
+            // Settings… (⌘,), Close (⌘W), Quit and the Dock icon (see `macos`).
+            #[cfg(target_os = "macos")]
+            macos::install(wake);
             let media = media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake);
 
             if let Some(rs) = &cc.wgpu_render_state {

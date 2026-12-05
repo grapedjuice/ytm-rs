@@ -104,16 +104,20 @@ button { font: inherit; color: inherit; }
 @media (max-width: 860px) { .nav__links { display: none; } }
 .gh-pill__count:empty { display: none; }
 .nav__brand, .nav__actions > * { flex-shrink: 0; }
-@media (max-width: 420px) {
+/* The bar collapses step by step as room runs out (widths leave room for larger system text):
+   the Star label, then the Discord label, then the brand name, then the Discord pill. */
+@media (max-width: 640px) {
   .nav { gap: 8px; padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
-  .gh-pill__label { display: none; }
   .nav__actions { gap: 6px; }
   .nav__brand { gap: 8px; font-size: 17px; }
   .gh-pill { gap: 6px; padding: 0 10px; }
   .gh-pill__count { padding-left: 6px; }
   .nav .btn--sm { padding: 0 12px; }
+  .nav__actions .gh-pill:not(.nav__discord) .gh-pill__label { display: none; }
 }
-@media (max-width: 359px) { .nav__discord { display: none; } }
+@media (max-width: 520px) { .nav__discord .gh-pill__label { display: none; } }
+@media (max-width: 420px) { .nav__brand span { display: none; } }
+@media (max-width: 319px) { .nav__discord { display: none; } }
 
 /* ---------- hero ---------- */
 .hero { position: relative; padding: 140px var(--gutter) 0; isolation: isolate; }

@@ -2112,11 +2112,12 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
         recognize::tick(self, ctx);
-        // Frame pacing: idle costs nothing. The background drifts slowly, so ~15 fps
-        // reads as smooth on pages; the now-playing view and a page showing the playing
-        // row's bars run at 30 fps, and the synced lyrics ask for 60 while they animate
-        // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
-        // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
+        // Frame pacing: idle costs nothing. While a song plays, every page and the
+        // now-playing view run at ~30 fps so the seekbar glides; a page showing the
+        // playing row's bars runs at 60, and the synced lyrics ask for 60 while they
+        // animate (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at
+        // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
+        // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
@@ -2128,9 +2129,12 @@ impl eframe::App for App {
         } else if playing && widgets::equalizer_shown(ctx) {
             // The playing row's bars need a steady, full rate to read as smooth.
             pace::repaint_after(ctx, Duration::from_millis(16));
-        } else if playing && self.anim_bg && !self.flat_bg && shell::pages_bg_moves(self.look()) {
-            pace::repaint_after(ctx, Duration::from_millis(66));
-        } else if playing || self.buffering {
+        } else if playing {
+            // The progress line and the time glide with the extrapolated position
+            // (`position_smooth`), which needs a frame to show each step: at 4 fps it stepped.
+            // A line a few pixels a second needs no more than the now-playing view's 30.
+            pace::repaint_after(ctx, Duration::from_millis(33));
+        } else if self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
         }
     }

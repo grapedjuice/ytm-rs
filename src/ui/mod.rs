@@ -476,6 +476,8 @@ pub struct App {
     /// progress and its outcome.
     listenbrainz_user: Option<String>,
     listenbrainz_token: String,
+    /// The server typed in Settings; starts as the connected one, so a reconnect keeps it.
+    listenbrainz_server: String,
     listenbrainz_busy: Arc<AtomicBool>,
     listenbrainz_result: Arc<std::sync::Mutex<Option<Result<String, String>>>>,
     /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
@@ -1112,6 +1114,7 @@ impl App {
             listened_at: 0,
             listenbrainz_user: crate::listenbrainz::user(),
             listenbrainz_token: String::new(),
+            listenbrainz_server: crate::listenbrainz::server().unwrap_or_default(),
             listenbrainz_busy: Default::default(),
             listenbrainz_result: Default::default(),
             queue_checked: None,

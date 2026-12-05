@@ -15,6 +15,8 @@
 //! The card's top row has a lyrics button: its body then shows only the line being sung,
 //! with the same word-by-word look as Now playing. The cover is the card's play/pause.
 
+mod swipe;
+
 use std::time::Duration;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2};
@@ -479,6 +481,7 @@ pub enum Layout {
 }
 
 pub struct Mini {
+    swipe: swipe::Swipe,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
@@ -579,6 +582,7 @@ pub struct Mini {
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         Mini {
+            swipe: Default::default(),
             on: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),

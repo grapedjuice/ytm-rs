@@ -101,7 +101,7 @@ button { font: inherit; color: inherit; }
 }
 .gh-pill:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.3); }
 .gh-pill__count { padding-left: 8px; border-left: 1px solid var(--line-2); font-variant-numeric: tabular-nums; color: var(--ink); }
-@media (max-width: 860px) { .nav__links { display: none; } }
+@media (max-width: 860px) { .nav__links { display: none; } .nav__links + .nav__actions { margin-left: auto; } }
 .gh-pill__count:empty { display: none; }
 .nav__brand, .nav__actions > * { flex-shrink: 0; }
 /* The bar collapses step by step as room runs out (widths leave room for larger system text):
@@ -120,7 +120,7 @@ button { font: inherit; color: inherit; }
 @media (max-width: 319px) { .nav__discord { display: none; } }
 
 /* ---------- hero ---------- */
-.hero { position: relative; padding: 140px var(--gutter) 0; isolation: isolate; }
+.hero { position: relative; padding: 140px var(--gutter) 0; isolation: isolate; overflow-x: clip; }
 .hero__bg {
   position: absolute; inset: 0 0 auto 0; height: min(1100px, 130vh); width: 100%; z-index: -2;
   -webkit-mask-image: linear-gradient(#000 55%, transparent);
@@ -141,6 +141,7 @@ button { font: inherit; color: inherit; }
   font-size: 13px; font-weight: 500; color: var(--ink); text-decoration: none;
   transition: border-color 0.2s, background-color 0.2s;
 }
+.chip[hidden] { display: inline-flex; visibility: hidden; } /* keeps its room until a release is known, so nothing jumps */
 .chip:hover { border-color: rgba(255, 255, 255, 0.32); background: rgba(10, 4, 4, 0.5); }
 .chip__dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.18); }
 .chip__sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }

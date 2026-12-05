@@ -521,9 +521,25 @@ void main(){
     $$("[data-os-label]").forEach((el) => (el.textContent = `Download for ${name}`));
     $$(`[data-os="${os}"]`).forEach((el) => el.classList.add("is-yours"));
   }
+  // The last release we saw (tag and date) is shown at once; with nothing saved the version, date and
+  // "is out" chip stay hidden until the fetch lands, and stay hidden if it fails.
+  const showRelease = (tag, published) => {
+    if (!tag) return;
+    $$("[data-version]").forEach((el) => (el.textContent = tag));
+    const d = published ? new Date(published) : null;
+    const date = d && !isNaN(d) ? d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
+    $$("[data-date]").forEach((el) => (el.textContent = date));
+    $$("[data-date-wrap]").forEach((el) => (el.hidden = !date));
+    $$("[data-rel]").forEach((el) => (el.hidden = false));
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("ytmrs-release-seen") || "null");
+    if (saved && typeof saved.tag === "string") showRelease(saved.tag, saved.at);
+  } catch {}
   cached("ytmrs-release", `https://api.github.com/repos/${REPO}/releases/latest`).then((rel) => {
     if (!rel || !rel.tag_name) return;
-    $$("[data-version]").forEach((el) => (el.textContent = rel.tag_name));
+    showRelease(rel.tag_name, rel.published_at);
+    try { localStorage.setItem("ytmrs-release-seen", JSON.stringify({ tag: rel.tag_name, at: rel.published_at || null })); } catch {}
     const assets = rel.assets || [];
     const find = (re) => assets.find((a) => re.test(a.name));
     const builds = {
@@ -544,9 +560,5 @@ void main(){
       if (os === "windows" && h.architecture === "arm") show("windows", builds.windows.arm);
       if (os === "macos" && h.architecture === "x86") show("macos", builds.macos.x86);
     }).catch(() => {});
-    if (rel.published_at) {
-      const d = new Date(rel.published_at);
-      $$("[data-date]").forEach((el) => (el.textContent = d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })));
-    }
   }).catch(() => {});
 })();

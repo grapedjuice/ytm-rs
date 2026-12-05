@@ -141,6 +141,18 @@ impl App {
                 super::jam::reorder(self);
                 self.play_current();
             }
+            // Autoplay off: a song clicked plays on its own, with no similar songs after it
+            // (#648). Its Radio button and Start radio still put a radio in the queue's place.
+            Action::Open(Target::Song(t)) if !self.autoplay => {
+                if self.playing_song().is(&t.id) {
+                    return;
+                }
+                self.queue_source = None;
+                // A radio still on its way was for the queue this replaces, even if its
+                // song comes back.
+                self.radio_pending = None;
+                self.play_for_radio(t);
+            }
             Action::Open(Target::Song(t)) | Action::Radio(t) => self.start_radio(t, None),
             Action::Mix(first, mix) => self.start_radio(first, Some(mix)),
             Action::Open(Target::Album(id)) => self.go(Page::Album(id)),
@@ -210,6 +222,8 @@ impl App {
                     self.prefetch_next();
                 }
             }
+            // Settings › Music videos › Show music videos: the default for new plays, not
+            // the switch's choice for this one.
             Action::ToggleVideo => {
                 self.show_video = !self.show_video;
                 // Its song is playing: a video only stays in time with its own audio. A
@@ -219,15 +233,18 @@ impl App {
                 } else if !self.show_video && self.current().is_some_and(|t| t.music_video) && self.play_songs && !self.jam.active() {
                     self.play_song_version();
                 }
+                // Set here, it speaks for this play too; an earlier switch choice gives way.
+                self.video_choice = None;
             }
-            // Picked on a song's switch, Video or Song sticks for videos too, as their own
-            // switch does.
+            // The Song/Video switch, on a song's music video or a music video itself. The
+            // choice is for this play only: the setting stays as it was.
             Action::SongVideo(video) => {
-                self.show_video = video;
-                if video {
+                if video == self.current().is_some_and(Track::has_video) {
+                    self.play_listed_upload();
+                } else if video {
                     self.play_music_video();
                 } else {
-                    self.play_listed_upload();
+                    self.play_song_version();
                 }
             }
             Action::Seek(secs) => {
@@ -408,6 +425,7 @@ impl App {
                 };
                 self.dialog = Some(Dialog::SongInfo { track: t, credits });
             }
+            Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {
                     self.dialog = Some(Dialog::ConfirmDeleteUpload { entity, title: t.title });
@@ -421,22 +439,6 @@ impl App {
             Action::SaveCollection(id, save) => {
                 if self.logged_in { self.backend.request(Req::SaveCollection { id, save }); }
                 else { self.toast(crate::tr!("status-sign-in-save")); }
-            }
-            Action::SaveAlbum(id, save) => {
-                if !self.logged_in {
-                    self.toast(crate::tr!("status-sign-in-save"));
-                } else if let Some(save_id) = self.opened(&id).and_then(|o| o.c.save_id.clone()) {
-                    self.backend.request(Req::SaveCollection { id: save_id, save });
-                } else {
-                    self.backend.request(Req::SaveAlbum { id, save });
-                }
-            }
-            Action::SaveSong(video_id, save) => {
-                if self.logged_in {
-                    self.backend.request(Req::SaveSong { video_id, save });
-                } else {
-                    self.toast(crate::tr!("status-sign-in-save"));
-                }
             }
             Action::Subscribe(on) => {
                 if !self.logged_in {
@@ -460,7 +462,7 @@ impl App {
                     }
                 }
                 self.home_mood = params.is_some();
-                self.backend.request(Req::Home(params));
+                self.request_home(params);
             }
             Action::OpenNowPlaying(open) => {
                 if self.current().is_some() {

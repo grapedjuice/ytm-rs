@@ -735,6 +735,14 @@ pub fn menu_row_radius() -> f32 {
     crate::preset::active().app.menu_look.row_radius.map_or_else(menu_item_radius, |r| r.clamp(0.0, 32.0))
 }
 
+/// A corner that is `px` in the default theme, scaled to this theme's menus, so boxes
+/// with no radius setting of their own still look as round or square as the rest.
+pub fn corner(px: f32) -> f32 {
+    /// The default theme's menu radius, which these fixed corners were drawn against.
+    const BASE: f32 = 14.0;
+    (px * menu_radius() as f32 / BASE).round().clamp(0.0, 32.0)
+}
+
 /// Strength of card hover zoom/lift.
 pub fn hover_k() -> f32 {
     crate::preset::active().app.hover.clamp(0.0, 2.5)

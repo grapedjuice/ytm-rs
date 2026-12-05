@@ -66,6 +66,10 @@ struct Member {
     /// Set once we've processed this socket's departure.
     #[serde(default)]
     gone: bool,
+    /// The host's latest playhead. Ticks arrive every few seconds, so they live
+    /// here (attachments survive hibernation) instead of costing a storage write each.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tick: Option<Value>,
 }
 
 #[durable_object]
@@ -126,6 +130,7 @@ impl DurableObject for Room {
             tokens: BURST,
             last: now,
             gone: false,
+            tick: None,
         };
         // First one in (or back into an emptied room) hosts.
         if members.is_empty() {
@@ -142,11 +147,17 @@ impl DurableObject for Room {
         let mut list = member_list(&members);
         list.push(json!({ "id": me.id, "name": me.name }));
         let stored = |s: Option<String>| s.and_then(|s| serde_json::from_str::<Value>(&s).ok());
+        // The newest tick any member holds; the one saved with the last state if none does.
+        let latest = |m: &&(WebSocket, Member)| m.1.tick.as_ref().and_then(|t| t["ts"].as_u64());
+        let tick = members.iter().max_by_key(latest).and_then(|(_, m)| m.tick.clone());
         send(&ws, &json!({
             "t": "welcome", "you": me.id, "host": meta.host, "control": meta.control, "queue": !meta.no_queue,
             "members": list, "now": now as u64,
             "state": stored(storage.get("state").await?),
-            "tick": stored(storage.get("tick").await?),
+            "tick": match tick {
+                Some(t) => Some(t),
+                None => stored(storage.get("tick").await?),
+            },
         }));
         // The newcomer already has the list in its welcome.
         let update = json!({ "t": "members", "host": meta.host, "members": list });
@@ -204,6 +215,8 @@ impl DurableObject for Room {
                 let tick = json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 });
                 storage.put("state", serde_json::to_string(&m)?).await?;
                 storage.put("tick", tick.to_string()).await?;
+                me.tick = Some(tick);
+                ws.serialize_attachment(&me)?;
                 m.insert("t".into(), "state".into());
                 self.broadcast(&Value::Object(m), Some(&ws));
             }
@@ -212,7 +225,8 @@ impl DurableObject for Room {
                     return error(&ws, "bad", "malformed tick");
                 }
                 m.insert("ts".into(), (now as u64).into());
-                storage.put("tick", serde_json::to_string(&m)?).await?;
+                me.tick = Some(json!({ "vid": m["vid"], "pos": m["pos"], "playing": m["playing"], "ts": now as u64 }));
+                ws.serialize_attachment(&me)?;
                 m.insert("t".into(), "tick".into());
                 self.broadcast(&Value::Object(m), Some(&ws));
             }
@@ -357,6 +371,10 @@ impl Room {
 
         let storage = self.state.storage();
         let Some(mut meta) = storage.get::<Meta>("meta").await? else { return Ok(()) };
+        if let Some(tick) = &me.tick {
+            // The playhead lives on the socket, so save it for whoever joins next.
+            storage.put("tick", tick.to_string()).await?;
+        }
         let rest = self.members(Some(ws));
         self.report("leave", rest.len()).await;
         if rest.is_empty() {
@@ -417,7 +435,8 @@ fn is_num(v: Option<&Value>) -> bool {
 
 fn valid_tick(m: &Map<String, Value>) -> bool {
     m.get("vid").and_then(Value::as_str).is_some_and(|v| v.is_empty() || is_video_id(v))
-        && is_num(m.get("pos"))
+        // Within what a WebSocket attachment can hold (JS safe integers).
+        && m.get("pos").and_then(Value::as_f64).is_some_and(|p| p.abs() <= 9_007_199_254_740_991.0)
         && m.get("playing").is_some_and(Value::is_boolean)
 }
 

@@ -321,9 +321,6 @@ impl App {
     /// An album or playlist load ended. One that changed meanwhile loads again; one that
     /// failed before anything came leaves its page with the retry.
     fn load_done(&mut self, id: &str, done: Done) {
-        if id == LIBRARY_SONGS && matches!(done, Done::Kept) && self.lists.get(id).is_some_and(|o| o.complete) {
-            self.song_library.clear();
-        }
         match done {
             Done::Kept if self.wants_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}

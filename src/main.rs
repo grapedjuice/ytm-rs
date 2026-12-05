@@ -23,6 +23,8 @@ mod canvas;
 mod deeplink;
 mod destination;
 mod discord;
+#[cfg(target_os = "macos")]
+mod dock_icon;
 mod downloads;
 mod hotkeys;
 mod images;
@@ -38,6 +40,7 @@ mod link;
 mod listenbrainz;
 mod locale;
 mod lyrics;
+mod lyrics_cache;
 mod m4a;
 mod media;
 mod model;

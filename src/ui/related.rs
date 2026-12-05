@@ -87,7 +87,6 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
         }
         Load::Ready => {
             let rows = Rows::new(app, now);
-            let saved = super::Saved::new(app.logged_in, app.library.as_ref(), app.lists.get(super::LIBRARY_SONGS), &app.song_library);
             let mut picked = None;
             egui::ScrollArea::vertical().id_salt(("np-related", &video)).auto_shrink(false).show(ui, |ui| {
                 for (i, s) in app.related.shelves.iter().enumerate() {
@@ -100,7 +99,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                             }
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
                             for t in tracks {
-                                let o = rows.opts(&app.liked, saved.song(&t.id), t, None, false);
+                                let o = rows.opts(&app.liked, t, None, false);
                                 if widgets::track_row(ui, t, &o, &mut app.actions).clicked() {
                                     picked = Some(Track::clone(t));
                                 }
@@ -118,7 +117,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                     ui.spacing_mut().item_spacing.x = 14.0;
                                     for c in cards {
                                         let is_liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
-                                        widgets::card(ui, c, CARD, is_liked, None, saved.card(c), &mut app.actions);
+                                        widgets::card(ui, c, CARD, is_liked, None, &mut app.actions);
                                     }
                                 });
                                 ui.add_space(4.0);

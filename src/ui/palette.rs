@@ -420,7 +420,7 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     }
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.1);
     if s > 0.0 {
-        ui.painter().rect_filled(rect, 8.0, theme::glass(0.10 * s));
+        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.10 * s));
     }
     let mid = rect.center().y;
     let at = pos2(rect.left() + 20.0, mid);

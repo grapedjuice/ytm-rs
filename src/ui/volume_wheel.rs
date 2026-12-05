@@ -13,8 +13,9 @@ use egui::{Event, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase};
 use super::App;
 use super::wheel::{NOTCH_PX, PAUSE, TOUCHPAD_SCALE};
 
-/// How much a point of scroll moves the volume: as over the volume slider, about 12% a notch.
-const PER_PX: f32 = 1.0 / 600.0;
+/// How much a point of scroll moves the volume, here and over every volume control: 5% a
+/// notch, so the wheel can set it finely.
+pub(super) const PER_PX: f32 = 0.05 / NOTCH_PX;
 
 /// A cover pointed at: its rect, and for a round one its centre and radius.
 #[derive(Clone, Copy)]
@@ -181,10 +182,10 @@ mod tests {
     }
 
     #[test]
-    fn a_notch_on_the_cover_moves_the_volume_as_over_the_slider() {
+    fn a_notch_on_the_cover_moves_the_volume_5_percent_as_over_the_slider() {
         let mut w = VolumeWheel::default();
         let (v, left) = frame(&mut w, vec![notch(1.0), notch(1.0)], 1.0, IN);
-        assert!(close(v, 2.0 * NOTCH) && left.is_empty(), "{v} {left:?}");
+        assert!(close(v, 0.10) && left.is_empty(), "{v} {left:?}");
         let (v, _) = frame(&mut w, vec![notch(-1.0)], 1.05, IN);
         assert!(close(v, -NOTCH), "{v}");
     }

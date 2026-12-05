@@ -50,6 +50,10 @@ pub struct Setup {
     /// The song being matched on the search page (its place in the review); cleared on
     /// leaving search.
     pub picking: Option<usize>,
+    /// The query a Search button here opened, searched signed out: the account's search
+    /// leaves some songs out entirely ("People-Vultures King Gizzard & The Lizard
+    /// Wizard" lists only the band's other songs). Cleared on leaving search.
+    pub signed_out_query: Option<String>,
     /// The review is open; until then the song list stays up so the matches can be looked over.
     reviewing: bool,
 }
@@ -109,7 +113,7 @@ fn dim(ui: &mut Ui, text: &str) {
 fn tag(ui: &Ui, right: egui::Pos2, text: &str, fill: Color32) -> f32 {
     let g = widgets::galley(ui, text, theme::bold(10.5), theme::text(), 200.0);
     let rect = Rect::from_min_size(pos2(right.x - g.size().x - 14.0, right.y - 10.0), vec2(g.size().x + 14.0, 20.0));
-    ui.painter().rect_filled(rect, 5.0, fill);
+    ui.painter().rect_filled(rect, theme::corner(5.0), fill);
     ui.painter().galley(rect.center() - g.size() / 2.0, g, theme::text());
     rect.left()
 }
@@ -311,7 +315,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
                 dim(ui, crate::tr!("transfer-paste-link"));
                 ui.add_space(6.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-                ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
+                ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
                 let inner = rect.shrink2(vec2(14.0, 4.0));
                 let edit = ui.put(
                     inner,
@@ -431,13 +435,13 @@ fn source_row(app: &mut App, ui: &mut Ui, e: &Entry, selected: bool, accent: Col
     let resp = named(resp, &e.name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
-    ui.painter().rect_filled(rect, 12.0, theme::glass(0.04 * h + 0.06 * s));
+    ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(0.04 * h + 0.06 * s));
     if s > 0.0 {
-        ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.5, theme::with_alpha(accent, s)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.5, theme::with_alpha(accent, s)), egui::StrokeKind::Inside);
     }
     let img = Rect::from_min_size(pos2(rect.left() + 10.0, rect.center().y - 24.0), vec2(48.0, 48.0));
     if e.source == Source::Liked {
-        ui.painter().rect_filled(img, 8.0, Color32::from_rgb(80, 56, 200));
+        ui.painter().rect_filled(img, theme::corner(8.0), Color32::from_rgb(80, 56, 200));
         widgets::heart(ui, img.center(), 22.0, 1.0, Color32::WHITE, Color32::WHITE);
     } else {
         paint_cover(ui, img, &spotify_thumbs(&e.art), 8.0, 1.0);
@@ -525,7 +529,7 @@ fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color
             let resp = named(resp, title).on_hover_cursor(egui::CursorIcon::PointingHand);
             let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), app.xfer.to_liked == to_liked, 0.15);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-            ui.painter().rect_filled(rect, 10.0, theme::glass(0.03 * h + 0.05 * on));
+            ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.03 * h + 0.05 * on));
             radio(ui, pos2(rect.left() + 18.0, rect.center().y), on, accent);
             let x = rect.left() + 38.0;
             text_at(ui, pos2(x, rect.top() + 11.0), title, theme::semibold(14.5), theme::text(), rect.width() - 46.0);
@@ -546,7 +550,7 @@ fn destination(app: &mut App, ui: &mut Ui, chosen: Option<&Entry>, accent: Color
     dim(ui, crate::tr!("dialog-name"));
     ui.add_space(6.0);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
-    ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08));
     let inner = rect.shrink2(vec2(14.0, 4.0));
     ui.put(
         inner,
@@ -794,9 +798,9 @@ fn stat_row(ui: &mut Ui, stats: &[(String, &str, bool)], accent: Color32) {
         ui.spacing_mut().item_spacing.x = gap;
         for (value, label, ring) in stats {
             let (rect, _) = ui.allocate_exact_size(vec2(w, 66.0), Sense::hover());
-            ui.painter().rect_filled(rect, 12.0, theme::glass_panel(0.06));
+            ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass_panel(0.06));
             if *ring {
-                ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
             }
             ui.painter().text(pos2(rect.left() + 16.0, rect.top() + 12.0), Align2::LEFT_TOP, value, theme::bold(22.0), theme::text());
             text_at(ui, pos2(rect.left() + 16.0, rect.top() + 41.0), label, theme::regular(12.5), theme::text_dim(), w - 24.0);
@@ -832,7 +836,7 @@ fn song_row(ui: &mut Ui, i: usize, sp: &Track, result: &Search, accent: Color32,
     let (num, spx, arrow, ytx, status) = columns(rect);
     let half = arrow - spx - 12.0;
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 8.0, theme::glass(0.04));
+        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.04));
     }
     ui.painter().text(pos2(num, rect.center().y), Align2::LEFT_CENTER, fmt_n(i + 1), theme::regular(12.5), theme::text_faint());
     let img = Rect::from_min_size(pos2(spx, rect.center().y - 19.0), vec2(38.0, 38.0));
@@ -988,7 +992,7 @@ fn review(app: &mut App, ui: &mut Ui) {
                             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::click());
                             let resp = named(resp, &t.name).on_hover_cursor(egui::CursorIcon::PointingHand);
                             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
-                            ui.painter().rect_filled(rect, 8.0, theme::glass(if on { 0.08 } else { 0.04 * h }));
+                            ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(if on { 0.08 } else { 0.04 * h }));
                             let img = Rect::from_min_size(pos2(rect.left() + 6.0, rect.center().y - 17.0), vec2(34.0, 34.0));
                             paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
                             let mw = if mark.is_empty() { 0.0 } else { 54.0 };
@@ -1112,6 +1116,7 @@ fn review(app: &mut App, ui: &mut Ui) {
         // The search page picks for this song until it's left.
         app.xfer.picking = Some(at);
         app.xfer.pick = None;
+        app.xfer.signed_out_query = Some(query.clone());
         app.actions.push(Action::Go(Page::Search(query)));
         return;
     }
@@ -1210,9 +1215,9 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     let resp = named(resp, &t.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
-    ui.painter().rect_filled(rect, 10.0, theme::glass(0.04 * h + 0.05 * s));
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.04 * h + 0.05 * s));
     if s > 0.0 {
-        ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.5, theme::with_alpha(accent, s)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(rect, theme::corner(10.0), egui::Stroke::new(1.5, theme::with_alpha(accent, s)), egui::StrokeKind::Inside);
     }
     radio(ui, pos2(rect.left() + 20.0, rect.center().y), s, accent);
     let img = Rect::from_min_size(pos2(rect.left() + 40.0, rect.center().y - 20.0), vec2(40.0, 40.0));
@@ -1277,7 +1282,7 @@ fn done(app: &mut App, ui: &mut Ui) {
     ui.horizontal(|ui| {
         let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
         if job.dest == Dest::Liked {
-            ui.painter().rect_filled(img, 10.0, Color32::from_rgb(80, 56, 200));
+            ui.painter().rect_filled(img, theme::corner(10.0), Color32::from_rgb(80, 56, 200));
             widgets::heart(ui, img.center(), 48.0, 1.0, Color32::WHITE, Color32::WHITE);
         } else {
             paint_cover(ui, img, &cover, 10.0, 1.0);
@@ -1358,6 +1363,7 @@ fn done(app: &mut App, ui: &mut Ui) {
         app.toast(crate::tr!("transfer-list-copied"));
     }
     if let Some(q) = search {
+        app.xfer.signed_out_query = Some(q.clone());
         app.actions.push(Action::Go(Page::Search(q)));
     }
     if open {
@@ -1480,8 +1486,8 @@ pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon
         resp = resp.on_hover_text(crate::tr!("transfer-sidebar-review-tip"));
     }
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    ui.painter().rect_filled(rect, 12.0, theme::glass(0.06 + 0.04 * h));
-    ui.painter().rect_stroke(rect, 12.0, egui::Stroke::new(1.0, theme::glass(0.10)), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(0.06 + 0.04 * h));
+    ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.0, theme::glass(0.10)), egui::StrokeKind::Inside);
     let b = Rect::from_center_size(pos2(rect.left() + icon_x, rect.top() + 22.0), vec2(20.0, 20.0));
     badge(ui, b);
     if fade > 0.0 {

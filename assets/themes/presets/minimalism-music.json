@@ -5,7 +5,7 @@
     "notacoderlols"
   ],
   "blurb": "An Apple Music-inspired look: very large SF Pro lyrics, sung lines that vanish, a flat 75% for the lines ahead and a still, dimmed blurred cover behind.",
-  "source": "Better Lyrics: notacoderlols/Minimalisic-Music 1.0.0",
+  "source": "Better Lyrics: notacoderlols/Minimalisic-Music 1.0.1",
   "background": {
     "mode": "cover_static",
     "np_dim": 0.5
@@ -109,6 +109,7 @@
       0.4
     ],
     "video_lyrics": true,
+    "video_radius": 10,
     "video_panel_frac": [0.6, 0.6],
     "no_lyrics_text": "You'll have to guess the lyrics for this one.",
     "no_lyrics": {

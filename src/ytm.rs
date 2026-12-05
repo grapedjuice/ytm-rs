@@ -2618,8 +2618,12 @@ fn list_item(r: &Value) -> Option<Track> {
                 }
             }
             match kind {
-                Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL") if !artists.iter().any(|a| a.name == name) => {
-                    artists.push(Link { name: name.to_owned(), id })
+                Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL") => {
+                    if let Some(known) = artists.iter_mut().find(|artist| artist.name == name && artist.id.is_none()) {
+                        known.id = id;
+                    } else if !artists.iter().any(|artist| artist.name == name && artist.id == id) {
+                        artists.push(Link { name: name.to_owned(), id });
+                    }
                 }
                 Some("MUSIC_PAGE_TYPE_ALBUM") => album = Some(Link { name: name.to_owned(), id }),
                 // Search rows put the length in the text ("Artist • Album • 3:22").
@@ -3529,6 +3533,31 @@ mod tests {
             }}]}}}}],
             "secondaryContents": {"sectionListRenderer": {"contents": [{"musicShelfRenderer": {"contents": rows}}]}}
         }}})
+    }
+
+    #[test]
+    fn album_track_keeps_each_artist_profile() {
+        let mut page = album_page(&[("song", "Collaboration", "MUSIC_VIDEO_TYPE_ATV")]);
+        let track = &mut page["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]
+            ["sectionListRenderer"]["contents"][0]["musicShelfRenderer"]["contents"][0]
+            ["musicResponsiveListItemRenderer"];
+        let column = |runs: Value| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+        let artist = |name: &str, id: &str| json!({
+            "text": name,
+            "navigationEndpoint": {"browseEndpoint": {
+                "browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}
+            }}
+        });
+        let columns = track["flexColumns"].as_array_mut().unwrap();
+        columns.push(column(json!([artist("Lead", "UC_lead"), {"text": " & "}, {"text": "Guest"}])));
+        columns.push(column(json!([artist("Guest", "UC_guest")])));
+
+        let (album, _) = parse_album(&page, "MPREb_test").unwrap();
+        let profiles: Vec<_> = album.tracks[0].artists.iter()
+            .map(|artist| (artist.name.as_str(), artist.id.as_deref()))
+            .collect();
+        assert_eq!(profiles, [("Lead", Some("UC_lead")), ("Guest", Some("UC_guest"))]);
     }
 
     /// The Android VR client's album queue (trimmed from a real answer, November 2026).

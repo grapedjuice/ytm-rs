@@ -45,6 +45,13 @@ settings-not-signed-in = Not signed in
 settings-not-signed-in-desc = Sign in to get your home feed, library and likes.
 settings-sign-in-with-google = Sign in with Google
 settings-sign-in-finish = Finish signing in in the window that opened.
+settings-sign-in-with-cookies = Sign in with cookies
+settings-sign-in-with-cookies-desc = Paste the Cookie header from music.youtube.com in your browser.
+settings-paste-cookies = Paste cookies
+settings-open-in-browser = Open in browser
+settings-cookie-instructions = Open music.youtube.com in your browser, press F12 → Network → reload, click any request, and copy the Cookie header.
+settings-cookie-hint = Cookie header (SAPISID=…; SID=…)
+settings-sign-in = Sign in
 settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
 settings-channel-not-during-transfer = Not while a transfer runs

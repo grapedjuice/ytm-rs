@@ -32,11 +32,16 @@ fn has_stand_in(playing_as: bool, song_on_show: bool) -> bool {
     playing_as || song_on_show
 }
 
+/// Whether a track has a song version to play in its place: "Songs not videos" allows one,
+/// it's a music video, and not in a jam, which plays the host's exact upload.
+fn has_song_version(play_songs: bool, music_video: bool, jam: bool) -> bool {
+    play_songs && !jam && music_video
+}
+
 /// Whether a track plays as its song version: the switch chose Song, or the setting asks
-/// for songs, and "Songs not videos" allows one. Not in a jam, which plays the host's
-/// exact upload.
+/// for songs, and it has one.
 fn as_song_version(play_songs: bool, setting: bool, choice: Option<bool>, music_video: bool, jam: bool) -> bool {
-    play_songs && !jam && music_video && !video_on(setting, choice)
+    has_song_version(play_songs, music_video, jam) && !video_on(setting, choice)
 }
 
 /// Whether Now playing shows the Song/Video switch: a music video keeps its own; a song
@@ -583,11 +588,12 @@ impl App {
 
     /// From its video to its song version, at about the same place.
     pub(super) fn play_song_version(&mut self) {
-        // "Songs not videos" off, or no song version to play: nothing to switch to.
-        if !self.play_songs || !self.current().is_some_and(|t| t.music_video) {
+        self.choose_video(false);
+        // No song version to play (a liked video, "Songs not videos" off, a jam): Song just
+        // hides the video, and the audio goes on.
+        if !has_song_version(self.play_songs, self.current().is_some_and(|t| t.music_video), self.jam.active()) {
             return;
         }
-        self.choose_video(false);
         let at = self.audio.status.position();
         if self.playing() || self.buffering {
             self.start_current(at, false, Start::Swap);
@@ -1156,7 +1162,7 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_stand_in, shows_video_switch, video_on};
+    use super::{as_song_version, has_song_version, has_stand_in, shows_video_switch, video_on};
 
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video
     /// behind.
@@ -1181,6 +1187,22 @@ mod tests {
         assert!(video_on(false, Some(true)));
         assert!(!as_song_version(true, false, Some(true), true, false));
         assert!(shows_video_switch(songs_only(true, false, false), Some(true), true, false, false, false));
+    }
+
+    #[test]
+    fn song_on_a_video_with_no_song_version_hides_the_video() {
+        // A plain video upload, a music video with "Songs not videos" off, and one in a jam
+        // have nothing to swap to: Song only records the choice (the setting stays on), the
+        // video is hidden and the switch shows Song.
+        for (play_songs, music_video, jam) in [(true, false, false), (false, true, false), (true, true, true)] {
+            assert!(!has_song_version(play_songs, music_video, jam));
+            assert!(!video_on(true, Some(false)));
+            assert!(!as_song_version(play_songs, true, Some(false), music_video, jam));
+        }
+        // A music video with a song version does swap.
+        assert!(has_song_version(true, true, false));
+        // Video again shows it.
+        assert!(video_on(true, Some(true)));
     }
 
     #[test]

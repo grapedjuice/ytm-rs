@@ -1,16 +1,17 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="no-js">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>ytm-rs: a fast, native YouTube Music desktop app for Windows, macOS and Linux</title>
-<meta name="description" content="ytm-rs is a free, open-source YouTube Music desktop client written in Rust for Windows, macOS and Linux. An 11 MB download with word-by-word synced lyrics, romanization, 30 themes and no Electron.">
+<meta name="description" content="ytm-rs is a free, open-source YouTube Music desktop client written in Rust for Windows, macOS and Linux. A 14 MB download with word-by-word synced lyrics, romanization, 30 themes and no Electron.">
 <meta name="keywords" content="YouTube Music desktop app, YouTube Music client, YouTube Music Windows, YouTube Music Mac, YouTube Music Linux, native YouTube Music player, Rust music player, egui, synced lyrics, romanized lyrics, Electron alternative, open source">
 <link rel="canonical" href="https://grapedjuice.github.io/ytm-rs/">
 <meta name="robots" content="index, follow, max-image-preview:large">
 <meta name="author" content="grapedjuice">
 <meta name="theme-color" content="#0b0707">
 <meta name="color-scheme" content="dark">
+<script>document.documentElement.className="js"</script>
 
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="ytm-rs">
@@ -52,7 +53,6 @@
       "applicationCategory": "MultimediaApplication",
       "applicationSubCategory": "Music player",
       "operatingSystem": "Windows, macOS, Linux",
-      "softwareVersion": "0.3.0",
       "url": "https://grapedjuice.github.io/ytm-rs/",
       "downloadUrl": "https://github.com/grapedjuice/ytm-rs/releases/latest",
       "installUrl": "https://github.com/grapedjuice/ytm-rs/releases/latest",
@@ -87,7 +87,7 @@
         { "@type": "Question", "name": "Is ytm-rs free?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. ytm-rs is free and open source under the GPL-3.0 license. There are no ads, accounts or paid tiers in the app itself." } },
         { "@type": "Question", "name": "Is ytm-rs an official YouTube Music app?", "acceptedAnswer": { "@type": "Answer", "text": "No. ytm-rs is an unofficial client built by an independent developer. It talks to the same services music.youtube.com uses, so changes on YouTube's side can occasionally affect playback, sign-in or lyrics." } },
         { "@type": "Question", "name": "Do I need YouTube Premium to use ytm-rs?", "acceptedAnswer": { "@type": "Answer", "text": "No. You can browse, search and play without signing in. Signing in unlocks your home feed, library, likes and history. If your account has Premium, Premium-only songs play natively and everything plays at 256 kbps." } },
-        { "@type": "Question", "name": "Does ytm-rs run on macOS or Linux?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and a Linux build with a one-line installer. Each platform also has a portable download." } },
+        { "@type": "Question", "name": "Does ytm-rs run on macOS or Linux?", "acceptedAnswer": { "@type": "Answer", "text": "Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and Linux builds: a one-line installer, .deb, .rpm, Arch package and AppImage. Each platform also has a portable download." } },
         { "@type": "Question", "name": "Where do the synced lyrics come from?", "acceptedAnswer": { "@type": "Answer", "text": "Synced lyrics come from every source the Better Lyrics extension uses, including Better Lyrics, Unison and LRCLib. If one has nothing for a song, the next takes over. Romanization and translations for Japanese, Korean, Chinese and other non-Latin lyrics come from the lyrics when they include them, otherwise from Unison or Google Translate." } },
         { "@type": "Question", "name": "How does ytm-rs update?", "acceptedAnswer": { "@type": "Answer", "text": "The installed app checks GitHub for new releases, downloads them in the background and installs when you close it. You can also restart to update right away, or turn updates off in Settings." } }
       ]
@@ -143,7 +143,7 @@
       <span class="kline"><span class="kw">without</span> <span class="kw">the</span> <span class="kw">browser.</span></span>
     </h1>
     <p class="hero__sub">
-      ytm-rs is a native YouTube Music app for Windows, macOS and Linux, written in Rust. Word-by-word synced lyrics, romanization and 30 themes in an 11&nbsp;MB download that draws nothing at all when you aren't looking.
+      ytm-rs is a native YouTube Music app for Windows, macOS and Linux, written in Rust. Word-by-word synced lyrics, romanization and 30 themes in a 14&nbsp;MB download that draws nothing at all when you aren't looking.
     </p>
     <div class="hero__cta">
       <a class="btn btn--primary btn--lg" href="#download" data-dl>
@@ -168,10 +168,10 @@
 <!-- ============ STATS ============ -->
 <section class="stats" aria-label="By the numbers">
   <div class="stats__grid">
-    <div class="stat"><span class="stat__num"><b data-tick="11">0</b><small>MB</small></span><span class="stat__label">download</span></div>
-    <div class="stat"><span class="stat__num"><b data-tick="130" data-prefix="~">0</b><small>MB</small></span><span class="stat__label">memory while playing</span></div>
+    <div class="stat"><span class="stat__num"><b data-tick="14">14</b><small>MB</small></span><span class="stat__label">download</span></div>
+    <div class="stat"><span class="stat__num"><b data-tick="130" data-prefix="~">~130</b><small>MB</small></span><span class="stat__label">memory while playing</span></div>
     <div class="stat"><span class="stat__num"><b data-tick="0">0</b><small>fps</small></span><span class="stat__label">drawn when idle</span></div>
-    <div class="stat"><span class="stat__num"><b data-tick="27">0</b></span><span class="stat__label">community themes</span></div>
+    <div class="stat"><span class="stat__num"><b data-tick="27">27</b></span><span class="stat__label">community themes</span></div>
   </div>
   <p class="stats__note">Measured with v0.3.0 on Windows 11: private memory with a song playing, and frames drawn with the window idle.</p>
 </section>
@@ -198,7 +198,7 @@
     <article class="card" data-glow>
       <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 4v11m0 0-5-5m5 5 5-5M4 20h16"/></svg></span>
       <h3>Downloads for offline</h3>
-      <p>Save any song as a tagged .m4a with its cover art, at the best quality your account gets. Downloaded songs play from the file, even offline.</p>
+      <p>Save any song as a tagged .m4a or .opus file with its cover art, at the best quality your account gets. Downloaded songs play from the file, even offline.</p>
     </article>
     <article class="card" data-glow>
       <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 16V4m0 0-5 5m5-5 5 5M4 20h16"/></svg></span>
@@ -214,6 +214,21 @@
       <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.34-5.66M20 4v4h-4"/></svg></span>
       <h3>Updates itself</h3>
       <p>New versions download in the background and install when you close the app, with release notes written by a person.</p>
+    </article>
+    <article class="card" data-glow>
+      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 17H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1h-1M12 14l5 6H7z"/></svg></span>
+      <h3>Play on your speakers</h3>
+      <p>Play through AirPlay and Chromecast speakers on your network.</p>
+    </article>
+    <article class="card" data-glow>
+      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="12" y="11" width="7" height="6" rx="1"/></svg></span>
+      <h3>A mini player</h3>
+      <p>A small player with lyrics, for when you want music without the full window.</p>
+    </article>
+    <article class="card" data-glow>
+      <span class="card__icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 7h10M18 7h2M4 17h2M10 17h10M14 4v6M6 14v6"/></svg></span>
+      <h3>Reverb, transpose, A-B repeat</h3>
+      <p>Add reverb from a small room to a big hall, change the key beside the speed, or loop any stretch of a song.</p>
     </article>
   </div>
 
@@ -525,7 +540,7 @@
   <div class="section__head">
     <p class="eyebrow">Under the hood</p>
     <h2 id="engine-title">No Chromium anywhere in the player.</h2>
-    <p class="lede">The interface is <a href="https://github.com/emilk/egui" rel="noopener">egui</a> on OpenGL. Audio is <a href="https://github.com/RustAudio/rodio" rel="noopener">rodio</a> and Symphonia. Browsing goes straight to YouTube Music's own internal API. It all compiles into a single executable of about 20&nbsp;MB.</p>
+    <p class="lede">The interface is <a href="https://github.com/emilk/egui" rel="noopener">egui</a> on OpenGL. Audio is <a href="https://github.com/RustAudio/rodio" rel="noopener">rodio</a> and Symphonia. Browsing goes straight to YouTube Music's own internal API. It all compiles into a single native executable.</p>
   </div>
 
   <div class="beams" data-beams>
@@ -604,7 +619,7 @@
       <a class="platform" href="https://github.com/grapedjuice/ytm-rs/releases/latest" data-os="linux" rel="noopener">
         <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M12 2c-1.9 0-3.2 1.7-3.2 4.1 0 1.2.3 2.1-.4 3.3-.8 1.4-2.6 3.6-2.6 6.3 0 .7.1 1.3.4 1.9-.8.4-1.9.8-1.9 1.8 0 1.3 1.9 1.4 3.6 2 1.1.4 1.9.6 2.6.1.3-.2.6-.3 1.5-.3s1.2.1 1.5.3c.7.5 1.5.3 2.6-.1 1.7-.6 3.6-.7 3.6-2 0-1-1.1-1.4-1.9-1.8.3-.6.4-1.2.4-1.9 0-2.7-1.8-4.9-2.6-6.3-.7-1.2-.4-2.1-.4-3.3C15.2 3.7 13.9 2 12 2zm-1.4 4.2c.4 0 .7.5.7 1s-.3 1-.7 1-.7-.5-.7-1 .3-1 .7-1zm2.8 0c.4 0 .7.5.7 1s-.3 1-.7 1-.7-.5-.7-1 .3-1 .7-1zM12 9c.9 0 2 .6 2 1s-1.1 1-2 1-2-.6-2-1 1.1-1 2-1z"/></svg>
         <b>Linux</b>
-        <small><span data-size="linux">x86_64</span> · one-line install</small>
+        <small>x86_64 · .deb, .rpm, Arch, AppImage</small>
       </a>
     </div>
     <p class="dl__small">Every platform also has a portable download. ytm-rs updates itself on all of them. <a href="https://github.com/grapedjuice/ytm-rs/releases/latest" rel="noopener">All downloads</a></p>
@@ -627,7 +642,7 @@
     <details open><summary>Is ytm-rs free?</summary><div class="faq__a"><p>Yes. ytm-rs is free and open source under the GPL-3.0 license. The app has no ads, accounts or paid tiers of its own.</p></div></details>
     <details><summary>Is it an official YouTube Music app?</summary><div class="faq__a"><p>No. ytm-rs is an unofficial client built by an independent developer. It talks to the same services music.youtube.com uses, so changes on YouTube's side can occasionally affect playback, sign-in or lyrics.</p></div></details>
     <details><summary>Do I need YouTube Premium?</summary><div class="faq__a"><p>No. You can browse, search and play without signing in. Signing in unlocks your home feed, library, likes and history. If your account has Premium, Premium-only songs play natively and everything plays at 256 kbps.</p></div></details>
-    <details><summary>Does it run on macOS or Linux?</summary><div class="faq__a"><p>Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and a Linux build with a one-line installer. Each platform also has a portable download. The macOS app isn't notarized yet, so the first time, right-click it and choose Open.</p></div></details>
+    <details><summary>Does it run on macOS or Linux?</summary><div class="faq__a"><p>Yes. Every release has a Windows installer, a macOS disk image for Apple silicon and Intel (macOS 11 or later), and Linux builds: a one-line installer, .deb, .rpm, Arch package and AppImage. Each platform also has a portable download. The macOS app isn't notarized yet, so the first time, right-click it and choose Open.</p></div></details>
     <details><summary>How does signing in work?</summary><div class="faq__a"><p>Open Settings → Sign in with Google. Google's own sign-in page opens in a temporary system webview window (WebView2 on Windows), and the session stays on your computer, in Credential Manager, the Keychain or your keyring. The player itself never runs in a webview.</p></div></details>
     <details><summary>Where do the lyrics come from?</summary><div class="faq__a"><p>Synced lyrics come from every source the Better Lyrics extension uses: Better Lyrics, Unison, LRCLib and others. If one has nothing for a song, the next takes over. Romanization and translations come from the lyrics when they include them, otherwise from Unison or Google Translate. Machine translations can have rough spots.</p></div></details>
     <details><summary>How does it update?</summary><div class="faq__a"><p>The installed app checks GitHub for new releases, downloads them in the background and installs when you close it. Choose Restart to update to install right away, or turn updates off in Settings → Updates.</p></div></details>

@@ -202,8 +202,17 @@ pub fn base_color(app: &App) -> Color32 {
     }
 }
 
-/// The docked or floating player bar's fill at `alpha`.
-pub fn bar_fill(look: &crate::preset::Preset, alpha: f32) -> Color32 {
+/// The page's colour when it's a flat one (the listener's, or a theme file's): the top and
+/// player bars then take it, instead of their own dark or white.
+pub fn flat_bar_color(app: &App) -> Option<Color32> {
+    (app.flat_bg || theme::file_background().is_some()).then(|| base_color(app))
+}
+
+/// The docked or floating player bar's fill at `alpha`; `flat`: the page's colour, if flat.
+pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32) -> Color32 {
+    if let Some(c) = flat {
+        return c;
+    }
     match crate::preset::hex(&look.chrome.bar_color).filter(|_| !theme::light()) {
         Some(c) => theme::with_alpha(c, alpha),
         None => theme::panel(alpha),
@@ -1079,8 +1088,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     let tb = &app.look().app.top_bar;
     let search_h = app.look().app.search_look.height;
     // What the theme puts behind the row, under its widgets.
-    let glass = app.look().app.glass.top_bar.filter(|_| !theme::light());
+    let flat = flat_bar_color(app);
+    let glass = app.look().app.glass.top_bar.filter(|_| !theme::light() && flat.is_none());
     if tb.capsule_px.is_none() && (tb.band.is_some() || glass.is_some()) && !theme::light() {
+        let shade = |a: f32| flat.map_or_else(|| theme::shade(a), |c| theme::with_alpha(c, a));
         let r = ui.max_rect();
         let screen = ui.ctx().content_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
@@ -1105,14 +1116,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             // only the one fade to see.
             let s = MIN_BAND_SHADE * scrolled - a * on;
             if s > 0.0 {
-                fade_out_down(ui.painter(), frosted, fade, theme::shade(s));
+                fade_out_down(ui.painter(), frosted, fade, shade(s));
             }
             if a > 0.0 {
-                let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));
+                let top = crate::preset::hex(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
                 fade_out_down(ui.painter(), frosted, fade, top);
             }
         } else if a > 0.0 {
-            let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));
+            let top = crate::preset::hex(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
             smooth_vgradient(ui.painter(), band, top, Color32::TRANSPARENT);
         }
     }
@@ -1123,7 +1134,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let w = box_right.map_or(r.width().min(max), |x| (x + 16.0 - r.left()).min(r.width()).min(max));
         let pill = Rect::from_min_size(r.min - vec2(10.0, 6.0), vec2(w + 4.0, search_h + 12.0));
         // Dark glass on dark pages, light on light ones, so the box in it stays readable.
-        let fill = if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
+        let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click());
             super::titlebar::drag_area(ui, pill, "capsule-back");
@@ -1696,12 +1707,13 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
     widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
     let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
-    let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light());
+    let flat = flat_bar_color(app);
+    let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light() && flat.is_none());
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
     }
     // With no real blur: the art's colour through it, what a blur of the page would show.
-    let fill = if glass.is_some() { bar_fill(look, bar_alpha) } else { bar_fill(look, (bar_alpha + 0.07).min(1.0)) };
+    let fill = if glass.is_some() { bar_fill(flat, look, bar_alpha) } else { bar_fill(flat, look, (bar_alpha + 0.07).min(1.0)) };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
         Some(a) => theme::shade(a),
         None => fill,
@@ -2232,7 +2244,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             clip.galley(byline_area.min + vec2(cycle - shift, 0.0), g, byline_color);
             if chrome.marquee_fade > 0.0 {
                 // The bar's own colour over each end, so it fades rather than cuts.
-                let edge = bar_fill(look, 1.0);
+                let edge = bar_fill(flat_bar_color(app), look, 1.0);
                 let f = chrome.marquee_fade.min(w / 3.0);
                 hgradient(&clip, Rect::from_min_size(byline_area.min, vec2(f, byline_area.height())), edge, Color32::TRANSPARENT);
                 hgradient(&clip, Rect::from_min_max(pos2(byline_area.right() - f, byline_area.top()), byline_area.max), Color32::TRANSPARENT, edge);
@@ -2922,6 +2934,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, tempo_parts};
+
+    /// The bars take a flat page colour, and are unchanged without one.
+    #[test]
+    fn bars_follow_a_flat_background() {
+        let look = &crate::preset::all()[0];
+        let c = egui::Color32::from_rgb(10, 80, 120);
+        assert_eq!(super::bar_fill(Some(c), look, 0.5), c);
+        assert_ne!(super::bar_fill(None, look, 1.0), c);
+    }
 
     #[test]
     fn tempo_tooltip_only_lists_changes_from_normal() {

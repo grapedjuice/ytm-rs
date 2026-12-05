@@ -2275,7 +2275,7 @@ impl eframe::App for App {
             } else {
                 let fill = match look.chrome.bar_np_alpha.filter(|_| self.np_open) {
                     Some(a) => theme::shade(a),
-                    None => shell::bar_fill(look, bar_alpha),
+                    None => shell::bar_fill(shell::flat_bar_color(self), look, bar_alpha),
                 };
                 let mut f = egui::Frame::new().fill(fill);
                 if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top {

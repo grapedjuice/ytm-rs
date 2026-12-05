@@ -493,6 +493,10 @@ fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
 /// [`drag_area`] without the double-click, with or without the system's frame (the mini
 /// player moves by its background everywhere): the response, for the caller's double-click.
 pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
+    // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
+    // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
+    // top still win clicks without starting a window move.
+    ui.interact(rect, Id::unique(("titlebar-drag-block", id)), Sense::DRAG);
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
     let (pressed, down, dragging) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging()));
@@ -1535,5 +1539,49 @@ mod tap_tests {
         assert!(second_is_double(false, 0.15, 0.0));
         assert!(!second_is_double(false, 0.15, 8.0));
         assert!(!second_is_double(false, 0.35, 0.0));
+    }
+
+    #[test]
+    fn dragging_title_bar_does_not_drag_widgets_underneath() {
+        let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
+        let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
+        let run_drag = |start: Pos2, end: Pos2, with_top_button: bool| -> (bool, bool) {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, "", &[]);
+            let frames = [
+                (0.0, vec![]),
+                (0.1, vec![Event::PointerMoved(start), Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]),
+                (0.2, vec![Event::PointerMoved(end)]),
+                (0.3, vec![Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]),
+            ];
+            let mut started_drag = false;
+            let mut under_dragged = false;
+            for (t, events) in frames {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let under = ui.interact(strip_rect, egui::Id::unique("under-grip"), egui::Sense::DRAG);
+                    under_dragged |= under.dragged();
+                    super::drag_strip(ui, strip_rect, "test");
+                    if with_top_button {
+                        ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK);
+                    }
+                });
+                out.textures_delta.clear();
+                if let Some(vp) = out.viewport_output.get(&egui::ViewportId::ROOT) {
+                    started_drag |= vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag));
+                }
+            }
+            (started_drag, under_dragged)
+        };
+
+        // Dragging empty title bar starts window drag without dragging the row underneath.
+        let (started_drag, under_dragged) = run_drag(pos2(100.0, 20.0), pos2(125.0, 20.0), false);
+        assert!(started_drag);
+        assert!(!under_dragged);
+
+        // Dragging off a button on top neither starts window drag nor drags the row underneath.
+        let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true);
+        assert!(!started_drag);
+        assert!(!under_dragged);
     }
 }

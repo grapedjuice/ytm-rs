@@ -817,7 +817,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().rect_stroke(rect, theme::corner(8.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
                 }
                 // Right-click: the menu a playlist's card has.
-                resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(pinned), &mut app.actions));
+                let saved = super::Saved::new(app.logged_in, app.library.as_ref(), app.lists.get(super::LIBRARY_SONGS), &app.song_library).card(c);
+                resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(pinned), saved, &mut app.actions));
                 // Under the nav's icons, which centre on their row on a labelled rail.
                 let img_x = if item.rail_labels && t > 0.5 { rect.shrink2(vec2(item.side_margin, 0.0)).center().x } else { rect.left() + icon_x };
                 let img = Rect::from_center_size(pos2(img_x, rect.center().y), Vec2::splat(36.0));
@@ -1644,9 +1645,10 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
             break;
         }
         let liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+        let saved = super::Saved::new(app.logged_in, app.library.as_ref(), app.lists.get(super::LIBRARY_SONGS), &app.song_library).card(&c);
         let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
         let before = app.actions.len();
-        app.search_menu |= widgets::right_click_menu(&resp).close_behavior(behavior).show(|ui| widgets::card_menu_contents(ui, &c, liked, None, &mut app.actions)).is_some();
+        app.search_menu |= widgets::right_click_menu(&resp).close_behavior(behavior).show(|ui| widgets::card_menu_contents(ui, &c, liked, None, saved, &mut app.actions)).is_some();
         if app.actions.len() > before {
             acted = Some(app.actions[before..].iter().any(|a| matches!(a, Action::Open(_) | Action::Go(_) | Action::AddToPlaylist(_))));
         }
@@ -2337,8 +2339,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         };
         ui.data_mut(|d| d.insert_temp(row_id, row.clone()));
         let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
+        let saved = app.logged_in.then(|| app.song_saved(&t.id));
         for r in &menu_on {
-            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
+            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, saved, remove.as_ref(), &mut app.actions));
         }
         let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
         let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
@@ -2374,7 +2377,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
             // Up from the bar: below it is the window's edge.
-            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
+            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, saved, remove.as_ref(), &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
@@ -2811,6 +2814,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
         let lists = &app.lists;
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
+        let saved = super::Saved::new(app.logged_in, app.library.as_ref(), app.lists.get(super::LIBRARY_SONGS), &app.song_library);
         let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
         let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
@@ -2834,7 +2838,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, ..rows.opts(liked, t, None, false) };
+            let o = widgets::RowOpts { current, added, remove, queue_remove, ..rows.opts(liked, saved.song(&t.id), t, None, false) };
             if widgets::track_row(ui, t, &o, acts).clicked() {
                 // The playing row pauses/resumes instead of doing nothing.
                 acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });

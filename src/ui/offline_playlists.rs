@@ -230,10 +230,11 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
     if tracks.is_empty() {
         ui.label(crate::tr!("nav-empty"));
     }
+    let saved = super::Saved::new(app.logged_in, app.library.as_ref(), app.lists.get(super::LIBRARY_SONGS), &app.song_library);
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
         let track = tracks[i];
         let available = is_available(track);
-        let mut opts = rows.opts(&app.liked, track, Some(i + 1), false);
+        let mut opts = rows.opts(&app.liked, saved.song(&track.id), track, Some(i + 1), false);
         if !available {
             opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
         }

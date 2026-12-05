@@ -431,6 +431,13 @@ pub async fn album(api: &Api, id: &str) -> anyhow::Result<Collection> {
     Ok(a)
 }
 
+/// The playlist ID needed to save or remove an album from the library.
+pub async fn album_save_id(api: &Api, id: &str) -> anyhow::Result<String> {
+    anyhow::ensure!(!uploaded(id), "Uploaded albums cannot be saved to the library");
+    let v = api.call("browse", json!({ "browseId": id }), false).await?;
+    parse_album_save_id(&v).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't return a playlist ID for this album"))
+}
+
 // ------------------------------------------------------------- song versions
 
 /// The song version of a music video from YouTube's own pair: for Premium accounts, the
@@ -812,13 +819,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
     let videos = rows.iter().enumerate().filter(|(_, (_, video))| *video).map(|(i, _)| i).collect();
     let tracks = rows.into_iter().map(|(t, _)| album_song(t, &thumbs, &artists, &link)).collect();
     // The album's playlist ID, which saving it to the library needs.
-    let save_id = arr(&h["buttons"]).iter().find_map(|b| {
-        let play = &b["musicPlayButtonRenderer"]["playNavigationEndpoint"];
-        [&play["watchPlaylistEndpoint"], &play["watchEndpoint"], &b["downloadButtonRenderer"]["command"]["offlinePlaylistEndpoint"]]
-            .iter()
-            .find_map(|e| e["playlistId"].as_str())
-            .map(str::to_owned)
-    });
+    let save_id = header_album_save_id(h);
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
@@ -836,6 +837,21 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         sorts: Vec::new(),
     };
     Some((a, videos))
+}
+
+fn header_album_save_id(h: &Value) -> Option<String> {
+    arr(&h["buttons"]).iter().find_map(|b| {
+        let play = &b["musicPlayButtonRenderer"]["playNavigationEndpoint"];
+        [&play["watchPlaylistEndpoint"], &play["watchEndpoint"], &b["downloadButtonRenderer"]["command"]["offlinePlaylistEndpoint"]]
+            .iter()
+            .find_map(|e| e["playlistId"].as_str())
+            .map(str::to_owned)
+    })
+}
+
+fn parse_album_save_id(v: &Value) -> Option<String> {
+    let two = &v["contents"]["twoColumnBrowseResultsRenderer"];
+    header_album_save_id(header(two)?)
 }
 
 /// An album's row, with what it leaves out because the header already says it.
@@ -2262,6 +2278,72 @@ pub async fn set_subscribed(api: &Api, channel_id: &str, on: bool) -> anyhow::Re
 pub async fn save_collection(api: &Api, playlist_id: &str, save: bool) -> anyhow::Result<()> {
     let endpoint = if save { "like/like" } else { "like/removelike" };
     write(api, endpoint, json!({"target": {"playlistId": list_id(playlist_id)}})).await?;
+    Ok(())
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct SongLibraryTokens {
+    saved: bool,
+    add: Option<String>,
+    remove: Option<String>,
+}
+
+fn panel_video_renderers(v: &Value) -> Vec<&Value> {
+    let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
+        ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
+    let mut out = Vec::new();
+    for item in arr(&panel["contents"]) {
+        if item["playlistPanelVideoRenderer"].is_object() {
+            out.push(&item["playlistPanelVideoRenderer"]);
+        }
+        let wrap = &item["playlistPanelVideoWrapperRenderer"];
+        if wrap["primaryRenderer"]["playlistPanelVideoRenderer"].is_object() {
+            out.push(&wrap["primaryRenderer"]["playlistPanelVideoRenderer"]);
+        }
+        for c in arr(&wrap["counterpart"]) {
+            let r = half(c);
+            if r.is_object() {
+                out.push(r);
+            }
+        }
+    }
+    out
+}
+
+fn parse_song_library_tokens(v: &Value, video_id: &str) -> Option<SongLibraryTokens> {
+    let renderers = panel_video_renderers(v);
+    let r = renderers
+        .iter()
+        .copied()
+        .find(|r| r["videoId"].as_str() == Some(video_id))
+        .or_else(|| (v["currentVideoEndpoint"]["watchEndpoint"]["videoId"].as_str() == Some(video_id)).then(|| renderers.first().copied()).flatten())?;
+    arr(&r["menu"]["menuRenderer"]["items"]).iter().find_map(|item| {
+        let t = &item["toggleMenuServiceItemRenderer"];
+        let default_tok = t["defaultServiceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned);
+        let toggled_tok = t["toggledServiceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned);
+        match t["defaultIcon"]["iconType"].as_str()? {
+            "LIBRARY_ADD" => Some(SongLibraryTokens { saved: false, add: default_tok, remove: toggled_tok }),
+            "LIBRARY_SAVED" | "LIBRARY_REMOVE" => Some(SongLibraryTokens { saved: true, add: toggled_tok, remove: default_tok }),
+            _ => None,
+        }
+    })
+}
+
+/// Save or remove a song from the signed-in account's library.
+pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<()> {
+    anyhow::ensure!(!uploaded(video_id), "Uploaded songs cannot be saved to the library");
+    let body = json!({ "videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true });
+    let v = api.call_signed_in("next", body).await?;
+    let tokens = parse_song_library_tokens(&v, video_id).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't offer a library option for this song"))?;
+    if tokens.saved == save {
+        return Ok(());
+    }
+    let token = if save { tokens.add } else { tokens.remove }.ok_or_else(|| anyhow::anyhow!("YouTube Music didn't return a library feedback token"))?;
+    let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
+    anyhow::ensure!(
+        v["feedbackResponses"][0]["isProcessed"] == true,
+        if save { "YouTube Music didn't save it to the library" } else { "YouTube Music didn't remove it from the library" }
+    );
     Ok(())
 }
 
@@ -4594,5 +4676,147 @@ mod podcast_tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
         assert_eq!(shelves[2].title, "Similar artists");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
+    }
+
+    #[test]
+    fn parse_album_save_id_extracts_playlist_id() {
+        let from_play = json!({
+            "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicResponsiveHeaderRenderer": {
+                                            "buttons": [{
+                                                "musicPlayButtonRenderer": {
+                                                    "playNavigationEndpoint": {
+                                                        "watchPlaylistEndpoint": { "playlistId": "OLAK5uy_play" }
+                                                    }
+                                                }
+                                            }]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        assert_eq!(parse_album_save_id(&from_play).as_deref(), Some("OLAK5uy_play"));
+
+        let from_download = json!({
+            "contents": {
+                "twoColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicResponsiveHeaderRenderer": {
+                                            "buttons": [{
+                                                "downloadButtonRenderer": {
+                                                    "command": {
+                                                        "offlinePlaylistEndpoint": { "playlistId": "OLAK5uy_dl" }
+                                                    }
+                                                }
+                                            }]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        assert_eq!(parse_album_save_id(&from_download).as_deref(), Some("OLAK5uy_dl"));
+        assert_eq!(parse_album_save_id(&json!({})), None);
+    }
+
+    #[test]
+    fn parse_song_library_tokens_handles_icons_wrappers_and_fallback() {
+        let next_panel = |contents: Value, current_id: Option<&str>| {
+            let mut root = json!({
+                "contents": {
+                    "singleColumnMusicWatchNextResultsRenderer": {
+                        "tabbedRenderer": {
+                            "watchNextTabbedResultsRenderer": {
+                                "tabs": [{
+                                    "tabRenderer": {
+                                        "content": {
+                                            "musicQueueRenderer": {
+                                                "content": {
+                                                    "playlistPanelRenderer": {
+                                                        "contents": contents
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }]
+                            }
+                        }
+                    }
+                }
+            });
+            if let Some(id) = current_id {
+                root["currentVideoEndpoint"] = json!({ "watchEndpoint": { "videoId": id } });
+            }
+            root
+        };
+        let toggle = |icon: &str, def: &str, tog: &str| {
+            json!({
+                "toggleMenuServiceItemRenderer": {
+                    "defaultIcon": { "iconType": icon },
+                    "defaultServiceEndpoint": { "feedbackEndpoint": { "feedbackToken": def } },
+                    "toggledServiceEndpoint": { "feedbackEndpoint": { "feedbackToken": tog } }
+                }
+            })
+        };
+        let renderer = |id: &str, items: Value| {
+            json!({
+                "videoId": id,
+                "menu": { "menuRenderer": { "items": items } }
+            })
+        };
+
+        // Direct renderer with LIBRARY_ADD
+        let v = next_panel(json!([{ "playlistPanelVideoRenderer": renderer("vid1", json!([toggle("LIBRARY_ADD", "tok_add", "tok_rm")])) }]), None);
+        assert_eq!(parse_song_library_tokens(&v, "vid1"), Some(SongLibraryTokens { saved: false, add: Some("tok_add".into()), remove: Some("tok_rm".into()) }));
+
+        // Direct renderer with LIBRARY_SAVED
+        let v = next_panel(json!([{ "playlistPanelVideoRenderer": renderer("vid2", json!([toggle("LIBRARY_SAVED", "tok_rm", "tok_add")])) }]), None);
+        assert_eq!(parse_song_library_tokens(&v, "vid2"), Some(SongLibraryTokens { saved: true, add: Some("tok_add".into()), remove: Some("tok_rm".into()) }));
+
+        // Wrapper primary + counterpart with LIBRARY_REMOVE
+        let v = next_panel(
+            json!([{
+                "playlistPanelVideoWrapperRenderer": {
+                    "primaryRenderer": {
+                        "playlistPanelVideoRenderer": renderer("vid_primary", json!([toggle("LIBRARY_ADD", "p_add", "p_rm")]))
+                    },
+                    "counterpart": [{
+                        "counterpartRenderer": {
+                            "playlistPanelVideoRenderer": renderer("vid_counter", json!([toggle("LIBRARY_REMOVE", "c_rm", "c_add")]))
+                        }
+                    }]
+                }
+            }]),
+            None,
+        );
+        assert_eq!(parse_song_library_tokens(&v, "vid_primary"), Some(SongLibraryTokens { saved: false, add: Some("p_add".into()), remove: Some("p_rm".into()) }));
+        assert_eq!(parse_song_library_tokens(&v, "vid_counter"), Some(SongLibraryTokens { saved: true, add: Some("c_add".into()), remove: Some("c_rm".into()) }));
+
+        // Fallback to first renderer when currentVideoEndpoint matches
+        let v = next_panel(json!([{ "playlistPanelVideoRenderer": renderer("other_id", json!([toggle("LIBRARY_ADD", "fb_add", "fb_rm")])) }]), Some("requested_id"));
+        assert_eq!(parse_song_library_tokens(&v, "requested_id"), Some(SongLibraryTokens { saved: false, add: Some("fb_add".into()), remove: Some("fb_rm".into()) }));
+        assert_eq!(parse_song_library_tokens(&v, "wrong_id"), None);
+
+        // Missing library menu item
+        let v = next_panel(json!([{ "playlistPanelVideoRenderer": renderer("vid_none", json!([toggle("SHARE", "s1", "s2")])) }]), None);
+        assert_eq!(parse_song_library_tokens(&v, "vid_none"), None);
     }
 }

@@ -834,7 +834,7 @@ mod mac {
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, Message};
     use objc2::runtime::{AnyClass, NSObjectProtocol};
-    use objc2_app_kit::{NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
+    use objc2_app_kit::{NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
     use objc2_foundation::{NSClassFromString, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 
     static VIEW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -869,6 +869,7 @@ mod mac {
             set_mask(&window, mask & !NSWindowStyleMask::FullSizeContentView);
             window.setTitlebarAppearsTransparent(false);
             window.setTitleVisibility(NSWindowTitleVisibility::Visible);
+            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Automatic);
             return true;
         }
         if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
@@ -879,6 +880,10 @@ mod mac {
         if !window.titlebarAppearsTransparent() {
             window.setTitlebarAppearsTransparent(true);
             window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        }
+        // Older macOS draws a line under the strip of its own (#655).
+        if macos_major() < 26 && window.titlebarSeparatorStyle() != NSTitlebarSeparatorStyle::None {
+            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
         let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return false };
         // The lights' widget, the buttons' bar, what holds the bar, and what holds that.
@@ -903,12 +908,32 @@ mod mac {
             // through the app's top row (#383).
             return move_lights(&holder, dx, down);
         }
-        // The buttons' bar and what holds it, moved as one: the buttons' highlight while
-        // the pointer is over them moves with them. Moving the buttons inside it left
-        // that where it was (winit#4466).
-        let o = holder.frame().origin;
-        let dy = if frame_view.isFlipped() { down } else { -down };
-        holder.setFrameOrigin(NSPoint::new(o.x + dx, o.y + dy));
+        // Older macOS keeps the buttons in their bar. The container holding the bar stays
+        // pinned to the window's top edge and is made as tall as the lights need to sit at
+        // `center_y`, and the buttons move within it. Moving the container down into the
+        // window instead showed its top edge as a bright hairline with a gap above it
+        // (#655, the same as #383 on Tahoe). Where the pointer highlights the buttons may
+        // still follow their default spot (winit#4466).
+        let mut buttons = vec![close.clone()];
+        buttons.extend([NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton].into_iter().filter_map(|b| window.standardWindowButton(b)));
+        let flipped = frame_view.isFlipped();
+        let bar_height = (center_y * 2.0).max(close.frame().size.height);
+        let mut rect = holder.frame();
+        rect.size.height = bar_height;
+        rect.origin.y = if flipped { 0.0 } else { height - bar_height };
+        holder.setFrame(rect);
+        let mut inner = bar.frame();
+        inner.origin.y = 0.0;
+        inner.size.height = bar_height;
+        bar.setFrame(inner);
+        for button in &buttons {
+            let f = button.frame();
+            // Down counts from the top; the frame's y runs whichever way the bar's own
+            // coordinates do.
+            let top = center_y - f.size.height / 2.0;
+            let y = if bar.isFlipped() { top } else { bar_height - f.size.height - top };
+            button.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
+        }
         true
     }
 

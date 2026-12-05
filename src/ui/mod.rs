@@ -261,6 +261,8 @@ pub enum Action {
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
+    /// A song in the queue moves to just after the one playing.
+    QueueNext(usize),
     /// Everything in the queue but the song playing goes.
     QueueClear,
     /// Take back what the toast up now says was done.

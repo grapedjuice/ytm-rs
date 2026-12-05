@@ -2601,6 +2601,9 @@ impl eframe::App for App {
                 storage.set_string("window", w.clone());
             }
         } else {
+            if let Some(area) = crate::fullscreen::work_area() {
+                keep_maximized_on(storage, area);
+            }
             self.good_window = storage.get_string("window");
         }
         // In the mini player, the full window's place is the one to reopen at.
@@ -2930,6 +2933,37 @@ fn centered_in(area: egui::Rect, size: egui::Vec2) -> egui::Pos2 {
     (area.center() - size / 2.0).max(area.min)
 }
 
+/// eframe's saved window geometry ("window"), to move its normal place.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedWindow {
+    normal_geometry: SavedGeometry,
+    fullscreen: bool,
+    maximized: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct SavedGeometry {
+    outer_position_pixels: Option<egui::Pos2>,
+    scale_factor: f32,
+    inner_size_points: egui::Vec2,
+}
+
+/// eframe notes a window's normal place only when it saves, and keeps that one while the
+/// window is maximized. One maximized on another monitor before a save noted it there
+/// (dragged onto that monitor's top edge, or moved with Win+Shift+arrow) was saved with
+/// its place on the monitor it left, so it reopened maximized on that one (#702). Its
+/// normal place goes to the middle of the work `area` (pixels) it's maximized on instead.
+fn keep_maximized_on(storage: &mut dyn eframe::Storage, area: egui::Rect) {
+    let Some(mut w) = eframe::get_value::<SavedWindow>(storage, "window") else { return };
+    let g = &mut w.normal_geometry;
+    let Some(pos) = g.outer_position_pixels else { return };
+    let size = g.inner_size_points * g.scale_factor;
+    if w.maximized && !area.contains(egui::Rect::from_min_size(pos, size).center()) {
+        g.outer_position_pixels = Some(centered_in(area, size).round());
+        eframe::set_value(storage, "window", &w);
+    }
+}
+
 /// Whether a window of `size` can't fit on a monitor of `monitor` size. Sizes only: the
 /// window's position is on the whole desktop, so a window on a monitor other than the
 /// one at its origin (0, 0) isn't off-screen. (eframe pulls a saved one back onto a
@@ -3089,8 +3123,51 @@ mod session_tests {
 
 #[cfg(test)]
 mod window_tests {
-    use super::{centered_in, reset_size, too_big};
+    use super::{centered_in, keep_maximized_on, reset_size, too_big};
+    use eframe::Storage as _;
     use egui::{Rect, pos2, vec2};
+
+    /// Settings as eframe keeps them: strings by key.
+    #[derive(Default)]
+    struct Strings(std::collections::HashMap<String, String>);
+
+    impl eframe::Storage for Strings {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    #[test]
+    fn a_maximized_window_reopens_on_the_monitor_it_was_maximized_on() {
+        // #702's: a main monitor at 125%, and a second one right of it. eframe saved the
+        // window maximized on the second with its normal place still on the main one.
+        let main = Rect::from_min_max(pos2(0.0, 0.0), pos2(1920.0, 1032.0));
+        let second = Rect::from_min_max(pos2(1920.0, 0.0), pos2(3840.0, 1032.0));
+        let saved = |maximized: bool| {
+            format!("(normal_geometry:(outer_position_pixels:Some((x:160.0,y:160.0)),scale_factor:1.25,inner_size_points:(x:1200.0,y:780.0)),fullscreen:false,maximized:{maximized})")
+        };
+        let mut s = Strings::default();
+        s.set_string("window", saved(true));
+        keep_maximized_on(&mut s, second);
+        let moved = "(normal_geometry:(outer_position_pixels:Some((x:2130.0,y:29.0)),scale_factor:1.25,inner_size_points:(x:1200.0,y:780.0)),fullscreen:false,maximized:true)";
+        assert_eq!(s.get_string("window").as_deref(), Some(moved));
+        // There now, it stays.
+        keep_maximized_on(&mut s, second);
+        assert_eq!(s.get_string("window").as_deref(), Some(moved));
+        // Maximized on the monitor its place is on, or not maximized: as eframe saved it.
+        for (window, area) in [(saved(true), main), (saved(false), second)] {
+            s.set_string("window", window.clone());
+            keep_maximized_on(&mut s, area);
+            assert_eq!(s.get_string("window"), Some(window));
+        }
+    }
 
     #[test]
     fn a_window_reset_at_start_stays_on_its_own_monitor() {

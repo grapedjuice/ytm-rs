@@ -3,6 +3,7 @@
 status-upload-complete = اكتمل الرفع ({ $count }). قد يستغرق YouTube Music دقيقة لمعالجة المقاطع الصوتية.
 status-upload-failed = فشل الرفع: { $details }
 status-upload-partial = تم الرفع: { $count }. فشل: { $details }
+status-upload-duplicate = { $name } (موجود بالفعل في ملفاتك المرفوعة)
 status-waiting-transfer = بانتظار انتهاء النقل للإضافة إلى الموسيقى التي أعجبتك…
 status-liking-progress = جارٍ إضافة الإعجابات: { $done } من { $total }…
 status-unliking-progress = جارٍ إزالة الإعجابات: { $done } من { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = تم إنشاء قائمة التشغيل
 status-new-playlist-tracks = المقاطع المضافة إلى قائمة التشغيل الجديدة: { $count }
 status-playlist-added = تمت الإضافة إلى قائمة التشغيل
 status-playlist-updated = تم تحديث قائمة التشغيل
+status-picture-unreadable = تعذّرت قراءة تلك الصورة. جرّب JPEG أو PNG أو WebP.
 status-playlist-sorted = تم فرز قائمة التشغيل
 status-playlist-sort-failed = تعذّر فرز قائمة التشغيل
 status-playlist-move-failed = لم يقبل YouTube Music هذا النقل
@@ -49,6 +51,7 @@ status-episodes = { $count ->
     [many] { $count } حلقة
    *[other] { $count } حلقة
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [zero] { $shown } استماع
     [one] استماع واحد

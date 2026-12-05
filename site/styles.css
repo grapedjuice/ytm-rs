@@ -102,7 +102,17 @@ button { font: inherit; color: inherit; }
 .gh-pill:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.3); }
 .gh-pill__count { padding-left: 8px; border-left: 1px solid var(--line-2); font-variant-numeric: tabular-nums; color: var(--ink); }
 @media (max-width: 860px) { .nav__links { display: none; } }
-@media (max-width: 420px) { .gh-pill__label { display: none; } .nav__actions { gap: 6px; } }
+.gh-pill__count:empty { display: none; }
+.nav__brand, .nav__actions > * { flex-shrink: 0; }
+@media (max-width: 420px) {
+  .nav { gap: 8px; padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
+  .gh-pill__label { display: none; }
+  .nav__actions { gap: 6px; }
+  .nav__brand { gap: 8px; font-size: 17px; }
+  .gh-pill { gap: 6px; padding: 0 10px; }
+  .gh-pill__count { padding-left: 6px; }
+  .nav .btn--sm { padding: 0 12px; }
+}
 @media (max-width: 359px) { .nav__discord { display: none; } }
 
 /* ---------- hero ---------- */

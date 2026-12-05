@@ -491,13 +491,23 @@ void main(){
   };
   // stars are fetched fresh (GitHub caches 60 s) and again when you come back to the tab, e.g. after starring
   try { sessionStorage.removeItem("ytmrs-repo"); } catch {} // stale count saved by an older version of this script
+  // The last count we saw is shown at once; with nothing saved the count stays hidden until the fetch lands.
+  const showStars = (n) => $$("[data-stars]").forEach((el) => (el.textContent = n.toLocaleString()));
+  try {
+    const saved = parseInt(localStorage.getItem("ytmrs-stars"), 10);
+    if (saved >= 0) showStars(saved);
+  } catch {}
   let starsAt = 0;
   const loadStars = () => {
     if (Date.now() - starsAt < 30000) return;
     starsAt = Date.now();
     fetch(`https://api.github.com/repos/${REPO}`, { headers: { Accept: "application/vnd.github+json" }, cache: "no-cache" })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((r) => { if (typeof r.stargazers_count === "number") $$("[data-stars]").forEach((el) => (el.textContent = r.stargazers_count.toLocaleString())); })
+      .then((r) => {
+        if (typeof r.stargazers_count !== "number") return;
+        showStars(r.stargazers_count);
+        try { localStorage.setItem("ytmrs-stars", String(r.stargazers_count)); } catch {}
+      })
       .catch(() => {});
   };
   loadStars();

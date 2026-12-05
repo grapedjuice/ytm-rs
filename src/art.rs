@@ -51,7 +51,7 @@ pub struct Art {
 /// would crop it anyway), at most `COVER_PX` across, as a JPEG. Turned the way the camera
 /// says (EXIF), and see-through parts on black: kept as stored, they could be any colour.
 pub fn playlist_cover(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
-    use image::ImageDecoder;
+    use image::{GenericImageView, ImageDecoder};
     const COVER_PX: u32 = 1200;
     let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format()?.into_decoder()?;
     // What `decode` checks before it allocates: a huge picture fails here, not in memory.
@@ -59,21 +59,24 @@ pub fn playlist_cover(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     let orientation = decoder.orientation()?;
     let mut img = image::DynamicImage::from_decoder(decoder)?;
     img.apply_orientation(orientation);
-    let img = match img.color().has_alpha() {
-        true => {
-            let rgba = img.to_rgba8();
-            image::RgbImage::from_fn(rgba.width(), rgba.height(), |x, y| {
-                let [r, g, b, a] = rgba.get_pixel(x, y).0;
-                let on_black = |c: u8| (c as u16 * a as u16 / 255) as u8;
-                image::Rgb([on_black(r), on_black(g), on_black(b)])
-            })
-        }
-        false => img.to_rgb8(),
-    };
-    let side = img.width().min(img.height());
+    let (w, h) = img.dimensions();
+    let side = w.min(h);
     anyhow::ensure!(side > 0, "the picture is empty");
-    let square = image::imageops::crop_imm(&img, (img.width() - side) / 2, (img.height() - side) / 2, side, side).to_image();
-    let square = if side > COVER_PX { image::imageops::resize(&square, COVER_PX, COVER_PX, image::imageops::FilterType::Lanczos3) } else { square };
+    let square = image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
+    // Resize the cropped view before making any RGB copy; large uploads otherwise
+    // need a full-resolution RGB/RGBA buffer just to throw most of it away.
+    let small = if side > COVER_PX {
+        image::imageops::resize(&square, COVER_PX, COVER_PX, image::imageops::FilterType::Lanczos3)
+    } else {
+        square
+    };
+    // Composite alpha after resizing, on black, so transparent source pixels do not
+    // contribute the arbitrary colour stored beneath them.
+    let square = image::RgbImage::from_fn(small.width(), small.height(), |x, y| {
+        let [r, g, b, a] = small.get_pixel(x, y).0;
+        let on_black = |c: u8| (c as u16 * a as u16 / 255) as u8;
+        image::Rgb([on_black(r), on_black(g), on_black(b)])
+    });
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(&square)?;
     Ok(jpeg)
@@ -94,7 +97,7 @@ fn process_rgb(img: &image::RgbImage) -> Art {
     let (w, h) = img.dimensions();
     let (x, y, cw, ch) = crate::model::square_crop_px(w, h).map_or((0, 0, w, h), |(x, y, side)| (x, y, side, side));
     let view = image::imageops::crop_imm(img, x, y, cw, ch);
-    process_small(&image::imageops::resize(&*view, SIZE, SIZE, image::imageops::FilterType::Triangle))
+    process_small(&image::imageops::resize(&*view, SIZE, SIZE, image::imageops::FilterType::Lanczos3))
 }
 
 /// The accent, tint and blur of a cover already SIZE×SIZE.
@@ -105,7 +108,7 @@ fn process_small(small: &image::RgbImage) -> Art {
 }
 
 /// A frame of an animated cover as the cover art, as a still cover's would be (accent,
-/// tint and blur), sampled nearest-neighbour so it stays cheap. The clip is stretched
+/// tint and blur), sampled bilinearly so it stays cheap. The clip is stretched
 /// to the square sleeve as it plays (`Image::paint_at` with no uv), so the colours are
 /// read stretched the same way, not centre-cropped.
 pub fn from_cover_frame(frame: &egui::ColorImage) -> Option<Art> {
@@ -114,8 +117,24 @@ pub fn from_cover_frame(frame: &egui::ColorImage) -> Option<Art> {
         return None;
     }
     let small = image::RgbImage::from_fn(SIZE, SIZE, |x, y| {
-        let c = frame.pixels[(y as usize * h / n) * w + x as usize * w / n];
-        image::Rgb([c.r(), c.g(), c.b()])
+        let (sx, sy) = ((x as f32 + 0.5) * w as f32 / n as f32 - 0.5, (y as f32 + 0.5) * h as f32 / n as f32 - 0.5);
+        let (x0, y0) = (sx.floor().max(0.0) as usize, sy.floor().max(0.0) as usize);
+        let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+        let (tx, ty) = (sx.fract().max(0.0), sy.fract().max(0.0));
+        let p00 = frame.pixels[y0 * w + x0];
+        let p10 = frame.pixels[y0 * w + x1];
+        let p01 = frame.pixels[y1 * w + x0];
+        let p11 = frame.pixels[y1 * w + x1];
+        let channel = |c00: u8, c10: u8, c01: u8, c11: u8| {
+            let top = f32::from(c00) + (f32::from(c10) - f32::from(c00)) * tx;
+            let bottom = f32::from(c01) + (f32::from(c11) - f32::from(c01)) * tx;
+            (top + (bottom - top) * ty).round().clamp(0.0, 255.0) as u8
+        };
+        image::Rgb([
+            channel(p00.r(), p10.r(), p01.r(), p11.r()),
+            channel(p00.g(), p10.g(), p01.g(), p11.g()),
+            channel(p00.b(), p10.b(), p01.b(), p11.b()),
+        ])
     });
     Some(process_small(&small))
 }
@@ -136,8 +155,12 @@ fn backdrop(mut px: Vec<[f32; 3]>, look: &Look) -> Art {
             *c *= k;
         }
     }
+    let tint = tint.map(|c| srgb_to_linear(c / 255.0));
     for p in &mut px {
-        let luma = (0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2]) / 255.0;
+        for c in p.iter_mut() {
+            *c = srgb_to_linear(*c / 255.0);
+        }
+        let luma = 0.299 * p[0] + 0.587 * p[1] + 0.114 * p[2];
         let dark = 1.0 - smoothstep(0.0, 0.5, luma);
         let pull = dark * TINT * look.colour;
         for c in 0..3 {
@@ -148,8 +171,18 @@ fn backdrop(mut px: Vec<[f32; 3]>, look: &Look) -> Art {
     for _ in 0..3 {
         px = box_blur(&px, SIZE as usize, 6);
     }
-    let rgba = px.iter().flat_map(|p| [p[0] as u8, p[1] as u8, p[2] as u8, 255]).collect();
+    let rgba = px.iter().flat_map(|p| [linear_to_srgb(p[0]), linear_to_srgb(p[1]), linear_to_srgb(p[2]), 255]).collect();
     Art { rgba, accent: readable(look.accent), brightness }
+}
+
+fn srgb_to_linear(v: f32) -> f32 {
+    if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) }
+}
+
+fn linear_to_srgb(v: f32) -> u8 {
+    let v = v.clamp(0.0, 1.0);
+    let srgb = if v <= 0.0031308 { 12.92 * v } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
+    (srgb * 255.0).round().clamp(0.0, 255.0) as u8
 }
 
 /// `passes` more of the art's blur (a theme's `blurPasses` over the usual).
@@ -194,30 +227,115 @@ fn smoothstep(a: f32, b: f32, x: f32) -> f32 {
 /// Two box-blur passes (one horizontal, one vertical), which together read as a
 /// Gaussian.
 fn box_blur(src: &[[f32; 3]], n: usize, r: usize) -> Vec<[f32; 3]> {
-    let pass = |src: &[[f32; 3]], horizontal: bool| -> Vec<[f32; 3]> {
-        let mut out = vec![[0.0; 3]; src.len()];
-        for y in 0..n {
-            for x in 0..n {
-                let mut acc = [0.0; 3];
-                for k in 0..=2 * r {
-                    let o = k as isize - r as isize;
-                    let (sx, sy) = if horizontal {
-                        ((x as isize + o).clamp(0, n as isize - 1) as usize, y)
-                    } else {
-                        (x, (y as isize + o).clamp(0, n as isize - 1) as usize)
-                    };
-                    let p = src[sy * n + sx];
-                    for c in 0..3 {
-                        acc[c] += p[c];
-                    }
-                }
-                let d = (2 * r + 1) as f32;
-                out[y * n + x] = [acc[0] / d, acc[1] / d, acc[2] / d];
+    if n == 0 || r == 0 {
+        return src.to_vec();
+    }
+    let mut scratch = vec![[0.0; 3]; src.len()];
+    let mut out = vec![[0.0; 3]; src.len()];
+    let d = (2 * r + 1) as f32;
+    let edge = n as isize - 1;
+
+    // Seed each row once, then update the window with one leaving and one entering pixel.
+    for y in 0..n {
+        let mut sum = [0.0; 3];
+        for offset in -(r as isize)..=r as isize {
+            let x = offset.clamp(0, edge) as usize;
+            let p = src[y * n + x];
+            for c in 0..3 { sum[c] += p[c]; }
+        }
+        for x in 0..n {
+            scratch[y * n + x] = [sum[0] / d, sum[1] / d, sum[2] / d];
+            if x + 1 < n {
+                let leave = (x as isize - r as isize).clamp(0, edge) as usize;
+                let enter = (x as isize + r as isize + 1).clamp(0, edge) as usize;
+                let (a, b) = (src[y * n + leave], src[y * n + enter]);
+                for c in 0..3 { sum[c] += b[c] - a[c]; }
             }
         }
-        out
-    };
-    pass(&pass(src, true), false)
+    }
+    // Repeat down columns. The running sum makes each blur pass linear in pixel count.
+    for x in 0..n {
+        let mut sum = [0.0; 3];
+        for offset in -(r as isize)..=r as isize {
+            let y = offset.clamp(0, edge) as usize;
+            let p = scratch[y * n + x];
+            for c in 0..3 { sum[c] += p[c]; }
+        }
+        for y in 0..n {
+            out[y * n + x] = [sum[0] / d, sum[1] / d, sum[2] / d];
+            if y + 1 < n {
+                let leave = (y as isize - r as isize).clamp(0, edge) as usize;
+                let enter = (y as isize + r as isize + 1).clamp(0, edge) as usize;
+                let (a, b) = (scratch[leave * n + x], scratch[enter * n + x]);
+                for c in 0..3 { sum[c] += b[c] - a[c]; }
+            }
+        }
+    }
+    out
+}
+
+#[cfg(test)]
+mod perf_baselines {
+    use super::box_blur;
+    use std::hint::black_box;
+    use std::time::Instant;
+
+    #[test]
+    #[ignore = "manual release-mode performance baseline"]
+    fn box_blur_baseline() {
+        for (n, radius) in [(64, 3), (64, 6), (128, 6), (256, 6)] {
+            let pixels: Vec<_> = (0..n * n).map(|i| {
+                let x = i as f32;
+                [x % 255.0, (x * 0.7) % 255.0, (x * 0.3) % 255.0]
+            }).collect();
+            let start = Instant::now();
+            let mut checksum = 0.0;
+            for _ in 0..100 {
+                checksum += black_box(box_blur(black_box(&pixels), n, radius)[n * n / 2][0]);
+            }
+            eprintln!("art::box_blur n={n} radius={radius}: {:?} (100 iterations, checksum={checksum})", start.elapsed());
+        }
+    }
+}
+
+#[cfg(test)]
+mod blur_tests {
+    use super::box_blur;
+
+    fn reference(src: &[[f32; 3]], n: usize, r: usize) -> Vec<[f32; 3]> {
+        let pass = |src: &[[f32; 3]], horizontal: bool| {
+            let mut out = vec![[0.0; 3]; src.len()];
+            for y in 0..n {
+                for x in 0..n {
+                    let mut sum = [0.0; 3];
+                    for k in 0..=2 * r {
+                        let o = k as isize - r as isize;
+                        let (sx, sy) = if horizontal { ((x as isize + o).clamp(0, n as isize - 1) as usize, y) } else { (x, (y as isize + o).clamp(0, n as isize - 1) as usize) };
+                        let p = src[sy * n + sx];
+                        for c in 0..3 { sum[c] += p[c]; }
+                    }
+                    let d = (2 * r + 1) as f32;
+                    out[y * n + x] = [sum[0] / d, sum[1] / d, sum[2] / d];
+                }
+            }
+            out
+        };
+        pass(&pass(src, true), false)
+    }
+
+    #[test]
+    fn sliding_blur_matches_reference_at_edges_and_large_radii() {
+        for n in [1, 2, 7, 16] {
+            let src: Vec<_> = (0..n * n).map(|i| [i as f32 * 0.31, (i % 5) as f32, (i % 11) as f32 * 0.7]).collect();
+            for r in [0, 1, 3, 8] {
+                let actual = box_blur(&src, n, r);
+                let expected = reference(&src, n, r);
+                for (a, e) in actual.iter().zip(expected) {
+                    for c in 0..3 { assert!((a[c] - e[c]).abs() < 1e-4, "n={n} r={r}: {a:?} != {e:?}"); }
+                }
+            }
+        }
+    }
 }
 
 /// What one pass over the cover says: the accent for the UI, and how much colour
@@ -470,6 +588,20 @@ mod tests {
         assert!(from_cover_frame(&egui::ColorImage::new([0, 0], vec![])).is_none());
     }
 
+    #[test]
+    fn a_linear_light_backdrop_outputs_finite_in_range_pixels() {
+        let small = image::RgbImage::from_fn(SIZE, SIZE, |x, y| {
+            let gray = if (x + y) % 2 == 0 { 255 } else { 0 };
+            image::Rgb([gray, gray, gray])
+        });
+        let art = process_small(&small);
+        assert_eq!(art.rgba.len(), SIZE as usize * SIZE as usize * 4);
+        assert!(art.brightness.is_finite() && (0.0..=1.0).contains(&art.brightness));
+        assert!(art.rgba.iter().skip(3).step_by(4).all(|&alpha| alpha == 255));
+        let center = &art.rgba[(32 * SIZE as usize + 32) * 4..][..3];
+        assert!(center.iter().all(|&c| (180..=195).contains(&c)), "linear-light midpoint should encode near 188: {center:?}");
+    }
+
     /// A solid `base` square with a `block` block in the middle, the shape of a
     /// sleeve with one designed element on it.
     fn sleeve(base: [u8; 3], block: [u8; 3]) -> image::RgbImage {
@@ -578,8 +710,9 @@ mod tests {
         let art = process_rgb(&img);
         let corner = &art.rgba[art.rgba.len() - 4..];
         let l = 0.299 * corner[0] as f32 + 0.587 * corner[1] as f32 + 0.114 * corner[2] as f32;
-        // 49 with the dimming, 89 without it.
-        assert!(l < 70.0, "the black corner glows: luma {l}");
+        // Linear-light blur reads brighter than gamma-space blur, but the corner
+        // should remain below the dimmed tint target either way.
+        assert!(l < TINT_LUMA, "the black corner glows: luma {l}");
     }
 
     #[test]

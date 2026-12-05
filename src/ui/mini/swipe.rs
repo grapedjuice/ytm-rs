@@ -2,6 +2,7 @@
 
 use egui::{Event, MouseWheelSource, MouseWheelUnit, Pos2, Rect, TouchPhase, Vec2, vec2};
 
+use crate::theme;
 use crate::ui::wheel::{NOTCH_PX, PAUSE};
 
 #[derive(Default)]
@@ -12,6 +13,13 @@ pub(super) struct Swipe {
     /// Cleared after snapping, so the remaining motion belongs to the same swipe.
     distance: Option<Vec2>,
     direction: Option<Vec2>,
+    slide: Option<CornerSlide>,
+}
+
+struct CornerSlide {
+    from: Pos2,
+    to: Pos2,
+    started: f64,
 }
 
 impl Swipe {
@@ -23,6 +31,8 @@ impl Swipe {
                 Event::PointerButton { pressed: true, .. } => {
                     pointer = None;
                     self.distance = None;
+                    self.direction = None;
+                    self.slide = None;
                 }
                 _ => {}
             }
@@ -88,16 +98,37 @@ impl super::Mini {
         self.swipe.filter(&mut raw.events, raw.time.unwrap_or_default(), pointer, raw.screen_rect.unwrap_or_else(|| ctx.content_rect()));
     }
 
-    pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
-        let Some(delta) = self.swipe.direction.take().filter(|_| self.showing()) else { return };
-        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
-        let Some(area) = work_area(ctx, frame) else { return };
-        let (pos, bottom) = corner(area, outer, finger_direction(delta), super::MARGIN / ctx.zoom_factor());
-        if self.card && self.grown {
-            // When the card closes, the pill stays against the same screen edge.
-            self.up = bottom;
-            self.lifted = bottom;
+    pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
+        if !self.showing() || super::moving() {
+            self.swipe.slide = None;
+            self.swipe.direction = None;
+            return;
         }
+        if let Some(delta) = self.swipe.direction.take()
+            && let Some(outer) = ctx.input(|i| i.viewport().outer_rect)
+            && let Some(area) = work_area(ctx, frame)
+        {
+            let (to, bottom) = corner(area, outer, finger_direction(delta), super::MARGIN / ctx.zoom_factor());
+            if self.card && self.grown {
+                // When the card closes, the pill stays against the same screen edge.
+                self.up = bottom;
+                self.lifted = bottom;
+            }
+            // A new swipe can redirect the window from wherever it has reached.
+            if self.swipe.slide.as_ref().is_none_or(|slide| slide.to != to) {
+                self.swipe.slide = (outer.min != to).then_some(CornerSlide { from: outer.min, to, started: now });
+            }
+        }
+        let Some(slide) = &self.swipe.slide else { return };
+        let progress = ((now - slide.started) / theme::secs(0.32)) as f32;
+        let pos = if progress >= 1.0 || theme::anim_off() {
+            let to = slide.to;
+            self.swipe.slide = None;
+            to
+        } else {
+            ctx.request_repaint();
+            slide.from.lerp(slide.to, theme::ease_in_out(progress))
+        };
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
     }
 }

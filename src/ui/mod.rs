@@ -2062,7 +2062,7 @@ impl eframe::App for App {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now, self.fullscreen);
-        self.mini.snap_after_swipe(ctx, frame);
+        self.mini.snap_after_swipe(ctx, frame, now);
         self.tray_window(ctx, frame);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));

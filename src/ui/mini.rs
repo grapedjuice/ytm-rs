@@ -1674,7 +1674,7 @@ fn credit_due(app: &App, lyrics: &crate::lyrics::Lyrics, t: f64, off: f64) -> Op
     // As the audio engine crossfades: in real time (more of the song when faster), and
     // only for songs longer than twice the fade.
     let speed = f64::from(app.audio.status.speed());
-    let fade = if app.crossfade { f64::from(app.crossfade_secs) * speed } else { 0.0 };
+    let fade = if app.crossfade { f64::from(app.fade_secs()) * speed } else { 0.0 };
     let fade = if len > 2.0 * fade { fade } else { 0.0 };
     let due = if len > 0.0 { end.min(len - fade - CREDIT_SECS * speed - off).max(start) } else { end };
     (t >= due).then_some(end)

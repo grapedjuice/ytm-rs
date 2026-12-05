@@ -692,7 +692,13 @@ impl App {
         if self.crossfade {
             self.clear_staged();
         }
-        self.audio.set_crossfade(if self.crossfade { self.crossfade_secs } else { 0 });
+        self.audio.set_crossfade(if self.crossfade { self.fade_secs() } else { 0 });
+        self.audio.set_automix(self.crossfade && self.automix);
+    }
+
+    /// How long songs overlap, at most, with `crossfade` on: Automix's, or the crossfade's own.
+    pub(super) fn fade_secs(&self) -> u32 {
+        if self.automix { super::AUTOMIX_SECS } else { self.crossfade_secs }
     }
 
     pub(crate) fn set_gapless(&mut self) {
@@ -982,7 +988,8 @@ impl App {
             return;
         }
         let ending = self.handoff;
-        self.handoff = ending || self.crossfade_skips;
+        // (Not with Automix: it's for a song running into the next, and its overlap is long.)
+        self.handoff = ending || (self.crossfade_skips && !self.automix);
         self.play_current();
         self.handoff = ending;
     }

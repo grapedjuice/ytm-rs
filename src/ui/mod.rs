@@ -2140,7 +2140,7 @@ impl eframe::App for App {
         }
     }
 
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
@@ -2231,7 +2231,7 @@ impl eframe::App for App {
             return;
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
-            mini::pill(self, ui, now);
+            mini::pill(self, ui, frame, now);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;

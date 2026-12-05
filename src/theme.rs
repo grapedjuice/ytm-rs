@@ -995,6 +995,8 @@ pub mod icon {
     pub const MONITOR_SPEAKER: char = '\u{e210}';
     pub const AIRPLAY: char = '\u{e039}';
     pub const CAST: char = '\u{e06a}';
+    /// Lucide 0.460's `speaker`, added to the font alone (its other glyphs are as they were).
+    pub const SPEAKER: char = '\u{e16a}';
     pub const MIC_VOCAL: char = '\u{e349}';
     pub const X: char = '\u{e1b2}';
     pub const HISTORY: char = '\u{e1f5}';

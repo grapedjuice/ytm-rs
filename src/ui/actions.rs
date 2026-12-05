@@ -336,6 +336,7 @@ impl App {
             Action::DownloadMany(target, title, tracks) => {
                 self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
+            Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),
             Action::CancelDownload(key) => {
                 // Kept downloaded, it would start again at the next launch.
                 if self.wants_downloaded(&key) {

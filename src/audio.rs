@@ -557,14 +557,16 @@ impl<S: rodio::Source> Iterator for Meter<S> {
             let from = self.ramp.map_or(1.0, Ramp::gain);
             let len = self.samples(out & LEN_MASK);
             let swap = swap_of(out);
-            let hold = if out & HOLD != 0 {
-                len.saturating_sub(self.samples(QUICK_FADE_MS))
-            } else if swap > 0 {
-                // An Automix mix: at full volume till the basses trade, its own going
-                // just before the beat they trade on.
+            if swap > 0 {
+                // An Automix mix: its bass goes just before the beat the basses trade on.
                 let (rate, channels) = (self.inner.sample_rate().get(), self.inner.channels().get() as usize);
                 let at = self.samples(swap.saturating_sub(SWAP_MS));
                 self.bass = Some(Bass::new(rate, channels, (1.0, 0.0), at, self.samples(SWAP_MS)));
+            }
+            let hold = if out & HOLD != 0 {
+                len.saturating_sub(self.samples(QUICK_FADE_MS))
+            } else if swap > 0 {
+                // At full volume till then, faded out after.
                 self.samples(swap).min(len.saturating_sub(1))
             } else {
                 0
@@ -892,16 +894,24 @@ impl Fading {
     /// With a `beat` and when the first one comes (both seconds, in real time), the fade is cut
     /// to whole bars or beats after that one, so it ends on a beat, and the song stays at full
     /// volume till the basses trade on one past its middle (`beat::swap`, `swap_of` its word).
+    /// One whose music ends within the crossfade isn't faded at all then: it plays out to its
+    /// own end without its bass.
     fn start(&mut self, crossfade: u32, beat: Option<(f64, f64)>) -> u32 {
         let left = self.waiting.take().and_then(|(at, left)| Some(left?.saturating_sub(at.elapsed())));
         let left = left.map_or(u32::MAX, |l| l.as_millis() as u32);
-        let len = crossfade.min(left);
-        let len = beat.map_or(len, |(b, first)| beat::snap(len, b * 1000.0, first * 1000.0)).clamp(QUICK_FADE_MS, LEN_MASK);
-        let word = if self.outro && left <= crossfade {
-            len | HOLD
-        } else {
-            // Lined up with the next song by its beats: a DJ's mix, the basses trading on one.
-            fade_word(len, beat.and_then(|(b, first)| beat::swap(len, b * 1000.0, first * 1000.0)))
+        // Its music ends within the crossfade.
+        let plays_out = left <= crossfade;
+        let whole = crossfade.min(left).clamp(QUICK_FADE_MS, LEN_MASK);
+        let len = beat.map_or(whole, |(b, first)| beat::snap(whole, b * 1000.0, first * 1000.0)).clamp(QUICK_FADE_MS, LEN_MASK);
+        // Lined up with the next song by its beats: a DJ's mix, the basses trading on one.
+        let swap = beat.and_then(|(b, first)| beat::swap(len, b * 1000.0, first * 1000.0));
+        let (len, word) = match swap {
+            // Its own end, at its own volume, without its bass: a song's end mostly fades
+            // or rings out by itself, and nothing of ours goes on top.
+            Some(_) if plays_out => (whole, fade_word(whole, swap) | HOLD),
+            Some(_) => (len, fade_word(len, swap)),
+            None if self.outro && plays_out => (len, len | HOLD),
+            None => (len, len),
         };
         self.out.store(word, Ordering::Relaxed);
         len
@@ -3493,6 +3503,20 @@ mod tests {
     }
 
     #[test]
+    fn an_automix_mix_lets_a_song_ending_in_it_play_out_at_its_own_volume() {
+        // Its music ends 2 s in, the basses trading 1 s in: full volume to the end.
+        let out = Arc::new(AtomicU32::new(0));
+        let mut m = Meter::new(tones(3.0), Arc::new(AudioStatus::default()), 0, out.clone());
+        out.store(fade_word(2000, Some(1000)) | HOLD, Ordering::Relaxed);
+        let x: Vec<f32> = m.by_ref().collect();
+        assert_eq!(x.len(), 96_000);
+        // Near the end (1.8 to 1.9 s): its highs as loud as ever, its bass gone.
+        let late = &x[86_400..91_200];
+        assert!((amplitude(late, 2000.0) - 0.4).abs() < 0.02, "{}", amplitude(late, 2000.0));
+        assert!(amplitude(late, 60.0) < 0.045, "{}", amplitude(late, 60.0));
+    }
+
+    #[test]
     fn an_automix_mix_brings_the_next_song_up_without_its_bass_till_they_trade() {
         let mut m = Meter::new(tones(2.0), Arc::new(AudioStatus::default()), 1000, Arc::new(AtomicU32::new(0))).with_bass_from(1000);
         let x: Vec<f32> = m.by_ref().collect();
@@ -3562,11 +3586,14 @@ mod tests {
         assert_eq!(fading().start(5000, Some((0.5, 0.3))), 4300);
         // As asked without a beat.
         assert_eq!(fading().start(5000, None), 5000);
-        // What's left of the song is the limit, then cut to its beats too.
         let mut short = fading();
         short.waiting = Some((Instant::now(), Some(Duration::from_millis(3100))));
+        // Its music ending within the mix, it plays out to its own end at its own volume,
+        // without its bass once they've traded, rather than be faded out on top of its ending.
         let len = short.start(5000, Some((0.5, 0.0)));
-        assert!((1500..=3000).contains(&len) && len % 500 == 0, "{len}");
+        let word = short.out.load(Ordering::Relaxed);
+        // (The trade is on a beat past the middle of its whole bar: 1 s in.)
+        assert!((3000..=3100).contains(&len) && word & HOLD != 0 && swap_of(word) == 1000, "{len} {word:x}");
     }
 
     #[test]

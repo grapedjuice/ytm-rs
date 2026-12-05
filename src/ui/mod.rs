@@ -256,6 +256,8 @@ pub enum Action {
     Mix(Track, String),
     /// Its length and credits, in a dialog.
     SongInfo(Track),
+    /// An album's or playlist's whole description (`.1`), titled with its name, in a dialog.
+    Description(String, String),
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
@@ -361,6 +363,8 @@ enum Dialog {
     Collaborate { id: String, info: Option<crate::ytm::Collaboration>, busy: bool, confirm_off: bool },
     /// A song's length and credits (`track`).
     SongInfo { track: Track, credits: SongCredits },
+    /// An album's or playlist's description, in full under its `title`.
+    Description { title: String, text: String },
 }
 
 /// Song info's credits: none to ask for (an upload), on their way, or as they came.
@@ -715,6 +719,9 @@ pub struct App {
     /// The song version playing in place of the current music video, or the music video
     /// playing in place of the current song.
     playing_as: Option<PlayingAs>,
+    /// The Song/Video switch's choice for the current play, apart from the "Show music
+    /// videos" setting. A new play starts from the setting again.
+    video_choice: Option<VideoChoice>,
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
@@ -1233,6 +1240,7 @@ impl App {
             restricted_mode,
             locale,
             playing_as: None,
+            video_choice: None,
             music_videos: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
@@ -1602,7 +1610,7 @@ impl App {
         // The search tab shown; one not in yet is asked for by the page's load.
         if let Page::Search(q) = &self.page {
             match self.scope_for(q) {
-                Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(Req::Search(q.clone())),
+                Scope::Everywhere if self.search.as_ref().is_some_and(|s| &s.query == q) => self.backend.request(self.search_req(q)),
                 Scope::Everywhere => {}
                 scope if self.scoped.iter().any(|r| &r.query == q && r.scope == scope) => self.backend.request(Req::SearchIn { query: q.clone(), scope }),
                 _ => {}
@@ -1641,6 +1649,7 @@ impl App {
         // Choosing a transfer match lasts while searching; any other page ends it.
         if !matches!(self.page, Page::Search(_)) {
             self.xfer.picking = None;
+            self.xfer.signed_out_query = None;
         }
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
@@ -1653,7 +1662,7 @@ impl App {
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(Req::Search(q.clone())),
+            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -1760,6 +1769,11 @@ impl App {
             _ => None,
         };
         self.page_changed = -1.0;
+    }
+
+    /// The request for a search of everything: the Spotify import's own query goes signed out.
+    fn search_req(&self, q: &str) -> Req {
+        if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }
     }
 
     /// The search tab shown for the search `q`: the one picked on it, while signed in.
@@ -2260,7 +2274,7 @@ impl eframe::App for App {
             } else {
                 let fill = match look.chrome.bar_np_alpha.filter(|_| self.np_open) {
                     Some(a) => theme::shade(a),
-                    None => shell::bar_fill(look, bar_alpha),
+                    None => shell::bar_fill(shell::flat_bar_color(self), look, bar_alpha),
                 };
                 let mut f = egui::Frame::new().fill(fill);
                 if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top {
@@ -2305,8 +2319,8 @@ impl eframe::App for App {
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
             // The logo's row is 32 points tall.
-            // On macOS it starts below the traffic lights, which have the top row to themselves.
-            let below = titlebar::below_lights(&ctx) as i8;
+            // On macOS the window controls and sidebar toggle occupy the row above it.
+            let below = if cfg!(target_os = "macos") { titlebar::HEIGHT as i8 } else { 0 };
             let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
             let side_frame = match app_style.sidebar {
@@ -2322,7 +2336,8 @@ impl eframe::App for App {
             };
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
-            let side_w = full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx);
+            let collapse = shell::sidebar_collapse(self, &ctx);
+            let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
             let side = egui::Panel::left("nav").resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
@@ -2339,7 +2354,7 @@ impl eframe::App for App {
                     shell::sidebar(self, ui)
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+            if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
@@ -2375,7 +2390,7 @@ impl eframe::App for App {
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
-            egui::CentralPanel::default()
+            let _content = egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
@@ -2386,10 +2401,10 @@ impl eframe::App for App {
                     let page_id = egui::Id::unique("main-page");
                     if !under_top && !under_bar {
                         self.page_insets = [0.0, 0.0];
-                        shell::top_bar(self, ui);
+                        let back = shell::top_bar(self, ui);
                         ui.add_space(6.0);
                         ui.scope_builder(egui::UiBuilder::new().scope_id(page_id), |ui| pages::page(self, ui, now));
-                        return;
+                        return back;
                     }
                     // The page first, running under the glass, then what's over it.
                     let panel = ui.max_rect();
@@ -2407,8 +2422,14 @@ impl eframe::App for App {
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
-                    shell::top_bar(self, &mut row);
+                    shell::top_bar(self, &mut row)
                 });
+            #[cfg(target_os = "macos")]
+            {
+                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+                let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
+                shell::macos_sidebar_button(self, ui, r);
+            }
         }
         if let Some(r) = floating_slot {
             let mut builder = egui::UiBuilder::new().max_rect(r);
@@ -2822,6 +2843,14 @@ struct PlayingAs {
     generation: u64,
     listed: String,
     song: Track,
+}
+
+/// The Song/Video switch's choice for the play of `listed`: the music video, or its song
+/// version. Kept apart from the "Show music videos" setting, which is the default for a
+/// new play.
+struct VideoChoice {
+    listed: String,
+    video: bool,
 }
 
 /// The next track staged into the audio engine for gapless handoff behind `after`.

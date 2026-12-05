@@ -214,7 +214,7 @@ fn name_field(ui: &mut Ui, name: &mut String) {
         .desired_width(inner.width());
     let resp = ui.put(inner, edit);
     let focus = theme::anim_bool(ui.ctx(), resp.id.with("focus"), resp.has_focus(), 0.15);
-    ui.painter().set(bg, egui::Shape::rect_filled(rect, 10.0, theme::glass(0.08 + 0.03 * focus)));
+    ui.painter().set(bg, egui::Shape::rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.03 * focus)));
 }
 
 /// Shown with nothing playing.

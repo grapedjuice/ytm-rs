@@ -202,8 +202,17 @@ pub fn base_color(app: &App) -> Color32 {
     }
 }
 
-/// The docked or floating player bar's fill at `alpha`.
-pub fn bar_fill(look: &crate::preset::Preset, alpha: f32) -> Color32 {
+/// The page's colour when it's a flat one (the listener's, or a theme file's): the top and
+/// player bars then take it, instead of their own dark or white.
+pub fn flat_bar_color(app: &App) -> Option<Color32> {
+    (app.flat_bg || theme::file_background().is_some()).then(|| base_color(app))
+}
+
+/// The docked or floating player bar's fill at `alpha`; `flat`: the page's colour, if flat.
+pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32) -> Color32 {
+    if let Some(c) = flat {
+        return c;
+    }
     match crate::preset::hex(&look.chrome.bar_color).filter(|_| !theme::light()) {
         Some(c) => theme::with_alpha(c, alpha),
         None => theme::panel(alpha),
@@ -310,17 +319,43 @@ pub fn overlay_light(painter: &egui::Painter, area: Rect, o: &crate::preset::Ove
 
 // ------------------------------------------------------------------ sidebar
 
-/// The ☰ button at the top of the sidebar: collapses it to an icon rail and back.
-fn menu_button(app: &mut App, ui: &mut Ui) {
-    let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
-    let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
+#[cfg(target_os = "macos")]
+pub(super) fn macos_sidebar_button(app: &mut App, ui: &Ui, r: Rect) {
+    // Keep keyboard focus when the button moves between the sidebar and the toolbar.
+    let resp = ui.interact(r, egui::Id::unique("macos-sidebar-toggle"), Sense::click());
+    sidebar_button(app, ui, r, resp);
+}
+
+fn sidebar_button(app: &mut App, ui: &Ui, r: Rect, resp: egui::Response) {
+    let rail = is_rail(app);
+    let label = if rail { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
-    for dy in [-5.5, 0.0, 5.5] {
-        let y = r.center().y + dy;
-        ui.painter().line_segment([pos2(r.center().x - 8.0, y), pos2(r.center().x + 8.0, y)], egui::Stroke::new(1.8, color));
+    if cfg!(target_os = "macos") {
+        let p = ui.painter();
+        let c = r.center();
+        let radius = r.height() / 2.0;
+        let fill = if resp.is_pointer_button_down_on() { 0.20 } else if rail { 0.10 * h } else { 0.08 + 0.07 * h };
+        p.circle_filled(c, radius, theme::glass(fill));
+        if !rail {
+            p.circle_stroke(c, radius, egui::Stroke::new(1.0, theme::glass(0.12)));
+        }
+        let glyph = Rect::from_center_size(c, vec2(16.0, 13.0));
+        let stroke = egui::Stroke::new(1.4, color);
+        p.rect_stroke(glyph, 3.0, stroke, egui::StrokeKind::Inside);
+        let divider = glyph.left() + 5.7;
+        p.line_segment([pos2(divider, glyph.top() + 1.0), pos2(divider, glyph.bottom() - 1.0)], stroke);
+        for dy in [-2.5, 0.0, 2.5] {
+            p.circle_filled(pos2(glyph.left() + 3.2, c.y + dy), 0.65, color);
+        }
+        widgets::focus_ring(ui, &resp, r, radius);
+    } else {
+        ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
+        for dy in [-5.5, 0.0, 5.5] {
+            let y = r.center().y + dy;
+            ui.painter().line_segment([pos2(r.center().x - 8.0, y), pos2(r.center().x + 8.0, y)], egui::Stroke::new(1.8, color));
+        }
     }
     if resp.clicked() {
         app.sidebar_collapsed = !app.sidebar_collapsed;
@@ -543,7 +578,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let shift = (rail_w - item.rail_px.max(60.0)).max(0.0) / 2.0 * t;
     let icon_x = ICON_X + shift;
 
-    // Menu button, logo. Laid out on its own, with only its height taken here: on the rail
+    // Brand row. Laid out on its own, with only its height taken here: on the rail
     // it's wider than the rail, and would widen every row under it past what's seen, their
     // highlights cut off at the rail's edge.
     let row_w = ui.available_width();
@@ -552,14 +587,22 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     {
         let ui = &mut head;
         ui.spacing_mut().item_spacing.x = 0.0;
-        ui.add_space(4.0 + shift);
-        menu_button(app, ui);
-        ui.add_space(8.0);
-        ui.multiply_opacity(a);
+        if cfg!(target_os = "macos") {
+            ui.add_space(icon_x - 16.0);
+        } else {
+            ui.add_space(4.0 + shift);
+            let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
+            sidebar_button(app, ui, r, resp);
+            ui.add_space(8.0);
+            ui.multiply_opacity(a);
+        }
         let (r, _) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::hover());
         ui.painter().circle_filled(r.center(), 16.0, theme::RED);
         ui.painter().circle_stroke(r.center(), 9.5, egui::Stroke::new(1.6, Color32::WHITE));
         widgets::play_triangle(ui, r.center() + vec2(0.5, 0.0), 4.6, Color32::WHITE);
+        if cfg!(target_os = "macos") {
+            ui.multiply_opacity(a);
+        }
         ui.add_space(8.0);
         let logo = app.look().app.top_bar.clone();
         let text_r = if logo.logo_text.is_empty() {
@@ -567,10 +610,12 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         } else {
             logo_name(ui, &logo, app.accent_color())
         };
-        let resp = ui.interact(r.union(text_r), ui.scope_id().with("logo-home"), if collapsed { Sense::hover() } else { Sense::click() });
+        let clickable = !collapsed || cfg!(target_os = "macos");
+        let target = if collapsed { r } else { r.union(text_r) };
+        let resp = ui.interact(target, ui.scope_id().with("logo-home"), if clickable { Sense::click() } else { Sense::hover() });
         let resp = named(resp, crate::tr!("settings-home"));
-        let resp = if collapsed { resp } else { resp.on_hover_cursor(egui::CursorIcon::PointingHand) };
-        if resp.clicked() && !collapsed {
+        let resp = if clickable { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
+        if resp.clicked() {
             app.actions.push(Action::Go(Page::Home));
         }
     }
@@ -766,10 +811,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
                 let selected = !app.settings_open && matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
                 let pinned = matches!(&c.target, Target::Playlist(id) if app.pinned.contains(id));
-                ui.painter().rect_filled(rect, 8.0, theme::glass(0.05 * h + if selected { 0.08 } else { 0.0 }));
+                ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + if selected { 0.08 } else { 0.0 }));
                 if matches!(over, Some(row_drag::Over::Held)) {
-                    ui.painter().rect_filled(rect, 8.0, theme::with_alpha(accent, 0.18));
-                    ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
+                    ui.painter().rect_filled(rect, theme::corner(8.0), theme::with_alpha(accent, 0.18));
+                    ui.painter().rect_stroke(rect, theme::corner(8.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
                 }
                 // Right-click: the menu a playlist's card has.
                 resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(pinned), &mut app.actions));
@@ -839,7 +884,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 resp = resp.on_hover_text(if available { crate::tr!("window-release-available", version = v.as_str()) } else { crate::tr!("window-update-to", version = v.as_str()) });
             }
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-            ui.painter().rect_filled(rect, 12.0, theme::with_alpha(look.accent, 0.22 + 0.12 * h));
+            ui.painter().rect_filled(rect, theme::corner(12.0), theme::with_alpha(look.accent, 0.22 + 0.12 * h));
             icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
             if a > 0.0 {
                 ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
@@ -1026,7 +1071,7 @@ fn search_box_layout(
 /// The least shade behind a frosted top row while the page is scrolled under it.
 const MIN_BAND_SHADE: f32 = 0.55;
 
-pub fn top_bar(app: &mut App, ui: &mut Ui) {
+pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
     // is now playing's: the button doesn't come back to the row meanwhile.
@@ -1043,8 +1088,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     let tb = &app.look().app.top_bar;
     let search_h = app.look().app.search_look.height;
     // What the theme puts behind the row, under its widgets.
-    let glass = app.look().app.glass.top_bar.filter(|_| !theme::light());
+    let flat = flat_bar_color(app);
+    let glass = app.look().app.glass.top_bar.filter(|_| !theme::light() && flat.is_none());
     if tb.capsule_px.is_none() && (tb.band.is_some() || glass.is_some()) && !theme::light() {
+        let shade = |a: f32| flat.map_or_else(|| theme::shade(a), |c| theme::with_alpha(c, a));
         let r = ui.max_rect();
         let screen = ui.ctx().content_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
@@ -1069,14 +1116,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             // only the one fade to see.
             let s = MIN_BAND_SHADE * scrolled - a * on;
             if s > 0.0 {
-                fade_out_down(ui.painter(), frosted, fade, theme::shade(s));
+                fade_out_down(ui.painter(), frosted, fade, shade(s));
             }
             if a > 0.0 {
-                let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));
+                let top = crate::preset::hex(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
                 fade_out_down(ui.painter(), frosted, fade, top);
             }
         } else if a > 0.0 {
-            let top = crate::preset::hex(&tb.band_color).map_or(theme::shade(a * on), |c| theme::with_alpha(c, a * on));
+            let top = crate::preset::hex(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
             smooth_vgradient(ui.painter(), band, top, Color32::TRANSPARENT);
         }
     }
@@ -1087,7 +1134,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         let w = box_right.map_or(r.width().min(max), |x| (x + 16.0 - r.left()).min(r.width()).min(max));
         let pill = Rect::from_min_size(r.min - vec2(10.0, 6.0), vec2(w + 4.0, search_h + 12.0));
         // Dark glass on dark pages, light on light ones, so the box in it stays readable.
-        let fill = if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
+        let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click());
             super::titlebar::drag_area(ui, pill, "capsule-back");
@@ -1103,7 +1150,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         if gap > 0.0 {
             ui.add_space(gap);
         }
-        if logo_in_bar(tb, is_rail(app), ui.available_width()) {
+        let show_logo = logo_in_bar(tb, is_rail(app), ui.available_width());
+        let brand = |app: &mut App, ui: &mut Ui| {
             ui.add_space(6.0);
             let accent = app.accent_color();
             let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
@@ -1112,8 +1160,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 app.actions.push(Action::Go(Page::Home));
             }
             ui.add_space(10.0);
+        };
+        if show_logo && !cfg!(target_os = "macos") {
+            brand(app, ui);
         }
-        if icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+        #[cfg(target_os = "macos")]
+        ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
+        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+        if back.clicked() {
             app.nav_back(ui.ctx());
         }
         if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
@@ -1121,6 +1175,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
         }
         if refresh_button(ui).clicked() {
             app.refresh();
+        }
+        if show_logo && cfg!(target_os = "macos") {
+            brand(app, ui);
         }
         ui.add_space(12.0);
 
@@ -1305,7 +1362,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
                 widgets::loader(ui);
             }
         });
-    });
+        back.rect
+    }).inner
 }
 
 /// The account button: the picture, or the name's first letter, or a person when signed
@@ -1649,12 +1707,13 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     let [sy, sb, sa] = look.chrome.bar_shadow.unwrap_or([0.0, 24.0, 0.45]);
     widgets::soft_shadow(ui, r.translate(vec2(0.0, sy)), radius, sb, sa);
     let bar_alpha = look.app.bar_alpha.clamp(0.0, 1.0);
-    let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light());
+    let flat = flat_bar_color(app);
+    let glass = look.app.glass.bar.filter(|_| crate::shader::glass_ready() && !theme::light() && flat.is_none());
     if let Some(g) = glass {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius, opacity: 1.0, fade: 0.0 });
     }
     // With no real blur: the art's colour through it, what a blur of the page would show.
-    let fill = if glass.is_some() { bar_fill(look, bar_alpha) } else { bar_fill(look, (bar_alpha + 0.07).min(1.0)) };
+    let fill = if glass.is_some() { bar_fill(flat, look, bar_alpha) } else { bar_fill(flat, look, (bar_alpha + 0.07).min(1.0)) };
     let fill = match look.chrome.bar_np_alpha.filter(|_| app.np_open) {
         Some(a) => theme::shade(a),
         None => fill,
@@ -2185,7 +2244,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             clip.galley(byline_area.min + vec2(cycle - shift, 0.0), g, byline_color);
             if chrome.marquee_fade > 0.0 {
                 // The bar's own colour over each end, so it fades rather than cuts.
-                let edge = bar_fill(look, 1.0);
+                let edge = bar_fill(flat_bar_color(app), look, 1.0);
                 let f = chrome.marquee_fade.min(w / 3.0);
                 hgradient(&clip, Rect::from_min_size(byline_area.min, vec2(f, byline_area.height())), edge, Color32::TRANSPARENT);
                 hgradient(&clip, Rect::from_min_max(pos2(byline_area.right() - f, byline_area.top()), byline_area.max), Color32::TRANSPARENT, edge);
@@ -2517,8 +2576,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             egui::Area::new(pop_id).order(egui::Order::Foreground).fixed_pos(pop.min).interactable(open).show(ui.ctx(), |ui| {
                 ui.set_opacity(a);
                 let (r, _) = ui.allocate_exact_size(pop.size(), Sense::hover());
-                ui.painter().rect_filled(r, 20.0, theme::menu_fill_solid());
-                ui.painter().rect_stroke(r, 20.0, egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(r, theme::corner(20.0), theme::menu_fill_solid());
+                ui.painter().rect_stroke(r, theme::corner(20.0), egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
                 volume_slider(app, ui, Rect::from_center_size(r.center(), vec2(r.width() - 32.0, 20.0)), "s");
             });
         }
@@ -2875,6 +2934,15 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, tempo_parts};
+
+    /// The bars take a flat page colour, and are unchanged without one.
+    #[test]
+    fn bars_follow_a_flat_background() {
+        let look = &crate::preset::all()[0];
+        let c = egui::Color32::from_rgb(10, 80, 120);
+        assert_eq!(super::bar_fill(Some(c), look, 0.5), c);
+        assert_ne!(super::bar_fill(None, look, 1.0), c);
+    }
 
     #[test]
     fn tempo_tooltip_only_lists_changes_from_normal() {

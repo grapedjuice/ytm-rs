@@ -76,7 +76,7 @@ fn picker(ui: &mut Ui, id: Id, c: &mut Color32) {
     let sv_tex = gradient(ui, id.with("sv-tex"), h, [48, 48], |x, y| from_hsv([h, x, 1.0 - y]));
     egui::Image::from_texture(&sv_tex).corner_radius(theme::menu_item_radius()).paint_at(ui, sv_rect);
     let hue_tex = gradient(ui, id.with("hue-tex"), 0.0, [192, 1], |x, _| from_hsv([x, 1.0, 1.0]));
-    egui::Image::from_texture(&hue_tex).corner_radius(7.0).paint_at(ui, hue_rect);
+    egui::Image::from_texture(&hue_tex).corner_radius(theme::menu_item_radius()).paint_at(ui, hue_rect);
     knob(ui, sv_rect, pos2(sv_rect.left() + s * sv_rect.width(), sv_rect.bottom() - v * sv_rect.height()), *c);
     knob(ui, hue_rect, pos2(hue_rect.left() + h * hue_rect.width(), hue_rect.center().y), from_hsv([h, 1.0, 1.0]));
 }

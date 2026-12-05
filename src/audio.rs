@@ -266,8 +266,8 @@ impl AudioStatus {
     }
 
     /// The visualizer's bars, 0..1 each, low to high.
-    pub fn spectrum(&self) -> [f32; spectrum::BARS] {
-        std::array::from_fn(|i| f32::from_bits(self.spectrum[i].load(Ordering::Relaxed)))
+    pub fn spectrum(&self) -> [[f32; spectrum::BARS]; 2] {
+        std::array::from_fn(|side| std::array::from_fn(|i| f32::from_bits(self.spectrum[side][i].load(Ordering::Relaxed))))
     }
 
     fn set_position(&self, ms: u64) {

@@ -632,6 +632,9 @@ pub struct App {
     offline_play_pending: Option<offline_playlists::PendingPlay>,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
+    /// Page snapshots reused by every frame; rebuilt only when their source data changes.
+    download_progress_snapshot: Arc<Vec<(String, f32)>>,
+    kept_downloaded_snapshot: Arc<Vec<String>>,
     /// Songs a playlist kept downloaded couldn't download as it caught up, this session:
     /// said once, not each time it tries them again.
     kept_failed: HashSet<String>,
@@ -829,6 +832,10 @@ pub struct App {
     reactive_bg: bool,
     /// Bars along the bottom of now playing that move with the music (off unless switched on).
     visualizer: bool,
+    /// Whether spectrum DSP is currently useful on a visible, playing surface.
+    spectrum_running: bool,
+    /// Last visualizer preference seen by the visibility sync, including settings changes.
+    spectrum_setting: bool,
     /// Bright album art is darkened behind now playing and the pages, for the text over it.
     dim_bright: bool,
     /// Whether a mouse wheel's notches glide (#447). Touchpads scroll as before.
@@ -1077,6 +1084,25 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
 }
 
 impl App {
+    /// Keep the audio thread's spectrum work tied to surfaces that currently show it.
+    fn sync_spectrum(&mut self, ctx: &egui::Context) {
+        let equalizer = widgets::equalizer_shown(ctx);
+        let now_playing_visualizer = self.np_open
+            && self.current().is_some()
+            && !self.mini.busy()
+            && self.visualizer
+            && self.shown_video().is_none();
+        let running = !self.window_hidden
+            && !self.mini.busy()
+            && self.playing()
+            && (equalizer || now_playing_visualizer);
+        if running != self.spectrum_running || self.visualizer != self.spectrum_setting {
+            self.audio.set_spectrum(running);
+            self.spectrum_running = running;
+            self.spectrum_setting = self.visualizer;
+        }
+    }
+
     pub fn new(
         backend: Backend,
         audio: AudioHandle,
@@ -1233,6 +1259,8 @@ impl App {
             offline_playlist: None,
             offline_play_pending: None,
             download_runs: Vec::new(),
+            download_progress_snapshot: Arc::new(Vec::new()),
+            kept_downloaded_snapshot: Arc::new(Vec::new()),
             kept_failed: HashSet::new(),
             all_downloaded: HashMap::new(),
             picked_uploads: Default::default(),
@@ -1399,6 +1427,8 @@ impl App {
             classic_titlebar: get("classic_titlebar").is_some_and(|v| v == "1"),
             reactive_bg: get("reactive_bg").is_none_or(|v| v == "1"),
             visualizer: get("visualizer").is_some_and(|v| v == "1"),
+            spectrum_running: false,
+            spectrum_setting: get("visualizer").is_some_and(|v| v == "1"),
             dim_bright: get("dim_bright").is_none_or(|v| v == "1"),
             smooth_scroll: get("smooth_scroll").is_none_or(|v| v == "1"),
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
@@ -1603,7 +1633,7 @@ impl App {
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
         app.set_gapless();
-        app.audio.set_spectrum(app.visualizer);
+        app.audio.set_spectrum(false);
         app.set_crossfade();
         app.audio.set_crossfade_style(app.crossfade_style);
         app.audio.set_pause_fade(app.pause_fade);
@@ -2279,6 +2309,7 @@ impl eframe::App for App {
         self.mac_window(ctx);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
+        self.sync_spectrum(ctx);
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
         if self.window_hidden || self.mini.busy() {
             self.drop_cover_clip(now);
@@ -2333,14 +2364,22 @@ impl eframe::App for App {
         // the screen's refresh rate" on. Paused draws nothing; buffering and the tray poll
         // at 4 fps. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
+        let np_progress = theme::anim_bool_timed(
+            ctx,
+            "np-open",
+            self.np_open && self.current().is_some(),
+            self.look().app.np_open_secs,
+        )
+        .min(1.0);
+        let np_transition = (self.np_open && np_progress < 1.0) || (!self.np_open && np_progress > 0.0);
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
             if playing || self.buffering {
-                ctx.request_repaint_after(Duration::from_millis(250));
+                ctx.request_repaint_after(Duration::from_millis(1000));
             }
-        } else if self.np_open && playing && !self.mini.busy() {
+        } else if np_transition {
             pace::repaint_after(ctx, Duration::from_millis(33));
-        } else if playing && widgets::equalizer_shown(ctx) {
+        } else if playing && !self.np_open && !self.mini.busy() && widgets::equalizer_shown(ctx) {
             // The playing row's bars need a steady, full rate to read as smooth.
             pace::repaint_after(ctx, Duration::from_millis(16));
         } else if playing {
@@ -2376,6 +2415,7 @@ impl eframe::App for App {
         if self.window_hidden {
             return;
         }
+        self.sync_spectrum(&ctx);
         let screen = ctx.content_rect();
 
         self.sync_look();
@@ -2410,15 +2450,6 @@ impl eframe::App for App {
         }
         let accent = self.accent_color();
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
-        // How far each album or playlist being downloaded has got, for its cover's veil.
-        let progress: Arc<Vec<(String, f32)>> = Arc::new(self.download_runs.iter().filter(|r| !r.title.is_empty()).map(|r| (r.key.clone(), r.done as f32 / r.total.max(1) as f32)).collect());
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("download-progress"), progress));
-        // The playlists kept downloaded, for the mark on their rows and cards.
-        let kept: Arc<Vec<String>> = Arc::new(match self.logged_in {
-            true => self.kept_downloaded.iter().cloned().chain(self.download_liked.then(|| lists::LIKED_MUSIC.to_owned())).collect(),
-            false => Vec::new(),
-        });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("kept-downloaded"), kept));
         // The file can change with nothing else going on here.
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
@@ -2470,6 +2501,34 @@ impl eframe::App for App {
             shell::background_clock(self, now);
         } else {
             shell::background(self, ui, screen, now);
+        }
+        // The snapshots are consumed by page widgets. Keep their allocations while the
+        // page is covered, then publish the latest state as soon as it is drawn again.
+        if !self.fullscreen && np < 1.0 {
+            let progress_matches = self.download_progress_snapshot.len()
+                == self.download_runs.iter().filter(|r| !r.title.is_empty()).count()
+                && self.download_progress_snapshot.iter().zip(self.download_runs.iter().filter(|r| !r.title.is_empty()))
+                    .all(|((key, done), run)| key == &run.key && *done == run.done as f32 / run.total.max(1) as f32);
+            if !progress_matches {
+                self.download_progress_snapshot = Arc::new(self.download_runs.iter().filter(|r| !r.title.is_empty())
+                    .map(|r| (r.key.clone(), r.done as f32 / r.total.max(1) as f32)).collect());
+            }
+            let kept_matches = if self.logged_in {
+                self.kept_downloaded_snapshot.len() == self.kept_downloaded.len() + usize::from(self.download_liked)
+                    && self.kept_downloaded_snapshot.iter().take(self.kept_downloaded.len()).eq(self.kept_downloaded.iter())
+                    && (!self.download_liked || self.kept_downloaded_snapshot.last().is_some_and(|id| id == lists::LIKED_MUSIC))
+            } else {
+                self.kept_downloaded_snapshot.is_empty()
+            };
+            if !kept_matches {
+                self.kept_downloaded_snapshot = Arc::new(if self.logged_in {
+                    self.kept_downloaded.iter().cloned().chain(self.download_liked.then(|| lists::LIKED_MUSIC.to_owned())).collect()
+                } else { Vec::new() });
+            }
+            ctx.data_mut(|d| {
+                d.insert_temp(egui::Id::unique("download-progress"), Arc::clone(&self.download_progress_snapshot));
+                d.insert_temp(egui::Id::unique("kept-downloaded"), Arc::clone(&self.kept_downloaded_snapshot));
+            });
         }
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.

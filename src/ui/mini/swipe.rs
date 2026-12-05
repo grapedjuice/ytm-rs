@@ -12,14 +12,39 @@ pub(super) struct Swipe {
     claimed: bool,
     /// Cleared after snapping, so the remaining motion belongs to the same swipe.
     distance: Option<Vec2>,
-    direction: Option<Vec2>,
+    started: f64,
+    flick: Option<Vec2>,
     slide: Option<CornerSlide>,
 }
 
 struct CornerSlide {
-    from: Pos2,
+    pos: Pos2,
     to: Pos2,
-    started: f64,
+    velocity: Vec2,
+    updated: f64,
+}
+
+impl CornerSlide {
+    fn new(pos: Pos2, to: Pos2, flick: Vec2, rate: f32, now: f64) -> Self {
+        let travel = to - pos;
+        let axis = travel.normalized();
+        // Only the flick toward the corner launches the window. A short trip needs
+        // less launch speed to brake before the edge, even with an accelerated trackpad.
+        let speed = flick.dot(axis).clamp(0.0, (rate * travel.length()).min(3000.0));
+        Self { pos, to, velocity: axis * speed, updated: now }
+    }
+
+    fn advance(&mut self, now: f64, rate: f32) {
+        let dt = (now - self.updated).max(0.0) as f32;
+        let offset = self.pos - self.to;
+        // Exact critically damped spring solution, including the incoming velocity.
+        // Sampling it by elapsed time gives the same path at different refresh rates.
+        let drift = (self.velocity + rate * offset) * dt;
+        let decay = (-rate * dt).exp();
+        self.pos = self.to + (offset + drift) * decay;
+        self.velocity = (self.velocity - rate * drift) * decay;
+        self.updated = now;
+    }
 }
 
 impl Swipe {
@@ -31,7 +56,7 @@ impl Swipe {
                 Event::PointerButton { pressed: true, .. } => {
                     pointer = None;
                     self.distance = None;
-                    self.direction = None;
+                    self.flick = None;
                     self.slide = None;
                 }
                 _ => {}
@@ -48,6 +73,7 @@ impl Swipe {
                 _ => return true,
             };
             if fresh {
+                self.started = time;
                 self.phased = *phase == TouchPhase::Start;
                 self.claimed = modifiers.is_none() && pointer.is_some_and(|p| bounds.contains(p));
                 self.distance = self.claimed.then_some(Vec2::ZERO);
@@ -61,7 +87,9 @@ impl Swipe {
             {
                 *total += motion;
                 if total.length() >= 36.0 {
-                    self.direction = Some(*total);
+                    // An entire flick can arrive in one frame.
+                    let elapsed = (time - self.started).max(1.0 / 60.0) as f32;
+                    self.flick = Some(*total / elapsed);
                     self.distance = None;
                 }
             }
@@ -101,33 +129,40 @@ impl super::Mini {
     pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
-            self.swipe.direction = None;
+            self.swipe.flick = None;
             return;
         }
-        if let Some(delta) = self.swipe.direction.take()
+        let rate = 1.0 / theme::secs(0.025) as f32;
+        if let Some(slide) = &mut self.swipe.slide {
+            slide.advance(now, rate);
+        }
+        if let Some(flick) = self.swipe.flick.take()
             && let Some(outer) = ctx.input(|i| i.viewport().outer_rect)
             && let Some(area) = work_area(ctx, frame)
         {
-            let (to, bottom) = corner(area, outer, finger_direction(delta), super::MARGIN / ctx.zoom_factor());
+            let flick = finger_direction(flick);
+            let (to, bottom) = corner(area, outer, flick, super::MARGIN / ctx.zoom_factor());
             if self.card && self.grown {
                 // When the card closes, the pill stays against the same screen edge.
                 self.up = bottom;
                 self.lifted = bottom;
             }
-            // A new swipe can redirect the window from wherever it has reached.
-            if self.swipe.slide.as_ref().is_none_or(|slide| slide.to != to) {
-                self.swipe.slide = (outer.min != to).then_some(CornerSlide { from: outer.min, to, started: now });
+            if let Some(slide) = &mut self.swipe.slide {
+                slide.to = to;
+            } else if outer.min != to {
+                self.swipe.slide = Some(CornerSlide::new(outer.min, to, flick, rate, now));
             }
         }
         let Some(slide) = &self.swipe.slide else { return };
-        let progress = ((now - slide.started) / theme::secs(0.32)) as f32;
-        let pos = if progress >= 1.0 || theme::anim_off() {
+        let half_pixel = 0.5 / ctx.pixels_per_point();
+        let settled = slide.pos.distance(slide.to) <= half_pixel && slide.velocity.length() <= rate * half_pixel;
+        let pos = if settled || theme::anim_off() {
             let to = slide.to;
             self.swipe.slide = None;
             to
         } else {
             ctx.request_repaint();
-            slide.from.lerp(slide.to, theme::ease_in_out(progress))
+            slide.pos
         };
         ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition(pos));
     }
@@ -180,6 +215,39 @@ mod tests {
     use egui::{Modifiers, pos2};
 
     #[test]
+    fn a_flick_sets_the_launch_speed_and_brakes_at_a_near_corner() {
+        let mut slide = CornerSlide::new(pos2(0.0, 0.0), pos2(10.0, 0.0), vec2(5000.0, 10.0), 40.0, 0.0);
+        assert_eq!(slide.velocity, vec2(400.0, 0.0));
+        let mut previous = slide.pos;
+        for frame in 1..=30 {
+            slide.advance(frame as f64 / 120.0, 40.0);
+            assert!((previous.x..=10.0).contains(&slide.pos.x));
+            previous = slide.pos;
+        }
+        assert!(slide.pos.distance(slide.to) < 0.01);
+    }
+
+    #[test]
+    fn redirecting_carries_velocity_across_frames() {
+        let motion = || CornerSlide::new(pos2(800.0, 600.0), pos2(16.0, 16.0), vec2(-400.0, -200.0), 40.0, 0.0);
+        let mut slide = motion();
+        slide.advance(0.04, 40.0);
+        let mut finer = motion();
+        for i in 1..=4 {
+            finer.advance(f64::from(i) / 100.0, 40.0);
+        }
+        assert!(finer.pos.distance(slide.pos) < 0.001);
+        assert!((finer.velocity - slide.velocity).length() < 0.01);
+
+        let turn = slide.pos;
+        slide.to = pos2(800.0, 600.0);
+        slide.advance(0.041, 40.0);
+        assert!(slide.pos.x < turn.x && slide.pos.y < turn.y);
+        slide.advance(0.12, 40.0);
+        assert!(slide.pos.x > turn.x && slide.pos.y > turn.y);
+    }
+
+    #[test]
     fn swipes_choose_corners_on_the_current_display() {
         let area = Rect::from_min_max(pos2(-1200.0, 50.0), pos2(-200.0, 850.0));
         let size = vec2(300.0, 120.0);
@@ -213,14 +281,14 @@ mod tests {
             let mut events = events;
             swipe.filter(&mut events, time, Some(bounds.center()), bounds);
             assert!(events.is_empty());
-            swipe.direction.take()
+            swipe.flick.take()
         };
         assert_eq!(feed(0.0, vec![pad(Start, vec2(10.0, 1.0))]), None);
-        assert_eq!(feed(0.02, vec![pad(Move, vec2(30.0, 4.0))]), Some(vec2(40.0, 5.0)));
+        assert_eq!(feed(0.02, vec![pad(Move, vec2(30.0, 4.0))]), Some(vec2(40.0, 5.0) / 0.02));
         assert_eq!(feed(1.0, vec![pad(Move, vec2(-80.0, 2.0)), pad(End, Vec2::ZERO)]), None);
         let coast = Event::MouseWheel { unit: MouseWheelUnit::Point, source: MouseWheelSource::Momentum, phase: Start, delta: vec2(-60.0, 0.0), modifiers: Modifiers::NONE };
         assert_eq!(feed(1.01, vec![coast]), None);
-        assert_eq!(feed(1.03, vec![pad(Start, vec2(0.0, -60.0))]), Some(vec2(0.0, -60.0)));
+        assert_eq!(feed(1.03, vec![pad(Start, vec2(0.0, -60.0))]), Some(vec2(0.0, -60.0) / (1.0 / 60.0)));
     }
 
     #[test]
@@ -239,6 +307,6 @@ mod tests {
         let original = events.clone();
         swipe.filter(&mut events, 1.0, Some(bounds.center()), bounds);
         assert_eq!(events, original);
-        assert!(swipe.direction.is_none());
+        assert!(swipe.flick.is_none());
     }
 }

@@ -1082,13 +1082,22 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
 /// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
 pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let Some(path) = STATE.read().unwrap().index.get(video_id).map(|e| e.path.clone()) else {
-        return Ok(None);
+    let (path, shared) = {
+        let st = STATE.read().unwrap();
+        let Some(path) = st.index.get(video_id).map(|e| e.path.clone()) else {
+            return Ok(None);
+        };
+        let shared = st.index.iter().any(|(id, e)| id != video_id && e.path == path);
+        (path, shared)
     };
-    match std::fs::remove_file(&path) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => return Err(e.into()),
+    // Another song's file now has this name (this one's was moved away, and that one saved
+    // in its place): only the entry goes.
+    if !shared {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
     }
     if let Some(l) = lyrics_file(video_id) {
         let _ = std::fs::remove_file(l);
@@ -1505,6 +1514,11 @@ mod tests {
         assert!(!written.contains_key("b") && written.contains_key("a"));
         // Nothing left to delete the second time.
         assert_eq!(delete("b").unwrap(), None);
+        // An entry whose file name another song's file now has: the entry goes, the file stays.
+        let a = STATE.read().unwrap().index["a"].clone();
+        STATE.write().unwrap().index.insert("moved".into(), a.clone());
+        assert_eq!(delete("moved").unwrap(), Some(a.path.clone()));
+        assert!(a.path.exists() && path("a").is_some() && path("moved").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

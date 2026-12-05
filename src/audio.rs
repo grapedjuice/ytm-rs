@@ -304,7 +304,7 @@ impl AudioStatus {
 /// Liquidsoap's crossfades: the outgoing song gets steadily quieter as the next one
 /// comes up (an equal-power curve kept it near full volume for half the fade). An
 /// Automix mix is a DJ's instead: the outgoing song held at full volume till the songs
-/// trade basses (`fade_word`), the next one coming up without its own till then.
+/// trade basses (`fade_word`), the next one in at full volume without its own till then.
 #[derive(Clone, Copy)]
 enum Ramp {
     In { at: u32, len: u32 },
@@ -345,6 +345,9 @@ fn swap_of(word: u32) -> u32 {
 const BASS_HZ: f64 = 200.0;
 /// How long the basses take to trade, ending on the beat.
 const SWAP_MS: u32 = 200;
+/// How long the next song takes to come in at full volume, in an Automix mix: as good as
+/// at once, without a click.
+const ENTRY_MS: u64 = 20;
 
 /// A song's bass alone, for an Automix mix, the way a DJ's mixer has it: everything a pair
 /// of high-passes at `BASS_HZ` takes out (12 dB an octave), brought from `from` to `to` over
@@ -1063,12 +1066,17 @@ struct Hold<S> {
     inner: S,
     /// Samples of silence still to come, whole frames.
     silent: usize,
+    /// Then the song comes up over `entry` samples, `entered` of them so far: at full volume
+    /// at once would click.
+    entry: usize,
+    entered: usize,
 }
 
 impl<S: rodio::Source> Hold<S> {
-    fn new(inner: S, wait: Duration) -> Self {
+    fn new(inner: S, wait: Duration, entry: Duration) -> Self {
         let (ch, rate) = (inner.channels().get() as usize, inner.sample_rate().get());
-        Self { silent: (wait.as_secs_f64() * rate as f64) as usize * ch, inner }
+        let samples = |d: Duration| (d.as_secs_f64() * rate as f64) as usize * ch;
+        Self { silent: samples(wait), entry: samples(entry), entered: 0, inner }
     }
 }
 
@@ -1079,7 +1087,12 @@ impl<S: rodio::Source> Iterator for Hold<S> {
             self.silent -= 1;
             return Some(0.0);
         }
-        self.inner.next()
+        let s = self.inner.next()?;
+        if self.entered < self.entry {
+            self.entered += 1;
+            return Some(s * self.entered as f32 / self.entry as f32);
+        }
+        Some(s)
     }
 }
 
@@ -1097,7 +1110,8 @@ impl<S: rodio::Source> rodio::Source for Hold<S> {
         self.inner.total_duration()
     }
     fn try_seek(&mut self, pos: Duration) -> Result<(), rodio::source::SeekError> {
-        self.silent = 0;
+        // (A seek crossfades by itself: `Meter`'s `SeekTail`.)
+        (self.silent, self.entered) = (0, self.entry);
         self.inner.try_seek(pos)
     }
 }
@@ -2266,10 +2280,10 @@ fn run(
                     let trade = if swap > 0 { format!(", basses trading {swap} ms in") } else { String::new() };
                     log::debug!("audio: crossfade into generation {generation} over {fade_in} ms{trade}, {lead:?} of silence skipped, held back {wait:?} for the beat");
                 }
-                // Mixed like a DJ, the song comes up to full volume by the time the basses
-                // trade, without its own till then. Both near full volume add up: the
-                // limiter holds their peaks till the mix is done.
-                let rise = if swap > 0 { swap } else { fade_in };
+                // Mixed like a DJ, the song comes in at full volume on the beat (over
+                // `ENTRY_MS`, not to click), without its bass till the basses trade. Both at
+                // full volume add up: the limiter holds their peaks till the mix is done.
+                let (rise, entry) = if swap > 0 { (0, Duration::from_millis(ENTRY_MS)) } else { (fade_in, Duration::ZERO) };
                 if swap > 0 {
                     status.mixing.store(true, Ordering::Relaxed);
                 }
@@ -2283,10 +2297,10 @@ fn run(
                     song = song.with_nudge(r.clone());
                 }
                 nudge = plan.zip(ratio).map(|(p, ratio)| Nudge { ratio, from: p.nudge, since: Instant::now(), hold: Duration::from_millis(fade_in as u64) });
-                if wait.is_zero() {
+                if wait.is_zero() && entry.is_zero() {
                     player.append(Meter::new(song, status.clone(), rise, fade_out.clone()).with_norm(norm.clone()).with_bass_from(swap));
                 } else {
-                    player.append(Meter::new(Hold::new(song, wait), status.clone(), rise, fade_out.clone()).with_norm(norm.clone()).with_bass_from(swap));
+                    player.append(Meter::new(Hold::new(song, wait, entry), status.clone(), rise, fade_out.clone()).with_norm(norm.clone()).with_bass_from(swap));
                 }
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
@@ -3599,7 +3613,7 @@ mod tests {
         use std::num::NonZero;
         // 1 kHz stereo, counting up from 1: 0.25 s held is 250 frames, 500 samples of silence.
         let song = || rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(1000).unwrap(), (1..=2000).map(|i| i as f32).collect::<Vec<_>>());
-        let mut held = Hold::new(song(), Duration::from_millis(250));
+        let mut held = Hold::new(song(), Duration::from_millis(250), Duration::ZERO);
         assert_eq!(rodio::Source::current_span_len(&held), Some(500));
         let out: Vec<f32> = held.by_ref().collect();
         assert_eq!(out.len(), 2500);
@@ -3608,9 +3622,20 @@ mod tests {
         assert_eq!(&out[500..503], &[1.0, 2.0, 3.0]);
         assert_eq!(out.last(), Some(&2000.0));
         // A seek goes to the song's own place, with the wait over.
-        let mut held = Hold::new(song(), Duration::from_millis(250));
+        let mut held = Hold::new(song(), Duration::from_millis(250), Duration::ZERO);
         rodio::Source::try_seek(&mut held, Duration::from_millis(100)).unwrap();
         assert_eq!(held.next(), Some(201.0));
+    }
+
+    #[test]
+    fn a_song_mixed_in_comes_in_at_full_volume_in_a_moment() {
+        use std::num::NonZero;
+        // 1 kHz mono, all ones: held 100 ms, then in over 20 ms, then at full volume.
+        let ones = rodio::buffer::SamplesBuffer::new(NonZero::new(1).unwrap(), NonZero::new(1000).unwrap(), vec![1.0; 1000]);
+        let out: Vec<f32> = Hold::new(ones, Duration::from_millis(100), Duration::from_millis(20)).collect();
+        assert!(out[..100].iter().all(|s| *s == 0.0));
+        assert!((out[100] - 0.05).abs() < 1e-6 && (out[109] - 0.5).abs() < 1e-6);
+        assert!(out[119..].iter().all(|s| *s == 1.0));
     }
 
     /// `secs` of a level (dB) per `TAIL_WINDOW`.

@@ -200,6 +200,14 @@ impl App {
                     self.prefetch_next();
                 }
             }
+            Action::QueueNext(i) => {
+                if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
+                    self.prefetch_next();
+                }
+                self.toast(crate::tr!("status-playing-next"));
+            }
             Action::QueueClear => {
                 if let Some(saved) = self.queue.clear() {
                     self.toast_undo(crate::tr!("status-cleared-queue"), Undo::Queue(saved));

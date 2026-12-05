@@ -5,7 +5,7 @@
     "drago-oo"
   ],
   "blurb": "Minimal frosted glass with bold lyrics that blur in a cascade as they approach and dissolve once sung, over an animated backdrop on every page.",
-  "source": "Better Lyrics: drago-oo/lucid-theme 1.3.0",
+  "source": "Better Lyrics: drago-oo/lucid-theme 1.4.2",
   "accent": "#ffffff",
   "background": {
     "mode": "kawarp",
@@ -80,25 +80,9 @@
       "secs": 0.4,
       "delay": 0
     },
-    "active_opacity_transition": {
-      "frac": 0,
-      "secs": 0.3,
-      "delay": 0
-    },
-    "active_blur_transition": {
-      "frac": 0,
-      "secs": 0.3,
-      "delay": 0
-    },
-    "scale_ease": [
-      0.0,
-      0.0,
-      0.58,
-      1.0
-    ],
     "scroll_scale": 0.95,
     "credits_alpha": [
-      0.2,
+      0.35,
       1.0
     ],
     "credits_center": true,
@@ -108,7 +92,7 @@
     "line_stagger": 0.0,
     "rest_scale": 0.95,
     "active_scale": 1.0,
-    "scale_secs": 0.4,
+    "scale_secs": 0.6,
     "wobble": false,
     "glow_alpha": 0.0,
     "long_glow_alpha": 1.0,
@@ -132,7 +116,7 @@
   },
   "cover": {
     "open_scale": 0.2,
-    "open_secs": 0.75,
+    "open_secs": 0.5,
     "radius": 16,
     "size_vh": 0.55,
     "shadow": 0.4,
@@ -156,11 +140,12 @@
   "chrome": {
     "bar_color": "#141414",
     "progress_at": "top",
-    "progress_px": 8,
+    "progress_px": 4,
     "progress_color": "white",
     "progress_radius": 60,
     "progress_track": 0.15,
-    "progress_thumb": false,
+    "progress_thumb": true,
+    "progress_thumb_px": 8,
     "play_button": "bare",
     "bar_layout": "song_middle"
   },
@@ -176,7 +161,7 @@
     "chip": "pill",
     "chip_radius": 30,
     "card_radius": 12,
-    "thumb_radius": 10,
+    "thumb_radius": 8,
     "panel_radius": 24,
     "menu_radius": 16,
     "menu_border": 0.1,
@@ -190,7 +175,6 @@
         30,
         0.5
       ],
-      "row_radius": 8,
       "dialog_alpha": 0.4
     },
     "search_look": {

@@ -46,7 +46,6 @@
     "menu_look": {
       "row_px": 32,
       "hover": 0.1,
-      "row_radius": 6,
       "shadow": [
         8,
         28,

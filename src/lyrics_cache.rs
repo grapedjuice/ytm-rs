@@ -1,0 +1,316 @@
+//! The lyrics kept between runs, so a replay, a restart or a song with no lyrics doesn't ask
+//! Better Lyrics again. One small gzip file per song in `lyrics_cache/`; the least recently
+//! used go when the folder passes `CAP`. Anything unreadable is a miss, never an error.
+
+use std::io::{Read, Write};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::SystemTime;
+
+use serde::{Deserialize, Serialize};
+
+use crate::lyrics::LyricsSet;
+
+/// Bumped when what an entry holds changes, so old entries read as misses.
+const VERSION: u32 = 1;
+
+/// The folder's size, past which the least recently used entries go.
+const CAP: u64 = 50 * 1024 * 1024;
+
+/// The folder is checked for size after this many writes, and when the app starts.
+const SWEEP_EVERY: u32 = 25;
+
+#[derive(Serialize, Deserialize)]
+struct Entry {
+    version: u32,
+    /// When it was saved (unix seconds).
+    saved: u64,
+    video_id: String,
+    netease: bool,
+    /// No sources: Better Lyrics answered and nobody had lyrics.
+    set: LyricsSet,
+}
+
+pub struct DiskCache {
+    dir: PathBuf,
+    /// How long lyrics that were found, and "no lyrics", are believed (seconds).
+    ttl_found: u64,
+    ttl_none: u64,
+    writes: AtomicU32,
+}
+
+/// Whether a result may be kept: only when every source answered (Better Lyrics too, which
+/// isn't asked while its token is in backoff) and the song's length was known, without
+/// which Better Lyrics only finds plain lyrics. Otherwise what came back is a stopgap
+/// that would stay for days.
+pub fn cacheable(all_ok: bool, duration: Option<u32>) -> bool {
+    all_ok && duration.is_some_and(|d| d > 0)
+}
+
+impl DiskCache {
+    pub fn new(dir: PathBuf, ttl_found: u64, ttl_none: u64) -> Self {
+        Self { dir, ttl_found, ttl_none, writes: AtomicU32::new(0) }
+    }
+
+    /// Trim an oversized folder; run once at startup, off the UI thread.
+    pub fn sweep_in_background(self: &std::sync::Arc<Self>) {
+        let this = self.clone();
+        std::thread::spawn(move || this.sweep(crate::unix_secs()));
+    }
+
+    fn file(&self, video_id: &str, netease: bool) -> Option<PathBuf> {
+        // A video id is letters, digits, `-` and `_`: anything else never names a file.
+        let safe = !video_id.is_empty() && video_id.len() <= 32 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
+        safe.then(|| self.dir.join(format!("{video_id}-{}.json.gz", u8::from(netease))))
+    }
+
+    /// The kept lyrics (`Some(empty)` for a kept "no lyrics"), unless there are none, they've
+    /// expired or the file can't be read. Blocking IO: call from `spawn_blocking`.
+    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<LyricsSet> {
+        let path = self.file(video_id, netease)?;
+        let bytes = std::fs::read(&path).ok()?;
+        let entry = match decode(&bytes) {
+            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease => e,
+            // A file of another version or that doesn't read is no use to anyone.
+            _ => {
+                log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
+                let _ = std::fs::remove_file(&path);
+                return None;
+            }
+        };
+        let ttl = if entry.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
+        if now.saturating_sub(entry.saved) >= ttl {
+            log::debug!("lyrics cache: {video_id} expired");
+            let _ = std::fs::remove_file(&path);
+            return None;
+        }
+        // Its modified time is when it was last used, which is what the sweep trims by.
+        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+            let _ = f.set_modified(SystemTime::now());
+        }
+        Some(entry.set)
+    }
+
+    /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
+    pub fn store(&self, video_id: &str, netease: bool, set: &LyricsSet, now: u64) {
+        let Some(path) = self.file(video_id, netease) else { return };
+        let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, set: set.clone() };
+        let Some(bytes) = encode(&entry) else { return };
+        let result = std::fs::create_dir_all(&self.dir).and_then(|_| {
+            // Written whole beside it and moved in, so a crash leaves no half an entry.
+            // Named for this write alone: a download and a play can store one song at once.
+            static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+            let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
+            std::fs::write(&tmp, &bytes)?;
+            std::fs::rename(&tmp, &path).inspect_err(|_| {
+                let _ = std::fs::remove_file(&tmp);
+            })
+        });
+        match result {
+            Ok(()) => log::info!("lyrics cache: wrote {video_id} ({} sources, {} bytes)", set.sources.len(), bytes.len()),
+            Err(e) => log::warn!("lyrics cache: couldn't write {video_id}: {e}"),
+        }
+        if self.writes.fetch_add(1, Ordering::Relaxed) % SWEEP_EVERY == SWEEP_EVERY - 1 {
+            self.sweep(now);
+        }
+    }
+
+    /// Delete expired and unreadable entries, then the least recently used until the folder
+    /// is within `CAP`.
+    pub fn sweep(&self, now: u64) {
+        self.sweep_to(now, CAP);
+    }
+
+    fn sweep_to(&self, now: u64, cap: u64) {
+        let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
+        let mut kept = Vec::new();
+        for e in rd.flatten() {
+            let path = e.path();
+            let Ok(meta) = e.metadata() else { continue };
+            if !meta.is_file() {
+                continue;
+            }
+            let name = e.file_name();
+            let name = name.to_string_lossy();
+            if !name.ends_with(".json.gz") {
+                // A leftover of a write that never finished.
+                if name.ends_with(".tmp") {
+                    let _ = std::fs::remove_file(&path);
+                }
+                continue;
+            }
+            let expired = std::fs::read(&path).ok().and_then(|b| decode(&b)).is_none_or(|en| {
+                let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
+                en.version != VERSION || now.saturating_sub(en.saved) >= ttl
+            });
+            if expired {
+                let _ = std::fs::remove_file(&path);
+                continue;
+            }
+            kept.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), path));
+        }
+        let mut total: u64 = kept.iter().map(|k| k.1).sum();
+        if total <= cap {
+            return;
+        }
+        kept.sort_by_key(|k| k.0);
+        let mut evicted = 0;
+        for (_, len, path) in kept {
+            if total <= cap {
+                break;
+            }
+            if std::fs::remove_file(&path).is_ok() {
+                total -= len;
+                evicted += 1;
+            }
+        }
+        log::info!("lyrics cache: evicted {evicted} least recently used entries, {total} bytes left");
+    }
+}
+
+fn encode(e: &Entry) -> Option<Vec<u8>> {
+    let json = serde_json::to_vec(e).ok()?;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&json).ok()?;
+    gz.finish().ok()
+}
+
+fn decode(bytes: &[u8]) -> Option<Entry> {
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(bytes).read_to_end(&mut json).ok()?;
+    serde_json::from_slice(&json).ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lyrics::{Line, Lyrics, Provider, Sync};
+
+    const FOUND: u64 = 1000;
+    const NONE: u64 = 100;
+
+    fn cache(name: &str) -> DiskCache {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-cache-test-{name}"));
+        let _ = std::fs::remove_dir_all(&dir);
+        DiskCache::new(dir, FOUND, NONE)
+    }
+
+    fn set(text: &str) -> LyricsSet {
+        let line = Line { start: 1000, dur: 2000, text: text.to_owned(), ..Default::default() };
+        LyricsSet { sources: vec![Lyrics { lines: vec![line], sync: Sync::Line, provider: Provider::BLyricsSynced, language: None, songwriters: vec![], unison: None }] }
+    }
+
+    fn text(s: &LyricsSet) -> &str {
+        &s.sources[0].lines[0].text
+    }
+
+    #[test]
+    fn stores_then_loads() {
+        let c = cache("roundtrip");
+        c.store("abc_DEF-123", false, &set("hello"), 10);
+        assert_eq!(text(&c.load("abc_DEF-123", false, 20).unwrap()), "hello");
+        // Another NetEase setting is another entry.
+        assert!(c.load("abc_DEF-123", true, 20).is_none());
+        assert!(c.load("other", false, 20).is_none());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn expired_entries_are_misses() {
+        let c = cache("expired");
+        c.store("found", false, &set("x"), 0);
+        c.store("none", false, &LyricsSet::default(), 0);
+        assert!(c.load("found", false, FOUND - 1).is_some());
+        assert!(c.load("none", false, NONE - 1).is_some());
+        assert!(c.load("found", false, FOUND).is_none());
+        assert!(c.load("none", false, NONE).is_none());
+        // They were deleted when met.
+        assert!(!c.file("found", false).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn no_lyrics_is_served_within_its_ttl() {
+        let c = cache("negative");
+        c.store("none", false, &LyricsSet::default(), 0);
+        let got = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'");
+        assert!(got.sources.is_empty());
+        // The longer wait is for lyrics that were found, not for these.
+        assert!(c.load("none", false, NONE + 1).is_none());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn corrupt_files_are_ignored() {
+        let c = cache("corrupt");
+        std::fs::create_dir_all(&c.dir).unwrap();
+        std::fs::write(c.file("bad", false).unwrap(), b"not gzip at all").unwrap();
+        assert!(c.load("bad", false, 0).is_none());
+        // Valid gzip around something that isn't an entry.
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(b"{\"version\":1}").unwrap();
+        std::fs::write(c.file("bad2", false).unwrap(), gz.finish().unwrap()).unwrap();
+        assert!(c.load("bad2", false, 0).is_none());
+        std::fs::write(c.file("empty", false).unwrap(), b"").unwrap();
+        assert!(c.load("empty", false, 0).is_none());
+        // And it still stores over them.
+        c.store("bad", false, &set("fine"), 0);
+        assert!(c.load("bad", false, 1).is_some());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn another_version_is_a_miss() {
+        let c = cache("version");
+        std::fs::create_dir_all(&c.dir).unwrap();
+        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, set: set("x") };
+        std::fs::write(c.file("v", false).unwrap(), encode(&old).unwrap()).unwrap();
+        assert!(c.load("v", false, 1).is_none());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn only_a_complete_answer_is_kept() {
+        assert!(cacheable(true, Some(200)));
+        // A source that failed, or a song without a length, is no answer to keep.
+        assert!(!cacheable(false, Some(200)));
+        assert!(!cacheable(true, None));
+        assert!(!cacheable(true, Some(0)));
+    }
+
+    #[test]
+    fn unsafe_ids_name_no_file() {
+        let c = cache("ids");
+        assert!(c.file("../x", false).is_none());
+        assert!(c.file("", false).is_none());
+        assert!(c.file("a/b", false).is_none());
+        c.store("../escape", false, &set("x"), 0);
+        assert!(!c.dir.exists());
+    }
+
+    #[test]
+    fn eviction_keeps_the_folder_under_the_cap_oldest_first() {
+        let c = cache("evict");
+        for (i, id) in ["oldest", "middle", "newest"].into_iter().enumerate() {
+            c.store(id, false, &set(&"x".repeat(2000 + i)), 0);
+            // Used one a minute apart, in this order.
+            let f = std::fs::File::options().write(true).open(c.file(id, false).unwrap()).unwrap();
+            f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + 60 * i as u64)).unwrap();
+        }
+        let size = |id: &str| std::fs::metadata(c.file(id, false).unwrap()).unwrap().len();
+        let (middle, newest) = (size("middle"), size("newest"));
+        // Room for two: the oldest goes.
+        c.sweep_to(1, middle + newest);
+        assert!(!c.file("oldest", false).unwrap().exists());
+        assert!(c.file("middle", false).unwrap().exists() && c.file("newest", false).unwrap().exists());
+        // Room for one: the next oldest goes, and the total fits.
+        c.sweep_to(1, newest);
+        assert!(!c.file("middle", false).unwrap().exists());
+        assert!(c.file("newest", false).unwrap().exists());
+        assert!(std::fs::read_dir(&c.dir).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum::<u64>() <= newest);
+        // Expired ones go whatever the cap.
+        c.sweep_to(FOUND + 1, u64::MAX);
+        assert!(!c.file("newest", false).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+}

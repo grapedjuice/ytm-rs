@@ -18,6 +18,10 @@ nav-sign-in = Sign in
 nav-sign-in-playlists = Sign in to see your playlists
 nav-playlists-failed = Couldn't load your playlists
 nav-load-failed = Couldn't load this page
+# Heading over the page while YouTube Music can't be reached.
+nav-offline = You're offline
+# The same, when a proxy is set: the proxy may be what's down.
+nav-offline-proxy = Can't connect
 nav-empty = Nothing here yet
 nav-back = Back
 nav-forward = Forward
@@ -64,4 +68,4 @@ nav-kept-playlists = Kept playlists
 nav-all-downloads = All downloads
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
-nav-no-downloads = No downloads yet. Download a song from its ⋯ menu, or a whole album or playlist from its page.
+nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.

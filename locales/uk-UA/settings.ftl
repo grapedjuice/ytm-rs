@@ -471,7 +471,7 @@ settings-whats-new-in = Що нового у { $version }
 ## About
 
 settings-about-tagline = Швидкий нативний клієнт для YouTube Music.
-settings-about-lyrics-sources = API Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou та Better Lyrics TTML
+settings-about-lyrics-sources = API Better Lyrics: LRCLIB, QQ, KuGou та Better Lyrics TTML
 settings-about-themes-credit = Адаптовано з магазину тем Better Lyrics. Авторів указано на картках тем.
 settings-background = Тло
 settings-about-background-credit = Порт Kawarp, MIT © Better Lyrics

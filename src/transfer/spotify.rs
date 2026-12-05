@@ -437,8 +437,8 @@ fn split_artists(s: &str) -> Vec<String> {
 }
 
 async fn access_token(http: &reqwest::Client, sp_dc: Option<&str>, device_id: &str) -> Result<(String, String)> {
-    let (version, secret) = totp_secret(http).await;
-    let totp = totp(&secret, SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs());
+    let ((version, secret), now) = tokio::join!(totp_secret(http), server_time(http));
+    let totp = totp(&secret, now);
     let version = version.to_string();
     let mut cookie = format!("sp_t={device_id}");
     if let Some(sp_dc) = sp_dc {
@@ -473,6 +473,29 @@ impl std::fmt::Display for SignedOut {
 }
 
 impl std::error::Error for SignedOut {}
+
+/// Spotify's clock, as the web player reads it: the code is refused once this computer's
+/// clock is a minute or so off. Falls back to this computer's clock.
+async fn server_time(http: &reqwest::Client) -> u64 {
+    let fetched = async {
+        let body: Value = http
+            .get("https://open.spotify.com/api/server-time")
+            .timeout(std::time::Duration::from_secs(5))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        body["serverTime"].as_u64().context("no serverTime")
+    };
+    match fetched.await {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("spotify server-time: {e:#}; using this computer's clock");
+            SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+        }
+    }
+}
 
 /// The newest web-player TOTP secret, falling back to a known one.
 async fn totp_secret(http: &reqwest::Client) -> (u32, Vec<u8>) {

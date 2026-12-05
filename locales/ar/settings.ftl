@@ -473,7 +473,7 @@ settings-whats-new-in = ما الجديد في { $version }
 ## About
 
 settings-about-tagline = عميل سريع وأصلي لـ YouTube Music.
-settings-about-lyrics-sources = واجهة برمجة تطبيقات Better Lyrics: Musixmatch, LRCLIB, QQ, KuGou و Better Lyrics TTML
+settings-about-lyrics-sources = واجهة برمجة تطبيقات Better Lyrics: LRCLIB, QQ, KuGou و Better Lyrics TTML
 settings-about-themes-credit = مقتبس من متجر سمات Better Lyrics؛ وتنسب كل بطاقة الفضل إلى منشئيها
 settings-background = الخلفية
 settings-about-background-credit = منفذ منقول من Kawarp، رخصة MIT © Better Lyrics

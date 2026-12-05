@@ -1,24 +1,80 @@
 # Area labels the PR labeler adds from the files a pull request touches.
-# Only paths that belong to one area: changes under src/ are labelled by hand.
+# Shared files support several areas, so they don't trigger a label by themselves.
+# The coverage check reads the hub paths below.
+# hub: src/backend.rs
+# hub: src/i18n.rs
+# hub: src/innertube.rs
+# hub: src/locale.rs
+# hub: src/main.rs
+# hub: src/model.rs
+# hub: src/proxy.rs
+# hub: src/ui/actions.rs
+# hub: src/ui/dialogs.rs
+# hub: src/ui/mod.rs
+# hub: src/ui/pages.rs
+# hub: src/ui/responses.rs
+# hub: src/ui/widgets.rs
+# hub: src/ytm.rs
+# hub: src/ytmapi.rs
+# hub: locales/en-US/**
 
-# Not en-US: every feature with new text adds strings there.
+# A single glob lets a PR change both the guide and locale files.
 "area: translations":
   - changed-files:
-      - any-glob-to-any-file: ["locales/!(en-US)/**", TRANSLATING.md]
+      - any-glob-to-all-files: ["{locales/!(en-US)/**,TRANSLATING.md}"]
+
+"area: playback":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/{airplay,audio,hls,media}.rs"
+          - "src/{airplay,audio,hls,media}/**"
+          - "src/{awake,chromecast,destination,jsc,m4a,node,opus,sponsorblock,stream,video,webmusic,ytdlp}.rs"
+          - src/testdata/opus.webm
+          - "src/ui/{ab_loop,playback,queue,resume,seek_wheel,shuffle,volume_wheel}.rs"
+          - assets/ejs/**
+          - vendor/souvlaki/**
+
+"area: interface":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,preset,renderer,rtss,shader,theme,tray}.rs"
+          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,row_drag,shell,titlebar,vector,wheel}.rs"
+          - assets/themes/**
+
+"area: library":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/{cache,downloads}.rs"
+          - src/transfer/**
+          - "src/ui/{collections,find,lists,offline_playlists,ratings,related,transfer,undo}.rs"
+
+"area: lyrics":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/{lyrics,lyrics_cache,translate,turnstile}.rs"
+          - src/testdata/unison-hey-boyyy.json
+          - "src/ui/{karaoke,lyric_prefs}.rs"
+
+"area: integrations":
+  - changed-files:
+      - any-glob-to-any-file:
+          - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,remote,vault}.rs"
+          - src/scrobble_*.rs
+          - src/recognize/**
+          - "src/ui/{account,integrations,jam,presence,recognize}.rs"
 
 "area: packaging":
   - changed-files:
-      - any-glob-to-any-file: [installer/**, linux/**, macos/**, flake.nix, .github/workflows/release.yml]
+      - any-glob-to-any-file:
+          - "src/{autostart,update}.rs"
+          - src/ui/notes.rs
+          - "{installer/**,linux/**,macos/**,flake.nix,.github/workflows/release.yml}"
 
 "area: website":
   - changed-files:
       - any-glob-to-any-file: [site/**, .github/workflows/pages.yml]
 
-"area: repo":
-  - changed-files:
-      - any-glob-to-any-file: [".github/**"]
-
-# Only when docs are all the PR changes, not a feature that also updates the README.
+# A feature that also updates the README is still a feature.
 documentation:
   - changed-files:
       - all-globs-to-all-files: ["{docs/**,*.md}"]

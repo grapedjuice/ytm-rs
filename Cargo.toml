@@ -1,6 +1,6 @@
 [package]
 name = "ytm-rs"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
@@ -24,6 +24,7 @@ log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
+rubato = "5.1.0"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
 rquickjs = "0.14.0"
 roxmltree = "0.21.1"
@@ -63,6 +64,8 @@ global-hotkey = "0.9"
 fluent-templates = "0.15.1"
 # The system's languages, for the default one.
 sys-locale = "0.3.2"
+# The lyrics cache's files (lyrics_cache.rs); already built for zip.
+flate2 = { version = "1.1.10", default-features = false, features = ["zlib-rs"] }
 # Node.js for yt-dlp, fetched when a song first needs it (node.rs): the binary out of
 # nodejs.org's .zip (Windows) or .tar.xz (macOS, Linux).
 zip = { version = "9.8.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
@@ -99,6 +102,7 @@ keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust"]
 gtk = "0.18"
 # Keeping the computer awake while playing (awake.rs); souvlaki's MPRIS uses it already.
 dbus = "0.9"
+x11rb = { version = "0.13.2", default-features = false, features = ["screensaver"] }
 # OpenSSL (for native-tls) built in rather than the system's libssl.so.3, which some
 # distros don't have (#496). Nix builds set OPENSSL_NO_VENDOR to link its own.
 openssl = { version = "0.10", features = ["vendored"] }
@@ -106,10 +110,10 @@ openssl = { version = "0.10", features = ["vendored"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # The login Keychain for the sign-ins.
 keyring = { version = "3.6.3", features = ["apple-native"] }
-# The window's traffic lights on the app's own top row (ui/titlebar.rs).
+# The traffic lights on the app's own top row (ui/titlebar.rs) and the Dock icon (dock_icon.rs).
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSGeometry", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSGraphics", "NSImage", "NSImageRep", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Recognize song: recording what plays (capture.rs). Newer than rodio's own cpal, for its

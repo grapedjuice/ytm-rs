@@ -469,7 +469,7 @@ settings-whats-new-in = Nieuw in { $version }
 ## About
 
 settings-about-tagline = Een snelle, native client voor YouTube Music.
-settings-about-lyrics-sources = Better Lyrics-API: Musixmatch, LRCLIB, QQ, KuGou en Better Lyrics TTML
+settings-about-lyrics-sources = Better Lyrics-API: LRCLIB, QQ, KuGou en Better Lyrics TTML
 settings-about-themes-credit = Aangepast uit de Better Lyrics-themawinkel. Op elke kaart staan de makers.
 settings-background = Achtergrond
 settings-about-background-credit = Een port van Kawarp, MIT © Better Lyrics

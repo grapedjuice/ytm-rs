@@ -33,7 +33,7 @@ impl Undo {
 }
 
 /// Rows taken out, as YouTube Music is told of them.
-fn items(rows: &[Taken]) -> Vec<(String, String)> {
+pub(super) fn items(rows: &[Taken]) -> Vec<(String, String)> {
     rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
 }
 
@@ -171,6 +171,11 @@ impl App {
         }
     }
 
+    /// Whether the Undo standing is for song `video_id` taken out of playlist `id`.
+    pub(super) fn removal_pending(&self, id: &str, video_id: &str) -> bool {
+        matches!(&self.undo, Some(Undo::Removal { id: p, rows }) if p == id && rows.iter().any(|r| r.track.id == video_id))
+    }
+
     /// Settled before playlist `id` changes order: rows put back go by the rows near them.
     pub(super) fn settle_removal(&mut self, id: &str) {
         if matches!(&self.undo, Some(Undo::Removal { id: p, .. }) if p == id) {
@@ -180,7 +185,15 @@ impl App {
 
     /// Playlist `id` waits to be deleted: a library load still listing it leaves it out.
     pub(super) fn deleting_soon(&self, id: &str) -> bool {
-        matches!(&self.undo, Some(Undo::Delete { id: d, .. }) if d == id)
+        self.deleting() == Some(id)
+    }
+
+    /// The playlist waiting to be deleted, if one is.
+    pub(super) fn deleting(&self) -> Option<&str> {
+        match &self.undo {
+            Some(Undo::Delete { id, .. }) => Some(id),
+            _ => None,
+        }
     }
 
     pub(super) fn undo(&mut self) {
@@ -213,6 +226,12 @@ impl App {
             }
             Undo::Removal { id, rows } => {
                 self.toast = None;
+                // Unticked in the Add to playlist dialog, still open: ticked again.
+                if let Some(super::Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
+                    && tracks.first().is_some_and(|x| rows.iter().any(|t| t.track.id == x.id))
+                {
+                    ticks.put_back(&id);
+                }
                 self.lists.put_back(&id, rows);
                 self.after_put_back(&id);
             }

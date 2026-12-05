@@ -87,7 +87,7 @@ button { font: inherit; color: inherit; }
 .nav__brand { display: flex; align-items: center; gap: 10px; white-space: nowrap; text-decoration: none; font: 700 18px/1 var(--display); letter-spacing: -0.02em; }
 .nav__links { display: flex; gap: 4px; margin: 0 auto; }
 .nav__links a {
-  padding: 8px 12px; border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--ink-2); text-decoration: none;
+  padding: 8px 12px; border-radius: 999px; font-size: 14px; font-weight: 500; color: var(--ink-2); text-decoration: none; white-space: nowrap;
   transition: color 0.2s, background-color 0.2s;
 }
 .nav__links a:hover { color: var(--ink); background: rgba(255, 255, 255, 0.06); }
@@ -101,12 +101,29 @@ button { font: inherit; color: inherit; }
 }
 .gh-pill:hover { color: var(--ink); border-color: rgba(255, 255, 255, 0.3); }
 .gh-pill__count { padding-left: 8px; border-left: 1px solid var(--line-2); font-variant-numeric: tabular-nums; color: var(--ink); }
-@media (max-width: 860px) { .nav__links { display: none; } }
-@media (max-width: 420px) { .gh-pill__label { display: none; } .nav__actions { gap: 6px; } }
-@media (max-width: 359px) { .nav__discord { display: none; } }
+/* The links need about 906px with icon-only pills (measured with a 15px scrollbar), plus 20px of margin.
+   Between there and 1040px the Star and Discord labels give way, so the links stay on tablets and small laptops. */
+@media (max-width: 925px) { .nav__links { display: none; } .nav__links + .nav__actions { margin-left: auto; } }
+@media (min-width: 926px) and (max-width: 1040px) { .nav__actions .gh-pill__label { display: none; } }
+.gh-pill__count:empty { display: none; }
+.nav__brand, .nav__actions > * { flex-shrink: 0; }
+/* The bar collapses step by step as room runs out (widths leave room for larger system text):
+   the Star label, then the Discord label, then the brand name, then the Discord pill. */
+@media (max-width: 640px) {
+  .nav { gap: 8px; padding-left: max(var(--gutter), env(safe-area-inset-left)); padding-right: max(var(--gutter), env(safe-area-inset-right)); }
+  .nav__actions { gap: 6px; }
+  .nav__brand { gap: 8px; font-size: 17px; }
+  .gh-pill { gap: 6px; padding: 0 10px; }
+  .gh-pill__count { padding-left: 6px; }
+  .nav .btn--sm { padding: 0 12px; }
+  .nav__actions .gh-pill:not(.nav__discord) .gh-pill__label { display: none; }
+}
+@media (max-width: 520px) { .nav__discord .gh-pill__label { display: none; } }
+@media (max-width: 420px) { .nav__brand span { display: none; } }
+@media (max-width: 319px) { .nav__discord { display: none; } }
 
 /* ---------- hero ---------- */
-.hero { position: relative; padding: 140px var(--gutter) 0; isolation: isolate; }
+.hero { position: relative; padding: 140px var(--gutter) 0; isolation: isolate; overflow-x: clip; }
 .hero__bg {
   position: absolute; inset: 0 0 auto 0; height: min(1100px, 130vh); width: 100%; z-index: -2;
   -webkit-mask-image: linear-gradient(#000 55%, transparent);
@@ -127,6 +144,7 @@ button { font: inherit; color: inherit; }
   font-size: 13px; font-weight: 500; color: var(--ink); text-decoration: none;
   transition: border-color 0.2s, background-color 0.2s;
 }
+.chip[hidden] { display: inline-flex; visibility: hidden; } /* keeps its room until a release is known, so nothing jumps */
 .chip:hover { border-color: rgba(255, 255, 255, 0.32); background: rgba(10, 4, 4, 0.5); }
 .chip__dot { width: 8px; height: 8px; border-radius: 50%; background: #4ade80; box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.18); }
 .chip__sep { width: 1px; height: 14px; background: rgba(255, 255, 255, 0.2); }
@@ -140,7 +158,7 @@ button { font: inherit; color: inherit; }
 @media (min-width: 700px) { .kline { white-space: nowrap; } }
 /* karaoke fill: each word lights left to right, like the app's active lyric line */
 .kw {
-  --p: 0;
+  --p: 1.2; /* fully lit without scripts; the .js rule below starts it dim for the sweep */
   display: inline-block;
   color: transparent;
   background: linear-gradient(90deg, #fff calc(var(--p) * 100% - 6%), rgba(255, 255, 255, 0.28) calc(var(--p) * 100% + 6%));
@@ -148,7 +166,8 @@ button { font: inherit; color: inherit; }
   padding-bottom: 0.08em;
   transform: translateY(calc((1 - var(--p)) * 0.04em));
 }
-.karaoke.no-js .kw, .no-motion .kw { --p: 1.2; }
+.js .kw { --p: 0; }
+.no-motion .kw { --p: 1.2; }
 .hero__sub {
   max-width: 640px; margin: 28px auto 0; font-size: clamp(17px, 2vw, 20px); line-height: 1.55; color: rgba(255, 243, 236, 0.82);
   text-wrap: pretty;
@@ -161,7 +180,8 @@ button { font: inherit; color: inherit; }
 .scrollframe__stage { position: sticky; top: 9vh; perspective: 1200px; padding-bottom: 4vh; }
 .device {
   --rot: 22deg; --scale: 1.04;
-  margin: 0 auto; max-width: 1100px; border-radius: 22px; overflow: hidden;
+  /* tilted back, its lower edge looms up to about 1.25 times its width, so the window is sized to keep that inside the page */
+  margin: 0 auto; max-width: min(1100px, calc((100vw - 72px) / 1.25)); border-radius: 22px; overflow: hidden;
   background: #151010; border: 1px solid rgba(255, 255, 255, 0.14);
   transform: rotateX(var(--rot)) scale(var(--scale)); transform-origin: 50% 0%;
   box-shadow: 0 0 #0000004d, 0 9px 20px #0000004a, 0 37px 37px #00000042, 0 84px 50px #00000026, 0 149px 60px #0000000a, 0 0 120px -20px rgba(255, 60, 40, 0.35);
@@ -177,7 +197,7 @@ button { font: inherit; color: inherit; }
 @media (max-width: 700px) {
   .scrollframe { height: auto; margin-top: 48px; }
   .scrollframe__stage { position: static; }
-  .device { --rot: 0deg !important; --scale: 1 !important; border-radius: 14px; }
+  .device { --rot: 0deg !important; --scale: 1 !important; max-width: 1100px; border-radius: 14px; }
 }
 
 /* ---------- stats (number-ticker) ---------- */
@@ -190,6 +210,9 @@ button { font: inherit; color: inherit; }
 .stat + .stat { border-left: 1px solid var(--line); }
 .stat__num { display: flex; align-items: baseline; gap: 6px; font: 800 clamp(44px, 5.6vw, 72px)/1 var(--display); letter-spacing: -0.035em; }
 .stat__num b { font-weight: inherit; font-variant-numeric: tabular-nums; }
+/* hidden until the script has reset the number to zero, so the final value never flashes; shown anyway after 3 s if it never runs */
+.js .stat__num b:not(.is-armed) { opacity: 0; animation: stat-show 0.01s 3s forwards; }
+@keyframes stat-show { to { opacity: 1; } }
 .stat__num small { font-size: 0.36em; letter-spacing: -0.01em; color: var(--ink-2); font-weight: 700; }
 .stat__label { color: var(--ink-2); font-size: 15px; }
 .stats__note { max-width: var(--max); margin: 14px auto 0; font-size: 12.5px; color: var(--muted); }
@@ -246,14 +269,14 @@ h2 {
 }
 .player__bg { position: absolute; inset: 0; width: 100%; height: 100%; z-index: -2; border-radius: inherit; }
 .player__scrim { position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: rgba(0, 0, 0, var(--dim, 0.35)); transition: background-color 0.6s; }
-.player__top { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px 0; }
+.player__top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 22px 0; }
 .player__badge {
   font: 500 11px/1 var(--mono); letter-spacing: 0.1em; text-transform: uppercase; padding: 7px 10px; border-radius: 999px;
   background: rgba(0, 0, 0, 0.3); border: 1px solid rgba(255, 255, 255, 0.12); color: rgba(255, 255, 255, 0.8);
 }
-.player__toggles { display: flex; gap: 8px; }
+.player__toggles { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
 .pill {
-  height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid rgba(255, 255, 255, 0.18); cursor: pointer;
+  min-height: 32px; padding: 0 14px; border-radius: 999px; white-space: nowrap; border: 1px solid rgba(255, 255, 255, 0.18); cursor: pointer;
   background: rgba(255, 255, 255, 0.1); font-size: 13px; font-weight: 600; transition: background-color 0.2s, color 0.2s;
 }
 .pill[aria-pressed="true"] { background: #fff; color: #111; border-color: #fff; }
@@ -393,6 +416,7 @@ h2 {
 .card p { margin: 0; color: var(--ink-2); font-size: 15.5px; line-height: 1.6; }
 @media (max-width: 900px) {
   .bento { grid-template-columns: 1fr 1fr; }
+  .bento > .card:last-child:nth-child(odd) { grid-column: 1 / -1; }
 }
 @media (max-width: 620px) {
   .bento { grid-template-columns: 1fr; }
@@ -590,7 +614,7 @@ h2 {
   *, *::before, *::after { animation-duration: 0.001s !important; animation-iteration-count: 1 !important; transition-duration: 0.001s !important; }
   .scrollframe { height: auto; }
   .scrollframe__stage { position: static; }
-  .device { --rot: 0deg !important; --scale: 1 !important; }
+  .device { --rot: 0deg !important; --scale: 1 !important; max-width: 1100px; }
   .rise { opacity: 1; transform: none; }
 }
 .build, .build pre { min-width: 0; max-width: 100%; }

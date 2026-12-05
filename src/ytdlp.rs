@@ -11,6 +11,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime};
 
 use serde_json::Value;
@@ -69,6 +70,25 @@ pub struct Stream {
     pub user_agent: String,
     /// youtube.com cookies yt-dlp saved changed, as `Set-Cookie` lines.
     pub replaced: Vec<String>,
+    /// When the stream may be fetched (Unix time, s). The TV player's URLs come with
+    /// the length of the ad before the song, and googlevideo refuses them (403) until
+    /// it would have played.
+    pub available_at: Option<f64>,
+}
+
+/// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
+/// for more is passed over.
+const MAX_WAIT: Duration = Duration::from_secs(45);
+
+/// How long to wait at `now` (Unix time, s) before a stream that's `available_at` can
+/// be fetched.
+fn wait_for(available_at: Option<f64>, now: f64) -> anyhow::Result<Duration> {
+    let secs = available_at.map_or(0.0, |at| at - now);
+    if !secs.is_finite() || secs <= 0.0 {
+        return Ok(Duration::ZERO);
+    }
+    anyhow::ensure!(secs <= MAX_WAIT.as_secs_f64(), "YouTube holds this stream back for {secs:.0} s");
+    Ok(Duration::from_secs_f64(secs))
 }
 
 /// Path to an up-to-date `name` in the data folder, downloading `asset` from the latest
@@ -83,10 +103,46 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str,
         return Ok(bin);
     }
     match fetch(http, &bin, repo, asset).await {
-        Err(e) if bin.is_file() => log::warn!("couldn't fetch a newer {name}, using the one here: {e:#}"),
+        Err(e) if bin.is_file() => {
+            let days = std::fs::metadata(&bin).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d.as_secs() / 86400);
+            let age = days.map_or_else(String::new, |d| format!(", {d} days old"));
+            let version = if name == BIN {
+                let bin = bin.clone();
+                tokio::task::spawn_blocking(move || version_of(&bin)).await.ok().flatten().map(|v| format!(" {v}"))
+            } else {
+                None
+            };
+            log::warn!("couldn't fetch a newer {name}, using the one here ({name}{}{age}): {e:#}", version.unwrap_or_default());
+        }
         r => r?,
     }
     Ok(bin)
+}
+
+/// yt-dlp's version, asked of the binary once and remembered until the file changes
+/// (a refresh), so a song doesn't start another process for it.
+fn version_of(bin: &Path) -> Option<String> {
+    static CACHE: std::sync::Mutex<Option<(SystemTime, String)>> = std::sync::Mutex::new(None);
+    let modified = std::fs::metadata(bin).and_then(|m| m.modified()).ok()?;
+    if let Some((at, v)) = CACHE.lock().ok()?.as_ref()
+        && *at == modified
+    {
+        return Some(v.clone());
+    }
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if v.is_empty() || v.len() > 40 {
+        return None;
+    }
+    *CACHE.lock().ok()? = Some((modified, v.clone()));
+    Some(v)
 }
 
 /// Downloads `asset` from `repo`'s latest release to `bin`, checked against the SHA-256
@@ -156,7 +212,24 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     };
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
-    let mut s = tokio::task::spawn_blocking(move || run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)).await??;
+    let mut s = tokio::task::spawn_blocking(move || {
+        let version = version_of(&bin).unwrap_or_else(|| "unknown version".to_owned());
+        let with = match runtime.as_deref() {
+            None if has_runtime() => "node or deno (PATH)",
+            None => "no runtime",
+            Some(r) if r.starts_with("node:") => "node (app)",
+            Some(_) => "quickjs",
+        };
+        log::info!("yt-dlp: {version} with {with}");
+        run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)
+    })
+    .await??;
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
+    let wait = wait_for(s.available_at, now)?;
+    if !wait.is_zero() {
+        log::info!("waiting {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
+        tokio::time::sleep(wait).await;
+    }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
     if format == Format::File && s.size == 0 {
         // Errors leave the URL out: it carries the client's IP address and signatures (logs).
@@ -168,38 +241,78 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     Ok(s)
 }
 
+// Cookie contents must be private from creation, even with a permissive umask.
+// Exclusive creation also rejects an existing file or symlink without touching it.
+fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// The one `--extractor-args` value: yt-dlp's own default player script can't be solved
+/// by older builds, while the `tv` one can. Kept in a single value, as that's what
+/// yt-dlp merges.
+fn extractor_args(format: Format) -> String {
+    match format {
+        Format::File => "youtube:player_js_variant=tv".to_owned(),
+        Format::SafariHls => "youtube:player_client=web_safari;player_js_variant=tv".to_owned(),
+    }
+}
+
 /// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
 /// when there's no Node or Deno on the `PATH` for it to find.
 fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
-    // Unique name per call; removed on every exit path by the guard below.
-    let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
-    let jar = data_dir.join(format!("cookies-{nonce}.txt"));
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
             let _ = std::fs::remove_file(self.0);
         }
     }
-    let _guard = Remove(&jar);
     let mut txt = String::from("# Netscape HTTP Cookie File\n");
     for kv in cookie.split(';') {
         if let Some((k, v)) = kv.trim().split_once('=') {
             txt.push_str(&format!(".youtube.com\tTRUE\t/\tTRUE\t2147483647\t{k}\t{v}\n"));
         }
     }
-    std::fs::write(&jar, txt)?;
+    use std::io::Write;
+    // Unique name per call (clock, process and a counter, retried on a clash); removed on
+    // every exit path by the guard below.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let (jar, mut file) = loop {
+        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
+        let jar = data_dir.join(format!("cookies-{nonce}-{}-{}.txt", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+        match create_cookie_file(&jar) {
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            result => break (jar, result?),
+        }
+    };
+    // Only remove a file this call created, never a colliding file or symlink.
+    let _guard = Remove(&jar);
+    let written = file.write_all(txt.as_bytes());
+    drop(file);
+    written?;
 
     let mut cmd = Command::new(bin);
     let selector = match format {
-        Format::File => "140/bestaudio[ext=m4a]",
+        // A video with dubbed audio has no plain "140" (it's 140-0, 140-1, …), and
+        // `bestaudio` puts its original track first.
+        Format::File => "140/bestaudio[ext=m4a]".to_owned(),
         Format::SafariHls => {
-            cmd.args(["--extractor-args", "youtube:player_client=web_safari"]);
-            // The smallest video rendition with AAC-LC. Lower ones use HE-AAC.
-            "worst[protocol^=m3u8][acodec=mp4a.40.2]"
+            // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
+            // also take the least wanted language, a dub: the original track (10) or the
+            // default one (5) first.
+            let hls = "worst[protocol^=m3u8][acodec=mp4a.40.2]";
+            format!("{hls}[language_preference>=10]/{hls}[language_preference>0]/{hls}")
         }
     };
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
-    cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", selector, "-j", "--cookies"])
+    cmd.args(["--extractor-args", &extractor_args(format)]);
+    cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
         .args(crate::proxy::ytdlp_args())
@@ -255,6 +368,9 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
     for w in warnings(&err) {
         log::info!("yt-dlp: {w}");
     }
+    for e in solver_errors(&err) {
+        log::info!("yt-dlp: {e}");
+    }
     if !out.status.success() {
         let line = error(&err);
         // No runtime to solve the challenges with: only the video's preview images were left.
@@ -282,6 +398,7 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         size: v["filesize"].as_u64().unwrap_or(0),
         duration_ms: v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64),
         user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
+        available_at: v["available_at"].as_f64(),
     })
 }
 
@@ -325,9 +442,77 @@ fn warnings(stderr: &str) -> Vec<String> {
     out
 }
 
+/// The first line of each `[jsc]` error the challenge solver printed (never its stack
+/// trace), cut short. A line that mentions a URL or a cookie is left out: they carry
+/// the session.
+fn solver_errors(stderr: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in stderr.lines() {
+        let l = l.strip_prefix("WARNING: ").or_else(|| l.strip_prefix("ERROR: ")).unwrap_or(l);
+        let l = l.strip_prefix("[youtube] ").unwrap_or(l);
+        let lower = l.to_ascii_lowercase();
+        if !l.starts_with("[jsc") || !lower.contains("error") || lower.contains("://") || lower.contains("cookie") {
+            continue;
+        }
+        let line: String = l.trim().chars().take(200).collect();
+        if !out.contains(&line) && out.len() < 3 {
+            out.push(line);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tv_player_script_is_always_asked_for() {
+        assert_eq!(extractor_args(Format::File), "youtube:player_js_variant=tv");
+        assert_eq!(extractor_args(Format::SafariHls), "youtube:player_client=web_safari;player_js_variant=tv");
+    }
+
+    #[test]
+    fn a_solver_error_is_logged_by_its_first_line_only() {
+        let stderr = "WARNING: [youtube] [jsc:node] Error solving challenge: TypeError: a.addOnDisposeCallback is not a function
+    at foo (player.js:1:2)
+WARNING: [youtube] n challenge solving failed
+[jsc] Error from https://x/y?sig=secret
+";
+        assert_eq!(solver_errors(stderr), ["[jsc:node] Error solving challenge: TypeError: a.addOnDisposeCallback is not a function"]);
+        assert!(solver_errors("").is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_file_stream_keeps_when_it_may_be_fetched() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("ytm-ytdlp-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let bin = dir.join("fake-ytdlp");
+        std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1,\"available_at\":1796321737.5}'\n").unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
+        assert_eq!(stream.size, 123);
+        assert_eq!(stream.available_at, Some(1796321737.5));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_stream_waits_until_it_is_available_and_no_longer_than_max_wait() {
+        let now = 1_796_321_720.25;
+        // No ad, or its time is past (yt-dlp gives whole seconds then).
+        assert_eq!(wait_for(None, now).unwrap(), Duration::ZERO);
+        assert_eq!(wait_for(Some(1_796_321_720.0), now).unwrap(), Duration::ZERO);
+        // A 5.5 s skippable ad: fractions count.
+        assert_eq!(wait_for(Some(now + 5.5), now).unwrap(), Duration::from_millis(5500));
+        // A 30 s ad.
+        assert_eq!(wait_for(Some(now + 30.0), now).unwrap(), Duration::from_secs(30));
+        assert_eq!(wait_for(Some(now + MAX_WAIT.as_secs_f64()), now).unwrap(), MAX_WAIT);
+        // Longer: this stream is passed over, not waited for.
+        assert!(wait_for(Some(now + MAX_WAIT.as_secs_f64() + 1.0), now).is_err());
+        assert_eq!(wait_for(Some(f64::NAN), now).unwrap(), Duration::ZERO);
+    }
 
     #[test]
     fn its_warnings_are_picked_out_of_stderr() {
@@ -386,5 +571,74 @@ mod tests {
             }
         });
         let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod cookie_file_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> PathBuf {
+        let nonce = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("ytm-cookie-{name}-{}-{nonce}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn an_existing_cookie_file_is_left_untouched() {
+        let dir = scratch("collision");
+        let path = dir.join("cookies.txt");
+        std::fs::write(&path, b"original").unwrap();
+        assert_eq!(create_cookie_file(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&path).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cookie_file_is_private_from_creation() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("permissions");
+        let path = dir.join("cookies.txt");
+        let file = create_cookie_file(&path).unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        drop(file);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_existing_cookie_symlink_is_not_followed() {
+        let dir = scratch("symlink");
+        let target = dir.join("target");
+        let path = dir.join("cookies.txt");
+        std::fs::write(&target, b"original").unwrap();
+        std::os::unix::fs::symlink(&target, &path).unwrap();
+        assert_eq!(create_cookie_file(&path).unwrap_err().kind(), std::io::ErrorKind::AlreadyExists);
+        assert!(path.is_symlink());
+        assert_eq!(std::fs::read(&target).unwrap(), b"original");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cookie_files_are_removed_after_success_and_failure() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("cleanup");
+        let bin = dir.join("fake-yt-dlp");
+        for success in [true, false] {
+            let script = if success {
+                "#!/bin/sh\nwhile [ \"$#\" -gt 0 ]; do\nif [ \"$1\" = --cookies ]; then test -r \"$2\" || exit 2; fi\nshift\ndone\nprintf '%s' '{\"url\":\"https://example.com/audio\",\"filesize\":1,\"duration\":1}'\n"
+            } else {
+                "#!/bin/sh\nexit 1\n"
+            };
+            std::fs::write(&bin, script).unwrap();
+            std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
+            let result = run(&bin, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
+            assert_eq!(result.is_ok(), success);
+            assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("cookies-")));
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

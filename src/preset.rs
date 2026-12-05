@@ -1790,7 +1790,9 @@ pub struct MenuLook {
     pub icon_right: bool,
     /// `[px down, blur, alpha]`.
     pub shadow: Option<[f32; 3]>,
-    pub row_radius: f32,
+    /// A hovered row's corner radius; left out, the menu's less its inset, so the two
+    /// curves nest.
+    pub row_radius: Option<f32>,
     /// Opens from this scale, over this many seconds: `[scale, secs]`.
     pub pop: Option<[f32; 2]>,
     /// Rows slide this far in as the menu opens.
@@ -1807,7 +1809,7 @@ pub struct MenuLook {
 
 impl Default for MenuLook {
     fn default() -> Self {
-        Self { row_px: 36.0, hover: 0.12, alpha: 1.0, icon_right: false, shadow: None, row_radius: 7.0, pop: None, item_slide: 0.0, separator: 0.0, min_px: 260.0, row_slide: 0.0, dialog_alpha: None }
+        Self { row_px: 36.0, hover: 0.12, alpha: 1.0, icon_right: false, shadow: None, row_radius: None, pop: None, item_slide: 0.0, separator: 0.0, min_px: 260.0, row_slide: 0.0, dialog_alpha: None }
     }
 }
 

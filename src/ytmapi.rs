@@ -319,7 +319,7 @@ impl Api {
         let account = if auth { self.account() } else { None };
         match self.call_once(endpoint, &body, account.as_deref(), false).await {
             Err(e) if account.is_none() && is_retryable(&e) => self.retry_anonymous(endpoint, &body, e).await,
-            Err(e) if account.is_some() && is_refused(&e) => self.retry_signed_in(endpoint, &body, account.as_deref(), e).await,
+            Err(e) if account.is_some() && is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, account.as_deref(), e).await,
             r => r,
         }
     }
@@ -345,7 +345,7 @@ impl Api {
 
     async fn call_as(&self, endpoint: &str, body: Value, account: &Session) -> anyhow::Result<Value> {
         match self.call_once(endpoint, &body, Some(account), false).await {
-            Err(e) if is_refused(&e) => self.retry_signed_in(endpoint, &body, Some(account), e).await,
+            Err(e) if is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, Some(account), e).await,
             r => r,
         }
     }
@@ -387,14 +387,16 @@ impl Api {
     /// YouTube refuses the odd signed-in request (403) and takes the same one a moment
     /// later. A refused request changed nothing, so it's safe to send again: up to three
     /// more times, 0.7, 2 and 4 s apart (a little jitter so parallel ones don't line up),
-    /// as yt-dlp retries; longer only if they're all being refused (`refused`).
+    /// as yt-dlp retries; longer only if they're all being refused (`refused`). The same
+    /// goes for a 502, 503 or 504 (the service briefly unavailable), which isn't a refusal
+    /// and counts for nothing there.
     async fn retry_signed_in(&self, endpoint: &str, body: &Value, account: Option<&Session>, e: anyhow::Error) -> anyhow::Result<Value> {
         let mut last = e;
         for wait in [700, 2_000, 4_000] {
             log::debug!("{endpoint}: {last:#}; trying again");
             tokio::time::sleep(Duration::from_millis(wait + crate::unix_ms() % 300)).await;
             match self.call_once(endpoint, body, account, false).await {
-                Err(e) if is_refused(&e) => last = e,
+                Err(e) if is_signed_in_retryable(&e) => last = e,
                 r => return r,
             }
         }
@@ -482,6 +484,37 @@ impl Api {
             self.signed_out.store(true, Relaxed);
         }
         Ok(v)
+    }
+
+    /// POST `body` to youtube.com's `/youtubei/v1/<endpoint>` as the signed-in account, the
+    /// way its web client does: for what only youtube.com answers.
+    pub async fn call_youtube_signed_in(&self, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
+        const YOUTUBE: &str = "https://www.youtube.com";
+        const VERSION: &str = "2.20251120.01.00";
+        anyhow::ensure!(!self.unavailable.load(Relaxed), Unavailable);
+        self.wait_if_paused().await;
+        self.take_in_replaced();
+        let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
+        let locale = self.locale();
+        body["context"] = json!({ "client": { "clientName": "WEB", "clientVersion": VERSION, "hl": locale.hl, "gl": locale.gl } });
+        let req = crate::proxy::http()
+            .post(format!("{YOUTUBE}/youtubei/v1/{endpoint}?prettyPrint=false"))
+            .header("User-Agent", webmusic::UA)
+            .header("Origin", YOUTUBE)
+            .header("X-Origin", YOUTUBE)
+            .header("Referer", format!("{YOUTUBE}/"))
+            .header("X-YouTube-Client-Name", "1")
+            .header("X-YouTube-Client-Version", VERSION)
+            .timeout(Duration::from_secs(15));
+        let resp = account.sign(req, YOUTUBE)?.json(&body).send().await?;
+        self.keep(&account, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+        let status = resp.status();
+        let text = resp.text().await?;
+        if !status.is_success() {
+            let msg = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"]["message"].as_str().map(str::to_owned));
+            anyhow::bail!(ApiError { status: status.as_u16(), msg: msg.unwrap_or_default() });
+        }
+        Ok(serde_json::from_str(&text)?)
     }
 
     /// GET `url` as the signed-in account, the way the web player sends its stats pings.
@@ -573,7 +606,10 @@ impl std::error::Error for ApiError {}
 fn is_retryable(e: &anyhow::Error) -> bool {
     match e.downcast_ref::<ApiError>() {
         Some(a) => a.status == 400 || a.status == 403 || a.status == 429 || a.status >= 500,
-        None => e.downcast_ref::<reqwest::Error>().is_some_and(|r| r.is_timeout() || r.is_connect()),
+        // Not a failed connect: offline, every try fails the same way and only holds the
+        // page up (about 15 s on Windows, where each refused connect takes 2 s). The page
+        // says so at once, and reloads by itself once YouTube Music answers again.
+        None => e.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_timeout),
     }
 }
 
@@ -609,6 +645,17 @@ pub fn session_refused(e: &anyhow::Error) -> bool {
 
 fn is_refused(e: &anyhow::Error) -> bool {
     e.downcast_ref::<ApiError>().is_some_and(is_throttled)
+}
+
+/// The service answered that it can't take requests just now (502, 503, 504). Not 500:
+/// that one may have got part-way through a request that changes something.
+fn is_server_unavailable(e: &anyhow::Error) -> bool {
+    e.downcast_ref::<ApiError>().is_some_and(|a| matches!(a.status, 502..=504))
+}
+
+/// What a signed-in request is sent again for.
+fn is_signed_in_retryable(e: &anyhow::Error) -> bool {
+    is_refused(e) || is_server_unavailable(e)
 }
 
 /// A 403 while YouTube limits requests comes with no message; one that says the caller
@@ -682,6 +729,26 @@ mod tests {
         assert!(!session_refused(&api(400)));
         assert!(!session_refused(&api(500)));
         assert!(!session_refused(&anyhow::anyhow!("YouTube Music returned an empty artist page")));
+    }
+
+    #[test]
+    fn signed_in_requests_retry_when_the_service_is_unavailable() {
+        let api = |status| anyhow::Error::new(ApiError { status, msg: String::new() });
+        for status in [502, 503, 504] {
+            assert!(is_server_unavailable(&api(status)), "{status}");
+            assert!(is_signed_in_retryable(&api(status)), "{status}");
+        }
+        // 500 may have changed something already; the others aren't about availability.
+        for status in [400, 401, 403, 429, 500, 501] {
+            assert!(!is_server_unavailable(&api(status)), "{status}");
+        }
+        assert!(!is_signed_in_retryable(&api(500)));
+        assert!(!is_signed_in_retryable(&api(400)));
+        assert!(!is_signed_in_retryable(&api(429)));
+        // A throttling 403 still is, and an unavailable service isn't a refusal.
+        assert!(is_signed_in_retryable(&api(403)));
+        assert!(!is_refused(&api(503)));
+        assert!(!is_server_unavailable(&anyhow::anyhow!("connection reset")));
     }
 
     #[test]

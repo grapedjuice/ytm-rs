@@ -139,13 +139,6 @@ fn page_mode(look: &crate::preset::Preset) -> crate::preset::BgMode {
     }
 }
 
-/// Whether the pages' background moves while music plays (static themes need no frames).
-pub fn pages_bg_moves(look: &crate::preset::Preset) -> bool {
-    use crate::preset::BgMode;
-    let b = &look.background;
-    matches!(page_mode(look), BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0 && b.intensity > 0.0
-}
-
 /// Range and step of Settings › Appearance › Background speed and brightness, as
 /// multiples of the theme's own (1: the theme's).
 pub const BG_SPEED: (f32, f32, f32) = (0.25, 3.0, 0.25);

@@ -1058,7 +1058,7 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         std::fs::write(&part, &audio)?;
     }
     std::fs::rename(&part, &path)?;
-    drop(_writing);
+    // Still holding the write lock: a delete can't take the file away before its entry is in.
     {
         let mut st = STATE.write().unwrap();
         // Saved again, it stays the song version of the videos it was already.
@@ -1073,6 +1073,7 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         st.saved.push(t.id.clone());
         st.relink();
     }
+    drop(_writing);
     write_index();
     Ok(path)
 }
@@ -1089,14 +1090,18 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e.into()),
     }
-    drop(_writing);
-    if let Some(l) = lyrics_file(video_id) { let _ = std::fs::remove_file(l); }
+    if let Some(l) = lyrics_file(video_id) {
+        let _ = std::fs::remove_file(l);
+    }
+    // Still holding the write lock: a save of this song can't land between the file going
+    // and its entry going, and be left out of the index.
     {
         let mut st = STATE.write().unwrap();
         st.index.remove(video_id);
         st.gone.remove(video_id);
         st.relink();
     }
+    drop(_writing);
     write_index();
     Ok(Some(path))
 }

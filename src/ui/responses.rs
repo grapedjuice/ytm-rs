@@ -382,14 +382,12 @@ impl App {
                     self.toast(crate::tr!("status-deleted", title = title.as_str()));
                 }
                 self.all_downloaded.clear();
-
                 if let Some(list) = &mut self.downloads
                     && let Some(i) = list.iter().position(|t| t.id == id)
                 {
                     list.remove(i);
-
                     if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
-                        // the deleted row drops out; the picks below it move up with their songs
+                        // Its row goes, so the picks below it move up a row with their songs.
                         let shift = |r: usize| match r {
                             r if r == i => None,
                             r if r > i => Some(r - 1),

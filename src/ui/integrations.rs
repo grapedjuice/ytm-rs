@@ -558,6 +558,12 @@ impl App {
         for cmd in crate::macos::take() {
             match cmd {
                 crate::macos::Cmd::Settings => {
+                    // The mini player is this window without its pages: back to the full
+                    // window first, or Settings opens where it can't be seen.
+                    if self.mini.target() {
+                        self.mini.request(false);
+                        ctx.request_repaint();
+                    }
                     self.show_window(ctx);
                     self.go(super::Page::Settings);
                 }

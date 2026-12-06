@@ -558,6 +558,11 @@ impl App {
     /// Bring the window back (from the tray, or minimized) and to the front.
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;
+        if self.focus_mini_active {
+            self.focus_mini_active = false;
+            self.focus_mini_interacted = false;
+            self.mini.request(false);
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

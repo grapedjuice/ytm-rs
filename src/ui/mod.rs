@@ -503,6 +503,13 @@ pub struct App {
     /// app opens. Pending until the first frame has taken the links it was opened with.
     resume_on_open: bool,
     resume_on_open_pending: bool,
+    /// Settings › Mini player: shrink the full window while another application is in
+    /// front, and expand it again when the application itself is activated.
+    auto_mini_on_focus_loss: bool,
+    /// The mini player was opened automatically and should expand on application
+    /// activation, unless the user interacted with the mini player to focus it.
+    focus_mini_active: bool,
+    focus_mini_interacted: bool,
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
@@ -1125,6 +1132,9 @@ impl App {
             pick_up_queue: get("pick_up_queue").is_none_or(|v| v == "1"),
             resume_on_open: get("resume_on_open").is_some_and(|v| v == "1"),
             resume_on_open_pending: false,
+            auto_mini_on_focus_loss: get("auto_mini_on_focus_loss").is_some_and(|v| v == "1"),
+            focus_mini_active: false,
+            focus_mini_interacted: false,
             was_focused: false,
             queue_source: None,
             played_title: None,
@@ -1936,6 +1946,38 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     focused && !previous
 }
 
+#[derive(Clone, Copy)]
+struct FocusChange {
+    lost: bool,
+    regained: bool,
+}
+
+fn focus_mini_request(
+    enabled: bool,
+    active: &mut bool,
+    interacted: &mut bool,
+    busy: bool,
+    hidden: bool,
+    fullscreen: bool,
+    change: FocusChange,
+) -> Option<bool> {
+    if change.lost {
+        *interacted = false;
+        if enabled && !*active && !busy && !hidden && !fullscreen {
+            *active = true;
+            return Some(true);
+        }
+    }
+    if change.regained && *active {
+        let keep_mini = std::mem::take(interacted);
+        if !keep_mini {
+            *active = false;
+            return Some(false);
+        }
+    }
+    None
+}
+
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
@@ -1954,7 +1996,20 @@ impl eframe::App for App {
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
+        let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
+        let hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
+        if let Some(on) = focus_mini_request(
+            self.auto_mini_on_focus_loss,
+            &mut self.focus_mini_active,
+            &mut self.focus_mini_interacted,
+            self.mini.busy(),
+            hidden,
+            self.fullscreen,
+            FocusChange { lost: lost_focus, regained: refocused },
+        ) {
+            self.mini.request(on);
+        }
         if refocused && self.ratings.refresh_if_stale(now) {
             // Refresh Liked Music too. Its entries stand in for individual rating reads.
             self.request_liked(false);
@@ -2507,6 +2562,11 @@ impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.zoom = ctx.zoom_factor();
         dev::dev_script(ctx, raw);
+        if self.focus_mini_active
+            && raw.events.iter().any(|e| matches!(e, egui::Event::PointerButton { pressed: true, .. }))
+        {
+            self.focus_mini_interacted = true;
+        }
         row_drag::note_pointer(ctx, &raw.events);
         // Dev hook: YTM_LOG_WHEEL=1 logs the wheel events the window sends.
         if dev_var("YTM_LOG_WHEEL").is_some() {
@@ -2624,6 +2684,7 @@ impl eframe::App for App {
             self.good_window = Some(w);
         }
         storage.set_string("close_to_tray", b(self.close_to_tray));
+        storage.set_string("auto_mini_on_focus_loss", b(self.auto_mini_on_focus_loss));
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
         storage.set_string("mini_x11", b(self.mini_x11));
@@ -3254,6 +3315,98 @@ mod start_page_tests {
         assert_eq!(start_page(&Page::Explore, false, false), Page::Explore);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));
+    }
+}
+
+#[cfg(test)]
+mod focus_mini_tests {
+    use super::{FocusChange, focus_mini_request};
+
+    #[test]
+    fn switches_only_when_enabled_and_restores_on_activation() {
+        let mut active = false;
+        let mut interacted = false;
+        assert_eq!(
+            focus_mini_request(
+                true,
+                &mut active,
+                &mut interacted,
+                false,
+                false,
+                false,
+                FocusChange { lost: true, regained: false },
+            ),
+            Some(true)
+        );
+        assert!(active);
+        assert_eq!(
+            focus_mini_request(
+                true,
+                &mut active,
+                &mut interacted,
+                true,
+                false,
+                false,
+                FocusChange { lost: false, regained: true },
+            ),
+            Some(false)
+        );
+        assert!(!active);
+    }
+
+    #[test]
+    fn clicking_the_mini_player_keeps_it_open() {
+        let mut active = true;
+        let mut interacted = true;
+        assert_eq!(
+            focus_mini_request(
+                true,
+                &mut active,
+                &mut interacted,
+                true,
+                false,
+                false,
+                FocusChange { lost: false, regained: true },
+            ),
+            None
+        );
+        assert!(active);
+        assert!(!interacted);
+    }
+
+    #[test]
+    fn unavailable_full_windows_do_not_switch() {
+        for (busy, hidden, fullscreen) in [(true, false, false), (false, true, false), (false, false, true)] {
+            let mut active = false;
+            let mut interacted = false;
+            assert_eq!(
+                focus_mini_request(
+                    true,
+                    &mut active,
+                    &mut interacted,
+                    busy,
+                    hidden,
+                    fullscreen,
+                    FocusChange { lost: true, regained: false },
+                ),
+                None
+            );
+            assert!(!active);
+        }
+        let mut active = false;
+        let mut interacted = false;
+        assert_eq!(
+            focus_mini_request(
+                false,
+                &mut active,
+                &mut interacted,
+                false,
+                false,
+                false,
+                FocusChange { lost: true, regained: false },
+            ),
+            None
+        );
     }
 }
 

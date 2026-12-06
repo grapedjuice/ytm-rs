@@ -719,6 +719,18 @@ impl GlowWinitRunning<'_> {
             (raw_input, viewport_ui_cb, is_visible, show_ui)
         };
 
+        #[cfg(target_os = "android")]
+        {
+            static FIRST_ANDROID_FRAME: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            if FIRST_ANDROID_FRAME.set(()).is_ok() {
+                log::info!(
+                    "Android startup checkpoint: eframe frame visible={is_visible}, show_ui={show_ui}, full_pass={}, root={}",
+                    mode == PassMode::Full,
+                    viewport_ui_cb.is_none(),
+                );
+            }
+        }
+
         if !show_ui {
             // Nothing will be shown, so we run no egui pass at all.
             // That way all ui state is left untouched, and is still there

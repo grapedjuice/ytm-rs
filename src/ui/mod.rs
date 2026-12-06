@@ -2116,6 +2116,22 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        #[cfg(target_os = "android")]
+        let first_android_ui = {
+            static FIRST_ANDROID_UI: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            FIRST_ANDROID_UI.set(()).is_ok()
+        };
+        #[cfg(target_os = "android")]
+        if first_android_ui {
+            let state = ctx.input(|input| (input.viewport().minimized, input.viewport().focused));
+            log::info!(
+                "Android startup checkpoint: app ui entered hidden={}, minimized={:?}, focused={:?}, screen={:?}",
+                self.window_hidden,
+                state.0,
+                state.1,
+                ctx.content_rect().size(),
+            );
+        }
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
@@ -2162,6 +2178,14 @@ impl eframe::App for App {
         theme::set_mode(&ctx, light);
         // The mini player, or nothing but the background while the window changes size.
         let layout = self.mini.layout(&ctx);
+        #[cfg(target_os = "android")]
+        if first_android_ui {
+            log::info!(
+                "Android startup checkpoint: app ui layout={layout:?}, screen={:?}, tv={}",
+                screen.size(),
+                android_tv::is_tv(screen),
+            );
+        }
         // Only the player bar shows the window's material once the pages are covered.
         crate::backdrop::follow(crate::backdrop::shows() && !self.mini.pill_showing(), light && (np < 1.0 || layout != mini::Layout::Full));
         #[cfg(target_os = "linux")]
@@ -2551,6 +2575,10 @@ impl eframe::App for App {
         #[cfg(target_os = "android")]
         if tv {
             android_tv::finish(self, &ctx, screen);
+        }
+        #[cfg(target_os = "android")]
+        if first_android_ui {
+            log::info!("Android startup checkpoint: app ui completed");
         }
     }
 

@@ -17,3 +17,5 @@ ytm-rs has no accounts of its own and collects nothing about you. It only talks 
 - **AirPlay speakers on your local network**, only when **Settings › Playback › Find speakers on your network** is on: the app looks for them (mDNS), and the one you pick in Play on receives the music you play, the app's name and your PC's network address. Nothing leaves your local network.
 
 The app itself sends no analytics, telemetry or crash reports.
+
+While **offline mode** (the switch beside the search box) is on, none of the above is contacted: the app opens no connections, doesn't start `yt-dlp` or a sign-in window, and clears your Discord status. AirPlay and Chromecast speakers on your local network still work, as nothing sent to them leaves it. Scrobbles made meanwhile wait on your PC and are sent with the next one after you go back online.

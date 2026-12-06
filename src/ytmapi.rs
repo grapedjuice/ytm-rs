@@ -404,6 +404,8 @@ impl Api {
     }
 
     async fn call_once(&self, endpoint: &str, body: &Value, account: Option<&Session>, fresh: bool) -> anyhow::Result<Value> {
+        // Before the sign-in's cookie goes anywhere, even over a connection already open.
+        crate::offline::check()?;
         let mut web = self.web(fresh).await;
         if account.is_some() {
             self.wait_if_paused().await;
@@ -491,6 +493,7 @@ impl Api {
     pub async fn call_youtube_signed_in(&self, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
         const YOUTUBE: &str = "https://www.youtube.com";
         const VERSION: &str = "2.20251120.01.00";
+        crate::offline::check()?;
         anyhow::ensure!(!self.unavailable.load(Relaxed), Unavailable);
         self.wait_if_paused().await;
         self.take_in_replaced();

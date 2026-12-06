@@ -295,6 +295,7 @@ impl Session {
     }
 
     async fn post(&self, http: &reqwest::Client, origin: &str, endpoint: &str, client: (&str, &str, &str), body: Value) -> anyhow::Result<Value> {
+        crate::offline::check()?;
         let (number, version, ua) = client;
         let req = http
             .post(format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false"))

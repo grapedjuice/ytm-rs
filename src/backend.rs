@@ -3531,6 +3531,9 @@ fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Ba
 /// that answered and wouldn't pass the request on (it wants a sign-in, say): reqwest
 /// counts that as connecting too, and its own error says more.
 fn unreachable(e: &anyhow::Error) -> bool {
+    if e.chain().any(|c| c.is::<crate::offline::Blocked>()) {
+        return true;
+    }
     let proxy_said_no = e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"));
     !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
 }

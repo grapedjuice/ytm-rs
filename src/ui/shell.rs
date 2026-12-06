@@ -1181,7 +1181,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
 
         // Room for the account button, and the window buttons when they're over this row;
         // in a narrow window the box gives way rather than run under them.
-        let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
+        let reserve = if in_notch { 0.0 } else { 50.0 } + OFFLINE_TOGGLE_ROOM + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
         let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
         let (lead, width) = search_box_layout(
@@ -1348,6 +1348,12 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
                 app.actions.push(Action::Go(Page::Search(q)));
             }
         }
+        // Placed by the box, not the layout's cursor, which the text field inside it moved.
+        let r = Rect::from_min_size(pos2(rect.right() + OFFLINE_TOGGLE_ROOM - 36.0, rect.center().y - 18.0), Vec2::splat(36.0));
+        let resp = ui.interact(r, ui.scope_id().with("offline-mode"), Sense::click());
+        offline_toggle(app, ui, r, resp);
+        // A theme's capsule behind the row reaches past the switch too.
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), r.right()));
 
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0));
@@ -1362,6 +1368,32 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         });
         back.rect
     }).inner
+}
+
+/// What offline mode's switch takes beside the search box, its gap included.
+const OFFLINE_TOGGLE_ROOM: f32 = 44.0;
+
+/// Offline mode's switch, just right of the search box (`crate::offline`): the signal
+/// crossed out, on an accent disc while it's on.
+fn offline_toggle(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response) {
+    let on = crate::offline::is_on();
+    let name = if on { crate::tr!("offline-mode-turn-off") } else { crate::tr!("offline-mode-turn-on") };
+    let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    // Said as a switch to screen readers, with its state.
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, true, on, crate::tr!("offline-mode")));
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let lit = theme::anim_bool(ui.ctx(), resp.id.with("on"), on, 0.2);
+    if lit > 0.0 {
+        ui.painter().circle_filled(r.center(), 16.0, theme::with_alpha(app.accent_color(), 0.22 * lit));
+    }
+    if h > 0.0 {
+        ui.painter().circle_filled(r.center(), 16.0, theme::glass(0.10 * h));
+    }
+    let fg = if on { app.accent_color() } else { theme::lerp_color(theme::text_dim(), theme::text(), h) };
+    super::vector::lucide(ui, super::vector::WIFI_OFF, r.center(), 18.0, fg);
+    if resp.clicked() {
+        app.set_offline_mode(!on);
+    }
 }
 
 /// The account button: the picture, or the name's first letter, or a person when signed

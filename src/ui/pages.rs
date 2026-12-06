@@ -131,7 +131,8 @@ impl Rows {
 fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
     if app.load_failed {
         // Offline: asked again quietly, less often the longer it lasts; reachable, it loads (#366).
-        if app.offline {
+        // Not in offline mode, which would only refuse it.
+        if app.offline && !crate::offline::is_on() {
             let mut next = *app.online_check.get_or_insert(now + app.online_wait);
             if now >= next {
                 app.online_wait = (app.online_wait * 2.0).min(super::ONLINE_WAIT_MOST);
@@ -169,19 +170,32 @@ fn offline(app: &mut App, ui: &mut Ui) {
         let (rect, _) = ui.allocate_exact_size(vec2(56.0, 56.0), Sense::hover());
         super::vector::lucide(ui, super::vector::WIFI_OFF, rect.center(), 56.0, theme::text_dim());
         ui.add_space(18.0);
-        let heading = if crate::proxy::in_use() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
+        let heading = if crate::offline::is_on() {
+            crate::tr!("offline-mode-heading")
+        } else if crate::proxy::in_use() {
+            crate::tr!("nav-offline-proxy")
+        } else {
+            crate::tr!("nav-offline")
+        };
         ui.label(RichText::new(heading).font(theme::bold(20.0)).color(theme::text()));
         ui.add_space(8.0);
         ui.add(egui::Label::new(RichText::new(super::offline_text(false)).color(theme::text_dim())).wrap());
     });
     ui.add_space(20.0);
-    let (retry, downloads) = (crate::tr!("ui-try-again"), LibTab::Downloads.label());
+    // In offline mode, trying again would only be refused: it offers to go online instead.
+    let offline_mode = crate::offline::is_on();
+    let retry = if offline_mode { crate::tr!("offline-mode-turn-off") } else { crate::tr!("ui-try-again") };
+    let downloads = LibTab::Downloads.label();
     let gap = 8.0 + ui.spacing().item_spacing.x;
     let row = widgets::pill_width(ui, retry, None) + gap + widgets::pill_width(ui, downloads, Some(icon::DOWNLOAD));
     let bottom = ui.horizontal(|ui| {
         ui.add_space(((ui.available_width() - row) / 2.0).max(0.0));
         if pill(ui, retry, None, false).clicked() {
-            app.refresh();
+            if offline_mode {
+                app.set_offline_mode(false);
+            } else {
+                app.refresh();
+            }
         }
         ui.add_space(8.0);
         if pill(ui, downloads, Some(icon::DOWNLOAD), false).clicked() {

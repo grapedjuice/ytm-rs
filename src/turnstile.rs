@@ -56,6 +56,8 @@ document.addEventListener('DOMContentLoaded', function () {
 
 /// Run the challenge in a child process; returns the Turnstile token.
 pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
+    // The window's browser makes its own connections, which the app can't see.
+    crate::offline::check()?;
     let exe = std::env::current_exe()?;
     let mut cmd = std::process::Command::new(exe);
     crate::proxy::pass_to(&mut cmd);

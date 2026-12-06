@@ -81,6 +81,11 @@ pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
 /// Show the sign-in window in a child process; `done` is called exactly once.
 pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
+    // The window's browser makes its own connections, which the app can't see.
+    if crate::offline::check().is_err() {
+        done(Outcome::Failed(crate::tr!("offline-mode-blocked").to_owned()));
+        return;
+    }
     std::thread::Builder::new()
         .name("login".into())
         .spawn(move || {

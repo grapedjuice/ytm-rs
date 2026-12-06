@@ -24,6 +24,10 @@ log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
+# Offline mode's check on every connection reqwest opens (offline.rs): the traits of
+# reqwest's own `connector_layer`, already built for it.
+tower-layer = "0.3.3"
+tower-service = "0.3.3"
 rubato = "5.1.0"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
 rquickjs = "0.14.0"

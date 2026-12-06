@@ -68,7 +68,8 @@ impl App {
         } else {
             prefs
         };
-        let want = self.discord_presence().filter(|p| !p.paused || prefs.when_paused).map(|p| crate::discord::Card::new(&p, prefs));
+        // Offline mode: Discord would carry the song out, so the card is cleared.
+        let want = self.discord_presence().filter(|p| (!p.paused || prefs.when_paused) && !crate::offline::is_on()).map(|p| crate::discord::Card::new(&p, prefs));
         let same = match (&want, &self.discord_sent) {
             (Some(a), Some(b)) => a.same(b),
             (a, b) => a.is_none() && b.is_none(),

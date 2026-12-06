@@ -379,13 +379,14 @@ pub fn linked_text(
     let rtl = crate::bidi::has_rtl(text);
     let mut search_from = 0;
     for (i, l) in links.iter().enumerate() {
-        let Some(id) = &l.id else { continue };
         let name = crate::bidi::visual(&l.name);
         let from = if rtl { 0 } else { search_from };
         let Some(off) = shown[from..].find(name.as_ref()) else { continue };
         let start = from + off;
         let end = start + name.len();
+        // A shorter linked name can also occur inside a preceding unlinked name.
         search_from = end;
+        let Some(id) = &l.id else { continue };
         let c0 = shown[..start].chars().count();
         let c1 = shown[..end].chars().count();
         let x0 = g.pos_from_cursor(egui::text::CCursor::new(c0)).min.x;
@@ -1021,7 +1022,7 @@ pub fn download_veil(ui: &Ui, img: Rect, radius: f32, id: &str) {
 /// A card's menu. `pin`: whether the playlist is pinned, where pinning it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, acts),
+        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
@@ -1040,6 +1041,12 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             }
             if menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
+            }
+            if let Target::Album(id) = t
+                && let Some(saved) = super::saved::album(id).filter(|_| !crate::ytm::uploaded(id))
+                && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+            {
+                acts.push(Action::SaveToLibrary(t.clone(), !saved));
             }
             if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
@@ -1240,14 +1247,15 @@ pub enum PlaylistRemove {
     Queued(std::sync::Arc<super::queue::Row>),
 }
 
-/// `remove`: the song's row in your own playlist, when the song can come out.
-pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+/// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
+/// where it is in the queue, for a row of the queue's own.
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, album, liked, remove, acts);
+    song_actions(ui, t, album, liked, remove, queued, acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
-pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, acts: &mut Vec<Action>) {
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
@@ -1265,6 +1273,13 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
         });
     }
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
+    // an upload's, an episode's and a signed-out one's don't.
+    if let Some(saved) = crate::ytm::in_library(&t.id)
+        && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+    {
+        acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
+    }
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
         acts.push(Action::Share(Target::Song(t.clone())));
     }
@@ -1272,6 +1287,10 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
         Some(path) => {
             if menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
                 crate::downloads::show_file(&path);
+            }
+            // A music video's row finds its song version's file, which is kept under the song's id.
+            if crate::downloads::path(&t.id).is_some() && menu_action(ui, Some(icon::TRASH_2), crate::tr!("widget-delete-download")) {
+                acts.push(Action::DeleteDownload(t.clone()));
             }
         }
         None => {
@@ -1281,7 +1300,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
         }
     }
     menu_divider(ui);
-    song_actions_rest(ui, t, album, acts);
+    song_actions_rest(ui, t, album, queued, acts);
 }
 
 /// [`song_actions`]' first five as a row of icons, each named on hover, for a menu that
@@ -1359,13 +1378,26 @@ fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
 }
 
 /// The rest of [`song_actions`], past its first five: play next, queue, radio, and to
-/// the album and artist.
-pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, acts: &mut Vec<Action>) {
+/// the album and artist. A song `queued` at that place in the queue moves up or comes
+/// out instead of going in again.
+pub fn song_actions_rest(ui: &mut Ui, t: &Track, album: Option<&str>, queued: Option<usize>, acts: &mut Vec<Action>) {
     if menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
-        acts.push(Action::PlayNext(t.clone()));
+        acts.push(match queued {
+            Some(i) => Action::QueueNext(i),
+            None => Action::PlayNext(t.clone()),
+        });
     }
-    if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
-        acts.push(Action::Enqueue(t.clone()));
+    match queued {
+        Some(i) => {
+            if menu_action(ui, Some(icon::LIST_MINUS), crate::tr!("ui-remove-queue")) {
+                acts.push(Action::QueueRemove(i));
+            }
+        }
+        None => {
+            if menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("ui-add-queue")) {
+                acts.push(Action::Enqueue(t.clone()));
+            }
+        }
     }
     if menu_action(ui, Some(icon::RADIO), crate::tr!("player-start-radio")) {
         acts.push(Action::Radio(t.clone()));
@@ -1563,6 +1595,9 @@ pub struct RowOpts {
     pub remove: Option<PlaylistRemove>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
     pub queue_remove: Option<usize>,
+    /// On an album page, the song is by the album's own artists: its artist line would
+    /// repeat the header on every row, so it's left out.
+    pub album_artists: bool,
 }
 
 
@@ -1712,9 +1747,6 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let text_right = right - dur_w - rating_w;
     let avail = text_right - x;
     let wide = avail > 520.0;
-    // Album rows (numbered) are just song name and plays; other rows are
-    // title + artists, then album, then plays when there's room.
-    let album_row = o.number.is_some();
     let (title_w, plays_x, album_x) = match (wide, o.show_album, o.plays_col) {
         (true, true, true) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
         (true, true, false) => (avail * 0.55, None, Some(x + avail * 0.6)),
@@ -1731,11 +1763,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     } else {
         theme::text()
     };
-    let sub = match (album_row, &plays, plays_x) {
-        (true, Some(p), None) => Some(p.clone()),
-        (true, _, _) => None,
-        (false, Some(p), None) => Some(format!("{} \u{2022} {p}", t.artist_line())),
-        (false, _, _) => Some(t.artist_line()),
+    let artists = if o.album_artists { String::new() } else { t.artist_line() };
+    let sub = match (&plays, plays_x) {
+        (Some(p), None) if artists.is_empty() => Some(p.clone()),
+        (Some(p), None) => Some(format!("{artists} \u{2022} {p}")),
+        _ => (!artists.is_empty()).then_some(artists),
     };
     // Who added it first: in a narrow queue the end of the line is cut off.
     let sub = match (sub, &o.added) {
@@ -1753,7 +1785,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
+        // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
+        let links = if o.album_artists { &[][..] } else { &t.artists[..] };
+        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
@@ -1844,14 +1878,14 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let open_id = more_id.with("open");
     if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), acts));
+        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
         if rl.hover_menu {
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
     }
     // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), acts));
+    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
     resp
 }
 
@@ -2077,10 +2111,13 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         d.remove::<f32>(target_id);
         d.remove::<f32>(coast_id);
     });
-    let viewport_id = sid.with("viewport");
-    let viewport = ui.ctx().data(|d| d.get_temp::<f32>(viewport_id)).unwrap_or_else(|| ui.available_width());
     let step = item_width + gap;
-    let visible = ((viewport + gap) / step).floor().max(1.0) as usize;
+    let full = ui.available_width();
+    // The nudge keeps a grid sized to fit exactly (Quick picks) from losing a column to rounding.
+    let visible = ((full + gap) / step + 1e-3).floor().max(1.0) as usize;
+    // Only whole cards or columns show: one cut off at the edge looks broken, not like a
+    // hint that there's more (the arrows say that).
+    let viewport = (visible as f32 * step - gap).min(full);
     let starts = shelf_page_starts(count, visible);
     let last_start = *starts.last().unwrap();
     // Give the last page enough trailing room to land exactly on its first item.
@@ -2108,6 +2145,7 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     use egui::scroll_area::{DragScroll, ScrollSource};
     let mut area = egui::ScrollArea::horizontal()
         .id_salt(sid)
+        .max_width(viewport)
         .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
         .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
     let size_id = sid.with("size");
@@ -2151,7 +2189,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         add(ui)
     }).inner);
     ui.ctx().data_mut(|d| {
-        d.insert_temp(viewport_id, out.inner_rect.width());
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
     });
@@ -2160,7 +2197,7 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
-    if was != arrows || out.inner_rect.width() != viewport {
+    if was != arrows {
         ui.ctx().request_repaint();
     }
     (out.inner, reached_end)

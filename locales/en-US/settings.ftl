@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm signed you out. Connect it again in Setting
 settings-disconnect = Disconnect
 settings-connect = Connect
 settings-listenbrainz-connected = Sending what you play to { $name }'s profile.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Sending what you play to { $name }'s profile on { $server }.
 settings-listenbrainz-desc = Send what you play to your ListenBrainz profile.
 settings-user-token = User token
 settings-listenbrainz-token-hint = Paste your ListenBrainz user token
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Get your token on listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = paste your user token first
 settings-listenbrainz-token-refused = ListenBrainz didn't accept that token
+settings-listenbrainz-server = Server
+settings-listenbrainz-server-hint = Leave empty for ListenBrainz, or paste another server's API address
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = the server should be a web address, such as https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = that server address doesn't answer like the ListenBrainz API
 
 ## Language
 
@@ -516,6 +524,7 @@ settings-next-previous-song = Next / previous song
 settings-ctrl = Ctrl
 settings-volume-up-down = Volume up / down
 settings-shortcut-seek = Back / forward 5 seconds in the song
+settings-shortcut-like = Like the song playing, or remove its like
 settings-shortcut-command-palette = Command palette: pages, settings, playlists and actions
 settings-search = Search
 settings-shortcut-find-in-list = Find in a song list

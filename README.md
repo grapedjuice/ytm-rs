@@ -180,7 +180,7 @@ Sign-ins are still kept by the system (Credential Manager, Keychain or your keyr
 | **Upload music** | **Library › Uploads › Upload music**, or drop MP3, M4A, FLAC, OGG or WMA files on the window. Title, artist, album and cover come from the file's tags. |
 | **Download songs** | Open a song's menu and click **Download**. Files go to `Music\ytm-rs`; change this, the lyrics saved in the file and per-album or per-playlist folders in **Settings › Downloads**. |
 | **Scrobble to Last.fm** | **Settings › Connections**, click **Connect** next to Last.fm, then allow ytm-rs in your browser. Songs scrobble after half their length or four minutes. |
-| **Send listens to ListenBrainz** | Copy your user token from [listenbrainz.org/settings](https://listenbrainz.org/settings/), then in **Settings › Connections** paste it under ListenBrainz and click **Connect**. Songs count after half their length or four minutes. |
+| **Send listens to ListenBrainz** | Copy your user token from [listenbrainz.org/settings](https://listenbrainz.org/settings/), then in **Settings › Connections** paste it under ListenBrainz and click **Connect**. For another ListenBrainz-compatible server, also enter its API address under **Server**. Songs count after half their length or four minutes. |
 | **Change the theme** | **Settings › Themes**, click a theme card. Mode switches between light and dark, and Accent colour sets the highlight colour. |
 | **Shape the sound** | **Settings › Equalizer** has the equalizer, **Settings › Sound** volume normalization and where the music plays, and **Settings › Playback** crossfade, gapless playback and the speed. |
 | **Tune the lyrics** | **Settings › Lyrics** sets the source order, translation language and timing offsets. |
@@ -242,7 +242,7 @@ The relay in `server/` is a separate Cloudflare Worker, also in Rust ([workers-r
 
 ## Notes
 
-- The interface and audio playback are native. Google and Spotify sign-in and lyrics verification open temporary system webview windows (WebView2 on Windows).
+- The interface and audio playback are native. Google and Spotify sign-in open temporary system webview windows (WebView2 on Windows).
 - Lyrics come from the providers Better Lyrics uses (Better Lyrics, Unison, LRCLib and others), so availability depends on the track. Translations come from the lyrics when included, otherwise from Unison or Google Translate; machine translations and romanization can be rough.
 - The first song after launch can take about 5 seconds to start while the app prepares YouTube's player. After that, songs start instantly.
 - Premium-only and age-restricted songs play through your signed-in account. With YouTube Premium they play natively; without it, age-restricted songs fall back to `yt-dlp`, which uses Node.js. If Node.js isn't installed, ytm-rs downloads it once (about 35 MB) the first time it's needed.
@@ -302,6 +302,29 @@ Thanks to everyone who has sent code, features and fixes to ytm-rs.
   <a href="https://github.com/vshlapakov"><img src="https://github.com/vshlapakov.png?size=96" width="48" height="48" alt="vshlapakov" title="vshlapakov" /></a>
   <a href="https://github.com/vipu18"><img src="https://github.com/vipu18.png?size=96" width="48" height="48" alt="vipu18" title="vipu18" /></a>
   <a href="https://github.com/kevdevrev"><img src="https://github.com/kevdevrev.png?size=96" width="48" height="48" alt="kevdevrev" title="kevdevrev" /></a>
+  <a href="https://github.com/Azilone"><img src="https://github.com/Azilone.png?size=96" width="48" height="48" alt="Azilone" title="Azilone" /></a>
+  <a href="https://github.com/almarzn"><img src="https://github.com/almarzn.png?size=96" width="48" height="48" alt="almarzn" title="almarzn" /></a>
+  <a href="https://github.com/Genesfi"><img src="https://github.com/Genesfi.png?size=96" width="48" height="48" alt="Genesfi" title="Genesfi" /></a>
+  <a href="https://github.com/niyoko"><img src="https://github.com/niyoko.png?size=96" width="48" height="48" alt="niyoko" title="niyoko" /></a>
+  <a href="https://github.com/PaoloLucas"><img src="https://github.com/PaoloLucas.png?size=96" width="48" height="48" alt="PaoloLucas" title="PaoloLucas" /></a>
+  <a href="https://github.com/nxfu"><img src="https://github.com/nxfu.png?size=96" width="48" height="48" alt="nxfu" title="nxfu" /></a>
+  <a href="https://github.com/pragyancreates"><img src="https://github.com/pragyancreates.png?size=96" width="48" height="48" alt="pragyancreates" title="pragyancreates" /></a>
+  <a href="https://github.com/cwrau"><img src="https://github.com/cwrau.png?size=96" width="48" height="48" alt="cwrau" title="cwrau" /></a>
+  <a href="https://github.com/Caffa"><img src="https://github.com/Caffa.png?size=96" width="48" height="48" alt="Caffa" title="Caffa" /></a>
+  <a href="https://github.com/IQDevloper"><img src="https://github.com/IQDevloper.png?size=96" width="48" height="48" alt="IQDevloper" title="IQDevloper" /></a>
+  <a href="https://github.com/BouwerDev"><img src="https://github.com/BouwerDev.png?size=96" width="48" height="48" alt="BouwerDev" title="BouwerDev" /></a>
+  <a href="https://github.com/keiko233"><img src="https://github.com/keiko233.png?size=96" width="48" height="48" alt="keiko233" title="keiko233" /></a>
+  <a href="https://github.com/alfa-reza"><img src="https://github.com/alfa-reza.png?size=96" width="48" height="48" alt="alfa-reza" title="alfa-reza" /></a>
+  <a href="https://github.com/Juanpalai"><img src="https://github.com/Juanpalai.png?size=96" width="48" height="48" alt="Juanpalai" title="Juanpalai" /></a>
+  <a href="https://github.com/smolpupperino"><img src="https://github.com/smolpupperino.png?size=96" width="48" height="48" alt="smolpupperino" title="smolpupperino" /></a>
+  <a href="https://github.com/Martoxdlol"><img src="https://github.com/Martoxdlol.png?size=96" width="48" height="48" alt="Martoxdlol" title="Martoxdlol" /></a>
+  <a href="https://github.com/lacioris"><img src="https://github.com/lacioris.png?size=96" width="48" height="48" alt="lacioris" title="lacioris" /></a>
+  <a href="https://github.com/weizhuangzhe0817"><img src="https://github.com/weizhuangzhe0817.png?size=96" width="48" height="48" alt="weizhuangzhe0817" title="weizhuangzhe0817" /></a>
+  <a href="https://github.com/JTZ-2002"><img src="https://github.com/JTZ-2002.png?size=96" width="48" height="48" alt="JTZ-2002" title="JTZ-2002" /></a>
+  <a href="https://github.com/anwarulislam"><img src="https://github.com/anwarulislam.png?size=96" width="48" height="48" alt="anwarulislam" title="anwarulislam" /></a>
+  <a href="https://github.com/NamekujiLSDs"><img src="https://github.com/NamekujiLSDs.png?size=96" width="48" height="48" alt="NamekujiLSDs" title="NamekujiLSDs" /></a>
+  <a href="https://github.com/cramangako"><img src="https://github.com/cramangako.png?size=96" width="48" height="48" alt="cramangako" title="cramangako" /></a>
+  <a href="https://github.com/Adiker"><img src="https://github.com/Adiker.png?size=96" width="48" height="48" alt="Adiker" title="Adiker" /></a>
 </p>
 
 See everyone on the [contributors page](https://github.com/grapedjuice/ytm-rs/graphs/contributors).

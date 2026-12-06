@@ -14,7 +14,9 @@ const DEFAULT_EMPTY_TTL_SECS: u64 = 3 * 24 * 60 * 60;
 const MIN_TTL_SECS: u64 = 60;
 const MAX_LYRICS_BODY: usize = 4 * 1024;
 const MAX_INVALIDATE_BODY: usize = 64 * 1024;
-/// The same cap as the API's own `/unison/invalidate`.
+/// The most ids one `/invalidate` call may carry. The operator sends at most 100 per call
+/// (see `README.md`); the cap is looser than that so a bigger batch is still handled, but only
+/// about 100 ids are guaranteed to fit in one invocation's KV operation budget.
 const MAX_INVALIDATE_IDS: usize = 500;
 /// The longest video id `/invalidate` accepts (the API's own pattern is `[A-Za-z0-9_-]{1,64}`).
 const MAX_INVALIDATE_ID_LEN: usize = 64;
@@ -29,7 +31,13 @@ const MAX_DURATION_SECS: u32 = 7200;
 const DEFAULT_RETRY_AFTER: &str = "60";
 /// The longest wait (seconds) passed on from an upstream `Retry-After`.
 const MAX_RETRY_AFTER_SECS: u64 = 3600;
-const USER_AGENT: &str = concat!("ytm-rs-lyrics-proxy/", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/ytm-rs)");
+/// The upstream only accepts keyed requests whose User-Agent starts with this.
+const USER_AGENT_PREFIX: &str = "ytm-rs/";
+/// Sent upstream when the client's own User-Agent isn't a `ytm-rs/` one.
+const FALLBACK_USER_AGENT: &str = concat!("ytm-rs/lyrics-proxy-", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/ytm-rs)");
+const MAX_USER_AGENT_LEN: usize = 200;
+/// Spicy Lyrics' terms allow keeping its lyrics for 30 days from the upstream's fetch of them.
+const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
 
 #[event(fetch)]
 async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
@@ -45,6 +53,14 @@ async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
 // ------------------------------------------------------------------------- /v2/lyrics
 
 async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
+    // First, before the body is read or KV is touched, so a limited request costs nothing but
+    // this check. It counts every request (hits too), unlike `MISS_LIMIT` below, which only
+    // counts what reaches the upstream. `/invalidate` is deliberately not limited: only the
+    // API operator calls it, from their own IPs, and it already needs the bearer secret. `GET /`
+    // is a static string and stays unlimited too.
+    if all_requests_limited(req, env).await? {
+        return limited_response();
+    }
     if let Some(refused) = check_length(req, MAX_LYRICS_BODY, text_error)? {
         return Ok(refused);
     }
@@ -69,8 +85,13 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
     // string only, never the key or the id.
     match kv.get(&key).text().await {
         Ok(Some(stored)) => {
-            console_log!("lyrics: hit");
-            return sse(stored, "hit");
+            if servable(&stored, now_secs()) {
+                console_log!("lyrics: hit");
+                return sse(stored, "hit");
+            }
+            // Spicy lyrics past their 30 days (the TTL should have removed them already).
+            let _ = kv.delete(&key).await;
+            console_log!("lyrics: stored answer past its expiry, dropped and treated as a miss");
         }
         Ok(None) => {}
         Err(_) => console_log!("lyrics: kv read failed, treated as a miss"),
@@ -85,18 +106,16 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
     // Cloudflare always sets this header in production. Without it (local runs) there is
     // no one to tell apart, and a shared bucket would limit everybody together, so skip.
     if let Some(ip) = req.headers().get("cf-connecting-ip")? {
-        if !env.rate_limiter("MISS_LIMIT")?.limit(ip).await?.success {
+        if over_limit(env, "MISS_LIMIT", ip).await {
             console_log!("lyrics: limited");
-            let mut resp = Response::error("too many requests", 429)?;
-            resp.headers_mut().set("retry-after", DEFAULT_RETRY_AFTER)?;
-            resp.headers_mut().set("x-cache", "limited")?;
-            return Ok(resp);
+            return limited_response();
         }
     }
 
     let form = upstream_form(&details, video_id);
     let upstream = env.var("UPSTREAM").map(|v| v.to_string()).unwrap_or_else(|_| DEFAULT_UPSTREAM.to_owned());
-    let answer = match ask_upstream(&upstream, &api_key, &form).await {
+    let user_agent = upstream_user_agent(req.headers().get("user-agent")?.as_deref());
+    let answer = match ask_upstream(&upstream, &api_key, &user_agent, &form).await {
         Ok(answer) => answer,
         Err(_) => {
             console_log!("lyrics: error, upstream unreachable");
@@ -111,10 +130,15 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
         console_log!("lyrics: bypass, not stored");
         return sse(text, "bypass");
     }
-    let ttl = if stream_has_lyrics(&text) {
+    let normal_ttl = if stream_has_lyrics(&text) {
         ttl_var(env, "CACHE_TTL_SECS", DEFAULT_TTL_SECS)
     } else {
         ttl_var(env, "EMPTY_TTL_SECS", DEFAULT_EMPTY_TTL_SECS)
+    };
+    // Spicy lyrics may be kept only until fetchedAt + 30 days; Unison events are never kept.
+    let Some(ttl) = store_ttl(&text, now_secs(), normal_ttl) else {
+        console_log!("lyrics: bypass, not stored (spicy expiry or unison)");
+        return sse(text, "bypass");
     };
     // A failed write only costs the next request another miss.
     match kv.put(&key, text.as_str())?.expiration_ttl(ttl).execute().await {
@@ -122,6 +146,46 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
         Err(_) => console_log!("lyrics: miss, not stored"),
     }
     sse(text, "miss")
+}
+
+/// Whether the caller is over the per-IP limit on all `/v2/lyrics` requests (`ALL_LIMIT`).
+/// Skipped without a `cf-connecting-ip` header (see the `MISS_LIMIT` check). Fails open: if the
+/// limiter itself errors the request is allowed, since this limit only guards cost and must not
+/// take lyrics down. Logs a fixed string only, never the IP.
+async fn all_requests_limited(req: &Request, env: &Env) -> Result<bool> {
+    let Some(ip) = req.headers().get("cf-connecting-ip")? else {
+        return Ok(false);
+    };
+    let limited = over_limit(env, "ALL_LIMIT", ip).await;
+    if limited {
+        console_log!("lyrics: limited (all requests)");
+    }
+    Ok(limited)
+}
+
+/// Whether `ip` is over the limit of the rate limiter bound as `binding`. Fails open: if the
+/// limiter itself errors the request is allowed, since these limits only guard cost and must not
+/// take lyrics down (the app treats a 5xx as "proxy down"). Logs a fixed string only, never the IP.
+async fn over_limit(env: &Env, binding: &str, ip: String) -> bool {
+    let outcome = match env.rate_limiter(binding) {
+        Ok(limiter) => limiter.limit(ip).await,
+        Err(e) => Err(e),
+    };
+    match outcome {
+        Ok(outcome) => !outcome.success,
+        Err(_) => {
+            console_log!("lyrics: limiter failed, allowed");
+            false
+        }
+    }
+}
+
+/// The 429 for a caller over a rate limit.
+fn limited_response() -> Result<Response> {
+    let mut resp = Response::error("too many requests", 429)?;
+    resp.headers_mut().set("retry-after", DEFAULT_RETRY_AFTER)?;
+    resp.headers_mut().set("x-cache", "limited")?;
+    Ok(resp)
 }
 
 /// The answer to send for an upstream status other than 200.
@@ -196,10 +260,10 @@ struct Upstream {
     retry_after: Option<String>,
 }
 
-async fn ask_upstream(upstream: &str, api_key: &str, form: &[(&str, &str)]) -> Result<Upstream> {
+async fn ask_upstream(upstream: &str, api_key: &str, user_agent: &str, form: &[(&str, &str)]) -> Result<Upstream> {
     let headers = Headers::new();
     headers.set("content-type", "application/x-www-form-urlencoded")?;
-    headers.set("user-agent", USER_AGENT)?;
+    headers.set("user-agent", user_agent)?;
     attach_api_key(&headers, api_key)?;
     let mut init = RequestInit::new();
     init.with_method(Method::Post).with_headers(headers).with_body(Some(encode_form(form).into()));
@@ -210,13 +274,17 @@ async fn ask_upstream(upstream: &str, api_key: &str, form: &[(&str, &str)]) -> R
     Ok(Upstream { status, body: resp.text().await?, retry_after })
 }
 
-/// The header that carries the API key upstream.
-/// This matches the upstream's existing key header (`x-admin-key`, checked against its
-/// `ADMIN_KEYS`). No `Authorization` header is sent.
-const API_KEY_HEADER: &str = "x-admin-key";
+/// The header that carries the API key upstream: the partner key header of the upstream's
+/// `/v2/lyrics` (plain key, no `Bearer` prefix). No `Authorization` header is sent.
+const API_KEY_HEADER: &str = "x-api-key";
 
 fn attach_api_key(headers: &Headers, api_key: &str) -> Result<()> {
     headers.set(API_KEY_HEADER, api_key)
+}
+
+/// Seconds since the Unix epoch.
+fn now_secs() -> u64 {
+    Date::now().as_millis() / 1000
 }
 
 fn ttl_var(env: &Env, name: &str, default: u64) -> u64 {
@@ -231,9 +299,10 @@ fn invalidate_error(message: &str, status: u16) -> Result<Response> {
     Ok(Response::from_json(&serde_json::json!({ "success": false, "error": message }))?.with_status(status))
 }
 
-/// Mirrors the API's `POST /unison/invalidate`, so its operator can point the same callback at
-/// both: 403 for a bad or missing bearer secret, 400 for a bad body, and
-/// `{"success": true, "invalidated": N}` where N is the number of distinct valid ids sent.
+/// The callback of the upstream's partner keys, in the format of its `/unison/invalidate`:
+/// 403 for a bad or missing bearer secret, 400 for a bad body, and
+/// `{"success": true, "invalidated": N}` (a 2xx is all the sender checks) where N is the
+/// number of distinct valid ids sent.
 /// Our cache holds several entries per video (one per set of song details), so every key
 /// under the video's prefix is deleted. A failed or cut-short batch answers 502 with
 /// `{"success": false, "invalidated": <ids fully done>}`; resend the whole batch.
@@ -453,6 +522,88 @@ fn classify_status(status: u16) -> StatusOutcome {
     }
 }
 
+/// The User-Agent sent upstream: the client's own when it starts with `ytm-rs/` (the upstream
+/// requires that), cleaned up and capped; otherwise the proxy's own.
+fn upstream_user_agent(incoming: Option<&str>) -> String {
+    let cleaned: String = incoming.unwrap_or_default().chars().filter(|c| matches!(c, ' '..='~')).take(MAX_USER_AGENT_LEN).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.starts_with(USER_AGENT_PREFIX) { cleaned.to_owned() } else { FALLBACK_USER_AGENT.to_owned() }
+}
+
+/// What a stream says about Spicy lyrics.
+#[derive(Debug, PartialEq)]
+enum SpicyFetch {
+    /// No Spicy lyrics in the stream.
+    None,
+    /// Spicy lyrics, fetched upstream at this Unix time (seconds). The oldest, if several.
+    At(u64),
+    /// Spicy lyrics without a usable `fetchedAt`.
+    Unknown,
+}
+
+fn spicy_fetch(body: &str) -> SpicyFetch {
+    let mut found = SpicyFetch::None;
+    for (event, data) in events(body) {
+        if event != "provider" || data.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else { continue };
+        if !v["provider"].as_str().is_some_and(|p| p.eq_ignore_ascii_case("spicy")) {
+            continue;
+        }
+        let results = &v["results"];
+        // No `results`, or no/empty lyrics, means no Spicy lyrics. Any other shape (an object, an
+        // array, a number) still counts as Spicy, so an unexpected format can't dodge the expiry.
+        let no_lyrics = match &results["lyrics"] {
+            serde_json::Value::Null => true,
+            serde_json::Value::String(s) => s.trim().is_empty(),
+            _ => false,
+        };
+        if no_lyrics {
+            continue;
+        }
+        // Seconds, as the upstream sends it. Not a positive whole number: unknown.
+        let at = results["fetchedAt"].as_u64().filter(|t| *t > 0);
+        found = match (found, at) {
+            (SpicyFetch::Unknown, _) | (_, None) => SpicyFetch::Unknown,
+            (SpicyFetch::At(old), Some(t)) => SpicyFetch::At(old.min(t)),
+            (SpicyFetch::None, Some(t)) => SpicyFetch::At(t),
+        };
+    }
+    found
+}
+
+/// Whether the stream has a `unison` provider event. The upstream's callbacks don't cover those
+/// (they can be personal to a caller), so such an answer is never stored.
+fn has_unison(body: &str) -> bool {
+    events(body).any(|(event, data)| {
+        event == "provider" && serde_json::from_str::<serde_json::Value>(&data).is_ok_and(|v| v["provider"].as_str().is_some_and(|p| p.eq_ignore_ascii_case("unison")))
+    })
+}
+
+/// How long KV should keep a clean answer, or `None` to not store it. `normal_ttl` is the
+/// regular TTL. Spicy lyrics cap it at `fetchedAt + 30 days - now`; with no usable `fetchedAt`
+/// (so the age is unknown), already expired, or under KV's 60-second minimum left, nothing is
+/// stored. A fetch time in the future counts as now.
+fn store_ttl(body: &str, now: u64, normal_ttl: u64) -> Option<u64> {
+    if has_unison(body) {
+        return None;
+    }
+    match spicy_fetch(body) {
+        SpicyFetch::None => Some(normal_ttl),
+        SpicyFetch::Unknown => None,
+        SpicyFetch::At(fetched) => {
+            let left = fetched.min(now).saturating_add(SPICY_MAX_AGE_SECS).saturating_sub(now);
+            (left >= MIN_TTL_SECS).then_some(normal_ttl.min(left))
+        }
+    }
+}
+
+/// Whether a stored answer may still be served (the same rule as when it was stored).
+fn servable(body: &str, now: u64) -> bool {
+    store_ttl(body, now, MIN_TTL_SECS).is_some()
+}
+
 /// The (event, data) pairs of a stream, split like the app's parser does.
 fn events(body: &str) -> impl Iterator<Item = (&str, String)> {
     body.split("\n\n").flat_map(|b| b.split("\r\n\r\n")).map(|block| {
@@ -525,7 +676,116 @@ mod tests {
 
     #[test]
     fn api_key_goes_in_the_upstream_key_header() {
-        assert_eq!(API_KEY_HEADER, "x-admin-key");
+        assert_eq!(API_KEY_HEADER, "x-api-key");
+    }
+
+    #[test]
+    fn user_agent_is_forwarded_only_when_it_is_ours() {
+        assert_eq!(upstream_user_agent(Some("ytm-rs/2.0.2 (windows)")), "ytm-rs/2.0.2 (windows)");
+        assert_eq!(upstream_user_agent(Some("  ytm-rs/1.0  ")), "ytm-rs/1.0");
+        assert_eq!(upstream_user_agent(Some("ytm-rs/1.0\r\nx-evil: 1\u{7}")), "ytm-rs/1.0x-evil: 1");
+        assert_eq!(upstream_user_agent(Some("ytm-rs/1.0 \u{e9}")), "ytm-rs/1.0");
+        let long = format!("ytm-rs/{}", "a".repeat(500));
+        assert_eq!(upstream_user_agent(Some(&long)).len(), MAX_USER_AGENT_LEN);
+        for other in [None, Some(""), Some("curl/8"), Some("Mozilla/5.0 ytm-rs/1"), Some("ytm-rs"), Some("YTM-RS/1"), Some("ytm-rs-lyrics-proxy/0.1.0")] {
+            assert_eq!(upstream_user_agent(other), FALLBACK_USER_AGENT, "{other:?}");
+        }
+        assert!(FALLBACK_USER_AGENT.starts_with("ytm-rs/"));
+    }
+
+    fn spicy_stream(fetched_at: &str) -> String {
+        format!("event: metadata\ndata: {{}}\n\nevent: provider\ndata: {{\"provider\":\"spicy\",\"results\":{{\"lyrics\":\"<tt/>\",\"timingType\":\"line\",\"attribution\":null,\"fetchedAt\":{fetched_at}}}}}\n\nevent: done\ndata: {{}}\n\n")
+    }
+
+    const NOW: u64 = 1_800_000_000;
+    const DAY: u64 = 24 * 60 * 60;
+
+    #[test]
+    fn no_spicy_keeps_the_normal_ttl() {
+        assert_eq!(store_ttl(LRCLIB, NOW, 2_592_000), Some(2_592_000));
+        assert_eq!(spicy_fetch(LRCLIB), SpicyFetch::None);
+        // Spicy named but without lyrics: nothing to expire.
+        let empty = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":null,\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(store_ttl(empty, NOW, 100), Some(100));
+        // An empty string, or no `results` at all, is the same.
+        let blank = "event: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":\"\",\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(spicy_fetch(blank), SpicyFetch::None);
+        let no_results = "event: provider\ndata: {\"provider\":\"spicy\",\"results\":null}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(spicy_fetch(no_results), SpicyFetch::None);
+    }
+
+    #[test]
+    fn spicy_lyrics_of_an_unexpected_shape_still_count() {
+        for lyrics in ["{\"lines\":[]}", "[]", "[\"a\"]", "5", "true"] {
+            let body = format!("event: provider\ndata: {{\"provider\":\"spicy\",\"results\":{{\"lyrics\":{lyrics},\"fetchedAt\":null}}}}\n\nevent: done\ndata: {{}}\n\n");
+            assert_eq!(spicy_fetch(&body), SpicyFetch::Unknown, "{lyrics}");
+            assert_eq!(store_ttl(&body, NOW, 30 * DAY), None, "{lyrics}");
+            // With a fresh fetch time they go through the 30-day rule.
+            let fresh = body.replace("\"fetchedAt\":null", &format!("\"fetchedAt\":{NOW}"));
+            assert_eq!(store_ttl(&fresh, NOW, 40 * DAY), Some(30 * DAY), "{lyrics}");
+        }
+    }
+
+    #[test]
+    fn fresh_spicy_shortens_the_ttl() {
+        // Fetched 10 days ago: 20 days left.
+        let body = spicy_stream(&(NOW - 10 * DAY).to_string());
+        assert_eq!(spicy_fetch(&body), SpicyFetch::At(NOW - 10 * DAY));
+        assert_eq!(store_ttl(&body, NOW, 30 * DAY), Some(20 * DAY));
+        // A shorter normal TTL wins.
+        assert_eq!(store_ttl(&body, NOW, 3 * DAY), Some(3 * DAY));
+        // Fetched just now: the full 30 days.
+        assert_eq!(store_ttl(&spicy_stream(&NOW.to_string()), NOW, 40 * DAY), Some(30 * DAY));
+        // A fetch time in the future counts as now.
+        assert_eq!(store_ttl(&spicy_stream(&(NOW + 5 * DAY).to_string()), NOW, 40 * DAY), Some(30 * DAY));
+        // The oldest of several Spicy events decides.
+        let two = format!("{}{}", spicy_stream(&(NOW - DAY).to_string()), spicy_stream(&(NOW - 20 * DAY).to_string()));
+        assert_eq!(store_ttl(&two, NOW, 30 * DAY), Some(10 * DAY));
+    }
+
+    #[test]
+    fn expired_or_nearly_expired_spicy_is_not_stored() {
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 30 * DAY).to_string()), NOW, 30 * DAY), None);
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 31 * DAY).to_string()), NOW, 30 * DAY), None);
+        // Under KV's 60 s minimum left.
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 30 * DAY + 59).to_string()), NOW, 30 * DAY), None);
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 30 * DAY + 60).to_string()), NOW, 30 * DAY), Some(60));
+    }
+
+    #[test]
+    fn spicy_without_a_usable_fetch_time_is_not_stored() {
+        for bad in ["null", "\"1700000000\"", "-5", "0", "1.5", "\"soon\"", "true"] {
+            assert_eq!(spicy_fetch(&spicy_stream(bad)), SpicyFetch::Unknown, "{bad}");
+            assert_eq!(store_ttl(&spicy_stream(bad), NOW, 30 * DAY), None, "{bad}");
+        }
+        let missing = "event: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":\"x\"}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(store_ttl(missing, NOW, 30 * DAY), None);
+        // One good and one bad Spicy event: unknown wins.
+        let mixed = format!("{}{}", spicy_stream(&NOW.to_string()), spicy_stream("null"));
+        assert_eq!(store_ttl(&mixed, NOW, 30 * DAY), None);
+    }
+
+    #[test]
+    fn stored_spicy_answers_are_dropped_on_a_hit_once_expired() {
+        let body = spicy_stream(&(NOW - 29 * DAY).to_string());
+        assert!(servable(&body, NOW));
+        assert!(!servable(&body, NOW + 2 * DAY));
+        assert!(servable(LRCLIB, NOW + 400 * DAY));
+        assert!(!servable(&spicy_stream("null"), NOW));
+    }
+
+    #[test]
+    fn unison_answers_are_never_stored() {
+        let unison = format!("{LRCLIB}event: provider\ndata: {{\"provider\":\"unison\",\"results\":{{\"synced\":\"[00:01.00]x\"}}}}\n\n");
+        assert!(stream_clean(&unison));
+        assert_eq!(store_ttl(&unison, NOW, 100), None);
+        assert!(!servable(&unison, NOW));
+        assert!(!has_unison(LRCLIB));
+    }
+
+    #[test]
+    fn unison_fields_are_never_forwarded() {
+        assert_eq!(sent(b"videoId=abc&song=s&artist=a&duration=200&unison=1&unisonKeyId=k"), "videoId=abc&song=s&artist=a&duration=200&alwaysFetchMetadata=false");
     }
 
     const LRCLIB: &str = "event: metadata\ndata: {\"song\":\"a\"}\n\nevent: result\ndata: {\"provider\":\"lrclib\",\"results\":{\"synced\":\"[00:01.00]hi\",\"plain\":\"\"}}\n\nevent: done\ndata: {}\n\n";

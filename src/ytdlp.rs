@@ -103,10 +103,46 @@ async fn ensure(http: &reqwest::Client, data_dir: &Path, name: &str, repo: &str,
         return Ok(bin);
     }
     match fetch(http, &bin, repo, asset).await {
-        Err(e) if bin.is_file() => log::warn!("couldn't fetch a newer {name}, using the one here: {e:#}"),
+        Err(e) if bin.is_file() => {
+            let days = std::fs::metadata(&bin).and_then(|m| m.modified()).ok().and_then(|t| SystemTime::now().duration_since(t).ok()).map(|d| d.as_secs() / 86400);
+            let age = days.map_or_else(String::new, |d| format!(", {d} days old"));
+            let version = if name == BIN {
+                let bin = bin.clone();
+                tokio::task::spawn_blocking(move || version_of(&bin)).await.ok().flatten().map(|v| format!(" {v}"))
+            } else {
+                None
+            };
+            log::warn!("couldn't fetch a newer {name}, using the one here ({name}{}{age}): {e:#}", version.unwrap_or_default());
+        }
         r => r?,
     }
     Ok(bin)
+}
+
+/// yt-dlp's version, asked of the binary once and remembered until the file changes
+/// (a refresh), so a song doesn't start another process for it.
+fn version_of(bin: &Path) -> Option<String> {
+    static CACHE: std::sync::Mutex<Option<(SystemTime, String)>> = std::sync::Mutex::new(None);
+    let modified = std::fs::metadata(bin).and_then(|m| m.modified()).ok()?;
+    if let Some((at, v)) = CACHE.lock().ok()?.as_ref()
+        && *at == modified
+    {
+        return Some(v.clone());
+    }
+    let mut cmd = Command::new(bin);
+    cmd.arg("--version").stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    let out = cmd.output().ok().filter(|o| o.status.success())?;
+    let v = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if v.is_empty() || v.len() > 40 {
+        return None;
+    }
+    *CACHE.lock().ok()? = Some((modified, v.clone()));
+    Some(v)
 }
 
 /// Downloads `asset` from `repo`'s latest release to `bin`, checked against the SHA-256
@@ -176,7 +212,18 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     };
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
-    let mut s = tokio::task::spawn_blocking(move || run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)).await??;
+    let mut s = tokio::task::spawn_blocking(move || {
+        let version = version_of(&bin).unwrap_or_else(|| "unknown version".to_owned());
+        let with = match runtime.as_deref() {
+            None if has_runtime() => "node or deno (PATH)",
+            None => "no runtime",
+            Some(r) if r.starts_with("node:") => "node (app)",
+            Some(_) => "quickjs",
+        };
+        log::info!("yt-dlp: {version} with {with}");
+        run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)
+    })
+    .await??;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
     let wait = wait_for(s.available_at, now)?;
     if !wait.is_zero() {
@@ -205,6 +252,16 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
         options.mode(0o600);
     }
     options.open(path)
+}
+
+/// The one `--extractor-args` value: yt-dlp's own default player script can't be solved
+/// by older builds, while the `tv` one can. Kept in a single value, as that's what
+/// yt-dlp merges.
+fn extractor_args(format: Format) -> String {
+    match format {
+        Format::File => "youtube:player_js_variant=tv".to_owned(),
+        Format::SafariHls => "youtube:player_client=web_safari;player_js_variant=tv".to_owned(),
+    }
 }
 
 /// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
@@ -246,7 +303,6 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         // `bestaudio` puts its original track first.
         Format::File => "140/bestaudio[ext=m4a]".to_owned(),
         Format::SafariHls => {
-            cmd.args(["--extractor-args", "youtube:player_client=web_safari"]);
             // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
             // also take the least wanted language, a dub: the original track (10) or the
             // default one (5) first.
@@ -255,6 +311,7 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         }
     };
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
+    cmd.args(["--extractor-args", &extractor_args(format)]);
     cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
@@ -310,6 +367,9 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
     // reads as unavailable (#455).
     for w in warnings(&err) {
         log::info!("yt-dlp: {w}");
+    }
+    for e in solver_errors(&err) {
+        log::info!("yt-dlp: {e}");
     }
     if !out.status.success() {
         let line = error(&err);
@@ -382,9 +442,46 @@ fn warnings(stderr: &str) -> Vec<String> {
     out
 }
 
+/// The first line of each `[jsc]` error the challenge solver printed (never its stack
+/// trace), cut short. A line that mentions a URL or a cookie is left out: they carry
+/// the session.
+fn solver_errors(stderr: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for l in stderr.lines() {
+        let l = l.strip_prefix("WARNING: ").or_else(|| l.strip_prefix("ERROR: ")).unwrap_or(l);
+        let l = l.strip_prefix("[youtube] ").unwrap_or(l);
+        let lower = l.to_ascii_lowercase();
+        if !l.starts_with("[jsc") || !lower.contains("error") || lower.contains("://") || lower.contains("cookie") {
+            continue;
+        }
+        let line: String = l.trim().chars().take(200).collect();
+        if !out.contains(&line) && out.len() < 3 {
+            out.push(line);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_tv_player_script_is_always_asked_for() {
+        assert_eq!(extractor_args(Format::File), "youtube:player_js_variant=tv");
+        assert_eq!(extractor_args(Format::SafariHls), "youtube:player_client=web_safari;player_js_variant=tv");
+    }
+
+    #[test]
+    fn a_solver_error_is_logged_by_its_first_line_only() {
+        let stderr = "WARNING: [youtube] [jsc:node] Error solving challenge: TypeError: a.addOnDisposeCallback is not a function
+    at foo (player.js:1:2)
+WARNING: [youtube] n challenge solving failed
+[jsc] Error from https://x/y?sig=secret
+";
+        assert_eq!(solver_errors(stderr), ["[jsc:node] Error solving challenge: TypeError: a.addOnDisposeCallback is not a function"]);
+        assert!(solver_errors("").is_empty());
+    }
 
     #[cfg(unix)]
     #[test]

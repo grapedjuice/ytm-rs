@@ -162,6 +162,7 @@ fn api_root(input: &str) -> anyhow::Result<Option<String>> {
 
 /// Check the user token with the server and keep both. Returns the account name.
 pub async fn connect(http: &reqwest::Client, server: &str, token: &str) -> anyhow::Result<String> {
+    crate::offline::check()?;
     let token = token.trim();
     anyhow::ensure!(!token.is_empty(), crate::tr!("settings-listenbrainz-token-missing"));
     let root = api_root(server)?;
@@ -331,6 +332,7 @@ impl std::fmt::Display for ApiError {
 impl std::error::Error for ApiError {}
 
 async fn submit(http: &reqwest::Client, session: &Session, body: &Value) -> anyhow::Result<()> {
+    crate::offline::check()?;
     let resp = http.post(format!("{}submit-listens", session.root())).header("Authorization", format!("Token {}", session.token)).json(body).timeout(Duration::from_secs(20)).send().await?;
     let status = resp.status();
     if status.is_success() {

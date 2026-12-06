@@ -258,6 +258,7 @@ impl Session {
     /// minutes: the `Set-Cookie` headers it answers with. Fails with [`Revoked`] when
     /// Google no longer knows the session.
     pub async fn rotate(&self, http: &reqwest::Client) -> anyhow::Result<Vec<String>> {
+        crate::offline::check()?;
         const ACCOUNTS: &str = "https://accounts.youtube.com";
         let resp = http
             .post(format!("{ACCOUNTS}/RotateCookies"))
@@ -295,6 +296,7 @@ impl Session {
     }
 
     async fn post(&self, http: &reqwest::Client, origin: &str, endpoint: &str, client: (&str, &str, &str), body: Value) -> anyhow::Result<Value> {
+        crate::offline::check()?;
         let (number, version, ua) = client;
         let req = http
             .post(format!("{origin}/youtubei/v1/{endpoint}?prettyPrint=false"))
@@ -338,6 +340,7 @@ impl Session {
     /// A resumable upload, started at `start` and then sent in one go, with the web
     /// client's headers and the visitor ID on both requests. The finishing response.
     async fn resumable(&self, http: &reqwest::Client, start: &str, referer: &str, start_body: String, bytes: Vec<u8>, send_secs: u64) -> anyhow::Result<reqwest::Response> {
+        crate::offline::check()?;
         const ORIGIN: &str = "https://music.youtube.com";
         let req = |url: &str| -> anyhow::Result<reqwest::RequestBuilder> {
             let mut req = http

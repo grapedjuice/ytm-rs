@@ -16,6 +16,7 @@ pub(super) struct DownloadConfirmation {
     pub target: Option<Target>,
     pub title: String,
     pub tracks: Vec<Track>,
+    pub header: Option<crate::downloads::lists::Header>,
     pub count: usize,
     pub kept: bool,
     /// A manual request also waiting for this answer, independently of Keep downloaded.
@@ -129,6 +130,22 @@ impl App {
             }
             return;
         }
+        if let Some(Dialog::ConfirmRemoveDownload { title, ids, changed, .. }) = &self.dialog {
+            let mut body = crate::tr!("dialog-remove-download-body", title = title.as_str(), count = ids.len());
+            if *changed {
+                body = format!("{} {body}", crate::tr!("dialog-remove-download-changed"));
+            }
+            match confirm(ctx, crate::tr!("dialog-remove-download-title"), &body, crate::tr!("ui-remove"), crate::tr!("dialog-remove-download")) {
+                Some(true) => {
+                    if let Some(Dialog::ConfirmRemoveDownload { id, ids, .. }) = self.dialog.take() {
+                        self.confirm_remove_download(&id, &ids);
+                    }
+                }
+                Some(false) => self.dialog = None,
+                None => {}
+            }
+            return;
+        }
         if let Some(Dialog::ConfirmDeleteUpload { entity, title }) = &self.dialog {
             let (entity, title) = (entity.clone(), title.clone());
             let body = crate::tr!("dialog-delete-upload-body", title = title.as_str());
@@ -151,6 +168,7 @@ impl App {
             Dialog::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
+            Dialog::ConfirmRemoveDownload { .. } => crate::tr!("dialog-remove-download"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
@@ -177,7 +195,7 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmRemoveDownload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -327,7 +345,7 @@ impl App {
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
+                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmRemoveDownload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
         });
@@ -342,7 +360,7 @@ impl App {
     fn draw_download_confirmation(&mut self, ctx: &egui::Context) {
         let accent = self.accent_color();
         let Some((prompt, accepted)) = self.download_confirmations.ask(|prompt| download_confirmation(ctx, prompt, accent)) else { return };
-        let DownloadConfirmation { target, title, tracks, kept, .. } = prompt;
+        let DownloadConfirmation { target, title, tracks, header, kept, .. } = prompt;
         if let (true, Some(Target::Playlist(id))) = (kept, &target) {
             if accepted {
                 self.request_kept_download(id, title, tracks, true);
@@ -350,7 +368,7 @@ impl App {
                 self.keep_downloaded(id, false);
             }
         } else if accepted {
-            self.backend.request(Req::DownloadMany { target, title, tracks: Some(tracks), confirmed: true, kept: None });
+            self.backend.request(Req::DownloadMany { target, title, tracks: Some(tracks), header, confirmed: true, kept: None });
         }
         ctx.request_repaint();
     }
@@ -862,7 +880,7 @@ mod tests {
     use super::{DownloadConfirmation, DownloadConfirmations, Target};
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {
-        DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), count, kept, manual: !kept }
+        DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), header: None, count, kept, manual: !kept }
     }
 
     #[test]

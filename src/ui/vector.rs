@@ -383,7 +383,7 @@ pub fn pencil(ui: &Ui, center: Pos2, size: f32, color: Color32) {
 /// told apart from the equalizer's upright sliders.
 pub const SLIDERS_HORIZONTAL: &str = "M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4";
 
-/// Lucide's wifi-off (ISC): over a page that can't load while offline.
+/// Lucide's wifi-off (ISC): over a page that can't load while offline, and offline mode's switch.
 pub const WIFI_OFF: &str = "M12 20h.01M8.5 16.429a5 5 0 0 1 7 0M5 12.859a10 10 0 0 1 5.17-2.69M19 12.859a10 10 0 0 0-2.007-1.523M2 8.82a15 15 0 0 1 4.177-2.643M22 8.82a15 15 0 0 0-11.288-3.764M2 2l20 20";
 
 /// A Lucide icon (ISC) the icon font hasn't got, by its path data, stroked as the font's are.

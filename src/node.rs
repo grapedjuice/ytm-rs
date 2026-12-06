@@ -108,6 +108,7 @@ pub fn fetch_later(http: &reqwest::Client, data_dir: &Path) {
 /// The newest LTS, downloaded and checked, its binary put in place; or, when that's the
 /// one there already, marked fresh. Returns its version.
 async fn fetch(http: &reqwest::Client, data_dir: &Path) -> anyhow::Result<String> {
+    crate::offline::check()?;
     let build = BUILD.as_ref().ok_or_else(|| anyhow::anyhow!("no Node build for this platform"))?;
     let get = |url: String, secs: u64| async move { http.get(url).timeout(Duration::from_secs(secs)).send().await?.error_for_status() };
     let index: Value = get(format!("{DIST}/index.json"), 30).await?.json().await?;

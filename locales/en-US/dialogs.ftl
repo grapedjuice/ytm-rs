@@ -7,6 +7,9 @@ dialog-delete-playlist-title = Delete playlist?
 dialog-delete-playlist = Delete playlist
 dialog-delete-upload-title = Delete upload?
 dialog-delete-upload = Delete upload
+dialog-remove-download-title = Remove download?
+dialog-remove-download = Remove download
+dialog-remove-download-changed = This changed since you opened it.
 dialog-name = Name
 dialog-my-playlist = My playlist
 dialog-search-playlists = Search your playlists
@@ -36,6 +39,11 @@ dialog-no-credits = YouTube Music has no credits for this one. Only songs have t
 dialog-credits-failed = Couldn't load the credits.
 dialog-delete-playlist-body = “{ $title }” will be removed from your YouTube Music library. This can't be undone.
 dialog-delete-upload-body = “{ $title }” is deleted from your YouTube Music uploads. This can't be undone.
+dialog-remove-download-body = { $count ->
+    [0] “{ $title }” leaves Downloads. Its songs are all in other downloaded albums or playlists, so their files stay.
+    [one] “{ $title }” leaves Downloads, and 1 song's file is deleted from this computer, even if you also downloaded it on its own. Songs also in another downloaded album or playlist stay.
+   *[other] “{ $title }” leaves Downloads, and { $count } songs' files are deleted from this computer, including any you also downloaded on their own. Songs also in another downloaded album or playlist stay.
+}
 dialog-download-count = Download ({ $count })
 dialog-edit-playlist = Edit playlist
 dialog-picture = Picture

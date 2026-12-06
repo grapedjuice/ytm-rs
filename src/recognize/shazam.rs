@@ -26,6 +26,9 @@ const COOL_DOWN: Duration = Duration::from_secs(60);
 
 /// `None` when Shazam knows no song like it.
 pub async fn identify(http: &reqwest::Client, sig: &Signature) -> Result<Option<Heard>, Problem> {
+    if crate::offline::is_on() {
+        return Err(Problem::Offline);
+    }
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_millis() as u64;
     let body = json!({
         "geolocation": { "altitude": 300, "latitude": 45, "longitude": 2 },

@@ -68,6 +68,7 @@ fn is_original(xtags: &str) -> bool {
 /// Needs no sign-in or PO token. Mirrors Morphe's "Play albums songs" patch
 /// (github.com/MorpheApp/morphe-patches, `PlaylistRequest.java`); update together.
 pub async fn album_queue(http: &reqwest::Client, playlist_id: &str) -> anyhow::Result<Value> {
+    crate::offline::check()?;
     const VERSION: &str = "1.73.21";
     let body = json!({
         "context": {"client": {
@@ -148,6 +149,7 @@ pub async fn hls_audio(http: &reqwest::Client, video_id: &str, visitor_data: &st
     let resp = player(http, video_id, visitor_data).await?;
     let master_url = resp["streamingData"]["hlsManifestUrl"].as_str().ok_or_else(|| anyhow::anyhow!("no HLS manifest in visionOS player response"))?;
     let get = |url: String| async move {
+        crate::offline::check()?;
         let r = http.get(url).header("User-Agent", UA).timeout(std::time::Duration::from_secs(8)).send().await?.error_for_status()?;
         anyhow::Ok(r.text().await?)
     };
@@ -249,6 +251,7 @@ async fn player(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> a
 }
 
 async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str, client: &Client) -> anyhow::Result<Value> {
+    crate::offline::check()?;
     let body = json!({
         "context": {"client": {
             "clientName": client.name,

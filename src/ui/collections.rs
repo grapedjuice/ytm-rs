@@ -321,6 +321,12 @@ impl App {
     /// An album or playlist load ended. One that changed meanwhile loads again; one that
     /// failed before anything came leaves its page with the retry.
     fn load_done(&mut self, id: &str, done: Done) {
+        if matches!(done, Done::Kept)
+            && let Some(o) = self.lists.get(id).filter(|o| o.complete && !o.c.is_album)
+            && let Some(list) = crate::downloads::lists::from_folder_refreshed(id, &o.c.tracks, self.backend.playlist_cache_scope())
+        {
+            self.backend.request(Req::RecordList(Box::new(list)));
+        }
         match done {
             Done::Kept if self.wants_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}
@@ -475,7 +481,7 @@ impl App {
     pub(super) fn request_kept_download(&mut self, id: &str, title: String, tracks: Vec<Track>, confirmed: bool) {
         let kept = crate::backend::KeptDownload::new(id);
         self.kept_pending.insert(id.to_owned(), kept.clone());
-        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(tracks), confirmed, kept: Some(kept) });
+        self.backend.request(Req::DownloadMany { target: Some(Target::Playlist(id.to_owned())), title, tracks: Some(tracks), header: None, confirmed, kept: Some(kept) });
     }
 
     /// The kept albums and playlists not to drop for room: the page on screen and what's playing.

@@ -79,10 +79,15 @@ pub enum Req {
     /// Download the songs of an album or playlist (`target`; fetched whole when `tracks`
     /// is `None`) or of a selection (`target` `None`). Songs already downloaded are
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
-    /// unless `confirmed`.
-    DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
+    /// unless `confirmed`. `header`: from the list's page, for `downloads::lists`.
+    DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, header: Option<crate::downloads::lists::Header>, confirmed: bool, kept: Option<KeptDownload> },
     /// Take one song's file out of the downloads folder, with its lyrics and its index entry.
     Delete { track: Track },
+    /// Delete the files of a downloaded album's or playlist's songs (`ids`), saving the
+    /// index once.
+    DeleteMany { ids: Vec<String>, title: String },
+    /// Save an album or playlist as downloaded whole (`downloads::lists`), with its cover.
+    RecordList(Box<crate::downloads::lists::List>),
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
@@ -189,7 +194,8 @@ impl Req {
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
-            Req::Delete { .. } => crate::tr!("widget-delete-download"),
+            Req::Delete { .. } | Req::DeleteMany { .. } => crate::tr!("widget-delete-download"),
+            Req::RecordList(_) => crate::tr!("settings-download"),
             Req::Lyrics(_) => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
@@ -229,7 +235,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::RecordList(_))
     }
 }
 
@@ -343,6 +349,13 @@ impl Collection {
         } else {
             crate::tr!("status-songs", count = count)
         }
+    }
+
+    /// Its byline and cover, for `downloads::lists`.
+    pub fn download_header(&self) -> crate::downloads::lists::Header {
+        let names: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
+        let byline = if names.is_empty() { self.subtitle.clone() } else { names.join(", ") };
+        crate::downloads::lists::Header { byline, thumbs: self.thumbs.clone() }
     }
 
     /// The subtitle, with the song count for a playlist.
@@ -542,12 +555,14 @@ pub enum Resp {
     Downloaded { title: String, path: PathBuf },
     /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
     Deleted { id: String, title: String, path: Option<PathBuf> },
+    /// A downloaded album's or playlist's songs were deleted (`Req::DeleteMany`).
+    DeletedMany { ids: Vec<String>, title: String, count: usize },
     /// Every album, playlist or selection being downloaded, after one of them moved on.
     /// A finished one (`DownloadRun::finished`) is listed this once.
     Downloads(Vec<DownloadRun>),
     /// More than `LARGE_DOWNLOAD` songs (`count`) aren't downloaded yet: asked before
     /// sending the same `Req::DownloadMany` again, `confirmed`.
-    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: Option<KeptDownload> },
+    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, header: Option<crate::downloads::lists::Header>, count: usize, kept: Option<KeptDownload> },
     /// A kept-list check ended, even when there was nothing to queue.
     KeptDownloadChecked(KeptDownload),
     /// Every source's lyrics for a song (empty when nobody has them).
@@ -845,6 +860,29 @@ pub async fn like_many(
 /// Songs of an album or playlist downloaded at once (each over `stream::WORKERS`
 /// connections, behind the playing song).
 const DOWNLOADS_AT_ONCE: usize = 2;
+
+/// A cover is asked for at 544 or 1200 px: far less than this.
+const MAX_COVER: usize = 5 << 20;
+
+/// Outer: the request failed. Inner: what came isn't a cover.
+async fn get_cover(http: &reqwest::Client, url: &str) -> anyhow::Result<Result<Vec<u8>, &'static str>> {
+    const TOO_BIG: &str = "the cover is too big";
+    let mut resp = http.get(url).send().await?.error_for_status()?;
+    if resp.content_length().is_some_and(|n| n > MAX_COVER as u64) {
+        return Ok(Err(TOO_BIG));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_COVER {
+            return Ok(Err(TOO_BIG));
+        }
+    }
+    match bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        true => Ok(Ok(bytes)),
+        false => Ok(Err("the cover isn't a JPEG or PNG")),
+    }
+}
 
 /// One automatic download request, until the backend queues it or asks for confirmation.
 #[derive(Clone)]
@@ -1636,6 +1674,7 @@ impl Backend {
                 Req::Art { key, url } => {
                     let fetched = async {
                         let Some(url) = url else { return Ok(None) };
+                        crate::offline::check()?;
                         // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                         let url = model::sized(&url, 2 * crate::art::SIZE);
                         let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
@@ -1708,6 +1747,14 @@ impl Backend {
                     let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
                     Resp::Deleted { id: t.id, title: t.title, path }
                 }
+                Req::DeleteMany { ids, title } => {
+                    let (count, ids) = tokio::task::spawn_blocking(move || (crate::downloads::delete_many(&ids), ids)).await?;
+                    Resp::DeletedMany { ids, title, count }
+                }
+                Req::RecordList(list) => {
+                    self.record_list(*list);
+                    return Ok(None);
+                }
                 Req::Download { track: t, for_video } => {
                     let (path, _) = self.download(&t, for_video, false, None).await?;
                     // Its lyrics too, for offline; the download is done without waiting for them.
@@ -1718,7 +1765,7 @@ impl Backend {
                     });
                     Resp::Downloaded { title: t.title, path }
                 }
-                Req::DownloadMany { target, title, tracks, confirmed, kept } => match self.queue_downloads(target, title, tracks, confirmed, me, kept).await? {
+                Req::DownloadMany { target, title, tracks, header, confirmed, kept } => match self.queue_downloads(target, title, tracks, header, confirmed, me, kept).await? {
                     Some(r) => r,
                     None => return Ok(None),
                 },
@@ -2827,8 +2874,8 @@ impl Backend {
             anyhow::bail!("{e}");
         }
         let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
-        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
-            Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
+        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)).filter(|_| !crate::offline::is_on()) {
+            Some(url) => self.fetch_cover(&url).await.inspect_err(|e| log::warn!("download {}: no cover: {e:#}", t.id)).ok(),
             None => None,
         };
         let (mut t, duration_ms, loudness) = (t.clone(), shared.duration_ms, shared.loudness_db);
@@ -2846,11 +2893,13 @@ impl Backend {
     /// Queue the songs of an album, playlist or selection that aren't downloaded yet (see
     /// `Req::DownloadMany`) and start downloading them. Every run as it stands goes to the
     /// UI from here, in order with the workers' updates; a large one is asked about first.
-    async fn queue_downloads(&self, target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, me: bool, kept: Option<KeptDownload>) -> anyhow::Result<Option<Resp>> {
-        let (title, tracks) = match (tracks, &target) {
-            (Some(tracks), _) => (title, tracks),
-            (None, Some(Target::Album(id))) => ytm::album(&self.api, id).await.map(|c| (c.title, c.tracks))?,
-            (None, Some(Target::Playlist(id))) => ytm::playlist(&self.api, id, me, None).await.map(|c| (c.title, c.tracks))?,
+    #[allow(clippy::too_many_arguments)]
+    async fn queue_downloads(&self, target: Option<Target>, title: String, tracks: Option<Vec<Track>>, header: Option<crate::downloads::lists::Header>, confirmed: bool, me: bool, kept: Option<KeptDownload>) -> anyhow::Result<Option<Resp>> {
+        let whole = |c: Collection| (c.download_header(), c.title, c.tracks);
+        let (header, title, tracks) = match (tracks, &target) {
+            (Some(tracks), _) => (header.unwrap_or_default(), title, tracks),
+            (None, Some(Target::Album(id))) => ytm::album(&self.api, id).await.map(whole)?,
+            (None, Some(Target::Playlist(id))) => ytm::playlist(&self.api, id, me, None).await.map(whole)?,
             (None, _) => anyhow::bail!("nothing to download"),
         };
         // An empty playlist (from its card, which can't tell): nothing to run.
@@ -2887,8 +2936,22 @@ impl Backend {
             return Ok(None);
         }
         if !confirmed && new > LARGE_DOWNLOAD {
-            return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
+            return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, header: Some(header), kept }));
         }
+        // A kept playlist's check can be for its new songs only: its whole copy is `offline_playlists`'.
+        let list = match (&target, &kept) {
+            (Some(Target::Album(id) | Target::Playlist(id)), None) => Some(crate::downloads::lists::List {
+                id: id.clone(),
+                album: matches!(target, Some(Target::Album(_))),
+                title: title.clone(),
+                byline: header.byline,
+                thumbs: header.thumbs,
+                tracks: listed.clone(),
+                owner: matches!(target, Some(Target::Playlist(_))).then(|| self.playlist_cache_scope()).flatten(),
+                added: 0,
+            }),
+            _ => None,
+        };
         let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept.is_some());
         log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
         for _ in 0..q.more_workers() {
@@ -2898,7 +2961,44 @@ impl Backend {
         let _ = self.tx.send(q.snapshot());
         drop(q);
         self.wake();
+        if let Some(list) = list {
+            self.record_list(list);
+        }
         Ok(None)
+    }
+
+    /// Save a downloaded album or playlist, and its cover when it changed or has none yet.
+    fn record_list(&self, list: crate::downloads::lists::List) {
+        let cover = model::pick(&list.thumbs, 544).map(|u| sized(u, 544));
+        let this = self.clone();
+        tokio::spawn(async move {
+            let id = list.id.clone();
+            let changed = tokio::task::spawn_blocking(move || {
+                let id = list.id.clone();
+                crate::downloads::lists::record(list) || !crate::downloads::lists::has_cover(&id)
+            });
+            let changed = matches!(changed.await, Ok(true));
+            let Some(url) = cover.filter(|_| changed) else { return };
+            match this.fetch_cover(&url).await {
+                Ok(bytes) => _ = tokio::task::spawn_blocking(move || crate::downloads::lists::save_cover(&id, &bytes)).await,
+                Err(e) => log::warn!("download {id}: no cover: {e:#}"),
+            }
+        });
+    }
+
+    /// A download's cover, tried twice: a file saved without one stays without one. Only
+    /// a JPEG or PNG of at most `MAX_COVER` bytes; one that isn't isn't asked for again.
+    async fn fetch_cover(&self, url: &str) -> anyhow::Result<Vec<u8>> {
+        let once = || async {
+            crate::offline::check()?;
+            get_cover(&self.http(), url).await
+        };
+        let got = match once().await {
+            Ok(got) => got,
+            Err(_) if crate::offline::is_on() => anyhow::bail!("offline"),
+            Err(_) => once().await?,
+        };
+        got.map_err(anyhow::Error::msg)
     }
 
     /// Download queued songs, one after another, until none are left.
@@ -3247,6 +3347,7 @@ impl Backend {
                 *premium = Ok(p);
                 p
             }
+            Err(e) if !premium_failure_kept(&e) => false,
             Err(e) => {
                 log::warn!("Premium check failed: {e:#}");
                 *premium = Err(Some(std::time::Instant::now()));
@@ -3548,8 +3649,17 @@ fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Ba
 /// that answered and wouldn't pass the request on (it wants a sign-in, say): reqwest
 /// counts that as connecting too, and its own error says more.
 fn unreachable(e: &anyhow::Error) -> bool {
+    if e.chain().any(|c| c.is::<crate::offline::Blocked>()) {
+        return true;
+    }
     let proxy_said_no = e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"));
     !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+}
+
+/// Whether a failed Premium check waits for its retry. One refused by offline mode
+/// doesn't: going back online would otherwise play standard quality until then.
+fn premium_failure_kept(e: &anyhow::Error) -> bool {
+    !e.chain().any(|c| c.is::<crate::offline::Blocked>())
 }
 
 pub fn art_url(t: &Track) -> Option<String> {
@@ -3559,6 +3669,13 @@ pub fn art_url(t: &Track) -> Option<String> {
 #[cfg(test)]
 mod unreachable_tests {
     use anyhow::Context;
+
+    #[test]
+    fn a_premium_check_refused_by_offline_mode_is_not_remembered() {
+        let blocked = Err::<(), _>(crate::offline::Blocked).context("Premium check").unwrap_err();
+        assert!(!super::premium_failure_kept(&blocked));
+        assert!(super::premium_failure_kept(&anyhow::anyhow!("HTTP 500")));
+    }
 
     #[tokio::test]
     async fn no_connection_is_unreachable_and_a_servers_error_isnt() {
@@ -3596,6 +3713,51 @@ Content-Length: 0
             let refused = http.get("https://music.youtube.com/").send().await.unwrap_err();
             assert!(!super::unreachable(&anyhow::Error::new(refused)), "{answer}");
         }
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    /// A server that answers one request with `head` and then `body`, sent in parts.
+    async fn serve(head: String, body: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 1024]).await;
+            let _ = socket.write_all(head.as_bytes()).await;
+            for part in body.chunks(64 << 10) {
+                if socket.write_all(part).await.is_err() {
+                    return;
+                }
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn only_a_jpeg_or_png_of_sensible_size_is_taken() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let sized = |n: usize| format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n");
+        let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 1000]].concat();
+        let png = [&[0x89, b'P', b'N', b'G'][..], &[7; 1000]].concat();
+        for cover in [jpeg.clone(), png] {
+            let url = serve(sized(cover.len()), cover.clone()).await;
+            assert_eq!(super::get_cover(&http, &url).await.unwrap(), Ok(cover));
+        }
+        let url = serve(sized(9), b"<!doctype".to_vec()).await;
+        assert_eq!(super::get_cover(&http, &url).await.unwrap(), Err("the cover isn't a JPEG or PNG"));
+        // Said to be too big: not read at all.
+        let url = serve(sized(super::MAX_COVER + 1), Vec::new()).await;
+        assert_eq!(super::get_cover(&http, &url).await.unwrap(), Err("the cover is too big"));
+        // No size given: read until it's too big, then dropped.
+        let big = [&jpeg[..], &vec![7; super::MAX_COVER]].concat();
+        let url = serve("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".into(), big).await;
+        assert_eq!(super::get_cover(&http, &url).await.unwrap(), Err("the cover is too big"));
+        // A failed request is the outer error, which is tried again.
+        let url = serve("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".into(), Vec::new()).await;
+        assert!(super::get_cover(&http, &url).await.is_err());
     }
 }
 

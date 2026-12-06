@@ -121,6 +121,8 @@ impl Client {
 
     /// Unison answers translation and romanization for every line in one request.
     async fn unison(&self, lines: &[&str], lang: Option<&str>, target: &str) -> anyhow::Result<Vec<(Option<String>, Option<String>)>> {
+        // This client lives as long as the app: its pooled connections mustn't be reused.
+        crate::offline::check()?;
         let mut body = serde_json::json!({ "lines": lines, "to": target });
         if let Some(l) = lang {
             body["from"] = l.into();
@@ -139,6 +141,7 @@ impl Client {
     }
 
     async fn call(&self, query: &[(&str, &str)], text: &str) -> anyhow::Result<Value> {
+        crate::offline::check()?;
         let mut last = None;
         for (url, client) in ENDPOINTS {
             let mut q = vec![("client", client)];

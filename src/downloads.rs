@@ -11,7 +11,10 @@
 //!
 //! With `per_list` on, an album's or playlist's own download puts its songs in a folder
 //! of their own under the downloads folder. A song is saved once: one downloaded already
-//! (loose, or in another list's folder) stays where it is.
+//! (loose, or in another list's folder) stays where it is. Either way the album or
+//! playlist is remembered whole (`lists`), for Library › Downloads.
+
+pub mod lists;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -180,6 +183,7 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
     st.file_lyrics = file_lyrics;
     (st.format, st.opus_only) = (format, opus_only);
     drop(st);
+    lists::init(data_dir);
     // Which files are gone: disk work, off the UI thread.
     std::thread::spawn(|| {
         let (entries, since) = {
@@ -188,6 +192,12 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
         };
         let mut paths: Vec<PathBuf> = entries.iter().map(|(_, p)| p.clone()).collect();
         set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
+        // Albums and playlists saved in their own folders before they were remembered.
+        let in_folders: Vec<(String, Entry)> = {
+            let st = STATE.read().unwrap();
+            st.index.iter().filter(|(id, e)| e.list.is_some() && !st.gone.contains(*id)).map(|(id, e)| (id.clone(), e.clone())).collect()
+        };
+        lists::add_from_folders(in_folders.into_iter().filter_map(|(id, e)| Some((e.list.clone()?, e.path.clone(), listed(id, e)))).collect());
         paths.sort();
         paths.dedup();
         unfragment_all(paths);
@@ -620,6 +630,13 @@ pub fn any_listed(tracks: &[Track]) -> bool {
     let st = STATE.read().unwrap();
     let videos = song_versions(&st, tracks);
     tracks.iter().any(|t| listed_now(&st, &videos, t))
+}
+
+/// How many of these songs are downloaded, as last looked (see `all_listed`).
+pub fn count_listed(tracks: &[Track]) -> usize {
+    let st = STATE.read().unwrap();
+    let videos = song_versions(&st, tracks);
+    tracks.iter().filter(|t| listed_now(&st, &videos, t)).count()
 }
 
 /// Whether songs were saved in the album or playlist `id`'s own folder, as last looked.
@@ -1081,6 +1098,43 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
 /// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
 /// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
 pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
+    let path = delete_unsaved(video_id)?;
+    if path.is_some() {
+        write_index();
+    }
+    Ok(path)
+}
+
+/// As `delete`, for an album's or playlist's songs, with the index saved once. Their folders
+/// go too once empty. How many files were deleted.
+pub fn delete_many(video_ids: &[String]) -> usize {
+    let root = folder();
+    let mut gone = 0;
+    let mut dirs = std::collections::BTreeSet::new();
+    for id in video_ids {
+        // Only a list's own folder right under the downloads folder, not one the user made.
+        let list_dir = STATE.read().unwrap().index.get(id).filter(|e| e.list.is_some()).and_then(|e| e.path.parent().map(Path::to_path_buf));
+        match delete_unsaved(id) {
+            Ok(Some(_)) => {
+                gone += 1;
+                dirs.extend(list_dir.filter(|d| d.parent().is_some_and(|r| same_dir(r, &root))));
+            }
+            Ok(None) => {}
+            Err(e) => log::warn!("couldn't delete the download of {id}: {e}"),
+        }
+    }
+    if gone > 0 {
+        write_index();
+    }
+    for dir in dirs {
+        // Only an empty one: anything else in it stays.
+        let _ = std::fs::remove_dir(dir);
+    }
+    gone
+}
+
+/// `delete` without saving the index.
+fn delete_unsaved(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let (path, shared) = {
         let st = STATE.read().unwrap();
@@ -1111,7 +1165,6 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
         st.relink();
     }
     drop(_writing);
-    write_index();
     Ok(Some(path))
 }
 
@@ -1519,6 +1572,20 @@ mod tests {
         STATE.write().unwrap().index.insert("moved".into(), a.clone());
         assert_eq!(delete("moved").unwrap(), Some(a.path.clone()));
         assert!(a.path.exists() && path("a").is_some() && path("moved").is_none());
+        // Several at once: those not downloaded are skipped.
+        assert_eq!(delete_many(&["o".into(), "nope".into()]), 1);
+        assert!(!o.exists() && path("o").is_none());
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert!(!written.contains_key("o") && written.contains_key("a"));
+        // A list's folder goes once empty; a folder the user moved a song into stays.
+        let mine = dir.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let moved = mine.join("c.m4a");
+        std::fs::write(&moved, b"not mp4").unwrap();
+        STATE.write().unwrap().index.get_mut("c").unwrap().path = moved.clone();
+        assert_eq!(delete_many(&["c".into(), "e".into()]), 2);
+        assert!(!e.exists() && !music.join("Mix").exists());
+        assert!(mine.is_dir() && !moved.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

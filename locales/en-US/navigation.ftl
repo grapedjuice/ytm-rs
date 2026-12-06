@@ -22,6 +22,19 @@ nav-load-failed = Couldn't load this page
 nav-offline = You're offline
 # The same, when a proxy is set: the proxy may be what's down.
 nav-offline-proxy = Can't connect
+# Offline mode: the switch beside the search box. While it's on, the app connects to nothing and only downloaded songs play.
+offline-mode = Offline mode
+offline-mode-turn-on = Turn on offline mode
+offline-mode-turn-off = Go online
+offline-mode-on = Offline mode is on. Only downloaded songs play.
+offline-mode-off = Offline mode is off
+# Shown when the switch changed but couldn't be remembered for the next launch.
+offline-mode-not-saved = Offline mode changed, but couldn't be saved for next time
+# Heading and text over a page that can't load while offline mode is on.
+offline-mode-heading = Offline mode is on
+offline-mode-page = Nothing is fetched while offline mode is on. Downloaded songs still play.
+# Why something that needs the internet (such as signing in) didn't start.
+offline-mode-blocked = offline mode is on
 nav-empty = Nothing here yet
 nav-back = Back
 nav-forward = Forward
@@ -64,8 +77,13 @@ nav-upload-music = Upload music
 nav-upload-drop = Or drop audio files anywhere on the window. MP3, M4A, FLAC, OGG and WMA.
 nav-no-uploads = No uploads yet
 nav-open-folder = Open folder
-nav-kept-playlists = Kept playlists
-nav-all-downloads = All downloads
+nav-downloaded-count = { $have } of { $total } songs downloaded
+nav-go-to-album = Go to album
+nav-go-to-playlist = Go to playlist
+nav-no-downloaded-albums = No downloaded albums yet. Download one from its page.
+nav-no-downloaded-playlists = No downloaded playlists yet. Download one from its page.
+nav-download-gone = This album or playlist isn't downloaded anymore.
+nav-not-downloaded = Not downloaded
 nav-offline-track-missing = File unavailable
 nav-offline-downloads = Songs saved on this computer. They play from their files, so they work offline and without signing in.
 nav-no-downloads = No downloads yet. Download a song from its ⋮ menu, or a whole album or playlist from its page.

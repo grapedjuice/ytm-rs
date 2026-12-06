@@ -8224,6 +8224,8 @@ dependencies = [
  "tar",
  "tokio",
  "tokio-tungstenite",
+ "tower-layer",
+ "tower-service",
  "tray-icon",
  "unicode-bidi",
  "unicode-normalization",

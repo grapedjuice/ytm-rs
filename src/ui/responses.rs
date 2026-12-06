@@ -386,6 +386,8 @@ impl App {
                     self.toast(crate::tr!("status-deleted", title = title.as_str()));
                 }
                 self.all_downloaded.clear();
+                // The downloaded lists' counts, worked out again.
+                self.downloaded = Default::default();
                 if let Some(list) = &mut self.downloads
                     && let Some(i) = list.iter().position(|t| t.id == id)
                 {
@@ -402,13 +404,27 @@ impl App {
                     }
                 }
             }
+            Resp::DeletedMany { ids, title, count } => {
+                log::info!("removed download {title}: {count} files deleted");
+                self.toast(crate::tr!("status-removed-download", title = title.as_str()));
+                self.all_downloaded.clear();
+                if let Some(list) = &mut self.downloads {
+                    let gone: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                    list.retain(|t| !gone.contains(t.id.as_str()));
+                    // Rows moved: the picks would land on other songs.
+                    if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
+                        self.selection.rows.clear();
+                        self.selection.anchor = None;
+                    }
+                }
+            }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
-            Resp::ConfirmDownload { target, title, tracks, count, kept } => {
+            Resp::ConfirmDownload { target, title, tracks, header, count, kept } => {
                 if kept.as_ref().is_some_and(|k| !self.kept_pending.get(&k.id).is_some_and(|p| p.same(k))) {
                     return;
                 }
-                self.download_confirmations.push(DownloadConfirmation { target, title, tracks, count, kept: kept.is_some(), manual: kept.is_none() });
+                self.download_confirmations.push(DownloadConfirmation { target, title, tracks, header, count, kept: kept.is_some(), manual: kept.is_none() });
             }
             Resp::Uploaded { done, failed } => {
                 self.toast(match (done, failed.len()) {
@@ -1031,6 +1047,7 @@ impl App {
             }
             self.leave_playlist(&id);
             self.forget_offline_playlist(&id);
+            crate::downloads::lists::forget(&id);
         } else {
             if change == PlaylistChange::Removed {
                 self.lists.edits.confirm_removal(&id);

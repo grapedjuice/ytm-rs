@@ -709,6 +709,8 @@ enum Range {
 
 /// A range comes back with exactly its length; a segment's isn't known.
 async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> anyhow::Result<Bytes> {
+    // A song already streaming keeps its client and pooled connection: it stops here.
+    crate::offline::check()?;
     let stalled = || anyhow::Error::new(Stalled);
     let mut req = http.get(url).header("User-Agent", ua);
     if let Range::Header(a, b) = range {
@@ -740,6 +742,7 @@ async fn fetch(http: &reqwest::Client, url: &str, ua: &str, range: Range) -> any
 /// Where a podcast feed's file ends up after its redirects (trackers, mostly), and its
 /// size: asked with a one-byte range, which also shows the server serves ranges.
 pub async fn probe_feed(http: &reqwest::Client, url: &str, ua: &str) -> anyhow::Result<(String, u64)> {
+    crate::offline::check()?;
     let resp = tokio::time::timeout(STALL, http.get(url).header("User-Agent", ua).header("Range", "bytes=0-0").send())
         .await
         .map_err(|_| anyhow::anyhow!("the podcast's server didn't answer"))?

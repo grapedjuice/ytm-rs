@@ -635,6 +635,66 @@ pub fn more_pill(ui: &mut Ui, name: &str) -> Response {
     resp
 }
 
+/// How far an album's or playlist's download is, for [`download_toggle`].
+#[derive(Clone, Copy, PartialEq)]
+pub enum DownloadState {
+    Off,
+    Running { done: usize, total: usize },
+    Stopping,
+    On,
+}
+
+/// A round button the height of a [`pill`] that downloads, shows the download's progress
+/// (a click cancels) or that it's downloaded (a click removes it).
+pub fn download_toggle(ui: &mut Ui, state: DownloadState) -> Response {
+    let name = match state {
+        DownloadState::Off => crate::tr!("settings-download").to_owned(),
+        DownloadState::Running { done, total } => crate::tr!("ui-download-progress", done = done, total = total),
+        DownloadState::Stopping => crate::tr!("ui-stopping").to_owned(),
+        DownloadState::On => crate::tr!("dialog-remove-download").to_owned(),
+    };
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+    let tip = if matches!(state, DownloadState::Running { .. }) { crate::tr!("ui-cancel-download") } else { name.as_str() };
+    let resp = named(resp, &name).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(tip);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let c = rect.center();
+    let p = ui.painter();
+    match state {
+        DownloadState::On => {
+            p.circle_filled(c, 19.0, theme::lerp_color(accent, theme::on_fill(accent), 0.12 * h));
+            // The download mark's arrow, at this size.
+            let ink = egui::Stroke::new(2.2, theme::on_fill(accent));
+            p.line_segment([c + vec2(0.0, -8.0), c + vec2(0.0, 7.0)], ink);
+            p.line(vec![c + vec2(-6.0, 1.5), c + vec2(0.0, 7.5), c + vec2(6.0, 1.5)], ink);
+        }
+        DownloadState::Off => {
+            p.circle_filled(c, 19.0, theme::glass(0.10 + 0.08 * h));
+            icon_at(ui, c, icon::DOWNLOAD, 18.0, theme::text());
+        }
+        DownloadState::Running { .. } | DownloadState::Stopping => {
+            p.circle_filled(c, 19.0, theme::glass(0.10 + 0.08 * h));
+            p.circle_stroke(c, 12.0, egui::Stroke::new(2.0, theme::glass(0.12)));
+            let part = match state {
+                DownloadState::Running { done, total } if total > 0 => done as f32 / total as f32,
+                _ => 0.0,
+            };
+            let steps = (48.0 * part).ceil() as usize;
+            if steps > 0 {
+                let at = |i: usize| {
+                    let a = -std::f32::consts::FRAC_PI_2 + std::f32::consts::TAU * part * i as f32 / steps as f32;
+                    c + 12.0 * vec2(a.cos(), a.sin())
+                };
+                // Text-colored: some looks' accent is as pale as the track under it.
+                p.line((0..=steps).map(at).collect(), egui::Stroke::new(2.0, theme::text()));
+            }
+            // Stop, in the middle.
+            p.rect_filled(Rect::from_center_size(c, Vec2::splat(7.0)), 1.5, theme::text());
+        }
+    }
+    resp
+}
+
 /// Selectable chip (home moods, library tabs).
 pub fn chip(ui: &mut Ui, label: &str, selected: bool) -> Response {
     chip_at_least(ui, label, selected, 0.0)
@@ -750,11 +810,25 @@ fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) ->
     cover_px_shown(ui, rect, thumbs, radius, zoom, px)
 }
 
-/// [`paint_cover`] fetching the image at `px` rather than the drawn size. A cover that
-/// animates in size must ask for one fixed size: every new size is a new download,
-/// blank until it arrives.
-pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px);
+/// [`paint_cover`] of a song: when it can't be fetched, as offline, a downloaded one's own.
+pub fn paint_song_cover(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32) {
+    paint_song_cover_px(ui, rect, t, radius, zoom, (rect.width() * ui.ctx().pixels_per_point()) as u32);
+}
+
+/// Fetching the image at `px` rather than the drawn size. A cover that animates in size
+/// must ask for one fixed size: every new size is a new download, blank until it arrives.
+pub fn paint_song_cover_px(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) {
+    if !cover_px_shown(ui, rect, &t.thumbs, radius, zoom, px) && crate::downloads::is_listed(t) {
+        paint_remote(ui, &format!("{}{}", crate::images::FILE_COVER, t.id), rect, radius, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
+/// A downloaded album's or playlist's cover; when it can't be fetched, as offline, the one
+/// saved with it.
+pub fn paint_list_cover(ui: &Ui, rect: Rect, id: &str, thumbs: &[Thumb], radius: f32) {
+    if !cover_shown(ui, rect, thumbs, radius, 1.0) {
+        paint_remote(ui, &format!("{}{id}", crate::images::LIST_COVER), rect, radius, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    }
 }
 
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
@@ -796,7 +870,7 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_cover_px`] with its own corners.
+/// [`paint_song_cover_px`] with its own corners.
 pub fn paint_cover_corners(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: CornerRadius, px: u32) {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
@@ -829,7 +903,7 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
 }
 
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
-/// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]).
+/// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_song_cover_px`]).
 pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, tint: Color32, px: u32) {
     ui.painter().circle_filled(center, r, theme::glass_panel(0.07));
     let px = fetch_px(px);
@@ -905,33 +979,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     // and shows pause.
     let active = active_state(ui, &c.target);
     let h = if active.is_some() { 1.0 } else { h };
-    let mut play_hit = false;
-    if h > 0.01 {
-        let center = if cl.play_center { img.center() } else { img.right_bottom() + vec2(-30.0, -30.0 + 8.0 * (1.0 - h)) };
-        let prect = Rect::from_center_size(center, Vec2::splat(cl.play_px.max(32.0)));
-        let p = ui.interact(prect, resp.id.with("play"), Sense::click());
-        let playing = active == Some(true);
-        let label = if playing { crate::tr!("player-pause-item", title = c.title.as_str()) } else { crate::tr!("player-play-item", title = c.title.as_str()) };
-        let p = named(p, &label).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12);
-        let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-        let rest_a = egui::lerp(cl.play_alpha..=cl.play_hover_alpha.unwrap_or(cl.play_alpha), ph) * h;
-        let back = crate::preset::hex(&cl.play_color).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
-        let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph) } else { back };
-        if let Some(g) = look.glass.card_play {
-            crate::shader::frost(ui.painter(), Rect::from_center_size(center, prect.size() + Vec2::splat(4.0 * ph)), crate::shader::Frost { look: g, radius: 999.0, opacity: h, fade: 0.0 });
-        }
-        let play_r = (prect.width() / 2.0 + 2.0 * ph) * (1.0 + (cl.play_hover_scale - 1.0) * ph);
-        if !cl.play_bare {
-            ui.painter().circle_filled(center, play_r, back);
-        }
-        if cl.play_ring > 0.0 {
-            ui.painter().circle_stroke(center, play_r - 0.5, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, cl.play_ring * h)));
-        }
-        let glyph_c = crate::preset::hex(&cl.play_glyph_color).unwrap_or(Color32::WHITE);
-        play_pause_glyph(ui, center, cl.play_glyph_px * (1.0 + (cl.play_hover_scale - 1.0) * ph), theme::with_alpha(glyph_c, h), playing);
-        play_hit = p.clicked();
-    }
+    let play_hit = card_play(ui, &resp, img, h, &c.title, active == Some(true));
     let tcolor = theme::text();
     let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
     let title_h = title.size().y;
@@ -962,6 +1010,39 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     } else if resp.clicked() && !more.clicked() {
         acts.push(Action::Open(c.target.clone()));
     }
+}
+
+/// The play button rising into a card's corner as `h` (its hover) goes to 1; `playing`
+/// shows pause. Whether it was clicked.
+pub fn card_play(ui: &Ui, resp: &Response, img: Rect, h: f32, title: &str, playing: bool) -> bool {
+    if h <= 0.01 {
+        return false;
+    }
+    let look = &crate::preset::active().app;
+    let cl = &look.card_look;
+    let center = if cl.play_center { img.center() } else { img.right_bottom() + vec2(-30.0, -30.0 + 8.0 * (1.0 - h)) };
+    let prect = Rect::from_center_size(center, Vec2::splat(cl.play_px.max(32.0)));
+    let p = ui.interact(prect, resp.id.with("play"), Sense::click());
+    let label = if playing { crate::tr!("player-pause-item", title = title) } else { crate::tr!("player-play-item", title = title) };
+    let p = named(p, &label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12);
+    let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
+    let rest_a = egui::lerp(cl.play_alpha..=cl.play_hover_alpha.unwrap_or(cl.play_alpha), ph) * h;
+    let back = crate::preset::hex(&cl.play_color).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
+    let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph) } else { back };
+    if let Some(g) = look.glass.card_play {
+        crate::shader::frost(ui.painter(), Rect::from_center_size(center, prect.size() + Vec2::splat(4.0 * ph)), crate::shader::Frost { look: g, radius: 999.0, opacity: h, fade: 0.0 });
+    }
+    let play_r = (prect.width() / 2.0 + 2.0 * ph) * (1.0 + (cl.play_hover_scale - 1.0) * ph);
+    if !cl.play_bare {
+        ui.painter().circle_filled(center, play_r, back);
+    }
+    if cl.play_ring > 0.0 {
+        ui.painter().circle_stroke(center, play_r - 0.5, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, cl.play_ring * h)));
+    }
+    let glyph_c = crate::preset::hex(&cl.play_glyph_color).unwrap_or(Color32::WHITE);
+    play_pause_glyph(ui, center, cl.play_glyph_px * (1.0 + (cl.play_hover_scale - 1.0) * ph), theme::with_alpha(glyph_c, h), playing);
+    p.clicked()
 }
 
 /// Whether the playlist `target` is kept downloaded (its menu's Keep downloaded).
@@ -1720,10 +1801,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     } else {
         let img = Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px));
         let tr = rl.thumb_radius.unwrap_or_else(theme::thumb_radius);
-        // A downloaded song whose cover can't be fetched, as offline, shows the one in its file.
-        if !cover_shown(ui, img, &t.thumbs, tr, 1.0 + rl.image_zoom * h) && crate::downloads::is_listed(t) {
-            paint_remote(ui, &format!("{}{}", crate::images::FILE_COVER, t.id), img, tr, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-        }
+        paint_song_cover(ui, img, t, tr, 1.0 + rl.image_zoom * h);
         if dimmed {
             ui.painter().rect_filled(img, tr, theme::panel(1.0 - opacity));
         }

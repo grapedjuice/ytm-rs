@@ -29,6 +29,7 @@ status-liking = Liking tracks: { $count }…
 status-downloading = Downloading “{ $title }”
 status-downloaded = Downloaded “{ $title }”
 status-deleted = Deleted “{ $title }”
+status-removed-download = Removed “{ $title }” from downloads
 status-playlist-loading = This playlist is still loading. Try again in a moment.
 status-playlist-reload = YouTube Music didn't say where these songs are in the playlist. Reload it and try again.
 status-queue-changed = The queue changed since, so that can't be undone

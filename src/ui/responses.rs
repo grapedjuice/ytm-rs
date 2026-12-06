@@ -540,6 +540,7 @@ impl App {
                     // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
+                        app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
                         app.play_list(tracks, i);
                     }),
@@ -553,6 +554,7 @@ impl App {
                 {
                     let shuffled = *shuffled;
                     self.played_title = Some((target.clone(), title));
+                    self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
                     if shuffled {
                         self.play_shuffled(tracks, None);
@@ -1141,6 +1143,7 @@ impl App {
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.
         self.queue_source = None;
+        self.queue_list = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);

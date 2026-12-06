@@ -3231,6 +3231,7 @@ impl Backend {
                 *premium = Ok(p);
                 p
             }
+            Err(e) if !premium_failure_kept(&e) => false,
             Err(e) => {
                 log::warn!("Premium check failed: {e:#}");
                 *premium = Err(Some(std::time::Instant::now()));
@@ -3539,6 +3540,12 @@ fn unreachable(e: &anyhow::Error) -> bool {
     !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
 }
 
+/// Whether a failed Premium check waits for its retry. One refused by offline mode
+/// doesn't: going back online would otherwise play standard quality until then.
+fn premium_failure_kept(e: &anyhow::Error) -> bool {
+    !e.chain().any(|c| c.is::<crate::offline::Blocked>())
+}
+
 pub fn art_url(t: &Track) -> Option<String> {
     model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
 }
@@ -3546,6 +3553,13 @@ pub fn art_url(t: &Track) -> Option<String> {
 #[cfg(test)]
 mod unreachable_tests {
     use anyhow::Context;
+
+    #[test]
+    fn a_premium_check_refused_by_offline_mode_is_not_remembered() {
+        let blocked = Err::<(), _>(crate::offline::Blocked).context("Premium check").unwrap_err();
+        assert!(!super::premium_failure_kept(&blocked));
+        assert!(super::premium_failure_kept(&anyhow::anyhow!("HTTP 500")));
+    }
 
     #[tokio::test]
     async fn no_connection_is_unreachable_and_a_servers_error_isnt() {

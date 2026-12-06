@@ -1645,6 +1645,11 @@ impl App {
             self.go(Page::Library(LibTab::Downloads));
         } else {
             self.refresh();
+            // Launched offline, the account menu and library were refused: asked again.
+            if self.logged_in {
+                self.request_library();
+                self.backend.request(Req::Account);
+            }
         }
         self.toast(match (on, saved.is_ok()) {
             (_, false) => crate::tr!("offline-mode-not-saved"),

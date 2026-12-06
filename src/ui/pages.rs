@@ -142,7 +142,9 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
             }
             ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64((next - now).max(0.1)));
         }
-        if app.offline {
+        // In offline mode every failure is the mode's, including an album's or playlist's,
+        // which fails without saying why (`load_done`).
+        if app.offline || crate::offline::is_on() {
             offline(app, ui);
             return;
         }

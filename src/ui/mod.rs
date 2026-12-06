@@ -2180,8 +2180,13 @@ impl eframe::App for App {
         let layout = self.mini.layout(&ctx);
         #[cfg(target_os = "android")]
         if first_android_ui {
+            let layout_name = match layout {
+                mini::Layout::Full => "full",
+                mini::Layout::Mini => "mini",
+                mini::Layout::Blank => "blank",
+            };
             log::info!(
-                "Android startup checkpoint: app ui layout={layout:?}, screen={:?}, tv={}",
+                "Android startup checkpoint: app ui layout={layout_name}, screen={:?}, tv={}",
                 screen.size(),
                 android_tv::is_tv(screen),
             );

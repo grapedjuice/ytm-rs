@@ -1182,13 +1182,20 @@ fn create_window(
     profiling::function_scope!();
 
     let mut window_settings = epi_integration::load_window_settings(storage);
-    let viewport_builder = epi_integration::viewport_builder(
+    let mut viewport_builder = epi_integration::viewport_builder(
         egui_ctx.zoom_factor(),
         event_loop,
         native_options,
         &mut window_settings,
-    )
-    .with_visible(false); // Start hidden until we render the first frame to fix white flash on startup (https://github.com/emilk/egui/pull/3631)
+    );
+    #[cfg(target_os = "android")]
+    {
+        viewport_builder = viewport_builder.with_visible(true);
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        viewport_builder = viewport_builder.with_visible(false);
+    }
 
     let window = egui_winit::create_window(egui_ctx, event_loop, &viewport_builder)?;
     epi_integration::apply_window_settings(&window, window_settings);

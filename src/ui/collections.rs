@@ -321,6 +321,12 @@ impl App {
     /// An album or playlist load ended. One that changed meanwhile loads again; one that
     /// failed before anything came leaves its page with the retry.
     fn load_done(&mut self, id: &str, done: Done) {
+        if matches!(done, Done::Kept)
+            && let Some(o) = self.lists.get(id).filter(|o| o.complete && !o.c.is_album)
+            && let Some(list) = crate::downloads::lists::from_folder_refreshed(id, &o.c.tracks, self.backend.playlist_cache_scope())
+        {
+            self.backend.request(Req::RecordList(Box::new(list)));
+        }
         match done {
             Done::Kept if self.wants_downloaded(id) && self.lists.get(id).is_some_and(|o| o.complete) => self.download_all_kept(id),
             Done::Kept => {}

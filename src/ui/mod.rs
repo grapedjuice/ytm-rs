@@ -343,6 +343,8 @@ pub enum Action {
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
     /// Take a song's file out of the downloads folder.
     DeleteDownload(Track),
+    /// Ask to remove a downloaded album or playlist (`Page::Downloaded`), with its songs.
+    RemoveDownloadedList(String),
     /// Stop a download of many songs, by its `DownloadRun::key`.
     CancelDownload(String),
     /// Keep a playlist downloaded (its songs, and those that join it), or stop.
@@ -395,6 +397,8 @@ enum Dialog {
     ConfirmDeleteUpload { entity: String, title: String },
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
+    /// Removing a downloaded album or playlist: `ids` are the songs whose files go.
+    ConfirmRemoveDownload { id: String, title: String, ids: Vec<String> },
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },

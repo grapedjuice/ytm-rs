@@ -35,6 +35,8 @@ struct Playlist {
 }
 
 pub(super) struct PendingPlay {
+    /// Where it was asked for: leaving drops it.
+    page: Page,
     generation: u64,
     allow_song: bool,
     clean: bool,
@@ -86,6 +88,11 @@ impl Snapshots {
 
     fn for_scope(&self, scope: &(String, String)) -> Option<&BTreeMap<String, Playlist>> {
         (self.login == scope.0).then(|| self.channels.get(&scope.1)).flatten()
+    }
+
+    /// The songs of every kept playlist but `id`, on any channel.
+    pub(super) fn songs_of_others(&self, id: &str) -> impl Iterator<Item = &str> {
+        self.channels.values().flatten().filter(move |(p, _)| *p != id).flat_map(|(_, p)| p.tracks.iter().map(|t| t.id.as_str()))
     }
 
     /// As downloaded lists, for Library › Downloads.
@@ -146,7 +153,7 @@ impl App {
 
     pub(super) fn poll_offline_play(&mut self) {
         let Some(pending) = &self.offline_play_pending else { return };
-        if !matches!(self.page, Page::Downloaded(_))
+        if self.page != pending.page
             || self.offline_playlist_scope != self.backend.playlist_cache_scope()
             || pending.generation != self.generation
             || pending.allow_song != self.allows_song_versions()
@@ -177,7 +184,7 @@ impl App {
         let (allow_song, clean) = (self.allows_song_versions(), self.hide_explicit);
         self.drop_pending_play();
         let ready = self.backend.check_offline_playlist(tracks, picked, allow_song, clean);
-        self.offline_play_pending = Some(PendingPlay { generation: self.generation, allow_song, clean, guest: self.jam.guest(), ready });
+        self.offline_play_pending = Some(PendingPlay { page: self.page.clone(), generation: self.generation, allow_song, clean, guest: self.jam.guest(), ready });
     }
 }
 

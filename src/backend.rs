@@ -83,6 +83,11 @@ pub enum Req {
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, header: Option<crate::downloads::lists::Header>, confirmed: bool, kept: Option<KeptDownload> },
     /// Take one song's file out of the downloads folder, with its lyrics and its index entry.
     Delete { track: Track },
+    /// Delete the files of a downloaded album's or playlist's songs (`ids`), saving the
+    /// index once.
+    DeleteMany { ids: Vec<String>, title: String },
+    /// Save an album or playlist as downloaded whole (`downloads::lists`), with its cover.
+    RecordList(Box<crate::downloads::lists::List>),
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
@@ -188,7 +193,8 @@ impl Req {
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
-            Req::Delete { .. } => crate::tr!("widget-delete-download"),
+            Req::Delete { .. } | Req::DeleteMany { .. } => crate::tr!("widget-delete-download"),
+            Req::RecordList(_) => crate::tr!("settings-download"),
             Req::Lyrics(_) => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
@@ -227,7 +233,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::RecordList(_))
     }
 }
 
@@ -343,7 +349,6 @@ impl Collection {
         }
     }
 
-    /// The subtitle, with the song count for a playlist.
     /// Its byline and cover, for `downloads::lists`.
     pub fn download_header(&self) -> crate::downloads::lists::Header {
         let names: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
@@ -351,6 +356,7 @@ impl Collection {
         crate::downloads::lists::Header { byline, thumbs: self.thumbs.clone() }
     }
 
+    /// The subtitle, with the song count for a playlist.
     pub fn byline(&self) -> String {
         match self.count {
             Some(n) if self.subtitle.is_empty() => self.item_count(n),
@@ -547,6 +553,8 @@ pub enum Resp {
     Downloaded { title: String, path: PathBuf },
     /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
     Deleted { id: String, title: String, path: Option<PathBuf> },
+    /// A downloaded album's or playlist's songs were deleted (`Req::DeleteMany`).
+    DeletedMany { ids: Vec<String>, title: String, count: usize },
     /// Every album, playlist or selection being downloaded, after one of them moved on.
     /// A finished one (`DownloadRun::finished`) is listed this once.
     Downloads(Vec<DownloadRun>),
@@ -1713,6 +1721,14 @@ impl Backend {
                     let id = t.id.clone();
                     let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
                     Resp::Deleted { id: t.id, title: t.title, path }
+                }
+                Req::DeleteMany { ids, title } => {
+                    let (count, ids) = tokio::task::spawn_blocking(move || (crate::downloads::delete_many(&ids), ids)).await?;
+                    Resp::DeletedMany { ids, title, count }
+                }
+                Req::RecordList(list) => {
+                    self.record_list(*list);
+                    return Ok(None);
                 }
                 Req::Download { track: t, for_video } => {
                     let (path, _) = self.download(&t, for_video, false, None).await?;
@@ -2906,23 +2922,28 @@ impl Backend {
         drop(q);
         self.wake();
         if let Some(list) = list {
-            let cover = model::pick(&list.thumbs, 544).map(|u| sized(u, 544));
-            let this = self.clone();
-            tokio::spawn(async move {
-                let id = list.id.clone();
-                let changed = tokio::task::spawn_blocking(move || {
-                    let id = list.id.clone();
-                    crate::downloads::lists::record(list) || !crate::downloads::lists::has_cover(&id)
-                });
-                let changed = matches!(changed.await, Ok(true));
-                let Some(url) = cover.filter(|_| changed) else { return };
-                match this.fetch_cover(&url).await {
-                    Ok(bytes) => _ = tokio::task::spawn_blocking(move || crate::downloads::lists::save_cover(&id, &bytes)).await,
-                    Err(e) => log::warn!("download {id}: no cover: {e:#}"),
-                }
-            });
+            self.record_list(list);
         }
         Ok(None)
+    }
+
+    /// Save a downloaded album or playlist, and its cover when it changed or has none yet.
+    fn record_list(&self, list: crate::downloads::lists::List) {
+        let cover = model::pick(&list.thumbs, 544).map(|u| sized(u, 544));
+        let this = self.clone();
+        tokio::spawn(async move {
+            let id = list.id.clone();
+            let changed = tokio::task::spawn_blocking(move || {
+                let id = list.id.clone();
+                crate::downloads::lists::record(list) || !crate::downloads::lists::has_cover(&id)
+            });
+            let changed = matches!(changed.await, Ok(true));
+            let Some(url) = cover.filter(|_| changed) else { return };
+            match this.fetch_cover(&url).await {
+                Ok(bytes) => _ = tokio::task::spawn_blocking(move || crate::downloads::lists::save_cover(&id, &bytes)).await,
+                Err(e) => log::warn!("download {id}: no cover: {e:#}"),
+            }
+        });
     }
 
     /// A download's cover, tried twice: a file saved without one stays without one.

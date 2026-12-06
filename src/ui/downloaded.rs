@@ -8,7 +8,7 @@ use crate::downloads::lists::List;
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
-use super::pages::{CARD, Rows, more_link};
+use super::pages::{CARD, Rows};
 use super::widgets::{self, pill};
 use super::{Action, App, LibTab, Page};
 
@@ -46,6 +46,35 @@ impl App {
         }
         &self.downloaded.lists
     }
+
+    /// Ask before removing list `id`: its songs go, but those another downloaded list,
+    /// kept playlist or (kept downloaded) Liked Music has.
+    pub(super) fn ask_remove_download(&mut self, id: &str) {
+        // Else its open page's, when it was downloaded song by song.
+        let found = self.downloaded_lists().iter().map(|(l, _)| l).find(|l| l.id == id).map(|l| (l.title.clone(), l.tracks.clone()));
+        let Some((title, tracks)) = found.or_else(|| self.lists.get(id).map(|o| (o.c.title.clone(), o.c.tracks.clone()))) else { return };
+        let mut kept = crate::downloads::lists::songs_of_others(id);
+        kept.extend(self.offline_playlists.songs_of_others(id).map(str::to_owned));
+        if self.download_liked && id != super::lists::LIKED_MUSIC {
+            kept.extend(self.liked.iter().cloned());
+        }
+        let here: Vec<Track> = tracks.into_iter().filter(crate::downloads::is_listed).collect();
+        let ids = crate::downloads::lists::only_here(&here, &kept);
+        self.dialog = Some(super::Dialog::ConfirmRemoveDownload { id: id.to_owned(), title, ids });
+    }
+
+    /// A kept playlist stops being kept, or its next load would download it again.
+    pub(super) fn remove_download(&mut self, id: &str, title: String, ids: Vec<String>) {
+        if self.wants_downloaded(id) {
+            self.keep_downloaded(id, false);
+        }
+        self.forget_offline_playlist(id);
+        crate::downloads::lists::forget(id);
+        if matches!(&self.page, Page::Downloaded(p) if p == id) {
+            self.actions.push(Action::Go(Page::Library(LibTab::Downloads)));
+        }
+        self.backend.request(crate::backend::Req::DeleteMany { ids, title });
+    }
 }
 
 /// A list's row in Library › Downloads: its cover, title and byline.
@@ -68,59 +97,102 @@ fn list_row(ui: &mut Ui, l: &List, width: f32) -> Response {
     resp
 }
 
-/// A list's card in the grids.
-fn list_card(ui: &mut Ui, l: &List, width: f32) -> Response {
+/// A list's card in the grids, and whether its play button was clicked.
+fn list_card(ui: &mut Ui, l: &List, width: f32) -> (Response, bool) {
     let (rect, resp) = ui.allocate_exact_size(vec2(width, width + 58.0), Sense::click());
     let resp = widgets::named(resp, &l.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
-        return resp;
+        return (resp, false);
     }
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.22);
+    // As on the Library's cards: the play button on top takes the hover.
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.22);
     let img = Rect::from_min_size(rect.min, Vec2::splat(width));
     let radius = theme::card_radius().min(width / 2.0);
     widgets::paint_list_cover(ui, img, &l.id, &l.thumbs, radius);
     ui.painter().rect_filled(img, radius, theme::shade(0.15 * h));
     widgets::focus_ring(ui, &resp, img, radius);
+    let play = widgets::card_play(ui, &resp, img, h, &l.title, false);
     widgets::text_at(ui, pos2(rect.left(), img.bottom() + 10.0), &l.title, theme::semibold(14.0), theme::text(), width);
     let sub = if l.byline.is_empty() { kind(l) } else { &l.byline };
     widgets::text_at(ui, pos2(rect.left(), img.bottom() + 30.0), sub, theme::regular(13.0), theme::text_dim(), width);
-    resp
+    (resp, play)
+}
+
+/// What a list's right-click menu was used for.
+enum Picked {
+    Play(bool),
+    Remove,
+}
+
+/// A list's row or card's right-click menu.
+fn list_menu(resp: &Response, l: &List) -> Option<Picked> {
+    let mut picked = None;
+    widgets::right_click_menu(resp).show(|ui| {
+        widgets::menu_body(ui, 190.0);
+        if widgets::menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
+            picked = Some(Picked::Play(false));
+        }
+        if widgets::menu_action(ui, Some(icon::SHUFFLE), crate::tr!("ui-shuffle")) {
+            picked = Some(Picked::Play(true));
+        }
+        if widgets::menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
+            crate::downloads::show_list(&l.id, &l.tracks);
+        }
+        if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-remove-download")) {
+            picked = Some(Picked::Remove);
+        }
+    });
+    picked
+}
+
+impl App {
+    fn picked_from_menu(&mut self, l: &List, picked: Picked) {
+        match picked {
+            Picked::Play(shuffled) => {
+                let mut queue = l.tracks.clone();
+                if shuffled {
+                    super::shuffle(&mut queue, &[], |t| t);
+                }
+                self.play_offline(queue, None);
+            }
+            // Not while it downloads: songs on their way would land after.
+            Picked::Remove if self.download_runs.iter().any(|r| r.key == l.id) => {}
+            Picked::Remove => self.ask_remove_download(&l.id),
+        }
+    }
 }
 
 fn kind(l: &List) -> &'static str {
     if l.album { crate::tr!("ui-album") } else { crate::tr!("transfer-playlist") }
 }
 
-/// Library › Downloads' albums, then its playlists: two lines of each at most.
+/// Library › Downloads' albums, then its playlists, one under another; past `ROWS`
+/// rows, each scrolls in its own space.
 pub(super) fn shelves(app: &mut App, ui: &mut Ui) {
+    const ROWS: usize = 5;
     let lists = app.downloaded_lists().to_vec();
-    let gap = ui.spacing().item_spacing.x;
-    let room = ui.available_width();
-    let columns = ((room + gap) / (240.0 + gap)).floor().max(1.0);
-    // In whole points, so rounding never takes a row past the edge or onto the next line.
-    let width = ((room + gap) / columns - gap).min(320.0).floor().max(0.0);
+    let width = ui.available_width();
     for album in [true, false] {
         let shown: Vec<&List> = lists.iter().map(|(l, _)| l).filter(|l| l.album == album).collect();
         if shown.is_empty() {
             continue;
         }
-        let (label, all) = if album { (crate::tr!("nav-albums"), LibTab::DownloadedAlbums) } else { (crate::tr!("nav-playlists"), LibTab::DownloadedPlaylists) };
+        let label = if album { crate::tr!("nav-albums") } else { crate::tr!("nav-playlists") };
         ui.label(RichText::new(label).font(theme::semibold(16.0)).color(theme::text()));
-        let fit = columns as usize * 2;
         ui.add_space(8.0);
-        ui.horizontal_wrapped(|ui| {
-            for l in shown.iter().take(fit) {
+        let gap = ui.spacing().item_spacing.y;
+        egui::ScrollArea::vertical().id_salt(("downloaded-lists", album)).max_height(ROWS as f32 * (56.0 + gap) - gap).auto_shrink([false, true]).show(ui, |ui| {
+            for l in &shown {
                 ui.push_id(&l.id, |ui| {
-                    if list_row(ui, l, width).clicked() {
+                    let resp = list_row(ui, l, ui.available_width().min(width));
+                    if let Some(p) = list_menu(&resp, l) {
+                        app.picked_from_menu(l, p);
+                    } else if resp.clicked() {
                         app.actions.push(Action::Go(Page::Downloaded(l.id.clone())));
                     }
                 });
             }
         });
-        if shown.len() > fit && more_link(ui, crate::tr!("nav-show-all")) {
-            app.page = Page::Library(all);
-            app.page_loaded();
-        }
         ui.add_space(16.0);
     }
 }
@@ -138,7 +210,12 @@ pub(super) fn grid(app: &mut App, ui: &mut Ui, album: bool) {
         ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
         for l in &lists {
             ui.push_id(&l.id, |ui| {
-                if list_card(ui, l, CARD).clicked() {
+                let (resp, play) = list_card(ui, l, CARD);
+                if let Some(p) = list_menu(&resp, l) {
+                    app.picked_from_menu(l, p);
+                } else if play {
+                    app.picked_from_menu(l, Picked::Play(false));
+                } else if resp.clicked() {
                     app.actions.push(Action::Go(Page::Downloaded(l.id.clone())));
                 }
             });
@@ -184,7 +261,27 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 play = ui.add_enabled_ui(can_play, |ui| pill(ui, label, Some(icon::PLAY), true).clicked()).inner;
                 shuffle = ui.add_enabled_ui(can_play, |ui| pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked()).inner;
                 let target = if l.album { Target::Album(l.id.clone()) } else { Target::Playlist(l.id.clone()) };
-                if !crate::offline::is_on() {
+                let run = app.download_runs.iter().find(|r| r.key == l.id).map(|r| (r.done, r.total, r.cancelled));
+                let running = run.is_some();
+                let offline = crate::offline::is_on();
+                let state = match run {
+                    Some((.., true)) => Some(widgets::DownloadState::Stopping),
+                    Some((done, total, _)) => Some(widgets::DownloadState::Running { done, total }),
+                    None if have >= l.tracks.len() => Some(widgets::DownloadState::On),
+                    None => (!offline).then_some(widgets::DownloadState::Off),
+                };
+                if let Some(state) = state
+                    && widgets::download_toggle(ui, state).clicked()
+                {
+                    match state {
+                        widgets::DownloadState::Running { .. } => app.actions.push(Action::CancelDownload(l.id.clone())),
+                        widgets::DownloadState::On => app.actions.push(Action::RemoveDownloadedList(l.id.clone())),
+                        // The rest of it.
+                        widgets::DownloadState::Off => app.actions.push(Action::DownloadMany(Some(target.clone()), l.title.clone(), Some(l.tracks.clone()))),
+                        widgets::DownloadState::Stopping => {}
+                    }
+                }
+                if !offline {
                     let open = if l.album { crate::tr!("nav-go-to-album") } else { crate::tr!("nav-go-to-playlist") };
                     if pill(ui, open, None, false).clicked() {
                         app.actions.push(Action::Open(target));
@@ -195,6 +292,10 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     widgets::menu_body(ui, 190.0);
                     if widgets::menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
                         crate::downloads::show_list(&l.id, &l.tracks);
+                    }
+                    // Not while it downloads: songs on their way would land after.
+                    if !running && widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-remove-download")) {
+                        app.actions.push(Action::RemoveDownloadedList(l.id.clone()));
                     }
                 });
             });

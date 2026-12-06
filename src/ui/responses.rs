@@ -398,6 +398,20 @@ impl App {
                     }
                 }
             }
+            Resp::DeletedMany { ids, title, count } => {
+                log::info!("removed download {title}: {count} files deleted");
+                self.toast(crate::tr!("status-removed-download", title = title.as_str()));
+                self.all_downloaded.clear();
+                if let Some(list) = &mut self.downloads {
+                    let gone: HashSet<&str> = ids.iter().map(String::as_str).collect();
+                    list.retain(|t| !gone.contains(t.id.as_str()));
+                    // Rows moved: the picks would land on other songs.
+                    if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
+                        self.selection.rows.clear();
+                        self.selection.anchor = None;
+                    }
+                }
+            }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
             Resp::ConfirmDownload { target, title, tracks, header, count, kept } => {

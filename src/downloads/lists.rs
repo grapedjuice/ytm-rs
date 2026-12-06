@@ -2,7 +2,7 @@
 //! (`downloaded-lists.json`, covers in `list-covers`). A playlist downloaded signed in
 //! shows only to that sign-in and channel.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, RwLock};
@@ -114,6 +114,41 @@ pub fn forget(id: &str) {
         let _ = std::fs::remove_file(cover);
         write();
     });
+}
+
+/// A playlist found from its folder, put in `playlist`'s order and given `owner`; `None`
+/// when that changes nothing. Songs it no longer has stay, at the end.
+pub fn from_folder_refreshed(id: &str, playlist: &[Track], owner: Option<(String, String)>) -> Option<List> {
+    let mut list = STORE.read().unwrap().lists.iter().find(|l| l.id == id && !l.album && l.added == 0)?.clone();
+    let tracks = in_order(&list.tracks, playlist);
+    if tracks == list.tracks && owner == list.owner {
+        return None;
+    }
+    list.tracks = tracks;
+    list.owner = owner;
+    Some(list)
+}
+
+fn in_order(tracks: &[Track], order: &[Track]) -> Vec<Track> {
+    let at: HashMap<&str, usize> = order.iter().enumerate().rev().map(|(i, t)| (t.id.as_str(), i)).collect();
+    let mut sorted = tracks.to_vec();
+    sorted.sort_by_key(|t| at.get(t.id.as_str()).copied().unwrap_or(usize::MAX));
+    sorted
+}
+
+/// The songs of every list but `id`, whoever's.
+pub fn songs_of_others(id: &str) -> HashSet<String> {
+    STORE.read().unwrap().lists.iter().filter(|l| l.id != id).flat_map(|l| l.tracks.iter().map(|t| t.id.clone())).collect()
+}
+
+/// `tracks`' songs, each once, but those `kept` elsewhere.
+pub fn only_here(tracks: &[Track], kept: &HashSet<String>) -> Vec<String> {
+    let mut seen = HashSet::new();
+    tracks.iter().filter(|t| !kept.contains(&t.id) && seen.insert(t.id.as_str())).map(|t| t.id.clone()).collect()
+}
+
+pub fn header(id: &str) -> Option<Header> {
+    STORE.read().unwrap().lists.iter().find(|l| l.id == id).map(|l| Header { byline: l.byline.clone(), thumbs: l.thumbs.clone() })
 }
 
 /// The ones `scope` sees, newest first.
@@ -272,6 +307,22 @@ mod tests {
         let json = serde_json::to_string(&vec![list.clone()]).unwrap();
         assert!(!json.contains("byline") && !json.contains("owner"));
         assert_eq!(serde_json::from_str::<Vec<List>>(&json).unwrap(), vec![list]);
+    }
+
+    #[test]
+    fn a_playlist_from_its_folder_takes_the_playlists_order() {
+        let ids = |ts: &[Track]| ts.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        let mine = [song("a", None, None, &[]), song("b", None, None, &[]), song("gone", None, None, &[]), song("c", None, None, &[])];
+        let now = [song("c", None, None, &[]), song("new", None, None, &[]), song("a", None, None, &[]), song("b", None, None, &[])];
+        assert_eq!(ids(&in_order(&mine, &now)), ["c", "a", "b", "gone"]);
+        assert_eq!(ids(&in_order(&mine, &[])), ["a", "b", "gone", "c"]);
+    }
+
+    #[test]
+    fn removing_a_list_keeps_songs_another_has() {
+        let tracks = [song("a", None, None, &[]), song("shared", None, None, &[]), song("a", None, None, &[]), song("b", None, None, &[])];
+        let kept = HashSet::from(["shared".to_owned()]);
+        assert_eq!(only_here(&tracks, &kept), ["a", "b"]);
     }
 
     #[test]

@@ -1098,6 +1098,38 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
 /// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
 /// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
 pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
+    let path = delete_unsaved(video_id)?;
+    if path.is_some() {
+        write_index();
+    }
+    Ok(path)
+}
+
+/// As `delete`, for an album's or playlist's songs, with the index saved once. Their folders
+/// go too once empty. How many files were deleted.
+pub fn delete_many(video_ids: &[String]) -> usize {
+    let mut gone = Vec::new();
+    for id in video_ids {
+        match delete_unsaved(id) {
+            Ok(Some(path)) => gone.push(path),
+            Ok(None) => {}
+            Err(e) => log::warn!("couldn't delete the download of {id}: {e}"),
+        }
+    }
+    if !gone.is_empty() {
+        write_index();
+    }
+    let root = folder();
+    let dirs: std::collections::BTreeSet<&Path> = gone.iter().filter_map(|p| p.parent()).filter(|d| *d != root.as_path()).collect();
+    for dir in dirs {
+        // Only an empty one: anything else in it stays.
+        let _ = std::fs::remove_dir(dir);
+    }
+    gone.len()
+}
+
+/// `delete` without saving the index.
+fn delete_unsaved(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let (path, shared) = {
         let st = STATE.read().unwrap();
@@ -1128,7 +1160,6 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
         st.relink();
     }
     drop(_writing);
-    write_index();
     Ok(Some(path))
 }
 
@@ -1536,6 +1567,11 @@ mod tests {
         STATE.write().unwrap().index.insert("moved".into(), a.clone());
         assert_eq!(delete("moved").unwrap(), Some(a.path.clone()));
         assert!(a.path.exists() && path("a").is_some() && path("moved").is_none());
+        // Several at once: those not downloaded are skipped.
+        assert_eq!(delete_many(&["o".into(), "nope".into()]), 1);
+        assert!(!o.exists() && path("o").is_none());
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert!(!written.contains_key("o") && written.contains_key("a"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

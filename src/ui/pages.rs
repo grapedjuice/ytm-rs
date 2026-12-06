@@ -1323,19 +1323,23 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                                 acts.push(Action::SaveCollection(save_id, !saved));
                             }
                     }
-                    if let Some((.., true)) = run {
+                    let state = match run {
                         // Cancelled: the songs on their way finish first.
-                        pill(ui, crate::tr!("ui-stopping"), None, false);
-                    } else if let Some((done, total, _)) = run {
-                        if pill(ui, &tr!("ui-download-progress", done = done, total = total), Some(icon::X), false).on_hover_text(crate::tr!("ui-cancel-download")).clicked() {
-                            acts.push(Action::CancelDownload(id.to_owned()));
+                        Some((.., true)) => Some(widgets::DownloadState::Stopping),
+                        Some((done, total, _)) => Some(widgets::DownloadState::Running { done, total }),
+                        None if downloaded => Some(widgets::DownloadState::On),
+                        None => (!tracks.is_empty()).then_some(widgets::DownloadState::Off),
+                    };
+                    if let Some(state) = state
+                        && widgets::download_toggle(ui, state).clicked()
+                    {
+                        match state {
+                            widgets::DownloadState::Running { .. } => acts.push(Action::CancelDownload(id.to_owned())),
+                            widgets::DownloadState::On => acts.push(Action::RemoveDownloadedList(id.to_owned())),
+                            // A whole list goes as it is; a partial one is fetched in full by the backend.
+                            widgets::DownloadState::Off => acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone()))),
+                            widgets::DownloadState::Stopping => {}
                         }
-                    } else if downloaded {
-                        let tip = if c.is_show() { tr!("ui-all-episodes-downloaded") } else { tr!("ui-all-downloaded") };
-                        pill(ui, crate::tr!("ui-downloaded"), Some(icon::CHECK), false).on_hover_text(tip);
-                    } else if !tracks.is_empty() && pill(ui, crate::tr!("settings-download"), Some(icon::DOWNLOAD), false).clicked() {
-                        // A whole list goes as it is; a partial one is fetched in full by the backend.
-                        acts.push(Action::DownloadMany(Some(target.clone()), c.title.clone(), o.complete.then(|| tracks.clone())));
                     }
                     // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
                     let own = app.logged_in && !auto && !is_album && c.owned;
@@ -1412,6 +1416,12 @@ fn all_downloaded(app: &mut App, id: &str) -> bool {
         return all;
     }
     let all = !o.c.tracks.is_empty() && crate::downloads::all_listed(&o.c.tracks);
+    // Downloaded song by song: it's a downloaded album all the same.
+    if all && o.c.is_album && crate::downloads::lists::header(id).is_none() {
+        let header = o.c.download_header();
+        let list = crate::downloads::lists::List { id: id.to_owned(), album: true, title: o.c.title.clone(), byline: header.byline, thumbs: header.thumbs, tracks: o.c.tracks.clone(), owner: None, added: 0 };
+        app.backend.request(crate::backend::Req::RecordList(Box::new(list)));
+    }
     app.all_downloaded.insert(id.to_owned(), (seen, all));
     all
 }
@@ -1747,23 +1757,38 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         LibTab::Downloads => {
             super::downloaded::shelves(app, ui);
             let Some(songs) = &app.downloads else { return };
+            // As on an album's page: below this, Sort and the find box take a line of their own.
+            const BUTTONS_W: f32 = 520.0;
+            let full = ui.available_width();
+            let tools = !songs.is_empty();
+            let beside = full >= BUTTONS_W + super::find::BOX_W + SORT_W;
             ui.horizontal(|ui| {
-                if !songs.is_empty() {
-                    if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
-                        app.actions.push(play_all(&app.find, &app.page, songs));
+                let width = if tools && beside { full - super::find::BOX_W - SORT_W - 16.0 } else { full };
+                ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                    ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
+                    if tools {
+                        if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), true).clicked() {
+                            app.actions.push(play_all(&app.find, &app.page, songs));
+                        }
+                        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                            app.actions.push(Action::Shuffle(songs.clone()));
+                        }
                     }
-                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                        app.actions.push(Action::Shuffle(songs.clone()));
+                    if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
+                        crate::downloads::open_folder();
                     }
-                }
-                if pill(ui, crate::tr!("nav-open-folder"), Some(icon::FOLDER_OPEN), false).clicked() {
-                    crate::downloads::open_folder();
-                }
-                if !songs.is_empty() {
-                    select_pill(ui, &mut app.selection, &app.page);
+                    if tools {
+                        select_pill(ui, &mut app.selection, &app.page);
+                    }
+                });
+                if tools && beside {
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, songs);
                 }
             });
+            if tools && !beside {
+                ui.add_space(10.0);
+                find_tools(ui, &mut app.find, &mut app.selection, &app.page, songs, &[], false, false, &mut Vec::new(), false);
+            }
             // Side by side, as many to a line as fit at 280 wide or more.
             let mut cancel = None;
             let (gap, full) = (8.0, ui.available_width());

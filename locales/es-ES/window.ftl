@@ -52,6 +52,7 @@ window-keyboard-volume-down = Bajar volumen
 widget-pin-playlist = Fijar lista
 widget-unpin-playlist = Desfijar lista
 widget-show-in-folder = Mostrar en carpeta
+widget-delete-download = Eliminar de la carpeta de descargas
 palette-pages = Páginas
 palette-actions = Acciones
 palette-title = Paleta de comandos

@@ -49,7 +49,6 @@ impl Signature {
         (self.samples as u64 * 1000 / SAMPLE_RATE as u64) as u32
     }
 
-    #[cfg(test)]
     pub fn peaks(&self) -> usize {
         self.bands.iter().map(Vec::len).sum()
     }

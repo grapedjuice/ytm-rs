@@ -5,8 +5,17 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  // Scripts are running: the page may use its animated starting states (the stylesheet only dims the headline under .js).
+  document.documentElement.classList.remove("no-js");
+  document.documentElement.classList.add("js");
   const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
   if (reduced) document.documentElement.classList.add("no-motion");
+  // The stat tiles hold their real values in the HTML, for readers without scripts. With scripts they count up
+  // from zero, so reset them before the first paint can show the final numbers.
+  $$("[data-tick]").forEach((el) => {
+    if (!reduced) el.textContent = (el.dataset.prefix || "") + "0";
+    el.classList.add("is-armed");
+  });
 
   /* ---------------- smooth scroll ---------------- */
   let lenis = null;
@@ -491,13 +500,26 @@ void main(){
   };
   // stars are fetched fresh (GitHub caches 60 s) and again when you come back to the tab, e.g. after starring
   try { sessionStorage.removeItem("ytmrs-repo"); } catch {} // stale count saved by an older version of this script
+  // The last count we saw is shown at once; with nothing saved the count stays hidden until the fetch lands.
+  const showStars = (n) => $$("[data-stars]").forEach((el) => (el.textContent = n.toLocaleString()));
+  // Saved values older than a week are ignored, so a stale count or release never lingers.
+  const SAVED_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+  const fresh = (savedAt) => typeof savedAt === "number" && savedAt <= Date.now() + 60000 && Date.now() - savedAt < SAVED_MAX_AGE;
+  try {
+    const saved = JSON.parse(localStorage.getItem("ytmrs-stars") || "null"); // older versions saved a bare number: no date, so it counts as expired
+    if (saved && typeof saved === "object" && typeof saved.n === "number" && saved.n >= 0 && fresh(saved.savedAt)) showStars(saved.n);
+  } catch {}
   let starsAt = 0;
   const loadStars = () => {
     if (Date.now() - starsAt < 30000) return;
     starsAt = Date.now();
     fetch(`https://api.github.com/repos/${REPO}`, { headers: { Accept: "application/vnd.github+json" }, cache: "no-cache" })
       .then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-      .then((r) => { if (typeof r.stargazers_count === "number") $$("[data-stars]").forEach((el) => (el.textContent = r.stargazers_count.toLocaleString())); })
+      .then((r) => {
+        if (typeof r.stargazers_count !== "number") return;
+        showStars(r.stargazers_count);
+        try { localStorage.setItem("ytmrs-stars", JSON.stringify({ n: r.stargazers_count, savedAt: Date.now() })); } catch {}
+      })
       .catch(() => {});
   };
   loadStars();
@@ -511,15 +533,30 @@ void main(){
     $$("[data-os-label]").forEach((el) => (el.textContent = `Download for ${name}`));
     $$(`[data-os="${os}"]`).forEach((el) => el.classList.add("is-yours"));
   }
+  // The last release we saw (tag and date) is shown at once; with nothing saved the version, date and
+  // "is out" chip stay hidden until the fetch lands, and stay hidden if it fails.
+  const showRelease = (tag, published) => {
+    if (!tag) return;
+    $$("[data-version]").forEach((el) => (el.textContent = tag));
+    const d = published ? new Date(published) : null;
+    const date = d && !isNaN(d) ? d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
+    $$("[data-date]").forEach((el) => (el.textContent = date));
+    $$("[data-date-wrap]").forEach((el) => (el.hidden = !date));
+    $$("[data-rel]").forEach((el) => (el.hidden = false));
+  };
+  try {
+    const saved = JSON.parse(localStorage.getItem("ytmrs-release-seen") || "null");
+    if (saved && typeof saved.tag === "string" && fresh(saved.savedAt)) showRelease(saved.tag, saved.at);
+  } catch {}
   cached("ytmrs-release", `https://api.github.com/repos/${REPO}/releases/latest`).then((rel) => {
     if (!rel || !rel.tag_name) return;
-    $$("[data-version]").forEach((el) => (el.textContent = rel.tag_name));
+    showRelease(rel.tag_name, rel.published_at);
+    try { localStorage.setItem("ytmrs-release-seen", JSON.stringify({ tag: rel.tag_name, at: rel.published_at || null, savedAt: Date.now() })); } catch {}
     const assets = rel.assets || [];
     const find = (re) => assets.find((a) => re.test(a.name));
     const builds = {
       windows: { x86: find(/setup-[\d.]+\.exe$/i), arm: find(/setup-[\d.]+-arm64\.exe$/i) },
       macos: { arm: find(/setup-[\d.]+-macos-aarch64\.dmg$/i), x86: find(/setup-[\d.]+-macos-x86_64\.dmg$/i) },
-      linux: { x86: find(/^ytm-rs-[\d.]+-linux-x86_64\.tar\.gz$/i) },
     };
     const show = (os, file) => {
       if (!file) return;
@@ -529,14 +566,10 @@ void main(){
     // Macs default to Apple silicon, everything else to x64; Chromium reports the CPU and corrects it.
     show("windows", builds.windows.x86);
     show("macos", builds.macos.arm);
-    show("linux", builds.linux.x86);
+    // Linux keeps the releases page: its card names formats (.deb, .rpm, Arch, AppImage) that no single file matches.
     navigator.userAgentData?.getHighEntropyValues?.(["architecture"]).then((h) => {
       if (os === "windows" && h.architecture === "arm") show("windows", builds.windows.arm);
       if (os === "macos" && h.architecture === "x86") show("macos", builds.macos.x86);
     }).catch(() => {});
-    if (rel.published_at) {
-      const d = new Date(rel.published_at);
-      $$("[data-date]").forEach((el) => (el.textContent = d.toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })));
-    }
   }).catch(() => {});
 })();

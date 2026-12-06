@@ -50,6 +50,10 @@ pub struct Setup {
     /// The song being matched on the search page (its place in the review); cleared on
     /// leaving search.
     pub picking: Option<usize>,
+    /// The query a Search button here opened, searched signed out: the account's search
+    /// leaves some songs out entirely ("People-Vultures King Gizzard & The Lizard
+    /// Wizard" lists only the band's other songs). Cleared on leaving search.
+    pub signed_out_query: Option<String>,
     /// The review is open; until then the song list stays up so the matches can be looked over.
     reviewing: bool,
 }
@@ -1112,6 +1116,7 @@ fn review(app: &mut App, ui: &mut Ui) {
         // The search page picks for this song until it's left.
         app.xfer.picking = Some(at);
         app.xfer.pick = None;
+        app.xfer.signed_out_query = Some(query.clone());
         app.actions.push(Action::Go(Page::Search(query)));
         return;
     }
@@ -1358,6 +1363,7 @@ fn done(app: &mut App, ui: &mut Ui) {
         app.toast(crate::tr!("transfer-list-copied"));
     }
     if let Some(q) = search {
+        app.xfer.signed_out_query = Some(q.clone());
         app.actions.push(Action::Go(Page::Search(q)));
     }
     if open {

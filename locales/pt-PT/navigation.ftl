@@ -41,7 +41,7 @@ link-open-artist = Abrir este artista
 link-queue-hint = Shift+Enter adiciona à fila
 
 nav-remove-recent-search = Remover das pesquisas recentes
-nav-new-releases-for-you = Lançamentos para
+nav-new-releases-for-you = Lançamentos para ti
 nav-new-releases = Lançamentos populares
 nav-top-songs = Faixas em destaque
 nav-charts = Paradas

@@ -49,6 +49,7 @@ window-keyboard-volume-down = ลดระดับเสียง
 widget-pin-playlist = ปักหมุดเพลย์ลิสต์
 widget-unpin-playlist = เลิกปักหมุดเพลย์ลิสต์
 widget-show-in-folder = แสดงในโฟลเดอร์
+widget-delete-download = ลบจากโฟลเดอร์ดาวน์โหลด
 palette-pages = หน้า
 palette-actions = การดำเนินการ
 palette-title = ชุดคำสั่ง

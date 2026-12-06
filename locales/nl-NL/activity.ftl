@@ -28,6 +28,7 @@ status-uploading = Nummers uploaden: { $count }…
 status-liking = Nummers liken: { $count }…
 status-downloading = ‘{ $title }’ downloaden
 status-downloaded = ‘{ $title }’ gedownload
+status-deleted = ‘{ $title }’ verwijderd
 status-playlist-loading = Deze afspeellijst wordt nog geladen. Probeer het zo opnieuw.
 status-playlist-reload = YouTube Music gaf de posities van de nummers niet door. Herlaad de afspeellijst en probeer het opnieuw.
 status-queue-changed = De wachtrij is veranderd. Ongedaan maken kan niet meer.

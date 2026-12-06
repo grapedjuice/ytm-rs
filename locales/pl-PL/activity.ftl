@@ -30,6 +30,7 @@ status-uploading = Przesyłanie utworów: { $count }…
 status-liking = Dodawanie polubień: { $count }…
 status-downloading = Pobieranie „{ $title }”
 status-downloaded = Pobrano „{ $title }”
+status-deleted = Usunięto „{ $title }”
 status-playlist-loading = Playlista wciąż się wczytuje. Spróbuj ponownie za chwilę.
 status-playlist-reload = YouTube Music nie przekazał pozycji utworów. Wczytaj playlistę ponownie i spróbuj jeszcze raz.
 status-queue-changed = Kolejka się zmieniła. Tej czynności nie można cofnąć.

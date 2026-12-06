@@ -30,6 +30,7 @@ status-uploading = Завантаження треків: { $count }…
 status-liking = Додавання вподобайок: { $count }…
 status-downloading = Завантажується «{ $title }»
 status-downloaded = Завантажено «{ $title }»
+status-deleted = «{ $title }» видалено
 status-playlist-loading = Список ще завантажується. Спробуйте за мить.
 status-playlist-reload = YouTube Music не передав позиції треків. Оновіть список і спробуйте ще раз.
 status-queue-changed = Черга змінилася, тому скасувати дію неможливо

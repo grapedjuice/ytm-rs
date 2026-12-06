@@ -49,6 +49,7 @@ window-keyboard-volume-down = 音量を下げる
 widget-pin-playlist = プレイリストを固定
 widget-unpin-playlist = プレイリストの固定を解除
 widget-show-in-folder = フォルダで表示
+widget-delete-download = ダウンロードフォルダーから削除
 palette-pages = ページ
 palette-actions = 操作
 palette-title = コマンド パレット

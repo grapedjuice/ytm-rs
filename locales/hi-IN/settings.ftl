@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm ने आपको साइन आउट 
 settings-disconnect = डिस्कनेक्ट करें
 settings-connect = कनेक्ट करें
 settings-listenbrainz-connected = आप जो भी खेलते हैं उसे { $name } की प्रोफ़ाइल पर भेजा जा रहा है।
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = आप जो चलाते हैं उसे { $server } पर { $name } की प्रोफ़ाइल पर भेजा जा रहा है।
 settings-listenbrainz-desc = आप जो भी खेलते हैं उसे अपनी ListenBrainz प्रोफ़ाइल पर भेजें।
 settings-user-token = उपयोगकर्ता टोकन
 settings-listenbrainz-token-hint = अपना ListenBrainz उपयोगकर्ता टोकन चिपकाएँ
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = listenbrainz.org पर अपना टो�
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = पहले अपना उपयोगकर्ता टोकन पेस्ट करें
 settings-listenbrainz-token-refused = ListenBrainz ने उस टोकन को स्वीकार नहीं किया
+settings-listenbrainz-server = सर्वर
+settings-listenbrainz-server-hint = ListenBrainz के लिए खाली छोड़ें, या किसी अन्य सर्वर का API पता पेस्ट करें
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = सर्वर एक वेब पता होना चाहिए, जैसे https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = वह सर्वर पता ListenBrainz API की तरह जवाब नहीं देता
 
 ## Language
 

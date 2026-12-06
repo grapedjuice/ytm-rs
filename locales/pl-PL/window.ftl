@@ -54,6 +54,7 @@ window-keyboard-volume-down = Zmniejsz głośność
 widget-pin-playlist = Przypnij playlistę
 widget-unpin-playlist = Odepnij playlistę
 widget-show-in-folder = Pokaż w folderze
+widget-delete-download = Usuń z folderu pobranych
 palette-pages = Strony
 palette-actions = Działania
 palette-title = Paleta poleceń

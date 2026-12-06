@@ -28,6 +28,7 @@ status-uploading = Lade Titel hoch: { $count }…
 status-liking = Likes werden gesetzt: { $count }…
 status-downloading = „{ $title }“ wird heruntergeladen
 status-downloaded = „{ $title }“ heruntergeladen
+status-deleted = „{ $title }“ gelöscht
 status-playlist-loading = Diese Playlist wird noch geladen. Versuche es gleich erneut.
 status-playlist-reload = YouTube Music hat die Position der Titel nicht geliefert. Lade die Playlist neu und versuche es erneut.
 status-queue-changed = Die Warteschlange hat sich geändert. Rückgängig machen ist nicht möglich.

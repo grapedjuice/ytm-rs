@@ -32,6 +32,7 @@ status-uploading = جارٍ رفع المقاطع: { $count }…
 status-liking = جارٍ الإعجاب بالمقاطع: { $count }…
 status-downloading = جارٍ تنزيل «{ $title }»
 status-downloaded = تم تنزيل «{ $title }»
+status-deleted = تم حذف «{ $title }»
 status-playlist-loading = لا تزال قائمة التشغيل هذه قيد التحميل. حاول مجدداً بعد قليل.
 status-playlist-reload = لم يذكر YouTube Music مكان وجود هذه الأغاني في قائمة التشغيل. أعدتحميلها وحاول مجدداً.
 status-queue-changed = تغيرت قائمة الانتظار منذ ذلك الحين، لذا لا يمكن التراجع عن ذلك

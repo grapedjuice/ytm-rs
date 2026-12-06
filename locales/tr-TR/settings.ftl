@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm oturumunuzu kapattı. Scrobble’a devam et
 settings-disconnect = Bağlantıyı kes
 settings-connect = Bağlan
 settings-listenbrainz-connected = Oynadığınız içerik { $name }'nin profiline gönderiliyor.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Çaldığınız içerik { $server } üzerindeki { $name } profiline gönderiliyor.
 settings-listenbrainz-desc = Oynadıklarınızı ListenBrainz profilinize gönderin.
 settings-user-token = Kullanıcı jetonu
 settings-listenbrainz-token-hint = ListenBrainz kullanıcı belirtecinizi yapıştırın
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Listenbrainz.org'dan jetonunuzu alın
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = önce kullanıcı belirtecinizi yapıştırın
 settings-listenbrainz-token-refused = ListenBrainz bu belirteci kabul etmedi
+settings-listenbrainz-server = Sunucu
+settings-listenbrainz-server-hint = ListenBrainz için boş bırakın veya başka bir sunucunun API adresini yapıştırın
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = sunucu bir web adresi olmalı, örneğin https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = bu sunucu adresi ListenBrainz API’si gibi yanıt vermiyor
 
 ## Language
 

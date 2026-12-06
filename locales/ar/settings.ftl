@@ -359,6 +359,8 @@ settings-lastfm-signed-out = قام Last.fm بتسجيل خروجك. وصّله 
 settings-disconnect = قطع الاتصال
 settings-connect = اتصال
 settings-listenbrainz-connected = إرسال ما تشغّله إلى ملف { $name } الشخصي.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = جارٍ إرسال ما تشغّله إلى ملف { $name } الشخصي على { $server }.
 settings-listenbrainz-desc = إرسال ما تشغّله إلى ملفك الشخصي على ListenBrainz.
 settings-user-token = رمز المستخدم
 settings-listenbrainz-token-hint = الصق رمز المستخدم الخاص بك في ListenBrainz
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = احصل على الرمز من listenbrainz.
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = الصق رمز المستخدم أولاً
 settings-listenbrainz-token-refused = لم يقبل ListenBrainz هذا الرمز
+settings-listenbrainz-server = الخادم
+settings-listenbrainz-server-hint = اتركه فارغاً لـ ListenBrainz، أو الصق عنوان API لخادم آخر
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = يجب أن يكون الخادم عنوان ويب، مثل https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = عنوان هذا الخادم لا يستجيب كواجهة ListenBrainz API
 
 ## Language
 

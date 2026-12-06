@@ -27,6 +27,7 @@ status-uploading = 上传曲目：{ $count }…
 status-liking = 喜欢的曲目：{ $count }…
 status-downloading = 正在下载“{ $title }”
 status-downloaded = 已下载“{ $title }”
+status-deleted = 已删除“{ $title }”
 status-playlist-loading = 该播放列表仍在加载中。稍后再试一次。
 status-playlist-reload = YouTube Music 没有说明这些歌曲在播放列表中的位置。重新加载并重试。
 status-queue-changed = 队列自此发生更改，因此无法撤消

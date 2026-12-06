@@ -27,6 +27,7 @@ status-uploading = { $count } 曲をアップロード中…
 status-liking = { $count } 曲に高評価を付けています…
 status-downloading = 「{ $title }」をダウンロード中
 status-downloaded = 「{ $title }」をダウンロードしました
+status-deleted = 「{ $title }」を削除しました
 status-playlist-loading = プレイリストの読み込み中です。少し待ってから再試行してください。
 status-playlist-reload = YouTube Music から曲の並び順を取得できませんでした。プレイリストを更新して再試行してください。
 status-queue-changed = 再生キューが変わったため、元に戻せません

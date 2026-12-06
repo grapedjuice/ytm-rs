@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm cerró tu sesión. Conéctalo de nuevo en A
 settings-disconnect = Desconectar
 settings-connect = Conectar
 settings-listenbrainz-connected = Enviando lo que reproduces al perfil de { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Enviando lo que reproduces al perfil de { $name } en { $server }.
 settings-listenbrainz-desc = Envía lo que reproduces a tu perfil de ListenBrainz.
 settings-user-token = Token de usuario
 settings-listenbrainz-token-hint = Pega tu token de usuario de ListenBrainz
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Obtén tu token en listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = pega primero tu token de usuario
 settings-listenbrainz-token-refused = ListenBrainz no aceptó ese token
+settings-listenbrainz-server = Servidor
+settings-listenbrainz-server-hint = Déjalo vacío para ListenBrainz, o pega la dirección API de otro servidor
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = el servidor debe ser una dirección web, como https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = esa dirección de servidor no responde como la API de ListenBrainz
 
 ## Language
 
@@ -396,7 +404,7 @@ settings-autostart = Abrir al iniciar sesión
 settings-autostart-desc = Inicia la aplicación al iniciar sesión en el equipo. «En la bandeja» también activa «Cerrar a la bandeja».
 settings-autostart-off = Desactivado
 settings-autostart-window = En una ventana
-settings-autostart-minimized = Minimizada
+settings-autostart-minimized = Minimizado
 settings-autostart-tray = En la bandeja
 settings-autostart-failed = No se pudo cambiar lo que se inicia con tu equipo: { $error }
 settings-tray-click-plays = Clic en el icono de la bandeja para reproducir o pausar

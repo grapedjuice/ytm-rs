@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Velocidade e efeitos
-settings-playback-speed-desc = Reproduza músicas mais rápido ou mais devagar, em outro tom ou com reverb, também por um botão na barra do reprodutor. A letra continua sincronizada. Volta ao normal toda vez que o ytm-rs inicia.
+settings-playback-speed-desc = Reproduz músicas mais rápido ou mais devagar, em outro tom ou com reverb, também por um botão na barra do reprodutor. A letra continua sincronizada. Volta ao normal toda vez que o ytm-rs inicia.
 settings-speed = Velocidade
 settings-keep-pitch = Manter o tom
 settings-keep-pitch-desc = Mais rápido ou mais lento sem soar mais agudo ou mais grave. Desligado, o tom muda com a velocidade, como um disco.
@@ -359,6 +359,8 @@ settings-lastfm-signed-out = O Last.fm encerrou sua sessão. Conecte-o novamente
 settings-disconnect = Desconectar
 settings-connect = Conectar
 settings-listenbrainz-connected = Enviando o que você toca ao perfil de { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Enviando o que você toca para o perfil de { $name } em { $server }.
 settings-listenbrainz-desc = Envia o que você toca ao seu perfil do ListenBrainz.
 settings-user-token = Token de usuário
 settings-listenbrainz-token-hint = Cole seu token de usuário do ListenBrainz
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Obtenha seu token em listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = cole seu token de usuário primeiro
 settings-listenbrainz-token-refused = O ListenBrainz não aceitou esse token
+settings-listenbrainz-server = Servidor
+settings-listenbrainz-server-hint = Deixe em branco para o ListenBrainz, ou cole o endereço da API de outro servidor
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = o servidor deve ser um endereço web, como https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = esse endereço de servidor não responde como a API do ListenBrainz
 
 ## Language
 

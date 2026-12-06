@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm 已将您退出登录。请在设置中重�
 settings-disconnect = 断开连接
 settings-connect = 连接
 settings-listenbrainz-connected = 正在将您播放的内容发送到 { $name } 的个人资料。
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = 正在将您播放的内容发送到 { $server } 上 { $name } 的个人资料。
 settings-listenbrainz-desc = 将您玩的内容发送到您的 ListenBrainz 个人资料。
 settings-user-token = 用户令牌
 settings-listenbrainz-token-hint = 粘贴您的 ListenBrainz 用户令牌
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = 在 Listenbrainz.org 上获取您的令牌
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = 请先粘贴您的用户令牌
 settings-listenbrainz-token-refused = ListenBrainz 未接受该令牌
+settings-listenbrainz-server = 服务器
+settings-listenbrainz-server-hint = ListenBrainz 可留空，或粘贴其他服务器的 API 地址
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = 服务器应为网址，例如 https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = 该服务器地址未按 ListenBrainz API 方式响应
 
 ## Language
 

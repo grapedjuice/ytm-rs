@@ -52,6 +52,7 @@ window-keyboard-volume-down = Volume verlagen
 widget-pin-playlist = Afspeellijst vastmaken
 widget-unpin-playlist = Afspeellijst losmaken
 widget-show-in-folder = Tonen in map
+widget-delete-download = Verwijderen uit de downloadmap
 palette-pages = Pagina’s
 palette-actions = Acties
 palette-title = Opdrachtenpalet

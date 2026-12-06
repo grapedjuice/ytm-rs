@@ -26,7 +26,7 @@ transfer-playlist = Lista de reproducción
 transfer-liked-songs = Canciones que te gustan
 # The steps' headings, shown in capitals after their number.
 transfer-step-what = Qué copiar
-transfer-step-where = ¿A dónde deben ir?
+transfer-step-where = ¿Adónde deben ir?
 transfer-step-new-playlist = Nueva lista de YouTube Music
 transfer-spotify-account = Cuenta de Spotify
 transfer-signed-in-plan = Sesión iniciada · funciona con Free y Premium

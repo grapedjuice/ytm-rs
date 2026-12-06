@@ -28,6 +28,7 @@ status-uploading = Subiendo canciones: { $count }…
 status-liking = Guardando «Me gusta»: { $count }…
 status-downloading = Descargando «{ $title }»
 status-downloaded = «{ $title }» descargado
+status-deleted = Se eliminó «{ $title }»
 status-playlist-loading = Esta lista se está cargando. Vuelve a intentarlo en un momento.
 status-playlist-reload = YouTube Music no indicó dónde están las canciones en la lista. Recárgala y vuelve a intentarlo.
 status-queue-changed = La cola ha cambiado. No se puede deshacer.

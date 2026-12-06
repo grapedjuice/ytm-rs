@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm에서 로그아웃되었습니다. 스크�
 settings-disconnect = 연결 끊기
 settings-connect = 연결하다
 settings-listenbrainz-connected = 플레이한 내용을 { $name }의 프로필로 보냅니다.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = 재생 중인 곡을 { $server }의 { $name } 프로필로 보내는 중.
 settings-listenbrainz-desc = 플레이한 내용을 ListenBrainz 프로필로 보내세요.
 settings-user-token = 사용자 토큰
 settings-listenbrainz-token-hint = ListenBrainz 사용자 토큰을 붙여넣으세요.
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Listenbrainz.org에서 토큰을 받으세요
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = 먼저 사용자 토큰을 붙여넣으세요
 settings-listenbrainz-token-refused = ListenBrainz가 해당 토큰을 거부했습니다
+settings-listenbrainz-server = 서버
+settings-listenbrainz-server-hint = ListenBrainz는 비워 두거나, 다른 서버의 API 주소를 붙여넣으세요
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = 서버는 https://music.example.com/apis/listenbrainz/1 같은 웹 주소여야 합니다
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = 해당 서버 주소가 ListenBrainz API처럼 응답하지 않습니다
 
 ## Language
 

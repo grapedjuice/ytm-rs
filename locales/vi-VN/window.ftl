@@ -49,6 +49,7 @@ window-keyboard-volume-down = Giảm âm lượng
 widget-pin-playlist = Ghim danh sách phát
 widget-unpin-playlist = Bỏ ghim danh sách phát
 widget-show-in-folder = Hiển thị trong thư mục
+widget-delete-download = Xóa khỏi thư mục tải xuống
 palette-pages = Trang
 palette-actions = Hành động
 palette-title = Bảng lệnh

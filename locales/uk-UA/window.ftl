@@ -54,6 +54,7 @@ window-keyboard-volume-down = Зменшити гучність
 widget-pin-playlist = Закріпити список відтворення
 widget-unpin-playlist = Відкріпити список відтворення
 widget-show-in-folder = Показати в папці
+widget-delete-download = Видалити з папки завантажень
 palette-pages = Сторінки
 palette-actions = Дії
 palette-title = Палітра команд

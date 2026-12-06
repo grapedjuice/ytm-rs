@@ -28,6 +28,7 @@ status-uploading = Enviando faixas: { $count }…
 status-liking = Curtindo faixas: { $count }…
 status-downloading = Baixando “{ $title }”
 status-downloaded = “{ $title }” baixada
+status-deleted = “{ $title }” excluído
 status-playlist-loading = Esta playlist ainda está carregando. Tente novamente daqui a pouco.
 status-playlist-reload = O YouTube Music não informou a posição das faixas. Recarregue a playlist e tente de novo.
 status-queue-changed = A fila mudou. Não é possível desfazer.

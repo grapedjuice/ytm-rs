@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm ti ha disconnesso. Ricollegalo in Impostazi
 settings-disconnect = Disconnetti
 settings-connect = Connetti
 settings-listenbrainz-connected = Gli ascolti vengono inviati al profilo di { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Invio di ciò che riproduci al profilo di { $name } su { $server }.
 settings-listenbrainz-desc = Invia i tuoi ascolti al profilo ListenBrainz.
 settings-user-token = Token utente
 settings-listenbrainz-token-hint = Incolla il tuo token utente ListenBrainz
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Ottieni il tuo token su listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = incolla prima il tuo token utente
 settings-listenbrainz-token-refused = ListenBrainz non ha accettato quel token
+settings-listenbrainz-server = Server
+settings-listenbrainz-server-hint = Lascia vuoto per ListenBrainz, oppure incolla l’indirizzo API di un altro server
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = il server deve essere un indirizzo web, ad esempio https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = quell’indirizzo del server non risponde come l’API ListenBrainz
 
 ## Language
 

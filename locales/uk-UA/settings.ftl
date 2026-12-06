@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm завершив ваш сеанс. Під�
 settings-disconnect = Від’єднати
 settings-connect = Під’єднати
 settings-listenbrainz-connected = Прослуховування надсилаються до профілю { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Відтворення надсилається до профілю { $name } на { $server }.
 settings-listenbrainz-desc = Надсилає прослуховування до вашого профілю ListenBrainz.
 settings-user-token = Токен користувача
 settings-listenbrainz-token-hint = Вставте токен користувача ListenBrainz
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Отримати токен на listenbrainz
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = спочатку вставте токен користувача
 settings-listenbrainz-token-refused = ListenBrainz не прийняв цей токен
+settings-listenbrainz-server = Сервер
+settings-listenbrainz-server-hint = Залиште порожнім для ListenBrainz або вставте адресу API іншого сервера
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = сервер має бути веб-адресою, наприклад https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = ця адреса сервера не відповідає як API ListenBrainz
 
 ## Language
 

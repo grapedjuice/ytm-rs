@@ -27,6 +27,7 @@ status-uploading = Đang tải lên bản nhạc: { $count }…
 status-liking = Bài hát yêu thích: { $count }…
 status-downloading = Đang tải xuống “{ $title }”
 status-downloaded = Đã tải xuống “{ $title }”
+status-deleted = Đã xóa “{ $title }”
 status-playlist-loading = Danh sách phát này vẫn đang tải. Hãy thử lại sau giây lát.
 status-playlist-reload = YouTube Music không cho biết những bài hát này nằm ở đâu trong danh sách phát. Hãy tải lại và thử lại.
 status-queue-changed = Hàng đợi đã thay đổi kể từ đó nên không thể hoàn tác được

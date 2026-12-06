@@ -28,6 +28,7 @@ status-uploading = Parçalar yükleniyor: { $count }…
 status-liking = Parçaları beğenmek: { $count }…
 status-downloading = “{ $title }” indiriliyor
 status-downloaded = İndirilen “{ $title }”
+status-deleted = “{ $title }” silindi
 status-playlist-loading = Bu oynatma listesi hâlâ yükleniyor. Birazdan tekrar deneyin.
 status-playlist-reload = YouTube Music bu şarkıların çalma listesinin neresinde olduğunu söylemedi. Yeniden yükleyin ve tekrar deneyin.
 status-queue-changed = O zamandan beri sıra değişti, dolayısıyla bu işlem geri alınamaz

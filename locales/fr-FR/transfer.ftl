@@ -23,7 +23,7 @@ transfer-listen-while-running = Vous pouvez continuer à écouter pendant le tra
 transfer-pick-playlist = Choisissez une playlist à copier.
 transfer-playlist = Playlist
 # Spotify's list of the songs you liked, as it shows among your playlists.
-transfer-liked-songs = Titres likés
+transfer-liked-songs = Titres aimés
 # The steps' headings, shown in capitals after their number.
 transfer-step-what = Quoi copier
 transfer-step-where = Où doivent-ils aller ?
@@ -141,7 +141,7 @@ transfer-error-save-sign-in = Impossible d’enregistrer la connexion Spotify : 
 transfer-error-read-library = Impossible de lire votre bibliothèque Spotify : { $error }
 transfer-error-progress-saved = { $error }. Votre progression est enregistrée ; réessayez pour reprendre là où cela s’est arrêté.
 transfer-error-account-changed = Arrêté : le compte ou la chaîne YouTube Music a changé
-transfer-error-liked-signed-out = Connectez-vous à Spotify pour copier vos Titres likés
+transfer-error-liked-signed-out = Connectez-vous à Spotify pour copier vos titres aimés
 transfer-error-not-searched = { $count ->
     [one] { $count } titre n’a pas pu être recherché (pas de connexion, ou YouTube Music limite les requêtes)
    *[other] { $count } titres n’ont pas pu être recherchés (pas de connexion, ou YouTube Music limite les requêtes)
@@ -159,5 +159,5 @@ transfer-error-not-spotify-playlist = Ce n’est pas un lien de playlist Spotify
 transfer-error-playlist-not-found = Spotify n’a pas trouvé cette playlist. Si elle est privée, connectez-vous d’abord à Spotify
 transfer-error-no-songs = Cette playlist Spotify ne contient aucun titre
 transfer-error-library-sign-in = Spotify n’a pas renvoyé votre bibliothèque ; reconnectez-vous à Spotify
-transfer-error-liked-sign-in = Spotify n’a pas renvoyé vos Titres likés ; reconnectez-vous à Spotify
+transfer-error-liked-sign-in = Spotify n’a pas renvoyé vos titres aimés ; reconnectez-vous à Spotify
 transfer-error-expired = Votre connexion Spotify a expiré. Reconnectez-vous à Spotify

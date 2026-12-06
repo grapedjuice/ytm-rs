@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm heeft je afgemeld. Verbind het opnieuw in I
 settings-disconnect = Verbinding verbreken
 settings-connect = Verbinden
 settings-listenbrainz-connected = Je afgespeelde nummers worden naar het profiel van { $name } gestuurd.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Wat je afspeelt wordt naar het profiel van { $name } op { $server } gestuurd.
 settings-listenbrainz-desc = Stuur wat je afspeelt naar je ListenBrainz-profiel.
 settings-user-token = Gebruikerstoken
 settings-listenbrainz-token-hint = Plak je ListenBrainz-gebruikerstoken
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Haal je token op bij listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = plak eerst je gebruikerstoken
 settings-listenbrainz-token-refused = ListenBrainz heeft dat token niet geaccepteerd
+settings-listenbrainz-server = Server
+settings-listenbrainz-server-hint = Laat leeg voor ListenBrainz, of plak het API-adres van een andere server
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = de server moet een webadres zijn, zoals https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = dat serveradres antwoordt niet als de ListenBrainz-API
 
 ## Language
 

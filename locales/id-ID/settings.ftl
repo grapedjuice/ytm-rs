@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm mengeluarkan Anda. Hubungkan lagi di Pengat
 settings-disconnect = Putuskan
 settings-connect = Sambungkan
 settings-listenbrainz-connected = Lagu yang kamu putar dikirim ke profil { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Mengirim lagu yang kamu putar ke profil { $name } di { $server }.
 settings-listenbrainz-desc = Kirim lagu yang kamu putar ke profil ListenBrainz kamu.
 settings-user-token = Token pengguna
 settings-listenbrainz-token-hint = Tempel token pengguna ListenBrainz kamu
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Ambil tokenmu di listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = tempel token pengguna Anda terlebih dahulu
 settings-listenbrainz-token-refused = ListenBrainz tidak menerima token tersebut
+settings-listenbrainz-server = Server
+settings-listenbrainz-server-hint = Kosongkan untuk ListenBrainz, atau tempel alamat API server lain
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = server harus berupa alamat web, misalnya https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = alamat server itu tidak menjawab seperti API ListenBrainz
 
 ## Language
 

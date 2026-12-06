@@ -29,7 +29,14 @@ const NOTCH_PAD_EDGE: f32 = 3.0;
 const NOTCH_PAD_IN: f32 = 8.0;
 /// The curve where the notch meets the window's top edge, and its rounded bottom corner.
 const NOTCH_FLARE: f32 = 8.0;
-const NOTCH_CURVE: f32 = 14.0;
+/// The notch's rounded bottom corner, as round as the theme's corners.
+fn notch_curve() -> u8 {
+    theme::corner(14.0) as u8
+}
+/// A button's corners in a notch, as round as the theme's corners.
+pub fn button_radius() -> f32 {
+    theme::corner(7.0)
+}
 /// Between the window buttons and what a page puts in the notch: a thin line.
 const NOTCH_SEP: f32 = 7.0;
 const BUTTONS_W: f32 = 3.0 * NOTCH_BUTTON.x + 2.0 * NOTCH_GAP;
@@ -108,16 +115,15 @@ pub fn init(data_dir: &std::path::Path) {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const LIGHTS_X: f32 = 20.0;
 const LIGHTS_W: f32 = 84.0;
-
-/// The three window buttons, from the left edge of the first to the right edge of the
-/// last (macOS 26's; earlier ones are a little narrower). `LIGHTS_W` is the room kept
-/// for them at the top left; this is the buttons alone.
 const LIGHTS_SPAN: f32 = 60.0;
 
-/// The narrowest the sidebar's icon rail can be: on macOS the window buttons sit over its
-/// top, with as much room after them as before, so its edge doesn't run up against them.
-/// It stays this wide in fullscreen, where they're hidden, so the rail doesn't jump going
-/// in and out.
+#[cfg(target_os = "macos")]
+const SIDEBAR_BUTTON_SIZE: f32 = 34.0;
+#[cfg(target_os = "macos")]
+const SIDEBAR_BUTTON_INSET: f32 = 14.0;
+
+/// Center the traffic lights over the collapsed rail. The toggle shares the top row
+/// with the content, so it doesn't need space down the full height of the sidebar.
 pub fn rail_min() -> f32 {
     if inset() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
 }
@@ -300,7 +306,7 @@ fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
 /// The fill behind a highlighted button in a notch.
 pub fn notch_highlight(ui: &Ui, r: Rect, h: f32, down: bool) {
     if h > 0.0 {
-        ui.painter().rect_filled(r, 7.0, theme::glass(if down { 0.20 } else { 0.14 } * h));
+        ui.painter().rect_filled(r, button_radius(), theme::glass(if down { 0.20 } else { 0.14 } * h));
     }
 }
 
@@ -310,7 +316,7 @@ pub fn notch_button(ui: &mut Ui, glyph: char, size: f32, name: &str, on: bool) -
     let resp = super::widgets::named(resp, name).on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || on, 0.12);
     notch_highlight(ui, r, h, resp.is_pointer_button_down_on());
-    super::widgets::focus_ring(ui, &resp, r, 7.0);
+    super::widgets::focus_ring(ui, &resp, r, button_radius());
     super::widgets::icon_at(ui, r.center(), glyph, size, theme::lerp_color(theme::text_dim(), theme::text(), h));
     resp
 }
@@ -322,8 +328,8 @@ pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let resp = super::widgets::named(resp, label).on_hover_cursor(CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
-    ui.painter().rect_filled(r, 7.0, theme::lerp_color(theme::glass(0.12 + 0.06 * h), theme::text(), s));
-    super::widgets::focus_ring(ui, &resp, r, 7.0);
+    ui.painter().rect_filled(r, button_radius(), theme::lerp_color(theme::glass(0.12 + 0.06 * h), theme::text(), s));
+    super::widgets::focus_ring(ui, &resp, r, button_radius());
     let fg = theme::lerp_color(theme::text(), Color32::from_gray(15), s);
     ui.painter().galley(r.center() - text.size() / 2.0, text, fg);
     resp
@@ -337,8 +343,8 @@ fn notch_fill() -> Color32 {
 /// A notch: `body` and the curve where it meets the window's top edge, beside it.
 fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
     let corner = match side {
-        Side::End => egui::CornerRadius { sw: NOTCH_CURVE as u8, ..Default::default() },
-        Side::Start => egui::CornerRadius { se: NOTCH_CURVE as u8, ..Default::default() },
+        Side::End => egui::CornerRadius { sw: notch_curve(), ..Default::default() },
+        Side::Start => egui::CornerRadius { se: notch_curve(), ..Default::default() },
     };
     painter.rect_filled(body, corner, fill);
     // The curve: the corner between the notch's side and the window's top, less a
@@ -400,10 +406,13 @@ pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     }
 }
 
-/// How far down the sidebar's content starts so the traffic lights have the top row to
-/// themselves: they and the sidebar's menu button and logo don't fit side by side.
-pub fn below_lights(ctx: &egui::Context) -> f32 {
-    if lights_rect(ctx).is_some() { HEIGHT } else { 0.0 }
+#[cfg(target_os = "macos")]
+pub fn sidebar_button_rect(ctx: &egui::Context, open_right: f32, back: Rect, collapse: f32) -> Rect {
+    let size = egui::lerp(SIDEBAR_BUTTON_SIZE..=back.height(), collapse);
+    // Stay at the expanded sidebar's trailing edge until Back needs that space.
+    let right = (open_right - SIDEBAR_BUTTON_INSET).min(back.left() - 4.0);
+    let y = egui::lerp(ctx.content_rect().top() + HEIGHT / 2.0..=back.center().y, collapse);
+    Rect::from_center_size(pos2(right - size / 2.0, y), egui::Vec2::splat(size))
 }
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and
@@ -559,7 +568,7 @@ pub fn window_buttons(ctx: &egui::Context) {
             let snap = if kind.maximizes() { snap(ui, if max { hit } else { hit.with_min_y(screen.top() + EDGE) }) } else { Snap::default() };
             paint_button(ui, r, kind, &resp, snap, false);
             if resp.has_focus() {
-                ui.painter().rect_stroke(r, 7.0, Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r, button_radius(), Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
             }
             if resp.clicked() || snap.clicked {
                 ctx.send_viewport_cmd(kind.command());
@@ -652,7 +661,7 @@ fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response, snap: Snap,
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || snap.hovered, 0.1);
     let down = resp.is_pointer_button_down_on() || snap.down;
     let p = ui.painter();
-    let radius = if classic { 0.0 } else { 7.0 };
+    let radius = if classic { 0.0 } else { button_radius() };
     let fg = if kind == Kind::Close {
         // Windows' own close red, and a darker one while held.
         let red = match (classic, down) {
@@ -832,7 +841,7 @@ mod mac {
     use objc2::rc::Retained;
     use objc2::{MainThreadMarker, Message};
     use objc2::runtime::{AnyClass, NSObjectProtocol};
-    use objc2_app_kit::{NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
+    use objc2_app_kit::{NSTitlebarSeparatorStyle, NSView, NSWindow, NSWindowButton, NSWindowStyleMask, NSWindowTitleVisibility};
     use objc2_foundation::{NSClassFromString, NSPoint, NSProcessInfo, NSString, NSUserDefaults};
 
     static VIEW: AtomicPtr<std::ffi::c_void> = AtomicPtr::new(std::ptr::null_mut());
@@ -867,6 +876,7 @@ mod mac {
             set_mask(&window, mask & !NSWindowStyleMask::FullSizeContentView);
             window.setTitlebarAppearsTransparent(false);
             window.setTitleVisibility(NSWindowTitleVisibility::Visible);
+            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Automatic);
             return true;
         }
         if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
@@ -877,6 +887,10 @@ mod mac {
         if !window.titlebarAppearsTransparent() {
             window.setTitlebarAppearsTransparent(true);
             window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+        }
+        // Older macOS draws a line under the strip of its own (#655).
+        if macos_major() < 26 && window.titlebarSeparatorStyle() != NSTitlebarSeparatorStyle::None {
+            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::None);
         }
         let Some(close) = window.standardWindowButton(NSWindowButton::CloseButton) else { return false };
         // The lights' widget, the buttons' bar, what holds the bar, and what holds that.
@@ -901,12 +915,32 @@ mod mac {
             // through the app's top row (#383).
             return move_lights(&holder, dx, down);
         }
-        // The buttons' bar and what holds it, moved as one: the buttons' highlight while
-        // the pointer is over them moves with them. Moving the buttons inside it left
-        // that where it was (winit#4466).
-        let o = holder.frame().origin;
-        let dy = if frame_view.isFlipped() { down } else { -down };
-        holder.setFrameOrigin(NSPoint::new(o.x + dx, o.y + dy));
+        // Older macOS keeps the buttons in their bar. The container holding the bar stays
+        // pinned to the window's top edge and is made as tall as the lights need to sit at
+        // `center_y`, and the buttons move within it. Moving the container down into the
+        // window instead showed its top edge as a bright hairline with a gap above it
+        // (#655, the same as #383 on Tahoe). Where the pointer highlights the buttons may
+        // still follow their default spot (winit#4466).
+        let mut buttons = vec![close.clone()];
+        buttons.extend([NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton].into_iter().filter_map(|b| window.standardWindowButton(b)));
+        let flipped = frame_view.isFlipped();
+        let bar_height = (center_y * 2.0).max(close.frame().size.height);
+        let mut rect = holder.frame();
+        rect.size.height = bar_height;
+        rect.origin.y = if flipped { 0.0 } else { height - bar_height };
+        holder.setFrame(rect);
+        let mut inner = bar.frame();
+        inner.origin.y = 0.0;
+        inner.size.height = bar_height;
+        bar.setFrame(inner);
+        for button in &buttons {
+            let f = button.frame();
+            // Down counts from the top; the frame's y runs whichever way the bar's own
+            // coordinates do.
+            let top = center_y - f.size.height / 2.0;
+            let y = if bar.isFlipped() { top } else { bar_height - f.size.height - top };
+            button.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
+        }
         true
     }
 

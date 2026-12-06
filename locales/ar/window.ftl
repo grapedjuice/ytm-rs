@@ -56,6 +56,7 @@ window-keyboard-volume-down = خفض مستوى الصوت
 widget-pin-playlist = تثبيت قائمة التشغيل
 widget-unpin-playlist = إلغاء تثبيت قائمة التشغيل
 widget-show-in-folder = إظهار في المجلد
+widget-delete-download = حذف من مجلد التنزيلات
 palette-pages = الصفحات
 palette-actions = الإجراءات
 palette-title = لوحة الأوامر

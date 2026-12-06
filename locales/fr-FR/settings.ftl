@@ -165,7 +165,7 @@ settings-0-db = 0 dB
 ## Speed and effects
 
 settings-playback-speed = Vitesse et effets
-settings-playback-speed-desc = Lisez les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage de ytm-rs.
+settings-playback-speed-desc = Lit les titres plus vite ou plus lentement, dans une autre tonalité ou avec de la réverbération, aussi depuis un bouton de la barre de lecture. Les paroles restent synchronisées. Revient à la normale à chaque démarrage de ytm-rs.
 settings-speed = Vitesse
 settings-keep-pitch = Garder la hauteur
 settings-keep-pitch-desc = Plus vite ou plus lentement sans monter ni descendre. Désactivé, la hauteur suit la vitesse, comme un disque.
@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm vous a déconnecté. Reconnectez-le dans Pa
 settings-disconnect = Déconnecter
 settings-connect = Connecter
 settings-listenbrainz-connected = Les écoutes sont envoyées au profil de { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Les écoutes sont envoyées au profil de { $name } sur { $server }.
 settings-listenbrainz-desc = Envoyez vos écoutes à votre profil ListenBrainz.
 settings-user-token = Jeton utilisateur
 settings-listenbrainz-token-hint = Collez votre jeton ListenBrainz
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Obtenez votre jeton sur listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = collez d’abord votre jeton utilisateur
 settings-listenbrainz-token-refused = ListenBrainz n’a pas accepté ce jeton
+settings-listenbrainz-server = Serveur
+settings-listenbrainz-server-hint = Laissez vide pour ListenBrainz, ou collez l’adresse API d’un autre serveur
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = le serveur doit être une adresse web, comme https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = cette adresse de serveur ne répond pas comme l’API ListenBrainz
 
 ## Language
 

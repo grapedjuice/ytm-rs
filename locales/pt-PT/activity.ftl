@@ -28,6 +28,7 @@ status-uploading = A enviar faixas: { $count }…
 status-liking = A marcar «Gosto» em músicas: { $count }…
 status-downloading = A transferir «{ $title }»
 status-downloaded = «{ $title }» transferida
+status-deleted = «{ $title }» eliminado
 status-playlist-loading = Esta lista de reprodução ainda está a carregar. Tente novamente daqui a pouco.
 status-playlist-reload = O YouTube Music não informou a posição das faixas. Recarregue a lista de reprodução e tente de novo.
 status-queue-changed = A fila mudou. Não é possível desfazer.

@@ -49,6 +49,7 @@ window-keyboard-volume-down = Sesi kıs
 widget-pin-playlist = Oynatma listesini sabitle
 widget-unpin-playlist = Çalma listesinin sabitlemesini kaldır
 widget-show-in-folder = Klasörde göster
+widget-delete-download = İndirilenler klasöründen sil
 palette-pages = Sayfalar
 palette-actions = Eylemler
 palette-title = Komut paleti

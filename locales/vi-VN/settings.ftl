@@ -359,6 +359,8 @@ settings-lastfm-signed-out = Last.fm đã đăng xuất bạn. Hãy kết nối 
 settings-disconnect = Ngắt kết nối
 settings-connect = Kết nối
 settings-listenbrainz-connected = Gửi những gì bạn chơi tới hồ sơ của { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Đang gửi nội dung bạn phát tới hồ sơ của { $name } trên { $server }.
 settings-listenbrainz-desc = Gửi nội dung bạn chơi tới hồ sơ ListenBrainz của bạn.
 settings-user-token = Mã thông báo của người dùng
 settings-listenbrainz-token-hint = Dán mã thông báo người dùng ListenBrainz của bạn
@@ -366,6 +368,12 @@ settings-listenbrainz-token-link = Nhận mã thông báo của bạn trên list
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = hãy dán mã thông báo người dùng trước
 settings-listenbrainz-token-refused = ListenBrainz không chấp nhận mã thông báo đó
+settings-listenbrainz-server = Máy chủ
+settings-listenbrainz-server-hint = Để trống cho ListenBrainz, hoặc dán địa chỉ API của máy chủ khác
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = máy chủ phải là địa chỉ web, ví dụ https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = địa chỉ máy chủ đó không phản hồi như API ListenBrainz
 
 ## Language
 

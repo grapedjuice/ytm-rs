@@ -78,7 +78,10 @@ pub fn wgpu_options() -> eframe::egui_wgpu::WgpuConfiguration {
     let device = setup.device_descriptor.clone();
     setup.device_descriptor = std::sync::Arc::new(move |adapter| wgpu::DeviceDescriptor { memory_hints: wgpu::MemoryHints::MemoryUsage, ..device(adapter) });
     eframe::egui_wgpu::WgpuConfiguration {
-        surface: eframe::egui_wgpu::SurfaceConfig::LOW_LATENCY,
+        surface: eframe::egui_wgpu::SurfaceConfig {
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: Some(1),
+        },
         wgpu_setup: eframe::egui_wgpu::WgpuSetup::CreateNew(setup),
         ..Default::default()
     }

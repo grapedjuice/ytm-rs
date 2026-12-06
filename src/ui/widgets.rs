@@ -838,29 +838,62 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
     // While it loads, the loader wakes the UI once it's ready.
     let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), Vec2::splat(r * 2.0)) else { return };
     let uv = t.square_uv();
-    let (uc, uh) = (uv.center(), uv.width() / 2.0);
-    let mut mesh = egui::Mesh::with_texture(texture.id);
-    mesh.vertices.push(egui::epaint::Vertex { pos: center, uv: uc, color: tint });
+    let (uc, uh, vh) = (uv.center(), uv.width() / 2.0, uv.height() / 2.0);
     let ppp = ui.ctx().pixels_per_point();
     // Enough sides that a big disc doesn't show them, and an edge that fades over about
     // a pixel: a mesh isn't antialiased, so a hard edge shows as steps.
     let n = ((r * ppp * 0.75) as u32).clamp(96, 480);
-    let feather = 1.0 / ppp;
-    let (inner, outer) = (|i: u32| 1 + 2 * i, |i: u32| 2 + 2 * i);
-    for i in 0..=n {
-        let a = i as f32 / n as f32 * std::f32::consts::TAU;
-        let (s, c) = a.sin_cos();
-        let (sr, cr) = (a - angle).sin_cos();
-        let rim = uc + vec2(cr * uh, sr * uv.height() / 2.0);
-        mesh.vertices.push(egui::epaint::Vertex { pos: center + vec2(c, s) * (r - feather / 2.0), uv: rim, color: tint });
-        mesh.vertices.push(egui::epaint::Vertex { pos: center + vec2(c, s) * (r + feather / 2.0), uv: rim, color: Color32::TRANSPARENT });
-        if i > 0 {
-            let p = i - 1;
-            mesh.add_triangle(0, inner(p), inner(i));
-            mesh.add_triangle(inner(p), outer(p), inner(i));
-            mesh.add_triangle(outer(p), outer(i), inner(i));
-        }
+
+    // Cache the unit-circle trig table and triangle indices so rotating frames avoid ~960
+    // sin_cos() calls and index-buffer generation every frame.
+    struct UnitDisc {
+        n: u32,
+        ring: Vec<(f32, f32)>,
+        indices: Vec<u32>,
     }
+    thread_local! {
+        static UNIT_DISC: std::cell::RefCell<Option<UnitDisc>> = const { std::cell::RefCell::new(None) };
+    }
+    let feather = 1.0 / ppp;
+    let r_in = r - feather / 2.0;
+    let r_out = r + feather / 2.0;
+    let (sa, ca) = angle.sin_cos();
+
+    let mesh = UNIT_DISC.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let unit = match slot.as_ref().filter(|u| u.n == n) {
+            Some(_) => slot.as_ref().unwrap(),
+            None => {
+                let mut ring = Vec::with_capacity(n as usize + 1);
+                let mut indices = Vec::with_capacity(n as usize * 9);
+                let (inner, outer) = (|i: u32| 1 + 2 * i, |i: u32| 2 + 2 * i);
+                for i in 0..=n {
+                    let a = i as f32 / n as f32 * std::f32::consts::TAU;
+                    let (s, c) = a.sin_cos();
+                    ring.push((c, s));
+                    if i > 0 {
+                        let p = i - 1;
+                        indices.extend_from_slice(&[0, inner(p), inner(i), inner(p), outer(p), inner(i), outer(p), outer(i), inner(i)]);
+                    }
+                }
+                *slot = Some(UnitDisc { n, ring, indices });
+                slot.as_ref().unwrap()
+            }
+        };
+        let mut mesh = egui::Mesh::with_texture(texture.id);
+        mesh.vertices.reserve(1 + unit.ring.len() * 2);
+        mesh.vertices.push(egui::epaint::Vertex { pos: center, uv: uc, color: tint });
+        for &(c, s) in &unit.ring {
+            // cos(a - angle) = c*ca + s*sa, sin(a - angle) = s*ca - c*sa
+            let cr = c * ca + s * sa;
+            let sr = s * ca - c * sa;
+            let rim = uc + vec2(cr * uh, sr * vh);
+            mesh.vertices.push(egui::epaint::Vertex { pos: center + vec2(c, s) * r_in, uv: rim, color: tint });
+            mesh.vertices.push(egui::epaint::Vertex { pos: center + vec2(c, s) * r_out, uv: rim, color: Color32::TRANSPARENT });
+        }
+        mesh.indices.clone_from(&unit.indices);
+        mesh
+    });
     ui.painter().add(egui::Shape::mesh(mesh));
 }
 

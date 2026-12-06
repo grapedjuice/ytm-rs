@@ -929,3 +929,515 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
     }
 }
+
+// ------------------------------------------------------------------ 3D spinning vinyl
+
+const VINYL_VERTEX: &str = r#"
+void main() {
+  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
+  gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
+}
+"#;
+
+const VINYL_FRAGMENT: &str = r#"
+precision highp float;
+uniform vec2 u_center;
+uniform float u_radius;
+uniform float u_angle;
+uniform float u_cover;
+uniform float u_alpha;
+uniform float u_overlay;
+uniform float u_ridges;
+uniform float u_refraction;
+#if NEW_SHADER_INTERFACE
+out vec4 frag_color;
+#define FRAG frag_color
+#else
+#define FRAG gl_FragColor
+#endif
+
+void main() {
+  vec2 dxy = (gl_FragCoord.xy - u_center) / max(u_radius, 1.0);
+  // Flip Y so top-left lighting matches egui's top-down screen coordinates.
+  dxy.y = -dxy.y;
+  float r = length(dxy);
+  float px = 1.0 / max(u_radius, 1.0);
+  float disc_mask = 1.0 - smoothstep(1.0 - 1.5 * px, 1.0 + 0.5 * px, r);
+  if (disc_mask <= 0.001) {
+    FRAG = vec4(0.0);
+    return;
+  }
+  if (u_overlay > 0.5 && r > u_cover + 1.5 * px) {
+    FRAG = vec4(0.0);
+    return;
+  }
+
+  float phi = atan(dxy.y, dxy.x);
+  float rot_phi = phi - u_angle;
+  vec2 radial = dxy / max(r, 1e-4);
+  vec2 tangent = vec2(-radial.y, radial.x);
+
+  float rim_in = 0.958;
+  float dead_out = mix(min(u_cover + 0.055, rim_in - 0.05), min(u_cover + 0.010, rim_in - 0.03), smoothstep(0.35, 0.70, u_cover));
+  float outer_groove = smoothstep(dead_out - 0.006, dead_out + 0.008, r)
+    * (1.0 - smoothstep(rim_in - 0.008, rim_in + 0.006, r));
+  float inner_groove = smoothstep(0.06, 0.14, r) * (1.0 - smoothstep(u_cover - 1.5 * px, u_cover + 0.5 * px, r));
+  float groove_mask = (u_overlay > 0.5) ? inner_groove : outer_groove;
+  float rim_mask = smoothstep(rim_in - 0.006, rim_in + 0.008, r);
+
+  // Separate track bands across the vinyl with smooth divider rings.
+  float tb = clamp((r - 0.10) / max(rim_in - 0.10, 0.01), 0.0, 1.0);
+  float g1 = 1.0 - 0.85 * exp(-pow((tb - 0.24) / 0.013, 2.0));
+  float g2 = 1.0 - 0.85 * exp(-pow((tb - 0.48) / 0.013, 2.0));
+  float g3 = 1.0 - 0.85 * exp(-pow((tb - 0.72) / 0.013, 2.0));
+  float g4 = 1.0 - 0.85 * exp(-pow((tb - 0.90) / 0.013, 2.0));
+  float track_env = g1 * g2 * g3 * g4;
+
+  // Macro 3D ridges + screen-derivative band-limited micro-grooves to prevent moire aliasing.
+#if NEW_SHADER_INTERFACE
+  float dr = max(fwidth(r), px);
+#else
+  float dr = px;
+#endif
+  float dphi = px / max(r, 0.04);
+  float ang5 = 1.0 - smoothstep(0.20, 0.42, dphi * 5.0 * 0.15915494);
+  float ang9 = 1.0 - smoothstep(0.20, 0.42, dphi * 9.0 * 0.15915494);
+  float ang11 = 1.0 - smoothstep(0.20, 0.42, dphi * 11.0 * 0.15915494);
+
+  float warp = 0.26 * sin(rot_phi * 2.0 + r * 11.0)
+    + 0.16 * sin(rot_phi * 5.0 - r * 19.0) * ang5
+    + 0.08 * cos(rot_phi * 9.0 + r * 31.0) * ang9;
+  float phase_macro = (r * 44.0 + rot_phi * 0.15915494) * 6.2831853 + warp;
+  float fade_macro = 1.0 - smoothstep(0.26, 0.52, dr * 44.0);
+  float micro_cycles = clamp(u_radius * 0.19, 58.0, 140.0);
+  float fade_micro = 1.0 - smoothstep(0.22, 0.45, dr * micro_cycles);
+  float phase_micro = (r * micro_cycles + rot_phi * 0.31830989) * 6.2831853 + warp * 0.5;
+
+  float h_macro = 0.5 + 0.5 * sin(phase_macro) * fade_macro;
+  float slope_macro = cos(phase_macro) * fade_macro;
+  float slope_micro = cos(phase_micro) * fade_micro;
+  float ridge_slope = (slope_macro * 0.70 + slope_micro * 0.32) * track_env * u_ridges;
+
+  // Outer black rim bevel profile: inner step into the grooves and rounded outer lip.
+  float rim_t = clamp((r - rim_in) / (1.0 - rim_in), 0.0, 1.0);
+  float rim_slope = smoothstep(0.35, 0.95, rim_t) * 0.88
+    - sin(clamp(rim_t / 0.24, 0.0, 1.0) * 3.14159265) * 0.44;
+
+  // Lead-out spiral shimmer in the narrow band around the cover art.
+  float fade_dead = 1.0 - smoothstep(0.24, 0.48, dr * 26.0);
+  float dead_mask = smoothstep(u_cover - 0.004, u_cover + 0.008, r) * (1.0 - outer_groove) * (1.0 - rim_mask);
+  float dead_slope = cos((r * 26.0 + rot_phi * 0.15915494) * 6.2831853) * 0.14 * dead_mask * fade_dead * u_ridges;
+
+  float grain = 0.048 * u_ridges * (
+    cos(rot_phi * 5.0 + r * 22.0) * ang5
+    + 0.55 * cos(rot_phi * 11.0 - r * 36.0) * ang11
+  );
+  float total_radial = mix(rim_slope, ridge_slope * 0.48 + (r - 0.58) * 0.06, groove_mask) + dead_slope;
+  vec3 N = normalize(vec3(radial * total_radial + tangent * (grain * groove_mask), 1.0));
+
+  vec3 L1 = normalize(vec3(-0.56, -0.62, 0.55));
+  vec3 L2 = normalize(vec3(0.56, 0.62, 0.48));
+  vec3 V = vec3(0.0, 0.0, 1.0);
+  vec3 H1 = normalize(L1 + V);
+  vec3 H2 = normalize(L2 + V);
+
+  // Anisotropic bow-tie specular cones across the grooved vinyl.
+  vec2 axis1 = normalize(vec2(-0.56, -0.62));
+  float aniso = abs(dot(radial, axis1));
+  float bow_broad = pow(aniso, 3.0);
+  float bow_tight = pow(aniso, 11.0);
+  float shimmer = 0.72
+    + 0.18 * sin(rot_phi * 4.0 + r * 15.0) * ang5
+    + 0.20 * pow(0.5 + 0.5 * cos(rot_phi * 11.0 - r * 24.0), 3.0) * ang11;
+
+  float spec1 = pow(max(dot(N, H1), 0.0), 20.0);
+  float spec2 = pow(max(dot(N, H2), 0.0), 16.0);
+  float crisp = pow(max(dot(N, H1), 0.0), 40.0);
+
+  float shine = (bow_broad * 0.24 + bow_tight * 0.48) * shimmer * (0.35 + 0.65 * spec1)
+    + spec1 * 0.28 + spec2 * 0.16 + crisp * 0.34;
+
+  // Grating refraction: spectral rainbow bands that shift across the 3D ridges while rotating.
+  float grate = dot(radial, axis1) * 2.1
+    + r * 4.8
+    + 0.42 * sin(rot_phi * 3.0 + r * 11.0)
+    + 0.20 * cos(rot_phi * 7.0 - r * 18.0)
+    + ridge_slope * 0.30;
+  vec3 prism = 0.5 + 0.5 * cos(6.2831853 * (grate + vec3(0.0, 0.33, 0.67)));
+  float refract_env = groove_mask * (0.28 + 0.72 * track_env) * (bow_broad * 0.55 + bow_tight * 0.45) * (0.45 + 0.55 * spec1);
+
+  if (u_overlay > 0.5) {
+    // Embossed 3D groove troughs + rotating specular shine & rainbow refraction over the cover art.
+    float trough_dim = (1.0 - h_macro) * 0.11 * groove_mask * track_env * u_ridges;
+    float shine_scale = mix(0.06, 0.26, u_ridges);
+    vec3 highlight = (vec3(0.92, 0.95, 1.0) * shine * shine_scale + prism * refract_env * (0.24 * u_refraction)) * groove_mask;
+    float a = clamp(trough_dim, 0.0, 0.25) * u_alpha;
+    FRAG = vec4(highlight * u_alpha, a);
+    return;
+  }
+
+  float ndotl1 = max(dot(N, L1), 0.0);
+  float ndotl2 = max(dot(N, L2), 0.0);
+  float ao = mix(1.0, mix(1.0, 0.68 + 0.32 * h_macro * track_env, u_ridges), groove_mask);
+
+  vec3 base = vec3(0.018, 0.018, 0.023) * ao
+    + vec3(0.036, 0.038, 0.045) * (ndotl1 * 0.85 + ndotl2 * 0.35) * ao;
+  // Deep glossy black outer rim.
+  base = mix(base, vec3(0.010, 0.010, 0.013), rim_mask);
+
+  float rim_glint = rim_mask * (pow(max(dot(N, H1), 0.0), 34.0) * 0.36 + pow(max(dot(N, H2), 0.0), 26.0) * 0.18);
+  float label_shadow = mix(0.62, 1.0, smoothstep(u_cover, u_cover + 0.016, r));
+
+  vec3 color = base * label_shadow
+    + vec3(0.92, 0.95, 1.0) * (shine * (1.0 - 0.85 * rim_mask) + rim_glint)
+    + prism * refract_env * (0.42 * u_refraction);
+  color = clamp(color, 0.0, 1.0);
+
+  float a = disc_mask * u_alpha;
+  FRAG = vec4(color * a, a);
+}
+"#;
+
+const VINYL_WGSL: &str = r#"
+struct VinylU {
+  center: vec2<f32>,
+  radius: f32,
+  angle: f32,
+  cover: f32,
+  alpha: f32,
+  overlay: f32,
+  ridges: f32,
+  refraction: f32,
+  pad0: f32,
+  pad1: f32,
+  pad2: f32,
+};
+@group(0) @binding(0) var<uniform> u: VinylU;
+
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
+  let p = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
+  return vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+}
+
+@fragment
+fn fs_main(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+  let dxy = (pos.xy - u.center) / max(u.radius, 1.0);
+  let r = length(dxy);
+  let px = 1.0 / max(u.radius, 1.0);
+  let disc_mask = 1.0 - smoothstep(1.0 - 1.5 * px, 1.0 + 0.5 * px, r);
+  if (disc_mask <= 0.001) {
+    return vec4<f32>(0.0);
+  }
+  if (u.overlay > 0.5 && r > u.cover + 1.5 * px) {
+    return vec4<f32>(0.0);
+  }
+
+  let phi = atan2(dxy.y, dxy.x);
+  let rot_phi = phi - u.angle;
+  let radial = dxy / max(r, 1e-4);
+  let tangent = vec2<f32>(-radial.y, radial.x);
+
+  let rim_in = 0.958;
+  let dead_out = mix(min(u.cover + 0.055, rim_in - 0.05), min(u.cover + 0.010, rim_in - 0.03), smoothstep(0.35, 0.70, u.cover));
+  let outer_groove = smoothstep(dead_out - 0.006, dead_out + 0.008, r)
+    * (1.0 - smoothstep(rim_in - 0.008, rim_in + 0.006, r));
+  let inner_groove = smoothstep(0.06, 0.14, r) * (1.0 - smoothstep(u.cover - 1.5 * px, u.cover + 0.5 * px, r));
+  var groove_mask = outer_groove;
+  if (u.overlay > 0.5) {
+    groove_mask = inner_groove;
+  }
+  let rim_mask = smoothstep(rim_in - 0.006, rim_in + 0.008, r);
+
+  let tb = clamp((r - 0.10) / max(rim_in - 0.10, 0.01), 0.0, 1.0);
+  let g1 = 1.0 - 0.85 * exp(-pow((tb - 0.24) / 0.013, 2.0));
+  let g2 = 1.0 - 0.85 * exp(-pow((tb - 0.48) / 0.013, 2.0));
+  let g3 = 1.0 - 0.85 * exp(-pow((tb - 0.72) / 0.013, 2.0));
+  let g4 = 1.0 - 0.85 * exp(-pow((tb - 0.90) / 0.013, 2.0));
+  let track_env = g1 * g2 * g3 * g4;
+
+  let dr = max(fwidth(r), px);
+  let dphi = px / max(r, 0.04);
+  let ang5 = 1.0 - smoothstep(0.20, 0.42, dphi * 5.0 * 0.15915494);
+  let ang9 = 1.0 - smoothstep(0.20, 0.42, dphi * 9.0 * 0.15915494);
+  let ang11 = 1.0 - smoothstep(0.20, 0.42, dphi * 11.0 * 0.15915494);
+
+  let warp = 0.26 * sin(rot_phi * 2.0 + r * 11.0)
+    + 0.16 * sin(rot_phi * 5.0 - r * 19.0) * ang5
+    + 0.08 * cos(rot_phi * 9.0 + r * 31.0) * ang9;
+  let phase_macro = (r * 44.0 + rot_phi * 0.15915494) * 6.2831853 + warp;
+  let fade_macro = 1.0 - smoothstep(0.26, 0.52, dr * 44.0);
+  let micro_cycles = clamp(u.radius * 0.19, 58.0, 140.0);
+  let fade_micro = 1.0 - smoothstep(0.22, 0.45, dr * micro_cycles);
+  let phase_micro = (r * micro_cycles + rot_phi * 0.31830989) * 6.2831853 + warp * 0.5;
+
+  let h_macro = 0.5 + 0.5 * sin(phase_macro) * fade_macro;
+  let slope_macro = cos(phase_macro) * fade_macro;
+  let slope_micro = cos(phase_micro) * fade_micro;
+  let ridge_slope = (slope_macro * 0.70 + slope_micro * 0.32) * track_env * u.ridges;
+
+  let rim_t = clamp((r - rim_in) / (1.0 - rim_in), 0.0, 1.0);
+  let rim_slope = smoothstep(0.35, 0.95, rim_t) * 0.88
+    - sin(clamp(rim_t / 0.24, 0.0, 1.0) * 3.14159265) * 0.44;
+
+  let fade_dead = 1.0 - smoothstep(0.24, 0.48, dr * 26.0);
+  let dead_mask = smoothstep(u.cover - 0.004, u.cover + 0.008, r) * (1.0 - outer_groove) * (1.0 - rim_mask);
+  let dead_slope = cos((r * 26.0 + rot_phi * 0.15915494) * 6.2831853) * 0.14 * dead_mask * fade_dead * u.ridges;
+
+  let grain = 0.048 * u.ridges * (
+    cos(rot_phi * 5.0 + r * 22.0) * ang5
+    + 0.55 * cos(rot_phi * 11.0 - r * 36.0) * ang11
+  );
+  let total_radial = mix(rim_slope, ridge_slope * 0.48 + (r - 0.58) * 0.06, groove_mask) + dead_slope;
+  let N = normalize(vec3<f32>(radial * total_radial + tangent * (grain * groove_mask), 1.0));
+
+  let L1 = normalize(vec3<f32>(-0.56, -0.62, 0.55));
+  let L2 = normalize(vec3<f32>(0.56, 0.62, 0.48));
+  let V = vec3<f32>(0.0, 0.0, 1.0);
+  let H1 = normalize(L1 + V);
+  let H2 = normalize(L2 + V);
+
+  let axis1 = normalize(vec2<f32>(-0.56, -0.62));
+  let aniso = abs(dot(radial, axis1));
+  let bow_broad = pow(aniso, 3.0);
+  let bow_tight = pow(aniso, 11.0);
+  let shimmer = 0.72
+    + 0.18 * sin(rot_phi * 4.0 + r * 15.0) * ang5
+    + 0.20 * pow(0.5 + 0.5 * cos(rot_phi * 11.0 - r * 24.0), 3.0) * ang11;
+
+  let spec1 = pow(max(dot(N, H1), 0.0), 20.0);
+  let spec2 = pow(max(dot(N, H2), 0.0), 16.0);
+  let crisp = pow(max(dot(N, H1), 0.0), 40.0);
+
+  let shine = (bow_broad * 0.24 + bow_tight * 0.48) * shimmer * (0.35 + 0.65 * spec1)
+    + spec1 * 0.28 + spec2 * 0.16 + crisp * 0.34;
+
+  let grate = dot(radial, axis1) * 2.1
+    + r * 4.8
+    + 0.42 * sin(rot_phi * 3.0 + r * 11.0)
+    + 0.20 * cos(rot_phi * 7.0 - r * 18.0)
+    + ridge_slope * 0.30;
+  let prism = 0.5 + 0.5 * cos(6.2831853 * (grate + vec3<f32>(0.0, 0.33, 0.67)));
+  let refract_env = groove_mask * (0.28 + 0.72 * track_env) * (bow_broad * 0.55 + bow_tight * 0.45) * (0.45 + 0.55 * spec1);
+
+  if (u.overlay > 0.5) {
+    let trough_dim = (1.0 - h_macro) * 0.11 * groove_mask * track_env * u.ridges;
+    let shine_scale = mix(0.06, 0.26, u.ridges);
+    let highlight = (vec3<f32>(0.92, 0.95, 1.0) * shine * shine_scale + prism * refract_env * (0.24 * u.refraction)) * groove_mask;
+    let a = clamp(trough_dim, 0.0, 0.25) * u.alpha;
+    return vec4<f32>(highlight * u.alpha, a);
+  }
+
+  let ndotl1 = max(dot(N, L1), 0.0);
+  let ndotl2 = max(dot(N, L2), 0.0);
+  let ao = mix(1.0, mix(1.0, 0.68 + 0.32 * h_macro * track_env, u.ridges), groove_mask);
+
+  var base = vec3<f32>(0.018, 0.018, 0.023) * ao
+    + vec3<f32>(0.036, 0.038, 0.045) * (ndotl1 * 0.85 + ndotl2 * 0.35) * ao;
+  base = mix(base, vec3<f32>(0.010, 0.010, 0.013), rim_mask);
+
+  let rim_glint = rim_mask * (pow(max(dot(N, H1), 0.0), 34.0) * 0.36 + pow(max(dot(N, H2), 0.0), 26.0) * 0.18);
+  let label_shadow = mix(0.62, 1.0, smoothstep(u.cover, u.cover + 0.016, r));
+
+  var color = base * label_shadow
+    + vec3<f32>(0.92, 0.95, 1.0) * (shine * (1.0 - 0.85 * rim_mask) + rim_glint)
+    + prism * refract_env * (0.42 * u.refraction);
+  color = clamp(color, vec3<f32>(0.0), vec3<f32>(1.0));
+
+  let a = disc_mask * u.alpha;
+  return vec4<f32>(color * a, a);
+}
+"#;
+
+#[derive(Clone, Copy)]
+pub struct VinylParams {
+    pub center: egui::Pos2,
+    pub radius: f32,
+    pub angle: f32,
+    pub cover_frac: f32,
+    pub alpha: f32,
+    pub overlay: bool,
+    pub ridges: f32,
+    pub refraction: f32,
+}
+
+struct VinylGl {
+    program: glow::Program,
+    vao: glow::VertexArray,
+    /// u_center, u_radius, u_angle, u_cover, u_alpha, u_overlay, u_ridges, u_refraction.
+    loc: [Option<glow::UniformLocation>; 8],
+}
+
+static VINYL_GL: OnceLock<Mutex<Option<VinylGl>>> = OnceLock::new();
+static VINYL_WGPU: AtomicBool = AtomicBool::new(false);
+
+struct WgpuVinyl {
+    pipeline: wgpu::RenderPipeline,
+    draws: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    next: usize,
+}
+
+struct WgpuVinylPaint {
+    p: VinylParams,
+    draw: std::sync::atomic::AtomicUsize,
+}
+
+impl eframe::egui_wgpu::CallbackTrait for WgpuVinylPaint {
+    fn prepare(
+        &self,
+        _device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        screen: &eframe::egui_wgpu::ScreenDescriptor,
+        _encoder: &mut wgpu::CommandEncoder,
+        resources: &mut eframe::egui_wgpu::CallbackResources,
+    ) -> Vec<wgpu::CommandBuffer> {
+        let Some(s) = resources.get_mut::<WgpuVinyl>() else { return Vec::new() };
+        let ppp = screen.pixels_per_point;
+        let overlay = if self.p.overlay { 1.0 } else { 0.0 };
+        let u = [self.p.center.x * ppp, self.p.center.y * ppp, self.p.radius * ppp, self.p.angle, self.p.cover_frac, self.p.alpha, overlay, self.p.ridges, self.p.refraction, 0.0, 0.0, 0.0];
+        let draw = s.next;
+        s.next = (s.next + 1) % s.draws.len();
+        self.draw.store(draw, Ordering::Relaxed);
+        queue.write_buffer(&s.draws[draw].0, 0, &u.iter().flat_map(|f| f.to_ne_bytes()).collect::<Vec<u8>>());
+        Vec::new()
+    }
+
+    fn paint(&self, _info: egui::PaintCallbackInfo, pass: &mut wgpu::RenderPass<'static>, resources: &eframe::egui_wgpu::CallbackResources) {
+        let Some(s) = resources.get::<WgpuVinyl>() else { return };
+        pass.set_pipeline(&s.pipeline);
+        pass.set_bind_group(0, &s.draws[self.draw.load(Ordering::Relaxed)].1, &[]);
+        pass.draw(0..3, 0..1);
+    }
+}
+
+pub fn install_vinyl(gl: &glow::Context) {
+    let version = eframe::egui_glow::ShaderVersion::get(gl);
+    let header = format!("{}\n#define NEW_SHADER_INTERFACE {}\n", version.version_declaration(), version.is_new_shader_interface() as i32);
+    let made = unsafe {
+        (|| -> anyhow::Result<VinylGl> {
+            let p = gl.create_program().map_err(anyhow::Error::msg)?;
+            let mut shaders = Vec::new();
+            for (kind, src) in [(glow::VERTEX_SHADER, format!("{header}{VINYL_VERTEX}")), (glow::FRAGMENT_SHADER, format!("{header}{VINYL_FRAGMENT}"))] {
+                let s = gl.create_shader(kind).map_err(anyhow::Error::msg)?;
+                gl.shader_source(s, &src);
+                gl.compile_shader(s);
+                anyhow::ensure!(gl.get_shader_compile_status(s), "vinyl shader: {}", gl.get_shader_info_log(s));
+                gl.attach_shader(p, s);
+                shaders.push(s);
+            }
+            gl.link_program(p);
+            anyhow::ensure!(gl.get_program_link_status(p), "vinyl link: {}", gl.get_program_info_log(p));
+            for s in shaders {
+                gl.detach_shader(p, s);
+                gl.delete_shader(s);
+            }
+            let vao = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
+            let loc = ["u_center", "u_radius", "u_angle", "u_cover", "u_alpha", "u_overlay", "u_ridges", "u_refraction"].map(|n| gl.get_uniform_location(p, n));
+            Ok(VinylGl { program: p, vao, loc })
+        })()
+    };
+    match made {
+        Ok(v) => {
+            let _ = VINYL_GL.set(Mutex::new(Some(v)));
+        }
+        Err(e) => log::warn!("vinyl shader unavailable: {e:#}"),
+    }
+}
+
+pub fn install_vinyl_wgpu(rs: &eframe::egui_wgpu::RenderState) {
+    let device = &rs.device;
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("vinyl"), source: wgpu::ShaderSource::Wgsl(VINYL_WGSL.into()) });
+    let layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("vinyl"),
+        entries: &[wgpu::BindGroupLayoutEntry {
+            binding: 0,
+            visibility: wgpu::ShaderStages::FRAGMENT,
+            ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
+            count: None,
+        }],
+    });
+    let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor { label: Some("vinyl"), bind_group_layouts: &[Some(&layout)], immediate_size: 0 });
+    let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("vinyl"),
+        layout: Some(&pipeline_layout),
+        vertex: wgpu::VertexState { module: &module, entry_point: Some("vs_main"), buffers: &[], compilation_options: Default::default() },
+        primitive: wgpu::PrimitiveState::default(),
+        depth_stencil: None,
+        multisample: wgpu::MultisampleState::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &module,
+            entry_point: Some("fs_main"),
+            targets: &[Some(wgpu::ColorTargetState { format: rs.target_format, blend: Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING), write_mask: wgpu::ColorWrites::ALL })],
+            compilation_options: Default::default(),
+        }),
+        multiview_mask: None,
+        cache: None,
+    });
+    let draws = (0..8)
+        .map(|_| {
+            let uniforms = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("vinyl uniforms"),
+                size: 48,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("vinyl"),
+                layout: &layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: uniforms.as_entire_binding() }],
+            });
+            (uniforms, group)
+        })
+        .collect();
+    rs.renderer.write().callback_resources.insert(WgpuVinyl { pipeline, draws, next: 0 });
+    VINYL_WGPU.store(true, Ordering::Relaxed);
+}
+
+pub fn destroy_vinyl(gl: &glow::Context) {
+    if let Some(v) = VINYL_GL.get().and_then(|v| v.lock().unwrap().take()) {
+        unsafe {
+            gl.delete_program(v.program);
+            gl.delete_vertex_array(v.vao);
+        }
+    }
+}
+
+/// Draw the 3D grooved vinyl disc with black outer rim, shine, and diffraction refraction.
+/// Returns `false` if no vinyl shader is available so the caller can fall back to strokes.
+pub fn paint_vinyl(painter: &egui::Painter, rect: egui::Rect, p: VinylParams) -> bool {
+    let clipped = rect.intersect(painter.clip_rect());
+    if !clipped.is_positive() {
+        return true;
+    }
+    if VINYL_WGPU.load(Ordering::Relaxed) {
+        painter.add(eframe::egui_wgpu::Callback::new_paint_callback(clipped, WgpuVinylPaint { p, draw: Default::default() }));
+        return true;
+    }
+    if !VINYL_GL.get().is_some_and(|v| v.lock().unwrap().is_some()) {
+        return false;
+    }
+    let cb = eframe::egui_glow::CallbackFn::new(move |info, painter| {
+        let gl = painter.gl();
+        let Some(lock) = VINYL_GL.get() else { return };
+        let guard = lock.lock().unwrap();
+        let Some(v) = guard.as_ref() else { return };
+        let ppp = info.pixels_per_point;
+        let sh = info.screen_size_px[1] as f32;
+        unsafe {
+            gl.use_program(Some(v.program));
+            gl.bind_vertex_array(Some(v.vao));
+            let [center, radius, angle, cover, alpha, overlay, ridges, refraction] = v.loc.each_ref();
+            gl.uniform_2_f32(center.as_ref(), p.center.x * ppp, sh - p.center.y * ppp);
+            gl.uniform_1_f32(radius.as_ref(), p.radius * ppp);
+            gl.uniform_1_f32(angle.as_ref(), p.angle);
+            gl.uniform_1_f32(cover.as_ref(), p.cover_frac);
+            gl.uniform_1_f32(alpha.as_ref(), p.alpha);
+            gl.uniform_1_f32(overlay.as_ref(), if p.overlay { 1.0 } else { 0.0 });
+            gl.uniform_1_f32(ridges.as_ref(), p.ridges);
+            gl.uniform_1_f32(refraction.as_ref(), p.refraction);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+        }
+    });
+    painter.add(egui::PaintCallback { rect: clipped, callback: Arc::new(cb) });
+    true
+}

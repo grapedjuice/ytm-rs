@@ -771,7 +771,10 @@ pub struct App {
     /// Selected theme (see `preset.rs`).
     theme_id: String,
     /// Preset whose chrome (glass, corner radius) is installed in the egui style.
-    chrome_applied: Option<String>,
+    chrome_applied: Option<(String, String)>,
+    /// Cached `download-progress` and `kept-downloaded` to avoid per-frame allocations.
+    download_progress_empty: bool,
+    kept_cache: Option<(bool, bool, Arc<Vec<String>>)>,
     /// Light or dark pages (the ytm-rs theme's; see `light_pages`).
     appearance: theme::Appearance,
     /// The theme's accent colour, the system's or the listener's own.
@@ -910,6 +913,8 @@ pub struct App {
     lyric_clock: lyric_prefs::Clock,
     /// Rotation of a "record" cover (radians); advances only while playing.
     record_angle: f64,
+    record_last: Option<std::time::Instant>,
+    vinyl: VinylPrefs,
 
     // account / misc
     logged_in: bool,
@@ -1328,6 +1333,8 @@ impl App {
             // The old "Classic theme" switch is the Classic theme now.
             theme_id: std::env::var("YTM_THEME").ok().or_else(|| get("default_theme").filter(|v| v == "1").map(|_| "classic".to_owned())).or_else(|| get("theme")).unwrap_or_else(|| crate::preset::DEFAULT_ID.to_owned()),
             chrome_applied: None,
+            download_progress_empty: false,
+            kept_cache: None,
             // Dev hook: YTM_APPEARANCE=light|dark|system tries a mode without saving it.
             appearance: theme::Appearance::from_key(&dev_var("YTM_APPEARANCE").map(str::to_owned).or_else(|| get("appearance")).unwrap_or_default()),
             accent_source: AccentSource::from_key(&get("custom_accent").unwrap_or_default()),
@@ -1417,6 +1424,8 @@ impl App {
             lyric_view: Default::default(),
             lyric_clock: Default::default(),
             record_angle: 0.0,
+            record_last: None,
+            vinyl: VinylPrefs::load(&get),
             logged_in,
             signing_in: Default::default(),
             transfer: transfer_handle,
@@ -2168,6 +2177,7 @@ impl eframe::App for App {
         // or X11), and would otherwise draw the whole window, background and glass included,
         // for every frame the player asks for. The player's bookkeeping is all in `logic`.
         if self.window_hidden {
+            self.record_last = None;
             return;
         }
         let screen = ctx.content_rect();
@@ -2191,28 +2201,45 @@ impl eframe::App for App {
         // The installed fonts arrived: the theme's can be loaded now. Not the first frame,
         // which is applying anyway and adds a texture loader.
         if self.chrome_applied.is_some() && theme::fonts_became_ready() {
-            self.chrome_applied = Some(String::new());
+            self.chrome_applied = Some((String::new(), String::new()));
         }
         // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
-        if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
+        let lyrics_look = self.lyric_prefs.look.as_deref().unwrap_or("");
+        if self.chrome_applied.as_ref().is_none_or(|(a, b)| *a != look.id || b != lyrics_look) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
             }
             theme::apply_chrome(&ctx, look, self.lyric_prefs.style(look));
-            self.chrome_applied = Some(chrome);
+            self.chrome_applied = Some((look.id.clone(), lyrics_look.to_owned()));
         }
         let accent = self.accent_color();
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("accent"), accent));
         // How far each album or playlist being downloaded has got, for its cover's veil.
-        let progress: Arc<Vec<(String, f32)>> = Arc::new(self.download_runs.iter().filter(|r| !r.title.is_empty()).map(|r| (r.key.clone(), r.done as f32 / r.total.max(1) as f32)).collect());
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("download-progress"), progress));
+        let has_downloads = self.download_runs.iter().any(|r| !r.title.is_empty());
+        if has_downloads || !self.download_progress_empty {
+            let progress: Arc<Vec<(String, f32)>> = Arc::new(self.download_runs.iter().filter(|r| !r.title.is_empty()).map(|r| (r.key.clone(), r.done as f32 / r.total.max(1) as f32)).collect());
+            self.download_progress_empty = !has_downloads;
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("download-progress"), progress));
+        }
         // The playlists kept downloaded, for the mark on their rows and cards.
-        let kept: Arc<Vec<String>> = Arc::new(match self.logged_in {
-            true => self.kept_downloaded.iter().cloned().chain(self.download_liked.then(|| lists::LIKED_MUSIC.to_owned())).collect(),
-            false => Vec::new(),
+        let kept_dirty = self.kept_cache.as_ref().is_none_or(|(logged, liked, cached)| {
+            if *logged != self.logged_in || *liked != self.download_liked {
+                return true;
+            }
+            if !self.logged_in {
+                return false;
+            }
+            let expected_len = self.kept_downloaded.len() + usize::from(self.download_liked);
+            cached.len() != expected_len || !self.kept_downloaded.iter().zip(cached.iter()).all(|(a, b)| a == b)
         });
-        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("kept-downloaded"), kept));
+        if kept_dirty {
+            let kept: Arc<Vec<String>> = Arc::new(match self.logged_in {
+                true => self.kept_downloaded.iter().cloned().chain(self.download_liked.then(|| lists::LIKED_MUSIC.to_owned())).collect(),
+                false => Vec::new(),
+            });
+            self.kept_cache = Some((self.logged_in, self.download_liked, kept.clone()));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique("kept-downloaded"), kept));
+        }
         // The file can change with nothing else going on here.
         if self.accent_source == AccentSource::File {
             ctx.request_repaint_after(Duration::from_secs(2));
@@ -2471,13 +2498,16 @@ impl eframe::App for App {
         if np > 0.001 {
             theme::set_mode(&ctx, false);
             nowplaying::overlay(self, &ctx, now);
-        } else if self.cover_clip.is_some() || self.video.is_some() {
-            // Now playing's closed, and its own cleanup only runs while it's drawn.
-            self.drop_cover_clip(now);
-            self.video = None;
-            self.video_frame = None;
-            self.glow = None;
-            self.restore_art();
+        } else {
+            self.record_last = None;
+            if self.cover_clip.is_some() || self.video.is_some() {
+                // Now playing's closed, and its own cleanup only runs while it's drawn.
+                self.drop_cover_clip(now);
+                self.video = None;
+                self.video_frame = None;
+                self.glow = None;
+                self.restore_art();
+            }
         }
         theme::set_mode(&ctx, bar_light);
         self.draw_dialog(&ctx);
@@ -2660,6 +2690,7 @@ impl eframe::App for App {
         storage.set_string("queue_width", format!("{:.0}", self.queue_w));
         storage.set_string("bg_speed", format!("{:.2}", self.bg_speed));
         storage.set_string("bg_brightness", format!("{:.2}", self.bg_brightness));
+        self.vinyl.save(storage);
         storage.set_string("anim_speed", shell::save_anim_speed(self.anim_speed));
         storage.set_string("flat_bg", b(self.flat_bg));
         if let Some(c) = self.flat_color {
@@ -2716,6 +2747,7 @@ impl eframe::App for App {
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);
+            crate::shader::destroy_vinyl(gl);
         }
         // A downloaded update installs as the app closes (and relaunches it when the
         // user asked to restart).
@@ -3264,4 +3296,156 @@ mod start_page_tests {
 /// sheet under it. A layer that isn't an `Area` needs telling where it is, every frame.
 fn bar_layer_state(ctx: &egui::Context, layer: egui::LayerId, rect: egui::Rect) {
     ctx.memory_mut(|m| m.areas_mut().set_state(layer, egui::AreaState { pivot_pos: Some(rect.min), size: Some(rect.size()), interactable: true, ..Default::default() }));
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum EngravingContent {
+    #[default]
+    TitleAndArtist,
+    TitleOnly,
+    ArtistOnly,
+}
+
+impl EngravingContent {
+    pub const ALL: [Self; 3] = [Self::TitleAndArtist, Self::TitleOnly, Self::ArtistOnly];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::TitleAndArtist => "both",
+            Self::TitleOnly => "title",
+            Self::ArtistOnly => "artist",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Self {
+        match s {
+            "title" => Self::TitleOnly,
+            "artist" => Self::ArtistOnly,
+            _ => Self::TitleAndArtist,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::TitleAndArtist => crate::tr!("settings-vinyl-content-both"),
+            Self::TitleOnly => crate::tr!("settings-vinyl-content-title"),
+            Self::ArtistOnly => crate::tr!("settings-vinyl-content-artist"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(super) enum EngravingStyle {
+    #[default]
+    Etched,
+    Accent,
+    Subtle,
+}
+
+impl EngravingStyle {
+    pub const ALL: [Self; 3] = [Self::Etched, Self::Accent, Self::Subtle];
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Etched => "etched",
+            Self::Accent => "accent",
+            Self::Subtle => "subtle",
+        }
+    }
+
+    pub fn from_key(s: &str) -> Self {
+        match s {
+            "accent" => Self::Accent,
+            "subtle" => Self::Subtle,
+            _ => Self::Etched,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Etched => crate::tr!("settings-vinyl-style-etched"),
+            Self::Accent => crate::tr!("settings-vinyl-style-accent"),
+            Self::Subtle => crate::tr!("settings-vinyl-style-subtle"),
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(super) struct VinylPrefs {
+    pub ridges: f32,
+    pub refraction: f32,
+    pub engraving: bool,
+    pub engraving_content: EngravingContent,
+    pub engraving_style: EngravingStyle,
+    pub engraving_caps: bool,
+}
+
+impl Default for VinylPrefs {
+    fn default() -> Self {
+        Self {
+            ridges: 1.0,
+            refraction: 1.0,
+            engraving: true,
+            engraving_content: EngravingContent::TitleAndArtist,
+            engraving_style: EngravingStyle::Etched,
+            engraving_caps: true,
+        }
+    }
+}
+
+impl VinylPrefs {
+    fn load(get: &impl Fn(&str) -> Option<String>) -> Self {
+        let pct = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()).unwrap_or(1.0).clamp(0.0, 1.0);
+        Self {
+            ridges: pct("vinyl_ridges"),
+            refraction: pct("vinyl_refraction"),
+            engraving: get("vinyl_engraving").is_none_or(|v| v == "1"),
+            engraving_content: EngravingContent::from_key(&get("vinyl_engraving_content").unwrap_or_default()),
+            engraving_style: EngravingStyle::from_key(&get("vinyl_engraving_style").unwrap_or_default()),
+            engraving_caps: get("vinyl_engraving_caps").is_none_or(|v| v == "1"),
+        }
+    }
+
+    fn save(self, storage: &mut dyn eframe::Storage) {
+        let b = |v: bool| if v { "1" } else { "0" }.to_owned();
+        storage.set_string("vinyl_ridges", format!("{:.2}", self.ridges.clamp(0.0, 1.0)));
+        storage.set_string("vinyl_refraction", format!("{:.2}", self.refraction.clamp(0.0, 1.0)));
+        storage.set_string("vinyl_engraving", b(self.engraving));
+        storage.set_string("vinyl_engraving_content", self.engraving_content.key().to_owned());
+        storage.set_string("vinyl_engraving_style", self.engraving_style.key().to_owned());
+        storage.set_string("vinyl_engraving_caps", b(self.engraving_caps));
+    }
+}
+
+#[cfg(test)]
+mod vinyl_prefs_tests {
+    use super::*;
+
+    #[test]
+    fn vinyl_prefs_clamp_and_round_trip_keys() {
+        for c in EngravingContent::ALL {
+            assert_eq!(EngravingContent::from_key(c.key()), c);
+        }
+        for s in EngravingStyle::ALL {
+            assert_eq!(EngravingStyle::from_key(s.key()), s);
+        }
+        let d = VinylPrefs::load(&|_| None);
+        assert_eq!(d, VinylPrefs::default());
+
+        let loaded = VinylPrefs::load(&|k| match k {
+            "vinyl_ridges" => Some("2.5".into()),
+            "vinyl_refraction" => Some("-0.4".into()),
+            "vinyl_engraving" => Some("0".into()),
+            "vinyl_engraving_content" => Some("title".into()),
+            "vinyl_engraving_style" => Some("accent".into()),
+            "vinyl_engraving_caps" => Some("0".into()),
+            _ => None,
+        });
+        assert_eq!(loaded.ridges, 1.0);
+        assert_eq!(loaded.refraction, 0.0);
+        assert!(!loaded.engraving);
+        assert_eq!(loaded.engraving_content, EngravingContent::TitleOnly);
+        assert_eq!(loaded.engraving_style, EngravingStyle::Accent);
+        assert!(!loaded.engraving_caps);
+    }
 }

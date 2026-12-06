@@ -304,6 +304,28 @@ settings-themes-font = Theme's font
 settings-installed-on-this-pc = Installed on this PC
 settings-looking-for-fonts = Looking for fonts…
 
+## Vinyl record
+
+settings-vinyl = Vinyl record
+settings-vinyl-ridges = Ridges effect
+settings-vinyl-ridges-desc = Depth of the 3D concentric grooves across the vinyl disc.
+settings-vinyl-refraction = Refraction intensity
+settings-vinyl-refraction-desc = Strength of the rainbow light refraction shimmering across the rotating grooves.
+settings-vinyl-engraving = Rotating edge engraving
+settings-vinyl-engraving-desc = Etch the song and artist along the vinyl's outer ring so it rotates with the disc.
+settings-vinyl-engraving-content = Engraving content
+settings-vinyl-engraving-content-desc = Which track details are etched along the vinyl edge.
+settings-vinyl-content-both = Title and artist
+settings-vinyl-content-title = Title only
+settings-vinyl-content-artist = Artist only
+settings-vinyl-engraving-style = Engraving style
+settings-vinyl-engraving-style-desc = Visual finish of the etched lettering along the edge.
+settings-vinyl-style-etched = Etched
+settings-vinyl-style-accent = Accent
+settings-vinyl-style-subtle = Subtle
+settings-vinyl-engraving-caps = Uppercase engraving
+settings-vinyl-engraving-caps-desc = Stamp the etched lettering in all capitals.
+
 ## Mini player
 
 settings-pill-mini-player-desc = Experimental. A small pill that shows its controls when you point at it. Double-click it for the full window.

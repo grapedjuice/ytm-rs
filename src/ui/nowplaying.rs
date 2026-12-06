@@ -1282,26 +1282,55 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let tint = Color32::from_gray((brightness.clamp(0.1, 1.0) * 255.0) as u8);
     if round {
         if cs.shape == Shape::Record && (app.playing() || cs.spin_when_paused) {
-            // Real time since the last frame: egui's smoothed estimate makes uneven frames step.
-            let last_id = egui::Id::unique("record-last-frame");
-            let dt = (now - ui.ctx().data(|d| d.get_temp::<f64>(last_id)).unwrap_or(now)).clamp(0.0, 0.1);
-            ui.ctx().data_mut(|d| d.insert_temp(last_id, now));
-            app.record_angle = (app.record_angle + dt * std::f64::consts::TAU / cs.spin_secs.max(4.0) as f64) % std::f64::consts::TAU;
-            // At the usual 30 fps a huge disc's edge visibly steps, and paused nothing would draw it at all.
+            let now_inst = Instant::now();
+            let dt = app.record_last.replace(now_inst).map_or(0.0, |prev| now_inst.duration_since(prev).as_secs_f32().min(0.1));
+            app.record_angle = (app.record_angle + f64::from(dt) * std::f64::consts::TAU / f64::from(cs.spin_secs.max(4.0))).rem_euclid(std::f64::consts::TAU);
             if !app.window_hidden {
-                super::pace::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
+                // Lock to monitor vsync / AutoVsync instead of fighting a 16 ms sleep timer.
+                app.full_rate_frame = true;
+                ui.ctx().request_repaint();
+            } else {
+                app.record_last = None;
             }
+        } else if cs.shape == Shape::Record {
+            app.record_last = None;
         }
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
-        widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
-        if cs.shape == Shape::Record && cs.record_details {
-            // Vinyl: faint grooves and a spindle hole.
-            let p = ui.painter();
-            for i in 1..6 {
-                p.circle_stroke(art.center(), side / 2.0 * (0.42 + i as f32 * 0.1), egui::Stroke::new(1.0, theme::shade(0.18)));
+        let cover_frac = if cs.shape == Shape::Record { cs.record_cover_frac.clamp(0.05, 1.0) } else { 1.0 };
+        if cs.shape == Shape::Record && (cs.record_details || cover_frac < 0.999) {
+            let r = side / 2.0;
+            let ridges = app.vinyl.ridges.clamp(0.0, 1.0);
+            let refraction = app.vinyl.refraction.clamp(0.0, 1.0);
+            let params = crate::shader::VinylParams {
+                center: art.center(),
+                radius: r,
+                angle,
+                cover_frac,
+                alpha: ui.opacity(),
+                overlay: false,
+                ridges,
+                refraction,
+            };
+            let shader_ok = crate::shader::paint_vinyl(ui.painter(), art, params);
+            if !shader_ok {
+                paint_vinyl_fallback(ui, art.center(), r, cover_frac, angle, ridges);
             }
-            p.circle_filled(art.center(), side * 0.09, theme::shade(0.35));
-            p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
+            widgets::paint_disc(ui, art.center(), r * cover_frac, &track.thumbs, angle, tint, px);
+            if shader_ok {
+                crate::shader::paint_vinyl(ui.painter(), art, crate::shader::VinylParams { overlay: true, ..params });
+            }
+            // Pressed label bevel, rotating edge engraving, and center spindle hole.
+            ui.painter().circle_stroke(art.center(), r * cover_frac, egui::Stroke::new(1.2, theme::shade(0.55)));
+            if app.vinyl.engraving {
+                paint_vinyl_engraving(ui, art.center(), r, cover_frac, angle, track, &app.vinyl, app.accent_color());
+            }
+            let p = ui.painter();
+            let collar_r = (r * 0.050).max(5.5);
+            p.circle_filled(art.center(), collar_r, theme::shade(0.50));
+            p.circle_stroke(art.center(), collar_r, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.28)));
+            p.circle_filled(art.center(), (r * 0.026).max(3.0), Color32::from_rgb(8, 8, 10));
+        } else {
+            widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
         }
     } else {
         if top_only {
@@ -1494,6 +1523,348 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
     }
+}
+
+/// Text etched along the vinyl edge for the current track and engraving preferences.
+fn engraving_text(track: &crate::model::Track, prefs: &super::VinylPrefs) -> String {
+    let title = track.title.trim();
+    let artist = track.artist_line();
+    let raw = match prefs.engraving_content {
+        super::EngravingContent::TitleAndArtist => match (title.is_empty(), artist.is_empty()) {
+            (false, false) => format!("{title}  ·  {artist}"),
+            (false, true) => title.to_owned(),
+            (true, false) => artist,
+            (true, true) => String::new(),
+        },
+        super::EngravingContent::TitleOnly => title.to_owned(),
+        super::EngravingContent::ArtistOnly => {
+            if artist.is_empty() { title.to_owned() } else { artist }
+        }
+    };
+    if prefs.engraving_caps { raw.to_uppercase() } else { raw }
+}
+
+/// Subtle etched track & artist lettering baked into a cached texture and rotated on GPU.
+#[allow(clippy::too_many_arguments)]
+fn paint_vinyl_engraving(ui: &Ui, center: egui::Pos2, r: f32, cover_frac: f32, angle: f32, track: &crate::model::Track, prefs: &super::VinylPrefs, accent: Color32) {
+    let r_arc_norm = ((cover_frac + 0.958) * 0.5).clamp(0.84, 0.935);
+    let r_arc = r * r_arc_norm;
+    if r_arc < 60.0 {
+        return;
+    }
+    let ppp = ui.ctx().pixels_per_point();
+    let desired_px = (r * 2.0 * ppp).round() as usize;
+    let tex_px = [512usize, 768, 1024, 1536].into_iter().find(|&s| s >= desired_px).unwrap_or(1536);
+    let r_arc_q = (r_arc_norm * 1000.0).round() as u32;
+    let font_pts = ((r * 0.042).clamp(8.5, 13.0) * 2.0).round() * 0.5;
+    let font_q = (font_pts * 2.0).round() as u32;
+
+    struct EngraveTex {
+        track_id: String,
+        title: String,
+        artists: Vec<crate::model::Link>,
+        content: super::EngravingContent,
+        style: super::EngravingStyle,
+        caps: bool,
+        accent: Color32,
+        tex_px: usize,
+        r_arc_q: u32,
+        font_q: u32,
+        tex: Option<egui::TextureHandle>,
+    }
+    thread_local! {
+        static ENGRAVE_TEX: std::cell::RefCell<Option<EngraveTex>> = const { std::cell::RefCell::new(None) };
+    }
+
+    let tex_id = ENGRAVE_TEX.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let hit = slot.as_ref().is_some_and(|c| {
+            c.track_id == track.id
+                && c.title == track.title
+                && c.artists == track.artists
+                && c.content == prefs.engraving_content
+                && c.style == prefs.engraving_style
+                && c.caps == prefs.engraving_caps
+                && c.accent == accent
+                && c.tex_px == tex_px
+                && c.r_arc_q == r_arc_q
+                && c.font_q == font_q
+        });
+        if !hit {
+            let baked = bake_engrave_texture(ui, r, r_arc_norm, font_pts, tex_px, track, prefs, accent);
+            *slot = Some(EngraveTex {
+                track_id: track.id.clone(),
+                title: track.title.clone(),
+                artists: track.artists.clone(),
+                content: prefs.engraving_content,
+                style: prefs.engraving_style,
+                caps: prefs.engraving_caps,
+                accent,
+                tex_px,
+                r_arc_q,
+                font_q,
+                tex: baked,
+            });
+        }
+        slot.as_ref().and_then(|c| c.tex.as_ref().map(|t| t.id()))
+    });
+
+    let Some(tex_id) = tex_id else { return };
+
+    const SEGS: usize = 24;
+    struct RingTemplate {
+        ring: [(f32, f32, f32); SEGS + 1],
+        indices: Vec<u32>,
+    }
+    static RING: std::sync::OnceLock<RingTemplate> = std::sync::OnceLock::new();
+    let tpl = RING.get_or_init(|| {
+        let mut ring = [(0.0, 0.0, 0.0); SEGS + 1];
+        let mut indices = Vec::with_capacity(SEGS * 6);
+        for (i, slot) in ring.iter_mut().enumerate() {
+            let a = i as f32 / SEGS as f32 * std::f32::consts::TAU;
+            let (s, c) = a.sin_cos();
+            let lit = (c * -0.67 + s * -0.74).abs().powf(2.2);
+            *slot = (c, s, lit);
+            if i > 0 {
+                let p = (i - 1) as u32 * 2;
+                let cur = i as u32 * 2;
+                indices.extend_from_slice(&[p, p + 1, cur, p + 1, cur + 1, cur]);
+            }
+        }
+        RingTemplate { ring, indices }
+    });
+
+    let r_in_norm = (r_arc_norm - 0.065).max(0.45);
+    let r_out_norm = (r_arc_norm + 0.065).min(0.995);
+    let (r_in, r_out) = (r * r_in_norm, r * r_out_norm);
+    let (sa, ca) = angle.sin_cos();
+    let opacity = ui.opacity();
+
+    let mut mesh = egui::Mesh::with_texture(tex_id);
+    mesh.vertices.reserve((SEGS + 1) * 2);
+    for &(c, s, lit) in &tpl.ring {
+        let cr = c * ca + s * sa;
+        let sr = s * ca - c * sa;
+        let color = Color32::WHITE.gamma_multiply((0.58 + 0.42 * lit) * opacity);
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + vec2(c, s) * r_in,
+            uv: pos2(0.5 + 0.5 * r_in_norm * cr, 0.5 + 0.5 * r_in_norm * sr),
+            color,
+        });
+        mesh.vertices.push(egui::epaint::Vertex {
+            pos: center + vec2(c, s) * r_out,
+            uv: pos2(0.5 + 0.5 * r_out_norm * cr, 0.5 + 0.5 * r_out_norm * sr),
+            color,
+        });
+    }
+    mesh.indices.clone_from(&tpl.indices);
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
+#[allow(clippy::too_many_arguments)]
+fn bake_engrave_texture(
+    ui: &Ui,
+    r: f32,
+    r_arc_norm: f32,
+    font_pts: f32,
+    tex_px: usize,
+    track: &crate::model::Track,
+    prefs: &super::VinylPrefs,
+    accent: Color32,
+) -> Option<egui::TextureHandle> {
+    let text = engraving_text(track, prefs);
+    if text.is_empty() {
+        return None;
+    }
+    let font = theme::semibold(font_pts);
+    let galley = ui.painter().layout_no_wrap(text, font.clone(), Color32::WHITE);
+    let ell_gal = ui.painter().layout_no_wrap("…".to_owned(), font, Color32::WHITE);
+    let row = galley.rows.first()?;
+    if row.glyphs.is_empty() {
+        return None;
+    }
+
+    let r_arc = r * r_arc_norm;
+    let tracking = font_pts * 0.14;
+    let max_arc = std::f32::consts::TAU * 0.86;
+    let ell_glyph = ell_gal.rows.first().and_then(|r| r.glyphs.first().copied());
+    let ell_arc = ell_glyph.map_or(0.0, |g| (g.advance_width + tracking) / r_arc);
+
+    let mut total_arc = 0.0f32;
+    let mut count = 0usize;
+    let mut truncated = false;
+    for g in &row.glyphs {
+        let step = (g.advance_width + tracking) / r_arc;
+        if total_arc + step + ell_arc > max_arc {
+            truncated = ell_glyph.is_some();
+            break;
+        }
+        total_arc += step;
+        count += 1;
+    }
+    if truncated {
+        total_arc += ell_arc;
+    }
+    if total_arc <= 0.0 {
+        return None;
+    }
+
+    let atlas = ui.ctx().fonts(|f| f.image());
+    let [aw, ah] = atlas.size;
+    if aw == 0 || ah == 0 {
+        return None;
+    }
+
+    let mut img = egui::ColorImage::filled([tex_px, tex_px], Color32::TRANSPARENT);
+    let scale = tex_px as f32 / (2.0 * r);
+    let tex_half = tex_px as f32 * 0.5;
+    let r_arc_tex = r_arc_norm * tex_half;
+    let (fg_rgb, fg_alpha) = match prefs.engraving_style {
+        super::EngravingStyle::Etched => (Color32::from_rgb(226, 228, 236), 0.68),
+        super::EngravingStyle::Accent => (theme::lerp_color(accent, Color32::WHITE, 0.35), 0.76),
+        super::EngravingStyle::Subtle => (Color32::from_rgb(185, 188, 198), 0.40),
+    };
+    let fg_r = fg_rgb.r() as f32 / 255.0;
+    let fg_g = fg_rgb.g() as f32 / 255.0;
+    let fg_b = fg_rgb.b() as f32 / 255.0;
+
+    let sample_atlas = |u: f32, v: f32, min: [u16; 2], max: [u16; 2]| -> f32 {
+        let u0_min = min[0] as f32;
+        let v0_min = min[1] as f32;
+        let u0_max = (max[0] as f32 - 1.0).max(u0_min);
+        let v0_max = (max[1] as f32 - 1.0).max(v0_min);
+        let uc = u.clamp(u0_min, u0_max);
+        let vc = v.clamp(v0_min, v0_max);
+        let x0 = (uc.floor() as usize).min(aw - 1);
+        let y0 = (vc.floor() as usize).min(ah - 1);
+        let x1 = (x0 + 1).min((max[0] as usize).saturating_sub(1)).min(aw - 1);
+        let y1 = (y0 + 1).min((max[1] as usize).saturating_sub(1)).min(ah - 1);
+        let fx = uc - x0 as f32;
+        let fy = vc - y0 as f32;
+        let a00 = atlas.pixels[y0 * aw + x0].a() as f32 / 255.0;
+        let a10 = atlas.pixels[y0 * aw + x1].a() as f32 / 255.0;
+        let a01 = atlas.pixels[y1 * aw + x0].a() as f32 / 255.0;
+        let a11 = atlas.pixels[y1 * aw + x1].a() as f32 / 255.0;
+        egui::lerp(egui::lerp(a00..=a10, fx)..=egui::lerp(a01..=a11, fx), fy)
+    };
+
+    let mut theta = -std::f32::consts::FRAC_PI_2 - total_arc * 0.5;
+    let sh_dy = 0.85 * scale;
+    let glyphs_iter = row.glyphs[..count].iter().copied().chain(truncated.then_some(ell_glyph).flatten());
+    for g in glyphs_iter {
+        let step = (g.advance_width + tracking) / r_arc;
+        let mid = theta + step * 0.5;
+        theta += step;
+        if g.uv_rect.is_nothing() || g.uv_rect.size.x <= 0.0 || g.uv_rect.size.y <= 0.0 {
+            continue;
+        }
+        let (sin_t, cos_t) = mid.sin_cos();
+        let g_center = vec2(tex_half, tex_half) + vec2(cos_t, sin_t) * r_arc_tex;
+        let rot = mid + std::f32::consts::FRAC_PI_2;
+        let (sin_r, cos_r) = rot.sin_cos();
+
+        let lx0 = (g.uv_rect.offset.x - g.advance_width * 0.5) * scale;
+        let lx1 = lx0 + g.uv_rect.size.x * scale;
+        let ly0 = (g.uv_rect.offset.y + g.font_ascent - g.line_height * 0.5) * scale;
+        let ly1 = ly0 + g.uv_rect.size.y * scale;
+        let glyph_w = lx1 - lx0;
+        let glyph_h = ly1 - ly0;
+        let atlas_w = (g.uv_rect.max[0] - g.uv_rect.min[0]) as f32;
+        let atlas_h = (g.uv_rect.max[1] - g.uv_rect.min[1]) as f32;
+
+        let mut min_x = tex_px;
+        let mut max_x = 0usize;
+        let mut min_y = tex_px;
+        let mut max_y = 0usize;
+        for &(lx, ly) in &[(lx0, ly0), (lx1, ly0), (lx0, ly1 + sh_dy), (lx1, ly1 + sh_dy)] {
+            let wx = g_center.x + lx * cos_r - ly * sin_r;
+            let wy = g_center.y + lx * sin_r + ly * cos_r;
+            min_x = min_x.min((wx.floor() as isize - 1).max(0) as usize);
+            max_x = max_x.max(((wx.ceil() as isize + 1).max(0) as usize).min(tex_px - 1));
+            min_y = min_y.min((wy.floor() as isize - 1).max(0) as usize);
+            max_y = max_y.max(((wy.ceil() as isize + 1).max(0) as usize).min(tex_px - 1));
+        }
+
+        for py in min_y..=max_y {
+            for px in min_x..=max_x {
+                let dx = px as f32 + 0.5 - g_center.x;
+                let dy = py as f32 + 0.5 - g_center.y;
+                let lx = dx * cos_r + dy * sin_r;
+                let ly = -dx * sin_r + dy * cos_r;
+
+                let sample_local = |x: f32, y: f32| -> f32 {
+                    if x < lx0 || x > lx1 || y < ly0 || y > ly1 {
+                        return 0.0;
+                    }
+                    let u = g.uv_rect.min[0] as f32 + ((x - lx0) / glyph_w) * atlas_w - 0.5;
+                    let v = g.uv_rect.min[1] as f32 + ((y - ly0) / glyph_h) * atlas_h - 0.5;
+                    sample_atlas(u, v, g.uv_rect.min, g.uv_rect.max)
+                };
+
+                let sh = sample_local(lx, ly - sh_dy) * 0.72;
+                let fg = sample_local(lx, ly) * fg_alpha;
+                if sh <= 0.001 && fg <= 0.001 {
+                    continue;
+                }
+                let dst = img.pixels[py * tex_px + px];
+                let mut dr = dst.r() as f32 / 255.0;
+                let mut dg = dst.g() as f32 / 255.0;
+                let mut db = dst.b() as f32 / 255.0;
+                let mut da = dst.a() as f32 / 255.0;
+                if sh > 0.001 {
+                    dr *= 1.0 - sh;
+                    dg *= 1.0 - sh;
+                    db *= 1.0 - sh;
+                    da = sh + da * (1.0 - sh);
+                }
+                if fg > 0.001 {
+                    dr = fg_r * fg + dr * (1.0 - fg);
+                    dg = fg_g * fg + dg * (1.0 - fg);
+                    db = fg_b * fg + db * (1.0 - fg);
+                    da = fg + da * (1.0 - fg);
+                }
+                img.pixels[py * tex_px + px] = Color32::from_rgba_premultiplied(
+                    (dr.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (dg.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (db.clamp(0.0, 1.0) * 255.0).round() as u8,
+                    (da.clamp(0.0, 1.0) * 255.0).round() as u8,
+                );
+            }
+        }
+    }
+
+    Some(ui.ctx().load_texture("vinyl-engraving", img, egui::TextureOptions::LINEAR))
+}
+
+/// CPU fallback for the grooved vinyl disc when shaders are unavailable (`YTM_NO_SHADER`).
+fn paint_vinyl_fallback(ui: &Ui, center: egui::Pos2, r: f32, cover_frac: f32, angle: f32, ridges: f32) {
+    let p = ui.painter();
+    p.circle_filled(center, r, Color32::from_rgb(11, 11, 14));
+    let rim_in = 0.958;
+    let dead_out = (cover_frac + 0.012).min(rim_in - 0.03);
+    if ridges > 0.01 {
+        let rings = 28;
+        for i in 0..rings {
+            let t = i as f32 / (rings - 1) as f32;
+            let rr = r * egui::lerp(dead_out..=rim_in, t);
+            let a = (if i % 7 == 0 { 0.03 } else if i % 2 == 0 { 0.08 } else { 0.02 }) * ridges;
+            p.circle_stroke(center, rr, egui::Stroke::new(1.2, theme::with_alpha(Color32::WHITE, a)));
+        }
+    }
+    for lobe in [0.0f32, std::f32::consts::PI] {
+        let mid = -std::f32::consts::FRAC_PI_4 * 3.0 + lobe + (angle * 2.0).sin() * 0.08;
+        let pts: Vec<_> = (0..=14)
+            .map(|i| {
+                let a = mid - 0.35 + (i as f32 / 14.0) * 0.70;
+                center + vec2(a.cos(), a.sin()) * (r * 0.62)
+            })
+            .collect();
+        p.add(egui::Shape::line(pts, egui::Stroke::new((r * 0.38).max(4.0), theme::with_alpha(Color32::WHITE, 0.05))));
+    }
+    // Black outer rim and subtle bevel edge.
+    let rim_w = (r * (1.0 - rim_in)).max(2.0);
+    p.circle_stroke(center, r - rim_w * 0.5, egui::Stroke::new(rim_w, Color32::from_rgb(6, 6, 8)));
+    p.circle_stroke(center, r - 0.5, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.10)));
 }
 
 /// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
@@ -2729,5 +3100,31 @@ mod tests {
         assert!(lyrics_panel_wanted(None, true, true));
         assert!(lyrics_panel_wanted(Some(false), false, true));
         assert!(!lyrics_panel_wanted(Some(false), true, true));
+    }
+
+    #[test]
+    fn vinyl_engraving_text_follows_content_and_casing_prefs() {
+        use crate::model::{Link, Track};
+        use crate::ui::{EngravingContent, VinylPrefs};
+
+        let track = Track {
+            title: "Night Drive".into(),
+            artists: vec![Link { name: "Daft Punk".into(), id: None }],
+            ..Track::default()
+        };
+        let mut prefs = VinylPrefs::default();
+        assert_eq!(super::engraving_text(&track, &prefs), "NIGHT DRIVE  ·  DAFT PUNK");
+
+        prefs.engraving_caps = false;
+        assert_eq!(super::engraving_text(&track, &prefs), "Night Drive  ·  Daft Punk");
+
+        prefs.engraving_content = EngravingContent::TitleOnly;
+        assert_eq!(super::engraving_text(&track, &prefs), "Night Drive");
+
+        prefs.engraving_content = EngravingContent::ArtistOnly;
+        assert_eq!(super::engraving_text(&track, &prefs), "Daft Punk");
+
+        let no_artist = Track { title: "Solo".into(), ..Track::default() };
+        assert_eq!(super::engraving_text(&no_artist, &prefs), "Solo");
     }
 }

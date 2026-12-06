@@ -1,0 +1,51 @@
+name: Croma Android TV ARM32 build
+on:
+  push:
+    tags: ['croma-arm32-build-1']
+permissions:
+  contents: read
+concurrency:
+  group: croma-arm32-build
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Install Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' > /dev/null
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/28.2.13676358" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: croma-arm32
+          cache-targets: true
+      - name: Compile the Android TV player for the TV's 32-bit ARM ABI
+        run: |
+          set -eu
+          bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          export CC_armv7_linux_androideabi="$bin/armv7a-linux-androideabi26-clang"
+          export CXX_armv7_linux_androideabi="$bin/armv7a-linux-androideabi26-clang++"
+          export AR_armv7_linux_androideabi="$bin/llvm-ar"
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$CC_armv7_linux_androideabi"
+          export LIBCLANG_PATH="$bin/../lib"
+          export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$bin/../sysroot -resource-dir=$bin/../lib/clang/19"
+          cargo build --locked --profile android --lib --target armv7-linux-androideabi
+          so=target/armv7-linux-androideabi/android/libytm_rs.so
+          "$bin/llvm-readelf" --file-header "$so"
+          mkdir -p "$RUNNER_TEMP/arm32"
+          "$bin/llvm-strip" --strip-unneeded -o "$RUNNER_TEMP/arm32/libytm_rs.so" "$so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: croma-ytm-rs-arm32-native
+          path: ${{ runner.temp }}/arm32/libytm_rs.so
+          retention-days: 3

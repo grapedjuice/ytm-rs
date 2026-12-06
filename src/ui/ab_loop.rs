@@ -96,7 +96,7 @@ impl App {
     fn loop_latest(&self) -> Option<f64> {
         let speed = self.audio.status.speed() as f64;
         let d = self.audio.status.duration()?.as_secs_f64();
-        let fade = if self.crossfade { self.crossfade_secs as f64 * speed } else { 0.0 };
+        let fade = if self.crossfade { self.fade_secs() as f64 * speed } else { 0.0 };
         let fade = if d > fade * 2.0 { fade } else { 0.0 };
         Some(d - fade - 0.5 * speed)
     }

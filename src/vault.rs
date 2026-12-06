@@ -182,6 +182,14 @@ mod either {
     }
 
     pub fn get(key: &str, dir: &Path) -> anyhow::Result<Option<Vec<u8>>> {
+        // The file first: `set` removes it whenever the store takes a save, so one that's
+        // there holds a save the store refused, newer than what the store kept (Google's
+        // rotated cookies, while the keyring had a hiccup). The next save that reaches the
+        // store moves it back there; doing that here could race a save and undo it.
+        let in_file = super::file::get(key, dir);
+        if let Ok(Some(s)) = in_file {
+            return Ok(Some(s));
+        }
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         if use_store() {
             match super::store::get(key) {
@@ -190,7 +198,7 @@ mod either {
                 Err(e) => log::debug!("credential store unavailable: {e:#}"),
             }
         }
-        super::file::get(key, dir)
+        in_file
     }
 
     pub fn set(key: &str, dir: &Path, secret: &[u8]) -> anyhow::Result<()> {
@@ -343,6 +351,34 @@ mod unix_tests {
         let files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
         assert_eq!(files, std::slice::from_ref(&file), "only the secret's file is left");
         assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A save the keyring refused went to a file, and the keyring kept the one before.
+    /// The file's is the one that loads, and once the keyring takes a save again the file
+    /// goes. In the desktop's keyring, so only when asked: `YTM_TEST_KEYRING=1 cargo test vault`
+    #[test]
+    fn a_save_the_keyring_refused_wins_over_its_older_copy() {
+        if !super::either::use_store() {
+            eprintln!("YTM_TEST_KEYRING not set: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("ytm-rs-vault-refused-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let key = &super::key("test", &dir);
+        if super::store::set(key, b"old session").is_err() {
+            eprintln!("no credential store here, skipped");
+            let _ = std::fs::remove_dir_all(&dir);
+            return;
+        }
+        super::file::set(key, &dir, b"rotated session").unwrap();
+        assert_eq!(super::get("test", &dir).unwrap(), b"rotated session", "the keyring's older copy loaded");
+        super::set("test", &dir, b"next session").unwrap();
+        assert_eq!(super::store::get(key).unwrap().unwrap(), b"next session");
+        assert!(super::file::get(key, &dir).unwrap().is_none(), "the file stayed after the keyring took a save");
+        assert_eq!(super::get("test", &dir).unwrap(), b"next session");
+        super::delete("test", &dir);
+        assert!(super::get("test", &dir).is_none());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

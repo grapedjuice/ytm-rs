@@ -2107,12 +2107,6 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        #[cfg(target_os = "android")]
-        if ctx.memory(|memory| memory.focused().is_none()) {
-            // Native TV controls rely on D-pad focus. egui's directional movement is
-            // geometric, but it needs one starting widget after launch or a page change.
-            ctx.memory_mut(|memory| memory.move_focus(egui::FocusDirection::Next));
-        }
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen

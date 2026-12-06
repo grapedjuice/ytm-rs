@@ -269,6 +269,12 @@ fn menu_button(app: &mut App, ui: &mut Ui) {
     let (r, resp) = ui.allocate_exact_size(vec2(40.0, 32.0), Sense::click());
     let label = if is_rail(app) { crate::tr!("nav-expand-sidebar") } else { crate::tr!("settings-collapse-sidebar") };
     let resp = named(resp, label).on_hover_text(label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    #[cfg(target_os = "android")]
+    if ui.ctx().memory(|memory| memory.focused().is_none()) {
+        // Begin TV D-pad navigation at a clear, visible control rather than the
+        // first incidental focusable widget in the page's layout order.
+        resp.request_focus();
+    }
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.15);
     ui.painter().circle_filled(r.center(), 18.0, theme::glass(0.08 * h));
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h);
@@ -1106,6 +1112,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
             ui.painter().rect_stroke(rect, corners, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
         }
         let focus_color = if sl.focus_color == "accent" { Some(app.accent_color()) } else { crate::preset::hex(&sl.focus_color) };
+        let focus_color = if cfg!(target_os = "android") { focus_color.or(Some(app.accent_color())) } else { focus_color };
         if let Some(c) = focus_color.filter(|_| focus > 0.0) {
             if sl.underline {
                 ui.painter().hline(rect.shrink2(vec2(box_r, 0.0)).x_range(), rect.bottom() - 1.0, egui::Stroke::new(2.0, theme::with_alpha(c, focus)));

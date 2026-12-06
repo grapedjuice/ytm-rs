@@ -2265,6 +2265,46 @@ pub async fn save_collection(api: &Api, playlist_id: &str, save: bool) -> anyhow
     Ok(())
 }
 
+/// An album's playlist (`OLAK…`), which [`save_collection`] saves it by, from its page.
+pub async fn album_playlist(api: &Api, id: &str) -> anyhow::Result<String> {
+    let v = api.call("browse", json!({ "browseId": id }), false).await?;
+    parse_album(&v, id).and_then(|(a, _)| a.save_id).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't name the album's playlist"))
+}
+
+/// Save a song to the library (Library › Songs), or remove it, by the toggle its own menu
+/// in the player carries. Already as asked: nothing to do.
+pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<()> {
+    let v = api.call_signed_in("next", json!({"videoId": video_id, "isAudioOnly": true})).await?;
+    let (saved, token) = parse_library_toggle(&v, video_id).ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Save to library for this song"))?;
+    if saved != save {
+        let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
+        anyhow::ensure!(v["feedbackResponses"][0]["isProcessed"] == true, "YouTube Music didn't take the change");
+    }
+    Ok(())
+}
+
+/// Whether the song is in the library, and the token that flips that, from its menu in a
+/// `next` answer.
+fn parse_library_toggle(v: &Value, video_id: &str) -> Option<(bool, String)> {
+    let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
+        ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
+    let r = arr(&panel["contents"]).iter().find_map(|i| {
+        let wrapped = &i["playlistPanelVideoWrapperRenderer"]["primaryRenderer"]["playlistPanelVideoRenderer"];
+        let r = if wrapped.is_null() { &i["playlistPanelVideoRenderer"] } else { wrapped };
+        (r["videoId"] == video_id).then_some(r)
+    })?;
+    arr(&r["menu"]["menuRenderer"]["items"]).iter().find_map(|i| {
+        let t = &i["toggleMenuServiceItemRenderer"];
+        let saved = match t["defaultIcon"]["iconType"].as_str()? {
+            "LIBRARY_ADD" => false,
+            "LIBRARY_SAVED" | "LIBRARY_REMOVE" => true,
+            _ => return None,
+        };
+        // The default action is the one the menu shows now: Save when not saved, else Remove.
+        Some((saved, t["defaultServiceEndpoint"]["feedbackEndpoint"]["feedbackToken"].as_str()?.to_owned()))
+    })
+}
+
 /// A playlist's collaboration settings, as music.youtube.com's Collaborate panel shows
 /// them. YouTube adds collaborators by invite link only: whoever opens the link while
 /// "Allow new collaborators" is on can add songs.
@@ -4263,6 +4303,26 @@ mod tests {
             ["musicQueueRenderer"]["content"]["playlistPanelRenderer"]["contents"][0]["playlistPanelVideoWrapperRenderer"]["counterpart"][0];
         pair.as_object_mut().unwrap().remove("segmentMap");
         assert_eq!(parse_paired_video(&bare, "raBobo3GZYA").map(|m| m.offset_ms), Some(0));
+    }
+
+    #[test]
+    fn a_songs_library_toggle_is_read_from_its_menu() {
+        let item = |id: &str, icon: &str, token: &str| {
+            json!({"playlistPanelVideoRenderer": {"videoId": id, "menu": {"menuRenderer": {"items": [
+                {"menuServiceItemRenderer": {"icon": {"iconType": "ADD_TO_REMOTE_QUEUE"}}},
+                {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": icon},
+                    "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": token}},
+                    "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "the-other-way"}}}},
+            ]}}}})
+        };
+        let wrapped = json!({"playlistPanelVideoWrapperRenderer": {"primaryRenderer": item("saved1", "LIBRARY_SAVED", "remove-it")}});
+        let v = json!({"contents": {"singleColumnMusicWatchNextResultsRenderer": {"tabbedRenderer": {"watchNextTabbedResultsRenderer": {"tabs": [{"tabRenderer": {"content": {"musicQueueRenderer": {"content": {"playlistPanelRenderer": {"contents": [
+            item("notsaved1", "LIBRARY_ADD", "save-it"), wrapped, item("noentry1", "PIN", "pin-it"),
+        ]}}}}}}]}}}}});
+        assert_eq!(parse_library_toggle(&v, "notsaved1"), Some((false, "save-it".into())));
+        assert_eq!(parse_library_toggle(&v, "saved1"), Some((true, "remove-it".into())));
+        assert_eq!(parse_library_toggle(&v, "noentry1"), None);
+        assert_eq!(parse_library_toggle(&v, "elsewhere1"), None);
     }
 
     #[test]

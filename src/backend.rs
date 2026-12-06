@@ -155,7 +155,8 @@ pub enum Req {
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
-    SaveCollection { id: String, save: bool },
+    /// A song (to Library › Songs), an album or someone else's playlist.
+    SaveToLibrary { target: Target, save: bool },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
     Logout,
@@ -214,7 +215,8 @@ impl Req {
             Req::Credits(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
-            Req::SaveCollection { .. } => crate::tr!("ui-save-library"),
+            Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
+            Req::SaveToLibrary { save: false, .. } => crate::tr!("ui-remove-library"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
@@ -1896,8 +1898,23 @@ impl Backend {
                     ytm::set_collaboration(api, &info, change).await?;
                     Resp::Collaboration(ytm::collaboration(api, &info.playlist_id).await?)
                 }
-                Req::SaveCollection { id, save } => {
-                    ytm::save_collection(api, &id, save).await?;
+                Req::SaveToLibrary { target, save } => {
+                    let id = match target {
+                        Target::Song(t) => {
+                            ytm::save_song(api, &t.id, save).await?;
+                            ytm::LIBRARY_SONGS.to_owned()
+                        }
+                        Target::Album(id) => {
+                            let list = ytm::album_playlist(api, &id).await?;
+                            ytm::save_collection(api, &list, save).await?;
+                            list
+                        }
+                        Target::Playlist(id) => {
+                            ytm::save_collection(api, &id, save).await?;
+                            id
+                        }
+                        Target::Artist(_) => anyhow::bail!("an artist isn't saved to the library"),
+                    };
                     Resp::PlaylistChanged { id, change: if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary } }
                 }
                 Req::Subscribe { channel_id, on } => {

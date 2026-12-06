@@ -114,6 +114,10 @@ settings-output-device-desc = Where the music plays: this computer's speakers or
 settings-output-device-desc-system = Where the music plays: this computer's speakers or headphones, or a speaker on your network (with Find speakers on your network on). One picked that isn't there leaves it to the system's default until it's back.
 settings-this-computer = This computer
 settings-on-your-network = On your network
+# Hovering a Sonos speaker in "Play on".
+settings-shift-click-group = Shift-click to play on it together with the Sonos speakers picked, or to take it out of them
+# Speakers playing together, as "Play on" names them: { $list } is the ones before, { $name } the next.
+settings-speakers-together = { $list } + { $name }
 settings-playing-on = Playing on { $name }
 # The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
 settings-play-on-picked = Play on: { $name }

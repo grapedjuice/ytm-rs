@@ -1,7 +1,7 @@
 //! Where the music plays, "Play on": one of this computer's sound cards, or speakers on the
-//! network. Those come in kinds (`Kind`), each its own way of playing (AirPlay for now;
-//! Sonos and Chromecast to come). A device found several ways (a Sonos speaker answers
-//! AirPlay too) is one `Receiver` with several `ways`, known by its MAC address.
+//! network. Those come in kinds (`Kind`), each its own way of playing: AirPlay, Chromecast
+//! and Sonos. A device found several ways (a Sonos speaker answers AirPlay too) is one
+//! `Receiver` with several `ways`, known by its MAC address.
 //!
 //! A network destination is a group of speakers played on together, one kind of them
 //! only: their own system keeps them in step, which nothing could across systems. For now
@@ -9,23 +9,26 @@
 
 use std::time::Duration;
 
-use crate::{airplay, chromecast};
+use crate::{airplay, chromecast, pull, sonos};
 
 /// A system network speakers play by.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
     AirPlay,
     Chromecast,
+    Sonos,
 }
 
 impl Kind {
-    /// Most wanted first: a speaker found several ways plays the first of them it has.
-    pub const ALL: [Self; 2] = [Self::AirPlay, Self::Chromecast];
+    /// Most wanted first: a speaker found several ways plays the first of them it has. A
+    /// Sonos speaker with AirPlay plays that, which starts and stops sooner.
+    pub const ALL: [Self; 3] = [Self::AirPlay, Self::Chromecast, Self::Sonos];
 
     fn key(self) -> &'static str {
         match self {
             Self::AirPlay => "airplay",
             Self::Chromecast => "chromecast",
+            Self::Sonos => "sonos",
         }
     }
 
@@ -38,6 +41,7 @@ impl Kind {
         match self {
             Self::AirPlay => "AirPlay",
             Self::Chromecast => "Chromecast",
+            Self::Sonos => "Sonos",
         }
     }
 
@@ -45,6 +49,7 @@ impl Kind {
         match self {
             Self::AirPlay => crate::theme::icon::AIRPLAY,
             Self::Chromecast => crate::theme::icon::CAST,
+            Self::Sonos => crate::theme::icon::SPEAKER,
         }
     }
 
@@ -52,8 +57,13 @@ impl Kind {
     pub fn latency(self) -> Duration {
         match self {
             Self::AirPlay => airplay::LATENCY,
-            Self::Chromecast => chromecast::LATENCY,
+            Self::Chromecast | Self::Sonos => pull::LATENCY,
         }
+    }
+
+    /// Whether its speakers fetch the stream (see `pull`), a burst ahead of what they play.
+    pub fn pulls(self) -> bool {
+        matches!(self, Self::Chromecast | Self::Sonos)
     }
 }
 
@@ -128,6 +138,32 @@ impl Destination {
     pub fn speaker(r: &Receiver) -> Self {
         Self::Remote { kind: r.best(), members: vec![r.id.clone()] }
     }
+
+    /// With `r` added to the speakers playing, or taken out of them, as Shift-clicking it
+    /// in "Play on" does: only speakers that play together (Sonos ones) group, and the one
+    /// left alone plays its best way. A Sonos speaker picked that's off the network for a
+    /// while stays picked. `None` when that can't be: `r` doesn't group with what's picked
+    /// (a click picks it alone then), or it's the last one picked.
+    pub fn toggled(&self, r: &Receiver, found: &[Receiver]) -> Option<Self> {
+        let Self::Remote { kind, members } = self else { return None };
+        let mut members = members.clone();
+        match members.iter().position(|m| *m == r.id) {
+            Some(i) => {
+                members.remove(i);
+            }
+            None => members.push(r.id.clone()),
+        }
+        let known: Vec<&Receiver> = members.iter().filter_map(|m| found.iter().find(|f| &f.id == m)).collect();
+        // Only a Sonos pick is known to group with one that's away.
+        if members.is_empty() || (known.len() < members.len() && *kind != Kind::Sonos) {
+            return None;
+        }
+        match (members.len(), known.as_slice()) {
+            (1, [one]) => Some(Self::speaker(one)),
+            (1, _) => Some(Self::Remote { kind: *kind, members }),
+            _ => known.iter().all(|k| k.way(Kind::Sonos).is_some()).then_some(Self::Remote { kind: Kind::Sonos, members }),
+        }
+    }
 }
 
 /// One way of playing on a network speaker.
@@ -135,6 +171,7 @@ impl Destination {
 pub enum Way {
     AirPlay(airplay::Speaker),
     Chromecast(chromecast::Speaker),
+    Sonos(sonos::Speaker),
 }
 
 impl Way {
@@ -142,6 +179,7 @@ impl Way {
         match self {
             Self::AirPlay(_) => Kind::AirPlay,
             Self::Chromecast(_) => Kind::Chromecast,
+            Self::Sonos(_) => Kind::Sonos,
         }
     }
 }
@@ -182,12 +220,14 @@ pub fn all_have(members: &[Receiver], kind: Kind) -> bool {
 pub fn set_allowed(on: bool) {
     airplay::set_allowed(on);
     chromecast::set_allowed(on);
+    sonos::set_allowed(on);
 }
 
 /// Starts looking for speakers, if that's allowed: they come and go in `receivers()`.
 pub fn discover() {
     airplay::discover();
     chromecast::discover();
+    sonos::discover();
 }
 
 /// The speakers on the network, by name: each device once, however many ways it's found.
@@ -196,7 +236,8 @@ pub fn receivers() -> Vec<Receiver> {
     let found = airplay::speakers()
         .into_iter()
         .map(|s| (s.id.clone(), s.name.clone(), Way::AirPlay(s)))
-        .chain(chromecast::speakers().into_iter().map(|s| (s.id.clone(), s.name.clone(), Way::Chromecast(s))));
+        .chain(chromecast::speakers().into_iter().map(|s| (s.id.clone(), s.name.clone(), Way::Chromecast(s))))
+        .chain(sonos::speakers().into_iter().map(|s| (s.id.clone(), s.name.clone(), Way::Sonos(s))));
     for (id, name, way) in found {
         match all.iter_mut().find(|r| r.id == id) {
             Some(r) => r.ways.push(way),
@@ -220,6 +261,7 @@ pub fn find_all(members: &[String]) -> Option<Vec<Receiver>> {
 pub enum Session {
     AirPlay(Box<airplay::Session>),
     Chromecast(Box<chromecast::Session>),
+    Sonos(Box<sonos::Session>),
 }
 
 impl Session {
@@ -237,6 +279,13 @@ impl Session {
                 let Some(Way::Chromecast(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no Chromecast speaker") };
                 chromecast::Session::connect(speaker).map(Box::new).map(Self::Chromecast)
             }
+            // A stereo pair or a home theater set is one speaker here; speakers picked
+            // together join the first one's group.
+            Kind::Sonos => {
+                let speakers: Vec<sonos::Speaker> = members.iter().filter_map(|r| match r.way(kind) { Some(Way::Sonos(s)) => Some(s.clone()), _ => None }).collect();
+                let Some((leader, others)) = speakers.split_first() else { anyhow::bail!("no Sonos speaker") };
+                sonos::Session::connect(leader, others).map(Box::new).map(Self::Sonos)
+            }
         }
     }
 
@@ -245,6 +294,7 @@ impl Session {
         match self {
             Self::AirPlay(s) => s.volume(),
             Self::Chromecast(s) => s.volume(),
+            Self::Sonos(s) => s.volume(),
         }
     }
 
@@ -256,7 +306,8 @@ impl Session {
     {
         match self {
             Self::AirPlay(s) => s.play(source, lost).map(Stream::AirPlay),
-            Self::Chromecast(s) => s.play(source, has_track, lost).map(Stream::Chromecast),
+            Self::Chromecast(s) => s.play(source, has_track, lost).map(|s| Stream::Pulled(Kind::Chromecast, s)),
+            Self::Sonos(s) => s.play(source, has_track, lost).map(|s| Stream::Pulled(Kind::Sonos, s)),
         }
     }
 }
@@ -266,21 +317,38 @@ pub fn describe(kind: Kind, e: &anyhow::Error) -> String {
     match kind {
         Kind::AirPlay => airplay::describe(e),
         Kind::Chromecast => chromecast::describe(e),
+        Kind::Sonos => sonos::describe(e),
     }
 }
 
 /// Speakers playing. Dropping it stops the music there and lets them go.
 pub enum Stream {
     AirPlay(airplay::Stream),
-    Chromecast(chromecast::Stream),
+    /// Speakers that fetch the stream (`Kind::pulls`).
+    Pulled(Kind, pull::Stream),
 }
 
 impl Stream {
+    /// The stream speakers fetch, if they do: a cut stops it till the next track is ready.
+    pub fn pulled(&self) -> Option<&pull::Stream> {
+        match self {
+            Self::Pulled(_, s) => Some(s),
+            Self::AirPlay(_) => None,
+        }
+    }
+
+    pub fn kind(&self) -> Kind {
+        match self {
+            Self::AirPlay(_) => Kind::AirPlay,
+            Self::Pulled(kind, _) => *kind,
+        }
+    }
+
     /// Drops what the speakers have buffered, so what's next is heard now.
     pub fn flush(&self) {
         match self {
             Self::AirPlay(s) => s.flush(),
-            Self::Chromecast(s) => s.flush(),
+            Self::Pulled(_, s) => s.flush(),
         }
     }
 
@@ -290,21 +358,21 @@ impl Stream {
         match self {
             Self::AirPlay(s) => s.pauses(),
             // A flush starts it over, as quick as a pause of its own would be.
-            Self::Chromecast(_) => false,
+            Self::Pulled(..) => false,
         }
     }
 
     pub fn pause(&self) {
         match self {
             Self::AirPlay(s) => s.pause(),
-            Self::Chromecast(_) => {}
+            Self::Pulled(..) => {}
         }
     }
 
     pub fn resume(&self) {
         match self {
             Self::AirPlay(s) => s.resume(),
-            Self::Chromecast(_) => {}
+            Self::Pulled(..) => {}
         }
     }
 
@@ -312,7 +380,7 @@ impl Stream {
     pub fn set_volume(&self, v: f32) {
         match self {
             Self::AirPlay(s) => s.set_volume(v),
-            Self::Chromecast(s) => s.set_volume(v),
+            Self::Pulled(_, s) => s.set_volume(v),
         }
     }
 }
@@ -333,6 +401,28 @@ mod tests {
     }
 
     #[test]
+    fn shift_clicking_groups_sonos_speakers_only() {
+        let sonos = |id: &str, ip| Receiver { id: id.into(), name: id.into(), ways: vec![Way::Sonos(sonos::test_speaker(id, ip))] };
+        let (beam, kitchen, office) = (sonos("38420bf47e38", [10, 0, 0, 1]), sonos("949f3e84cc04", [10, 0, 0, 2]), sonos("a1b2c3d4e5f6", [10, 0, 0, 3]));
+        let other = Receiver { id: "0123456789ab".into(), name: "TV".into(), ways: vec![] };
+        let found = [beam.clone(), kitchen.clone(), office.clone(), other.clone()];
+        let alone = Destination::speaker(&beam);
+        let both = alone.toggled(&kitchen, &found).unwrap();
+        assert_eq!(both, Destination::Remote { kind: Kind::Sonos, members: vec![beam.id.clone(), kitchen.id.clone()] });
+        let three = both.toggled(&office, &found).unwrap();
+        // Out again, the one left plays alone.
+        assert_eq!(three.toggled(&office, &found), Some(both.clone()));
+        assert_eq!(both.toggled(&beam, &found), Some(Destination::speaker(&kitchen)));
+        // The last one stays; one that doesn't group isn't added; nothing groups with a sound card.
+        assert_eq!(alone.toggled(&beam, &found), None);
+        assert_eq!(both.toggled(&other, &found), None);
+        assert_eq!(Destination::Local(None).toggled(&beam, &found), None);
+        // One that's away for a while stays in the group.
+        let away = [beam.clone(), office.clone()];
+        assert_eq!(both.toggled(&office, &away), Some(Destination::Remote { kind: Kind::Sonos, members: vec![beam.id.clone(), kitchen.id.clone(), office.id.clone()] }));
+    }
+
+    #[test]
     fn a_destination_saves_and_reads_back() {
         let all = [
             Destination::Local(None),
@@ -349,8 +439,11 @@ mod tests {
         // Something unreadable plays on the default.
         assert_eq!(Destination::parse("remote:airplay:"), Destination::Local(None));
         // A kind from a newer version isn't taken for a sound card.
-        assert_eq!(Destination::parse("remote:sonos:rincon_5caafd0a1b2c"), Destination::Local(None));
+        assert_eq!(Destination::parse("remote:bluetooth:5caafd0a1b2c"), Destination::Local(None));
         let pair = Destination::Remote { kind: Kind::Chromecast, members: vec!["0123456789abcdef0123456789abcdef".into()] };
         assert_eq!(Destination::parse(&pair.key()), pair);
+        let sonos = Destination::Remote { kind: Kind::Sonos, members: vec!["5caafd0a1b2c".into()] };
+        assert_eq!(sonos.key(), "remote:sonos:5caafd0a1b2c");
+        assert_eq!(Destination::parse(&sonos.key()), sonos);
     }
 }

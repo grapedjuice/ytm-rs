@@ -130,12 +130,15 @@ impl App {
             }
             return;
         }
-        if let Some(Dialog::ConfirmRemoveDownload { title, ids, .. }) = &self.dialog {
-            let body = crate::tr!("dialog-remove-download-body", title = title.as_str(), count = ids.len());
+        if let Some(Dialog::ConfirmRemoveDownload { title, ids, changed, .. }) = &self.dialog {
+            let mut body = crate::tr!("dialog-remove-download-body", title = title.as_str(), count = ids.len());
+            if *changed {
+                body = format!("{} {body}", crate::tr!("dialog-remove-download-changed"));
+            }
             match confirm(ctx, crate::tr!("dialog-remove-download-title"), &body, crate::tr!("ui-remove"), crate::tr!("dialog-remove-download")) {
                 Some(true) => {
-                    if let Some(Dialog::ConfirmRemoveDownload { id, title, ids }) = self.dialog.take() {
-                        self.remove_download(&id, title, ids);
+                    if let Some(Dialog::ConfirmRemoveDownload { id, ids, .. }) = self.dialog.take() {
+                        self.confirm_remove_download(&id, &ids);
                     }
                 }
                 Some(false) => self.dialog = None,

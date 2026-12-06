@@ -1108,24 +1108,29 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
 /// As `delete`, for an album's or playlist's songs, with the index saved once. Their folders
 /// go too once empty. How many files were deleted.
 pub fn delete_many(video_ids: &[String]) -> usize {
-    let mut gone = Vec::new();
+    let root = folder();
+    let mut gone = 0;
+    let mut dirs = std::collections::BTreeSet::new();
     for id in video_ids {
+        // Only a list's own folder right under the downloads folder, not one the user made.
+        let list_dir = STATE.read().unwrap().index.get(id).filter(|e| e.list.is_some()).and_then(|e| e.path.parent().map(Path::to_path_buf));
         match delete_unsaved(id) {
-            Ok(Some(path)) => gone.push(path),
+            Ok(Some(_)) => {
+                gone += 1;
+                dirs.extend(list_dir.filter(|d| d.parent().is_some_and(|r| same_dir(r, &root))));
+            }
             Ok(None) => {}
             Err(e) => log::warn!("couldn't delete the download of {id}: {e}"),
         }
     }
-    if !gone.is_empty() {
+    if gone > 0 {
         write_index();
     }
-    let root = folder();
-    let dirs: std::collections::BTreeSet<&Path> = gone.iter().filter_map(|p| p.parent()).filter(|d| *d != root.as_path()).collect();
     for dir in dirs {
         // Only an empty one: anything else in it stays.
         let _ = std::fs::remove_dir(dir);
     }
-    gone.len()
+    gone
 }
 
 /// `delete` without saving the index.
@@ -1572,6 +1577,15 @@ mod tests {
         assert!(!o.exists() && path("o").is_none());
         let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
         assert!(!written.contains_key("o") && written.contains_key("a"));
+        // A list's folder goes once empty; a folder the user moved a song into stays.
+        let mine = dir.join("mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        let moved = mine.join("c.m4a");
+        std::fs::write(&moved, b"not mp4").unwrap();
+        STATE.write().unwrap().index.get_mut("c").unwrap().path = moved.clone();
+        assert_eq!(delete_many(&["c".into(), "e".into()]), 2);
+        assert!(!e.exists() && !music.join("Mix").exists());
+        assert!(mine.is_dir() && !moved.exists());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

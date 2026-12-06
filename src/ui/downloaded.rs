@@ -2,6 +2,8 @@
 //! Albums or Playlists picked too, and the page of each (`Page::Downloaded`), which plays
 //! from the files.
 
+use std::collections::HashSet;
+
 use egui::{Rect, Response, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use crate::downloads::lists::List;
@@ -47,24 +49,41 @@ impl App {
         &self.downloaded.lists
     }
 
-    /// Ask before removing list `id`: its songs go, but those another downloaded list,
-    /// kept playlist or (kept downloaded) Liked Music has.
+    /// Ask before removing list `id`.
     pub(super) fn ask_remove_download(&mut self, id: &str) {
+        if let Some((title, ids)) = self.removal(id) {
+            self.dialog = Some(super::Dialog::ConfirmRemoveDownload { id: id.to_owned(), title, ids, changed: false });
+        }
+    }
+
+    /// List `id`'s title and the songs removing it deletes: all but those another
+    /// downloaded list, kept playlist or (kept downloaded) Liked Music has.
+    fn removal(&mut self, id: &str) -> Option<(String, Vec<String>)> {
         // Else its open page's, when it was downloaded song by song.
         let found = self.downloaded_lists().iter().map(|(l, _)| l).find(|l| l.id == id).map(|l| (l.title.clone(), l.tracks.clone()));
-        let Some((title, tracks)) = found.or_else(|| self.lists.get(id).map(|o| (o.c.title.clone(), o.c.tracks.clone()))) else { return };
+        let (title, tracks) = found.or_else(|| self.lists.get(id).map(|o| (o.c.title.clone(), o.c.tracks.clone())))?;
         let mut kept = crate::downloads::lists::songs_of_others(id);
         kept.extend(self.offline_playlists.songs_of_others(id).map(str::to_owned));
         if self.download_liked && id != super::lists::LIKED_MUSIC {
             kept.extend(self.liked.iter().cloned());
         }
         let here: Vec<Track> = tracks.into_iter().filter(crate::downloads::is_listed).collect();
-        let ids = crate::downloads::lists::only_here(&here, &kept);
-        self.dialog = Some(super::Dialog::ConfirmRemoveDownload { id: id.to_owned(), title, ids });
+        Some((title, crate::downloads::lists::only_here(&here, &kept)))
+    }
+
+    /// Confirmed, as worked out now: if that's other songs than the dialog said (a
+    /// download finished, or another list took some), it asks again.
+    pub(super) fn confirm_remove_download(&mut self, id: &str, asked: &[String]) {
+        let same = |ids: &[String]| ids.iter().collect::<HashSet<_>>() == asked.iter().collect();
+        match self.removal(id) {
+            Some((title, ids)) if !same(&ids) => self.dialog = Some(super::Dialog::ConfirmRemoveDownload { id: id.to_owned(), title, ids, changed: true }),
+            Some((title, ids)) => self.remove_download(id, title, ids),
+            None => {}
+        }
     }
 
     /// A kept playlist stops being kept, or its next load would download it again.
-    pub(super) fn remove_download(&mut self, id: &str, title: String, ids: Vec<String>) {
+    fn remove_download(&mut self, id: &str, title: String, ids: Vec<String>) {
         if self.wants_downloaded(id) {
             self.keep_downloaded(id, false);
         }

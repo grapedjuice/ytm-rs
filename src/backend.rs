@@ -859,6 +859,29 @@ pub async fn like_many(
 /// connections, behind the playing song).
 const DOWNLOADS_AT_ONCE: usize = 2;
 
+/// A cover is asked for at 544 or 1200 px: far less than this.
+const MAX_COVER: usize = 5 << 20;
+
+/// Outer: the request failed. Inner: what came isn't a cover.
+async fn get_cover(http: &reqwest::Client, url: &str) -> anyhow::Result<Result<Vec<u8>, &'static str>> {
+    const TOO_BIG: &str = "the cover is too big";
+    let mut resp = http.get(url).send().await?.error_for_status()?;
+    if resp.content_length().is_some_and(|n| n > MAX_COVER as u64) {
+        return Ok(Err(TOO_BIG));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await? {
+        bytes.extend_from_slice(&chunk);
+        if bytes.len() > MAX_COVER {
+            return Ok(Err(TOO_BIG));
+        }
+    }
+    match bytes.starts_with(&[0xff, 0xd8, 0xff]) || bytes.starts_with(&[0x89, b'P', b'N', b'G']) {
+        true => Ok(Ok(bytes)),
+        false => Ok(Err("the cover isn't a JPEG or PNG")),
+    }
+}
+
 /// One automatic download request, until the backend queues it or asks for confirmation.
 #[derive(Clone)]
 pub struct KeptDownload {
@@ -2946,17 +2969,19 @@ impl Backend {
         });
     }
 
-    /// A download's cover, tried twice: a file saved without one stays without one.
+    /// A download's cover, tried twice: a file saved without one stays without one. Only
+    /// a JPEG or PNG of at most `MAX_COVER` bytes; one that isn't isn't asked for again.
     async fn fetch_cover(&self, url: &str) -> anyhow::Result<Vec<u8>> {
         let once = || async {
             crate::offline::check()?;
-            anyhow::Ok(self.http().get(url).send().await?.error_for_status()?.bytes().await?.to_vec())
+            get_cover(&self.http(), url).await
         };
-        match once().await {
-            Ok(bytes) => Ok(bytes),
+        let got = match once().await {
+            Ok(got) => got,
             Err(_) if crate::offline::is_on() => anyhow::bail!("offline"),
-            Err(_) => once().await,
-        }
+            Err(_) => once().await?,
+        };
+        got.map_err(anyhow::Error::msg)
     }
 
     /// Download queued songs, one after another, until none are left.
@@ -3671,6 +3696,51 @@ Content-Length: 0
             let refused = http.get("https://music.youtube.com/").send().await.unwrap_err();
             assert!(!super::unreachable(&anyhow::Error::new(refused)), "{answer}");
         }
+    }
+}
+
+#[cfg(test)]
+mod cover_tests {
+    /// A server that answers one request with `head` and then `body`, sent in parts.
+    async fn serve(head: String, body: Vec<u8>) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            use tokio::io::{AsyncReadExt, AsyncWriteExt};
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let _ = socket.read(&mut [0; 1024]).await;
+            let _ = socket.write_all(head.as_bytes()).await;
+            for part in body.chunks(64 << 10) {
+                if socket.write_all(part).await.is_err() {
+                    return;
+                }
+            }
+        });
+        format!("http://{addr}/")
+    }
+
+    #[tokio::test]
+    async fn only_a_jpeg_or_png_of_sensible_size_is_taken() {
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let sized = |n: usize| format!("HTTP/1.1 200 OK\r\nContent-Length: {n}\r\n\r\n");
+        let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 1000]].concat();
+        let png = [&[0x89, b'P', b'N', b'G'][..], &[7; 1000]].concat();
+        for cover in [jpeg.clone(), png] {
+            let url = serve(sized(cover.len()), cover.clone()).await;
+            assert_eq!(super::get_cover(&http, &url).await.unwrap(), Ok(cover));
+        }
+        let url = serve(sized(9), b"<!doctype".to_vec()).await;
+        assert_eq!(super::get_cover(&http, &url).await.unwrap(), Err("the cover isn't a JPEG or PNG"));
+        // Said to be too big: not read at all.
+        let url = serve(sized(super::MAX_COVER + 1), Vec::new()).await;
+        assert_eq!(super::get_cover(&http, &url).await.unwrap(), Err("the cover is too big"));
+        // No size given: read until it's too big, then dropped.
+        let big = [&jpeg[..], &vec![7; super::MAX_COVER]].concat();
+        let url = serve("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n".into(), big).await;
+        assert_eq!(super::get_cover(&http, &url).await.unwrap(), Err("the cover is too big"));
+        // A failed request is the outer error, which is tried again.
+        let url = serve("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n".into(), Vec::new()).await;
+        assert!(super::get_cover(&http, &url).await.is_err());
     }
 }
 

@@ -49,9 +49,11 @@ struct Store {
     dir: PathBuf,
     /// Newest first.
     lists: Vec<List>,
+    /// The file was there but couldn't be read: it's left as it is, not overwritten.
+    unread: bool,
 }
 
-static STORE: LazyLock<RwLock<Store>> = LazyLock::new(|| RwLock::new(Store { dir: PathBuf::new(), lists: Vec::new() }));
+static STORE: LazyLock<RwLock<Store>> = LazyLock::new(|| RwLock::new(Store { dir: PathBuf::new(), lists: Vec::new(), unread: false }));
 static CHANGES: AtomicU64 = AtomicU64::new(0);
 
 pub fn changes() -> u64 {
@@ -59,17 +61,26 @@ pub fn changes() -> u64 {
 }
 
 pub(super) fn init(data_dir: &Path) {
-    let file = data_dir.join(FILE);
-    let lists = match std::fs::read(&file) {
-        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::warn!("downloaded lists unreadable, starting new ones: {e}");
-            let _ = std::fs::rename(&file, file.with_extension("json.bad"));
-            Vec::new()
-        }),
-        Err(_) => Vec::new(),
-    };
-    *STORE.write().unwrap() = Store { dir: data_dir.to_path_buf(), lists };
+    let loaded = load(&data_dir.join(FILE));
+    let unread = loaded.is_none();
+    *STORE.write().unwrap() = Store { dir: data_dir.to_path_buf(), lists: loaded.unwrap_or_default(), unread };
     CHANGES.fetch_add(1, Ordering::Relaxed);
+}
+
+/// `None` when it's there but can't be read.
+fn load(file: &Path) -> Option<Vec<List>> {
+    match std::fs::read(file) {
+        Ok(bytes) => Some(serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            log::warn!("downloaded lists unreadable, starting new ones: {e}");
+            let _ = std::fs::rename(file, file.with_extension("json.bad"));
+            Vec::new()
+        })),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Some(Vec::new()),
+        Err(e) => {
+            log::warn!("couldn't read the downloaded lists, leaving them as they are: {e}");
+            None
+        }
+    }
 }
 
 /// Add it, or update it in place; false when it was there as it is. Disk work.
@@ -166,16 +177,31 @@ fn write() {
     let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
     let (json, dir) = {
         let st = STORE.read().unwrap();
+        if st.unread {
+            return;
+        }
         (serde_json::to_vec(&st.lists), st.dir.clone())
     };
     let Ok(json) = json else { return };
     if dir.as_os_str().is_empty() {
         return;
     }
-    let (file, tmp) = (dir.join(FILE), dir.join(FILE).with_extension("json.tmp"));
-    if let Err(e) = std::fs::write(&tmp, json).and_then(|_| std::fs::rename(&tmp, &file)) {
+    if let Err(e) = write_atomic(&dir.join(FILE), &json) {
         log::warn!("couldn't save the downloaded lists: {e}");
     }
+}
+
+/// Through a temporary file flushed to disk, as `offline::save`: whole even after a power cut.
+fn write_atomic(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut tmp = file.as_os_str().to_owned();
+    tmp.push(".tmp");
+    let tmp = PathBuf::from(tmp);
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(bytes)?;
+    f.sync_all()?;
+    drop(f);
+    std::fs::rename(&tmp, file)
 }
 
 fn cover_file(dir: &Path, id: &str) -> PathBuf {
@@ -186,8 +212,7 @@ fn cover_file(dir: &Path, id: &str) -> PathBuf {
 /// Disk work.
 pub fn save_cover(id: &str, bytes: &[u8]) {
     let file = cover_file(&STORE.read().unwrap().dir, id);
-    let tmp = file.with_extension("jpg.tmp");
-    let saved = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::write(&tmp, bytes)).and_then(|()| std::fs::rename(&tmp, &file));
+    let saved = file.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| write_atomic(&file, bytes));
     if let Err(e) = saved {
         log::warn!("couldn't save the cover of {id}: {e}");
     }
@@ -323,6 +348,27 @@ mod tests {
         let tracks = [song("a", None, None, &[]), song("shared", None, None, &[]), song("a", None, None, &[]), song("b", None, None, &[])];
         let kept = HashSet::from(["shared".to_owned()]);
         assert_eq!(only_here(&tracks, &kept), ["a", "b"]);
+    }
+
+    #[test]
+    fn an_unreadable_file_is_left_alone() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lists-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(load(&dir.join("missing.json")), Some(Vec::new()));
+        let bad = dir.join("bad.json");
+        std::fs::write(&bad, b"{").unwrap();
+        assert_eq!(load(&bad), Some(Vec::new()));
+        assert!(!bad.exists() && dir.join("bad.json.bad").exists());
+        // A folder in its place can't be read: nothing to start from, and nothing saved over it.
+        let folder = dir.join("folder.json");
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(load(&folder), None);
+        assert!(folder.is_dir());
+        write_atomic(&dir.join("new.json"), b"[]").unwrap();
+        assert_eq!(load(&dir.join("new.json")), Some(Vec::new()));
+        assert!(!dir.join("new.json.tmp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

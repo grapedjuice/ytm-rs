@@ -398,7 +398,8 @@ enum Dialog {
     /// Clearing the cache (Settings › Storage), asked about first.
     ConfirmClearCache,
     /// Removing a downloaded album or playlist: `ids` are the songs whose files go.
-    ConfirmRemoveDownload { id: String, title: String, ids: Vec<String> },
+    /// `changed`: asked again, as they changed while it was open.
+    ConfirmRemoveDownload { id: String, title: String, ids: Vec<String>, changed: bool },
     /// An add YouTube Music refused, as some of `tracks` are in the playlist already:
     /// add them anyway, skip those, or not. `duplicates` names them, by title, when known.
     ConfirmAddDuplicates { playlist_id: String, playlist_title: String, tracks: Vec<Track>, duplicates: Vec<String> },

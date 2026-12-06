@@ -255,6 +255,7 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let is_available = |t: &Track| crate::downloads::can_play(t, allow_song, clean);
     let checking = app.offline_play_pending.is_some();
     let can_play = !checking && tracks.iter().any(|t| is_available(t));
+    ui.add_space(18.0);
     let (play, shuffle) = header(app, ui, &l, have, checking, can_play);
     ui.add_space(26.0);
     let mut picked = None;

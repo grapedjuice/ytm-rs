@@ -15,7 +15,7 @@ settings-account = Compte
 settings-general = Général
 settings-keyboard-shortcuts = Raccourcis clavier
 settings-about = À propos
-settings-content-and-ratings = Contenu et classifications
+settings-content-and-ratings = Contenu & classifications
 settings-advanced = Avancé
 # The headings the categories are grouped under, down the side.
 settings-group-listening = Écoute

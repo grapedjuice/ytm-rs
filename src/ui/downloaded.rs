@@ -255,71 +255,7 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let is_available = |t: &Track| crate::downloads::can_play(t, allow_song, clean);
     let checking = app.offline_play_pending.is_some();
     let can_play = !checking && tracks.iter().any(|t| is_available(t));
-    let (mut play, mut shuffle) = (false, false);
-    ui.add_space(18.0);
-    ui.horizontal_top(|ui| {
-        let (img, _) = ui.allocate_exact_size(Vec2::splat(232.0), Sense::hover());
-        widgets::soft_shadow(ui, img, 10.0, 40.0, 0.5);
-        widgets::paint_list_cover(ui, img, &l.id, &l.thumbs, theme::card_radius() + 2.0);
-        ui.add_space(26.0);
-        ui.vertical(|ui| {
-            ui.add_space(24.0);
-            ui.label(RichText::new(kind(&l).to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
-            let look = &crate::preset::active();
-            ui.label(RichText::new(&l.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
-            ui.add_space(2.0);
-            if !l.byline.is_empty() {
-                ui.label(RichText::new(&l.byline).font(theme::regular(15.0)).color(theme::text_dim()));
-            }
-            let count = crate::tr!("nav-downloaded-count", have = have, total = l.tracks.len());
-            ui.label(RichText::new(count).font(theme::regular(13.5)).color(theme::text_faint()));
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                let label = if checking { crate::tr!("ui-loading") } else { crate::tr!("ui-play") };
-                play = ui.add_enabled_ui(can_play, |ui| pill(ui, label, Some(icon::PLAY), true).clicked()).inner;
-                shuffle = ui.add_enabled_ui(can_play, |ui| pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked()).inner;
-                let target = if l.album { Target::Album(l.id.clone()) } else { Target::Playlist(l.id.clone()) };
-                let run = app.download_runs.iter().find(|r| r.key == l.id).map(|r| (r.done, r.total, r.cancelled));
-                let running = run.is_some();
-                let offline = crate::offline::is_on();
-                let state = match run {
-                    Some((.., true)) => Some(widgets::DownloadState::Stopping),
-                    Some((done, total, _)) => Some(widgets::DownloadState::Running { done, total }),
-                    None if have >= l.tracks.len() => Some(widgets::DownloadState::On),
-                    None => (!offline).then_some(widgets::DownloadState::Off),
-                };
-                if let Some(state) = state
-                    && widgets::download_toggle(ui, state).clicked()
-                {
-                    match state {
-                        widgets::DownloadState::Running { .. } => app.actions.push(Action::CancelDownload(l.id.clone())),
-                        widgets::DownloadState::On => app.actions.push(Action::RemoveDownloadedList(l.id.clone())),
-                        // The rest of it.
-                        widgets::DownloadState::Off => app.actions.push(Action::DownloadMany(Some(target.clone()), l.title.clone(), Some(l.tracks.clone()))),
-                        widgets::DownloadState::Stopping => {}
-                    }
-                }
-                if !offline {
-                    let open = if l.album { crate::tr!("nav-go-to-album") } else { crate::tr!("nav-go-to-playlist") };
-                    if pill(ui, open, None, false).clicked() {
-                        app.actions.push(Action::Open(target));
-                    }
-                }
-                let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
-                widgets::menu_popup(&more).show(|ui| {
-                    widgets::menu_body(ui, 190.0);
-                    if widgets::menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
-                        crate::downloads::show_list(&l.id, &l.tracks);
-                    }
-                    // Not while it downloads: songs on their way would land after.
-                    if !running && widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-remove-download")) {
-                        app.actions.push(Action::RemoveDownloadedList(l.id.clone()));
-                    }
-                });
-            });
-        });
-    });
+    let (play, shuffle) = header(app, ui, &l, have, checking, can_play);
     ui.add_space(26.0);
     let mut picked = None;
     widgets::visible_rows(ui, tracks.len(), |ui, i| {
@@ -341,4 +277,88 @@ pub(super) fn page(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         app.play_offline(queue, picked);
     }
+}
+
+/// The cover and title beside the buttons. Says whether Play or Shuffle was clicked.
+fn header(app: &mut App, ui: &mut Ui, l: &List, have: usize, checking: bool, can_play: bool) -> (bool, bool) {
+    let mut clicked = (false, false);
+    ui.horizontal_top(|ui| {
+        let (img, _) = ui.allocate_exact_size(Vec2::splat(232.0), Sense::hover());
+        widgets::soft_shadow(ui, img, 10.0, 40.0, 0.5);
+        widgets::paint_list_cover(ui, img, &l.id, &l.thumbs, theme::card_radius() + 2.0);
+        ui.add_space(26.0);
+        ui.vertical(|ui| {
+            ui.add_space(24.0);
+            titles(ui, l, have);
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                clicked = buttons(app, ui, l, have, checking, can_play);
+            });
+        });
+    });
+    clicked
+}
+
+/// The kind, title, byline and how many songs are on this computer.
+fn titles(ui: &mut Ui, l: &List, have: usize) {
+    ui.label(RichText::new(kind(l).to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+    let look = &crate::preset::active();
+    ui.label(RichText::new(&l.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
+    ui.add_space(2.0);
+    if !l.byline.is_empty() {
+        ui.label(RichText::new(&l.byline).font(theme::regular(15.0)).color(theme::text_dim()));
+    }
+    let count = crate::tr!("nav-downloaded-count", have = have, total = l.tracks.len());
+    ui.label(RichText::new(count).font(theme::regular(13.5)).color(theme::text_faint()));
+}
+
+/// Play, Shuffle, the download toggle, "go to" and the menu. Says whether Play or Shuffle was clicked.
+fn buttons(app: &mut App, ui: &mut Ui, l: &List, have: usize, checking: bool, can_play: bool) -> (bool, bool) {
+    let label = if checking { crate::tr!("ui-loading") } else { crate::tr!("ui-play") };
+    let play = ui.add_enabled_ui(can_play, |ui| pill(ui, label, Some(icon::PLAY), true).clicked()).inner;
+    let shuffle = ui.add_enabled_ui(can_play, |ui| pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked()).inner;
+    let target = if l.album { Target::Album(l.id.clone()) } else { Target::Playlist(l.id.clone()) };
+    let running = download_toggle(app, ui, l, have, &target);
+    if !crate::offline::is_on() {
+        let open = if l.album { crate::tr!("nav-go-to-album") } else { crate::tr!("nav-go-to-playlist") };
+        if pill(ui, open, None, false).clicked() {
+            app.actions.push(Action::Open(target));
+        }
+    }
+    let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
+    widgets::menu_popup(&more).show(|ui| {
+        widgets::menu_body(ui, 190.0);
+        if widgets::menu_action(ui, Some(icon::FOLDER_OPEN), crate::tr!("widget-show-in-folder")) {
+            crate::downloads::show_list(&l.id, &l.tracks);
+        }
+        // Not while it downloads: songs on their way would land after.
+        if !running && widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-remove-download")) {
+            app.actions.push(Action::RemoveDownloadedList(l.id.clone()));
+        }
+    });
+    (play, shuffle)
+}
+
+/// The round button: download the rest, cancel, or remove. Says whether the list is downloading.
+fn download_toggle(app: &mut App, ui: &mut Ui, l: &List, have: usize, target: &Target) -> bool {
+    let run = app.download_runs.iter().find(|r| r.key == l.id).map(|r| (r.done, r.total, r.cancelled));
+    let state = match run {
+        Some((.., true)) => Some(widgets::DownloadState::Stopping),
+        Some((done, total, _)) => Some(widgets::DownloadState::Running { done, total }),
+        None if have >= l.tracks.len() => Some(widgets::DownloadState::On),
+        None => (!crate::offline::is_on()).then_some(widgets::DownloadState::Off),
+    };
+    if let Some(state) = state
+        && widgets::download_toggle(ui, state).clicked()
+    {
+        match state {
+            widgets::DownloadState::Running { .. } => app.actions.push(Action::CancelDownload(l.id.clone())),
+            widgets::DownloadState::On => app.actions.push(Action::RemoveDownloadedList(l.id.clone())),
+            // The rest of it.
+            widgets::DownloadState::Off => app.actions.push(Action::DownloadMany(Some(target.clone()), l.title.clone(), Some(l.tracks.clone()))),
+            widgets::DownloadState::Stopping => {}
+        }
+    }
+    run.is_some()
 }

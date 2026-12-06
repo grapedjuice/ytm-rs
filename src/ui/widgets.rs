@@ -1182,6 +1182,16 @@ pub fn menu_body(ui: &mut Ui, width: f32) {
     ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
 }
 
+/// A width for [`menu_body`] that fits the widest of `labels` as [`menu_row`] draws it,
+/// narrowed to the room the window has.
+pub fn menu_width(ui: &Ui, labels: &[&str]) -> f32 {
+    // Rows leave 40 points for the icon and 12 for the far edge.
+    let font = theme::regular(14.0);
+    let text = labels.iter().map(|label| ui.fonts_mut(|f| f.layout_no_wrap((*label).to_owned(), font.clone(), Color32::WHITE).size().x)).fold(0.0, f32::max);
+    let room = (ui.ctx().content_rect().width() - 24.0).max(190.0);
+    (text + 52.0).clamp(190.0, room)
+}
+
 /// A thin line between groups of menu rows.
 pub fn menu_divider(ui: &mut Ui) {
     ui.add_space(5.0);
@@ -2854,6 +2864,36 @@ mod time_tests {
             let full = ui.fonts_mut(|f| f.layout_job(crate::bidi::job(text, font.clone(), egui::Color32::WHITE)).size().x);
             let cut = super::rtl_fit(ui, text, &font, full / 2.0);
             assert!(cut.starts_with("التالي") && cut.ends_with('…'), "{cut}");
+        });
+        out.textures_delta.clear();
+    }
+}
+
+#[cfg(test)]
+mod menu_width_tests {
+    /// A menu grows past its old fixed width for a long label, and stays within a
+    /// narrow window.
+    #[test]
+    fn a_menu_width_fits_its_labels_within_the_window() {
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::default();
+        fonts.font_data.insert("inter".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../../assets/fonts/Inter-Regular.ttf"))));
+        fonts.families.insert(egui::FontFamily::Proportional, vec!["inter".into()]);
+        ctx.set_fonts(fonts);
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let long = "Keep downloaded and then some, as another language may put it";
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let short = super::menu_width(ui, &["Edit"]);
+            let wide = super::menu_width(ui, &[long]);
+            let text = ui.fonts_mut(|f| f.layout_no_wrap(long.to_owned(), crate::theme::regular(14.0), egui::Color32::WHITE).size().x);
+            assert_eq!(short, 190.0);
+            assert!(wide >= text + 52.0);
+        });
+        out.textures_delta.clear();
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 600.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            let capped = super::menu_width(ui, &[long]);
+            assert!((190.0..=296.0).contains(&capped), "{capped}");
         });
         out.textures_delta.clear();
     }

@@ -1339,7 +1339,16 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     let own = app.logged_in && !auto && !is_album && c.owned;
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
-                        widgets::menu_body(ui, 190.0);
+                        widgets::menu_body(ui, widgets::menu_width(ui, &[
+                            crate::tr!("player-play-next"),
+                            crate::tr!("ui-add-queue"),
+                            crate::tr!("ui-share"),
+                            crate::tr!("widget-show-in-folder"),
+                            crate::tr!("ui-keep-downloaded"),
+                            crate::tr!("ui-edit"),
+                            crate::tr!("ui-collaborate"),
+                            crate::tr!("ui-delete"),
+                        ]));
                         if !tracks.is_empty() {
                             if widgets::menu_action(ui, Some(icon::SKIP_FORWARD), crate::tr!("player-play-next")) {
                                 acts.push(Action::QueueCollection(target.clone(), true));

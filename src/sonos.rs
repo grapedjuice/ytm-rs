@@ -45,6 +45,7 @@ const ZONE_PLAYER: &str = "urn:schemas-upnp-org:device:ZonePlayer:1";
 const AV_TRANSPORT: (&str, &str) = ("/MediaRenderer/AVTransport/Control", "urn:schemas-upnp-org:service:AVTransport:1");
 const RENDERING: (&str, &str) = ("/MediaRenderer/RenderingControl/Control", "urn:schemas-upnp-org:service:RenderingControl:1");
 const TOPOLOGY: (&str, &str) = ("/ZoneGroupTopology/Control", "urn:schemas-upnp-org:service:ZoneGroupTopology:1");
+const GROUP_RENDERING: (&str, &str) = ("/MediaRenderer/GroupRenderingControl/Control", "urn:schemas-upnp-org:service:GroupRenderingControl:1");
 
 /// A speaker (a room: a stereo pair or a home theater set is one) found on the network.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,6 +53,8 @@ pub struct Speaker {
     /// Its MAC address, as AirPlay gives it (see `airplay::device_id`).
     pub id: String,
     pub name: String,
+    /// Its Sonos id, "RINCON_…": what a speaker joining it is pointed at.
+    uuid: String,
     addr: SocketAddr,
     /// In a group led by another speaker: playing here takes it out of the group first.
     grouped: bool,
@@ -63,6 +66,13 @@ static SPEAKERS: LazyLock<Mutex<HashMap<String, (Speaker, Instant)>>> = LazyLock
 static SEARCH: AtomicU64 = AtomicU64::new(0);
 /// The search going on, if one is (`SEARCH`'s number then).
 static SEARCHING: Mutex<Option<u64>> = Mutex::new(None);
+/// The speakers joined to a group, and the session that holds each: a session lets go of
+/// only the ones still its own, as the next session may already have joined them. Joining
+/// and letting go happen with it locked, so they reach a speaker in the order decided.
+static FOLLOWING: LazyLock<Mutex<HashMap<SocketAddr, u64>>> = LazyLock::new(Default::default);
+/// Numbers sessions, for `FOLLOWING`.
+static SESSIONS: AtomicU64 = AtomicU64::new(0);
+
 /// Settings › Find speakers on your network, as for AirPlay.
 static ALLOWED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
@@ -249,10 +259,16 @@ fn rooms(state: &str) -> anyhow::Result<Vec<(String, Speaker)>> {
             let Some(id) = device_id(uuid) else { continue };
             let Some(ip) = location.strip_prefix("http://").and_then(|l| l.split(['/', ':']).next()).and_then(|h| h.parse::<IpAddr>().ok()) else { continue };
             let grouped = count > 1 && uuid != coordinator;
-            all.push((uuid.to_owned(), Speaker { id, name: name.to_owned(), addr: SocketAddr::new(ip, PORT), grouped }));
+            all.push((uuid.to_owned(), Speaker { id, name: name.to_owned(), uuid: uuid.to_owned(), addr: SocketAddr::new(ip, PORT), grouped }));
         }
     }
     Ok(all)
+}
+
+/// A speaker found at `ip`, for tests elsewhere.
+#[cfg(test)]
+pub fn test_speaker(id: &str, ip: [u8; 4]) -> Speaker {
+    Speaker { id: id.into(), name: id.into(), uuid: format!("RINCON_{}01400", id.to_ascii_uppercase()), addr: SocketAddr::from((ip, PORT)), grouped: false }
 }
 
 /// A speaker's MAC address, in lowercase hex, from its Sonos id: "RINCON_5CAAFD0A1B2C01400".
@@ -365,34 +381,80 @@ fn metadata(url: &str) -> String {
     )
 }
 
-/// A speaker connected to and fetching the stream.
+/// Where a speaker joining `leader`'s group is pointed: it then plays what the leader does.
+fn join_uri(leader: &Speaker) -> String {
+    format!("x-rincon:{}", leader.uuid)
+}
+
+/// A speaker connected to and fetching the stream, with the speakers that joined it.
 pub struct Session {
     pulled: pull::Pulled<Sonos>,
     volume: Option<f32>,
 }
 
 impl Session {
-    /// Points the speaker at the stream and starts it: blocks for as long as it takes the
-    /// speaker to fetch it.
-    pub fn connect(speaker: &Speaker) -> anyhow::Result<Self> {
+    /// Points the speaker at the stream and starts it, with `others` joining its group and
+    /// so playing it too: blocks for as long as it takes the speaker to fetch it.
+    pub fn connect(speaker: &Speaker, others: &[Speaker]) -> anyhow::Result<Self> {
         let addr = speaker.addr;
-        let volume = soap(addr, RENDERING, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>")
-            .ok()
-            .and_then(|a| text_of(&a, "CurrentVolume"))
-            .and_then(|v| v.parse::<f32>().ok())
-            .map(|v| (v / 100.0).clamp(0.0, 1.0));
-        // A grouped speaker plays what its group's leader does: picked alone, it leaves.
+        // A grouped speaker plays what its group's leader does: picked to lead, it leaves.
         if speaker.grouped {
             log::info!("sonos: taking {:?} out of its group", speaker.name);
             soap(addr, AV_TRANSPORT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>")?;
         }
+        let session = SESSIONS.fetch_add(1, Ordering::Relaxed);
+        // Each joins as it can: one that doesn't answer leaves the rest playing.
+        let followers: Vec<SocketAddr> = others
+            .iter()
+            .filter_map(|o| {
+                let args = format!("<InstanceID>0</InstanceID><CurrentURI>{}</CurrentURI><CurrentURIMetaData></CurrentURIMetaData>", escape(&join_uri(speaker)));
+                let mut following = lock(&FOLLOWING);
+                match soap(o.addr, AV_TRANSPORT, "SetAVTransportURI", &args) {
+                    Ok(_) => {
+                        log::info!("sonos: {:?} joined {:?}", o.name, speaker.name);
+                        following.insert(o.addr, session);
+                        Some(o.addr)
+                    }
+                    Err(e) => {
+                        log::info!("sonos: {:?} didn't join {:?}: {e:#}", o.name, speaker.name);
+                        None
+                    }
+                }
+            })
+            .collect();
+        let started = Self::start(addr, session, followers);
+        if let Err((_, followers)) = &started {
+            release(session, followers);
+        }
+        started.map_err(|(e, _)| e)
+    }
+
+    /// The rest of `connect`, once `followers` joined: on failure, them to let go of.
+    fn start(addr: SocketAddr, session: u64, followers: Vec<SocketAddr>) -> Result<Self, (anyhow::Error, Vec<SocketAddr>)> {
+        let group = !followers.is_empty();
+        // A group's volume is all of its speakers', each kept as loud as it is next to the others.
+        let volume = if group {
+            let _ = soap(addr, GROUP_RENDERING, "SnapshotGroupVolume", "<InstanceID>0</InstanceID>");
+            soap(addr, GROUP_RENDERING, "GetGroupVolume", "<InstanceID>0</InstanceID>").ok().and_then(|a| text_of(&a, "CurrentVolume"))
+        } else {
+            soap(addr, RENDERING, "GetVolume", "<InstanceID>0</InstanceID><Channel>Master</Channel>").ok().and_then(|a| text_of(&a, "CurrentVolume"))
+        };
+        let volume = volume.and_then(|v| v.parse::<f32>().ok()).map(|v| (v / 100.0).clamp(0.0, 1.0));
         // The address the speaker reaches this computer at: the one it's reached from.
-        let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
-        probe.connect(addr)?;
-        let local = probe.local_addr()?.ip();
-        let sonos = Sonos { addr, url: String::new(), playing: false, checked: Instant::now(), refused: Default::default() };
-        let pulled = pull::Pulled::start(sonos, local, addr.ip())?;
-        Ok(Self { pulled, volume })
+        let local = (|| -> anyhow::Result<IpAddr> {
+            let probe = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
+            probe.connect(addr)?;
+            Ok(probe.local_addr()?.ip())
+        })();
+        let local = match local {
+            Ok(local) => local,
+            Err(e) => return Err((e, followers)),
+        };
+        let sonos = Sonos { addr, session, followers: followers.clone(), url: String::new(), playing: false, checked: Instant::now(), refused: Default::default() };
+        match pull::Pulled::start(sonos, local, addr.ip()) {
+            Ok(pulled) => Ok(Self { pulled, volume }),
+            Err(e) => Err((e, followers)),
+        }
     }
 
     pub fn volume(&self) -> Option<f32> {
@@ -407,9 +469,27 @@ impl Session {
     }
 }
 
+/// Takes each of `followers` that `session` still holds out of its group.
+fn release(session: u64, followers: &[SocketAddr]) {
+    for &addr in followers {
+        let mut following = lock(&FOLLOWING);
+        if following.get(&addr) != Some(&session) {
+            continue;
+        }
+        following.remove(&addr);
+        if let Err(e) = soap(addr, AV_TRANSPORT, "BecomeCoordinatorOfStandaloneGroup", "<InstanceID>0</InstanceID>") {
+            log::info!("sonos: {addr} didn't leave the group: {e:#}");
+        }
+    }
+}
+
 /// A speaker told what to play over its UPnP control.
 struct Sonos {
     addr: SocketAddr,
+    /// Its number, in `FOLLOWING`.
+    session: u64,
+    /// The speakers that joined it, which leave its group when it's let go of.
+    followers: Vec<SocketAddr>,
     /// The stream it was last told to play.
     url: String,
     playing: bool,
@@ -464,8 +544,13 @@ impl pull::Control for Sonos {
     }
 
     fn set_volume(&mut self, v: f32) {
-        let args = format!("<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{}</DesiredVolume>", (v * 100.0).round() as u32);
-        if let Err(e) = soap(self.addr, RENDERING, "SetVolume", &args) {
+        let v = (v * 100.0).round() as u32;
+        let set = if self.followers.is_empty() {
+            soap(self.addr, RENDERING, "SetVolume", &format!("<InstanceID>0</InstanceID><Channel>Master</Channel><DesiredVolume>{v}</DesiredVolume>"))
+        } else {
+            soap(self.addr, GROUP_RENDERING, "SetGroupVolume", &format!("<InstanceID>0</InstanceID><DesiredVolume>{v}</DesiredVolume>"))
+        };
+        if let Err(e) = set {
             log::info!("sonos: setting the volume: {e:#}");
         }
     }
@@ -499,6 +584,9 @@ impl pull::Control for Sonos {
 
     fn goodbye(&mut self) {
         let _ = self.stop();
+        // The group was for playing here: each speaker that joined it is on its own again,
+        // unless the next session already has it.
+        release(self.session, &std::mem::take(&mut self.followers));
     }
 }
 
@@ -581,9 +669,9 @@ mod tests {
         use rodio::Source;
         let _ = env_logger::builder().is_test(true).filter_level(log::LevelFilter::Debug).try_init();
         let ip: IpAddr = std::env::var("YTM_SONOS_IP").expect("YTM_SONOS_IP").parse().unwrap();
-        let speaker = Speaker { id: String::new(), name: "test".into(), addr: SocketAddr::new(ip, PORT), grouped: false };
+        let speaker = Speaker { id: String::new(), name: "test".into(), uuid: String::new(), addr: SocketAddr::new(ip, PORT), grouped: false };
         let connected = Instant::now();
-        let session = Session::connect(&speaker).expect("connecting");
+        let session = Session::connect(&speaker, &[]).expect("connecting");
         eprintln!("connected in {:?}, volume {:?}", connected.elapsed(), session.volume());
         let lost = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         // After a moment of silence, as a song still loading has.

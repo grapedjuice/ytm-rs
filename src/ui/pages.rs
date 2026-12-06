@@ -4274,9 +4274,31 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             }
             let found = destination::receivers();
             let state = app.audio.remote_state();
+            let can_group = |r: &destination::Receiver| r.ways.iter().any(|w| w.kind() == destination::Kind::Sonos);
+            // Only where there's another to play with.
+            let grouping = found.iter().filter(|r| can_group(r)).count() > 1;
             for r in &found {
-                if speaker_row(ui, r, app.destination.has(&r.id), &state).clicked() {
-                    pick = Some((Destination::speaker(r), r.name.clone()));
+                let selected = app.destination.has(&r.id);
+                // Picked, it shows the way it plays: in a group, the group's.
+                let kind = app.destination.kind().filter(|_| selected).unwrap_or_else(|| r.best());
+                let mut row = speaker_row(ui, r, kind, selected, &state);
+                if grouping && can_group(r) {
+                    row = row.on_hover_text(tr!("settings-shift-click-group"));
+                }
+                if row.clicked() {
+                    // Shift adds it to the speakers playing, or takes it out of them.
+                    let shift = ui.input(|i| i.modifiers.shift);
+                    let to = shift.then(|| app.destination.toggled(r, &found)).flatten().unwrap_or_else(|| Destination::speaker(r));
+                    let name = match &to {
+                        Destination::Remote { members, .. } => members
+                            .iter()
+                            .filter_map(|m| found.iter().find(|f| &f.id == m))
+                            .map(|f| f.name.clone())
+                            .reduce(|list, name| tr!("settings-speakers-together", list = list, name = name).to_string())
+                            .unwrap_or_else(|| r.name.clone()),
+                        Destination::Local(_) => r.name.clone(),
+                    };
+                    pick = Some((to, name));
                 }
             }
             // Looking, for `LOOKING` after it's opened; then nothing, or that there's none.
@@ -4316,9 +4338,9 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
     ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
 }
 
-/// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the
+/// A speaker on the network in "Play on": the icon of the way it plays (`kind`), its name and that way, and on the
 /// one picked a check, a spinner while it connects, or why it isn't playing under it.
-fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
+fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, kind: crate::destination::Kind, selected: bool, state: &crate::audio::RemoteState) -> egui::Response {
     use crate::audio::RemoteState;
     let why = match state {
         RemoteState::Failed(why) if selected => Some(why.as_str()),
@@ -4330,7 +4352,6 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     if h > 0.0 || selected {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * selected as u8 as f32 + 0.08 * h));
     }
-    let kind = r.best();
     let y = rect.top() + 17.0;
     let x = rect.left() + 38.0;
     widgets::icon_at(ui, pos2(rect.left() + 20.0, y), kind.icon(), 15.0, theme::text_dim());

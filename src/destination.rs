@@ -138,6 +138,32 @@ impl Destination {
     pub fn speaker(r: &Receiver) -> Self {
         Self::Remote { kind: r.best(), members: vec![r.id.clone()] }
     }
+
+    /// With `r` added to the speakers playing, or taken out of them, as Shift-clicking it
+    /// in "Play on" does: only speakers that play together (Sonos ones) group, and the one
+    /// left alone plays its best way. A Sonos speaker picked that's off the network for a
+    /// while stays picked. `None` when that can't be: `r` doesn't group with what's picked
+    /// (a click picks it alone then), or it's the last one picked.
+    pub fn toggled(&self, r: &Receiver, found: &[Receiver]) -> Option<Self> {
+        let Self::Remote { kind, members } = self else { return None };
+        let mut members = members.clone();
+        match members.iter().position(|m| *m == r.id) {
+            Some(i) => {
+                members.remove(i);
+            }
+            None => members.push(r.id.clone()),
+        }
+        let known: Vec<&Receiver> = members.iter().filter_map(|m| found.iter().find(|f| &f.id == m)).collect();
+        // Only a Sonos pick is known to group with one that's away.
+        if members.is_empty() || (known.len() < members.len() && *kind != Kind::Sonos) {
+            return None;
+        }
+        match (members.len(), known.as_slice()) {
+            (1, [one]) => Some(Self::speaker(one)),
+            (1, _) => Some(Self::Remote { kind: *kind, members }),
+            _ => known.iter().all(|k| k.way(Kind::Sonos).is_some()).then_some(Self::Remote { kind: Kind::Sonos, members }),
+        }
+    }
 }
 
 /// One way of playing on a network speaker.
@@ -253,10 +279,12 @@ impl Session {
                 let Some(Way::Chromecast(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no Chromecast speaker") };
                 chromecast::Session::connect(speaker).map(Box::new).map(Self::Chromecast)
             }
-            // A stereo pair or a home theater set is one speaker here.
+            // A stereo pair or a home theater set is one speaker here; speakers picked
+            // together join the first one's group.
             Kind::Sonos => {
-                let Some(Way::Sonos(speaker)) = members.iter().find_map(|r| r.way(kind)) else { anyhow::bail!("no Sonos speaker") };
-                sonos::Session::connect(speaker).map(Box::new).map(Self::Sonos)
+                let speakers: Vec<sonos::Speaker> = members.iter().filter_map(|r| match r.way(kind) { Some(Way::Sonos(s)) => Some(s.clone()), _ => None }).collect();
+                let Some((leader, others)) = speakers.split_first() else { anyhow::bail!("no Sonos speaker") };
+                sonos::Session::connect(leader, others).map(Box::new).map(Self::Sonos)
             }
         }
     }
@@ -370,6 +398,28 @@ mod tests {
             Destination::parse("airplay:5CAAFD0A1B2C@Living Room._raop._tcp.local."),
             Destination::Remote { kind: Kind::AirPlay, members: vec!["5caafd0a1b2c".into()] }
         );
+    }
+
+    #[test]
+    fn shift_clicking_groups_sonos_speakers_only() {
+        let sonos = |id: &str, ip| Receiver { id: id.into(), name: id.into(), ways: vec![Way::Sonos(sonos::test_speaker(id, ip))] };
+        let (beam, kitchen, office) = (sonos("38420bf47e38", [10, 0, 0, 1]), sonos("949f3e84cc04", [10, 0, 0, 2]), sonos("a1b2c3d4e5f6", [10, 0, 0, 3]));
+        let other = Receiver { id: "0123456789ab".into(), name: "TV".into(), ways: vec![] };
+        let found = [beam.clone(), kitchen.clone(), office.clone(), other.clone()];
+        let alone = Destination::speaker(&beam);
+        let both = alone.toggled(&kitchen, &found).unwrap();
+        assert_eq!(both, Destination::Remote { kind: Kind::Sonos, members: vec![beam.id.clone(), kitchen.id.clone()] });
+        let three = both.toggled(&office, &found).unwrap();
+        // Out again, the one left plays alone.
+        assert_eq!(three.toggled(&office, &found), Some(both.clone()));
+        assert_eq!(both.toggled(&beam, &found), Some(Destination::speaker(&kitchen)));
+        // The last one stays; one that doesn't group isn't added; nothing groups with a sound card.
+        assert_eq!(alone.toggled(&beam, &found), None);
+        assert_eq!(both.toggled(&other, &found), None);
+        assert_eq!(Destination::Local(None).toggled(&beam, &found), None);
+        // One that's away for a while stays in the group.
+        let away = [beam.clone(), office.clone()];
+        assert_eq!(both.toggled(&office, &away), Some(Destination::Remote { kind: Kind::Sonos, members: vec![beam.id.clone(), kitchen.id.clone(), office.id.clone()] }));
     }
 
     #[test]

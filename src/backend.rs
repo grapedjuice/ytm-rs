@@ -1634,6 +1634,7 @@ impl Backend {
                 Req::Art { key, url } => {
                     let fetched = async {
                         let Some(url) = url else { return Ok(None) };
+                        crate::offline::check()?;
                         // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                         let url = model::sized(&url, 2 * crate::art::SIZE);
                         let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
@@ -2810,7 +2811,7 @@ impl Backend {
             anyhow::bail!("{e}");
         }
         let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
-        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
+        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)).filter(|_| !crate::offline::is_on()) {
             Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
             None => None,
         };
@@ -3230,6 +3231,7 @@ impl Backend {
                 *premium = Ok(p);
                 p
             }
+            Err(e) if !premium_failure_kept(&e) => false,
             Err(e) => {
                 log::warn!("Premium check failed: {e:#}");
                 *premium = Err(Some(std::time::Instant::now()));
@@ -3531,8 +3533,17 @@ fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Ba
 /// that answered and wouldn't pass the request on (it wants a sign-in, say): reqwest
 /// counts that as connecting too, and its own error says more.
 fn unreachable(e: &anyhow::Error) -> bool {
+    if e.chain().any(|c| c.is::<crate::offline::Blocked>()) {
+        return true;
+    }
     let proxy_said_no = e.chain().any(|c| matches!(c.to_string().as_str(), "tunnel error: proxy authorization required" | "tunnel error: unsuccessful"));
     !proxy_said_no && e.chain().any(|c| c.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect))
+}
+
+/// Whether a failed Premium check waits for its retry. One refused by offline mode
+/// doesn't: going back online would otherwise play standard quality until then.
+fn premium_failure_kept(e: &anyhow::Error) -> bool {
+    !e.chain().any(|c| c.is::<crate::offline::Blocked>())
 }
 
 pub fn art_url(t: &Track) -> Option<String> {
@@ -3542,6 +3553,13 @@ pub fn art_url(t: &Track) -> Option<String> {
 #[cfg(test)]
 mod unreachable_tests {
     use anyhow::Context;
+
+    #[test]
+    fn a_premium_check_refused_by_offline_mode_is_not_remembered() {
+        let blocked = Err::<(), _>(crate::offline::Blocked).context("Premium check").unwrap_err();
+        assert!(!super::premium_failure_kept(&blocked));
+        assert!(super::premium_failure_kept(&anyhow::anyhow!("HTTP 500")));
+    }
 
     #[tokio::test]
     async fn no_connection_is_unreachable_and_a_servers_error_isnt() {

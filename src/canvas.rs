@@ -120,6 +120,7 @@ fn jwt_expiry(jwt: &str) -> Option<u64> {
 
 /// The token Apple Music's web player sends, from its own script.
 async fn apple_token(http: &reqwest::Client) -> Option<String> {
+    crate::offline::check().ok()?;
     let now = crate::unix_secs();
     {
         let t = TOKEN.lock().unwrap();
@@ -174,6 +175,7 @@ fn album_id(url: &str) -> Option<String> {
 }
 
 async fn apple(http: &reqwest::Client, track: &Track) -> Option<String> {
+    crate::offline::check().ok()?;
     let token = apple_token(http).await?;
     let title = clean_title(&track.title);
     let artist = track.artists.first()?.name.clone();
@@ -381,6 +383,7 @@ pub async fn load(http: &reqwest::Client, url: &str, side: u32) -> anyhow::Resul
     if let Some((_, _, clip)) = LAST.lock().unwrap().as_ref().filter(|(u, s, _)| u == url && *s == side) {
         return Ok(clip.clone());
     }
+    crate::offline::check()?;
     let base = url::Url::parse(url)?;
     let text = |u: url::Url| async move { anyhow::Ok(http.get(u).header("User-Agent", UA).timeout(Duration::from_secs(20)).send().await?.error_for_status()?.text().await?) };
     let bytes = |u: url::Url| async move { anyhow::Ok(http.get(u).header("User-Agent", UA).timeout(Duration::from_secs(30)).send().await?.error_for_status()?.bytes().await?.to_vec()) };

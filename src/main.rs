@@ -46,6 +46,7 @@ mod media;
 mod model;
 mod node;
 mod notify;
+mod offline;
 mod opus;
 mod preset;
 mod recognize;
@@ -138,6 +139,8 @@ fn main() -> eframe::Result {
     update::clean_portable();
     stream::init_dev_hooks();
     proxy::init(&data_dir());
+    // Before the backend or anything else can fetch.
+    offline::init(&data_dir());
     rtss::init(&data_dir());
 
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the

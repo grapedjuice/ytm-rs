@@ -149,6 +149,8 @@ fn is_current(st: &State, session: &Arc<Session>) -> bool {
 /// Ask the user to allow ytm-rs on last.fm (in their browser) and wait until they do.
 /// Returns the account name.
 pub async fn sign_in(http: &reqwest::Client) -> anyhow::Result<String> {
+    // Before anything else: it ends in the system browser, which the app can't hold back.
+    crate::offline::check()?;
     let token = call(http, "auth.getToken", &[], None, false).await?;
     let token = token["token"].as_str().ok_or_else(|| anyhow::anyhow!("no token from Last.fm"))?.to_owned();
     let (key, _) = api()?;
@@ -359,6 +361,7 @@ fn signature(params: &[(&str, &str)], secret: &str) -> String {
 }
 
 async fn call(http: &reqwest::Client, method: &str, params: &[(&str, &str)], sk: Option<&str>, post: bool) -> anyhow::Result<Value> {
+    crate::offline::check()?;
     let (key, secret) = api()?;
     let mut all = vec![("method", method), ("api_key", key.as_str())];
     all.extend_from_slice(params);

@@ -72,6 +72,7 @@ impl Solver {
     }
 
     async fn prepare(&self, http: &reqwest::Client) -> anyhow::Result<Player> {
+        crate::offline::check()?;
         let iframe = http.get("https://www.youtube.com/iframe_api").send().await?.error_for_status()?.text().await?;
         let id = player_id(&iframe).ok_or_else(|| anyhow::anyhow!("no player version in iframe_api"))?;
         let script = self.dir.join(format!("{id}.js"));

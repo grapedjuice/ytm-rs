@@ -47,6 +47,7 @@ struct Raw {
 /// Each keeps the length of the cut it was marked on: check it with [`Segment::fits`]
 /// against the stream's own length, not the song row's, which can be another cut's.
 pub async fn segments(http: &reqwest::Client, video_id: &str) -> anyhow::Result<Vec<Segment>> {
+    crate::offline::check()?;
     let hash = Sha256::digest(video_id.as_bytes());
     let url = url::Url::parse_with_params(&format!("{API}/{:02x}{:02x}", hash[0], hash[1]), [("categories", CATEGORIES), ("actionType", "skip")])?;
     let resp = http.get(url).send().await?;

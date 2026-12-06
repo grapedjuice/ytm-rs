@@ -277,6 +277,7 @@ impl Api {
     }
 
     async fn read_web(&self) -> anyhow::Result<Web> {
+        crate::offline::check()?;
         let resp = crate::proxy::http()
             .get(ORIGIN)
             .header("User-Agent", webmusic::UA)
@@ -404,6 +405,8 @@ impl Api {
     }
 
     async fn call_once(&self, endpoint: &str, body: &Value, account: Option<&Session>, fresh: bool) -> anyhow::Result<Value> {
+        // Before the sign-in's cookie goes anywhere, even over a connection already open.
+        crate::offline::check()?;
         let mut web = self.web(fresh).await;
         if account.is_some() {
             self.wait_if_paused().await;
@@ -491,6 +494,7 @@ impl Api {
     pub async fn call_youtube_signed_in(&self, endpoint: &str, mut body: Value) -> anyhow::Result<Value> {
         const YOUTUBE: &str = "https://www.youtube.com";
         const VERSION: &str = "2.20251120.01.00";
+        crate::offline::check()?;
         anyhow::ensure!(!self.unavailable.load(Relaxed), Unavailable);
         self.wait_if_paused().await;
         self.take_in_replaced();
@@ -519,6 +523,7 @@ impl Api {
 
     /// GET `url` as the signed-in account, the way the web player sends its stats pings.
     pub async fn get_signed_in(&self, url: &str, query: &[(&str, &str)]) -> anyhow::Result<()> {
+        crate::offline::check()?;
         let account = self.account().ok_or_else(|| anyhow::anyhow!("sign in first"))?;
         let req = crate::proxy::http()
             .get(url)
@@ -536,6 +541,7 @@ impl Api {
 
     /// Check a signed-in cookie with YouTube and read which account/channel it is for.
     pub async fn session_from_cookie(&self, cookie: &str) -> anyhow::Result<Session> {
+        crate::offline::check()?;
         let resp = crate::proxy::http()
             .get("https://www.youtube.com/results?search_query=")
             .header("User-Agent", webmusic::UA)
@@ -616,12 +622,15 @@ fn is_retryable(e: &anyhow::Error) -> bool {
 /// Whether music.youtube.com answers at all through `http`, whatever it says: what
 /// `Req::Reachable` asks. Quick, so a check while offline doesn't hang about.
 pub async fn reachable(http: &reqwest::Client) -> bool {
-    http.head(ORIGIN).timeout(Duration::from_secs(5)).send().await.is_ok()
+    crate::offline::check().is_ok() && http.head(ORIGIN).timeout(Duration::from_secs(5)).send().await.is_ok()
 }
 
 /// Whether music.youtube.com is offered through `http`: its "not available in your
 /// area" stub is a couple of KB, so a few KB of the page tell.
 pub async fn offered_through(http: &reqwest::Client) -> bool {
+    if crate::offline::is_on() {
+        return false;
+    }
     let Ok(mut resp) = http.get(ORIGIN).header("User-Agent", webmusic::UA).header("Cookie", CONSENT).timeout(Duration::from_secs(15)).send().await else {
         return false;
     };

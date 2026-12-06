@@ -178,12 +178,19 @@ pub fn http() -> reqwest::Client {
     HTTP.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed))).clone()
 }
 
+/// Drop the shared client, and with it its pooled connections once their last users let
+/// go: the next `http()` builds a new one. For offline mode, so an idle connection kept
+/// from before isn't picked up again.
+pub fn reset_shared() {
+    HTTP.write().unwrap().take();
+}
+
 fn build_for(n: u32) -> reqwest::Client {
     let b = match (n, active().resolve()) {
         (1.., Some(mut p)) => {
             let _ = p.set_username(&format!("ytm-rs-{n}"));
             let _ = p.set_password(Some("x"));
-            reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(reqwest::Client::builder()), |p| reqwest::Client::builder().proxy(p))
+            reqwest::Proxy::all(p.as_str()).map_or_else(|_| apply(reqwest::Client::builder()), |p| reqwest::Client::builder().connector_layer(crate::offline::gate_layer()).proxy(p))
         }
         _ => apply(reqwest::Client::builder()),
     };
@@ -233,6 +240,8 @@ pub async fn new_circuit(available: impl AsyncFn(&reqwest::Client) -> bool) -> b
 }
 
 fn apply_with(b: reqwest::ClientBuilder, s: &Setting) -> reqwest::ClientBuilder {
+    // Every client built here asks offline mode before each connection it opens.
+    let b = b.connector_layer(crate::offline::gate_layer());
     match (s, s.resolve()) {
         // Outside Windows that's the environment, which reqwest reads by itself (NO_PROXY too).
         (Setting::System, _) if cfg!(not(windows)) => b,
@@ -399,6 +408,7 @@ fn has_login(p: &url::Url) -> bool {
 /// A TCP connection to `host:port`, through the active proxy when there is one.
 /// Used for Listen together's WebSocket, which reqwest doesn't carry.
 pub async fn connect(host: &str, port: u16) -> anyhow::Result<TcpStream> {
+    crate::offline::check()?;
     let Some(p) = active().resolve().or_else(env_proxy) else {
         return Ok(TcpStream::connect((host, port)).await?);
     };

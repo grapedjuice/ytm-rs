@@ -1628,6 +1628,36 @@ impl App {
         self.page_changed = changed;
     }
 
+    /// The switch beside the search box (`crate::offline`). On, it goes to the songs that
+    /// still play; off, the page shown loads again.
+    fn set_offline_mode(&mut self, on: bool) {
+        // Its socket is already open, so the switch alone wouldn't close it. Left first: a
+        // host's room ends for its guests rather than going quiet on them.
+        if on && self.jam.active() {
+            jam::leave(self);
+        }
+        // It applies even if it couldn't be saved, which only loses it at the next launch.
+        let saved = crate::offline::set(on);
+        if let Err(e) = &saved {
+            log::warn!("offline mode: couldn't save it: {e}");
+        }
+        if on {
+            self.go(Page::Library(LibTab::Downloads));
+        } else {
+            self.refresh();
+            // Launched offline, the account menu and library were refused: asked again.
+            if self.logged_in {
+                self.request_library();
+                self.backend.request(Req::Account);
+            }
+        }
+        self.toast(match (on, saved.is_ok()) {
+            (_, false) => crate::tr!("offline-mode-not-saved"),
+            (true, true) => crate::tr!("offline-mode-on"),
+            (false, true) => crate::tr!("offline-mode-off"),
+        });
+    }
+
     /// The search box holds the query of the search page you're on, and is empty elsewhere.
     fn reset_search(&mut self) {
         self.search_text = match &self.page {
@@ -3031,7 +3061,9 @@ const ONLINE_WAIT_MOST: f64 = 60.0;
 /// page is Library › Downloads, which it needn't point to. Through a proxy, that's the
 /// likelier cause, and where to look.
 fn offline_text(on_downloads: bool) -> &'static str {
-    if crate::proxy::in_use() {
+    if crate::offline::is_on() {
+        crate::tr!("offline-mode-page")
+    } else if crate::proxy::in_use() {
         crate::tr!("backend-offline-proxy")
     } else if on_downloads {
         crate::tr!("backend-offline-in-downloads")

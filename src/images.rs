@@ -154,13 +154,14 @@ impl BytesLoader for HttpImages {
             }
             let res = async {
                 let _turn = turns.acquire().await;
+                crate::offline::check()?;
                 let resp = http.get(&uri).send().await?.error_for_status()?;
                 let mime = resp
                     .headers()
                     .get(reqwest::header::CONTENT_TYPE)
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_owned);
-                Ok::<_, reqwest::Error>((resp.bytes().await?, mime))
+                anyhow::Ok((resp.bytes().await?, mime))
             }
             .await;
             let entry = match res {

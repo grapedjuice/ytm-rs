@@ -177,6 +177,7 @@ impl Client {
 
     /// One persisted GraphQL query, retried on server errors and rate limits.
     async fn query(&self, operation: &str, variables: Value) -> Result<Value> {
+        crate::offline::check()?;
         let extensions = json!({"persistedQuery": {"version": 1, "sha256Hash": self.hash(operation)?}});
         let mut tries = 0;
         loop {
@@ -235,6 +236,7 @@ impl Client {
     }
 
     async fn web_api_playlists(&self) -> Result<Vec<Entry>> {
+        crate::offline::check()?;
         let mut out = Vec::new();
         let mut url = Some("https://api.spotify.com/v1/me/playlists?limit=50".to_owned());
         while let Some(u) = url.take() {
@@ -437,6 +439,7 @@ fn split_artists(s: &str) -> Vec<String> {
 }
 
 async fn access_token(http: &reqwest::Client, sp_dc: Option<&str>, device_id: &str) -> Result<(String, String)> {
+    crate::offline::check()?;
     let ((version, secret), now) = tokio::join!(totp_secret(http), server_time(http));
     let totp = totp(&secret, now);
     let version = version.to_string();
@@ -526,6 +529,7 @@ fn totp(secret: &[u8], unix: u64) -> String {
 }
 
 async fn client_token(http: &reqwest::Client, client_version: &str, client_id: &str, device_id: &str) -> Result<String> {
+    crate::offline::check()?;
     let body = json!({"client_data": {
         "client_version": client_version,
         "client_id": client_id,
@@ -548,6 +552,7 @@ async fn client_token(http: &reqwest::Client, client_version: &str, client_id: &
 /// The persisted-query hashes, from the cache when the bundle hasn't changed. They live in
 /// the main bundle; older builds kept them in lazy chunks, so those are searched as a fallback.
 async fn query_hashes(http: &reqwest::Client, bundle: &str, data_dir: &Path) -> Result<Hashes> {
+    crate::offline::check()?;
     let cache = data_dir.join(HASH_CACHE);
     if let Some(h) = std::fs::read(&cache).ok().and_then(|b| serde_json::from_slice::<Hashes>(&b).ok())
         && h.bundle == bundle

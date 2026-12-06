@@ -555,6 +555,8 @@ impl Client {
     /// proxy can't answer. Without lyrics (and not clean, so not kept on disk) when the
     /// proxy can't answer and there's no direct fallback, or Better Lyrics is switched off.
     async fn fetch_stream(&self, q: &Query<'_>) -> anyhow::Result<(Vec<Lyrics>, bool)> {
+        // This client lives as long as the app: its pooled connections mustn't be reused.
+        crate::offline::check()?;
         let route = lyrics_route(std::env::var("YTM_LYRICS_SERVER").ok().as_deref(), std::env::var("YTM_LYRICS_DIRECT").ok().as_deref());
         if route.proxy.is_none() && !route.direct {
             static NOTE: std::sync::Once = std::sync::Once::new();
@@ -582,6 +584,7 @@ impl Client {
     /// proxy is down or couldn't answer (and, with `direct`, the API should be asked); an
     /// error when it refused the request itself (400), which the API would refuse too.
     async fn fetch_stream_proxy(&self, base: &str, direct: bool, form: &[(&str, String)]) -> anyhow::Result<Option<String>> {
+        crate::offline::check()?;
         if self.proxy_down.lock().unwrap().is_some_and(|at| at.elapsed() < proxy_retry(direct)) {
             return Ok(None);
         }
@@ -621,6 +624,7 @@ impl Client {
 
     /// The stream from the API itself, with a token from the Turnstile challenge.
     async fn fetch_stream_direct(&self, form: &[(&str, String)]) -> anyhow::Result<String> {
+        crate::offline::check()?;
         let mut jwt = self.token(false).await?;
         for attempt in 0..2 {
             let mut form = form.to_vec();
@@ -640,6 +644,7 @@ impl Client {
     /// NetEase Cloud Music: the recording `netease_matches` picks, then its lyrics in every
     /// timing it has, with its translation and romanization.
     async fn fetch_netease(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+        crate::offline::check()?;
         let (Some(duration), false) = (q.duration, q.main_artist.trim().is_empty()) else { return Ok(vec![]) };
         let duration = duration.saturating_mul(1000);
         // Searched by the title before its translation: "孤勇者 - Warrior of the Darkness"
@@ -681,6 +686,7 @@ impl Client {
     }
 
     async fn fetch_unison(&self, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+        crate::offline::check()?;
         let mut params = vec![("v", q.video_id.to_owned()), ("song", q.song.to_owned()), ("artist", q.artist.to_owned())];
         params.push(("duration", q.duration.unwrap_or(0).to_string()));
         if let Some(a) = q.album {
@@ -705,6 +711,7 @@ impl Client {
     }
 
     async fn search_lrclib(&self, title: &str, artist: &str) -> anyhow::Result<Vec<Value>> {
+        crate::offline::check()?;
         Ok(self.http
             .get(LRCLIB_SEARCH)
             .query(&[("track_name", title), ("artist_name", artist)])
@@ -720,6 +727,7 @@ impl Client {
 
     /// A valid JWT, from cache or by running the Turnstile challenge.
     async fn token(&self, force_new: bool) -> anyhow::Result<String> {
+        crate::offline::check()?;
         let mut slot = self.jwt.lock().await;
         if let Some(t) = slot.as_ref().filter(|t| !force_new && jwt_seconds_left(t) > 60) {
             return Ok(t.clone());

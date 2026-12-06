@@ -264,9 +264,11 @@ impl App {
             let Some(cur) = self.queue.keep_current() else { return };
             super::jam::queue_replaced(self);
             self.queue_source = None;
+            self.queue_list = None;
             cur
         } else {
             self.queue_source = None;
+            self.queue_list = None;
             // Marked before the song starts, so its autoplay top-up doesn't ask for the
             // song's own radio in place of a list's mix.
             self.radio_pending = Some(self.radio_asks + 1);
@@ -341,6 +343,7 @@ impl App {
             return;
         }
         self.queue.adopt(s.queue, s.index, s.unshuffled);
+        self.queue_list = s.list;
         self.queue.restore_mixed(s.mixed);
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -399,6 +402,7 @@ impl App {
         self.playing_as = None;
         self.video_choice = None;
         self.queue_source = None;
+        self.queue_list = None;
         self.listened_at = q.watched_at;
         self.audio.send(AudioCmd::Stop);
         self.hold_at_start(&track);
@@ -475,6 +479,7 @@ impl App {
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
             playing_as: self.playing_as().cloned(),
+            list: self.queue_list.clone(),
         })
         .ok()
     }

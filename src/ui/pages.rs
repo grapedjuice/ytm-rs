@@ -3271,9 +3271,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-visualizer"), Some(tr!("settings-visualizer-desc")), |ui| {
             if toggle(ui, &mut app.visualizer, tr!("settings-visualizer")).changed() {
-                app.audio.set_spectrum(app.visualizer);
+                app.audio.set_spectrum(app.visualizer || app.spectrum.mini_on);
             }
         });
+        super::visualizer::settings(app, ui);
         divider(ui);
         setting_row(ui, tr!("settings-dim-bright-covers"), Some(tr!("settings-dim-bright-covers-desc")), |ui| {
             toggle(ui, &mut app.dim_bright, tr!("settings-dim-bright-covers"));

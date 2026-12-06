@@ -46,7 +46,7 @@
       - any-glob-to-any-file:
           - "src/{cache,downloads}.rs"
           - src/transfer/**
-          - "src/ui/{collections,find,lists,offline_playlists,ratings,related,transfer,undo}.rs"
+          - "src/ui/{collections,find,lists,offline_playlists,ratings,related,saved,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:

@@ -40,7 +40,7 @@ struct FocusMap {
 }
 
 fn state_id() -> Id {
-    Id::new("ytm-rs-android-tv-focus")
+    Id::unique("ytm-rs-android-tv-focus")
 }
 
 pub fn is_tv(screen: Rect) -> bool {
@@ -233,19 +233,18 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
 
         if matches!(*key, egui::Key::Enter | egui::Key::Space) {
             let current = map.focused.or(focused_widget);
-            if let Some(target) = current.and_then(|id| node_at(&map, id)) {
+            if let Some(center) = current.and_then(|id| node_at(&map, id).map(|target| target.rect.center())) {
                 if *pressed && !*repeat {
-                    let at = target.rect.center();
-                    map.select_down_at = Some(at);
-                    generated.push(egui::Event::PointerMoved(at));
+                    map.select_down_at = Some(center);
+                    generated.push(egui::Event::PointerMoved(center));
                     generated.push(egui::Event::PointerButton {
-                        pos: at,
+                        pos: center,
                         button: egui::PointerButton::Primary,
                         pressed: true,
                         modifiers: egui::Modifiers::NONE,
                     });
                 } else if !pressed {
-                    let at = map.select_down_at.take().unwrap_or(target.rect.center());
+                    let at = map.select_down_at.take().unwrap_or(center);
                     generated.push(egui::Event::PointerMoved(at));
                     generated.push(egui::Event::PointerButton {
                         pos: at,
@@ -294,7 +293,8 @@ pub fn register_focus(response: &Response, label: &str) {
     if focused {
         response.request_focus();
         response.scroll_to_me(Some(egui::Align::Center));
-        let visuals = response.ctx.style().visuals.clone();
+        let mode = if theme::light() { egui::Theme::Light } else { egui::Theme::Dark };
+        let visuals = response.ctx.style_of(mode).visuals.clone();
         let painter = response.ctx.layer_painter(response.layer_id);
         let ink = if visuals.dark_mode { Color32::WHITE } else { Color32::BLACK };
         let accent = visuals.selection.bg_fill;

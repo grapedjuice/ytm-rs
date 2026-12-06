@@ -872,6 +872,7 @@ pub struct App {
     np_tab: NpTab,
     related: related::State,
     queue_open: bool,
+    theme_drawer_open: bool,
     /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
     /// Where the queue floats over the page in a narrow window, as last drawn.
@@ -1388,6 +1389,7 @@ impl App {
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
             queue_open: false,
+            theme_drawer_open: false,
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
@@ -1853,6 +1855,15 @@ impl App {
         if crate::preset::active().id != self.theme_id {
             crate::preset::set_active(&self.theme_id);
         }
+    }
+
+    pub(super) fn theme_drawer_width(&self, ctx: &egui::Context, screen_w: f32) -> f32 {
+        let t = theme::ease_in_out(theme::anim_bool(ctx, "theme-drawer", self.theme_drawer_open, 0.22));
+        if t <= 0.005 {
+            return 0.0;
+        }
+        let max_w = 240.0_f32.min((screen_w - 320.0).max(180.0));
+        max_w * t
     }
 
     /// Height of the bottom player area (a floating bar leaves a margin around it).
@@ -2375,6 +2386,18 @@ impl eframe::App for App {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
+            }
+            if self.theme_drawer_open {
+                self.queue_open = false;
+            }
+            let drawer_w = self.theme_drawer_width(&ctx, screen.width());
+            if drawer_w > 1.0 {
+                egui::Panel::right("theme-drawer")
+                    .resizable(false)
+                    .exact_size(drawer_w)
+                    .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin { left: 14, right: 14, top: titlebar::top_margin(14, 42.0), bottom: 16 }))
+                    .show_separator_line(false)
+                    .show(ui, |ui| shell::theme_drawer(self, ui));
             }
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {

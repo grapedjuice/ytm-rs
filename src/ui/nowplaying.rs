@@ -44,7 +44,8 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     let sheet = screen.translate(vec2(0.0, screen.height() * (1.0 - t)));
     // Its content, where it sits once the sheet is up: above the bar, moving with the sheet.
     let content_h = if app.fullscreen { screen.height() } else { screen.height() - app.bar_height() };
-    let rect = Rect::from_min_size(sheet.min, vec2(sheet.width(), content_h));
+    let drawer_w = app.theme_drawer_width(ctx, screen.width());
+    let rect = Rect::from_min_size(sheet.min, vec2((sheet.width() - drawer_w).max(200.0), content_h));
     let look = app.look();
     let video_only = app.fullscreen && app.video_full;
     let video_only = video_only.then(|| app.shown_video().cloned()).flatten();
@@ -91,6 +92,17 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             backdrop(app, ui, sheet, shown, now, behind);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             body(app, &mut child, now);
+            if drawer_w > 1.0 {
+                let drawer_rect = Rect::from_min_max(pos2(sheet.right() - drawer_w, sheet.top()), pos2(sheet.right(), sheet.top() + content_h));
+                ui.painter().rect_filled(drawer_rect, 0.0, theme::panel(0.55));
+                let inner_rect = Rect::from_min_max(
+                    pos2(drawer_rect.left() + 14.0, drawer_rect.top() + super::titlebar::top_margin(14, 42.0) as f32),
+                    pos2(drawer_rect.right() - 14.0, drawer_rect.bottom() - 16.0),
+                );
+                let mut drawer_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner_rect));
+                drawer_ui.set_clip_rect(drawer_rect.intersect(shown));
+                super::shell::theme_drawer(app, &mut drawer_ui);
+            }
             // A finger swiping down it closes it, as on the bar; not one dragging the
             // lyrics, the seek line or the window. After `body`, so those drags are known.
             if t >= 1.0 {
@@ -389,6 +401,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
         let menu_right = ui.cursor().right();
+        super::shell::theme_drawer_button(app, ui, false);
+        ui.add_space(4.0);
         options_menu(app, ui, &heard, lyrics_menu, false);
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
@@ -427,30 +441,32 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // Their full width, whether one has focus, and where the pointer brings them out, as
     // they were last frame.
     let state_id = egui::Id::unique("np-notch-extras");
-    let (full_w, focused, near, menu_open, shown) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect, bool, f32)>(state_id)).unwrap_or((220.0, false, Rect::NOTHING, false, 0.0));
+    let (full_w, focused, near, menu_open) = ui.ctx().data(|d| d.get_temp::<(f32, bool, Rect, bool)>(state_id)).unwrap_or((220.0, false, Rect::NOTHING, false));
     let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
     let want = hovered || focused || menu_open;
-    // The notch makes room first and they fade in once it has; going, they fade out
-    // first and then it closes up. Nothing shows half cut off by its edge.
-    let t = theme::anim_bool(ui.ctx(), "np-notch-extras", want || shown > 0.0, 0.16);
-    let shown = theme::anim_bool(ui.ctx(), "np-notch-extras-shown", want && t >= 1.0, 0.12);
-    // The ⋯ button, a gap, and as much room as the notch has made for them.
+    let raw = theme::anim_bool(ui.ctx(), "np-notch-extras", want, 0.22);
+    let t = theme::ease_in_out(raw);
+    let shown = theme::ease_out(((raw - 0.15) / 0.85).clamp(0.0, 1.0));
+    // The theme hamburger + ⋯ button, a gap, and as much room as the notch has made for them.
     const GAP: f32 = 6.0;
+    const BASE_W: f32 = 2.0 * NOTCH_BUTTON.x + 2.0;
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
-    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return };
+    let Some(mut n) = notch_ui(ui, Side::End, BASE_W + shown_w) else { return };
     let slot = n.max_rect();
+    super::shell::theme_drawer_button(app, &mut n, true);
+    n.add_space(2.0);
     // Its actions (like, download, share…) are for what's heard: a song version standing
     // in for the music video.
     let open = options_menu(app, &mut n, heard, lyrics_menu, true);
-    // Around the ⋯ button and all of them, out or not, and a little below the notch.
-    let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
+    // Around the buttons and all of them, out or not, and a little below the notch.
+    let near = Rect::from_min_max(pos2(slot.right() - BASE_W - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
         header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode)
     } else {
         (full_w, false)
     };
-    ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open, shown)));
+    ui.ctx().data_mut(|d| d.insert_temp(state_id, (full_w, focused, near, open)));
 }
 
 /// Lyrics, Up next (and Comments) and full screen, sliding out `t` of their `full_w`
@@ -2412,26 +2428,30 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     for dx in [-gap, 0.0, gap] {
         ui.painter().circle_filled(rect.center() + vec2(dx, 0.0), dot, theme::with_alpha(Color32::WHITE, 0.75 + 0.25 * h));
     }
-    widgets::menu_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
-        // Kept short: the song's first actions as icons, the lyrics sources behind one row.
-        widgets::menu_body(ui, 256.0);
-        heard_action_icons(app, ui, track);
-        menu_divider(ui);
-        if lyrics {
-            lyric_options(app, ui);
+    widgets::menu_popup(&resp)
+        .align(egui::RectAlign::BOTTOM_END)
+        .align_alternatives(&[egui::RectAlign::BOTTOM_START])
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+        .show(|ui| {
+            // Kept short: the song's first actions as icons, the lyrics sources behind one row.
+            widgets::menu_body(ui, 256.0);
+            heard_action_icons(app, ui, track);
             menu_divider(ui);
-        }
-        if app.shown_video().is_some() {
-            quality_rows(app, ui);
-            menu_divider(ui);
-        }
-        // Not in a jam: pausing would pause everyone in it.
-        if !app.jam.active() {
-            sleep_row(app, ui);
-            menu_divider(ui);
-        }
-        widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
-    });
+            if lyrics {
+                lyric_options(app, ui);
+                menu_divider(ui);
+            }
+            if app.shown_video().is_some() {
+                quality_rows(app, ui);
+                menu_divider(ui);
+            }
+            // Not in a jam: pausing would pause everyone in it.
+            if !app.jam.active() {
+                sleep_row(app, ui);
+                menu_divider(ui);
+            }
+            widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
+        });
     open
 }
 

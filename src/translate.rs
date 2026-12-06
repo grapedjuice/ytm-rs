@@ -6,6 +6,10 @@
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
+use std::sync::RwLock;
+
+mod ai;
+pub use ai::{Config as AiConfig, Details as AiDetails, Provider as AiProvider};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,19 +34,44 @@ pub struct Extras {
 pub struct Client {
     http: reqwest::Client,
     dir: PathBuf,
+    ai: RwLock<(u64, Option<AiConfig>)>,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        Self { http, dir: data_dir.join("translations"), ai: RwLock::new((0, AiConfig::load(data_dir))) }
+    }
+
+    pub fn ai_details(&self) -> Option<AiDetails> {
+        self.ai.read().unwrap().1.as_ref().map(AiConfig::details)
+    }
+
+    pub fn ai_revision(&self) -> Option<u64> {
+        let state = self.ai.read().unwrap();
+        state.1.as_ref().map(|_| state.0)
+    }
+
+    pub fn set_ai(&self, config: Option<AiConfig>, data_dir: &Path) -> anyhow::Result<()> {
+        let mut state = self.ai.write().unwrap();
+        AiConfig::save(config.as_ref(), data_dir)?;
+        *state = (state.0.wrapping_add(1), config);
+        Ok(())
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
-        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, ai_revision: Option<u64>) -> Option<Extras> {
+        let ai = {
+            let state = self.ai.read().unwrap();
+            (ai_revision == Some(state.0)).then(|| state.1.clone()).flatten()
+        };
+        // The model sees the lines in their song order, including a repeated chorus.
+        let ordered: Vec<&str> = lines.iter().map(|line| line.trim()).collect();
+        let cache_key = format!("{cache_key}_{target}");
+        let cache_key = ai.as_ref().map_or(cache_key.clone(), |ai| format!("{cache_key}_{}", ai.cache_key(&ordered)));
+        let file = self.dir.join(format!("{}.json", safe_name(&cache_key)));
         if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
-            && e.roman.len() == lines.len()
+            && e.roman.len() == lines.len() && e.trans.len() == lines.len()
         {
             return Some(e);
         }
@@ -59,19 +88,46 @@ impl Client {
         let mut roman: Vec<Option<String>> = vec![None; uniq.len()];
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
-
-        match self.unison(&uniq, lang, target).await {
-            Ok(rows) => {
-                for (i, (t, r)) in rows.into_iter().enumerate() {
-                    if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
-                        trans[i] = Some(t);
-                    }
-                    if let Some(r) = r.filter(|r| non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
-                        roman[i] = Some(r);
-                    }
+        let contextual = if let Some(ai) = ai {
+            match ai.translate(&ordered, lang, target).await {
+                Ok(result) => Some(result),
+                Err(err) => {
+                    // A provider outage, bad key or malformed response uses the ordinary
+                    // fallback for this play without caching it as that provider's answer.
+                    log::info!("AI lyrics translation: {err:#}");
+                    complete = false;
+                    None
                 }
             }
-            Err(e) => log::info!("unison translate: {e:#}"),
+        } else {
+            None
+        };
+
+        let mut needs_translation = vec![contextual.is_none(); uniq.len()];
+        if let Some(rows) = &contextual {
+            for (line, row) in ordered.iter().zip(rows) {
+                if *row == ai::LineTranslation::Fallback
+                    && let Some(i) = uniq.iter().position(|l| l == line)
+                {
+                    needs_translation[i] = true;
+                }
+            }
+        }
+        let fallback_needed = uniq.iter().enumerate().any(|(i, line)| needs_translation[i] || non_latin(line));
+        if fallback_needed {
+            match self.unison(&uniq, lang, target).await {
+                Ok(rows) => {
+                    for (i, (t, r)) in rows.into_iter().enumerate() {
+                        if needs_translation[i] && let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
+                            trans[i].get_or_insert(t);
+                        }
+                        if let Some(r) = r.filter(|r| non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
+                            roman[i] = Some(r);
+                        }
+                    }
+                }
+                Err(e) => log::info!("unison translate: {e:#}"),
+            }
         }
 
         // Google for the rest.
@@ -91,7 +147,7 @@ impl Client {
                 }
             }
         }
-        let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| trans[i].is_none()).collect();
+        let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| needs_translation[i] && trans[i].is_none()).collect();
         if !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
             // Non-Latin lines first, like the extension, so one language leads detection.
             let mut order = need_trans.clone();
@@ -111,7 +167,16 @@ impl Client {
         }
 
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect() };
+        let e = Extras {
+            roman: lines.iter().map(|l| pick(&roman, l)).collect(),
+            trans: lines.iter().enumerate().map(|(i, line)| {
+                match contextual.as_ref().map(|rows| &rows[i]) {
+                    Some(ai::LineTranslation::Text(text)) if !line.trim().is_empty() && line.trim() != "♪" && !text.eq_ignore_ascii_case(line.trim()) => Some(text.clone()),
+                    Some(ai::LineTranslation::Text(_) | ai::LineTranslation::Unchanged) => None,
+                    Some(ai::LineTranslation::Fallback) | None => pick(&trans, line),
+                }
+            }).collect(),
+        };
         if complete {
             let _ = std::fs::create_dir_all(&self.dir);
             let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());

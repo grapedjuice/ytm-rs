@@ -457,8 +457,11 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::LyricsExtras { video_id, source, target, extras } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+            Resp::LyricsExtras { video_id, source, target, ai_revision, extras } => {
+                let current = self.extras_asked.as_ref().is_some_and(|(id, kind, lang, revision)| {
+                    id == &video_id && kind == &source && lang == &target && *revision == ai_revision
+                });
+                if current && self.playing_id() == Some(video_id.as_str()) {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }

@@ -40,6 +40,8 @@ settings-switching = Cambio in corso…
 
 settings-autoplay = Riproduzione automatica
 settings-autoplay-desc = Continua con brani simili quando termina la coda.
+settings-shuffle-unplayed-albums = Riproduzione casuale dei soli brani non ascoltati
+settings-shuffle-unplayed-albums-desc = Se attivi la riproduzione casuale durante un album, vengono messi in coda solo i brani che non sono ancora partiti nella coda corrente.
 settings-smart-shuffle = Casuale intelligente
 settings-smart-shuffle-desc = In casuale vengono inseriti brani simili a quello in riproduzione, uno ogni tre. Spariscono di nuovo quando disattivi la riproduzione casuale.
 settings-gapless-playback = Riproduzione senza interruzioni

@@ -11,7 +11,10 @@
 //!
 //! With `per_list` on, an album's or playlist's own download puts its songs in a folder
 //! of their own under the downloads folder. A song is saved once: one downloaded already
-//! (loose, or in another list's folder) stays where it is.
+//! (loose, or in another list's folder) stays where it is. Either way the album or
+//! playlist is remembered whole (`lists`), for Library › Downloads.
+
+pub mod lists;
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -180,6 +183,7 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
     st.file_lyrics = file_lyrics;
     (st.format, st.opus_only) = (format, opus_only);
     drop(st);
+    lists::init(data_dir);
     // Which files are gone: disk work, off the UI thread.
     std::thread::spawn(|| {
         let (entries, since) = {
@@ -188,6 +192,12 @@ pub fn init(data_dir: &Path, folder: &str, per_list: bool, file_lyrics: FileLyri
         };
         let mut paths: Vec<PathBuf> = entries.iter().map(|(_, p)| p.clone()).collect();
         set_gone(entries.into_iter().filter(|(_, p)| !p.is_file()).collect(), since);
+        // Albums and playlists saved in their own folders before they were remembered.
+        let in_folders: Vec<(String, Entry)> = {
+            let st = STATE.read().unwrap();
+            st.index.iter().filter(|(id, e)| e.list.is_some() && !st.gone.contains(*id)).map(|(id, e)| (id.clone(), e.clone())).collect()
+        };
+        lists::add_from_folders(in_folders.into_iter().filter_map(|(id, e)| Some((e.list.clone()?, e.path.clone(), listed(id, e)))).collect());
         paths.sort();
         paths.dedup();
         unfragment_all(paths);
@@ -620,6 +630,13 @@ pub fn any_listed(tracks: &[Track]) -> bool {
     let st = STATE.read().unwrap();
     let videos = song_versions(&st, tracks);
     tracks.iter().any(|t| listed_now(&st, &videos, t))
+}
+
+/// How many of these songs are downloaded, as last looked (see `all_listed`).
+pub fn count_listed(tracks: &[Track]) -> usize {
+    let st = STATE.read().unwrap();
+    let videos = song_versions(&st, tracks);
+    tracks.iter().filter(|t| listed_now(&st, &videos, t)).count()
 }
 
 /// Whether songs were saved in the album or playlist `id`'s own folder, as last looked.

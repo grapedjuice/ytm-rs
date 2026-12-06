@@ -2236,7 +2236,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same(thumb_r as u8)));
             }
-            paint_cover(ui, art, &t.thumbs, thumb_r, 1.0);
+            widgets::paint_song_cover(ui, art, t, thumb_r, 1.0);
         }
         if ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));

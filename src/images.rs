@@ -36,6 +36,8 @@ fn is_http(uri: &str) -> bool {
 
 /// A downloaded song's cover, read from its file: this and the song's id.
 pub const FILE_COVER: &str = "song-cover://";
+/// A downloaded album's or playlist's cover (`downloads::lists::cover`): this and its id.
+pub const LIST_COVER: &str = "list-cover://";
 
 pub struct HttpImages {
     backend: Backend,
@@ -111,7 +113,7 @@ impl BytesLoader for HttpImages {
     }
 
     fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
-        if !is_http(uri) && !uri.starts_with(FILE_COVER) {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with(LIST_COVER) {
             return Err(LoadError::NotSupported);
         }
         let mut cache = self.cache.lock().unwrap();
@@ -136,8 +138,13 @@ impl BytesLoader for HttpImages {
         let file = disk_path(&self.dir, &uri);
         self.backend.spawn(async move {
             // From the song's file, which is kept anyway: not copied to the disk cache.
-            if let Some(id) = uri.strip_prefix(FILE_COVER).map(str::to_owned) {
-                let entry = match tokio::task::spawn_blocking(move || crate::downloads::cover(&id)).await {
+            let local = match (uri.strip_prefix(FILE_COVER), uri.strip_prefix(LIST_COVER)) {
+                (Some(id), _) => Some((id.to_owned(), crate::downloads::cover as fn(&str) -> Option<Vec<u8>>)),
+                (_, Some(id)) => Some((id.to_owned(), crate::downloads::lists::cover as fn(&str) -> Option<Vec<u8>>)),
+                _ => None,
+            };
+            if let Some((id, read)) = local {
+                let entry = match tokio::task::spawn_blocking(move || read(&id)).await {
                     Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), None),
                     _ => Entry::Failed("no cover in the file".into(), Instant::now()),
                 };
@@ -245,7 +252,7 @@ impl TextureLoader for Textures {
     fn load(&self, ctx: &egui::Context, uri: &str, options: TextureOptions, size_hint: SizeHint) -> TextureLoadResult {
         // Also the bundled theme covers and icon previews: egui's own loader would keep
         // each one decoded, as well as its texture, until the app closes.
-        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) && !uri.starts_with(LIST_COVER) && !uri.starts_with("bytes://theme-cover/") && !uri.starts_with("bytes://app-icon/") {
             return Err(LoadError::NotSupported);
         }
         {

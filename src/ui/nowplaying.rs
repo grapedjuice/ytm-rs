@@ -960,7 +960,7 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if look.cover.shadow > 0.0 {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
-    widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
+    widgets::paint_song_cover_px(ui, art, track, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
     let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
@@ -1012,7 +1012,7 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
     }
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
     let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
-    widgets::paint_cover(ui, art, &track.thumbs, 8.0, 1.0);
+    widgets::paint_song_cover(ui, art, track, 8.0, 1.0);
     let w = (r.right() - art.right() - 24.0).max(20.0);
     if let Some([y, a]) = np.title_shadow {
         text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
@@ -1307,7 +1307,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         if top_only {
             widgets::paint_cover_corners(ui, art, &track.thumbs, cr, px);
         } else {
-            widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
+            widgets::paint_song_cover_px(ui, art, track, radius, 1.0, px);
         }
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.

@@ -334,7 +334,12 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                // The page's cover and byline, when it's open; a card's list is fetched whole with them.
+                let header = match &target {
+                    Some(Target::Album(id) | Target::Playlist(id)) => self.lists.get(id).map(|o| o.c.download_header()),
+                    _ => None,
+                };
+                self.backend.request(Req::DownloadMany { target, title, tracks, header, confirmed: false, kept: None });
             }
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),
             Action::CancelDownload(key) => {

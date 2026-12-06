@@ -16,7 +16,7 @@ use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
 
-const CARD: f32 = 180.0;
+pub(super) const CARD: f32 = 180.0;
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
@@ -59,6 +59,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
             Page::Settings => {}
             Page::Transfer => super::transfer::page(app, ui, now),
             Page::Jam => super::jam::page(app, ui),
+            Page::Downloaded(id) => super::downloaded::page(app, ui, id, now),
         }
         ui.add_space(40.0 + insets[1]);
     });
@@ -1649,7 +1650,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
 }
 
 /// "More" (or "Less") under a description cut short, in the text's own size.
-fn more_link(ui: &mut Ui, label: &str) -> bool {
+pub(super) fn more_link(ui: &mut Ui, label: &str) -> bool {
     ui.add_space(4.0);
     let g = widgets::galley(ui, label, theme::semibold(13.5), theme::text(), f32::INFINITY);
     let (r, resp) = ui.allocate_exact_size(g.size(), Sense::click());
@@ -1670,12 +1671,13 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         ui.spacing_mut().item_spacing.x = 10.0;
         let podcasts = app.show_podcasts;
         for t in LibTab::ALL.into_iter().filter(|t| podcasts || *t != LibTab::Podcasts) {
-            if chip(ui, t.label(), tab == t).clicked() {
+            if chip(ui, t.label(), tab.picks(t)).clicked() {
                 // Tabs swap in place (no history entry); the current one refreshes.
-                if tab == t {
+                let next = tab.toggled(t);
+                if tab == next {
                     app.refresh();
                 } else {
-                    app.page = Page::Library(t);
+                    app.page = Page::Library(next);
                     app.page_loaded();
                 }
             }
@@ -1683,7 +1685,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
     });
     ui.add_space(12.0);
     // Downloads are on this computer; the rest is the account's.
-    if !app.logged_in && tab != LibTab::Downloads {
+    if !app.logged_in && !tab.on_computer() {
         ui.add_space(10.0);
         widgets::note(ui, crate::tr!("nav-library-sign-in"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
         ui.add_space(12.0);
@@ -1743,9 +1745,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
         }
         LibTab::Downloads => {
-            if super::offline_playlists::draw(app, ui, &rows) {
-                return;
-            }
+            super::downloaded::shelves(app, ui);
             let Some(songs) = &app.downloads else { return };
             ui.horizontal(|ui| {
                 if !songs.is_empty() {
@@ -1797,6 +1797,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             }
             list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
         }
+        LibTab::DownloadedAlbums | LibTab::DownloadedPlaylists => super::downloaded::grid(app, ui, tab == LibTab::DownloadedAlbums),
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
             let id = if tab == LibTab::Songs { super::LIKED_MUSIC } else { super::LIBRARY_SONGS };
@@ -1841,7 +1842,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 LibTab::Albums => &lib.albums,
                 LibTab::Artists => &lib.artists,
                 LibTab::Podcasts => &lib.podcasts,
-                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads => unreachable!(),
+                LibTab::Songs | LibTab::Saved | LibTab::History | LibTab::Uploads | LibTab::Downloads | LibTab::DownloadedAlbums | LibTab::DownloadedPlaylists => unreachable!(),
             };
             let page = &app.page;
             ui.horizontal(|ui| {

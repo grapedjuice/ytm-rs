@@ -6,15 +6,12 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use crossbeam_channel::{Receiver, TryRecvError};
-use egui::{Rect, Response, Sense, Ui, Vec2, pos2, vec2};
 use serde::{Deserialize, Serialize};
 
+use crate::downloads::lists::List;
 use crate::model::{Thumb, Track};
-use crate::theme::{self, icon};
 
-use super::pages::Rows;
-use super::widgets::{self, chip, pill};
-use super::{Action, App, LibTab, Page};
+use super::{Action, App, Page};
 
 const FILE: &str = "offline-playlists.json";
 
@@ -22,6 +19,8 @@ const FILE: &str = "offline-playlists.json";
 pub(super) struct Snapshots {
     login: String,
     channels: BTreeMap<String, BTreeMap<String, Playlist>>,
+    #[serde(skip)]
+    pub(super) changes: u64,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -54,7 +53,8 @@ impl Snapshots {
 
     /// As with the Home cache, serialize and replace the whole file off the UI thread.
     /// A write started later always wins, including a sign-out clearing the file.
-    fn store(&self, dir: &Path) {
+    fn store(&mut self, dir: &Path) {
+        self.changes += 1;
         static STARTED: AtomicU64 = AtomicU64::new(0);
         static WRITTEN: Mutex<u64> = Mutex::new(0);
         let path = dir.join(FILE);
@@ -87,16 +87,30 @@ impl Snapshots {
     fn for_scope(&self, scope: &(String, String)) -> Option<&BTreeMap<String, Playlist>> {
         (self.login == scope.0).then(|| self.channels.get(&scope.1)).flatten()
     }
+
+    /// As downloaded lists, for Library › Downloads.
+    pub(super) fn kept(&self, scope: Option<&(String, String)>) -> Vec<List> {
+        let Some(scope) = scope else { return Vec::new() };
+        self.for_scope(scope).into_iter().flatten().map(|(id, p)| List {
+            id: id.clone(),
+            album: false,
+            title: p.title.clone(),
+            byline: p.author.clone(),
+            thumbs: p.thumbs.clone(),
+            tracks: p.tracks.clone(),
+            owner: Some(scope.clone()),
+            added: 0,
+        }).collect()
+    }
 }
 
 impl App {
     pub(super) fn switch_offline_playlists(&mut self) {
-        self.offline_playlist = None;
         self.offline_play_pending = None;
         let scope = self.backend.playlist_cache_scope();
         let login = scope.as_ref().map_or("", |(login, _)| login.as_str());
         if self.offline_playlists.login != login {
-            self.offline_playlists = Snapshots { login: login.to_owned(), ..Snapshots::default() };
+            self.offline_playlists = Snapshots { login: login.to_owned(), changes: self.offline_playlists.changes, ..Snapshots::default() };
             self.offline_playlists.store(self.backend.data_dir());
         }
         self.offline_playlist_scope = scope;
@@ -126,17 +140,13 @@ impl App {
             if playlists.is_empty() {
                 self.offline_playlists.channels.remove(&scope.1);
             }
-            if self.offline_playlist.as_deref() == Some(id) {
-                self.offline_playlist = None;
-                self.offline_play_pending = None;
-            }
             self.offline_playlists.store(self.backend.data_dir());
         }
     }
 
     pub(super) fn poll_offline_play(&mut self) {
         let Some(pending) = &self.offline_play_pending else { return };
-        if self.page != Page::Library(LibTab::Downloads)
+        if !matches!(self.page, Page::Downloaded(_))
             || self.offline_playlist_scope != self.backend.playlist_cache_scope()
             || pending.generation != self.generation
             || pending.allow_song != self.allows_song_versions()
@@ -161,93 +171,14 @@ impl App {
             self.toast(crate::tr!("nav-offline-track-missing"));
         }
     }
-}
 
-/// A kept playlist's row: its cover, title and owner.
-fn playlist_row(ui: &mut Ui, playlist: &Playlist, width: f32, selected: bool) -> Response {
-    let (r, resp) = ui.allocate_exact_size(vec2(width, 56.0), Sense::click());
-    let resp = widgets::named(resp, &playlist.title).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
-    let fill = if selected { 0.12 } else { 0.05 + 0.05 * h };
-    ui.painter().rect_filled(r, theme::thumb_radius().min(8.0) + 2.0, theme::glass(fill));
-    widgets::focus_ring(ui, &resp, r, theme::thumb_radius().min(8.0) + 2.0);
-    let art = Rect::from_center_size(pos2(r.left() + 28.0, r.center().y), Vec2::splat(40.0));
-    widgets::paint_cover(ui, art, &playlist.thumbs, theme::thumb_radius().min(6.0), 1.0);
-    let x = art.right() + 12.0;
-    let w = (r.right() - x - 12.0).max(0.0);
-    if playlist.author.is_empty() {
-        widgets::text_at(ui, pos2(x, r.center().y - 9.0), &playlist.title, theme::semibold(14.0), theme::text(), w);
-    } else {
-        widgets::text_at(ui, pos2(x, r.center().y - 19.0), &playlist.title, theme::semibold(14.0), theme::text(), w);
-        widgets::text_at(ui, pos2(x, r.center().y + 2.0), &playlist.author, theme::regular(13.0), theme::text_dim(), w);
+    /// Play the rows whose files are still here, in order, from `picked` (else the first).
+    pub(super) fn play_offline(&mut self, tracks: Vec<Track>, picked: Option<usize>) {
+        let (allow_song, clean) = (self.allows_song_versions(), self.hide_explicit);
+        self.drop_pending_play();
+        let ready = self.backend.check_offline_playlist(tracks, picked, allow_song, clean);
+        self.offline_play_pending = Some(PendingPlay { generation: self.generation, allow_song, clean, guest: self.jam.guest(), ready });
     }
-    resp
-}
-
-/// Returns true when a kept playlist is open in the Downloads tab.
-pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
-    let Some(scope) = app.backend.playlist_cache_scope() else { return false };
-    let Some(playlists) = app.offline_playlists.for_scope(&scope) else { return false };
-    let mut selected = app.offline_playlist.clone();
-    ui.label(crate::tr!("nav-kept-playlists"));
-    if chip(ui, crate::tr!("nav-all-downloads"), selected.is_none()).clicked() {
-        selected = None;
-    }
-    ui.add_space(8.0);
-    // As many columns of rows as fit, each at most 320 wide.
-    let gap = ui.spacing().item_spacing.x;
-    let room = ui.available_width();
-    let columns = ((room + gap) / (240.0 + gap)).floor().max(1.0);
-    // In whole points, so rounding never takes a row past the edge or onto the next line.
-    let width = ((room + gap) / columns - gap).min(320.0).floor().max(0.0);
-    ui.horizontal_wrapped(|ui| {
-        for (id, playlist) in playlists {
-            ui.push_id(id, |ui| {
-                if playlist_row(ui, playlist, width, selected.as_ref() == Some(id)).clicked() {
-                    selected = Some(id.clone());
-                }
-            });
-        }
-    });
-    ui.add_space(12.0);
-    if app.offline_playlist != selected {
-        app.offline_playlist = selected;
-        app.offline_play_pending = None;
-        app.selection.clear();
-    }
-    let Some(playlist) = app.offline_playlist.as_ref()
-        .and_then(|id| app.offline_playlists.for_scope(&scope)?.get(id)) else { return false };
-    let tracks: Vec<&Track> = playlist.tracks.iter().filter(|t| rows.shows(t)).collect();
-    let allow_song = app.allows_song_versions();
-    let clean = app.hide_explicit;
-    let is_available = |t: &Track| crate::downloads::can_play(t, allow_song, clean);
-    let checking = app.offline_play_pending.is_some();
-    let can_play = !checking && tracks.iter().any(|t| is_available(t));
-    let play_label = if checking { crate::tr!("ui-loading") } else { crate::tr!("ui-play") };
-    let play_all = ui.add_enabled_ui(can_play, |ui| pill(ui, play_label, Some(icon::PLAY), true).clicked()).inner;
-    let mut picked = None;
-    ui.add_space(12.0);
-    if tracks.is_empty() {
-        ui.label(crate::tr!("nav-empty"));
-    }
-    widgets::visible_rows(ui, tracks.len(), |ui, i| {
-        let track = tracks[i];
-        let available = is_available(track);
-        let mut opts = rows.opts(&app.liked, track, Some(i + 1), false);
-        if !available {
-            opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
-        }
-        if ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner.clicked() {
-            picked = Some(i);
-        }
-    });
-    if play_all || picked.is_some() {
-        let tracks = tracks.into_iter().cloned().collect();
-        app.drop_pending_play();
-        let ready = app.backend.check_offline_playlist(tracks, picked, allow_song, clean);
-        app.offline_play_pending = Some(PendingPlay { generation: app.generation, allow_song, clean, guest: app.jam.guest(), ready });
-    }
-    true
 }
 
 #[cfg(test)]
@@ -261,6 +192,7 @@ mod tests {
             channels: BTreeMap::from([("channel-1".into(), BTreeMap::from([
                 ("playlist-1".into(), Playlist { title: "Private".into(), author: String::new(), thumbs: Vec::new(), tracks: Vec::new() }),
             ]))]),
+            ..Snapshots::default()
         };
         let bytes = serde_json::to_vec(&snapshots).unwrap();
         let snapshots: Snapshots = serde_json::from_slice(&bytes).unwrap();

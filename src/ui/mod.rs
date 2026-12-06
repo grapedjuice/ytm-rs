@@ -26,6 +26,7 @@ mod mini;
 mod notes;
 mod presence;
 mod nowplaying;
+mod downloaded;
 mod offline_playlists;
 mod pace;
 mod pages;
@@ -92,6 +93,8 @@ pub enum Page {
     Transfer,
     /// Listen together.
     Jam,
+    /// A downloaded album or playlist, from its files (`downloaded`).
+    Downloaded(String),
 }
 
 #[derive(Clone, Copy, PartialEq, Hash, Debug)]
@@ -110,6 +113,9 @@ pub enum LibTab {
     Uploads,
     /// Songs saved on this computer: played from their files, so offline and signed out too.
     Downloads,
+    /// Downloads and Albums both picked: the albums downloaded.
+    DownloadedAlbums,
+    DownloadedPlaylists,
 }
 
 impl LibTab {
@@ -129,6 +135,36 @@ impl LibTab {
             Self::History => crate::tr!("nav-history"),
             Self::Uploads => crate::tr!("nav-uploads"),
             Self::Downloads => crate::tr!("settings-downloads"),
+            Self::DownloadedAlbums => crate::tr!("nav-albums"),
+            Self::DownloadedPlaylists => crate::tr!("nav-playlists"),
+        }
+    }
+
+    /// Shown signed out too.
+    pub(super) fn on_computer(self) -> bool {
+        matches!(self, Self::Downloads | Self::DownloadedAlbums | Self::DownloadedPlaylists)
+    }
+
+    /// Whether `chip` (one of `ALL`) shows picked: Downloads goes with Albums or Playlists.
+    pub(super) fn picks(self, chip: Self) -> bool {
+        match self {
+            Self::DownloadedAlbums => matches!(chip, Self::Downloads | Self::Albums),
+            Self::DownloadedPlaylists => matches!(chip, Self::Downloads | Self::Playlists),
+            t => t == chip,
+        }
+    }
+
+    /// The tab after `chip` is clicked: with Downloads picked, Albums or Playlists narrow
+    /// it, and clicking a picked one again leaves the other; any other chip is that tab alone.
+    pub(super) fn toggled(self, chip: Self) -> Self {
+        use LibTab::*;
+        match (self, chip) {
+            (Downloads | DownloadedPlaylists, Albums) => DownloadedAlbums,
+            (Downloads | DownloadedAlbums, Playlists) => DownloadedPlaylists,
+            (DownloadedAlbums, Downloads) => Albums,
+            (DownloadedPlaylists, Downloads) => Playlists,
+            (DownloadedAlbums, Albums) | (DownloadedPlaylists, Playlists) => Downloads,
+            (_, chip) => chip,
         }
     }
 }
@@ -179,7 +215,7 @@ fn start_choice(saved: &str) -> Page {
 fn start_page(choice: &Page, logged_in: bool, podcasts: bool) -> Page {
     match choice {
         Page::Library(LibTab::Podcasts) if !podcasts => Page::Home,
-        Page::Library(t) if !logged_in && *t != LibTab::Downloads => Page::Home,
+        Page::Library(t) if !logged_in && !t.on_computer() => Page::Home,
         p => p.clone(),
     }
 }
@@ -603,8 +639,8 @@ pub struct App {
     downloads_seen: usize,
     offline_playlists: offline_playlists::Snapshots,
     offline_playlist_scope: Option<(String, String)>,
-    offline_playlist: Option<String>,
     offline_play_pending: Option<offline_playlists::PendingPlay>,
+    downloaded: downloaded::Shown,
     /// Albums, playlists and selections downloading now.
     download_runs: Vec<crate::backend::DownloadRun>,
     /// Songs a playlist kept downloaded couldn't download as it caught up, this session:
@@ -1177,7 +1213,7 @@ impl App {
             downloads_seen: 0,
             offline_playlists,
             offline_playlist_scope,
-            offline_playlist: None,
+            downloaded: Default::default(),
             offline_play_pending: None,
             download_runs: Vec::new(),
             kept_failed: HashSet::new(),
@@ -1720,7 +1756,7 @@ impl App {
                 None
             }
             // On this computer: no request, and the files are read again on each visit.
-            Page::Library(LibTab::Downloads) => {
+            Page::Library(LibTab::Downloads | LibTab::DownloadedAlbums | LibTab::DownloadedPlaylists) | Page::Downloaded(_) => {
                 self.read_downloads();
                 self.all_downloaded.clear();
                 None
@@ -1739,7 +1775,7 @@ impl App {
             Page::Library(LibTab::Uploads) => self.uploads.is_some(),
             Page::Library(LibTab::Songs) => self.opened(LIKED_MUSIC).is_some(),
             Page::Library(LibTab::Saved) => self.opened(LIBRARY_SONGS).is_some(),
-            Page::Library(LibTab::Downloads) => true,
+            Page::Library(LibTab::Downloads | LibTab::DownloadedAlbums | LibTab::DownloadedPlaylists) | Page::Downloaded(_) => true,
             Page::Library(_) => self.library.is_some(),
             _ => false,
         };
@@ -3283,9 +3319,26 @@ mod start_page_tests {
         assert_eq!(start_page(&lib(LibTab::Playlists), true, false), lib(LibTab::Playlists));
         assert_eq!(start_page(&lib(LibTab::Playlists), false, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Downloads), false, false), lib(LibTab::Downloads));
+        assert_eq!(start_page(&lib(LibTab::DownloadedAlbums), false, false), lib(LibTab::DownloadedAlbums));
         assert_eq!(start_page(&Page::Explore, false, false), Page::Explore);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, false), Page::Home);
         assert_eq!(start_page(&lib(LibTab::Podcasts), true, true), lib(LibTab::Podcasts));
+    }
+
+    #[test]
+    fn downloads_combines_with_albums_or_playlists() {
+        use LibTab::*;
+        assert_eq!(Downloads.toggled(Albums), DownloadedAlbums);
+        assert_eq!(Albums.toggled(Downloads), Downloads);
+        assert_eq!(Playlists.toggled(Downloads), Downloads);
+        assert_eq!(DownloadedAlbums.toggled(Downloads), Albums);
+        assert_eq!(DownloadedAlbums.toggled(Albums), Downloads);
+        assert_eq!(DownloadedAlbums.toggled(Playlists), DownloadedPlaylists);
+        assert_eq!(DownloadedPlaylists.toggled(Downloads), Playlists);
+        assert_eq!(DownloadedPlaylists.toggled(Albums), DownloadedAlbums);
+        assert_eq!(DownloadedPlaylists.toggled(Artists), Artists);
+        assert_eq!(Downloads.toggled(Downloads), Downloads);
+        assert!(DownloadedAlbums.picks(Downloads) && DownloadedAlbums.picks(Albums) && !DownloadedAlbums.picks(Playlists));
     }
 }
 

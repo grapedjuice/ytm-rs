@@ -16,6 +16,7 @@ pub(super) struct DownloadConfirmation {
     pub target: Option<Target>,
     pub title: String,
     pub tracks: Vec<Track>,
+    pub header: Option<crate::downloads::lists::Header>,
     pub count: usize,
     pub kept: bool,
     /// A manual request also waiting for this answer, independently of Keep downloaded.
@@ -342,7 +343,7 @@ impl App {
     fn draw_download_confirmation(&mut self, ctx: &egui::Context) {
         let accent = self.accent_color();
         let Some((prompt, accepted)) = self.download_confirmations.ask(|prompt| download_confirmation(ctx, prompt, accent)) else { return };
-        let DownloadConfirmation { target, title, tracks, kept, .. } = prompt;
+        let DownloadConfirmation { target, title, tracks, header, kept, .. } = prompt;
         if let (true, Some(Target::Playlist(id))) = (kept, &target) {
             if accepted {
                 self.request_kept_download(id, title, tracks, true);
@@ -350,7 +351,7 @@ impl App {
                 self.keep_downloaded(id, false);
             }
         } else if accepted {
-            self.backend.request(Req::DownloadMany { target, title, tracks: Some(tracks), confirmed: true, kept: None });
+            self.backend.request(Req::DownloadMany { target, title, tracks: Some(tracks), header, confirmed: true, kept: None });
         }
         ctx.request_repaint();
     }
@@ -862,7 +863,7 @@ mod tests {
     use super::{DownloadConfirmation, DownloadConfirmations, Target};
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {
-        DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), count, kept, manual: !kept }
+        DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), header: None, count, kept, manual: !kept }
     }
 
     #[test]

@@ -400,11 +400,11 @@ impl App {
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
             Resp::KeptDownloadChecked(kept) => self.kept_download_checked(kept),
-            Resp::ConfirmDownload { target, title, tracks, count, kept } => {
+            Resp::ConfirmDownload { target, title, tracks, header, count, kept } => {
                 if kept.as_ref().is_some_and(|k| !self.kept_pending.get(&k.id).is_some_and(|p| p.same(k))) {
                     return;
                 }
-                self.download_confirmations.push(DownloadConfirmation { target, title, tracks, count, kept: kept.is_some(), manual: kept.is_none() });
+                self.download_confirmations.push(DownloadConfirmation { target, title, tracks, header, count, kept: kept.is_some(), manual: kept.is_none() });
             }
             Resp::Uploaded { done, failed } => {
                 self.toast(match (done, failed.len()) {
@@ -1027,6 +1027,7 @@ impl App {
             }
             self.leave_playlist(&id);
             self.forget_offline_playlist(&id);
+            crate::downloads::lists::forget(&id);
         } else {
             if change == PlaylistChange::Removed {
                 self.lists.edits.confirm_removal(&id);

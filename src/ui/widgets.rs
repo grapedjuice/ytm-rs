@@ -749,11 +749,25 @@ fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) ->
     cover_px_shown(ui, rect, thumbs, radius, zoom, px)
 }
 
-/// [`paint_cover`] fetching the image at `px` rather than the drawn size. A cover that
-/// animates in size must ask for one fixed size: every new size is a new download,
-/// blank until it arrives.
-pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px);
+/// [`paint_cover`] of a song: when it can't be fetched, as offline, a downloaded one's own.
+pub fn paint_song_cover(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32) {
+    paint_song_cover_px(ui, rect, t, radius, zoom, (rect.width() * ui.ctx().pixels_per_point()) as u32);
+}
+
+/// Fetching the image at `px` rather than the drawn size. A cover that animates in size
+/// must ask for one fixed size: every new size is a new download, blank until it arrives.
+pub fn paint_song_cover_px(ui: &Ui, rect: Rect, t: &Track, radius: f32, zoom: f32, px: u32) {
+    if !cover_px_shown(ui, rect, &t.thumbs, radius, zoom, px) && crate::downloads::is_listed(t) {
+        paint_remote(ui, &format!("{}{}", crate::images::FILE_COVER, t.id), rect, radius, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    }
+}
+
+/// A downloaded album's or playlist's cover; when it can't be fetched, as offline, the one
+/// saved with it.
+pub fn paint_list_cover(ui: &Ui, rect: Rect, id: &str, thumbs: &[Thumb], radius: f32) {
+    if !cover_shown(ui, rect, thumbs, radius, 1.0) {
+        paint_remote(ui, &format!("{}{id}", crate::images::LIST_COVER), rect, radius, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
+    }
 }
 
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
@@ -795,7 +809,7 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_cover_px`] with its own corners.
+/// [`paint_song_cover_px`] with its own corners.
 pub fn paint_cover_corners(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: CornerRadius, px: u32) {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
@@ -828,7 +842,7 @@ pub fn preload_cover(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
 }
 
 /// The cover as a disc rotated by `angle` (radians): a textured triangle fan, since
-/// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_cover_px`]).
+/// egui's image rotation doesn't round corners. Fetched at `px` (see [`paint_song_cover_px`]).
 pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, tint: Color32, px: u32) {
     ui.painter().circle_filled(center, r, theme::glass_panel(0.07));
     let px = fetch_px(px);
@@ -1703,10 +1717,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     } else {
         let img = Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px));
         let tr = rl.thumb_radius.unwrap_or_else(theme::thumb_radius);
-        // A downloaded song whose cover can't be fetched, as offline, shows the one in its file.
-        if !cover_shown(ui, img, &t.thumbs, tr, 1.0 + rl.image_zoom * h) && crate::downloads::is_listed(t) {
-            paint_remote(ui, &format!("{}{}", crate::images::FILE_COVER, t.id), img, tr, Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0)), Color32::WHITE);
-        }
+        paint_song_cover(ui, img, t, tr, 1.0 + rl.image_zoom * h);
         if dimmed {
             ui.painter().rect_filled(img, tr, theme::panel(1.0 - opacity));
         }

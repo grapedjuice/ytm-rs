@@ -79,8 +79,8 @@ pub enum Req {
     /// Download the songs of an album or playlist (`target`; fetched whole when `tracks`
     /// is `None`) or of a selection (`target` `None`). Songs already downloaded are
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
-    /// unless `confirmed`.
-    DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
+    /// unless `confirmed`. `header`: from the list's page, for `downloads::lists`.
+    DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, header: Option<crate::downloads::lists::Header>, confirmed: bool, kept: Option<KeptDownload> },
     /// Take one song's file out of the downloads folder, with its lyrics and its index entry.
     Delete { track: Track },
     Lyrics(Track),
@@ -344,6 +344,13 @@ impl Collection {
     }
 
     /// The subtitle, with the song count for a playlist.
+    /// Its byline and cover, for `downloads::lists`.
+    pub fn download_header(&self) -> crate::downloads::lists::Header {
+        let names: Vec<&str> = self.artists.iter().map(|a| a.name.as_str()).collect();
+        let byline = if names.is_empty() { self.subtitle.clone() } else { names.join(", ") };
+        crate::downloads::lists::Header { byline, thumbs: self.thumbs.clone() }
+    }
+
     pub fn byline(&self) -> String {
         match self.count {
             Some(n) if self.subtitle.is_empty() => self.item_count(n),
@@ -545,7 +552,7 @@ pub enum Resp {
     Downloads(Vec<DownloadRun>),
     /// More than `LARGE_DOWNLOAD` songs (`count`) aren't downloaded yet: asked before
     /// sending the same `Req::DownloadMany` again, `confirmed`.
-    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: Option<KeptDownload> },
+    ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, header: Option<crate::downloads::lists::Header>, count: usize, kept: Option<KeptDownload> },
     /// A kept-list check ended, even when there was nothing to queue.
     KeptDownloadChecked(KeptDownload),
     /// Every source's lyrics for a song (empty when nobody has them).
@@ -1717,7 +1724,7 @@ impl Backend {
                     });
                     Resp::Downloaded { title: t.title, path }
                 }
-                Req::DownloadMany { target, title, tracks, confirmed, kept } => match self.queue_downloads(target, title, tracks, confirmed, me, kept).await? {
+                Req::DownloadMany { target, title, tracks, header, confirmed, kept } => match self.queue_downloads(target, title, tracks, header, confirmed, me, kept).await? {
                     Some(r) => r,
                     None => return Ok(None),
                 },
@@ -2812,7 +2819,7 @@ impl Backend {
         }
         let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
         let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)).filter(|_| !crate::offline::is_on()) {
-            Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
+            Some(url) => self.fetch_cover(&url).await.inspect_err(|e| log::warn!("download {}: no cover: {e:#}", t.id)).ok(),
             None => None,
         };
         let (mut t, duration_ms, loudness) = (t.clone(), shared.duration_ms, shared.loudness_db);
@@ -2830,11 +2837,13 @@ impl Backend {
     /// Queue the songs of an album, playlist or selection that aren't downloaded yet (see
     /// `Req::DownloadMany`) and start downloading them. Every run as it stands goes to the
     /// UI from here, in order with the workers' updates; a large one is asked about first.
-    async fn queue_downloads(&self, target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, me: bool, kept: Option<KeptDownload>) -> anyhow::Result<Option<Resp>> {
-        let (title, tracks) = match (tracks, &target) {
-            (Some(tracks), _) => (title, tracks),
-            (None, Some(Target::Album(id))) => ytm::album(&self.api, id).await.map(|c| (c.title, c.tracks))?,
-            (None, Some(Target::Playlist(id))) => ytm::playlist(&self.api, id, me, None).await.map(|c| (c.title, c.tracks))?,
+    #[allow(clippy::too_many_arguments)]
+    async fn queue_downloads(&self, target: Option<Target>, title: String, tracks: Option<Vec<Track>>, header: Option<crate::downloads::lists::Header>, confirmed: bool, me: bool, kept: Option<KeptDownload>) -> anyhow::Result<Option<Resp>> {
+        let whole = |c: Collection| (c.download_header(), c.title, c.tracks);
+        let (header, title, tracks) = match (tracks, &target) {
+            (Some(tracks), _) => (header.unwrap_or_default(), title, tracks),
+            (None, Some(Target::Album(id))) => ytm::album(&self.api, id).await.map(whole)?,
+            (None, Some(Target::Playlist(id))) => ytm::playlist(&self.api, id, me, None).await.map(whole)?,
             (None, _) => anyhow::bail!("nothing to download"),
         };
         // An empty playlist (from its card, which can't tell): nothing to run.
@@ -2871,8 +2880,22 @@ impl Backend {
             return Ok(None);
         }
         if !confirmed && new > LARGE_DOWNLOAD {
-            return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
+            return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, header: Some(header), kept }));
         }
+        // A kept playlist's check can be for its new songs only: its whole copy is `offline_playlists`'.
+        let list = match (&target, &kept) {
+            (Some(Target::Album(id) | Target::Playlist(id)), None) => Some(crate::downloads::lists::List {
+                id: id.clone(),
+                album: matches!(target, Some(Target::Album(_))),
+                title: title.clone(),
+                byline: header.byline,
+                thumbs: header.thumbs,
+                tracks: listed.clone(),
+                owner: matches!(target, Some(Target::Playlist(_))).then(|| self.playlist_cache_scope()).flatten(),
+                added: 0,
+            }),
+            _ => None,
+        };
         let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept.is_some());
         log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
         for _ in 0..q.more_workers() {
@@ -2882,7 +2905,37 @@ impl Backend {
         let _ = self.tx.send(q.snapshot());
         drop(q);
         self.wake();
+        if let Some(list) = list {
+            let cover = model::pick(&list.thumbs, 544).map(|u| sized(u, 544));
+            let this = self.clone();
+            tokio::spawn(async move {
+                let id = list.id.clone();
+                let changed = tokio::task::spawn_blocking(move || {
+                    let id = list.id.clone();
+                    crate::downloads::lists::record(list) || !crate::downloads::lists::has_cover(&id)
+                });
+                let changed = matches!(changed.await, Ok(true));
+                let Some(url) = cover.filter(|_| changed) else { return };
+                match this.fetch_cover(&url).await {
+                    Ok(bytes) => _ = tokio::task::spawn_blocking(move || crate::downloads::lists::save_cover(&id, &bytes)).await,
+                    Err(e) => log::warn!("download {id}: no cover: {e:#}"),
+                }
+            });
+        }
         Ok(None)
+    }
+
+    /// A download's cover, tried twice: a file saved without one stays without one.
+    async fn fetch_cover(&self, url: &str) -> anyhow::Result<Vec<u8>> {
+        let once = || async {
+            crate::offline::check()?;
+            anyhow::Ok(self.http().get(url).send().await?.error_for_status()?.bytes().await?.to_vec())
+        };
+        match once().await {
+            Ok(bytes) => Ok(bytes),
+            Err(_) if crate::offline::is_on() => anyhow::bail!("offline"),
+            Err(_) => once().await,
+        }
     }
 
     /// Download queued songs, one after another, until none are left.

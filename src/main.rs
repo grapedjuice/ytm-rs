@@ -46,6 +46,7 @@ mod media;
 mod model;
 mod node;
 mod notify;
+mod open;
 mod opus;
 mod preset;
 mod recognize;
@@ -510,9 +511,18 @@ fn settle_window_system() {
         // SAFETY: as below, nothing else is running yet.
         unsafe {
             std::env::set_var("WAYLAND_DISPLAY", d);
-            std::env::set_var("XDG_SESSION_TYPE", "wayland");
-            std::env::remove_var("GDK_BACKEND");
+            // What the session was before the last run's switch, when it kept that.
+            match std::env::var_os(open::ORIG_XDG_SESSION_TYPE) {
+                Some(v) => std::env::set_var("XDG_SESSION_TYPE", v),
+                None => std::env::set_var("XDG_SESSION_TYPE", "wayland"),
+            }
+            match std::env::var_os(open::ORIG_GDK_BACKEND) {
+                Some(v) => std::env::set_var("GDK_BACKEND", v),
+                None => std::env::remove_var("GDK_BACKEND"),
+            }
             std::env::remove_var("YTM_WAYLAND_DISPLAY");
+            std::env::remove_var(open::ORIG_XDG_SESSION_TYPE);
+            std::env::remove_var(open::ORIG_GDK_BACKEND);
         }
     }
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
@@ -528,6 +538,14 @@ fn settle_window_system() {
         unsafe {
             if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
                 std::env::set_var("YTM_WAYLAND_DISPLAY", d);
+            }
+            // Kept for what we start to open a link or a file: the opener (a Flatpak browser)
+            // needs the session as it was, not ours. Unset stays unset (nothing kept).
+            for (key, kept) in [("XDG_SESSION_TYPE", open::ORIG_XDG_SESSION_TYPE), ("GDK_BACKEND", open::ORIG_GDK_BACKEND)] {
+                match std::env::var_os(key) {
+                    Some(v) => std::env::set_var(kept, v),
+                    None => std::env::remove_var(kept),
+                }
             }
             std::env::remove_var("WAYLAND_DISPLAY");
             std::env::remove_var("WAYLAND_SOCKET");

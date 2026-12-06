@@ -1104,12 +1104,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     let in_notch = super::titlebar::notch_shown(ui.ctx());
     if in_notch
         && !app.np_open
-        && let Some(mut n) = super::titlebar::notch_ui(ui, super::titlebar::Side::End, super::titlebar::NOTCH_BUTTON.x)
+        && let Some(mut n) = super::titlebar::notch_ui(ui, super::titlebar::Side::End, 2.0 * super::titlebar::NOTCH_BUTTON.x + 2.0)
     {
         let (r, resp) = n.allocate_exact_size(super::titlebar::NOTCH_BUTTON, Sense::click());
         let h = theme::anim_bool(n.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
         super::titlebar::notch_highlight(&n, r, h, resp.is_pointer_button_down_on());
         account_button(app, &mut n, Rect::from_center_size(r.center(), Vec2::splat(22.0)), resp, 11.0);
+        n.add_space(2.0);
+        theme_drawer_button(app, &mut n, true);
     }
     let tb = &app.look().app.top_bar;
     let search_h = app.look().app.search_look.height;
@@ -1382,6 +1384,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
+                ui.add_space(4.0);
+                theme_drawer_button(app, ui, false);
             }
             if app.loading {
                 ui.add_space(10.0);
@@ -2716,6 +2720,76 @@ pub fn queue_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect, room
         if shown > 0.0 {
             let x = panel.left() + 1.0;
             ui.painter().line_segment([pos2(x, edge.top()), pos2(x, edge.bottom())], egui::Stroke::new(2.0, theme::with_alpha(theme::text(), 0.3 * shown)));
+        }
+    });
+}
+
+/// Hamburger button that toggles the docked right-side theme drawer.
+pub fn theme_drawer_button(app: &mut App, ui: &mut Ui, compact: bool) {
+    let size = if compact { super::titlebar::NOTCH_BUTTON } else { Vec2::splat(34.0) };
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    let resp = named(resp, crate::tr!("settings-themes"))
+        .on_hover_text(crate::tr!("settings-themes"))
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || app.theme_drawer_open, 0.12);
+    if compact {
+        super::titlebar::notch_highlight(ui, rect, h, resp.is_pointer_button_down_on() || app.theme_drawer_open);
+        widgets::focus_ring(ui, &resp, rect, super::titlebar::button_radius());
+    } else {
+        ui.painter().circle_filled(rect.center(), 17.0, theme::glass(0.08 + 0.08 * h));
+        widgets::focus_ring(ui, &resp, rect, 17.0);
+    }
+    let fg = if app.theme_drawer_open {
+        theme::text()
+    } else {
+        theme::lerp_color(theme::text_dim(), theme::text(), h)
+    };
+    let icon_size = if compact { 15.0 } else { 18.0 };
+    icon_at(ui, rect.center(), icon::SPARKLES, icon_size, fg);
+    if resp.clicked() {
+        app.theme_drawer_open = !app.theme_drawer_open;
+    }
+}
+
+/// Docked right-side theme picker; stays open until explicitly closed via `×` or the toggle button.
+pub fn theme_drawer(app: &mut App, ui: &mut Ui) {
+    let top = ui.cursor().min.y;
+    if let Some(b) = super::titlebar::buttons_rect(ui.ctx()).filter(|b| b.left() < ui.max_rect().right() && b.bottom() > top) {
+        ui.add_space(b.bottom() + 8.0 - top);
+    }
+    ui.horizontal(|ui| {
+        ui.label(egui::RichText::new(crate::tr!("settings-themes")).font(theme::semibold(16.0)).color(theme::text()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if icon_button(ui, icon::X, 16.0, crate::tr!("ui-close"), false).clicked() {
+                app.theme_drawer_open = false;
+            }
+        });
+    });
+    ui.add_space(6.0);
+    ui.painter().hline(ui.max_rect().x_range(), ui.cursor().min.y, egui::Stroke::new(1.0, theme::glass(0.08)));
+    ui.add_space(8.0);
+    egui::ScrollArea::vertical().id_salt("theme-drawer-list").auto_shrink([false, false]).show(ui, |ui| {
+        ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+        for p in crate::preset::all() {
+            let (rect, resp) = ui.allocate_exact_size(vec2((ui.available_width() - 4.0).max(120.0), 32.0), Sense::click());
+            let resp = named(resp, &p.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let selected = app.theme_id == p.id;
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            if selected || h > 0.0 {
+                let a = if selected { 0.14 + 0.04 * h } else { 0.08 * h };
+                ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(a));
+            }
+            if selected {
+                icon_at(ui, pos2(rect.left() + 14.0, rect.center().y), icon::CHECK, 14.0, app.accent_color());
+            }
+            let fg = if selected || resp.hovered() { theme::text() } else { theme::text_dim() };
+            let g = widgets::galley(ui, &p.name, theme::regular(13.5), fg, (rect.width() - 40.0).max(40.0));
+            ui.painter().galley(pos2(rect.left() + 32.0, rect.center().y - g.size().y / 2.0), g, fg);
+            if resp.clicked() && app.theme_id != p.id {
+                app.theme_id = p.id.clone();
+                app.art_key = None;
+                app.request_art();
+            }
         }
     });
 }

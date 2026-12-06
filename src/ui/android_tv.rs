@@ -274,6 +274,8 @@ pub fn register_focus(response: &Response, label: &str) {
     }
 
     let target = Target { id: response.id, rect: response.rect, layer: response.layer_id, label: label.to_owned() };
+    // Read focus before taking the context lock again to update the focus map.
+    let has_focus = response.has_focus();
     response.ctx.data_mut(|data| {
         let mut map = data.get_temp::<FocusMap>(state_id()).unwrap_or_default();
         if map.active {
@@ -282,7 +284,7 @@ pub fn register_focus(response: &Response, label: &str) {
             } else {
                 map.building.push(target.clone());
             }
-            if response.has_focus() {
+            if has_focus {
                 map.focused = Some(response.id);
             }
             data.insert_temp(state_id(), map);

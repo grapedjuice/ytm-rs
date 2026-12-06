@@ -1,0 +1,23 @@
+name: Croma ARM32 runtime
+on:
+  push:
+    tags: ['croma-arm32-runtime-1']
+permissions:
+  contents: read
+jobs:
+  runtime:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - name: Install the Android NDK
+        run: |
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'ndk;28.2.13676358' > /dev/null
+          mkdir -p "$RUNNER_TEMP/arm32-runtime"
+          cp "$ANDROID_HOME/ndk/28.2.13676358/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so" "$RUNNER_TEMP/arm32-runtime/"
+          file "$RUNNER_TEMP/arm32-runtime/libc++_shared.so"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: croma-android-arm32-runtime
+          path: ${{ runner.temp }}/arm32-runtime/libc++_shared.so
+          retention-days: 3

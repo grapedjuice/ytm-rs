@@ -1,6 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="org.ytmrs.android" android:versionCode="40001" android:versionName="0.4.1-android.1">
+    <uses-feature android:name="android.software.leanback" android:required="true" />
+    <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="34" />
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -14,12 +16,16 @@
         </intent>
     </queries>
     <application android:label="ytm-rs" android:icon="@drawable/app_icon" android:allowBackup="false"
-        android:theme="@android:style/Theme.Material.NoActionBar" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
+        android:banner="@drawable/tv_banner" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
         <service android:name="org.ytmrs.android.PlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
-        <activity android:name="org.ytmrs.android.PlayerActivity" android:exported="true" android:launchMode="singleTask"
+        <activity android:name="org.ytmrs.android.PlayerActivity" android:exported="true" android:screenOrientation="landscape" android:launchMode="singleTask"
             android:configChanges="keyboard|keyboardHidden|orientation|screenSize|screenLayout|uiMode|density"
             android:windowSoftInputMode="adjustResize" android:enableOnBackInvokedCallback="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LEANBACK_LAUNCHER" />
+            </intent-filter>
             <meta-data android:name="android.app.lib_name" android:value="ytm_rs" />
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />

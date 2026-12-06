@@ -382,6 +382,8 @@ impl App {
                     self.toast(crate::tr!("status-deleted", title = title.as_str()));
                 }
                 self.all_downloaded.clear();
+                // The downloaded lists' counts, worked out again.
+                self.downloaded = Default::default();
                 if let Some(list) = &mut self.downloads
                     && let Some(i) = list.iter().position(|t| t.id == id)
                 {

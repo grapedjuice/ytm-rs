@@ -277,11 +277,6 @@ impl App {
             self.liked = o.c.tracks.iter().map(|t| t.id.clone()).collect();
             log::debug!("hearts: {} liked (from Liked Music's first page or whole copy)", self.liked.len());
         }
-        if id == LIBRARY_SONGS
-            && let Some(o) = self.lists.get(LIBRARY_SONGS)
-        {
-            super::saved::songs_in(o.c.tracks.iter().map(|t| t.id.as_str()), true);
-        }
         if let Arrival::Done(done) = arrival {
             self.load_done(&id, done);
         }
@@ -312,9 +307,6 @@ impl App {
                 self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
             }
             log::debug!("hearts: {} liked", self.liked.len());
-        }
-        if id == LIBRARY_SONGS && page.kept {
-            super::saved::songs_in(page.tracks.iter().map(|t| t.id.as_str()), false);
         }
         if failed {
             self.lists.load_failed(&id, load);

@@ -590,8 +590,6 @@ pub enum Resp {
     Subscribed { channel_id: String, on: bool, ok: bool },
     PlaylistCreated { id: String, songs: usize },
     PlaylistChanged { id: String, change: PlaylistChange },
-    /// A song saved to Library › Songs, or removed: `SavedToLibrary` or `RemovedFromLibrary`.
-    SongSaved { id: String, change: PlaylistChange },
     /// Songs (`video_ids`) weren't taken out of this playlist, though they've left it here
     /// already.
     RemoveFailed { id: String, video_ids: Vec<String>, error: String },
@@ -661,7 +659,6 @@ impl Resp {
                 | Resp::ArtistReleases { .. }
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
-                | Resp::SongSaved { .. }
                 | Resp::Related { .. }
         )
     }
@@ -1916,7 +1913,7 @@ impl Backend {
                     match target {
                         Target::Song(t) => {
                             ytm::save_song(api, &t.id, save).await?;
-                            Resp::SongSaved { id: t.id, change }
+                            Resp::PlaylistChanged { id: ytm::LIBRARY_SONGS.to_owned(), change }
                         }
                         Target::Album(id) => {
                             let list = ytm::album_playlist(api, &id).await?;

@@ -1272,11 +1272,9 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
         });
     }
-    // An upload is the account's own: it can't be saved. Found in search, it may not be
-    // known by its id yet, but its album or artist is an uploaded one.
-    let upload = crate::ytm::upload_entity(&t.id).is_some()
-        || t.album.iter().chain(&t.artists).any(|l| l.id.as_deref().is_some_and(crate::ytm::uploaded));
-    if let Some(saved) = super::saved::song(&t.id).filter(|_| !upload)
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
+    // an upload's, an episode's and a signed-out one's don't.
+    if let Some(saved) = crate::ytm::in_library(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
         acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));

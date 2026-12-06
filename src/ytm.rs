@@ -1793,14 +1793,18 @@ async fn upload_artist(api: &Api, id: &str) -> anyhow::Result<ArtistPage> {
     Ok(page)
 }
 
-/// The songs after `token` on a page of your uploads, up to 20 pages more.
+/// The songs after `token` on a page of your uploads, every page of them.
 async fn more_uploads(api: &Api, mut token: Option<String>) -> anyhow::Result<Vec<Track>> {
     let mut tracks = Vec::new();
-    for _ in 0..20 {
-        let Some(t) = token.take() else { break };
+    while let Some(t) = token.take() {
         let v = api.call_signed_in("browse", json!({ "continuation": t })).await?;
         let more = &v["continuationContents"]["musicShelfContinuation"];
-        tracks.extend(upload_rows(more));
+        let rows = upload_rows(more);
+        // An empty page ends the list, as a playlist's does, so a token leading nowhere can't loop.
+        if rows.is_empty() {
+            break;
+        }
+        tracks.extend(rows);
         token = continuation(more);
     }
     Ok(tracks)

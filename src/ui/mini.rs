@@ -15,6 +15,8 @@
 //! The card's top row has a lyrics button: its body then shows only the line being sung,
 //! with the same word-by-word look as Now playing. The cover is the card's play/pause.
 
+mod swipe;
+
 use std::time::Duration;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2};
@@ -271,12 +273,11 @@ pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
 }
 
-/// The pill `width` wide in the window `r`, set against its right edge so it grows to the
-/// left and stays in the corner it's placed in. `low`: at the window's bottom, which a card
-/// opening upwards has lifted.
-fn pill_rect(r: Rect, width: f32, low: bool) -> Rect {
+/// At either screen edge, the pill opens toward the middle of the screen.
+fn pill_rect(r: Rect, width: f32, low: bool, alignment: f32) -> Rect {
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - width, alignment);
     let top = if low { r.bottom() - 1.0 - PILL_HEIGHT } else { r.top() + 1.0 };
-    Rect::from_min_size(pos2(r.right() - 1.0 - width, top), vec2(width, PILL_HEIGHT))
+    Rect::from_min_size(pos2(left, top), vec2(width, PILL_HEIGHT))
 }
 
 /// The card in the window `r` (the card's window).
@@ -479,6 +480,7 @@ pub enum Layout {
 }
 
 pub struct Mini {
+    swipe: swipe::Swipe,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
@@ -579,6 +581,7 @@ pub struct Mini {
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         Mini {
+            swipe: Default::default(),
             on: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
@@ -1359,7 +1362,7 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 /// The pill: cover in a progress ring, title and artists; pointing at it slides out
 /// previous, play, next, the card's button and close. Drag to move, double-click for the
 /// full window. The card grows out of it with more of the song and its controls.
-pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
+pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
     // Escape with the card's menu open closes just the menu.
@@ -1398,9 +1401,10 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
         app.mini.shrink(&ctx);
     }
     let low = app.mini.lifted;
+    let alignment = swipe::pill_alignment(&ctx, frame);
     let width_id = egui::Id::unique("pill-width");
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low).contains(p));
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low, alignment).contains(p));
     // The keyboard opens it too, or Tab would land on buttons nobody can see.
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
@@ -1418,7 +1422,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
     let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, low), card_rect(r));
+    let (small, card) = (pill_rect(r, width, low, alignment), card_rect(r));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -2584,19 +2588,25 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_grows_from_the_windows_right_edge() {
+    fn the_pill_keeps_its_screen_edge_through_hover_expansion() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
-        let shape = |w: f32| region(pill_rect(win, w, false), PILL_HEIGHT / 2.0, ppp);
-        let (rest, open) = (shape(PILL_REST), shape(PILL_OPEN));
-        assert_eq!(rest.2, open.2);
-        assert!(open.0 < rest.0);
-        // The open pill fills its window.
+        let shape = |width, alignment| region(pill_rect(win, width, false, alignment), PILL_HEIGHT / 2.0, ppp);
+        let open = shape(PILL_OPEN, 0.0);
+        assert_eq!(shape(PILL_OPEN, 1.0), open);
+        for width in [PILL_REST, (PILL_REST + PILL_OPEN) / 2.0] {
+            let left = shape(width, 0.0);
+            let right = shape(width, 1.0);
+            assert_eq!(left.0, open.0);
+            assert!(left.2 < open.2);
+            assert_eq!(right.2, open.2);
+            assert!(right.0 > open.0);
+        }
         assert_eq!(open, (0, 0, (PILL_WINDOW.x * ppp).ceil() as i32, (PILL_WINDOW.y * ppp).ceil() as i32, 87));
         // The card fills its window; the pill sits at either end of it.
         let tall = Rect::from_min_size(Pos2::ZERO, CARD_WINDOW);
         let c = region(card_rect(tall), CARD_RADIUS, ppp);
         assert_eq!(c, (0, 0, (CARD_WINDOW.x * ppp).ceil() as i32, (CARD_WINDOW.y * ppp).ceil() as i32, c.4));
-        let (top, low) = (pill_rect(tall, PILL_OPEN, false), pill_rect(tall, PILL_OPEN, true));
+        let (top, low) = (pill_rect(tall, PILL_OPEN, false, 1.0), pill_rect(tall, PILL_OPEN, true, 1.0));
         assert_eq!(low.top() - top.top(), CARD_TRAVEL);
     }
 

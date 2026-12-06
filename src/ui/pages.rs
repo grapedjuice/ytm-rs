@@ -16,6 +16,9 @@ use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
 
+#[cfg(target_os = "android")]
+const CARD: f32 = 216.0;
+#[cfg(not(target_os = "android"))]
 const CARD: f32 = 180.0;
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {

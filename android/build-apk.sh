@@ -14,31 +14,53 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
 
 cd "$work"
-export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
-export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
-export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
-export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
-export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
-export CXX_x86_64_linux_android="$bin/x86_64-linux-android26-clang++"
-export AR_aarch64_linux_android="$bin/llvm-ar" AR_x86_64_linux_android="$bin/llvm-ar"
+case "${YTM_ANDROID_ARCH:-multi}" in
+arm32)
+    rust_targets=(armv7-linux-androideabi)
+    abi_mappings=("armeabi-v7a:armv7-linux-androideabi:arm-linux-androideabi")
+    arm32_linker="$bin/armv7a-linux-androideabi26-clang"
+    export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER="$arm32_linker"
+    export CC_armv7_linux_androideabi="$arm32_linker"
+    export CXX_armv7_linux_androideabi="$bin/armv7a-linux-androideabi26-clang++"
+    export AR_armv7_linux_androideabi="$bin/llvm-ar"
+    ;;
+multi)
+    rust_targets=(aarch64-linux-android x86_64-linux-android)
+    abi_mappings=("arm64-v8a:aarch64-linux-android:aarch64-linux-android" "x86_64:x86_64-linux-android:x86_64-linux-android")
+    export CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER="$bin/aarch64-linux-android26-clang"
+    export CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER="$bin/x86_64-linux-android26-clang"
+    export CC_aarch64_linux_android="$CARGO_TARGET_AARCH64_LINUX_ANDROID_LINKER"
+    export CC_x86_64_linux_android="$CARGO_TARGET_X86_64_LINUX_ANDROID_LINKER"
+    export CXX_aarch64_linux_android="$bin/aarch64-linux-android26-clang++"
+    export CXX_x86_64_linux_android="$bin/x86_64-linux-android26-clang++"
+    export AR_aarch64_linux_android="$bin/llvm-ar" AR_x86_64_linux_android="$bin/llvm-ar"
+    ;;
+*) echo "Unsupported YTM_ANDROID_ARCH: ${YTM_ANDROID_ARCH}; expected multi or arm32" >&2; exit 2 ;;
+esac
 export LIBCLANG_PATH="$bin/../lib"
 export BINDGEN_EXTRA_CLANG_ARGS="--sysroot=$bin/../sysroot -resource-dir=$bin/../lib/clang/19"
 
 if [[ "${YTM_SKIP_RUST_BUILD:-0}" != 1 ]]; then
-    cargo build --locked --profile android --lib --target aarch64-linux-android --target x86_64-linux-android
+    target_args=()
+    for target in "${rust_targets[@]}"; do target_args+=(--target "$target"); done
+    cargo build --locked --profile android --lib "${target_args[@]}"
 fi
-mkdir -p "$scratch/classes" "$scratch/dex" "$scratch/apk/lib/arm64-v8a" "$scratch/apk/lib/x86_64" "$(dirname "$out")"
+mkdir -p "$scratch/classes" "$scratch/dex" "$scratch/apk" "$(dirname "$out")"
+for mapping in "${abi_mappings[@]}"; do
+    IFS=: read -r abi _ _ <<< "$mapping"
+    mkdir -p "$scratch/apk/lib/$abi"
+done
 sdk_jars=()
 if [[ -n "${DISCORD_ANDROID_AAR:-}" ]]; then
+    [[ "${YTM_ANDROID_ARCH:-multi}" != arm32 ]] || { echo "Discord presence is not available for the ARM32 Android build" >&2; exit 1; }
     discord_id="${DISCORD_APPLICATION_ID:?Set DISCORD_APPLICATION_ID to your public Discord Application ID}"
     [[ "$discord_id" =~ ^[1-9][0-9]{16,18}$ ]] || { echo "Invalid Discord Application ID" >&2; exit 1; }
     mkdir -p "$scratch/discord"
     unzip -q "$DISCORD_ANDROID_AAR" 'libs/*.jar' 'prefab/modules/discord_partner_sdk/include/*' \
         'jni/arm64-v8a/libdiscord_partner_sdk.so' 'jni/x86_64/libdiscord_partner_sdk.so' -d "$scratch/discord"
     sdk_jars=("$scratch/discord/libs/"*.jar)
-    for mapping in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do
-        abi="${mapping%:*}"
-        triple="${mapping#*:}"
+    for mapping in "${abi_mappings[@]}"; do
+        IFS=: read -r abi target triple <<< "$mapping"
         lib_dir="$scratch/apk/lib/$abi"
         "$bin/llvm-strip" --strip-unneeded -o "$lib_dir/libdiscord_partner_sdk.so" \
             "$scratch/discord/jni/$abi/libdiscord_partner_sdk.so"
@@ -67,11 +89,9 @@ fi
 mapfile -t class_files < <(find "$scratch/classes" -name '*.class' | sort)
 "$tools/d8" --release --lib "$platform" --min-api 26 --output "$scratch/dex" "${class_files[@]}" "${sdk_jars[@]}"
 cp "$scratch/dex/"classes*.dex "$scratch/apk/"
-cp target/aarch64-linux-android/android/libytm_rs.so "$scratch/apk/lib/arm64-v8a/"
-cp target/x86_64-linux-android/android/libytm_rs.so "$scratch/apk/lib/x86_64/"
-for mapping in arm64-v8a:aarch64-linux-android x86_64:x86_64-linux-android; do
-    abi="${mapping%:*}"
-    triple="${mapping#*:}"
+for mapping in "${abi_mappings[@]}"; do
+    IFS=: read -r abi target triple <<< "$mapping"
+    cp "target/$target/android/libytm_rs.so" "$scratch/apk/lib/$abi/"
     if "$bin/llvm-readelf" -d "$scratch/apk/lib/$abi/libytm_rs.so" | grep 'libc++_shared.so' >/dev/null; then
         cp "$bin/../sysroot/usr/lib/$triple/libc++_shared.so" "$scratch/apk/lib/$abi/"
     fi

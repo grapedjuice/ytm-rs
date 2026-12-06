@@ -17,6 +17,8 @@ pub fn pointer_on(resp: &Response) -> bool {
 
 pub fn named(resp: Response, name: &str) -> Response {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    #[cfg(target_os = "android")]
+    super::android_tv::register_focus(&resp, name);
     resp
 }
 

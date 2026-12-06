@@ -1799,6 +1799,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let resp = ui.interact(bar_hit, ui.scope_id().with("progress"), Sense::click_and_drag());
     let resp = if total > 0.0 { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     resp.widget_info(|| egui::WidgetInfo::slider(total > 0.0, pos as f64, crate::tr!("ui-seek")));
+    #[cfg(target_os = "android")]
+    super::android_tv::register_focus(&resp, crate::tr!("ui-seek"));
     // Right-click: A-B repeat, from or to the point clicked.
     super::ab_loop::loop_menu(app, ui, &resp, track_rect, total, pos);
     // A knob shown all the time sticks out of the bar, past the clip that cuts the line's

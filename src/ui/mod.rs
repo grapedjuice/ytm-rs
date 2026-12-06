@@ -6,6 +6,8 @@
 mod ab_loop;
 mod account;
 mod actions;
+#[cfg(any(target_os = "android", test))]
+mod android_tv;
 mod arrive;
 mod autoscroll;
 mod bar_swipe;
@@ -2233,6 +2235,14 @@ impl eframe::App for App {
             self.autoscroll.after_frame(&ctx);
             return;
         }
+        #[cfg(target_os = "android")]
+        let tv = android_tv::is_tv(screen);
+        #[cfg(not(target_os = "android"))]
+        let tv = false;
+        #[cfg(target_os = "android")]
+        if tv {
+            android_tv::begin(self, &ctx, screen);
+        }
         // Now playing all the way up paints over all of it, under the player bar too.
         if np >= 1.0 {
             // Not drawn, but now playing's own backdrop runs on the same clock.
@@ -2352,6 +2362,9 @@ impl eframe::App for App {
             };
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
+            #[cfg(target_os = "android")]
+            let side_w = if tv { android_tv::NAV_WIDTH } else if phone { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx) };
+            #[cfg(not(target_os = "android"))]
             let side_w = if phone { 0.0 } else { full_side - (full_side - shell::rail_w(self)) * shell::sidebar_collapse(self, &ctx) };
             if !phone {
             let side = egui::Panel::left("nav").resizable(false)
@@ -2367,10 +2380,21 @@ impl eframe::App for App {
                         bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
+                    #[cfg(target_os = "android")]
+                    if tv {
+                        android_tv::sidebar(self, ui)
+                    } else {
+                        shell::sidebar(self, ui)
+                    }
+                    #[cfg(not(target_os = "android"))]
                     shell::sidebar(self, ui)
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
-            if shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
+            #[cfg(target_os = "android")]
+            let resizable_sidebar = !tv && shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx));
+            #[cfg(not(target_os = "android"))]
+            let resizable_sidebar = shell::sidebar_collapse(self, &ctx) < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx));
+            if resizable_sidebar {
                 shell::sidebar_resize_handle(self, &ctx, side.response.rect - side_frame.outer_margin);
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
@@ -2408,7 +2432,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone { 12 } else { 28 }, right: 0, top: if phone && self.page == Page::Home { 3 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone { 12 } else if cfg!(target_os = "android") && tv { 26 } else { 28 }, right: 0, top: if phone && self.page == Page::Home { 3 } else if cfg!(target_os = "android") && tv { 12 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
                 .show(ui, |ui| {
                     #[cfg(target_os = "android")]
                     if phone || self.page == Page::Settings {
@@ -2517,6 +2541,10 @@ impl eframe::App for App {
         self.autoscroll.after_frame(&ctx);
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
+        #[cfg(target_os = "android")]
+        if tv {
+            android_tv::finish(self, &ctx, screen);
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
@@ -2524,6 +2552,7 @@ impl eframe::App for App {
         dev::dev_script(ctx, raw);
         #[cfg(target_os = "android")]
         {
+            android_tv::raw_input(self, ctx, raw);
             crate::android::apply_safe_area(ctx, raw);
             raw.events.retain(|event| {
                 if let egui::Event::Key { key: egui::Key::BrowserBack, pressed, .. } = event {

@@ -9,8 +9,9 @@ use std::time::Duration;
 use super::Problem;
 
 pub enum Event {
-    /// The samples' rate, before any.
-    Rate(u32),
+    /// The samples' rate, and how many channels the device had before they were folded to
+    /// mono, before any.
+    Rate(u32, usize),
     Audio(Vec<f32>),
     Failed(Problem),
 }
@@ -50,7 +51,8 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
         return Ok(());
     }
     let channels = config.channels() as usize;
-    let _ = tx.send(Event::Rate(config.sample_rate()));
+    log::info!("recognize: capturing {} Hz, {channels} channels, {}", config.sample_rate(), config.sample_format());
+    let _ = tx.send(Event::Rate(config.sample_rate(), channels));
 
     fn build<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, tx: &Tx) -> Result<cpal::Stream, cpal::Error>
     where
@@ -118,7 +120,8 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
         .spawn()
         .map_err(|e| failed(format!("parec: {e}"), Problem::Unsupported))?;
     let mut out = child.stdout.take().ok_or(Problem::Unsupported)?;
-    let _ = tx.send(Event::Rate(rate));
+    log::info!("recognize: capturing {rate} Hz, 1 channel, f32");
+    let _ = tx.send(Event::Rate(rate, 1));
     let audio = tx.clone();
     // Reads until parec is gone: 50 ms at a time.
     let reader = std::thread::spawn(move || {
@@ -187,15 +190,15 @@ mod tests {
         std::thread::sleep(Duration::from_secs(1));
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
-        let (mut rate, mut samples) = (0, 0);
+        let (mut rate, mut channels, mut samples) = (0, 0, 0);
         while let Ok(e) = rx.try_recv() {
             match e {
-                Event::Rate(r) => rate = r,
+                Event::Rate(r, c) => (rate, channels) = (r, c),
                 Event::Audio(a) => samples += a.len(),
                 Event::Failed(p) => panic!("{p:?}"),
             }
         }
-        println!("{samples} samples at {rate} Hz");
+        println!("{samples} samples at {rate} Hz from {channels} channels");
         assert!(rate > 0 && samples as u32 > rate / 2, "{samples} samples at {rate} Hz");
     }
 

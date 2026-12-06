@@ -1,0 +1,49 @@
+//! macOS: the Dock icon. winit's `set_window_icon` does nothing there, so a new app icon
+//! chosen in Settings is set on the application itself, as eframe does once at startup.
+
+use objc2::{AnyThread as _, MainThreadMarker};
+use objc2_app_kit::{NSApplication, NSBitmapImageRep, NSDeviceRGBColorSpace, NSImage};
+use objc2_foundation::NSSize;
+
+/// Make `icon` (RGBA pixels) the application's icon, in the Dock and the app switcher.
+/// Raw pixels, not a PNG: creating an `NSImage` from PNG data can load a mismatched libpng.
+pub fn set(icon: &egui::IconData) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        log::warn!("Dock icon: not on the main thread");
+        return;
+    };
+    let (w, h) = (icon.width as usize, icon.height as usize);
+    if w == 0 || h == 0 || icon.rgba.len() != w * h * 4 {
+        log::warn!("Dock icon: unexpected pixel data");
+        return;
+    }
+    // SAFETY: null planes make the representation allocate its own pixels, which are then
+    // filled with exactly `w * h * 4` bytes (8 bits x 4 samples, not planar, rows packed).
+    unsafe {
+        let Some(rep) = NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+            NSBitmapImageRep::alloc(),
+            std::ptr::null_mut(),
+            w as isize,
+            h as isize,
+            8,
+            4,
+            true,
+            false,
+            NSDeviceRGBColorSpace,
+            (w * 4) as isize,
+            32,
+        ) else {
+            log::warn!("Dock icon: could not make the bitmap");
+            return;
+        };
+        let dst = rep.bitmapData();
+        if dst.is_null() {
+            log::warn!("Dock icon: the bitmap has no pixels");
+            return;
+        }
+        std::ptr::copy_nonoverlapping(icon.rgba.as_ptr(), dst, icon.rgba.len());
+        let image = NSImage::initWithSize(NSImage::alloc(), NSSize::new(w as f64, h as f64));
+        image.addRepresentation(&rep);
+        NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image));
+    }
+}

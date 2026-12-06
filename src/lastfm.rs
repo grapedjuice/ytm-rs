@@ -387,7 +387,9 @@ fn open_browser(url: &str) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(url).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(url).spawn();
+    if let Err(e) = crate::open::url(url) {
+        log::warn!("Last.fm: couldn't open the browser: {e}");
+    }
 }
 
 #[cfg(test)]

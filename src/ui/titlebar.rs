@@ -29,7 +29,14 @@ const NOTCH_PAD_EDGE: f32 = 3.0;
 const NOTCH_PAD_IN: f32 = 8.0;
 /// The curve where the notch meets the window's top edge, and its rounded bottom corner.
 const NOTCH_FLARE: f32 = 8.0;
-const NOTCH_CURVE: f32 = 14.0;
+/// The notch's rounded bottom corner, as round as the theme's corners.
+fn notch_curve() -> u8 {
+    theme::corner(14.0) as u8
+}
+/// A button's corners in a notch, as round as the theme's corners.
+pub fn button_radius() -> f32 {
+    theme::corner(7.0)
+}
 /// Between the window buttons and what a page puts in the notch: a thin line.
 const NOTCH_SEP: f32 = 7.0;
 const BUTTONS_W: f32 = 3.0 * NOTCH_BUTTON.x + 2.0 * NOTCH_GAP;
@@ -299,7 +306,7 @@ fn classic_rect(ctx: &egui::Context) -> Option<Rect> {
 /// The fill behind a highlighted button in a notch.
 pub fn notch_highlight(ui: &Ui, r: Rect, h: f32, down: bool) {
     if h > 0.0 {
-        ui.painter().rect_filled(r, 7.0, theme::glass(if down { 0.20 } else { 0.14 } * h));
+        ui.painter().rect_filled(r, button_radius(), theme::glass(if down { 0.20 } else { 0.14 } * h));
     }
 }
 
@@ -309,7 +316,7 @@ pub fn notch_button(ui: &mut Ui, glyph: char, size: f32, name: &str, on: bool) -
     let resp = super::widgets::named(resp, name).on_hover_text(name).on_hover_cursor(CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || on, 0.12);
     notch_highlight(ui, r, h, resp.is_pointer_button_down_on());
-    super::widgets::focus_ring(ui, &resp, r, 7.0);
+    super::widgets::focus_ring(ui, &resp, r, button_radius());
     super::widgets::icon_at(ui, r.center(), glyph, size, theme::lerp_color(theme::text_dim(), theme::text(), h));
     resp
 }
@@ -321,8 +328,8 @@ pub fn notch_chip(ui: &mut Ui, label: &str, selected: bool) -> egui::Response {
     let resp = super::widgets::named(resp, label).on_hover_cursor(CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
-    ui.painter().rect_filled(r, 7.0, theme::lerp_color(theme::glass(0.12 + 0.06 * h), theme::text(), s));
-    super::widgets::focus_ring(ui, &resp, r, 7.0);
+    ui.painter().rect_filled(r, button_radius(), theme::lerp_color(theme::glass(0.12 + 0.06 * h), theme::text(), s));
+    super::widgets::focus_ring(ui, &resp, r, button_radius());
     let fg = theme::lerp_color(theme::text(), Color32::from_gray(15), s);
     ui.painter().galley(r.center() - text.size() / 2.0, text, fg);
     resp
@@ -336,8 +343,8 @@ fn notch_fill() -> Color32 {
 /// A notch: `body` and the curve where it meets the window's top edge, beside it.
 fn paint_notch(painter: &egui::Painter, body: Rect, side: Side, fill: Color32) {
     let corner = match side {
-        Side::End => egui::CornerRadius { sw: NOTCH_CURVE as u8, ..Default::default() },
-        Side::Start => egui::CornerRadius { se: NOTCH_CURVE as u8, ..Default::default() },
+        Side::End => egui::CornerRadius { sw: notch_curve(), ..Default::default() },
+        Side::Start => egui::CornerRadius { se: notch_curve(), ..Default::default() },
     };
     painter.rect_filled(body, corner, fill);
     // The curve: the corner between the notch's side and the window's top, less a
@@ -561,7 +568,7 @@ pub fn window_buttons(ctx: &egui::Context) {
             let snap = if kind.maximizes() { snap(ui, if max { hit } else { hit.with_min_y(screen.top() + EDGE) }) } else { Snap::default() };
             paint_button(ui, r, kind, &resp, snap, false);
             if resp.has_focus() {
-                ui.painter().rect_stroke(r, 7.0, Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
+                ui.painter().rect_stroke(r, button_radius(), Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
             }
             if resp.clicked() || snap.clicked {
                 ctx.send_viewport_cmd(kind.command());
@@ -654,7 +661,7 @@ fn paint_button(ui: &Ui, r: Rect, kind: Kind, resp: &egui::Response, snap: Snap,
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || snap.hovered, 0.1);
     let down = resp.is_pointer_button_down_on() || snap.down;
     let p = ui.painter();
-    let radius = if classic { 0.0 } else { 7.0 };
+    let radius = if classic { 0.0 } else { button_radius() };
     let fg = if kind == Kind::Close {
         // Windows' own close red, and a darker one while held.
         let red = match (classic, down) {

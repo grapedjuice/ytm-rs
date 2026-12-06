@@ -714,6 +714,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     let bars = if t > 0.0 { egui::scroll_area::ScrollBarVisibility::AlwaysHidden } else { egui::scroll_area::ScrollBarVisibility::VisibleWhenNeeded };
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
         if !app.logged_in {
+            // The Library page asks itself (all but Downloads, which needs no account): two
+            // prompts side by side would be one too many.
+            if matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads) {
+                return;
+            }
             // In a low window it scrolls, as the playlists do, rather than run under Settings: no
             // taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
             // The note and the rail's icon scroll apart: the note's offset would clip the icon.
@@ -2331,7 +2336,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.data_mut(|d| d.insert_temp(row_id, row.clone()));
         let remove = row.filter(|r| app.own_row(r).is_some()).map(widgets::PlaylistRemove::Queued);
         for r in &menu_on {
-            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
+            widgets::context_popup(r).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), None, &mut app.actions));
         }
         let lresp = ui.interact(lr, ui.scope_id().with(("like", &t.id, app.generation)), Sense::click());
         let like_name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
@@ -2367,7 +2372,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
             // Up from the bar: below it is the window's edge.
-            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), &mut app.actions));
+            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), None, &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
@@ -2688,6 +2693,12 @@ pub fn queue_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect, room
 }
 
 pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
+    // Below the window buttons when they're over the drawer's top, not beside them: its
+    // Close next to the window's own was easy to mix up.
+    let top = ui.cursor().min.y;
+    if let Some(b) = super::titlebar::buttons_rect(ui.ctx()).filter(|b| b.left() < ui.max_rect().right() && b.bottom() > top) {
+        ui.add_space(b.bottom() + 8.0 - top);
+    }
     let q = &app.look().app;
     // The card is dark in light mode too: what's on it stays white.
     let mut white_on_card = false;
@@ -2702,8 +2713,6 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
     }
     ui.horizontal(|ui| {
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            // Left of the window buttons, which sit over the drawer's top right.
-            ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
             let close = if white_on_card {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                 let resp = named(resp, crate::tr!("ui-close-queue")).on_hover_text(crate::tr!("ui-close-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);

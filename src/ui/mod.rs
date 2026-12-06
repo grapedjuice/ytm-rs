@@ -262,6 +262,8 @@ pub enum Action {
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
+    /// A song in the queue moves to just after the one playing.
+    QueueNext(usize),
     /// Everything in the queue but the song playing goes.
     QueueClear,
     /// Take back what the toast up now says was done.
@@ -304,6 +306,8 @@ pub enum Action {
     /// Download an album or playlist (fetched whole when the songs are `None`), or a
     /// selection (no target), by its name.
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
+    /// Take a song's file out of the downloads folder.
+    DeleteDownload(Track),
     /// Stop a download of many songs, by its `DownloadRun::key`.
     CancelDownload(String),
     /// Keep a playlist downloaded (its songs, and those that join it), or stop.

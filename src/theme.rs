@@ -1782,6 +1782,10 @@ fn visuals() -> egui::Visuals {
         w.corner_radius = r;
         w.fg_stroke.color = text();
     }
+    // Focused egui widgets use the active visuals. A clear ring makes D-pad movement
+    // readable from a couch, and also gives Android TV users visible press feedback.
+    v.widgets.active.bg_fill = glass(0.26);
+    v.widgets.active.bg_stroke = egui::Stroke::new(2.5, p.accent(RED));
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, glass(0.08));
     if let Some(c) = crate::preset::hex(&p.app.scrollbar_color).filter(|_| !light()) {
         // Scrollbar handles take these.

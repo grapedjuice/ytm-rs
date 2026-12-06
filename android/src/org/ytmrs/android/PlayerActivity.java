@@ -88,46 +88,6 @@ public final class PlayerActivity extends NativeActivity {
         if (Build.VERSION.SDK_INT >= 33) unregisterBack = BackApi33.register(this);
     }
 
-    private android.graphics.drawable.GradientDrawable remoteCursor;
-    private int cursorX, cursorY;
-
-    @Override public boolean dispatchKeyEvent(android.view.KeyEvent event) {
-        int code = event.getKeyCode();
-        boolean select = code == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                || code == android.view.KeyEvent.KEYCODE_ENTER;
-        int dx = code == android.view.KeyEvent.KEYCODE_DPAD_LEFT ? -1 :
-                code == android.view.KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : 0;
-        int dy = code == android.view.KeyEvent.KEYCODE_DPAD_UP ? -1 :
-                code == android.view.KeyEvent.KEYCODE_DPAD_DOWN ? 1 : 0;
-        if (!select && dx == 0 && dy == 0) return super.dispatchKeyEvent(event);
-        View surface = getWindow().getDecorView();
-        if (surface.getWidth() == 0) return super.dispatchKeyEvent(event);
-        if (remoteCursor == null) {
-            remoteCursor = new android.graphics.drawable.GradientDrawable();
-            remoteCursor.setShape(android.graphics.drawable.GradientDrawable.OVAL);
-            remoteCursor.setColor(0x90ffffff);
-            remoteCursor.setStroke(2, 0xff222222);
-            surface.getOverlay().add(remoteCursor);
-            cursorX = surface.getWidth() / 2;
-            cursorY = surface.getHeight() / 2;
-        }
-        if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
-            int step = Math.max(4, surface.getWidth() / 160) * (event.getRepeatCount() > 3 ? 4 : 1);
-            cursorX = Math.max(0, Math.min(surface.getWidth()-1, cursorX + dx * step));
-            cursorY = Math.max(0, Math.min(surface.getHeight()-1, cursorY + dy * step));
-        }
-        remoteCursor.setBounds(cursorX-7, cursorY-7, cursorX+7, cursorY+7);
-        if (select && event.getRepeatCount() == 0) {
-            int action = event.getAction() == android.view.KeyEvent.ACTION_DOWN ?
-                    android.view.MotionEvent.ACTION_DOWN : android.view.MotionEvent.ACTION_UP;
-            android.view.MotionEvent touch = android.view.MotionEvent.obtain(event.getDownTime(),
-                    event.getEventTime(), action, cursorX, cursorY, 0);
-            touch.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
-            try { dispatchTouchEvent(touch); } finally { touch.recycle(); }
-        }
-        return true;
-    }
-
     private void preferSmoothDisplay() {
         Window window = getWindow();
         Display display = getWindowManager().getDefaultDisplay();

@@ -1,7 +1,9 @@
 name: Croma Android TV ARM32 build
 on:
   push:
-    tags: ['croma-arm32-build-1']
+    branches: [tv-preview]
+    tags: ['croma-arm32-build-*']
+  workflow_dispatch:
 permissions:
   contents: read
 concurrency:

@@ -455,16 +455,22 @@ pub fn loader(ui: &mut Ui) {
 
 /// The theme's ring on what has keyboard focus.
 pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
-    let Some(f) = crate::preset::active().app.controls.focus.as_ref() else { return };
     if !resp.has_focus() {
         return;
     }
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
-    let c = crate::preset::paint(&f.color, accent);
-    let outer = rect.expand(f.px + f.inner_px);
-    ui.painter().rect_stroke(outer, radius + f.px + f.inner_px, egui::Stroke::new(f.px, c), egui::StrokeKind::Inside);
-    if f.inner_px > 0.0 {
-        ui.painter().rect_stroke(rect.expand(f.inner_px), radius + f.inner_px, egui::Stroke::new(f.inner_px, Color32::BLACK), egui::StrokeKind::Inside);
+    let (px, inner_px, color) = if let Some(focus) = crate::preset::active().app.controls.focus.as_ref() {
+        (focus.px, focus.inner_px, crate::preset::paint(&focus.color, accent))
+    } else {
+        #[cfg(target_os = "android")]
+        { (2.5, 0.0, accent) }
+        #[cfg(not(target_os = "android"))]
+        { return; }
+    };
+    let outer = rect.expand(px + inner_px);
+    ui.painter().rect_stroke(outer, radius + px + inner_px, egui::Stroke::new(px, color), egui::StrokeKind::Inside);
+    if inner_px > 0.0 {
+        ui.painter().rect_stroke(rect.expand(inner_px), radius + inner_px, egui::Stroke::new(inner_px, Color32::BLACK), egui::StrokeKind::Inside);
     }
 }
 
@@ -861,7 +867,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp), 0.22);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp) || resp.has_focus(), 0.22);
     let look = &crate::preset::active().app;
     let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
@@ -938,6 +944,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     // Right-click anywhere on the card opens the same menu, even on the play button,
     // a linked name or ⋮, which take the click themselves.
     right_click_menu(&resp).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
+    focus_ring(ui, &resp, rect, radius);
 
     if play_hit {
         match &c.target {
@@ -1185,13 +1192,14 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     let m = crate::preset::active().app.menu_look;
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() {
+    let focused = response.has_focus();
+    if response.hovered() || focused {
         ui.painter().rect_filled(rect, m.row_radius, theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
     }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    let color = if response.hovered() || focused { theme::text() } else { theme::text_dim() };
     // Rows slide in as the menu opens.
     let slide = if m.item_slide > 0.0 && !theme::anim_off() {
         let since = ui.ctx().input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened"))).unwrap_or(0.0);
@@ -1199,7 +1207,7 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     } else {
         0.0
     };
-    let slide = slide + if m.row_slide > 0.0 { m.row_slide * theme::anim_bool(ui.ctx(), response.id.with("slide"), response.hovered(), 0.12) } else { 0.0 };
+    let slide = slide + if m.row_slide > 0.0 { m.row_slide * theme::anim_bool(ui.ctx(), response.id.with("slide"), response.hovered() || focused, 0.12) } else { 0.0 };
     let (icon_x, text_x) = if m.icon_right { (rect.right() - 19.0 + slide, rect.left() + 12.0 + slide) } else { (rect.left() + 19.0 + slide, rect.left() + 40.0 + slide) };
     let gesture = unlike.map(|track| super::ratings::like_gesture(ui, &response, super::ratings::rating_id(track), true, None));
     if let Some(gesture) = &gesture {
@@ -1213,6 +1221,7 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
     ui.painter().text(pos2(text_x, rect.center().y), Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    focus_ring(ui, &response, rect, m.row_radius);
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
     if activate { ui.close(); }
     activate
@@ -1604,7 +1613,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
+    let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered || resp.has_focus(), 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
     let rect = if rl.hover_scale != 1.0 || press != 1.0 { Rect::from_center_size(rect.center(), rect.size() * (1.0 + (rl.hover_scale - 1.0) * h) * press) } else { rect };
@@ -1813,6 +1822,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     // Right-click anywhere on the row opens the same menu.
     context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove, acts));
+    focus_ring(ui, &resp, rect, rl.radius);
     resp
 }
 

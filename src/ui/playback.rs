@@ -630,6 +630,16 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
+        // How far its playlist has got, for its Resume: not with a song that joined the
+        // queue after it (autoplay's, or one played next), nor shuffled, nor in a jam's
+        // shared queue.
+        if let Some(crate::model::Target::Playlist(list)) = &self.queue_source
+            && !self.queue.plays_elsewhere()
+            && !self.queue.shuffled()
+            && !self.jam.active()
+        {
+            self.left_lists.note(list, &track.id);
+        }
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays

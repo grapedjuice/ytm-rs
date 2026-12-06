@@ -449,11 +449,6 @@ impl App {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-save"));
                 } else {
-                    // Its menu says so at once. Should the change fail, choosing it again sets
-                    // it right: a song already as asked is left as it is.
-                    if let Target::Song(t) = &target {
-                        super::saved::set_song(&t.id, save);
-                    }
                     self.backend.request(Req::SaveToLibrary { target, save });
                 }
             }

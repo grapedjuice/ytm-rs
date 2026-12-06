@@ -667,6 +667,11 @@ impl App {
                 self.go(Page::Playlist(id));
             }
             Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change),
+            Resp::SongSaved { id, change } => {
+                // Only now: a change that failed leaves its menu as it was.
+                super::saved::set_song(&id, change == PlaylistChange::SavedToLibrary);
+                self.on_playlist_changed(crate::ytm::LIBRARY_SONGS.to_owned(), change);
+            }
             Resp::Subscribed { channel_id, on, ok } => {
                 // As it now stands, over a reload fetched before the change.
                 let now = self.subscriptions.finish(&channel_id, on, ok);

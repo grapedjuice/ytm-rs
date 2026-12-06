@@ -590,6 +590,8 @@ pub enum Resp {
     Subscribed { channel_id: String, on: bool, ok: bool },
     PlaylistCreated { id: String, songs: usize },
     PlaylistChanged { id: String, change: PlaylistChange },
+    /// A song saved to Library › Songs, or removed: `SavedToLibrary` or `RemovedFromLibrary`.
+    SongSaved { id: String, change: PlaylistChange },
     /// Songs (`video_ids`) weren't taken out of this playlist, though they've left it here
     /// already.
     RemoveFailed { id: String, video_ids: Vec<String>, error: String },
@@ -659,6 +661,7 @@ impl Resp {
                 | Resp::ArtistReleases { .. }
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
+                | Resp::SongSaved { .. }
                 | Resp::Related { .. }
         )
     }
@@ -1909,23 +1912,23 @@ impl Backend {
                     Resp::Collaboration(ytm::collaboration(api, &info.playlist_id).await?)
                 }
                 Req::SaveToLibrary { target, save } => {
-                    let id = match target {
+                    let change = if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary };
+                    match target {
                         Target::Song(t) => {
                             ytm::save_song(api, &t.id, save).await?;
-                            ytm::LIBRARY_SONGS.to_owned()
+                            Resp::SongSaved { id: t.id, change }
                         }
                         Target::Album(id) => {
                             let list = ytm::album_playlist(api, &id).await?;
                             ytm::save_collection(api, &list, save).await?;
-                            list
+                            Resp::PlaylistChanged { id: list, change }
                         }
                         Target::Playlist(id) => {
                             ytm::save_collection(api, &id, save).await?;
-                            id
+                            Resp::PlaylistChanged { id, change }
                         }
                         Target::Artist(_) => anyhow::bail!("an artist isn't saved to the library"),
-                    };
-                    Resp::PlaylistChanged { id, change: if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary } }
+                    }
                 }
                 Req::Subscribe { channel_id, on } => {
                     let result = ytm::set_subscribed(api, &channel_id, on).await;

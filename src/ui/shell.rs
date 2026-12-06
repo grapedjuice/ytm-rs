@@ -1127,7 +1127,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // The band takes the pointer from what's scrolled under it.
         if let Some(g) = glass {
             let back = Rect::from_min_size(band.min, vec2(band.width(), r.top() + search_h + 6.0 - screen.top()));
-            ui.interact(back, ui.scope_id().with("band-back"), Sense::click());
+            ui.interact(back, ui.scope_id().with("band-back"), Sense::click_and_drag());
             // It runs up over the window's top, so it moves the window as the title bar would.
             super::titlebar::drag_area(ui, back, "band-back");
             // Down to where the page starts, so nothing at rest sits in the blur.
@@ -1162,7 +1162,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // Dark glass on dark pages, light on light ones, so the box in it stays readable.
         let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
-            ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click());
+            ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click_and_drag());
             super::titlebar::drag_area(ui, pill, "capsule-back");
             crate::shader::frost_contained(ui.painter(), pill, crate::shader::Frost { look: g, radius: tb.capsule[1].min(127.0), opacity: 1.0, fade: 0.0 }, 0.0);
         }

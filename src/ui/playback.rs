@@ -626,6 +626,19 @@ impl App {
         }
     }
 
+    /// How far the playlist playing has got, for its Resume: not with a song that joined the
+    /// queue after it (autoplay's, or one played next), nor shuffled, nor in a jam's shared
+    /// queue.
+    fn note_list_place(&mut self, id: &str) {
+        if let Some(crate::model::Target::Playlist(list)) = &self.queue_source
+            && !self.queue.plays_elsewhere()
+            && !self.queue.shuffled()
+            && !self.jam.active()
+        {
+            self.left_lists.note(list, id);
+        }
+    }
+
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
     fn start_current(&mut self, at: Duration, report: bool, start: Start) {
         let kept = matches!(start, Start::Kept);
@@ -635,6 +648,7 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
+        self.note_list_place(&track.id);
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays
@@ -901,6 +915,8 @@ impl App {
         self.buffering = false;
         self.seek_drag = None;
         let track = self.current().cloned().unwrap_or(staged.track);
+        // Gapless is on by default: most songs of a playlist played through start here.
+        self.note_list_place(&track.id);
         let shown = match staged.song {
             Some(song) => {
                 let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };

@@ -348,6 +348,10 @@ impl App {
                 }).collect();
                 // One deleted here, waiting on its Undo, stays out.
                 l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
+                super::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
+                    Target::Album(id) => Some(id.as_str()),
+                    _ => None,
+                }));
                 self.library = Some(l);
                 for id in edited {
                     self.sync_card_count(&id);
@@ -1098,6 +1102,7 @@ impl App {
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
+        super::saved::reset(v);
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;

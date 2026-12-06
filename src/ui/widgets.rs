@@ -1042,6 +1042,12 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             if menu_action(ui, None, crate::tr!("settings-open")) {
                 acts.push(Action::Open(t.clone()));
             }
+            if let Target::Album(id) = t
+                && let Some(saved) = super::saved::album(id).filter(|_| !crate::ytm::uploaded(id))
+                && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+            {
+                acts.push(Action::SaveToLibrary(t.clone(), !saved));
+            }
             if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
             }
@@ -1266,6 +1272,13 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
             PlaylistRemove::PageRow(i) => Action::RemoveFromPlaylist(vec![*i]),
             PlaylistRemove::Queued(row) => Action::RemoveQueuedFromPlaylist(row.clone()),
         });
+    }
+    // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
+    // an upload's, an episode's and a signed-out one's don't.
+    if let Some(saved) = crate::ytm::in_library(&t.id)
+        && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
+    {
+        acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
     }
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
         acts.push(Action::Share(Target::Song(t.clone())));

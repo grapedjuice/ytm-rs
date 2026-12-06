@@ -445,9 +445,12 @@ impl App {
                     self.dialog = Some(Dialog::ConfirmDelete { id: c.id.clone(), title: c.title.clone() });
                 }
             }
-            Action::SaveCollection(id, save) => {
-                if self.logged_in { self.backend.request(Req::SaveCollection { id, save }); }
-                else { self.toast(crate::tr!("status-sign-in-save")); }
+            Action::SaveToLibrary(target, save) => {
+                if !self.logged_in {
+                    self.toast(crate::tr!("status-sign-in-save"));
+                } else {
+                    self.backend.request(Req::SaveToLibrary { target, save });
+                }
             }
             Action::Subscribe(on) => {
                 if !self.logged_in {

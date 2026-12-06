@@ -1913,6 +1913,13 @@ impl eframe::App for App {
     }
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(target_os = "android")]
+        {
+            static FIRST_ANDROID_FRAME: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+            if FIRST_ANDROID_FRAME.set(()).is_ok() {
+                log::info!("Android startup checkpoint: first app logic frame");
+            }
+        }
         pace::frame(ctx);
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);

@@ -83,6 +83,8 @@ pub const MIN_SIZE: [f32; 2] = [760.0, 480.0];
 #[unsafe(no_mangle)]
 fn android_main(app: winit::platform::android::activity::AndroidApp) {
     android::initialize(&app);
+    init_logging();
+    log::info!("Android startup checkpoint: android_main entered");
     if let Err(error) = run(Some(app)) {
         android::startup_failed(&format!("{error}"));
     }
@@ -163,7 +165,10 @@ fn desktop_startup() -> Option<eframe::Result> {
 fn run(
     #[cfg(target_os = "android")] android_app: Option<winit::platform::android::activity::AndroidApp>,
 ) -> eframe::Result {
+    #[cfg(not(target_os = "android"))]
     init_logging();
+    #[cfg(target_os = "android")]
+    log::info!("Android startup checkpoint: run entered");
     settle_window_system();
     trim_heap_periodically();
     #[cfg(not(target_os = "android"))]
@@ -199,6 +204,8 @@ fn run(
         viewport = viewport.with_active(false);
     }
     let renderer = renderer::init(&data_dir());
+    #[cfg(target_os = "android")]
+    log::info!("Android startup checkpoint: renderer selected: {renderer:?}");
     // Both, so each settles this run's choice.
     if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) {
         viewport = viewport.with_transparent(true);
@@ -236,6 +243,8 @@ fn run(
         "ytm-rs",
         options,
         Box::new(|cc| {
+            #[cfg(target_os = "android")]
+            log::info!("Android startup checkpoint: eframe creator entered");
             started.set(true);
             // The fallback drew: keep it, as a wgpu failure keeps OpenGL, so later launches
             // don't fail on OpenGL first and Settings shows what's in use.
@@ -251,6 +260,8 @@ fn run(
             theme::install_style(&ctx);
             theme::install_fonts(&ctx, "inter", &[]);
             theme::warm_fonts(&ctx);
+            #[cfg(target_os = "android")]
+            log::info!("Android startup checkpoint: fonts ready");
 
             // Android workers need to wake player logic even while the surface is suspended.
             #[cfg(target_os = "android")]
@@ -303,11 +314,15 @@ fn run(
             let (audio_tx, audio_rx) = unbounded();
             let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
             #[cfg(target_os = "android")]
+            log::info!("Android startup checkpoint: audio ready");
+            #[cfg(target_os = "android")]
             android::media::set_focus_audio(audio.clone());
 
             let data_dir = data_dir();
             let (resp_tx, resp_rx) = unbounded();
             let backend = backend::Backend::new(data_dir, resp_tx, audio.clone(), Arc::new(wake))?;
+            #[cfg(target_os = "android")]
+            log::info!("Android startup checkpoint: backend ready");
             #[cfg(target_os = "android")]
             android::set_search_backend(backend.clone());
 
@@ -364,7 +379,9 @@ fn run(
                 _ => None,
             };
 
-            Ok(Box::new(ui::App::new(
+            #[cfg(target_os = "android")]
+            log::info!("Android startup checkpoint: creating app state");
+            let app = ui::App::new(
                 backend,
                 audio,
                 ui::Channels { resp_rx, audio_rx, media_rx },
@@ -372,7 +389,10 @@ fn run(
                 bg,
                 cc.storage,
                 language,
-            )))
+            );
+            #[cfg(target_os = "android")]
+            log::info!("Android startup checkpoint: app state ready");
+            Ok(Box::new(app))
         }),
     );
     if let Err(error) = &run {

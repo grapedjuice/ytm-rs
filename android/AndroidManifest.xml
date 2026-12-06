@@ -15,7 +15,7 @@
             <action android:name="com.discord.socialsdk.rpc.IDiscordRpcService" />
         </intent>
     </queries>
-    <application android:label="ytm-rs" android:icon="@drawable/app_icon" android:allowBackup="false"
+    <application android:label="ytm-rs" android:icon="@drawable/app_icon" android:allowBackup="false" android:debuggable="true"
         android:banner="@drawable/tv_banner" android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen" android:extractNativeLibs="true" android:usesCleartextTraffic="false">
         <service android:name="org.ytmrs.android.PlaybackService" android:exported="false"
             android:foregroundServiceType="mediaPlayback" />

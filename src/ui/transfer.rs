@@ -1,6 +1,7 @@
 //! The Spotify transfer: its page (pick, running, review, done), the Settings section
 //! that opens it, and the sidebar card that follows it while you browse.
 
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -19,8 +20,10 @@ const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
 /// What's being set up on the start screen (kept while browsing elsewhere).
 #[derive(Default)]
 pub struct Setup {
-    /// The chosen library entry, by source.
-    picked: Option<Source>,
+    /// Library entries in the order they were selected.
+    picked: Vec<Source>,
+    pending: VecDeque<(Source, Dest)>,
+    batch_epoch: u64,
     link: String,
     /// Playlist name; follows the picked source until edited.
     name: String,
@@ -268,11 +271,12 @@ fn setup(app: &mut App, ui: &mut Ui) {
         xfer.lookup.lock().unwrap().clone().filter(|(l, _)| *l == app.xfer.link.trim())
     };
     let pasted = link_entry.as_ref().and_then(|(_, r)| r.as_ref()?.as_ref().ok().cloned());
-    let chosen: Option<Entry> = match &app.xfer.picked {
-        Some(s) => library.iter().chain(pasted.iter()).find(|e| &e.source == s).cloned(),
-        None => None,
-    };
-    let chosen = chosen.or_else(|| pasted.clone());
+    let selected: Vec<&Entry> = app.xfer.picked.iter()
+        .filter_map(|source| library.iter().find(|entry| &entry.source == source))
+        .collect();
+    let chosen = selected.first().copied().or(pasted.as_ref());
+    let batch = selected.len() > 1;
+    let selected_sources: Vec<_> = selected.iter().map(|entry| entry.source.clone()).collect();
 
     let wide = ui.available_width() > 820.0;
     let gap = 18.0;
@@ -297,7 +301,9 @@ fn setup(app: &mut App, ui: &mut Ui) {
                             .max_height(h)
                             .show_rows(ui, 64.0, library.len(), |ui, range| {
                                 for e in &library[range] {
-                                    source_row(app, ui, e, chosen.as_ref().is_some_and(|c| c.source == e.source), accent);
+                                    if source_row(ui, e, selected_sources.contains(&e.source), true, accent) {
+                                        toggle_source(&mut app.xfer.picked, &e.source);
+                                    }
                                 }
                             });
                     }
@@ -327,7 +333,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
                         .desired_width(inner.width()),
                 );
                 if edit.changed() {
-                    app.xfer.picked = None;
+                    app.xfer.picked.clear();
                 }
                 match &link_entry {
                     Some((_, None)) => {
@@ -343,7 +349,9 @@ fn setup(app: &mut App, ui: &mut Ui) {
                     }
                     Some((_, Some(Ok(e)))) => {
                         ui.add_space(8.0);
-                        source_row(app, ui, e, chosen.as_ref().is_some_and(|c| c.source == e.source), accent);
+                        if source_row(ui, e, selected.is_empty(), false, accent) {
+                            app.xfer.picked.clear();
+                        }
                     }
                     None => {}
                 }
@@ -359,18 +367,29 @@ fn setup(app: &mut App, ui: &mut Ui) {
             ui.add_space(gap);
             settings_card(ui, |ui| {
                 ui.add_space(14.0);
-                destination(app, ui, chosen.as_ref(), accent);
+                if batch {
+                    small_caps(ui, 3, crate::tr!("transfer-step-where"));
+                    dim(ui, crate::tr!("transfer-batch-destination"));
+                } else {
+                    destination(app, ui, chosen, accent);
+                }
                 ui.add_space(14.0);
             });
             ui.add_space(gap);
             // Liked Songs are only readable signed in.
             let needs_sign_in = chosen.as_ref().is_some_and(|c| c.source == Source::Liked) && !matches!(account, Account::SignedIn { .. });
             let ready = chosen.is_some() && !needs_sign_in;
-            if big_button(ui, crate::tr!("transfer-start"), accent, ready, ui.available_width()) {
+            let label = if batch {
+                crate::tr!("transfer-start-batch", count = fmt_n(selected.len())).to_owned()
+            } else {
+                crate::tr!("transfer-start").to_owned()
+            };
+            if big_button(ui, &label, accent, ready, ui.available_width()) {
                 start = true;
             }
             ui.add_space(8.0);
-            let estimate = match chosen.as_ref().and_then(|c| c.count) {
+            let estimate = match chosen.and_then(|c| c.count) {
+                _ if batch => crate::tr!("transfer-batch-sequence").to_owned(),
                 _ if needs_sign_in => crate::tr!("transfer-sign-in-liked").to_owned(),
                 Some(n) => {
                     let secs = (n as u64 / 20).max(5);
@@ -408,17 +427,48 @@ fn setup(app: &mut App, ui: &mut Ui) {
         app.xfer.to_liked = how == "liked";
         start = true;
     }
-    if start && let Some(c) = chosen {
+    if start && batch {
+        app.xfer.pending = selected.into_iter().map(batch_transfer).collect();
+        app.xfer.batch_epoch = app.backend.api().epoch();
+        start_next(app);
+    } else if start && let Some(c) = chosen {
         // (YTM_TRANSFER_START=liked tests Liked Music with any playlist.)
-        let liked = app.xfer.to_liked && (likes_like(&c) || super::dev_var("YTM_TRANSFER_START") == Some("liked"));
+        let liked = app.xfer.to_liked && (likes_like(c) || super::dev_var("YTM_TRANSFER_START") == Some("liked"));
         let dest = if liked { Dest::Liked } else { Dest::Playlist(app.xfer.name.trim().to_owned()) };
-        xfer.start(&app.backend, c.source.clone(), dest, false);
-        app.xfer.tab = Tab::All;
-        app.xfer.pick = None;
-        app.xfer.focus = None;
-        app.xfer.scrolled_to = None;
-        app.xfer.show_matched = false;
-        app.xfer.seen = None;
+        start_transfer(app, c.source.clone(), dest);
+    }
+}
+
+fn toggle_source(selection: &mut Vec<Source>, source: &Source) {
+    if let Some(index) = selection.iter().position(|entry| entry == source) {
+        selection.remove(index);
+    } else {
+        selection.push(source.clone());
+    }
+}
+
+fn batch_transfer(entry: &Entry) -> (Source, Dest) {
+    let dest = if entry.source == Source::Liked {
+        Dest::Liked
+    } else {
+        Dest::Playlist(crate::tr!("transfer-from-spotify", name = entry.name.as_str()))
+    };
+    (entry.source.clone(), dest)
+}
+
+fn start_transfer(app: &mut App, source: Source, dest: Dest) {
+    app.transfer.start(&app.backend, source, dest, false);
+    app.xfer.tab = Tab::All;
+    app.xfer.pick = None;
+    app.xfer.focus = None;
+    app.xfer.scrolled_to = None;
+    app.xfer.show_matched = false;
+    app.xfer.seen = None;
+}
+
+fn start_next(app: &mut App) {
+    if let Some((source, dest)) = app.xfer.pending.pop_front() {
+        start_transfer(app, source, dest);
     }
 }
 
@@ -427,12 +477,17 @@ fn likes_like(e: &Entry) -> bool {
     e.source == Source::Liked || is_likes(&e.name)
 }
 
-fn source_row(app: &mut App, ui: &mut Ui, e: &Entry, selected: bool, accent: Color32) {
+fn source_row(ui: &mut Ui, e: &Entry, selected: bool, multiple: bool, accent: Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
     if !ui.is_rect_visible(rect) {
-        return;
+        return false;
     }
-    let resp = named(resp, &e.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = if multiple {
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), selected, &e.name));
+        resp
+    } else {
+        named(resp, &e.name)
+    }.on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(0.04 * h + 0.06 * s));
@@ -458,10 +513,18 @@ fn source_row(app: &mut App, ui: &mut Ui, e: &Entry, selected: bool, accent: Col
         _ => crate::tr!("transfer-playlist").to_owned(),
     };
     text_at(ui, pos2(x, rect.center().y + 2.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
-    radio(ui, pos2(rect.right() - 22.0, rect.center().y), s, accent);
-    if resp.clicked() {
-        app.xfer.picked = Some(e.source.clone());
+    let center = pos2(rect.right() - 22.0, rect.center().y);
+    if multiple {
+        let check = Rect::from_center_size(center, vec2(17.0, 17.0));
+        let stroke = egui::Stroke::new(1.0, if selected { accent } else { theme::text_faint() });
+        ui.painter().rect_stroke(check, theme::corner(4.0), stroke, egui::StrokeKind::Inside);
+        if selected {
+            icon_at(ui, center, icon::CHECK, 13.0, accent);
+        }
+    } else {
+        radio(ui, center, s, accent);
     }
+    resp.clicked()
 }
 
 fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: bool) {
@@ -496,8 +559,9 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
         dim(ui, crate::tr!("settings-sign-in-finish"));
     }
     if sign_out {
+        app.xfer.pending.clear();
         xfer.set_cookie(None, &app.backend);
-        app.xfer.picked = None;
+        app.xfer.picked.clear();
         // "Change" signs straight in again.
         if compact {
             sign_in = true;
@@ -616,6 +680,10 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
         });
     });
     ui.add_space(16.0);
+    if !app.xfer.pending.is_empty() {
+        dim(ui, &crate::tr!("transfer-batch-pending", count = app.xfer.pending.len()));
+        ui.add_space(8.0);
+    }
 
     // ---- progress card
     let total = job.tracks.len();
@@ -780,6 +848,7 @@ fn apply_controls(app: &mut App, pause: bool, cancel: bool, paused: bool) {
         app.transfer.set_paused(!paused);
     }
     if cancel {
+        app.xfer.pending.clear();
         app.transfer.cancel();
         app.toast(crate::tr!("transfer-cancelled"));
     }
@@ -1375,7 +1444,7 @@ fn done(app: &mut App, ui: &mut Ui) {
     }
     if another {
         xfer.dismiss();
-        app.xfer.picked = None;
+        app.xfer.picked.clear();
         app.xfer.link.clear();
         app.xfer.name_for = None;
     }
@@ -1404,6 +1473,7 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
         xfer.dismiss();
         xfer.start(&app.backend, r.source, r.dest, true);
     } else if close {
+        app.xfer.pending.clear();
         xfer.dismiss();
     }
 }
@@ -1546,5 +1616,48 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
         Some(Phase::Failed(_)) if !on_page => app.toast(crate::tr!("transfer-failed-notice")),
         _ => {}
     }
+    if phase == Some(Phase::Done) && !app.xfer.pending.is_empty() {
+        if app.logged_in && app.backend.api().epoch() == app.xfer.batch_epoch {
+            if on_page {
+                app.toast(crate::tr!("transfer-complete-notice", name = name.as_str()));
+            }
+            start_next(app);
+            return;
+        }
+        app.xfer.pending.clear();
+    }
     app.xfer.seen = phase;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selecting_again_removes_a_playlist_without_reordering_the_rest() {
+        let first = Source::Playlist("first".into());
+        let second = Source::Playlist("second".into());
+        let mut selection = Vec::new();
+        toggle_source(&mut selection, &second);
+        toggle_source(&mut selection, &first);
+        toggle_source(&mut selection, &Source::Liked);
+        toggle_source(&mut selection, &first);
+        toggle_source(&mut selection, &first);
+        assert_eq!(selection, vec![second, Source::Liked, first]);
+    }
+
+    #[test]
+    fn only_spotify_liked_songs_go_to_liked_music_in_a_batch() {
+        let entry = Entry {
+            source: Source::Liked,
+            name: "Liked Songs".into(),
+            owner: String::new(),
+            count: None,
+            art: None,
+        };
+        assert_eq!(batch_transfer(&entry), (Source::Liked, Dest::Liked));
+
+        let playlist = Entry { source: Source::Playlist("playlist".into()), ..entry };
+        assert!(matches!(batch_transfer(&playlist), (Source::Playlist(_), Dest::Playlist(_))));
+    }
 }

@@ -20,7 +20,14 @@ transfer-start = Start transfer
 transfer-sign-in-liked = Sign in to Spotify to copy your Liked Songs.
 transfer-estimate = Search time for { $count } tracks: about { $time }. You can keep listening.
 transfer-listen-while-running = You can keep listening while it runs.
-transfer-pick-playlist = Pick a playlist to copy.
+transfer-pick-playlist = Select playlists to copy, or paste a Spotify playlist link.
+transfer-start-batch = Start { $count } transfers
+transfer-batch-destination = Each playlist gets a separate private playlist. Spotify Liked Songs goes to YouTube Music Liked Music.
+transfer-batch-sequence = Transfers run one at a time and pause when a match needs review.
+transfer-batch-pending = { $count ->
+    [one] 1 transfer queued
+   *[other] { $count } transfers queued
+    }
 transfer-playlist = Playlist
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Liked Songs

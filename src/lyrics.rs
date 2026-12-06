@@ -584,6 +584,7 @@ impl Client {
     /// proxy is down or couldn't answer (and, with `direct`, the API should be asked); an
     /// error when it refused the request itself (400), which the API would refuse too.
     async fn fetch_stream_proxy(&self, base: &str, direct: bool, form: &[(&str, String)]) -> anyhow::Result<Option<String>> {
+        crate::offline::check()?;
         if self.proxy_down.lock().unwrap().is_some_and(|at| at.elapsed() < proxy_retry(direct)) {
             return Ok(None);
         }
@@ -623,6 +624,7 @@ impl Client {
 
     /// The stream from the API itself, with a token from the Turnstile challenge.
     async fn fetch_stream_direct(&self, form: &[(&str, String)]) -> anyhow::Result<String> {
+        crate::offline::check()?;
         let mut jwt = self.token(false).await?;
         for attempt in 0..2 {
             let mut form = form.to_vec();
@@ -725,6 +727,7 @@ impl Client {
 
     /// A valid JWT, from cache or by running the Turnstile challenge.
     async fn token(&self, force_new: bool) -> anyhow::Result<String> {
+        crate::offline::check()?;
         let mut slot = self.jwt.lock().await;
         if let Some(t) = slot.as_ref().filter(|t| !force_new && jwt_seconds_left(t) > 60) {
             return Ok(t.clone());

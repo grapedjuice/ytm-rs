@@ -1631,6 +1631,11 @@ impl App {
     /// The switch beside the search box (`crate::offline`). On, it goes to the songs that
     /// still play; off, the page shown loads again.
     fn set_offline_mode(&mut self, on: bool) {
+        // Its socket is already open, so the switch alone wouldn't close it. Left first: a
+        // host's room ends for its guests rather than going quiet on them.
+        if on && self.jam.active() {
+            jam::leave(self);
+        }
         // It applies even if it couldn't be saved, which only loses it at the next launch.
         let saved = crate::offline::set(on);
         if let Err(e) = &saved {

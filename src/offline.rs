@@ -6,10 +6,11 @@
 //! feature that forgets to ask still can't get out:
 //!
 //! - every client built through `proxy` refuses to open a connection (`gate_layer`);
-//! - the main request paths (the API, stream ranges, lyrics, translation) refuse to send
-//!   one, so a connection already open in a client's pool isn't reused (`check`);
+//! - each function that sends a request asks `check` first, so a connection already open
+//!   in a client's pool isn't reused;
 //! - what doesn't go through reqwest (yt-dlp, the sign-in and bot-check windows, Listen
-//!   together's WebSocket, Discord) asks `check` before it starts.
+//!   together's WebSocket, Discord) asks `check` before it starts, and what's already
+//!   running when the switch turns on is stopped (`stop_when_on`, `App::set_offline_mode`).
 //!
 //! The state is kept in `<data dir>/offline` so it holds across restarts, and read before
 //! anything goes out. A file that's there but can't be read or says something else
@@ -20,7 +21,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::task::{Context, Poll};
 
@@ -87,7 +88,8 @@ fn read(data_dir: &Path) -> std::io::Result<String> {
 /// for anything else (unreadable, or not what this app writes).
 fn parse(saved: std::io::Result<String>) -> bool {
     match saved {
-        Ok(s) => match s.trim() {
+        // Notepad starts what it saves with a byte-order mark.
+        Ok(s) => match s.trim_start_matches('\u{feff}').trim() {
             ON => true,
             OFF => false,
             _ => {
@@ -128,11 +130,59 @@ pub fn set(on: bool) -> std::io::Result<()> {
     }
 }
 
-/// Written to a temporary file and moved into place, so the file is never half written.
+/// Written to a temporary file, flushed to disk and moved into place, so the file is
+/// never half written, even after a power cut.
 fn save(dir: &Path, on: bool) -> std::io::Result<()> {
+    use std::io::Write;
     let tmp = dir.join(format!("{FILE}.tmp"));
-    std::fs::write(&tmp, if on { ON } else { OFF })?;
+    let mut f = std::fs::File::create(&tmp)?;
+    f.write_all(if on { ON } else { OFF }.as_bytes())?;
+    f.sync_all()?;
+    drop(f);
     std::fs::rename(&tmp, dir.join(FILE))
+}
+
+/// Calls `stop` once offline mode turns on, unless `done` is set first. For what runs
+/// outside reqwest and was started while online (yt-dlp, a sign-in or bot-check
+/// window): it ends then, rather than carrying on.
+pub fn stop_when_on(done: Arc<AtomicBool>, stop: impl FnOnce() + Send + 'static) {
+    let spawned = std::thread::Builder::new().name("offline-watch".into()).spawn(move || watch(&done, is_on, stop));
+    if let Err(e) = spawned {
+        log::warn!("offline mode: couldn't watch a child process: {e}");
+    }
+}
+
+/// Ends child process `pid` and what it started: its whole tree on Windows; elsewhere
+/// its process group when it leads one (`own_group`), or else just it, which a webview's
+/// helper processes follow.
+pub fn end_tree(pid: u32, own_group: bool) {
+    #[cfg(windows)]
+    {
+        let _ = own_group;
+        use std::os::windows::process::CommandExt;
+        let mut kill = std::process::Command::new("taskkill");
+        kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+        kill.creation_flags(0x0800_0000);
+        let _ = kill.status();
+    }
+    #[cfg(unix)]
+    unsafe {
+        if own_group {
+            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
+        } else {
+            libc::kill(pid as libc::pid_t, libc::SIGKILL);
+        }
+    }
+}
+
+fn watch(done: &AtomicBool, on: impl Fn() -> bool, stop: impl FnOnce()) {
+    while !done.load(Ordering::Relaxed) {
+        if on() {
+            stop();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
 }
 
 // ---------------------------------------------------------------------------- the gate
@@ -196,6 +246,9 @@ mod tests {
     fn the_saved_state_fails_closed() {
         assert!(parse(Ok("on".into())));
         assert!(parse(Ok("on\n".into())));
+        // Saved by hand in Notepad, which adds a byte-order mark.
+        assert!(!parse(Ok("\u{feff}off".into())));
+        assert!(parse(Ok("\u{feff}on\r\n".into())));
         assert!(!parse(Ok("off".into())));
         assert!(!parse(Err(Error::from(ErrorKind::NotFound))));
         // Damaged, empty or unreadable: offline, not online.
@@ -256,5 +309,68 @@ mod tests {
         assert_eq!(check(), Ok(()));
         assert!(http.get(&url).send().await.unwrap().status().is_success());
         assert!(accepted.load(Ordering::SeqCst));
+    }
+
+    // The gate only sees new connections: a request helper must refuse before reusing
+    // one left open in the pool from before the switch turned on.
+    #[tokio::test]
+    async fn a_pooled_connection_is_not_reused_once_it_is_on() {
+        use std::sync::atomic::AtomicUsize;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (accepts, requests) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let (a, r) = (accepts.clone(), requests.clone());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = listener.accept().await {
+                a.fetch_add(1, Ordering::SeqCst);
+                let r = r.clone();
+                // Keep-alive: answers each request on the same connection until it closes.
+                tokio::spawn(async move {
+                    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+                    let mut buf = [0u8; 4096];
+                    while matches!(s.read(&mut buf).await, Ok(n) if n > 0) {
+                        r.fetch_add(1, Ordering::SeqCst);
+                        if s.write_all(b"HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\n[]").await.is_err() {
+                            break;
+                        }
+                    }
+                });
+            }
+        });
+        let http = reqwest::Client::builder().no_proxy().connector_layer(gate_layer()).build().unwrap();
+        let url = format!("http://{addr}/");
+
+        store(false);
+        // Read to its end, so the connection goes back to the pool.
+        crate::update::github_api(&http, &url).await.unwrap().bytes().await.unwrap();
+        assert_eq!((accepts.load(Ordering::SeqCst), requests.load(Ordering::SeqCst)), (1, 1));
+
+        store(true);
+        let e = crate::update::github_api(&http, &url).await.unwrap_err();
+        assert!(e.is::<Blocked>(), "{e:?}");
+        assert_eq!(requests.load(Ordering::SeqCst), 1, "a request went out while offline");
+
+        // Without the helper's check the pooled connection would carry it: this is what
+        // the check is for, and shows the connection above really was pooled.
+        assert!(http.get(&url).send().await.unwrap().status().is_success());
+        assert_eq!((accepts.load(Ordering::SeqCst), requests.load(Ordering::SeqCst)), (1, 2));
+        store(false);
+    }
+
+    #[test]
+    fn a_running_child_is_stopped_when_it_turns_on() {
+        let (done, on, stopped) = (AtomicBool::new(false), AtomicBool::new(false), AtomicBool::new(false));
+        std::thread::scope(|s| {
+            s.spawn(|| watch(&done, || on.load(Ordering::SeqCst), || stopped.store(true, Ordering::SeqCst)));
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            assert!(!stopped.load(Ordering::SeqCst));
+            on.store(true, Ordering::SeqCst);
+        });
+        assert!(stopped.load(Ordering::SeqCst));
+
+        // Finished before it turned on: left alone.
+        let (done, stopped) = (AtomicBool::new(true), AtomicBool::new(false));
+        watch(&done, || true, || stopped.store(true, Ordering::SeqCst));
+        assert!(!stopped.load(Ordering::SeqCst));
     }
 }

@@ -18,4 +18,4 @@ ytm-rs has no accounts of its own and collects nothing about you. It only talks 
 
 The app itself sends no analytics, telemetry or crash reports.
 
-While **offline mode** (the switch beside the search box) is on, none of the above is contacted: the app opens no connections, doesn't start `yt-dlp` or a sign-in window, and clears your Discord status. AirPlay and Chromecast speakers on your local network still work, as nothing sent to them leaves it. Scrobbles made meanwhile wait on your PC and are sent with the next one after you go back online.
+While **offline mode** (the switch beside the search box) is on, none of the above is contacted: the app sends nothing and opens no connections, doesn't start `yt-dlp` or a sign-in window, and clears your Discord status. Turning it on stops a `yt-dlp` run or a sign-in or lyrics verification window that's open, and leaves Listen together; if you host the room, its closing is the last thing sent, so your guests see it end. AirPlay and Chromecast speakers on your local network still work, as nothing sent to them leaves it. Scrobbles made meanwhile wait on your PC and are sent with the next one after you go back online.

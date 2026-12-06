@@ -723,6 +723,9 @@ impl Download<'_> {
             if at > self.to {
                 return Ok(false);
             }
+            if self.resp.is_none() {
+                crate::offline::check()?;
+            }
             let got = self.rt.block_on(async {
                 if self.resp.is_none() {
                     let url = format!("{}&range={at}-{}", self.url.borrow(), self.to);

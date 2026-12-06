@@ -1634,6 +1634,7 @@ impl Backend {
                 Req::Art { key, url } => {
                     let fetched = async {
                         let Some(url) = url else { return Ok(None) };
+                        crate::offline::check()?;
                         // The backdrop is a 64 px blur; fetch near that, not the 544 px art.
                         let url = model::sized(&url, 2 * crate::art::SIZE);
                         let bytes = self.http().get(&url).send().await?.error_for_status()?.bytes().await?;
@@ -2810,7 +2811,7 @@ impl Backend {
             anyhow::bail!("{e}");
         }
         let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
-        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
+        let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)).filter(|_| !crate::offline::is_on()) {
             Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
             None => None,
         };

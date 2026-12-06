@@ -77,7 +77,12 @@ pub fn obtain(profile_dir: PathBuf) -> anyhow::Result<String> {
     if let Some(stderr) = child.stderr.take() {
         crate::login::log_stderr("lyrics verification window", stderr);
     }
-    let out = child.wait_with_output()?;
+    let (pid, waited) = (child.id(), std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)));
+    crate::offline::stop_when_on(waited.clone(), move || crate::offline::end_tree(pid, false));
+    let out = child.wait_with_output();
+    waited.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::offline::check()?;
+    let out = out?;
     let text = String::from_utf8_lossy(&out.stdout);
     let line = text.lines().last().unwrap_or_default();
     if let Some(t) = line.strip_prefix("token ") {

@@ -145,6 +145,7 @@ impl App {
         self.backend.spawn(async move {
             let cover = match art {
                 Some(url) => async {
+                    crate::offline::check()?;
                     let bytes = http.get(&url).timeout(Duration::from_secs(5)).send().await?.error_for_status()?.bytes().await?;
                     // A new name per song: Windows keeps showing an older picture by its path.
                     let _ = std::fs::remove_dir_all(&dir);
@@ -570,6 +571,7 @@ impl App {
         let dir = self.backend.data_dir().join("media-cover");
         self.backend.spawn(async move {
             let res = async {
+                crate::offline::check()?;
                 let bytes = b.http().get(&url).send().await?.error_for_status()?.bytes().await?;
                 // A new name per song, so Windows doesn't show a cached older cover.
                 let _ = std::fs::remove_dir_all(&dir);

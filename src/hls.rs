@@ -52,6 +52,7 @@ pub(crate) fn media_playlist(base: &reqwest::Url, text: &str) -> anyhow::Result<
 }
 
 pub(crate) async fn safari_playlist(http: &reqwest::Client, url: &str, ua: &str) -> anyhow::Result<(Vec<(f64, String)>, u64)> {
+    crate::offline::check()?;
     let response = http.get(url).header("User-Agent", ua).timeout(Duration::from_secs(8))
         .send().await.and_then(reqwest::Response::error_for_status).map_err(reqwest::Error::without_url)?;
     let base = response.url().clone();

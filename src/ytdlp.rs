@@ -148,6 +148,7 @@ fn version_of(bin: &Path) -> Option<String> {
 /// Downloads `asset` from `repo`'s latest release to `bin`, checked against the SHA-256
 /// GitHub's API gives for it: it's a program this app runs, with the session's cookies.
 async fn fetch(http: &reqwest::Client, bin: &Path, repo: &str, asset: &str) -> anyhow::Result<()> {
+    crate::offline::check()?;
     let get = |url: String, secs: u64| async move { http.get(url).timeout(Duration::from_secs(secs)).send().await?.error_for_status() };
     let release: Value = crate::update::github_api(http, &format!("https://api.github.com/repos/{repo}/releases/latest")).await?.json().await?;
     let (url, want) = download_of(&release, asset).ok_or_else(|| anyhow::anyhow!("{repo}'s latest release has no {asset} with a SHA-256"))?;
@@ -347,22 +348,16 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
             }
         }
         log::warn!("yt-dlp took too long; stopping it");
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            let mut kill = Command::new("taskkill");
-            kill.args(["/PID", &pid.to_string(), "/T", "/F"]).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
-            kill.creation_flags(0x0800_0000);
-            let _ = kill.status();
-        }
         // The process group it leads (see `process_group` above).
-        #[cfg(unix)]
-        unsafe {
-            libc::killpg(pid as libc::pid_t, libc::SIGKILL);
-        }
+        crate::offline::end_tree(pid, true);
+    });
+    crate::offline::stop_when_on(done.clone(), move || {
+        log::info!("offline mode turned on; stopping yt-dlp");
+        crate::offline::end_tree(pid, true);
     });
     let out = child.wait_with_output();
     done.store(true, std::sync::atomic::Ordering::Relaxed);
+    crate::offline::check()?;
     let out = out?;
     let err = String::from_utf8_lossy(&out.stderr);
     // What yt-dlp warns about goes in the log: a sign-in it doesn't accept is only a

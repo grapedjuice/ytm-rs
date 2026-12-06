@@ -716,6 +716,7 @@ impl Updater {
         if std::fs::metadata(&path).map(|m| m.len()).ok() != Some(size) || size == 0 {
             log::info!("update: downloading {version} ({size} bytes)");
             self.set(State::Downloading { version: version.clone(), percent: 0 });
+            crate::offline::check()?;
             let mut resp = http.get(url).send().await?.error_for_status()?;
             // Stream to a file beside, then rename, so a half-written file is never taken as ready.
             let part = path.with_extension("part");
@@ -1029,6 +1030,7 @@ const TOKEN_VAR: &str = "YTM_GITHUB_TOKEN";
 /// GET `url`, with the token in `YTM_GITHUB_TOKEN` if it's for GitHub's API (never for a
 /// download or another feed). A refusal for the rate limit is a [`RateLimited`] error.
 pub(crate) async fn github_api(http: &reqwest::Client, url: &str) -> anyhow::Result<reqwest::Response> {
+    crate::offline::check()?;
     let token = std::env::var(TOKEN_VAR).ok().map(|t| t.trim().to_owned()).filter(|t| !t.is_empty() && url.starts_with("https://api.github.com/"));
     let mut req = http.get(url).timeout(Duration::from_secs(60));
     if let Some(t) = &token {

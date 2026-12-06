@@ -9,6 +9,8 @@
 //! separate process also returns all webview memory to the OS once sign-in ends.
 
 use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder};
@@ -81,14 +83,15 @@ pub const SPOTIFY_FLAG: &str = "--login-spotify";
 
 /// Show the sign-in window in a child process; `done` is called exactly once.
 pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send + 'static) {
-    // The window's browser makes its own connections, which the app can't see.
-    if crate::offline::check().is_err() {
-        done(Outcome::Failed(crate::tr!("offline-mode-blocked").to_owned()));
-        return;
-    }
     std::thread::Builder::new()
         .name("login".into())
         .spawn(move || {
+            // The window's browser makes its own connections, which the app can't see.
+            // Asked here, so `done` is always called on this thread.
+            let blocked = || Outcome::Failed(crate::tr!("offline-mode-blocked").to_owned());
+            if crate::offline::check().is_err() {
+                return done(blocked());
+            }
             let res = std::env::current_exe().and_then(|exe| {
                 let mut cmd = std::process::Command::new(exe);
                 crate::proxy::pass_to(&mut cmd);
@@ -103,8 +106,15 @@ pub fn spawn(site: Site, profile_dir: PathBuf, done: impl FnOnce(Outcome) + Send
                 if let Some(stderr) = child.stderr.take() {
                     log_stderr("sign-in window", stderr);
                 }
-                child.wait_with_output()
+                let (pid, waited) = (child.id(), Arc::new(AtomicBool::new(false)));
+                crate::offline::stop_when_on(waited.clone(), move || crate::offline::end_tree(pid, false));
+                let out = child.wait_with_output();
+                waited.store(true, Ordering::Relaxed);
+                out
             });
+            if crate::offline::is_on() {
+                return done(blocked());
+            }
             done(match res {
                 Err(e) => Outcome::Failed(format!("could not start sign-in window: {e}")),
                 Ok(out) => {

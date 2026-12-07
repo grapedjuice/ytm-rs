@@ -2048,6 +2048,10 @@ const SETTINGS_SEARCH_H: f32 = 34.0;
 
 /// Settings, as a sheet over the app: its categories down the side and the one picked
 /// beside them. `region`: the window above the player bar, which stays usable under it.
+pub(super) fn settings_layer() -> egui::LayerId {
+    egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"))
+}
+
 pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     // Faded linearly: eased, it would hang on screen most of the way out.
     let e = theme::anim_bool_linear(ctx, "settings-sheet", app.settings_open, 0.16);
@@ -2069,7 +2073,7 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
     // Over the queue, when it floats over the page too.
-    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet")));
+    ctx.move_to_top(settings_layer());
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
@@ -2206,6 +2210,8 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
 /// The settings on show, in a column down the middle of `rect`; in a search, every one
 /// that matches.
 fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
+    #[cfg(target_os = "android")]
+    super::android_tv::settings_pane(ui.ctx(), Some(super::android_tv::SettingsPane::Options));
     let mut area = super::vertical_scroll().id_salt(("settings", if filtering() { None } else { Some(app.settings_tab.label()) })).auto_shrink(false);
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
@@ -2244,6 +2250,8 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
             }
         }
     });
+    #[cfg(target_os = "android")]
+    super::android_tv::settings_pane(ui.ctx(), None);
 }
 
 /// Empty room under the settings, `h` tall now, when a section folds away (Discord's,
@@ -2337,6 +2345,8 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
 /// The categories under their groups' headings. `chevrons`: a narrow window's list, where
 /// each one opens as a page of its own.
 fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
+    #[cfg(target_os = "android")]
+    super::android_tv::settings_pane(ui.ctx(), Some(super::android_tv::SettingsPane::Categories));
     let accent = app.accent_color();
     let mut pick = None;
     super::vertical_scroll().id_salt("settings-nav").auto_shrink(false).show(ui, |ui| {
@@ -2353,6 +2363,8 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
         }
         ui.add_space(10.0);
     });
+    #[cfg(target_os = "android")]
+    super::android_tv::settings_pane(ui.ctx(), None);
     if let Some(t) = pick {
         settings_open(app, t);
     }
@@ -2361,6 +2373,10 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    #[cfg(target_os = "android")]
+    if selected {
+        super::android_tv::prefer(&resp);
+    }
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     if h + s > 0.0 {
@@ -2379,6 +2395,8 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
 fn settings_search(app: &mut App, ui: &mut Ui) {
     let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
+    #[cfg(target_os = "android")]
+    super::android_tv::register_focus(&field, tr!("settings-search-box"));
     ui.painter().rect_filled(rect, 9.0, theme::glass(0.07));
     widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
     let clearable = !app.settings_query.is_empty();
@@ -4864,6 +4882,8 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
     }
     let value = *on;
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), value, name));
+    #[cfg(target_os = "android")]
+    super::android_tv::register_focus(&resp, name);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -4939,6 +4959,13 @@ pub(super) fn slider_track_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, 
     let (rect, mut resp) = ui.allocate_exact_size(vec2(width, 26.0), Sense::click_and_drag());
     let track = Rect::from_center_size(rect.center(), vec2(rect.width() - 16.0, 4.0));
     let old = *v;
+    #[cfg(target_os = "android")]
+    if super::tv_layout(ui.ctx().content_rect()) {
+        let delta = super::android_tv::slider_input(&resp, name);
+        if delta != 0 {
+            *v = (((*v + step * delta as f32) / step).round() * step).clamp(lo, hi);
+        }
+    }
     // Back home on a double-click, as the equalizer's bands go back to 0.
     if let Some(home) = home.filter(|_| resp.double_clicked()) {
         *v = home;

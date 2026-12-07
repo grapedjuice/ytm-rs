@@ -20,10 +20,19 @@ enum Direction {
     Down,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum SettingsPane {
+    Categories,
+    Options,
+}
+
 #[derive(Clone)]
 struct Target {
     id: Id,
     rect: Rect,
+    hit: Option<Rect>,
+    pane: Option<SettingsPane>,
+    slider: bool,
     layer: LayerId,
     label: String,
     lyric_line: bool,
@@ -32,7 +41,6 @@ struct Target {
 #[derive(Clone, Default)]
 struct FocusMap {
     active: bool,
-    lyrics: bool,
     scope: u64,
     focused: Option<Id>,
     targets: Vec<Target>,
@@ -41,6 +49,12 @@ struct FocusMap {
     select_down_at: Option<Pos2>,
     scroll_to: Option<Id>,
     preferred: Option<Id>,
+    pane: Option<SettingsPane>,
+    settings: bool,
+    popup: bool,
+    popup_return: Option<Id>,
+    adjusting: Option<Id>,
+    slider_delta: i32,
 }
 
 fn state_id() -> Id {
@@ -97,6 +111,9 @@ fn switch_scope(map: &mut FocusMap, next: u64) {
     map.building.clear();
     map.scroll_to = None;
     map.preferred = None;
+    map.adjusting = None;
+    map.popup_return = None;
+    map.popup = false;
 }
 
 pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
@@ -105,7 +122,8 @@ pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
     ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
         map.active = active;
-        map.lyrics = app.np_open && app.np_tab == NpTab::Lyrics;
+        map.settings = app.settings_open;
+        map.pane = None;
         if active {
             switch_scope(map, next_scope);
             map.building.clear();
@@ -162,6 +180,60 @@ fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) ->
         .map(|(_, id)| id)
 }
 
+fn settings_target(map: &FocusMap, from: &Target, direction: Direction) -> Option<Id> {
+    let candidates = |pane| map.targets.iter().filter(move |target| target.pane == pane && target.id != from.id);
+    let nearest = |pane| {
+        candidates(pane).filter(|target| target.hit.is_some())
+            .min_by(|a, b| {
+                (a.rect.center().y - from.rect.center().y).abs()
+                    .total_cmp(&(b.rect.center().y - from.rect.center().y).abs())
+            }).map(|target| target.id)
+    };
+    match (from.pane, direction) {
+        (Some(pane), Direction::Up | Direction::Down) => {
+            let sign = if direction == Direction::Down { 1.0 } else { -1.0 };
+            candidates(Some(pane)).filter_map(|target| {
+                let dy = sign * (target.rect.center().y - from.rect.center().y);
+                (dy > 4.0).then_some((dy, (target.rect.center().x - from.rect.center().x).abs(), target.id))
+            }).min_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1))).map(|(_, _, id)| id)
+            .or_else(|| (direction == Direction::Up && !map.popup).then(|| nearest(None)).flatten())
+        }
+        (Some(SettingsPane::Categories), Direction::Right) => nearest(Some(SettingsPane::Options)),
+        (Some(SettingsPane::Options), Direction::Left | Direction::Right) => {
+            candidates(Some(SettingsPane::Options)).filter_map(|target| {
+                let (diagonal, _, _, distance) = score(from, target, direction)?;
+                (!diagonal && target.hit.is_some()).then_some((distance, target.id))
+            }).min_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, id)| id)
+            .or_else(|| (direction == Direction::Left && !map.popup).then(|| {
+                map.preferred.filter(|id| node_at(map, *id).is_some())
+                    .or_else(|| nearest(Some(SettingsPane::Categories)))
+            }).flatten())
+        }
+        _ => next_target(&map.targets, Some(from.id), direction),
+    }
+}
+
+pub(super) fn settings_pane(ctx: &egui::Context, pane: Option<SettingsPane>) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).pane = pane);
+}
+
+pub(super) fn prefer(response: &Response) {
+    response.ctx.data_mut(|data| {
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
+        if map.active {
+            map.preferred = Some(response.id);
+        }
+    });
+}
+
+pub(super) fn slider_input(response: &Response, label: &str) -> i32 {
+    register_target(response, label, false, false, true);
+    response.ctx.data_mut(|data| {
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
+        if map.adjusting == Some(response.id) { std::mem::take(&mut map.slider_delta) } else { 0 }
+    })
+}
+
 fn keep_layer_targets(targets: &mut Vec<Target>, modal: Option<LayerId>, order: Option<egui::Order>) {
     if let Some(modal) = modal {
         targets.retain(|target| target.layer == modal);
@@ -197,7 +269,7 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
     }
 
     if !raw.events.iter().any(|event| matches!(event, egui::Event::Key { key, modifiers, .. }
-        if modifiers.is_none() && (direction(*key).is_some() || matches!(*key, egui::Key::Enter | egui::Key::Space))))
+        if modifiers.is_none() && (direction(*key).is_some() || matches!(*key, egui::Key::Enter | egui::Key::Space | egui::Key::BrowserBack))))
     {
         return;
     }
@@ -221,11 +293,27 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
             continue;
         }
 
+        if *key == egui::Key::BrowserBack && map.adjusting.is_some() {
+            if !pressed {
+                map.adjusting = None;
+                map.slider_delta = 0;
+            }
+            continue;
+        }
+
         if let Some(dir) = direction(*key) {
             if !pressed {
                 continue;
             }
             let current = map.focused.or(focused_widget);
+            if map.adjusting.is_some() && map.adjusting == current {
+                if matches!(dir, Direction::Left | Direction::Right) {
+                    map.slider_delta = (map.slider_delta + if dir == Direction::Left { -1 } else { 1 }).clamp(-10, 10);
+                    continue;
+                }
+                map.adjusting = None;
+                map.slider_delta = 0;
+            }
             if let Some(from) = current.and_then(|id| node_at(&map, id))
                 && (from.label == crate::tr!("ui-seek") || from.label == "Seek")
                 && matches!(dir, Direction::Left | Direction::Right)
@@ -233,7 +321,11 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
                 app.seek_by_key(ctx, dir == Direction::Left, *repeat);
                 continue;
             }
-            let target = next_target(&map.targets, current, dir).or_else(|| {
+            let target = if map.settings {
+                current.and_then(|id| node_at(&map, id)).and_then(|from| settings_target(&map, from, dir))
+            } else {
+                next_target(&map.targets, current, dir)
+            }.or_else(|| {
                 current.filter(|id| node_at(&map, *id).is_some()).is_none().then(|| initial_target(&map.targets, screen)).flatten()
             });
             if let Some(id) = target {
@@ -245,8 +337,15 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
         }
 
         if matches!(*key, egui::Key::Enter | egui::Key::Space) {
-            let center = map.focused.or(focused_widget)
-                .and_then(|id| node_at(&map, id).map(|target| target.rect.center()));
+            let current = map.focused.or(focused_widget).and_then(|id| node_at(&map, id));
+            if let Some(slider) = current.filter(|target| target.slider && target.hit.is_some()) {
+                if *pressed && !*repeat {
+                    map.adjusting = (map.adjusting != Some(slider.id)).then_some(slider.id);
+                    map.slider_delta = 0;
+                }
+                continue;
+            }
+            let center = current.and_then(|target| target.hit.map(|rect| rect.center()));
             let at = if *pressed && !*repeat {
                 map.select_down_at = center;
                 center
@@ -281,48 +380,52 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
 }
 
 pub fn register_focus(response: &Response, label: &str) {
-    register_target(response, label, false, false);
+    register_target(response, label, false, false, false);
 }
 
 #[cfg(target_os = "android")]
 pub fn register_metadata(response: &Response, label: &str) {
-    register_target(response, label, true, false);
+    register_target(response, label, true, false, false);
 }
 
 #[cfg(target_os = "android")]
 pub fn register_lyric(response: &Response, label: &str) {
-    register_target(response, label, false, true);
+    register_target(response, label, false, true, false);
 }
 
-fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: bool) {
+fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: bool, slider: bool) {
     let visible = response.interact_rect;
-    if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled()
-        || !visible.is_positive() || visible.width() < 8.0 || visible.height() < 8.0
-    {
+    if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled() || !response.rect.is_positive() {
         return;
     }
-    let (focused, scroll) = response.ctx.data_mut(|data| {
+    let hit = (visible.is_positive() && visible.width() >= 8.0 && visible.height() >= 8.0).then_some(visible);
+    let (focused, scroll, adjusting) = response.ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
-        if !map.active || map.lyrics && incidental {
-            return (false, false);
+        if !map.active || incidental {
+            return (false, false, false);
         }
-        map.building.push(Target { id: response.id, rect: visible, layer: response.layer_id, label: label.to_owned(), lyric_line });
+        let pane = if map.settings { map.pane } else { None };
+        if hit.is_none() && pane.is_none() {
+            return (false, false, false);
+        }
+        let rect = if pane.is_some() { response.rect } else { visible };
+        map.building.push(Target { id: response.id, rect, hit, pane, slider, layer: response.layer_id, label: label.to_owned(), lyric_line });
         let focused = map.focused == Some(response.id);
         let scroll = focused && map.scroll_to == Some(response.id);
         if scroll {
             map.scroll_to = None;
         }
-        (focused, scroll)
+        (focused, scroll, map.adjusting == Some(response.id))
     });
 
-    if focused {
-        if scroll {
-            response.scroll_to_me(None);
-        }
+    if focused && scroll {
+        response.scroll_to_me(if hit.is_some() { None } else { Some(egui::Align::Center) });
+    }
+    if focused && hit.is_some() {
         let mode = if theme::light() { egui::Theme::Light } else { egui::Theme::Dark };
         let visuals = response.ctx.style_of(mode).visuals.clone();
         let painter = response.ctx.layer_painter(response.layer_id);
-        let ink = if visuals.dark_mode { Color32::WHITE } else { Color32::BLACK };
+        let ink = if adjusting { visuals.selection.bg_fill } else if visuals.dark_mode { Color32::WHITE } else { Color32::BLACK };
         let accent = visuals.selection.bg_fill;
         let painter = painter.with_clip_rect(response.interact_rect.expand(3.0));
         painter.rect_stroke(response.rect.expand(1.0), 9.0, egui::Stroke::new(3.0, ink), egui::StrokeKind::Outside);
@@ -333,6 +436,7 @@ fn register_target(response: &Response, label: &str, incidental: bool, lyric_lin
 fn initial_target(targets: &[Target], screen: Rect) -> Option<Id> {
     targets
         .iter()
+        .filter(|target| target.hit.is_some())
         .min_by(|a, b| {
             let rank = |target: &Target| {
                 let in_content = target.rect.left() >= screen.left() + NAV_WIDTH - 8.0
@@ -347,8 +451,11 @@ fn initial_target(targets: &[Target], screen: Rect) -> Option<Id> {
 }
 
 pub fn finish(app: &App, ctx: &egui::Context, screen: Rect) {
-    let modal = ctx.memory(|memory| memory.top_modal_layer());
-    let order = if modal.is_none() && egui::Popup::is_any_open(ctx) {
+    let popup = egui::Popup::is_any_open(ctx);
+    let modal = ctx.memory(|memory| memory.top_modal_layer()).or_else(|| {
+        (app.settings_open && !popup).then(super::pages::settings_layer)
+    });
+    let order = if modal.is_none() && popup {
         Some(egui::Order::Foreground)
     } else if modal.is_none() && (app.np_open || app.settings_open) {
         Some(egui::Order::Middle)
@@ -361,12 +468,22 @@ pub fn finish(app: &App, ctx: &egui::Context, screen: Rect) {
         if !map.active {
             return (None, false);
         }
+        if map.settings && popup && !map.popup {
+            map.popup_return = map.focused;
+        }
+        if map.settings && !popup && map.popup {
+            map.focused = map.popup_return.take();
+        }
+        map.popup = popup;
         keep_layer_targets(&mut map.building, modal, order);
         let before = map.focused;
         let available = |id| map.building.iter().any(|target| target.id == id);
         if !editing && !map.focused.is_some_and(available) {
             map.focused = map.preferred.filter(|id| available(*id))
                 .or_else(|| initial_target(&map.building, screen));
+            if map.settings {
+                map.scroll_to = map.focused;
+            }
         }
         let focused = map.focused.filter(|id| available(*id));
         std::mem::swap(&mut map.targets, &mut map.building);
@@ -477,6 +594,9 @@ mod tests {
         Target {
             id: Id::new(name),
             rect: Rect::from_min_size(pos2(x, y), vec2(w, h)),
+            hit: Some(Rect::from_min_size(pos2(x, y), vec2(w, h))),
+            pane: None,
+            slider: false,
             layer: LayerId::new(egui::Order::Panel, Id::new("screen")),
             label: name.to_owned(),
             lyric_line: false,

@@ -1,3 +1,5 @@
+> **The Android TV project has moved to [YTM Tuned](https://github.com/Shvxnsh/YTM-Tuned-Android-TV).** Find the current APK, screenshots, and remote guide in the standalone repository.
+
 > **Android TV (ARM32) preview:** [Croma preview 4 APK release](https://github.com/Shvxnsh/ytm-rs-Android-TV/releases/tag/android-tv-0.4.1-croma-preview.4) · [install notes and D-pad controls](docs/ANDROID-TV.md) · Croma SWTV-22AE-FHD / Android 8+.
 
 > **📱 Android:** [baixar o APK mais recente](https://github.com/chrisdacostta/ytm-rs-android/releases/latest/download/ytm-rs-android.apk) · Android 8+ · [guia de instalação](docs/MOBILE.md)

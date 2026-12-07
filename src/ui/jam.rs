@@ -380,10 +380,6 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
 }
 
 fn host_send(app: &mut App) {
-    // A song still loading has no real position yet: send once it plays.
-    if app.buffering {
-        return;
-    }
     let (range, tick, sig) = host_tick(app);
     let now = Instant::now();
     if app.jam.conn.is_none() {
@@ -408,6 +404,10 @@ fn host_send(app: &mut App) {
         s.sent_sig = sig;
         s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
         s.sent = Some((tick, now));
+        return;
+    }
+    // A song still loading has no real position yet: send once it plays.
+    if app.buffering {
         return;
     }
     let Some((sent, at)) = &s.sent else { return };
@@ -460,7 +460,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             // After the current song and the other songs people added, ahead of autoplay. In
             // By listener at the end, after their other songs, for the turns to place it.
             let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
-            while app.queue.entries.get(at).is_some_and(|e| e.jam.as_ref().is_some_and(|j| j.by.is_some())) {
+            while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
                 at += 1;
             }
             app.queue.insert_at(at, entry);

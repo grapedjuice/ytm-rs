@@ -1289,6 +1289,14 @@ pub(super) fn tv_header(app: &mut App, ui: &mut Ui) {
     let width = (tile.right() - thumb.right() - 16.0).max(1.0);
     text_at(ui, pos2(thumb.right() + 8.0, tile.top() + 4.0), &track.title, theme::semibold(13.0), theme::text(), width);
     text_at(ui, pos2(thumb.right() + 8.0, tile.top() + 22.0), &track.artist_line(), theme::regular(11.0), theme::text_dim(), width);
+    if let Some(duration) = app.audio.status.duration().filter(|d| !d.is_zero()) {
+        let progress = app.audio.status.position_smooth().as_secs_f32() / duration.as_secs_f32();
+        let line = (thumb.right() + 8.0)..=(tile.right() - 8.0);
+        let y = tile.bottom() - 4.0;
+        ui.painter().hline(line.clone(), y, egui::Stroke::new(1.5, theme::glass(0.14)));
+        ui.painter().hline(*line.start()..=egui::lerp(line, progress.clamp(0.0, 1.0)), y,
+            egui::Stroke::new(1.5, app.accent_color()));
+    }
     if response.clicked() {
         app.np_tab = NpTab::Art;
         app.actions.push(Action::OpenNowPlaying(true));

@@ -290,6 +290,7 @@ settings-font = Font
 settings-font-desc = For the whole app and the lyrics. Any font installed on this PC works, e.g. one made for your language.
 settings-themes = Themes
 settings-themes-note = Ported from the Better Lyrics community themes. Each one restyles the background, lyrics, cover, player bar and the rest of the app, and every setting above works in all of them.
+settings-tv-themes-note = Themes change colors, typography, and lyric styling. The TV playback controls stay in the same place.
 settings-zoom = Zoom
 settings-zoom-desc = Makes everything bigger or smaller. Ctrl + plus and Ctrl + minus do the same, and Ctrl + 0 goes back to 100%.
 settings-window-material-desc = Windows 11's material behind the pages, in place of the theme's background.

@@ -660,7 +660,9 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
 // ------------------------------------------------------------------ explore
 
 fn explore(app: &mut App, ui: &mut Ui, now: f64) {
-    page_title(ui, crate::tr!("nav-explore"));
+    if !super::tv_layout(ui.ctx().content_rect()) {
+        page_title(ui, crate::tr!("nav-explore"));
+    }
     if app.explore.is_none() {
         placeholder(app, ui, now, 2, CARD);
         return;
@@ -1643,7 +1645,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
 // ------------------------------------------------------------------ library
 
 fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
-    page_title(ui, tr!("nav-library"));
+    if !super::tv_layout(ui.ctx().content_rect()) {
+        page_title(ui, tr!("nav-library"));
+    }
     ui.add_space(12.0);
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
@@ -3196,7 +3200,12 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         FILTER.with_borrow_mut(|f| f.total += shown.len());
         section_label(ui, tr!("settings-themes"), settings_value(Some(&current)).as_deref());
         if !filtering() {
-            widgets::note(ui, tr!("settings-themes-note"), theme::regular(13.0), theme::text_dim());
+            let note = if super::tv_layout(ui.ctx().content_rect()) {
+                tr!("settings-tv-themes-note")
+            } else {
+                tr!("settings-themes-note")
+            };
+            widgets::note(ui, note, theme::regular(13.0), theme::text_dim());
             ui.add_space(12.0);
         }
         themes(app, ui, &shown);

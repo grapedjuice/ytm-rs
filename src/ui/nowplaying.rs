@@ -164,7 +164,8 @@ fn tv_overlay(app: &mut App, ctx: &egui::Context, now: f64) {
 
         let body = area.with_min_y(top.bottom() + 12.0);
         let left_w = (body.width() * 0.39).min(430.0);
-        let left = if app.np_tab == NpTab::Art {
+        let video = app.shown_video().cloned();
+        let left = if app.np_tab == NpTab::Art && video.is_none() {
             Rect::from_center_size(body.center(), vec2(left_w, body.height()))
         } else {
             Rect::from_min_size(body.min, vec2(left_w, body.height()))
@@ -223,7 +224,7 @@ fn tv_overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         content.set_clip_rect(pane);
         android_tv::zone(ctx, Zone::Lyrics);
         match app.np_tab {
-            NpTab::Lyrics if app.shown_video().is_some() => {
+            NpTab::Lyrics if video.is_some() => {
                 content.label(crate::tr!("player-video-lyrics"));
                 if widgets::pill(&mut content, crate::tr!("ui-song"), None, true).clicked() {
                     app.actions.push(if track.has_video() { Action::ToggleVideo } else { Action::SongVideo(false) });
@@ -233,6 +234,15 @@ fn tv_overlay(app: &mut App, ctx: &egui::Context, now: f64) {
             NpTab::UpNext => {
                 android_tv::zone(ctx, Zone::Queue);
                 super::shell::queue_list(app, &mut content, "tv-now-playing")
+            }
+            NpTab::Art => {
+                if let Some(video) = video.as_ref() {
+                    video_stage(app, &mut content, pane, video);
+                } else if app.video.take().is_some() {
+                    app.video_frame = None;
+                    app.glow = None;
+                    app.restore_art();
+                }
             }
             _ => {}
         }
@@ -2589,6 +2599,20 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
             // Smooth, without following a fast monitor: frame rate is the main CPU and GPU cost.
             super::pace::repaint_after(ui.ctx(), std::time::Duration::from_millis(16));
         }
+    }
+    #[cfg(target_os = "android")]
+    if super::tv_layout(ui.ctx().content_rect()) {
+        if out.user_scrolling {
+            let screen = ui.ctx().content_rect();
+            let toolbar = Rect::from_min_size(pos2(rect.left() + 8.0, screen.top() + 18.0), vec2(200.0, 42.0));
+            let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(toolbar)
+                .layout(egui::Layout::left_to_right(egui::Align::Center)));
+            controls.set_clip_rect(toolbar);
+            if widgets::pill(&mut controls, crate::tr!("player-resume-autoscroll"), None, false).clicked() {
+                app.lyric_view.resume();
+            }
+        }
+        return;
     }
     // The extension's `.autoscroll-resume-button` (YouTube Music's rem is 10 px): a frosted
     // pill under the top edge in the lyrics font at 600, 1.75rem; padding .5rem 1rem;

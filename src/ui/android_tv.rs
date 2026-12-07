@@ -226,6 +226,15 @@ pub(super) fn prefer(response: &Response) {
     });
 }
 
+#[cfg(target_os = "android")]
+pub(super) fn cancel_settings_adjustment(ctx: &egui::Context) -> bool {
+    ctx.data_mut(|data| {
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
+        map.slider_delta = 0;
+        map.adjusting.take().is_some()
+    })
+}
+
 pub(super) fn slider_input(response: &Response, label: &str) -> i32 {
     register_target(response, label, false, false, true);
     response.ctx.data_mut(|data| {
@@ -269,7 +278,7 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
     }
 
     if !raw.events.iter().any(|event| matches!(event, egui::Event::Key { key, modifiers, .. }
-        if modifiers.is_none() && (direction(*key).is_some() || matches!(*key, egui::Key::Enter | egui::Key::Space | egui::Key::BrowserBack))))
+        if modifiers.is_none() && (direction(*key).is_some() || matches!(*key, egui::Key::Enter | egui::Key::Space))))
     {
         return;
     }
@@ -290,14 +299,6 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
         };
         if editing || !modifiers.is_none() {
             kept.push(event);
-            continue;
-        }
-
-        if *key == egui::Key::BrowserBack && map.adjusting.is_some() {
-            if !pressed {
-                map.adjusting = None;
-                map.slider_delta = 0;
-            }
             continue;
         }
 

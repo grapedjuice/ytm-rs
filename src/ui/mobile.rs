@@ -229,6 +229,17 @@ pub(super) fn system_back(app: &mut App, ctx: &egui::Context) {
         egui::Popup::close_all(ctx);
     } else if app.notes_dialog.take().is_some() || app.dialog.take().is_some() {
         // Dismiss the top dialog before navigating the underlying page.
+    } else if app.settings_open {
+        if super::android_tv::cancel_settings_adjustment(ctx) {
+            ctx.request_repaint();
+        } else if !app.settings_query.is_empty() {
+            app.settings_query.clear();
+            if let Some(id) = ctx.memory(|memory| memory.focused()) {
+                ctx.memory_mut(|memory| memory.surrender_focus(id));
+            }
+        } else {
+            app.settings_open = false;
+        }
     } else if app.fullscreen {
         app.set_fullscreen(ctx, false);
     } else if app.np_open {

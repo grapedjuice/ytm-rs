@@ -11,6 +11,20 @@ use crate::ytm::Duplicates;
 
 use super::{Action, App, Dialog, NewCover, Page, BackupPrompt, SongCredits, notes, pages, widgets};
 
+/// State for the manual lyrics search and local file import dialog.
+pub(super) struct ManualLyrics {
+    pub(super) video_id: String,
+    pub(super) title: String,
+    pub(super) artist: String,
+    pub(super) album: String,
+    pub(super) duration: String,
+    pub(super) track_duration_ms: i32,
+    pub(super) searching: bool,
+    pub(super) generation: u64,
+    pub(super) results: Option<Result<crate::lyrics::LyricsSet, String>>,
+    pub(super) import_error: Option<String>,
+}
+
 /// A large download asked about before it starts, even while another dialog is open.
 pub(super) struct DownloadConfirmation {
     pub target: Option<Target>,
@@ -156,6 +170,7 @@ impl App {
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
             Dialog::Description { title, .. } => title.as_str(),
+            Dialog::ManualLyrics(_) => crate::tr!("dialog-lyrics-title"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -167,6 +182,7 @@ impl App {
             match &dialog {
                 Dialog::SongInfo { track, .. } => track.id.as_str(),
                 Dialog::Description { text, .. } => text.as_str(),
+                Dialog::ManualLyrics(d) => d.video_id.as_str(),
                 _ => "",
             },
             match &dialog {
@@ -177,6 +193,7 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
+                Dialog::ManualLyrics(_) => 9,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
@@ -327,6 +344,7 @@ impl App {
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
+                    Dialog::ManualLyrics(d) => done = self.manual_lyrics_dialog(ui, d, accent),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
@@ -337,6 +355,123 @@ impl App {
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
         }
+    }
+
+    fn manual_lyrics_dialog(&mut self, ui: &mut Ui, d: &mut ManualLyrics, accent: Color32) -> bool {
+        let r_title = text_field(ui, crate::tr!("dialog-lyrics-field-title"), &mut d.title, false, crate::tr!("dialog-lyrics-hint-title"));
+        ui.add_space(12.0);
+        let r_artist = text_field(ui, crate::tr!("dialog-lyrics-field-artist"), &mut d.artist, false, crate::tr!("dialog-lyrics-hint-artist"));
+        ui.add_space(12.0);
+        let total_w = ui.available_width();
+        let gap = 12.0;
+        let dur_w = 112.0_f32.min((total_w - gap) * 0.35);
+        let alb_w = (total_w - gap - dur_w).max(120.0);
+        let (mut r_album, mut r_dur) = (None, None);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.allocate_ui_with_layout(egui::vec2(alb_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                r_album = Some(text_field(ui, crate::tr!("dialog-lyrics-field-album"), &mut d.album, false, crate::tr!("dialog-lyrics-hint-album")));
+            });
+            ui.allocate_ui_with_layout(egui::vec2(dur_w, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| {
+                r_dur = Some(text_field(ui, crate::tr!("dialog-lyrics-field-duration"), &mut d.duration, false, crate::tr!("dialog-lyrics-hint-duration")));
+            });
+        });
+        let enter = [Some(&r_title), Some(&r_artist), r_album.as_ref(), r_dur.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|r| r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)));
+        ui.add_space(16.0);
+        let can_search = !d.searching && !d.title.trim().is_empty();
+        let (search_clicked, import_clicked, cancel) = dialog_buttons(
+            ui,
+            crate::tr!("dialog-lyrics-search"),
+            Some(crate::tr!("dialog-lyrics-import")),
+            can_search,
+            accent,
+        );
+        if cancel {
+            return true;
+        }
+        if can_search && (search_clicked || enter) {
+            self.manual_lyrics_gen += 1;
+            d.generation = self.manual_lyrics_gen;
+            d.searching = true;
+            d.import_error = None;
+            d.results = None;
+            let album = d.album.trim();
+            let album = (!album.is_empty()).then(|| album.to_owned());
+            let duration = crate::lyrics::parse_duration_input(&d.duration);
+            self.backend.request(Req::ManualLyricsSearch {
+                video_id: d.video_id.clone(),
+                title: d.title.trim().to_owned(),
+                artist: d.artist.trim().to_owned(),
+                album,
+                duration,
+                generation: d.generation,
+            });
+        }
+        if import_clicked {
+            d.import_error = None;
+            if let Some(path) = rfd::FileDialog::new()
+                .set_title(crate::tr!("dialog-lyrics-import"))
+                .add_filter("Lyrics", &["lrc", "txt"])
+                .pick_file()
+            {
+                match std::fs::read_to_string(&path) {
+                    Ok(text) => {
+                        if let Some(parsed) = crate::lyrics::from_local_file(&text, d.track_duration_ms) {
+                            self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics: parsed });
+                            return true;
+                        }
+                        d.import_error = Some(crate::tr!("dialog-lyrics-import-empty").to_owned());
+                    }
+                    Err(e) => {
+                        let msg = e.to_string();
+                        d.import_error = Some(crate::tr!("dialog-lyrics-import-failed", error = msg.as_str()));
+                    }
+                }
+            }
+        }
+        if let Some(err) = &d.import_error {
+            ui.add_space(12.0);
+            ui.add(egui::Label::new(egui::RichText::new(err).font(theme::regular(13.0)).color(theme::RED)).wrap());
+        }
+        if d.searching {
+            ui.add_space(16.0);
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                widgets::loader(ui);
+                ui.label(egui::RichText::new(crate::tr!("dialog-lyrics-searching")).font(theme::regular(13.5)).color(theme::text_dim()));
+            });
+        } else if let Some(res) = &d.results {
+            ui.add_space(14.0);
+            pages::divider(ui);
+            ui.add_space(10.0);
+            match res {
+                Err(e) => {
+                    ui.add(egui::Label::new(egui::RichText::new(e).font(theme::regular(13.0)).color(theme::RED)).wrap());
+                }
+                Ok(set) if set.sources.is_empty() => {
+                    ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-lyrics-no-results")).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
+                }
+                Ok(set) => {
+                    let mut chosen = None;
+                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing.y = 6.0;
+                        for (idx, l) in set.sources.iter().enumerate() {
+                            if lyrics_result_row(ui, idx, l) {
+                                chosen = Some(l.clone());
+                            }
+                        }
+                    });
+                    if let Some(lyrics) = chosen {
+                        self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics });
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     fn draw_download_confirmation(&mut self, ctx: &egui::Context) {
@@ -625,6 +760,43 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
         cancel = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
     });
     (ok, middle_clicked, cancel)
+}
+
+/// One manual-search lyrics result card: provider, sync badge, line count, and a short preview.
+fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) -> bool {
+    use egui::{Sense, pos2, vec2};
+    let preview: Vec<&str> = lyrics
+        .lines
+        .iter()
+        .filter(|l| !l.instrumental && !l.text.trim().is_empty())
+        .take(2)
+        .map(|l| l.text.trim())
+        .collect();
+    let count = lyrics.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).count().max(lyrics.lines.len());
+    let h = if preview.is_empty() { 40.0 } else if preview.len() == 1 { 56.0 } else { 72.0 };
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
+    let resp = widgets::named(resp, lyrics.provider.name()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = theme::anim_bool(ui.ctx(), ui.scope_id().with(("lyrics-res", idx)), resp.hovered(), 0.12);
+    ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.05 + 0.06 * hover));
+    let pad = 12.0;
+    let top_y = rect.top() + 18.0;
+    let name_g = widgets::galley(ui, lyrics.provider.name(), theme::semibold(13.5), theme::text(), rect.width() * 0.55);
+    let name_w = name_g.size().x;
+    ui.painter().galley(pos2(rect.left() + pad, top_y - name_g.size().y / 2.0), name_g, theme::text());
+    let sync = lyrics.provider.sync();
+    let dot_x = rect.left() + pad + name_w + 10.0;
+    ui.painter().circle_filled(pos2(dot_x, top_y), 3.0, super::nowplaying::sync_color(sync));
+    let meta = format!("{} · {}", super::nowplaying::sync_label(sync), crate::tr!("dialog-lyrics-lines", count = count));
+    let meta_x = dot_x + 8.0;
+    let meta_w = (rect.right() - pad - meta_x).max(0.0);
+    let meta_g = widgets::galley(ui, &meta, theme::regular(12.0), theme::text_dim(), meta_w);
+    ui.painter().galley(pos2(meta_x, top_y - meta_g.size().y / 2.0), meta_g, theme::text_dim());
+    let text_w = (rect.width() - pad * 2.0).max(0.0);
+    for (i, line) in preview.iter().enumerate() {
+        let g = widgets::galley(ui, line, theme::regular(12.5), theme::text_faint(), text_w);
+        ui.painter().galley(pos2(rect.left() + pad, rect.top() + 32.0 + i as f32 * 16.0), g, theme::text_faint());
+    }
+    resp.clicked()
 }
 
 /// Song info: the song, its length, then each credited role with its names, one per line.

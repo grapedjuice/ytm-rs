@@ -417,7 +417,7 @@ impl App {
                     _ => crate::tr!("status-upload-partial", count = done, details = failed.join(", ")),
                 });
             }
-            Resp::Lyrics { video_id, lyrics } => {
+            Resp::Lyrics { video_id, lyrics, custom } => {
                 if self.playing_id() == Some(video_id.as_str()) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
@@ -431,7 +431,26 @@ impl App {
                         missing.join(", ")
                     );
                     self.lyrics = Some((video_id, lyrics));
+                    self.lyrics_custom = custom;
                 }
+            }
+            Resp::ManualLyricsSearch { video_id, generation, results } => {
+                if let Some(Dialog::ManualLyrics(d)) = &mut self.dialog
+                    && d.video_id == video_id
+                    && d.generation == generation
+                {
+                    d.searching = false;
+                    d.results = Some(results);
+                }
+            }
+            Resp::CustomLyricsSaved { video_id, lyrics } => {
+                if self.playing_id() == Some(video_id.as_str()) {
+                    self.lyrics = Some((video_id, lyrics));
+                    self.lyrics_custom = true;
+                    self.lyrics_extras = None;
+                    self.lyric_view.reset();
+                }
+                self.toast(crate::tr!("toast-lyrics-saved"));
             }
             Resp::UnisonCredit { video_id, credits } => {
                 if let Some((id, set)) = &mut self.lyrics

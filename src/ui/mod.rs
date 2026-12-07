@@ -2179,7 +2179,9 @@ impl eframe::App for App {
         self.sync_look();
         let look = self.look();
         // A spring's overshoot isn't for this: it would say "covered" before it is.
-        let np = theme::anim_bool_timed(&ctx, "np-open", self.np_open && self.current().is_some(), look.app.np_open_secs).min(1.0);
+        let np_open = self.np_open && self.current().is_some();
+        let np = if tv_layout(screen) { if np_open { 1.0 } else { 0.0 } }
+            else { theme::anim_bool_timed(&ctx, "np-open", np_open, look.app.np_open_secs).min(1.0) };
         // The pages keep their mode while now playing slides over them. Now playing is dark;
         // once it's most of the way up, so are the player bar and what opens over it.
         theme::set_file_theme(&ctx, self.file_theme());
@@ -2331,12 +2333,12 @@ impl eframe::App for App {
         // While now playing is up or on its way, it's one sheet over the whole window, the
         // part under the player bar included. The bar then goes on a layer of its own, kept
         // just above it, so the sheet slides up behind the bar instead of over it.
-        let over_np = (!self.fullscreen && np > 0.001).then(|| {
+        let over_np = (!tv && !self.fullscreen && np > 0.001).then(|| {
             let bar = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("player-bar"));
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !(self.fullscreen || phone && self.np_open || tv && self.current().is_none()) {
+        if !(tv || self.fullscreen || phone && self.np_open) {
             let pages = theme::set_mode(&ctx, bar_light);
             let floating = !phone && !tv && look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
@@ -2355,7 +2357,7 @@ impl eframe::App for App {
                 f
             };
             egui::Panel::bottom("player").resizable(false)
-                .exact_size(if (phone || tv) && self.current().is_none() { 0.0 } else { self.bar_height() })
+                 .exact_size(if phone && self.current().is_none() { 0.0 } else { self.bar_height() })
                 // Over now playing its fill goes on the bar's own layer, with the rest of it.
                 .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
                 .show_separator_line(false)
@@ -2459,7 +2461,7 @@ impl eframe::App for App {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height() - if phone { 55.0 } else { 0.0 }));
+                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - if tv { 0.0 } else { self.bar_height() } - if phone { 55.0 } else { 0.0 }));
                 self.queue_float = Some(r);
                 egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
@@ -2501,9 +2503,12 @@ impl eframe::App for App {
                     #[cfg(target_os = "android")]
                     if tv {
                         self.page_insets = [0.0, 0.0];
+                        android_tv::zone(&ctx, android_tv::Zone::Header);
                         shell::tv_header(self, ui);
-                        ui.add_space(10.0);
+                        android_tv::zone(&ctx, android_tv::Zone::Browse);
+                        ui.add_space(8.0);
                         ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("main-page")), |ui| pages::page(self, ui, now));
+                        android_tv::zone(&ctx, android_tv::Zone::Other);
                         return;
                     }
                     let glass = crate::shader::glass_ready() && !light;
@@ -2559,7 +2564,7 @@ impl eframe::App for App {
             self.settings_open = false;
         }
         #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
-        let mut under_bar = if self.fullscreen || tv && self.current().is_none() { 0.0 } else { self.bar_height() };
+        let mut under_bar = if self.fullscreen || tv { 0.0 } else { self.bar_height() };
         // A phone: the mini player only with a song, and the bottom navigation under it.
         #[cfg(target_os = "android")]
         if phone && !self.fullscreen {

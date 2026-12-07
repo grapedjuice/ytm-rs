@@ -307,6 +307,9 @@ impl Cfg {
         self.long_glow_alpha = 0.0;
         self.word_shadow = None;
         self.inst_glow = 0.0;
+        self.dim_alpha = self.dim_alpha.max(0.52);
+        self.past_dim = self.past_dim.map(|alpha| alpha.max(0.48));
+        self.reveal_dim = self.reveal_dim.map(|alpha| alpha.max(0.52));
     }
 
     /// `width`: the lyrics panel; `viewport`: the window (the theme's media queries).
@@ -1517,6 +1520,20 @@ impl View {
         }
         let pos = |i: usize| layout.pad_top + layout.blocks[i].top;
         let max_scroll = (layout.content_h - view_h).max(0.0);
+        #[cfg(target_os = "android")]
+        if tv && !f.soft && lines_n > 0 && let Some(index) = super::android_tv::take_lyric_target(&ctx) {
+            let index = index.min(lines_n - 1);
+            let block = &layout.blocks[index];
+            let center = pos(index) + block.height * 0.5;
+            self.scroll_top = (center - view_h * 0.5).clamp(0.0, max_scroll);
+            self.scroll_set = true;
+            self.user_until = f64::INFINITY;
+            self.was_user = true;
+            self.scrolls.clear();
+            self.coast = 0.0;
+            super::android_tv::focus_lyric(&ctx, ui.scope_id().with(("lyr-line", f.key, index)));
+        }
+        let user = f.now < self.user_until;
         // The mini card gives the renderer just the line being sung: put it exactly in the
         // middle, whatever anchor the theme uses for its multi-line view.
         let single = f.soft && lines_n == 1 && !credits_focused;
@@ -2062,10 +2079,11 @@ impl View {
                 let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), egui::Sense::click());
                 #[cfg(target_os = "android")]
                 if f.lyrics.sync != Sync::None {
-                    super::android_tv::register_lyric(&resp, &f.lyrics.lines[li].text);
+                    super::android_tv::register_lyric(&resp, &f.lyrics.lines[li].text, i);
                 }
                 if resp.clicked() && f.lyrics.sync != Sync::None {
                     seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);
+                    if tv { self.user_until = 0.0; }
                 }
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

@@ -243,7 +243,12 @@ pub(super) fn system_back(app: &mut App, ctx: &egui::Context) {
     } else if app.fullscreen {
         app.set_fullscreen(ctx, false);
     } else if app.np_open {
-        app.np_open = false;
+        if super::android_tv::cancel_settings_adjustment(ctx) {
+            ctx.request_repaint();
+        } else {
+            app.lyric_view.resume();
+            app.np_open = false;
+        }
     } else if app.queue_open {
         app.queue_open = false;
     } else if app.selection.on(&app.page) {

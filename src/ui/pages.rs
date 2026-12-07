@@ -548,6 +548,24 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         if phone {
             #[cfg(target_os = "android")]
             super::mobile::home_chips(ui, &h.chips, &mut app.actions);
+        } else if super::tv_layout(ui.ctx().content_rect()) {
+            let chips_id = ui.id().with("tv-home-moods");
+            egui::ScrollArea::horizontal().id_salt(chips_id)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+                .show(ui, |ui| {
+                    #[cfg(target_os = "android")]
+                    super::android_tv::shelf(ui.ctx(), Some(chips_id));
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 9.0;
+                        for c in &h.chips {
+                            if chip(ui, browse_label(&c.title), c.selected).clicked() {
+                                app.actions.push(Action::HomeChip(if c.selected { None } else { c.params.clone() }));
+                            }
+                        }
+                    });
+                    #[cfg(target_os = "android")]
+                    super::android_tv::shelf(ui.ctx(), None);
+                });
         } else {
             let g = arrive::group(ui, "home-chips");
             ui.horizontal_wrapped(|ui| {
@@ -618,7 +636,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
 fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card]) {
     let g = arrive::group(ui, id);
     let width = if super::tv_layout(ui.ctx().content_rect()) {
-        ((ui.available_width() - 2.0 * 18.0) / 3.0).clamp(142.0, 184.0)
+        ((ui.available_width() - 3.0 * 18.0) / 4.0).clamp(124.0, 172.0)
     } else { CARD };
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false))));
     let nudge = r as i32 - l as i32;

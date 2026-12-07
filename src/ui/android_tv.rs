@@ -10,7 +10,6 @@ use crate::theme::{self, icon};
 
 pub const NAV_WIDTH: f32 = 184.0;
 const NAV_ITEM_HEIGHT: f32 = 42.0;
-const PLAYER_SAFE_AREA: f32 = 86.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Direction {
@@ -26,6 +25,18 @@ pub(super) enum SettingsPane {
     Options,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Zone {
+    #[default]
+    Other,
+    Rail,
+    Header,
+    Browse,
+    Queue,
+    Lyrics,
+    Transport,
+}
+
 #[derive(Clone)]
 struct Target {
     id: Id,
@@ -35,7 +46,10 @@ struct Target {
     slider: bool,
     layer: LayerId,
     label: String,
-    lyric_line: bool,
+    lyric_line: Option<usize>,
+    zone: Zone,
+    shelf: Option<Id>,
+    horizontally_visible: bool,
 }
 
 #[derive(Clone, Default)]
@@ -55,6 +69,9 @@ struct FocusMap {
     popup_return: Option<Id>,
     adjusting: Option<Id>,
     slider_delta: i32,
+    zone: Zone,
+    shelf: Option<Id>,
+    pending_lyric: Option<usize>,
 }
 
 fn state_id() -> Id {
@@ -72,17 +89,8 @@ fn scope(app: &App) -> u64 {
     let mut h = std::collections::hash_map::DefaultHasher::new();
     app.page.hash(&mut h);
     app.np_open.hash(&mut h);
-    match app.np_tab {
-        NpTab::Lyrics => 0u8,
-        NpTab::UpNext => 1,
-        NpTab::Related => 2,
-        NpTab::Comments => 3,
-        NpTab::Art => 4,
-    }
-    .hash(&mut h);
-    // A track change should not reset focus in the middle of browsing.
     if app.np_open {
-        app.current().map(|track| track.id.as_str()).hash(&mut h);
+        std::mem::discriminant(&app.np_tab).hash(&mut h);
     }
     app.queue_open.hash(&mut h);
     app.settings_open.hash(&mut h);
@@ -114,6 +122,8 @@ fn switch_scope(map: &mut FocusMap, next: u64) {
     map.adjusting = None;
     map.popup_return = None;
     map.popup = false;
+    map.pending_lyric = None;
+    map.select_down_at = None;
 }
 
 pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
@@ -124,12 +134,22 @@ pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
         map.active = active;
         map.settings = app.settings_open;
         map.pane = None;
+        map.zone = Zone::Other;
+        map.shelf = None;
         if active {
             switch_scope(map, next_scope);
             map.building.clear();
             map.preferred = None;
         }
     });
+}
+
+pub(super) fn zone(ctx: &egui::Context, zone: Zone) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).zone = zone);
+}
+
+pub(super) fn shelf(ctx: &egui::Context, shelf: Option<Id>) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).shelf = shelf);
 }
 
 fn interval_gap(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
@@ -167,17 +187,48 @@ fn score(from: &Target, to: &Target, direction: Direction) -> Option<(bool, bool
     };
     // Prefer overlapping rows or columns before comparing distance. A short diagonal
     // should not pull focus out of a row. Within a row prefer the current layer.
-    let outside_lyrics = from.lyric_line && !to.lyric_line && matches!(direction, Direction::Up | Direction::Down);
+    let outside_lyrics = from.lyric_line.is_some() && to.lyric_line.is_none() && matches!(direction, Direction::Up | Direction::Down);
     Some((outside_lyrics, cross > 0.0, from.layer != to.layer, main + cross * 2.4))
 }
 
 fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) -> Option<Id> {
     let from = targets.iter().find(|target| Some(target.id) == focused)?;
-    targets
-        .iter()
-        .filter_map(|target| score(from, target, direction).map(|cost| (cost, target.id)))
-        .min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.cmp(&b.0.2)).then(a.0.3.total_cmp(&b.0.3)))
-        .map(|(_, id)| id)
+    let nearest = |allowed: &dyn Fn(&Target) -> bool| {
+        targets.iter().filter(|target| allowed(target))
+            .filter_map(|target| score(from, target, direction).map(|cost| (cost, target.id)))
+            .min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.cmp(&b.0.2)).then(a.0.3.total_cmp(&b.0.3)))
+            .map(|(_, id)| id)
+    };
+    let visible = |zone| nearest(&|to| to.zone == zone && to.hit.is_some());
+    match (from.zone, direction) {
+        (Zone::Browse, Direction::Up | Direction::Down) => {
+            nearest(&|to| to.zone == Zone::Browse && to.horizontally_visible)
+                .or_else(|| (direction == Direction::Up).then(|| visible(Zone::Header)).flatten())
+        }
+        (Zone::Browse, Direction::Left | Direction::Right) => {
+            nearest(&|to| to.zone == Zone::Browse && to.shelf == from.shelf &&
+                (to.shelf.is_some() || to.hit.is_some()) &&
+                from.rect.bottom().min(to.rect.bottom()) > from.rect.top().max(to.rect.top()))
+                .or_else(|| (direction == Direction::Left).then(|| visible(Zone::Rail)).flatten())
+        }
+        (Zone::Rail, Direction::Right) => visible(Zone::Browse).or_else(|| visible(Zone::Header)),
+        (Zone::Rail, _) => visible(Zone::Rail),
+        (Zone::Header, Direction::Down) => visible(Zone::Browse),
+        (Zone::Header, Direction::Left) => visible(Zone::Header).or_else(|| visible(Zone::Rail)),
+        (Zone::Header, _) => visible(Zone::Header),
+        (Zone::Lyrics, Direction::Up | Direction::Down) => visible(Zone::Lyrics),
+        (Zone::Lyrics, Direction::Left) => visible(Zone::Transport),
+        (Zone::Lyrics, Direction::Right) => targets.iter().find(|to|
+            to.id != from.id && to.zone == Zone::Lyrics && to.lyric_line.is_none() && to.hit.is_some()).map(|to| to.id),
+        (Zone::Queue, Direction::Up | Direction::Down) => nearest(&|to| to.zone == Zone::Queue && to.horizontally_visible),
+        (Zone::Queue, Direction::Left) => visible(Zone::Transport),
+        (Zone::Queue, Direction::Right) => visible(Zone::Queue),
+        (Zone::Transport, Direction::Right) => nearest(&|to| to.zone == Zone::Transport && to.hit.is_some()
+            && from.rect.bottom().min(to.rect.bottom()) > from.rect.top().max(to.rect.top()))
+            .or_else(|| visible(Zone::Lyrics)).or_else(|| visible(Zone::Queue)),
+        (Zone::Transport, _) => visible(Zone::Transport),
+        _ => nearest(&|to| to.hit.is_some()),
+    }
 }
 
 fn settings_target(map: &FocusMap, from: &Target, direction: Direction) -> Option<Id> {
@@ -236,7 +287,7 @@ pub(super) fn cancel_settings_adjustment(ctx: &egui::Context) -> bool {
 }
 
 pub(super) fn slider_input(response: &Response, label: &str) -> i32 {
-    register_target(response, label, false, false, true);
+    register_target(response, label, false, None, true);
     response.ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
         if map.adjusting == Some(response.id) { std::mem::take(&mut map.slider_delta) } else { 0 }
@@ -316,10 +367,18 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
                 map.slider_delta = 0;
             }
             if let Some(from) = current.and_then(|id| node_at(&map, id))
+                && !from.slider
                 && (from.label == crate::tr!("ui-seek") || from.label == "Seek")
                 && matches!(dir, Direction::Left | Direction::Right)
             {
                 app.seek_by_key(ctx, dir == Direction::Left, *repeat);
+                continue;
+            }
+            if matches!(dir, Direction::Up | Direction::Down)
+                && let Some(line) = current.and_then(|id| node_at(&map, id)).and_then(|from| from.lyric_line)
+            {
+                let at = map.pending_lyric.unwrap_or(line);
+                map.pending_lyric = Some(if dir == Direction::Up { at.saturating_sub(1) } else { at + 1 });
                 continue;
             }
             let target = if map.settings {
@@ -381,20 +440,31 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
 }
 
 pub fn register_focus(response: &Response, label: &str) {
-    register_target(response, label, false, false, false);
+    register_target(response, label, false, None, false);
 }
 
 #[cfg(target_os = "android")]
 pub fn register_metadata(response: &Response, label: &str) {
-    register_target(response, label, true, false, false);
+    register_target(response, label, true, None, false);
 }
 
 #[cfg(target_os = "android")]
-pub fn register_lyric(response: &Response, label: &str) {
-    register_target(response, label, false, true, false);
+pub fn register_lyric(response: &Response, label: &str, index: usize) {
+    register_target(response, label, false, Some(index), false);
 }
 
-fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: bool, slider: bool) {
+pub(super) fn take_lyric_target(ctx: &egui::Context) -> Option<usize> {
+    ctx.data_mut(|data| {
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
+        if map.zone == Zone::Lyrics { map.pending_lyric.take() } else { None }
+    })
+}
+
+pub(super) fn focus_lyric(ctx: &egui::Context, id: Id) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).focused = Some(id));
+}
+
+fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: Option<usize>, slider: bool) {
     let visible = response.interact_rect;
     if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled() || !response.rect.is_positive() {
         return;
@@ -406,11 +476,13 @@ fn register_target(response: &Response, label: &str, incidental: bool, lyric_lin
             return (false, false, false);
         }
         let pane = if map.settings { map.pane } else { None };
-        if hit.is_none() && pane.is_none() {
+        let scroll_zone = matches!(map.zone, Zone::Browse | Zone::Queue);
+        if hit.is_none() && pane.is_none() && !scroll_zone {
             return (false, false, false);
         }
-        let rect = if pane.is_some() { response.rect } else { visible };
-        map.building.push(Target { id: response.id, rect, hit, pane, slider, layer: response.layer_id, label: label.to_owned(), lyric_line });
+        let rect = if pane.is_some() || scroll_zone { response.rect } else { visible };
+        let horizontally_visible = visible.width() >= 8.0;
+        map.building.push(Target { id: response.id, rect, hit, pane, slider, layer: response.layer_id, label: label.to_owned(), lyric_line, zone: map.zone, shelf: map.shelf, horizontally_visible });
         let focused = map.focused == Some(response.id);
         let scroll = focused && map.scroll_to == Some(response.id);
         if scroll {
@@ -441,8 +513,7 @@ fn initial_target(targets: &[Target], screen: Rect) -> Option<Id> {
         .min_by(|a, b| {
             let rank = |target: &Target| {
                 let in_content = target.rect.left() >= screen.left() + NAV_WIDTH - 8.0
-                    && target.rect.top() > screen.top() + 30.0
-                    && target.rect.bottom() < screen.bottom() - PLAYER_SAFE_AREA;
+                    && target.zone != Zone::Header;
                 let area_rank = if in_content { 0.0 } else { 1_000_000.0 };
                 area_rank + target.rect.top() * 100.0 + target.rect.left()
             };
@@ -503,6 +574,7 @@ pub fn finish(app: &App, ctx: &egui::Context, screen: Rect) {
 }
 
 pub fn sidebar(app: &mut App, ui: &mut Ui) {
+    zone(ui.ctx(), Zone::Rail);
     ui.set_min_width(NAV_WIDTH - 28.0);
     ui.set_max_width(NAV_WIDTH - 28.0);
     ui.vertical(|ui| {
@@ -539,9 +611,6 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 app.np_tab = NpTab::Lyrics;
                 app.actions.push(Action::OpenNowPlaying(true));
             });
-            nav_action(app, ui, "tv-now-playing", crate::tr!("ui-now-playing"), icon::MUSIC, app.np_open, |app| {
-                app.actions.push(Action::OpenNowPlaying(true));
-            });
         }
 
         ui.add_space(6.0);
@@ -549,6 +618,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             app.actions.push(Action::Go(Page::Settings));
         });
     });
+    zone(ui.ctx(), Zone::Other);
 }
 
 fn nav_item(app: &mut App, ui: &mut Ui, key: &'static str, label: &str, glyph: char, selected: bool, page: Page) {
@@ -600,7 +670,10 @@ mod tests {
             slider: false,
             layer: LayerId::new(egui::Order::Panel, Id::new("screen")),
             label: name.to_owned(),
-            lyric_line: false,
+            lyric_line: None,
+            zone: Zone::Other,
+            shelf: None,
+            horizontally_visible: true,
         }
     }
 
@@ -614,6 +687,35 @@ mod tests {
     fn vertical_move_prefers_the_same_column() {
         let nodes = [target("a", 300.0, 100.0, 100.0, 70.0), target("same-column", 300.0, 205.0, 100.0, 70.0), target("nearby", 160.0, 190.0, 80.0, 50.0)];
         assert_eq!(next_target(&nodes, Some(Id::new("a")), Direction::Down), Some(Id::new("same-column")));
+    }
+
+    #[test]
+    fn down_reaches_the_next_shelf_before_another_focus_area() {
+        let mut first = target("first", 300.0, 240.0, 150.0, 180.0);
+        first.zone = Zone::Browse;
+        first.shelf = Some(Id::new("row-1"));
+        let mut below = target("below", 300.0, 580.0, 150.0, 180.0);
+        below.zone = Zone::Browse;
+        below.shelf = Some(Id::new("row-2"));
+        below.hit = None;
+        let mut player = target("player", 300.0, 438.0, 120.0, 35.0);
+        player.zone = Zone::Header;
+        let nodes = [first, below, player];
+        assert_eq!(next_target(&nodes, Some(Id::new("first")), Direction::Down), Some(Id::new("below")));
+        assert_eq!(next_target(&nodes, Some(Id::new("below")), Direction::Down), None);
+    }
+
+    #[test]
+    fn right_reaches_the_offscreen_card_in_the_same_shelf() {
+        let mut first = target("first", 300.0, 240.0, 150.0, 180.0);
+        first.zone = Zone::Browse;
+        first.shelf = Some(Id::new("row-1"));
+        let mut last = target("last", 460.0, 240.0, 150.0, 180.0);
+        last.zone = Zone::Browse;
+        last.shelf = first.shelf;
+        last.hit = None;
+        last.horizontally_visible = false;
+        assert_eq!(next_target(&[first, last], Some(Id::new("first")), Direction::Right), Some(Id::new("last")));
     }
 
     #[test]

@@ -872,6 +872,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let height = width + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
+        #[cfg(target_os = "android")]
+        super::android_tv::register_focus(&resp, &c.title);
         return;
     }
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1609,7 +1611,15 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         None => &crate::preset::active().app.row_look,
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
+    // Keep the same play target registered at the viewport edge for remote scrolling.
+    let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
+    let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
     if !ui.is_rect_visible(rect) {
+        #[cfg(target_os = "android")]
+        if super::tv_layout(ui.ctx().content_rect()) {
+            let resp = ui.interact(hit_rect, base.id.with("play"), Sense::click());
+            super::android_tv::register_focus(&resp, &t.title);
+        }
         return base;
     }
     // While dragging, only the drop place should show.
@@ -1621,8 +1631,6 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let dur_w = 52.0;
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
-    let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
-    let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered || resp.has_focus(), 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
@@ -2080,7 +2088,18 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     }
     let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
         ui.set_min_width(content_width);
-        add(ui)
+        #[cfg(target_os = "android")]
+        let tv = super::tv_layout(ui.ctx().content_rect());
+        #[cfg(target_os = "android")]
+        if tv {
+            super::android_tv::shelf(ui.ctx(), Some(state_id));
+        }
+        let result = add(ui);
+        #[cfg(target_os = "android")]
+        if tv {
+            super::android_tv::shelf(ui.ctx(), None);
+        }
+        result
     }).inner);
     ui.ctx().data_mut(|d| {
         d.insert_temp(viewport_id, out.inner_rect.width());

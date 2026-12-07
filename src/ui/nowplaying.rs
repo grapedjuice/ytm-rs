@@ -25,6 +25,11 @@ pub fn layer() -> egui::LayerId {
 }
 
 pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+    #[cfg(target_os = "android")]
+    if super::tv_layout(ctx.content_rect()) {
+        tv_overlay(app, ctx, now);
+        return;
+    }
     // A spring's overshoot isn't for this: past its place it would leave a gap at the bottom.
     let t = theme::anim_bool_timed(ctx, "np-open", app.np_open && app.current().is_some(), app.look().app.np_open_secs).min(1.0);
     if t <= 0.001 {
@@ -116,6 +121,148 @@ pub fn overlay(app: &mut App, ctx: &egui::Context, now: f64) {
                 super::bar_swipe::swipe(app, ctx, rect, "now-playing", Some(sheet_id));
             }
         });
+}
+
+#[cfg(target_os = "android")]
+fn tv_overlay(app: &mut App, ctx: &egui::Context, now: f64) {
+    use super::android_tv::{self, Zone};
+    use super::Repeat;
+
+    let Some(track) = app.current().cloned() else { return };
+    let screen = ctx.content_rect();
+    egui::Area::new(layer().id).order(layer().order).fixed_pos(screen.min).show(ctx, |ui| {
+        ui.set_clip_rect(screen);
+        ui.allocate_rect(screen, Sense::hover());
+        if app.flat_bg {
+            ui.painter().rect_filled(screen, 0.0, super::shell::base_color(app));
+        } else {
+            let tint = theme::lerp_color(Color32::from_rgb(13, 11, 16), app.accent_color(),
+                0.34 * app.bg_brightness.clamp(0.0, 1.0));
+            super::shell::vgradient(ui.painter(), screen, tint, Color32::from_rgb(11, 9, 14));
+        }
+
+        let area = screen.shrink2(vec2(32.0, 18.0));
+        let top = Rect::from_min_size(area.min, vec2(area.width(), 42.0));
+        android_tv::zone(ctx, Zone::Transport);
+        let mut header = ui.new_child(egui::UiBuilder::new().max_rect(top)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)));
+        if icon_button(&mut header, icon::CHEVRON_DOWN, 20.0, crate::tr!("ui-close-now-playing"), true).clicked() {
+            app.actions.push(Action::OpenNowPlaying(false));
+        }
+
+        let mut right = ui.new_child(egui::UiBuilder::new().max_rect(top)
+            .layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let lyrics = app.np_tab == NpTab::Lyrics;
+        options_menu(app, &mut right, &track, lyrics, false);
+        if widgets::pill(&mut right, crate::tr!("ui-queue"), None, app.np_tab == NpTab::UpNext).clicked() {
+            app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
+        }
+        if widgets::pill(&mut right, crate::tr!("settings-lyrics"), None, app.np_tab == NpTab::Lyrics).clicked() {
+            app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+            app.lyric_view.resume();
+        }
+
+        let body = area.with_min_y(top.bottom() + 12.0);
+        let left_w = (body.width() * 0.39).min(430.0);
+        let left = if app.np_tab == NpTab::Art {
+            Rect::from_center_size(body.center(), vec2(left_w, body.height()))
+        } else {
+            Rect::from_min_size(body.min, vec2(left_w, body.height()))
+        };
+        let side = (left.width() - 22.0).min(left.height() - 143.0).max(40.0);
+        let cx = left.center().x;
+        let art_top = left.top() + ((left.height() - side - 143.0) * 0.32).max(0.0);
+        let art = Rect::from_min_size(pos2(cx - side / 2.0, art_top), Vec2::splat(side));
+        widgets::paint_cover(ui, art, &track.thumbs, 12.0, 1.0);
+        let title = widgets::galley_wrapped(ui, &track.title, theme::bold(22.0), theme::text(), left.width() - 12.0, 2);
+        let title_y = art.bottom() + 9.0;
+        let title_height = title.size().y.min(49.0);
+        let title_clip = Rect::from_min_size(pos2(left.left(), title_y), vec2(left.width(), title_height));
+        // Cap long titles at two lines so the controls stay on screen.
+        ui.painter().with_clip_rect(title_clip).galley(pos2(cx - title.size().x / 2.0, title_y), title, theme::text());
+        let artist = widgets::galley(ui, &track.artist_line(), theme::regular(14.0), theme::text_dim(), left.width() - 12.0);
+        let artist_y = title_clip.bottom() + 3.0;
+        ui.painter().with_clip_rect(left).galley(pos2(cx - artist.size().x / 2.0, artist_y), artist, theme::text_dim());
+
+        let seek_bounds = Rect::from_center_size(pos2(cx, left.bottom() - 61.0), vec2(left.width() - 20.0, 21.0));
+        tv_seek(app, ui, seek_bounds, &track, now);
+        let row = Rect::from_center_size(pos2(cx, left.bottom() - 22.0), vec2(232.0, 44.0));
+        let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(row)
+            .layout(egui::Layout::left_to_right(egui::Align::Center)));
+        controls.spacing_mut().item_spacing.x = 8.0;
+        let shuffle = app.queue.shuffled();
+        if icon_button(&mut controls, icon::SHUFFLE, 19.0, crate::tr!("ui-shuffle"), shuffle).clicked() {
+            app.toggle_shuffle();
+        }
+        if icon_button(&mut controls, icon::SKIP_BACK, 20.0, crate::tr!("player-previous-song"), true).clicked() {
+            app.prev();
+        }
+        let playing = app.shows_pause_control();
+        let play = icon_button(&mut controls, if playing { icon::PAUSE } else { icon::PLAY }, 28.0,
+            if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, true);
+        android_tv::prefer(&play);
+        if play.clicked() {
+            app.actions.push(Action::TogglePlay);
+        }
+        if icon_button(&mut controls, icon::SKIP_FORWARD, 20.0, crate::tr!("player-next-song"), true).clicked() {
+            app.next();
+        }
+        let repeat = app.queue.repeat;
+        let repeat_label = match repeat {
+            Repeat::Off => crate::tr!("player-repeat-off"),
+            Repeat::All => crate::tr!("player-repeat-all"),
+            Repeat::One => crate::tr!("player-repeat-one"),
+        };
+        if icon_button(&mut controls, if repeat == Repeat::One { icon::REPEAT_1 } else { icon::REPEAT },
+            19.0, repeat_label, repeat != Repeat::Off).clicked() {
+            app.queue.repeat = match repeat { Repeat::Off => Repeat::All, Repeat::All => Repeat::One, Repeat::One => Repeat::Off };
+        }
+
+        let pane = body.with_min_x(body.left() + left_w + 34.0);
+        let mut content = ui.new_child(egui::UiBuilder::new().max_rect(pane));
+        content.set_clip_rect(pane);
+        android_tv::zone(ctx, Zone::Lyrics);
+        match app.np_tab {
+            NpTab::Lyrics if app.shown_video().is_some() => {
+                content.label(crate::tr!("player-video-lyrics"));
+                if widgets::pill(&mut content, crate::tr!("ui-song"), None, true).clicked() {
+                    app.actions.push(if track.has_video() { Action::ToggleVideo } else { Action::SongVideo(false) });
+                }
+            }
+            NpTab::Lyrics => lyrics_panel(app, &mut content, pane, now, false),
+            NpTab::UpNext => {
+                android_tv::zone(ctx, Zone::Queue);
+                super::shell::queue_list(app, &mut content, "tv-now-playing")
+            }
+            _ => {}
+        }
+        android_tv::zone(ctx, Zone::Other);
+    });
+}
+
+#[cfg(target_os = "android")]
+fn tv_seek(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model::Track, now: f64) {
+    let duration = app.audio.status.duration().map(|d| d.as_secs_f32())
+        .or(track.duration.map(|s| s as f32)).unwrap_or(0.0);
+    let position = app.audio.status.position_smooth().as_secs_f32().min(duration);
+    let line = rect.shrink2(vec2(44.0, 8.0));
+    let response = ui.interact(rect, ui.scope_id().with("tv-seek"), if duration > 0.0 { Sense::click() } else { Sense::hover() });
+    let delta = super::android_tv::slider_input(&response, crate::tr!("ui-seek"));
+    if delta != 0 {
+        app.seek_by_key(ui.ctx(), delta < 0, delta.abs() > 1);
+    } else if response.clicked() && duration > 0.0 && let Some(at) = response.interact_pointer_pos() {
+        app.actions.push(Action::Seek(((at.x - line.left()) / line.width()).clamp(0.0, 1.0) * duration));
+    }
+    let fill = egui::lerp(line.x_range(), if duration > 0.0 { position / duration } else { 0.0 });
+    ui.painter().rect_filled(line, 2.0, theme::glass(0.22));
+    ui.painter().rect_filled(line.with_max_x(fill), 2.0, theme::text());
+    let y = rect.center().y;
+    let font = theme::regular(12.0);
+    ui.painter().text(pos2(rect.left(), y), egui::Align2::LEFT_CENTER, super::fmt_time(position as u32), font.clone(), theme::text_dim());
+    ui.painter().text(pos2(rect.right(), y), egui::Align2::RIGHT_CENTER, super::fmt_time(duration as u32), font, theme::text_dim());
+    if app.playing() {
+        ui.ctx().request_repaint_after(Duration::from_secs_f64((1.0 - now.fract()).max(0.05)));
+    }
 }
 
 #[cfg(target_os = "android")]

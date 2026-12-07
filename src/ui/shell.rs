@@ -1246,23 +1246,53 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
 
 #[cfg(target_os = "android")]
 pub(super) fn tv_header(app: &mut App, ui: &mut Ui) {
-    ui.horizontal(|ui| {
-        let title = match app.page {
-            Page::Home => crate::tr!("settings-home"),
-            Page::Explore => crate::tr!("nav-explore"),
-            Page::Library(_) => crate::tr!("nav-library"),
-            Page::Search(_) => crate::tr!("nav-search"),
-            _ => "ytm-rs",
-        };
-        ui.label(egui::RichText::new(title).font(theme::bold(27.0)).color(theme::text()));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
-            account_button(app, ui, rect, response, 18.0);
-            if refresh_button(ui).clicked() {
-                app.refresh();
-            }
-        });
-    });
+    let title = match app.page {
+        Page::Home => crate::tr!("settings-home"),
+        Page::Explore => crate::tr!("nav-explore"),
+        Page::Library(_) => crate::tr!("nav-library"),
+        Page::Search(_) => crate::tr!("nav-search"),
+        _ => "ytm-rs",
+    };
+    let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
+    ui.painter().hline(row.x_range(), row.bottom(), egui::Stroke::new(1.0, theme::glass(0.12)));
+    let title_galley = widgets::galley(ui, title, theme::bold(24.0), theme::text(), row.width() * 0.30);
+    ui.painter().galley(pos2(row.left(), row.center().y - title_galley.size().y * 0.5), title_galley, theme::text());
+    let controls = Rect::from_min_max(pos2(row.left() + row.width() * 0.31, row.top()), row.max);
+    let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(controls)
+        .layout(egui::Layout::right_to_left(egui::Align::Center)));
+    controls.spacing_mut().item_spacing.x = 7.0;
+    let (rect, response) = controls.allocate_exact_size(Vec2::splat(36.0), Sense::click());
+    account_button(app, &mut controls, rect, response, 16.0);
+    if refresh_button(&mut controls).clicked() {
+        app.refresh();
+    }
+    let Some(track) = app.current().cloned() else { return };
+    let play = app.shows_pause_control();
+    if icon_button(&mut controls, icon::SKIP_FORWARD, 19.0, crate::tr!("player-next-song"), true).clicked() {
+        app.next();
+    }
+    if icon_button(&mut controls, if play { icon::PAUSE } else { icon::PLAY }, 24.0,
+        if play { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, true).clicked() {
+        app.actions.push(Action::TogglePlay);
+    }
+    if icon_button(&mut controls, icon::SKIP_BACK, 19.0, crate::tr!("player-previous-song"), true).clicked() {
+        app.prev();
+    }
+    let size = vec2(controls.available_width().max(0.0), 42.0);
+    if size.x < 90.0 { return; }
+    let (tile, _) = controls.allocate_exact_size(size, Sense::hover());
+    let response = named(controls.interact(tile, controls.scope_id().with("tv-now-playing"), Sense::click()),
+        crate::tr!("ui-now-playing"));
+    ui.painter().rect_filled(tile, 8.0, theme::glass(0.09));
+    let thumb = Rect::from_min_size(tile.min + vec2(5.0, 5.0), Vec2::splat(32.0));
+    widgets::paint_cover(ui, thumb, &track.thumbs, 5.0, 1.0);
+    let width = (tile.right() - thumb.right() - 16.0).max(1.0);
+    text_at(ui, pos2(thumb.right() + 8.0, tile.top() + 4.0), &track.title, theme::semibold(13.0), theme::text(), width);
+    text_at(ui, pos2(thumb.right() + 8.0, tile.top() + 22.0), &track.artist_line(), theme::regular(11.0), theme::text_dim(), width);
+    if response.clicked() {
+        app.np_tab = NpTab::Art;
+        app.actions.push(Action::OpenNowPlaying(true));
+    }
 }
 
 /// The account button: the picture, or the name's first letter, or a person when signed

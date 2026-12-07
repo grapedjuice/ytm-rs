@@ -1793,14 +1793,18 @@ async fn upload_artist(api: &Api, id: &str) -> anyhow::Result<ArtistPage> {
     Ok(page)
 }
 
-/// The songs after `token` on a page of your uploads, up to 20 pages more.
+/// The songs after `token` on a page of your uploads, every page of them.
 async fn more_uploads(api: &Api, mut token: Option<String>) -> anyhow::Result<Vec<Track>> {
     let mut tracks = Vec::new();
-    for _ in 0..20 {
-        let Some(t) = token.take() else { break };
+    while let Some(t) = token.take() {
         let v = api.call_signed_in("browse", json!({ "continuation": t })).await?;
         let more = &v["continuationContents"]["musicShelfContinuation"];
-        tracks.extend(upload_rows(more));
+        let rows = upload_rows(more);
+        // An empty page ends the list, as a playlist's does, so a token leading nowhere can't loop.
+        if rows.is_empty() {
+            break;
+        }
+        tracks.extend(rows);
         token = continuation(more);
     }
     Ok(tracks)
@@ -2265,6 +2269,109 @@ pub async fn save_collection(api: &Api, playlist_id: &str, save: bool) -> anyhow
     Ok(())
 }
 
+/// An album's playlist (`OLAK…`), which [`save_collection`] saves it by, from its page.
+pub async fn album_playlist(api: &Api, id: &str) -> anyhow::Result<String> {
+    let v = api.call("browse", json!({ "browseId": id }), false).await?;
+    parse_album(&v, id).and_then(|(a, _)| a.save_id).ok_or_else(|| anyhow::anyhow!("YouTube Music didn't name the album's playlist"))
+}
+
+/// A song's Save to library toggle, as its menu carries it: whether the song is saved, and
+/// the feedback tokens that save it and that remove it.
+#[derive(Clone, Debug, PartialEq)]
+struct LibraryToggle {
+    saved: bool,
+    add: String,
+    remove: String,
+}
+
+/// The toggles of the songs listed so far, by video id, for the account signed in now. A
+/// song whose menu carries none (an upload, an episode, anything signed out) can't be saved,
+/// and its menu offers no Save to library, as music.youtube.com's doesn't.
+static LIBRARY_TOGGLES: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, LibraryToggle>>> = std::sync::LazyLock::new(Default::default);
+
+fn library_toggles() -> std::sync::RwLockWriteGuard<'static, std::collections::HashMap<String, LibraryToggle>> {
+    LIBRARY_TOGGLES.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Whether the song is in the library, as the last list that showed it said; `None`: it
+/// can't be saved, or no list has shown it signed in.
+pub fn in_library(video_id: &str) -> Option<bool> {
+    LIBRARY_TOGGLES.read().unwrap_or_else(|e| e.into_inner()).get(video_id).map(|t| t.saved)
+}
+
+/// Forget every toggle: they're the account's, and another one (or none) is signed in.
+pub fn forget_library_toggles() {
+    library_toggles().clear();
+}
+
+/// Keep a song row's toggle, if its menu carries one. One without leaves what an earlier
+/// list said: a signed-out answer carries none.
+fn note_library_toggle(video_id: &str, menu: &Value) {
+    if let Some(t) = parse_library_toggle(menu) {
+        library_toggles().insert(video_id.to_owned(), t);
+    }
+}
+
+/// A song menu's Save to library toggle. YouTube Music marks it with a bookmark now
+/// (`BOOKMARK_BORDER`, `isToggled` when saved; or `BOOKMARK`: saved, the default action
+/// removes it); older answers with `LIBRARY_ADD` and `LIBRARY_SAVED`/`LIBRARY_REMOVE`.
+fn parse_library_toggle(menu: &Value) -> Option<LibraryToggle> {
+    arr(&menu["menuRenderer"]["items"]).iter().find_map(|i| {
+        let t = &i["toggleMenuServiceItemRenderer"];
+        let token = |endpoint: &str| t[endpoint]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned);
+        let (default, toggled) = (token("defaultServiceEndpoint")?, token("toggledServiceEndpoint")?);
+        let saved = match t["defaultIcon"]["iconType"].as_str()? {
+            // The default icon stays the Save one; `isToggled` says it's saved.
+            "BOOKMARK_BORDER" | "LIBRARY_ADD" => t["isToggled"] == true,
+            // The default action is Remove.
+            "BOOKMARK" | "LIBRARY_SAVED" | "LIBRARY_REMOVE" => return Some(LibraryToggle { saved: true, add: toggled, remove: default }),
+            _ => return None,
+        };
+        Some(LibraryToggle { saved, add: default, remove: toggled })
+    })
+}
+
+/// Save a song to the library (Library › Songs), or remove it, by the toggle its row's menu
+/// carried. Already as asked: nothing to do.
+pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<()> {
+    let known = LIBRARY_TOGGLES.read().unwrap_or_else(|e| e.into_inner()).get(video_id).cloned();
+    let toggle = match known {
+        Some(t) => t,
+        // Not listed signed in yet (a song from before a restart): its menu in the player.
+        None => {
+            let body = json!({"videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true});
+            let v = api.call_signed_in("next", body).await?;
+            panel_menus(&v)
+                .find_map(|(id, menu)| (id == video_id).then(|| parse_library_toggle(menu)).flatten())
+                .ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Save to library for this song"))?
+        }
+    };
+    if toggle.saved != save {
+        let token = if save { &toggle.add } else { &toggle.remove };
+        let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
+        anyhow::ensure!(v["feedbackResponses"][0]["isProcessed"] == true, "YouTube Music didn't take the change");
+    }
+    // Only a toggle still kept: signing out or switching channel meanwhile forgot them all.
+    if let Some(t) = library_toggles().get_mut(video_id) {
+        t.saved = save;
+    }
+    Ok(())
+}
+
+/// Each song in a `next` answer's panel, with its menu: the song itself and, on Premium,
+/// the other version paired with it.
+fn panel_menus(v: &Value) -> impl Iterator<Item = (&str, &Value)> {
+    let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
+        ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
+    arr(&panel["contents"])
+        .iter()
+        .flat_map(|i| {
+            let w = &i["playlistPanelVideoWrapperRenderer"];
+            std::iter::once(&i["playlistPanelVideoRenderer"]).chain([&w["primaryRenderer"]["playlistPanelVideoRenderer"]]).chain(arr(&w["counterpart"]).iter().map(half))
+        })
+        .filter_map(|r| Some((r["videoId"].as_str()?, &r["menu"])))
+}
+
 /// A playlist's collaboration settings, as music.youtube.com's Collaborate panel shows
 /// them. YouTube adds collaborators by invite link only: whoever opens the link while
 /// "Allow new collaborators" is on can add songs.
@@ -2447,6 +2554,9 @@ fn two_row(r: &Value) -> Option<Card> {
     } else {
         target(nav)?
     };
+    if let Target::Song(t) = &target {
+        note_library_toggle(&t.id, &r["menu"]);
+    }
     let round = matches!(target, Target::Artist(_));
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
     Some(Card { title, subtitle, thumbs, target, round, links: artist_links(&r["subtitle"]), album })
@@ -2618,8 +2728,12 @@ fn list_item(r: &Value) -> Option<Track> {
                 }
             }
             match kind {
-                Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL") if !artists.iter().any(|a| a.name == name) => {
-                    artists.push(Link { name: name.to_owned(), id })
+                Some("MUSIC_PAGE_TYPE_ARTIST" | "MUSIC_PAGE_TYPE_USER_CHANNEL") => {
+                    if let Some(known) = artists.iter_mut().find(|artist| artist.name == name && artist.id.is_none()) {
+                        known.id = id;
+                    } else if !artists.iter().any(|artist| artist.name == name && artist.id == id) {
+                        artists.push(Link { name: name.to_owned(), id });
+                    }
                 }
                 Some("MUSIC_PAGE_TYPE_ALBUM") => album = Some(Link { name: name.to_owned(), id }),
                 // Search rows put the length in the text ("Artist • Album • 3:22").
@@ -2640,6 +2754,7 @@ fn list_item(r: &Value) -> Option<Track> {
     }
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
+    note_library_toggle(&id, &r["menu"]);
     Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
 }
 
@@ -2670,6 +2785,7 @@ fn panel_item(r: &Value) -> Option<Track> {
     let album = runs(byline)
         .find(|run| page_type(run) == Some("MUSIC_PAGE_TYPE_ALBUM"))
         .map(|run| Link { name: run["text"].as_str().unwrap_or_default().to_owned(), id: browse_id(run) });
+    note_library_toggle(&id, &r["menu"]);
     Some(Track {
         id,
         title,
@@ -3531,6 +3647,31 @@ mod tests {
         }}})
     }
 
+    #[test]
+    fn album_track_keeps_each_artist_profile() {
+        let mut page = album_page(&[("song", "Collaboration", "MUSIC_VIDEO_TYPE_ATV")]);
+        let track = &mut page["contents"]["twoColumnBrowseResultsRenderer"]["secondaryContents"]
+            ["sectionListRenderer"]["contents"][0]["musicShelfRenderer"]["contents"][0]
+            ["musicResponsiveListItemRenderer"];
+        let column = |runs: Value| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+        let artist = |name: &str, id: &str| json!({
+            "text": name,
+            "navigationEndpoint": {"browseEndpoint": {
+                "browseId": id,
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}
+            }}
+        });
+        let columns = track["flexColumns"].as_array_mut().unwrap();
+        columns.push(column(json!([artist("Lead", "UC_lead"), {"text": " & "}, {"text": "Guest"}])));
+        columns.push(column(json!([artist("Guest", "UC_guest")])));
+
+        let (album, _) = parse_album(&page, "MPREb_test").unwrap();
+        let profiles: Vec<_> = album.tracks[0].artists.iter()
+            .map(|artist| (artist.name.as_str(), artist.id.as_deref()))
+            .collect();
+        assert_eq!(profiles, [("Lead", Some("UC_lead")), ("Guest", Some("UC_guest"))]);
+    }
+
     /// The Android VR client's album queue (trimmed from a real answer, November 2026).
     fn vr_album(title: &str, songs: &[(&str, &str, &str)]) -> Value {
         let contents: Vec<Value> = songs
@@ -4263,6 +4404,48 @@ mod tests {
             ["musicQueueRenderer"]["content"]["playlistPanelRenderer"]["contents"][0]["playlistPanelVideoWrapperRenderer"]["counterpart"][0];
         pair.as_object_mut().unwrap().remove("segmentMap");
         assert_eq!(parse_paired_video(&bare, "raBobo3GZYA").map(|m| m.offset_ms), Some(0));
+    }
+
+    #[test]
+    fn a_songs_library_toggle_is_read_from_its_menu() {
+        let menu = |icon: &str, toggled: bool| {
+            json!({"menuRenderer": {"items": [
+                {"menuServiceItemRenderer": {"icon": {"iconType": "ADD_TO_REMOTE_QUEUE"}}},
+                {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": icon}, "isToggled": toggled,
+                    "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "default"}},
+                    "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "toggled"}}}},
+            ]}})
+        };
+        let toggle = |saved: bool, add: &str, remove: &str| Some(LibraryToggle { saved, add: add.into(), remove: remove.into() });
+        // As YouTube Music answers now: the bookmark, toggled when saved.
+        assert_eq!(parse_library_toggle(&menu("BOOKMARK_BORDER", false)), toggle(false, "default", "toggled"));
+        assert_eq!(parse_library_toggle(&menu("BOOKMARK_BORDER", true)), toggle(true, "default", "toggled"));
+        assert_eq!(parse_library_toggle(&menu("BOOKMARK", false)), toggle(true, "toggled", "default"));
+        // As it answered before.
+        assert_eq!(parse_library_toggle(&menu("LIBRARY_ADD", false)), toggle(false, "default", "toggled"));
+        assert_eq!(parse_library_toggle(&menu("LIBRARY_SAVED", false)), toggle(true, "toggled", "default"));
+        // Another toggle (Pin to Listen again), or none: the song can't be saved.
+        assert_eq!(parse_library_toggle(&menu("KEEP", false)), None);
+        assert_eq!(parse_library_toggle(&json!({"menuRenderer": {"items": []}})), None);
+    }
+
+    #[test]
+    fn a_song_rows_toggle_is_kept_by_its_id() {
+        let row = json!({
+            "flexColumns": [{"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Song"}]}}}],
+            "playlistItemData": {"videoId": "togglerow01"},
+            "menu": {"menuRenderer": {"items": [{"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "BOOKMARK_BORDER"}, "isToggled": true,
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "a"}},
+                "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "r"}}}}]}},
+        });
+        assert!(list_item(&row).is_some());
+        assert_eq!(in_library("togglerow01"), Some(true));
+        // A row of the same song signed out (no toggle) leaves it.
+        let mut signed_out = row.clone();
+        signed_out["menu"] = json!({"menuRenderer": {"items": []}});
+        list_item(&signed_out);
+        assert_eq!(in_library("togglerow01"), Some(true));
+        assert_eq!(in_library("nevershown01"), None);
     }
 
     #[test]

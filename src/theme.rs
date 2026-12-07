@@ -266,7 +266,7 @@ pub fn open_in_editor(path: &std::path::Path) {
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg("-t").arg(path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = std::process::Command::new("xdg-open").arg(path).spawn();
+    let cmd = crate::open::url(path);
     if let Err(e) = cmd {
         log::warn!("theme file: couldn't open {}: {e}", path.display());
     }

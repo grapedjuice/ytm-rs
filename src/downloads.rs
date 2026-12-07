@@ -418,7 +418,7 @@ pub fn open_dir(dir: &Path) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    let _ = crate::open::url(dir);
 }
 
 /// Open the song's folder in Explorer with the file selected.
@@ -444,7 +444,7 @@ pub fn show_file(path: &Path) {
             .output()
             .is_ok_and(|o| o.status.success());
         if !shown && let Some(dir) = path.parent() {
-            let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+            let _ = crate::open::url(dir);
         }
     }
 }
@@ -1058,7 +1058,7 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         std::fs::write(&part, &audio)?;
     }
     std::fs::rename(&part, &path)?;
-    drop(_writing);
+    // Still holding the write lock: a delete can't take the file away before its entry is in.
     {
         let mut st = STATE.write().unwrap();
         // Saved again, it stays the song version of the videos it was already.
@@ -1073,8 +1073,46 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         st.saved.push(t.id.clone());
         st.relink();
     }
+    drop(_writing);
     write_index();
     Ok(path)
+}
+
+/// Take a downloaded song off disk: its file, its lyrics, and its place in the index.
+/// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
+pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let (path, shared) = {
+        let st = STATE.read().unwrap();
+        let Some(path) = st.index.get(video_id).map(|e| e.path.clone()) else {
+            return Ok(None);
+        };
+        let shared = st.index.iter().any(|(id, e)| id != video_id && e.path == path);
+        (path, shared)
+    };
+    // Another song's file now has this name (this one's was moved away, and that one saved
+    // in its place): only the entry goes.
+    if !shared {
+        match std::fs::remove_file(&path) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    if let Some(l) = lyrics_file(video_id) {
+        let _ = std::fs::remove_file(l);
+    }
+    // Still holding the write lock: a save of this song can't land between the file going
+    // and its entry going, and be left out of the index.
+    {
+        let mut st = STATE.write().unwrap();
+        st.index.remove(video_id);
+        st.gone.remove(video_id);
+        st.relink();
+    }
+    drop(_writing);
+    write_index();
+    Ok(Some(path))
 }
 
 /// "Artists - Title", safe as a Windows file name.
@@ -1466,6 +1504,21 @@ mod tests {
             assert!(playback_file(&vc.id, allow_song, false).is_some_and(|f| f.song.is_none()));
         }
         assert!(open(&vc.id).is_some());
+
+        // Deleted, a song goes off disk, out of the index and out of the lists.
+        assert_eq!(delete("b").unwrap(), Some(b.clone()));
+        assert!(!b.exists());
+        assert_eq!(path("b"), None);
+        assert!(!is_listed(&song("b", "Same")));
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert!(!written.contains_key("b") && written.contains_key("a"));
+        // Nothing left to delete the second time.
+        assert_eq!(delete("b").unwrap(), None);
+        // An entry whose file name another song's file now has: the entry goes, the file stays.
+        let a = STATE.read().unwrap().index["a"].clone();
+        STATE.write().unwrap().index.insert("moved".into(), a.clone());
+        assert_eq!(delete("moved").unwrap(), Some(a.path.clone()));
+        assert!(a.path.exists() && path("a").is_some() && path("moved").is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

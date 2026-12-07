@@ -42,6 +42,9 @@ use windows_sys::Win32::UI::Input::Touch::{
     TOUCHINPUT,
 };
 use windows_sys::Win32::UI::Input::{RAWINPUT, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE};
+use windows_sys::Win32::UI::Shell::{
+    SHAppBarMessage, ABE_BOTTOM, ABE_LEFT, ABE_RIGHT, ABE_TOP, ABM_GETAUTOHIDEBAREX, APPBARDATA,
+};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect, GetCursorPos,
     GetMenu, KillTimer, LoadCursorW, MsgWaitForMultipleObjectsEx, PeekMessageW, PostMessageW,
@@ -910,6 +913,36 @@ static THREAD_EVENT_TARGET_WINDOW_CLASS: Lazy<Vec<u16>> =
 /// broadcasts this message to all top-level windows <https://docs.microsoft.com/en-us/windows/win32/shell/taskbar#taskbar-creation-notification>
 pub(crate) static TASKBAR_CREATED: LazyMessageId = LazyMessageId::new("TaskbarCreated\0");
 
+// ytm-rs: how far a maximized window stays off an edge that holds an auto-hide taskbar,
+// in physical pixels. The cursor reaches the taskbar's strip there and it slides up.
+const AUTOHIDE_TASKBAR_GAP: i32 = 2;
+
+// ytm-rs: pulls each edge of `rect` that meets an auto-hide taskbar on `monitor` back
+// by `AUTOHIDE_TASKBAR_GAP`. A docked taskbar already sits outside the work area.
+fn leave_room_for_autohide_taskbars(rect: &mut RECT, monitor: RECT) {
+    let autohide_on = |edge: u32| {
+        let mut data = APPBARDATA {
+            cbSize: mem::size_of::<APPBARDATA>() as u32,
+            uEdge: edge,
+            rc: monitor,
+            ..unsafe { mem::zeroed() }
+        };
+        unsafe { SHAppBarMessage(ABM_GETAUTOHIDEBAREX, &mut data) != 0 }
+    };
+    if rect.top == monitor.top && autohide_on(ABE_TOP) {
+        rect.top += AUTOHIDE_TASKBAR_GAP;
+    }
+    if rect.bottom == monitor.bottom && autohide_on(ABE_BOTTOM) {
+        rect.bottom -= AUTOHIDE_TASKBAR_GAP;
+    }
+    if rect.left == monitor.left && autohide_on(ABE_LEFT) {
+        rect.left += AUTOHIDE_TASKBAR_GAP;
+    }
+    if rect.right == monitor.right && autohide_on(ABE_RIGHT) {
+        rect.right -= AUTOHIDE_TASKBAR_GAP;
+    }
+}
+
 // ytm-rs: true while inside Windows' modal size/move loop (WM_ENTERSIZEMOVE..WM_EXITSIZEMOVE).
 // Assumes one winit window per process. Suppresses raw mouse motion events that would
 // otherwise ask egui/eframe to repaint on every mouse poll during a move or resize.
@@ -1191,6 +1224,13 @@ unsafe fn public_window_callback_inner(
                 let monitor = unsafe { MonitorFromRect(&params.rgrc[0], MONITOR_DEFAULTTONULL) };
                 if let Ok(monitor_info) = monitor::get_monitor_info(monitor) {
                     params.rgrc[0] = monitor_info.monitorInfo.rcWork;
+                    // ytm-rs: an auto-hide taskbar leaves the work area the whole monitor.
+                    // A window that covers it reads to Windows as full screen, and the
+                    // taskbar no longer slides up when the cursor reaches its edge.
+                    leave_room_for_autohide_taskbars(
+                        &mut params.rgrc[0],
+                        monitor_info.monitorInfo.rcMonitor,
+                    );
                 }
             } else if window_flags.contains(WindowFlags::MARKER_UNDECORATED_SHADOW) {
                 // Extend the client area to cover the whole non-client area.

@@ -254,18 +254,18 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// The one `--extractor-args` value, if any: builds older than 2026.11.23 default to a
-/// player script they can't solve, so they're asked for the `tv` one. Newer builds pick
-/// it themselves, and 2026.12.06 fails a signed-in song it's forced on
-/// (`KeyError('tv')`). Kept in a single value, as that's what yt-dlp merges.
-fn extractor_args(format: Format, version: Option<&str>) -> Option<String> {
+/// The one `--extractor-args` value: builds older than 2026.11.23 default to a player
+/// script they can't solve, so they're asked for the `tv` one. Newer builds choose a
+/// solvable one themselves (2026.12.06 picks `tv` or `tcl` by the player), and forcing
+/// `tv` fails a signed-in song there (`KeyError('tv')`); they get an empty variant, which
+/// means their default, even if a yt-dlp config file asks for another. Kept in a single
+/// value, as that's what yt-dlp merges.
+fn extractor_args(format: Format, version: Option<&str>) -> String {
     // Versions are dates (`2026.11.23`, nightlies add a time), so they sort as text.
-    let tv = version.is_some_and(|v| v < "2026.11.23");
-    match (format, tv) {
-        (Format::File, false) => None,
-        (Format::File, true) => Some("youtube:player_js_variant=tv".to_owned()),
-        (Format::SafariHls, false) => Some("youtube:player_client=web_safari".to_owned()),
-        (Format::SafariHls, true) => Some("youtube:player_client=web_safari;player_js_variant=tv".to_owned()),
+    let variant = if version.is_some_and(|v| v < "2026.11.23") { "tv" } else { "" };
+    match format {
+        Format::File => format!("youtube:player_js_variant={variant}"),
+        Format::SafariHls => format!("youtube:player_client=web_safari;player_js_variant={variant}"),
     }
 }
 
@@ -316,9 +316,7 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
             format!("{hls}[language_preference>=10]/{hls}[language_preference>0]/{hls}")
         }
     };
-    if let Some(args) = extractor_args(format, version) {
-        cmd.args(["--extractor-args", &args]);
-    }
+    cmd.args(["--extractor-args", &extractor_args(format, version)]);
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
     cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
@@ -477,12 +475,12 @@ mod tests {
     #[test]
     fn only_older_builds_are_asked_for_the_tv_player_script() {
         for old in [Some("2026.11.22"), Some("2025.10.22.234019")] {
-            assert_eq!(extractor_args(Format::File, old).as_deref(), Some("youtube:player_js_variant=tv"));
-            assert_eq!(extractor_args(Format::SafariHls, old).as_deref(), Some("youtube:player_client=web_safari;player_js_variant=tv"));
+            assert_eq!(extractor_args(Format::File, old), "youtube:player_js_variant=tv");
+            assert_eq!(extractor_args(Format::SafariHls, old), "youtube:player_client=web_safari;player_js_variant=tv");
         }
         for new in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), None] {
-            assert_eq!(extractor_args(Format::File, new), None);
-            assert_eq!(extractor_args(Format::SafariHls, new).as_deref(), Some("youtube:player_client=web_safari"));
+            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=");
+            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=");
         }
     }
 

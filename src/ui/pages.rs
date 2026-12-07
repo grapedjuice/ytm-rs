@@ -3939,6 +3939,10 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
             ui.ctx().copy_text(version);
             app.toast(tr!("settings-version-copied"));
         }
+        if super::tv_layout(ui.ctx().content_rect()) {
+            divider(ui);
+            setting_row(ui, tr!("settings-tv-made-by"), Some(tr!("settings-tv-upstream-credit")), |_| {});
+        }
         divider(ui);
         setting_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), |ui| {
             if pill(ui, tr!("settings-open"), Some(icon::FOLDER_OPEN), false).clicked() {

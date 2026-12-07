@@ -293,6 +293,22 @@ impl Cfg {
         self.target_ratio = 0.5;
     }
 
+    /// Preserve timing, scale and opacity while avoiding raster masks on low-end TV GPUs.
+    fn reduce_tv_effects(&mut self) {
+        for [_, blur] in self.past.iter_mut().chain(&mut self.upcoming)
+            .chain(&mut self.past_lines).chain(&mut self.upcoming_lines)
+        {
+            *blur = 0.0;
+        }
+        self.blur_from = None;
+        self.active_glow = None;
+        self.hover_glow = None;
+        self.glow_alpha = 0.0;
+        self.long_glow_alpha = 0.0;
+        self.word_shadow = None;
+        self.inst_glow = 0.0;
+    }
+
     /// `width`: the lyrics panel; `viewport`: the window (the theme's media queries).
     #[allow(clippy::too_many_arguments)]
     fn new(s: &LyricStyle, accent: Color32, width: f32, viewport: f32, viewport_h: f32, centered: bool, own: Own, fullscreen: bool) -> Self {
@@ -1234,6 +1250,7 @@ struct CfgKey {
     centered: bool,
     fullscreen: bool,
     soft: bool,
+    tv: bool,
     fonts: u32,
 }
 
@@ -1342,7 +1359,9 @@ impl View {
             self.glow.lines.clear();
         }
         self.atlas_fill = fill;
-        let (viewport, viewport_h) = (ctx.content_rect().width(), ctx.content_rect().height());
+        let screen = ctx.content_rect();
+        let (viewport, viewport_h) = (screen.width(), screen.height());
+        let tv = super::tv_layout(screen);
         let cfg_key = CfgKey {
             style: std::ptr::from_ref(f.style) as usize,
             accent: f.accent,
@@ -1356,6 +1375,7 @@ impl View {
             centered: f.centered,
             fullscreen: f.fullscreen,
             soft: f.soft,
+            tv,
             fonts: theme::fonts_generation(),
         };
         let cfg = match &self.cfg {
@@ -1364,6 +1384,9 @@ impl View {
                 let mut soft = Cfg::new(f.style, f.accent, rect.width(), viewport, viewport_h, f.centered, f.own, f.fullscreen);
                 if f.soft {
                     soft.soften_neighbors();
+                }
+                if tv {
+                    soft.reduce_tv_effects();
                 }
                 let cfg = Arc::new(soft);
                 self.cfg = Some((cfg_key, theme::font_choice(), cfg.clone()));
@@ -2798,7 +2821,8 @@ fn paint_words(
         };
         let mut m = Mesh::with_texture(TextureId::default());
         let color = theme::with_alpha(tints.0, look.opacity * opacity);
-        let mut screen_quads = Vec::with_capacity(quads.len());
+        let needs_glow = look.glow > 0.05 && look.glow_alpha >= GLOW_INVISIBLE && !dev_off("glow");
+        let mut screen_quads = if needs_glow { Vec::with_capacity(quads.len()) } else { Vec::new() };
         for q in &quads {
             let r = xf.rect(q.rect);
             let (alpha, cuts) = lit_gradient(&r, q.letter, q.letters, word_box, &look, w.letters, w.rtl);
@@ -2822,9 +2846,11 @@ fn paint_words(
                     push_quad(&mut m, r, q.uv, theme::with_alpha(*stop, look.opacity * opacity), &band, &[lo, (lo + hi) / 2.0, hi]);
                 }
             }
-            screen_quads.push((r, q.uv, q.letter, q.letters, 1.0));
+            if needs_glow {
+                screen_quads.push((r, q.uv, q.letter, q.letters, 1.0));
+            }
         }
-        if look.glow > 0.05 && look.glow_alpha >= GLOW_INVISIBLE && !dev_off("glow") {
+        if needs_glow {
             glow.push(GlowJob {
                 key: (key.0, key.1, key.2, wi as u32),
                 quads: screen_quads,

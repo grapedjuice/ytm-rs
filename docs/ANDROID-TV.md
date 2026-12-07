@@ -22,7 +22,8 @@ independent package ID and app data.
   value, and Select or Back exits adjustment mode.
 - The player bar keeps the main playback, Lyrics, and Queue controls. Artist and
   album text in the bar remains readable and does not take D-pad focus.
-- TV Lyrics uses a static tint to keep synchronized text and word highlighting
+- TV Now Playing uses a static tint and artwork. Lyrics omits the layered blur
+  and glow masks on TV to keep synchronized text and word highlighting
   responsive. On the Croma, a short graphics trace of **Tu Chahiye** measured
   roughly 8 frames per second before the change and 52 after it. This is a
   device and song sample, not a guaranteed rate for every theme.

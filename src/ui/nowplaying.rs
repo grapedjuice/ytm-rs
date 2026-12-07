@@ -308,17 +308,17 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let b = &look.background;
     let ctx = ui.ctx().clone();
     let painter = ui.painter_at(clip);
-    if app.np_tab == NpTab::Lyrics && super::tv_layout(ctx.content_rect()) {
-        // The full-screen warp pass stalls buffer submission on low-end TV GPUs.
-        // Keep the theme and cover tint with a single gradient underneath the lyrics.
-        let base = Color32::BLACK;
-        let strength = if app.flat_bg { 0.0 } else { 0.18 * app.bg_brightness.clamp(0.0, 1.0) };
-        let tint = if app.flat_bg {
-            super::shell::base_color(app)
+    if super::tv_layout(ctx.content_rect()) && app.shown_video().is_none() {
+        // Sampled on the Croma: the fullscreen warp pass stalls buffer submission.
+        // Every tab uses this backdrop, so keep the same budget in Up Next and Art.
+        if app.flat_bg {
+            painter.rect_filled(rect, 0.0, super::shell::base_color(app));
         } else {
-            theme::lerp_color(base, app.accent_color(), strength)
-        };
-        super::shell::vgradient(&painter, rect, tint, theme::lerp_color(base, tint, 0.25));
+            let base = Color32::BLACK;
+            let strength = 0.18 * app.bg_brightness.clamp(0.0, 1.0);
+            let tint = theme::lerp_color(base, app.accent_color(), strength);
+            super::shell::vgradient(&painter, rect, tint, theme::lerp_color(base, tint, 0.25));
+        }
         return;
     }
     let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
@@ -2174,7 +2174,8 @@ impl CoverClip {
 /// The animated cover's latest frame, and how far it has faded in. Keeps the clip in step
 /// with the song.
 fn cover_clip(app: &mut App, ctx: &egui::Context, track: &crate::model::Track, px: u32, now: f64) -> Option<(egui::TextureHandle, f32)> {
-    if !app.animated_covers {
+    // Keep album art static on TV; the separate music video player is unaffected.
+    if !app.animated_covers || super::tv_layout(ctx.content_rect()) {
         app.drop_cover_clip(now);
         return None;
     }
@@ -2420,7 +2421,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
     };
     let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
     let fullscreen = app.fullscreen;
-    let glass_chip = app.look().app.glass.instrumental;
+    let glass_chip = if super::tv_layout(ui.ctx().content_rect()) { None } else { app.look().app.glass.instrumental };
     let quick_scroll = app.quick_lyric_scroll;
     let frame = karaoke::Frame { lyrics, key, roman, trans, t, playing, now, rect, style, accent, centered, own, fullscreen, glass_chip, quick_scroll, soft: false };
     // The view lives in `app`; the frame borrows `app` for decorations, so swap it out.

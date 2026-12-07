@@ -572,6 +572,7 @@ settings-whats-new-in = What's new in { $version }
 settings-about-tagline = A fast, native YouTube Music client.
 settings-tv-made-by = Made by Airious
 settings-tv-upstream-credit = Android TV edition based on ytm-rs by grapedjuice and the Android port by chrisdacostta.
+settings-downloads-android-export = To save a copy outside the app, open a downloaded song's menu and select Export to Files.
 settings-copy = Copy
 settings-copy-version-tip = Double-click to copy the version
 settings-version-copied = Version copied

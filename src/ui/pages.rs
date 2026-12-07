@@ -2785,7 +2785,9 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-downloads"), None, Some(tr!("settings-downloads-note")), |ui| {
         // Android keeps them in the app's own storage; a song's menu exports a copy.
         #[cfg(target_os = "android")]
-        ui.label("To save a copy outside the app, open a downloaded song's menu and tap Export to Files.");
+        if !filtering() {
+            ui.label(tr!("settings-downloads-android-export"));
+        }
         #[cfg(not(target_os = "android"))]
         {
             let folder = crate::downloads::folder().display().to_string();

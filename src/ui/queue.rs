@@ -24,6 +24,39 @@ pub struct Row {
     pub set_id: String,
 }
 
+/// The song list a queue was started from, so a click on the song playing in another
+/// list plays it again from there rather than pausing it.
+#[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum QueueList {
+    Album(String),
+    Playlist(String),
+    Artist(String),
+    History,
+    Uploads,
+    Downloads,
+    /// A playlist kept downloaded, on the Downloads tab.
+    Offline(String),
+}
+
+impl QueueList {
+    pub fn of(target: &crate::model::Target) -> Option<Self> {
+        use crate::model::Target;
+        match target {
+            Target::Album(id) => Some(Self::Album(id.clone())),
+            Target::Playlist(id) => Some(Self::Playlist(id.clone())),
+            Target::Artist(id) => Some(Self::Artist(id.clone())),
+            Target::Song(_) => None,
+        }
+    }
+}
+
+/// Whether a click on the song playing, in the list `page` shows (`None`: not a list),
+/// pauses or resumes it: the queue plays from that list, and the song playing is one of
+/// it rather than one that joined after (`elsewhere`). Otherwise it plays again from there.
+pub fn pauses_in(page: Option<&QueueList>, queue: Option<&QueueList>, elsewhere: bool) -> bool {
+    page.is_none_or(|p| !elsewhere && queue == Some(p))
+}
+
 impl Entry {
     pub fn new(track: Track, jam: Option<JamEntry>) -> Self {
         Self { track, jam: jam.map(Arc::new), row: None }
@@ -664,7 +697,27 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Queue, QueueFill, Repeat, Track};
+    use super::{Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
+
+    #[test]
+    fn pauses_in_matches_list_and_elsewhere() {
+        let a = QueueList::Playlist("A".into());
+        let b = QueueList::Playlist("B".into());
+        assert!(pauses_in(None, None, false));
+        assert!(pauses_in(Some(&a), Some(&a), false));
+        assert!(!pauses_in(Some(&a), Some(&a), true));
+        assert!(!pauses_in(Some(&b), Some(&a), false));
+        assert!(!pauses_in(Some(&a), None, false));
+    }
+
+    #[test]
+    fn queue_list_serde_round_trip() {
+        for item in [QueueList::Playlist("PL1".into()), QueueList::History] {
+            let json = serde_json::to_string(&item).unwrap();
+            let back: QueueList = serde_json::from_str(&json).unwrap();
+            assert_eq!(back, item);
+        }
+    }
 
     #[test]
     fn autoplay_and_added_songs_arent_what_the_queue_was_started_from() {

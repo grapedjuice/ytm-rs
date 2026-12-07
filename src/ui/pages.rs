@@ -89,6 +89,7 @@ pub(super) struct Rows {
     accent: Color32,
     now: f64,
     hide_explicit: bool,
+    replays: bool,
 }
 
 impl Rows {
@@ -99,7 +100,14 @@ impl Rows {
             accent: app.accent_color(),
             now,
             hide_explicit: app.hide_explicit,
+            replays: app.click_replays(),
         }
+    }
+
+    /// Rows a click doesn't play from as a list (the queue, Related): the song playing keeps its bars.
+    pub(super) fn without_replay(mut self) -> Self {
+        self.replays = false;
+        self
     }
 
     /// `t` is listed: it isn't an explicit song while those are hidden.
@@ -123,6 +131,7 @@ impl Rows {
             remove: None,
             queue_remove: None,
             album_artists: false,
+            replays: self.replays && self.current.is(&t.id),
         }
     }
 }
@@ -1296,6 +1305,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
                     play_pill(ui, acts, &target, tracks, find, page);
+                    // Played partway and left for something else: on from the song it got
+                    // to. Not from its first, which is Play's.
+                    if !is_album
+                        && widgets::active_state(ui, &target).is_none()
+                        && let Some(i) = app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0)
+                        && pill(ui, crate::tr!("ui-resume"), Some(icon::HISTORY), false).on_hover_text(tr!("ui-resume-from", title = tracks[i].title.as_str())).clicked()
+                    {
+                        acts.push(Action::Play(tracks.clone(), i));
+                    }
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         acts.push(Action::Shuffle(tracks.clone()));
                     }

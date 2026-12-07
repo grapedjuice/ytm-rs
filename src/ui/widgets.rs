@@ -22,6 +22,14 @@ pub fn named(resp: Response, name: &str) -> Response {
     resp
 }
 
+/// A pointer action that should not interrupt D-pad traversal in TV Lyrics.
+pub(super) fn named_metadata(resp: Response, name: &str) -> Response {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    #[cfg(target_os = "android")]
+    super::android_tv::register_metadata(&resp, name);
+    resp
+}
+
 /// Single-line text truncated with an ellipsis to `width`. Right-to-left text is put in
 /// display order (`bidi`), and cut at its end (the left) when it doesn't fit.
 pub fn galley(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32) -> std::sync::Arc<egui::Galley> {
@@ -385,7 +393,7 @@ pub fn linked_text(
         }
         let r = Rect::from_min_max(pos2(pos.x + x0, rect.top()), pos2(pos.x + x1, rect.bottom()));
         let resp = ui.interact(r, ui.scope_id().with(("artist-link", text, i, pos.x as i32, pos.y as i32)), Sense::click());
-        let resp = named(resp, &l.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = named_metadata(resp, &l.name).on_hover_cursor(egui::CursorIcon::PointingHand);
         if resp.hovered() {
             ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color));
         }

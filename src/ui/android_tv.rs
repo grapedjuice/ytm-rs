@@ -26,11 +26,13 @@ struct Target {
     rect: Rect,
     layer: LayerId,
     label: String,
+    lyric_line: bool,
 }
 
 #[derive(Clone, Default)]
 struct FocusMap {
     active: bool,
+    lyrics: bool,
     scope: u64,
     focused: Option<Id>,
     targets: Vec<Target>,
@@ -103,6 +105,7 @@ pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
     ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
         map.active = active;
+        map.lyrics = app.np_open && app.np_tab == NpTab::Lyrics;
         if active {
             switch_scope(map, next_scope);
             map.building.clear();
@@ -121,7 +124,7 @@ fn overlap_ratio(a: Rect, b: Rect) -> f32 {
     (intersection.width().max(0.0) * intersection.height().max(0.0)) / smaller
 }
 
-fn score(from: &Target, to: &Target, direction: Direction) -> Option<(bool, bool, f32)> {
+fn score(from: &Target, to: &Target, direction: Direction) -> Option<(bool, bool, bool, f32)> {
     if from.id == to.id || overlap_ratio(from.rect, to.rect) > 0.92 {
         return None;
     }
@@ -146,7 +149,8 @@ fn score(from: &Target, to: &Target, direction: Direction) -> Option<(bool, bool
     };
     // Prefer overlapping rows or columns before comparing distance. A short diagonal
     // should not pull focus out of a row. Within a row prefer the current layer.
-    Some((cross > 0.0, from.layer != to.layer, main + cross * 2.4))
+    let outside_lyrics = from.lyric_line && !to.lyric_line && matches!(direction, Direction::Up | Direction::Down);
+    Some((outside_lyrics, cross > 0.0, from.layer != to.layer, main + cross * 2.4))
 }
 
 fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) -> Option<Id> {
@@ -154,7 +158,7 @@ fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) ->
     targets
         .iter()
         .filter_map(|target| score(from, target, direction).map(|cost| (cost, target.id)))
-        .min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.total_cmp(&b.0.2)))
+        .min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.cmp(&b.0.2)).then(a.0.3.total_cmp(&b.0.3)))
         .map(|(_, id)| id)
 }
 
@@ -277,6 +281,20 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
 }
 
 pub fn register_focus(response: &Response, label: &str) {
+    register_target(response, label, false, false);
+}
+
+#[cfg(target_os = "android")]
+pub fn register_metadata(response: &Response, label: &str) {
+    register_target(response, label, true, false);
+}
+
+#[cfg(target_os = "android")]
+pub fn register_lyric(response: &Response, label: &str) {
+    register_target(response, label, false, true);
+}
+
+fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: bool) {
     let visible = response.interact_rect;
     if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled()
         || !visible.is_positive() || visible.width() < 8.0 || visible.height() < 8.0
@@ -285,10 +303,10 @@ pub fn register_focus(response: &Response, label: &str) {
     }
     let (focused, scroll) = response.ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
-        if !map.active {
+        if !map.active || map.lyrics && incidental {
             return (false, false);
         }
-        map.building.push(Target { id: response.id, rect: visible, layer: response.layer_id, label: label.to_owned() });
+        map.building.push(Target { id: response.id, rect: visible, layer: response.layer_id, label: label.to_owned(), lyric_line });
         let focused = map.focused == Some(response.id);
         let scroll = focused && map.scroll_to == Some(response.id);
         if scroll {
@@ -461,6 +479,7 @@ mod tests {
             rect: Rect::from_min_size(pos2(x, y), vec2(w, h)),
             layer: LayerId::new(egui::Order::Panel, Id::new("screen")),
             label: name.to_owned(),
+            lyric_line: false,
         }
     }
 

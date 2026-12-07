@@ -308,6 +308,19 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
     let b = &look.background;
     let ctx = ui.ctx().clone();
     let painter = ui.painter_at(clip);
+    if app.np_tab == NpTab::Lyrics && super::tv_layout(ctx.content_rect()) {
+        // The full-screen warp pass stalls buffer submission on low-end TV GPUs.
+        // Keep the theme and cover tint with a single gradient underneath the lyrics.
+        let base = Color32::BLACK;
+        let strength = if app.flat_bg { 0.0 } else { 0.18 * app.bg_brightness.clamp(0.0, 1.0) };
+        let tint = if app.flat_bg {
+            super::shell::base_color(app)
+        } else {
+            theme::lerp_color(base, app.accent_color(), strength)
+        };
+        super::shell::vgradient(&painter, rect, tint, theme::lerp_color(base, tint, 0.25));
+        return;
+    }
     let art = matches!(b.mode, BgMode::Kawarp | BgMode::CoverStatic);
     // One colour: no cover, no gradient, no scrim. The visualizer still draws below.
     if app.flat_bg {
@@ -1501,7 +1514,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     // Below the header, whose buttons a tall cover would otherwise sit on top of; a disc only
     // answers on the disc, not in the corners of its square.
     let hit = art.with_min_y(art.top().max(col.top()));
-    let cover = named(ui.interact(hit, ui.scope_id().with(("cover-playback", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") });
+    let cover = ui.interact(hit, ui.scope_id().with(("cover-playback", &track.id)), Sense::click());
+    let play_label = if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") };
+    let cover = if app.fullscreen { named(cover, play_label) } else { widgets::named_metadata(cover, play_label) };
     let on_art = !round || ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| p.distance(art.center()) <= art.width() / 2.0);
     let cover = if on_art { cover.on_hover_cursor(egui::CursorIcon::PointingHand) } else { cover };
     // Full screen has no player bar: the cover is the player there, its own buttons and dimming.

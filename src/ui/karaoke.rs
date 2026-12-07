@@ -1687,7 +1687,7 @@ impl View {
                         let resp = ui.interact(r, ui.scope_id().with(("lyr-unison", f.key, n)), egui::Sense::click());
                         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Link, true, g.text()));
                         #[cfg(target_os = "android")]
-                        super::android_tv::register_focus(&resp, g.text());
+                        super::android_tv::register_metadata(&resp, g.text());
                         paint_galley(&painter, g, at, &xf, if resp.hovered() { color } else { dim }, atlas);
                         if resp.hovered() {
                             ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -2039,7 +2039,7 @@ impl View {
                 let resp = ui.interact(hit, ui.scope_id().with(("lyr-line", f.key, i)), egui::Sense::click());
                 #[cfg(target_os = "android")]
                 if f.lyrics.sync != Sync::None {
-                    super::android_tv::register_focus(&resp, &f.lyrics.lines[li].text);
+                    super::android_tv::register_lyric(&resp, &f.lyrics.lines[li].text);
                 }
                 if resp.clicked() && f.lyrics.sync != Sync::None {
                     seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);

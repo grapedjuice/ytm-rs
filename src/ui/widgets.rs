@@ -472,7 +472,8 @@ pub fn loader(ui: &mut Ui) {
 
 /// The theme's ring on what has keyboard focus.
 pub fn focus_ring(ui: &Ui, resp: &Response, rect: Rect, radius: f32) {
-    if !resp.has_focus() {
+    // Android TV paints its own focus state when it registers this widget.
+    if !resp.has_focus() || super::tv_layout(ui.ctx().content_rect()) {
         return;
     }
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);

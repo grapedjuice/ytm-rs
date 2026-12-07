@@ -508,15 +508,15 @@ fn register_target(response: &Response, label: &str, incidental: bool, lyric_lin
         return;
     }
     let hit = (visible.is_positive() && visible.width() >= 8.0 && visible.height() >= 8.0).then_some(visible);
-    let (focused, scroll, adjusting) = response.ctx.data_mut(|data| {
+    let (focused, scroll, adjusting, zone) = response.ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
         if !map.active || incidental {
-            return (false, false, false);
+            return (false, false, false, Zone::Other);
         }
         let pane = if map.settings { map.pane } else { None };
         let scroll_zone = matches!(map.zone, Zone::Browse | Zone::Queue);
         if hit.is_none() && pane.is_none() && !scroll_zone {
-            return (false, false, false);
+            return (false, false, false, Zone::Other);
         }
         let rect = if pane.is_some() || scroll_zone { response.rect } else { visible };
         let horizontally_visible = visible.width() >= 8.0;
@@ -526,21 +526,27 @@ fn register_target(response: &Response, label: &str, incidental: bool, lyric_lin
         if scroll {
             map.scroll_to = None;
         }
-        (focused, scroll, map.adjusting == Some(response.id))
+        (focused, scroll, map.adjusting == Some(response.id), map.zone)
     });
 
     if focused && scroll {
         response.scroll_to_me(if hit.is_some() { None } else { Some(egui::Align::Center) });
     }
     if focused && hit.is_some() {
-        let mode = if theme::light() { egui::Theme::Light } else { egui::Theme::Dark };
-        let visuals = response.ctx.style_of(mode).visuals.clone();
-        let painter = response.ctx.layer_painter(response.layer_id);
-        let ink = if adjusting { visuals.selection.bg_fill } else if visuals.dark_mode { Color32::WHITE } else { Color32::BLACK };
-        let accent = visuals.selection.bg_fill;
-        let painter = painter.with_clip_rect(response.interact_rect.expand(3.0));
-        painter.rect_stroke(response.rect.expand(1.0), 9.0, egui::Stroke::new(3.0, ink), egui::StrokeKind::Outside);
-        painter.rect_stroke(response.rect.shrink(1.0), 8.0, egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
+        let rect = response.rect;
+        let painter = response.ctx.layer_painter(response.layer_id)
+            .with_clip_rect(response.interact_rect.expand(3.0));
+        let light = theme::light();
+        let ink = Color32::from_gray(if light { 78 } else { 205 });
+        let compact = matches!(zone, Zone::Header | Zone::Transport)
+            && rect.width() <= rect.height() * 1.25 && rect.height() <= 50.0;
+        let radius = if compact { rect.height() * 0.5 } else { 9.0 };
+        if compact {
+            let fill = if light { Color32::from_black_alpha(24) } else { Color32::from_white_alpha(30) };
+            painter.rect_filled(rect, radius, fill);
+        }
+        painter.rect_stroke(rect.expand(1.0), radius + 1.0,
+            egui::Stroke::new(if adjusting { 3.0 } else { 2.0 }, ink), egui::StrokeKind::Outside);
     }
 }
 

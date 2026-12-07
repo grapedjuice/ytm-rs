@@ -257,6 +257,24 @@ impl Shared {
         Duration::from_secs_f64(secs.max(0.0))
     }
 
+    /// Have a prefetch fetch at least the song's first `secs` (as near as its bytes tell),
+    /// not just `HEAD_BLOCKS`: Automix reads the next song's beats from its start before it
+    /// plays. Unknown length: as it was.
+    pub fn fetch_head(&self, secs: Duration) {
+        let s = secs.as_secs_f64();
+        let mut inner = self.inner.lock().unwrap();
+        let n = inner.blocks.len();
+        let blocks = match &self.segments {
+            // Up to the first segment that starts at or after it.
+            Some(starts) => starts.iter().position(|&start| start >= s).unwrap_or(n),
+            None if self.duration_ms == 0 || self.total == 0 => return,
+            None => block_of((s * 1000.0 / self.duration_ms as f64 * self.total as f64) as u64) + 1,
+        };
+        inner.limit = inner.limit.max(blocks.min(n));
+        drop(inner);
+        self.changed.notify_waiters();
+    }
+
     /// Wait up to `max_wait` for the first `HEAD_BLOCKS` (~320 KB / ~10 s at 256 kbps, or
     /// two HLS segments) to land in memory, so a staged gapless track doesn't stall the
     /// audio callback on the network right after handoff.
@@ -1110,6 +1128,33 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use rodio::Source;
+
+    #[test]
+    fn a_prefetch_can_be_asked_for_more_of_the_songs_start() {
+        // 200 s in 40 blocks (about 10 MB).
+        let total = super::FIRST + 39 * super::BLOCK;
+        let shared = super::Shared::new(total, 200_000, None, false, true);
+        let limit = |s: &super::Shared| s.inner.lock().unwrap().limit;
+        let secs = |blocks: usize| super::block_start(blocks) as f64 / total as f64 * 200.0;
+        assert_eq!(limit(&shared), super::HEAD_BLOCKS);
+        shared.fetch_head(Duration::from_secs(22));
+        // Just enough blocks that, once in, the first 22 s are.
+        let n = limit(&shared);
+        assert!(secs(n) >= 22.0 && secs(n - 1) < 22.0, "{n} blocks");
+        // Never less than it had, nor more than there is.
+        shared.fetch_head(Duration::from_secs(1));
+        assert_eq!(limit(&shared), n);
+        shared.fetch_head(Duration::from_secs(1000));
+        assert_eq!(limit(&shared), 40);
+        // HLS: up to the first segment starting at or after it (28 s, the fifth).
+        let hls = super::Shared::segmented((0..30).map(|i| i as f64 * 7.0).collect(), 210_000, None, true);
+        hls.fetch_head(Duration::from_secs(22));
+        assert_eq!(limit(&hls), 4);
+        // How long it is isn't known: as it was.
+        let unknown = super::Shared::new(total, 0, None, false, true);
+        unknown.fetch_head(Duration::from_secs(22));
+        assert_eq!(limit(&unknown), super::HEAD_BLOCKS);
+    }
 
     /// One response, with the socket kept open so an incomplete body really stalls.
     async fn serve(response: &'static [u8]) -> (String, tokio::sync::oneshot::Receiver<()>, tokio::task::JoinHandle<()>) {

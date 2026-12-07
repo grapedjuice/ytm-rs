@@ -813,9 +813,12 @@ pub struct App {
     sponsorblock: bool,
     /// Play consecutive songs without a pause between them (Settings › Playback).
     gapless: bool,
-    /// Crossfade between songs, and over how many seconds.
+    /// Songs overlap (a crossfade, or Automix), and a crossfade's seconds.
     crossfade: bool,
     crossfade_secs: u32,
+    /// The overlap is Automix: the next song comes in on the beat, at the playing one's
+    /// tempo, over `AUTOMIX_SECS` instead of a crossfade's length. Only with `crossfade` on.
+    automix: bool,
     /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
@@ -1025,6 +1028,9 @@ pub struct App {
 
 /// Longest crossfade offered, in seconds.
 pub(super) const CROSSFADE_MAX: u32 = 12;
+/// How long Automix lets two songs overlap, at most, in seconds: cut to whole bars of the
+/// playing song's tempo (about 11.6 s at 124 BPM).
+pub(super) const AUTOMIX_SECS: u32 = 12;
 
 /// The equalizer's bands as saved: ten comma-separated dB values.
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
@@ -1355,10 +1361,11 @@ impl App {
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
-            crossfade: get("crossfade").is_some_and(|v| v == "1"),
+            crossfade: get("crossfade").is_some_and(|v| v == "1") || get("automix").is_some_and(|v| v == "1"),
             handoff: false,
             sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
+            automix: get("automix").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             eq_on: get("eq").is_some_and(|v| v == "1"),
             eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
@@ -2688,9 +2695,11 @@ impl eframe::App for App {
         storage.set_string("download_liked", b(self.download_liked));
         storage.set_string("kept_downloaded", serde_json::to_string(&self.kept_downloaded).unwrap_or_default());
         storage.set_string("gapless", b(self.gapless));
-        storage.set_string("crossfade", b(self.crossfade));
+        // Automix is saved on its own: a crossfade turned back on later is what it was.
+        storage.set_string("crossfade", b(self.crossfade && !self.automix));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
+        storage.set_string("automix", b(self.automix));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));

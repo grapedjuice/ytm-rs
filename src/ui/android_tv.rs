@@ -50,6 +50,7 @@ struct Target {
     zone: Zone,
     shelf: Option<Id>,
     horizontally_visible: bool,
+    browse_item: bool,
 }
 
 #[derive(Clone, Default)]
@@ -72,6 +73,9 @@ struct FocusMap {
     zone: Zone,
     shelf: Option<Id>,
     pending_lyric: Option<usize>,
+    page_view: Option<(Rect, f32)>,
+    page_scroll: Option<f32>,
+    browse_focus: Option<Id>,
 }
 
 fn state_id() -> Id {
@@ -99,11 +103,12 @@ fn scope(app: &App) -> u64 {
     h.finish()
 }
 
-fn switch_scope(map: &mut FocusMap, next: u64) {
+fn switch_scope(map: &mut FocusMap, next: u64, opening_player: bool) {
     if map.scope == next {
         return;
     }
-    if let Some(id) = map.focused {
+    let return_focus = if opening_player { map.browse_focus.or(map.focused) } else { map.focused };
+    if let Some(id) = return_focus {
         map.restore.retain(|(old, _)| *old != map.scope);
         map.restore.push((map.scope, id));
         if map.restore.len() > 16 {
@@ -124,6 +129,9 @@ fn switch_scope(map: &mut FocusMap, next: u64) {
     map.popup = false;
     map.pending_lyric = None;
     map.select_down_at = None;
+    map.page_view = None;
+    map.page_scroll = None;
+    map.browse_focus = None;
 }
 
 pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
@@ -137,7 +145,7 @@ pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
         map.zone = Zone::Other;
         map.shelf = None;
         if active {
-            switch_scope(map, next_scope);
+            switch_scope(map, next_scope, app.np_open);
             map.building.clear();
             map.preferred = None;
         }
@@ -150,6 +158,14 @@ pub(super) fn zone(ctx: &egui::Context, zone: Zone) {
 
 pub(super) fn shelf(ctx: &egui::Context, shelf: Option<Id>) {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).shelf = shelf);
+}
+
+pub(super) fn page_view(ctx: &egui::Context, viewport: Rect, offset: f32) {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).page_view = Some((viewport, offset)));
+}
+
+pub(super) fn take_page_scroll(ctx: &egui::Context) -> Option<f32> {
+    ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).page_scroll.take())
 }
 
 fn interval_gap(a0: f32, a1: f32, b0: f32, b1: f32) -> f32 {
@@ -202,7 +218,9 @@ fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) ->
     let visible = |zone| nearest(&|to| to.zone == zone && to.hit.is_some());
     match (from.zone, direction) {
         (Zone::Browse, Direction::Up | Direction::Down) => {
-            nearest(&|to| to.zone == Zone::Browse && to.horizontally_visible)
+            let in_feed = |to: &Target| to.zone == Zone::Browse && to.horizontally_visible;
+            nearest(&|to| in_feed(to) && to.browse_item)
+                .or_else(|| (!from.browse_item).then(|| nearest(&in_feed)).flatten())
                 .or_else(|| (direction == Direction::Up).then(|| visible(Zone::Header)).flatten())
         }
         (Zone::Browse, Direction::Left | Direction::Right) => {
@@ -287,7 +305,7 @@ pub(super) fn cancel_settings_adjustment(ctx: &egui::Context) -> bool {
 }
 
 pub(super) fn slider_input(response: &Response, label: &str) -> i32 {
-    register_target(response, label, false, None, true);
+    register_target(response, label, false, None, true, false);
     response.ctx.data_mut(|data| {
         let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
         if map.adjusting == Some(response.id) { std::mem::take(&mut map.slider_delta) } else { 0 }
@@ -336,7 +354,7 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
     let next_scope = scope(app);
     let mut map = ctx.data(|data| data.get_temp::<FocusMap>(state_id()).unwrap_or_default());
     map.active = true;
-    switch_scope(&mut map, next_scope);
+    switch_scope(&mut map, next_scope, app.np_open);
 
     let focused_widget = ctx.memory(|memory| memory.focused());
     let editing = ctx.text_edit_focused();
@@ -390,7 +408,23 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
             });
             if let Some(id) = target {
                 map.focused = Some(id);
-                map.scroll_to = Some(id);
+                if matches!(dir, Direction::Up | Direction::Down)
+                    && let Some(to) = node_at(&map, id)
+                    && to.zone == Zone::Browse
+                    && let Some((viewport, offset)) = map.page_view
+                {
+                    let to = to.rect;
+                    let margin = 8.0;
+                    let delta = if to.top() < viewport.top() + margin { to.top() - viewport.top() - margin }
+                        else if to.bottom() > viewport.bottom() - margin { to.bottom() - viewport.bottom() + margin }
+                        else { 0.0 };
+                    if delta != 0.0 {
+                        map.page_scroll = Some((offset + delta).max(0.0));
+                    }
+                    map.scroll_to = None;
+                } else {
+                    map.scroll_to = Some(id);
+                }
                 ctx.memory_mut(|memory| memory.request_focus(id));
             }
             continue;
@@ -440,17 +474,21 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
 }
 
 pub fn register_focus(response: &Response, label: &str) {
-    register_target(response, label, false, None, false);
+    register_target(response, label, false, None, false, false);
+}
+
+pub(super) fn register_browse_item(response: &Response, label: &str) {
+    register_target(response, label, false, None, false, true);
 }
 
 #[cfg(target_os = "android")]
 pub fn register_metadata(response: &Response, label: &str) {
-    register_target(response, label, true, None, false);
+    register_target(response, label, true, None, false, false);
 }
 
 #[cfg(target_os = "android")]
 pub fn register_lyric(response: &Response, label: &str, index: usize) {
-    register_target(response, label, false, Some(index), false);
+    register_target(response, label, false, Some(index), false, false);
 }
 
 pub(super) fn take_lyric_target(ctx: &egui::Context) -> Option<usize> {
@@ -464,7 +502,7 @@ pub(super) fn focus_lyric(ctx: &egui::Context, id: Id) {
     ctx.data_mut(|data| data.get_temp_mut_or_default::<FocusMap>(state_id()).focused = Some(id));
 }
 
-fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: Option<usize>, slider: bool) {
+fn register_target(response: &Response, label: &str, incidental: bool, lyric_line: Option<usize>, slider: bool, browse_item: bool) {
     let visible = response.interact_rect;
     if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled() || !response.rect.is_positive() {
         return;
@@ -482,7 +520,7 @@ fn register_target(response: &Response, label: &str, incidental: bool, lyric_lin
         }
         let rect = if pane.is_some() || scroll_zone { response.rect } else { visible };
         let horizontally_visible = visible.width() >= 8.0;
-        map.building.push(Target { id: response.id, rect, hit, pane, slider, layer: response.layer_id, label: label.to_owned(), lyric_line, zone: map.zone, shelf: map.shelf, horizontally_visible });
+        map.building.push(Target { id: response.id, rect, hit, pane, slider, layer: response.layer_id, label: label.to_owned(), lyric_line, zone: map.zone, shelf: map.shelf, horizontally_visible, browse_item });
         let focused = map.focused == Some(response.id);
         let scroll = focused && map.scroll_to == Some(response.id);
         if scroll {
@@ -558,6 +596,9 @@ pub fn finish(app: &App, ctx: &egui::Context, screen: Rect) {
             }
         }
         let focused = map.focused.filter(|id| available(*id));
+        if let Some(id) = focused && map.building.iter().any(|target| target.id == id && target.zone == Zone::Browse && target.browse_item) {
+            map.browse_focus = Some(id);
+        }
         std::mem::swap(&mut map.targets, &mut map.building);
         (focused, before != map.focused)
     });
@@ -674,6 +715,7 @@ mod tests {
             zone: Zone::Other,
             shelf: None,
             horizontally_visible: true,
+            browse_item: true,
         }
     }
 

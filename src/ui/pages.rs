@@ -43,6 +43,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     // Each page (each album, each search) keeps its own scroll position.
     // A search's Show all too, so closing it goes back to where the results were.
     let mut area = super::vertical_scroll().id_salt(("page", &page, app.search_all_shown())).auto_shrink(false);
+    #[cfg(target_os = "android")]
+    if tv && let Some(offset) = super::android_tv::take_page_scroll(ui.ctx()) {
+        area = area.vertical_scroll_offset(offset);
+    }
     // At the window's right edge: clear of where it resizes the window.
     ui.spacing_mut().scroll.bar_outer_margin += super::titlebar::edge_inset();
     // Dev hook: YTM_SCROLL=<px> pins the page scroll, for screenshots of lower sections.
@@ -68,6 +72,10 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
         ui.add_space(40.0 + insets[1]);
     });
     app.page_scrolled = out.state.clamped_offset().y;
+    #[cfg(target_os = "android")]
+    if tv {
+        super::android_tv::page_view(ui.ctx(), out.inner_rect, app.page_scrolled);
+    }
     selection_bar(app, ui.ctx(), &page, out.inner_rect);
     // Infinite scroll on home: fetch the next shelves when nearing the bottom.
     if page == Page::Home {

@@ -22,6 +22,13 @@ pub fn named(resp: Response, name: &str) -> Response {
     resp
 }
 
+fn named_browse_item(resp: Response, name: &str) -> Response {
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
+    #[cfg(target_os = "android")]
+    super::android_tv::register_browse_item(&resp, name);
+    resp
+}
+
 /// A pointer action that should not interrupt D-pad traversal in TV Lyrics.
 pub(super) fn named_metadata(resp: Response, name: &str) -> Response {
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
@@ -648,7 +655,7 @@ pub fn chip_at_least(ui: &mut Ui, label: &str, selected: bool, width: f32) -> Re
     let weight = if selected { chips.selected_weight.unwrap_or(chips.weight) } else { chips.weight };
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::weighted(weight, 13.5), Color32::PLACEHOLDER);
     let (rect, resp) = ui.allocate_exact_size(vec2((text.size().x + 28.0).max(width), chips.height), Sense::click());
-    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named_browse_item(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.2);
     use crate::preset::ChipStyle;
@@ -873,10 +880,10 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         #[cfg(target_os = "android")]
-        super::android_tv::register_focus(&resp, &c.title);
+        super::android_tv::register_browse_item(&resp, &c.title);
         return;
     }
-    let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named_browse_item(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
     let tv = super::tv_layout(ui.ctx().content_rect());
@@ -1618,7 +1625,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         #[cfg(target_os = "android")]
         if super::tv_layout(ui.ctx().content_rect()) {
             let resp = ui.interact(hit_rect, base.id.with("play"), Sense::click());
-            super::android_tv::register_focus(&resp, &t.title);
+            super::android_tv::register_browse_item(&resp, &t.title);
         }
         return base;
     }
@@ -1631,7 +1638,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let dur_w = 52.0;
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
-    let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named_browse_item(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered || resp.has_focus(), 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };

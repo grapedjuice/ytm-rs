@@ -133,13 +133,7 @@ fn tv_overlay(app: &mut App, ctx: &egui::Context, now: f64) {
     egui::Area::new(layer().id).order(layer().order).fixed_pos(screen.min).show(ctx, |ui| {
         ui.set_clip_rect(screen);
         ui.allocate_rect(screen, Sense::hover());
-        if app.flat_bg {
-            ui.painter().rect_filled(screen, 0.0, super::shell::base_color(app));
-        } else {
-            let tint = theme::lerp_color(Color32::from_rgb(13, 11, 16), app.accent_color(),
-                0.34 * app.bg_brightness.clamp(0.0, 1.0));
-            super::shell::vgradient(ui.painter(), screen, tint, Color32::from_rgb(11, 9, 14));
-        }
+        tv_backdrop(app, ui, screen, now);
 
         let area = screen.shrink2(vec2(32.0, 18.0));
         let top = Rect::from_min_size(area.min, vec2(area.width(), 42.0));
@@ -248,6 +242,71 @@ fn tv_overlay(app: &mut App, ctx: &egui::Context, now: f64) {
         }
         android_tv::zone(ctx, Zone::Other);
     });
+}
+
+#[cfg(target_os = "android")]
+fn tv_backdrop(app: &App, ui: &Ui, screen: Rect, now: f64) {
+    if app.flat_bg {
+        ui.painter().rect_filled(screen, 0.0, super::shell::base_color(app));
+        return;
+    }
+
+    let base = Color32::from_rgb(13, 11, 16);
+    let art = app.cover_colours();
+    let accent = art.map_or_else(|| app.accent_color(), |art| art.accent);
+    let sample = |x: usize, y: usize| {
+        let offset = (y * crate::art::SIZE as usize + x) * 4;
+        art.and_then(|art| art.rgba.get(offset..offset + 3))
+            .map_or(accent, |rgb| Color32::from_rgb(rgb[0], rgb[1], rgb[2]))
+    };
+    let secondary = theme::lerp_color(sample(43, 17), accent, 0.28);
+    let brightness = app.bg_brightness.clamp(0.5, 2.0);
+
+    #[derive(Clone)]
+    struct Backdrop {
+        key: (Rect, Color32, Color32, u32, u32),
+        phase: f32,
+        shape: egui::Shape,
+    }
+    let id = ui.scope_id().with("tv-backdrop-mesh");
+    let previous = ui.ctx().data(|data| data.get_temp::<Backdrop>(id));
+    let moving = app.np_tab == NpTab::Lyrics && app.anim_bg && app.playing() && !theme::anim_off();
+    // Use the lyrics renderer's existing repaint loop. A low update rate for the
+    // color field saves work during word highlighting on the same frame.
+    let phase = if moving { (now as f32 * 12.0).floor() / 12.0 * app.bg_speed * 0.38 }
+        else { previous.as_ref().map_or(0.0, |bg| bg.phase) };
+    let key = (screen, accent, secondary, brightness.to_bits(), phase.to_bits());
+    if let Some(bg) = previous.filter(|bg| bg.key == key) {
+        ui.painter().add(bg.shape);
+        return;
+    }
+    let warm_at = pos2(0.23 + 0.15 * phase.sin(), 0.68 + 0.14 * (phase * 0.78).cos());
+    let cool_at = pos2(0.77 + 0.14 * (0.63 * phase).cos(), 0.2 + 0.18 * (phase * 0.89).sin());
+    let falloff = |at: egui::Pos2, p: egui::Pos2| {
+        let distance = (at - p).length_sq();
+        (1.0 - distance * 1.55).max(0.0).powi(2)
+    };
+    const COLS: u32 = 10;
+    const ROWS: u32 = 7;
+    let mut mesh = egui::Mesh::default();
+    for y in 0..=ROWS {
+        for x in 0..=COLS {
+            let p = pos2(x as f32 / COLS as f32, y as f32 / ROWS as f32);
+            let a = (falloff(warm_at, p) * 0.46 * brightness).min(0.55);
+            let b = (falloff(cool_at, p) * 0.34 * brightness).min(0.42);
+            let color = theme::lerp_color(theme::lerp_color(base, accent, a), secondary, b);
+            mesh.colored_vertex(screen.min + vec2(p.x * screen.width(), p.y * screen.height()), color);
+            if x > 0 && y > 0 {
+                let corner = y * (COLS + 1) + x;
+                let above = corner - COLS - 1;
+                mesh.add_triangle(above - 1, above, corner);
+                mesh.add_triangle(above - 1, corner, corner - 1);
+            }
+        }
+    }
+    let shape = egui::Shape::mesh(mesh);
+    ui.ctx().data_mut(|data| data.insert_temp(id, Backdrop { key, phase, shape: shape.clone() }));
+    ui.painter().add(shape);
 }
 
 #[cfg(target_os = "android")]

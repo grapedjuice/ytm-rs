@@ -724,6 +724,12 @@ pub struct App {
     show_podcasts: bool,
     /// Now playing's Comments panel. Off by default.
     show_comments: bool,
+    /// Show a plays column for songs in playlists. Off by default.
+    show_playlist_plays: bool,
+    /// Session cache of play counts looked up for playlist songs, keyed by video id.
+    playlist_plays: HashMap<String, Option<u64>>,
+    /// Playlist song video ids whose play count lookup is currently in flight.
+    playlist_plays_pending: HashSet<String>,
     /// With them, ask YouTube for its Restricted Mode too.
     restricted_mode: bool,
     /// Settings › Song info: the language and country titles and names come in.
@@ -1083,6 +1089,7 @@ impl App {
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
+        let show_playlist_plays = get("playlist_plays").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
         // Load 1, which Home waits for (`home_load`).
         backend.request_load(Req::Home(None), 1);
@@ -1253,6 +1260,9 @@ impl App {
             hide_explicit,
             show_podcasts,
             show_comments,
+            show_playlist_plays,
+            playlist_plays: HashMap::new(),
+            playlist_plays_pending: HashSet::new(),
             restricted_mode,
             locale,
             playing_as: None,
@@ -2604,6 +2614,7 @@ impl eframe::App for App {
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
+        storage.set_string("playlist_plays", b(self.show_playlist_plays));
         storage.set_string("restricted_mode", b(self.restricted_mode));
         storage.set_string("content_language", self.locale.hl.to_owned());
         storage.set_string("content_country", self.locale.gl.to_owned());

@@ -77,6 +77,8 @@ settings-show-podcasts = Show podcasts
 settings-show-podcasts-desc = Podcast shows and episodes: a Podcasts filter on Home, in search results, and the ones you've saved in your library.
 settings-show-comments = Show comments
 settings-show-comments-desc = A Comments tab in now playing, beside Up next and Lyrics: what people say about the song, Top or Newest, with replies. Signed in, you can comment, reply and like too.
+settings-show-playlist-plays = Show plays in playlists
+settings-show-playlist-plays-desc = Show a play count column for songs in playlists.
 settings-use-youtubes-restricted-mode = Use YouTube's Restricted Mode
 settings-use-youtubes-restricted-mode-desc = Stricter: YouTube also leaves out whatever else it finds mature, not just explicit songs. Applies to pages loaded from now on.
 

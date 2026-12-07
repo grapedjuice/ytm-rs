@@ -526,6 +526,16 @@ pub fn is_listed(t: &Track) -> bool {
     entry_for(&STATE.read().unwrap(), t).is_some()
 }
 
+fn plays_in(index: &HashMap<String, Entry>, video_id: &str) -> Option<u64> {
+    let e = index.get(video_id)?;
+    e.track.as_ref().and_then(|t| t.plays).or_else(|| e.song.as_ref().and_then(|t| t.plays))
+}
+
+/// Known play count for a downloaded song, if its saved track metadata has one.
+pub fn plays(video_id: &str) -> Option<u64> {
+    plays_in(&STATE.read().unwrap().index, video_id)
+}
+
 pub struct PlaybackFile {
     pub song: Option<Track>,
     path: PathBuf,
@@ -1319,6 +1329,31 @@ mod tests {
 
     fn entry(path: PathBuf, list: Option<&str>) -> Entry {
         Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned) }
+    }
+
+    #[test]
+    fn plays_reads_saved_track_or_song_metadata() {
+        let mut index = HashMap::new();
+        let mut e1 = entry(PathBuf::from("a.m4a"), None);
+        e1.track = Some(Track { id: "a".into(), plays: Some(12_345), ..Default::default() });
+        index.insert("a".into(), e1);
+
+        let mut e2 = entry(PathBuf::from("b.m4a"), None);
+        e2.song = Some(Track { id: "b".into(), plays: Some(67_890), ..Default::default() });
+        index.insert("b".into(), e2);
+
+        let mut e3 = entry(PathBuf::from("c.m4a"), None);
+        e3.track = Some(Track { id: "c".into(), plays: None, ..Default::default() });
+        e3.song = Some(Track { id: "c".into(), plays: Some(999), ..Default::default() });
+        index.insert("c".into(), e3);
+
+        index.insert("d".into(), entry(PathBuf::from("d.m4a"), None));
+
+        assert_eq!(plays_in(&index, "a"), Some(12_345));
+        assert_eq!(plays_in(&index, "b"), Some(67_890));
+        assert_eq!(plays_in(&index, "c"), Some(999));
+        assert_eq!(plays_in(&index, "d"), None);
+        assert_eq!(plays_in(&index, "missing"), None);
     }
 
     #[test]

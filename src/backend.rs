@@ -154,6 +154,8 @@ pub enum Req {
     DeleteUpload { entity: String, title: String },
     /// A song's credits (its menu's Song info); a music video's are its song's.
     Credits(Track),
+    /// Play counts for playlist songs that didn't arrive with one.
+    TrackPlays(Vec<Track>),
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
@@ -216,6 +218,7 @@ impl Req {
             Req::DeletePlaylist(_) => crate::tr!("dialog-delete-playlist"),
             Req::DeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Req::Credits(_) => crate::tr!("ui-song-info"),
+            Req::TrackPlays(_) => crate::tr!("transfer-playlist"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
             Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
@@ -229,7 +232,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::TrackPlays(_) | Req::Reachable)
     }
 }
 
@@ -615,6 +618,8 @@ pub enum Resp {
     StagedSong { generation: u64, listed: String, song: Track },
     /// The song `song`'s music video (`None`: it has none, or none was sure).
     MusicVideo { song: String, video: Option<ytm::MusicVideo> },
+    /// Play counts looked up for playlist songs (`(video_id, plays)`).
+    TrackPlays(Vec<(String, Option<u64>)>),
     LoggedIn(bool),
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
@@ -1946,6 +1951,7 @@ impl Backend {
                     Resp::LoggedIn(false)
                 }
                 Req::Reachable => Resp::Reachable(ytmapi::reachable(&self.http()).await),
+                Req::TrackPlays(tracks) => Resp::TrackPlays(self.track_plays(tracks).await),
             }))
         }
         .await;
@@ -1956,6 +1962,45 @@ impl Backend {
                 false => (!quiet).then(|| Resp::Error(crate::tr!("backend-error", operation = what, error = e.to_string()))),
             }
         })
+    }
+
+    /// Look up play counts for playlist songs, checking already-populated metadata and
+    /// local downloads first and bounding network concurrency.
+    async fn track_plays(&self, tracks: Vec<Track>) -> Vec<(String, Option<u64>)> {
+        let mut seen = HashSet::new();
+        let mut results = Vec::new();
+        let mut to_fetch = Vec::new();
+        for t in tracks {
+            if t.id.is_empty() || !seen.insert(t.id.clone()) {
+                continue;
+            }
+            if t.plays.is_some() {
+                results.push((t.id, t.plays));
+            } else if let Some(plays) = crate::downloads::plays(&t.id) {
+                results.push((t.id, Some(plays)));
+            } else {
+                to_fetch.push(t);
+            }
+        }
+        if !to_fetch.is_empty() {
+            let sem = Arc::new(tokio::sync::Semaphore::new(4));
+            let mut set = tokio::task::JoinSet::new();
+            for t in to_fetch {
+                let api = Arc::clone(&self.api);
+                let sem = Arc::clone(&sem);
+                set.spawn(async move {
+                    let _permit = sem.acquire_owned().await.ok();
+                    let plays = ytm::song_plays(&api, &t).await.ok().flatten();
+                    (t.id, plays)
+                });
+            }
+            while let Some(res) = set.join_next().await {
+                if let Ok(pair) = res {
+                    results.push(pair);
+                }
+            }
+        }
+        results
     }
 
     /// Explore: the charts, new albums by charting artists or the listener's own, and

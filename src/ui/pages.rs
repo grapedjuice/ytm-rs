@@ -1,7 +1,7 @@
 //! Page bodies. Every page fades and slides in when navigated to.
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, PlaylistSort, Req, SearchResults, SearchSection, compact};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
@@ -120,6 +120,7 @@ impl Rows {
             number,
             show_album,
             plays_col: t.plays.is_some(),
+            plays: t.plays,
             current: self.current.is(&t.id),
             playing: self.playing,
             accent: self.accent,
@@ -289,6 +290,48 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
     reached_end
 }
 
+const PLAYLIST_PLAYS_BATCH: usize = 12;
+
+/// How a list displays and resolves play counts.
+enum ListPlays<'a> {
+    /// Default behavior: show a plays column when any song already has a count.
+    Default,
+    /// Playlist with the plays setting turned off: hide the plays column and counts.
+    Hidden,
+    /// Playlist with the plays setting turned on: reserve the column, resolve from the
+    /// session cache, and batch missing visible tracks for lazy lookup.
+    Playlist {
+        cache: &'a HashMap<String, Option<u64>>,
+        pending: &'a HashSet<String>,
+        batch: &'a mut Vec<Track>,
+    },
+}
+
+/// Resolve a playlist row's play count and, if not yet looked up or in flight, queue it
+/// into `batch` up to `cap`.
+fn resolve_playlist_plays(
+    t: &Track,
+    cache: &HashMap<String, Option<u64>>,
+    pending: &HashSet<String>,
+    batch: &mut Vec<Track>,
+    cap: usize,
+) -> Option<u64> {
+    if let Some(p) = t.plays {
+        return Some(p);
+    }
+    if let Some(&cached) = cache.get(&t.id) {
+        return cached;
+    }
+    if !t.id.is_empty()
+        && batch.len() < cap
+        && !pending.contains(&t.id)
+        && !batch.iter().any(|b| b.id == t.id)
+    {
+        batch.push(t.clone());
+    }
+    None
+}
+
 /// Where a song list lives: the page its selection belongs to, and whether it's your own
 /// playlist (so songs can be taken out of it).
 struct ListCtx<'a> {
@@ -301,6 +344,8 @@ struct ListCtx<'a> {
     own: bool,
     /// An album's own artists: rows by just them leave their artist line out.
     album_artists: &'a [Link],
+    /// How play counts are shown and resolved for rows in this list.
+    plays: ListPlays<'a>,
 }
 
 /// A song is by the album's own artists (in any order), so its row needn't name them:
@@ -318,11 +363,15 @@ fn by_album_artists(song: &[Link], album: &[Link]) -> bool {
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
-    let ListCtx { sel, find, drag, movable, page, own, album_artists } = cx;
+    let ListCtx { sel, find, drag, movable, page, own, album_artists, mut plays } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let mods = ui.input(|i| i.modifiers);
-    let plays_col = tracks.iter().any(|t| t.plays.is_some());
+    let plays_col = match &plays {
+        ListPlays::Default => tracks.iter().any(|t| t.plays.is_some()),
+        ListPlays::Hidden => false,
+        ListPlays::Playlist { .. } => true,
+    };
     // Only the whole list in its own order has an order to change. Hidden explicit songs
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
     let reordered = find.reordered(page);
@@ -339,10 +388,18 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
         ui.push_id(&t.id, |ui| {
             // Any song can be dragged onto a playlist in the sidebar.
             row_drag::grip(ui, drag, drag_list, k, t);
+            let row_plays = match &mut plays {
+                ListPlays::Default => t.plays,
+                ListPlays::Hidden => None,
+                ListPlays::Playlist { cache, pending, batch } => {
+                    resolve_playlist_plays(t, cache, pending, batch, PLAYLIST_PLAYS_BATCH)
+                }
+            };
             let o = RowOpts {
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
+                plays: row_plays,
                 album_artists: by_album_artists(&t.artists, album_artists),
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
@@ -1402,7 +1459,25 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album_artists: if is_album { &c.artists } else { &[] } }, acts);
+    let mut plays_batch = Vec::new();
+    let list_plays = if is_album {
+        ListPlays::Default
+    } else if app.show_playlist_plays {
+        ListPlays::Playlist {
+            cache: &app.playlist_plays,
+            pending: &app.playlist_plays_pending,
+            batch: &mut plays_batch,
+        }
+    } else {
+        ListPlays::Hidden
+    };
+    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album_artists: if is_album { &c.artists } else { &[] }, plays: list_plays }, acts);
+    if !plays_batch.is_empty() {
+        for t in &plays_batch {
+            app.playlist_plays_pending.insert(t.id.clone());
+        }
+        app.backend.request(Req::TrackPlays(plays_batch));
+    }
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
@@ -1731,7 +1806,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let Some(h) = &app.history else { return };
             ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[], plays: ListPlays::Default }, &mut app.actions);
         }
         LibTab::Uploads => {
             ui.horizontal(|ui| {
@@ -1757,7 +1832,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
-            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[], plays: ListPlays::Default }, &mut app.actions);
         }
         LibTab::Downloads => {
             if super::offline_playlists::draw(app, ui, &rows) {
@@ -1812,7 +1887,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-no-downloads")).color(theme::text_dim()));
                 return;
             }
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[], plays: ListPlays::Default }, &mut app.actions);
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
@@ -1842,7 +1917,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 });
                 ui.add_space(10.0);
             }
-            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[], plays: ListPlays::Default }, &mut app.actions);
             if more {
                 widgets::skeleton_rows(ui, now, 3);
             }
@@ -2660,6 +2735,10 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.show_comments, tr!("settings-show-comments")).changed() && !app.show_comments && app.np_tab == super::NpTab::Comments {
                 app.np_tab = super::NpTab::Art;
             }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-show-playlist-plays"), Some(tr!("settings-show-playlist-plays-desc")), |ui| {
+            toggle(ui, &mut app.show_playlist_plays, tr!("settings-show-playlist-plays"));
         });
         divider(ui);
         // Only with hiding on: it's off (and shown off) until then.
@@ -5236,6 +5315,38 @@ mod album_artist_tests {
         let linked = |id: &str| vec![Link { name: "Nova".to_owned(), id: Some(id.to_owned()) }];
         assert!(by_album_artists(&linked("UC_a"), &linked("UC_a")));
         assert!(!by_album_artists(&linked("UC_b"), &linked("UC_a")));
+    }
+
+    #[test]
+    fn playlist_plays_resolution_and_batching() {
+        use super::{HashMap, HashSet, Track, resolve_playlist_plays};
+        let track = |id: &str, plays: Option<u64>| Track { id: id.into(), plays, ..Default::default() };
+        let mut cache = HashMap::new();
+        cache.insert("cached_some".into(), Some(42_000));
+        cache.insert("cached_none".into(), None);
+        let mut pending = HashSet::new();
+        pending.insert("in_flight".into());
+
+        let mut batch = Vec::new();
+        let cap = 2;
+
+        // Already populated on the track: returned directly, not queued.
+        assert_eq!(resolve_playlist_plays(&track("populated", Some(100)), &cache, &pending, &mut batch, cap), Some(100));
+        // Cached hit (Some or None): returned directly, not queued.
+        assert_eq!(resolve_playlist_plays(&track("cached_some", None), &cache, &pending, &mut batch, cap), Some(42_000));
+        assert_eq!(resolve_playlist_plays(&track("cached_none", None), &cache, &pending, &mut batch, cap), None);
+        // Pending or empty id: not queued.
+        assert_eq!(resolve_playlist_plays(&track("in_flight", None), &cache, &pending, &mut batch, cap), None);
+        assert_eq!(resolve_playlist_plays(&track("", None), &cache, &pending, &mut batch, cap), None);
+        assert!(batch.is_empty());
+
+        // Missing tracks are queued once each up to `cap`.
+        assert_eq!(resolve_playlist_plays(&track("m1", None), &cache, &pending, &mut batch, cap), None);
+        assert_eq!(resolve_playlist_plays(&track("m1", None), &cache, &pending, &mut batch, cap), None);
+        assert_eq!(resolve_playlist_plays(&track("m2", None), &cache, &pending, &mut batch, cap), None);
+        assert_eq!(resolve_playlist_plays(&track("m3", None), &cache, &pending, &mut batch, cap), None);
+        let ids: Vec<&str> = batch.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, vec!["m1", "m2"]);
     }
 }
 

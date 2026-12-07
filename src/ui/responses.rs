@@ -793,6 +793,12 @@ impl App {
             Resp::MusicVideo { song, video } => {
                 self.music_videos.insert(song, video);
             }
+            Resp::TrackPlays(results) => {
+                for (id, plays) in results {
+                    self.playlist_plays_pending.remove(&id);
+                    self.playlist_plays.insert(id, plays);
+                }
+            }
             Resp::PlayError { generation, msg, offer_backup_at } => self.on_play_error(generation, msg, offer_backup_at),
             Resp::ServerQueue(q) => self.adopt_server_queue(q),
             Resp::Account { name, photo } => {

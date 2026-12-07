@@ -869,14 +869,15 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     // `pointer_on`, not hovered: the play button on top takes the hover, and the
     // card must stay "hovered" while the pointer is on it or the button would vanish.
-    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp) || resp.has_focus(), 0.22);
+    let tv = super::tv_layout(ui.ctx().content_rect());
+    let h = if tv { 0.0 } else { theme::anim_bool(ui.ctx(), resp.id.with("h"), pointer_on(&resp) || resp.has_focus(), 0.22) };
     let look = &crate::preset::active().app;
     let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
     let press = if resp.is_pointer_button_down_on() { look.controls.press_cards } else { 1.0 };
     let img = Rect::from_center_size(rect.min + Vec2::splat(width / 2.0) - vec2(0.0, cl.lift_px * h), Vec2::splat(width * (1.0 + (cl.hover_scale - 1.0) * h) * press));
     let radius = if c.round { width / 2.0 } else { theme::card_radius().min(width / 2.0) };
-    if let Some([y, blur, a]) = cl.shadow.filter(|_| cl.shadow_rest || h > 0.0) {
+    if let Some([y, blur, a]) = cl.shadow.filter(|_| !tv && (cl.shadow_rest || h > 0.0)) {
         soft_shadow(ui, img.translate(vec2(0.0, y)), radius, blur, if cl.shadow_rest { a } else { a * h });
     }
     if look.card_fill > 0.0 {

@@ -23,6 +23,7 @@ nav-back = Back
 nav-forward = Forward
 nav-refresh = Refresh
 nav-refresh-shortcut = Refresh (F5)
+nav-search = Search
 nav-search-music = Search songs, albums, artists
 nav-search-podcasts = Search songs, albums, artists, podcasts
 nav-clear-search = Clear search

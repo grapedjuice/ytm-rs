@@ -1244,6 +1244,27 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) {
     });
 }
 
+#[cfg(target_os = "android")]
+pub(super) fn tv_header(app: &mut App, ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        let title = match app.page {
+            Page::Home => crate::tr!("settings-home"),
+            Page::Explore => crate::tr!("nav-explore"),
+            Page::Library(_) => crate::tr!("nav-library"),
+            Page::Search(_) => crate::tr!("nav-search"),
+            _ => "ytm-rs",
+        };
+        ui.label(egui::RichText::new(title).font(theme::bold(27.0)).color(theme::text()));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let (rect, response) = ui.allocate_exact_size(Vec2::splat(38.0), Sense::click());
+            account_button(app, ui, rect, response, 18.0);
+            if refresh_button(ui).clicked() {
+                app.refresh();
+            }
+        });
+    });
+}
+
 /// The account button: the picture, or the name's first letter, or a person when signed
 /// out, `radius` round in `r`; to the account's settings when clicked.
 fn account_button(app: &mut App, ui: &mut Ui, r: Rect, resp: egui::Response, radius: f32) {

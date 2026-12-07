@@ -1892,6 +1892,13 @@ fn vertical_scroll() -> egui::ScrollArea {
     area
 }
 
+pub(super) fn tv_layout(screen: egui::Rect) -> bool {
+    #[cfg(target_os = "android")]
+    { android_tv::is_tv(screen) }
+    #[cfg(not(target_os = "android"))]
+    { let _ = screen; false }
+}
+
 fn phone_portrait(screen: egui::Rect) -> bool {
     cfg!(target_os = "android") && screen.width() < 670.0 && screen.height() >= 390.0
 }
@@ -2097,6 +2104,7 @@ impl eframe::App for App {
         // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
         // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
+        let tv = tv_layout(ctx.content_rect());
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
             if playing || self.buffering {
@@ -2107,7 +2115,9 @@ impl eframe::App for App {
         } else if playing && widgets::equalizer_shown(ctx) {
             // The playing row's bars need a steady, full rate to read as smooth.
             pace::repaint_after(ctx, Duration::from_millis(16));
-        } else if playing && self.anim_bg && !self.flat_bg && shell::pages_bg_moves(self.look()) {
+        } else if playing && self.anim_bg && !self.flat_bg && shell::pages_bg_moves(self.look())
+            && !tv
+        {
             pace::repaint_after(ctx, Duration::from_millis(66));
         } else if playing || self.buffering {
             ctx.request_repaint_after(Duration::from_millis(250));
@@ -2289,7 +2299,12 @@ impl eframe::App for App {
             let bg_rect = ctx.viewport_rect();
             #[cfg(not(target_os = "android"))]
             let bg_rect = screen;
-            shell::background(self, ui, bg_rect, now);
+            if tv {
+                shell::background_clock(self, now);
+                ui.painter().rect_filled(bg_rect, 0.0, shell::base_color(self));
+            } else {
+                shell::background(self, ui, bg_rect, now);
+            }
             #[cfg(target_os = "android")]
             if phone && self.page == Page::Home && !light && !covered && !self.fullscreen {
                 let viewport = ctx.viewport_rect();
@@ -2321,9 +2336,9 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !(self.fullscreen || phone && self.np_open) {
+        if !(self.fullscreen || phone && self.np_open || tv && self.current().is_none()) {
             let pages = theme::set_mode(&ctx, bar_light);
-            let floating = !phone && look.chrome.player_bar == crate::preset::PlayerBar::Floating;
+            let floating = !phone && !tv && look.chrome.player_bar == crate::preset::PlayerBar::Floating;
             let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
             let frame = if floating {
                 let [x, y] = look.chrome.bar_margin;
@@ -2340,7 +2355,7 @@ impl eframe::App for App {
                 f
             };
             egui::Panel::bottom("player").resizable(false)
-                .exact_size(if phone && self.current().is_none() { 0.0 } else { self.bar_height() })
+                .exact_size(if (phone || tv) && self.current().is_none() { 0.0 } else { self.bar_height() })
                 // Over now playing its fill goes on the bar's own layer, with the rest of it.
                 .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
                 .show_separator_line(false)
@@ -2385,7 +2400,10 @@ impl eframe::App for App {
             let below = titlebar::below_lights(&ctx) as i8;
             let side_margin = egui::Margin { left: 14, right: 14, top: titlebar::top_margin(16, 32.0) + below, bottom: 16 };
             let border = egui::Stroke::new(if app_style.sidebar_border > 0.0 { 1.0 } else { 0.0 }, theme::glass(app_style.sidebar_border));
-            let side_frame = match app_style.sidebar {
+            let side_frame = if tv {
+                egui::Frame::new().fill(theme::panel(1.0))
+                    .inner_margin(egui::Margin { left: 18, right: 12, top: 18, bottom: 12 })
+            } else { match app_style.sidebar {
                 SidebarStyle::Glass => egui::Frame::new().fill(theme::panel(side_alpha)).inner_margin(side_margin),
                 SidebarStyle::Transparent => egui::Frame::new().inner_margin(side_margin),
                 SidebarStyle::Solid => egui::Frame::new().fill(look.solid()).stroke(border).inner_margin(side_margin),
@@ -2395,7 +2413,7 @@ impl eframe::App for App {
                     .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
                     .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
-            };
+            }};
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             #[cfg(target_os = "android")]
@@ -2408,7 +2426,7 @@ impl eframe::App for App {
                 .frame(side_frame)
                 .show_separator_line(false)
                 .show(ui, |ui| {
-                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !light && !self.flat_bg), self.bg.as_ref()) {
+                    if let (Some([a, px]), Some(bg)) = (app_style.nav_item.cover_tint.filter(|_| !tv && !light && !self.flat_bg), self.bg.as_ref()) {
                         // The cover's blur showing through the top of the sidebar, fading out.
                         let r = ui.max_rect().expand2(egui::vec2(14.0, 0.0));
                         let band = egui::Rect::from_min_size(egui::pos2(r.left(), screen.top()), egui::vec2(r.width(), px));
@@ -2468,7 +2486,7 @@ impl eframe::App for App {
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone { 12 } else if cfg!(target_os = "android") && tv { 26 } else { 28 }, right: 0, top: if phone && self.page == Page::Home { 3 } else if cfg!(target_os = "android") && tv { 12 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: if phone { 12 } else if cfg!(target_os = "android") && tv { 26 } else { 28 }, right: if tv { 22 } else { 0 }, top: if phone && self.page == Page::Home { 3 } else if cfg!(target_os = "android") && tv { 12 } else { titlebar::top_margin(14, 42.0) }, bottom: 0 }))
                 .show(ui, |ui| {
                     #[cfg(target_os = "android")]
                     if phone || self.page == Page::Settings {
@@ -2477,6 +2495,14 @@ impl eframe::App for App {
                             mobile::top_bar(self, ui);
                             ui.add_space(6.0);
                         }
+                        ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("main-page")), |ui| pages::page(self, ui, now));
+                        return;
+                    }
+                    #[cfg(target_os = "android")]
+                    if tv {
+                        self.page_insets = [0.0, 0.0];
+                        shell::tv_header(self, ui);
+                        ui.add_space(10.0);
                         ui.scope_builder(egui::UiBuilder::new().scope_id(egui::Id::unique("main-page")), |ui| pages::page(self, ui, now));
                         return;
                     }
@@ -2533,7 +2559,7 @@ impl eframe::App for App {
             self.settings_open = false;
         }
         #[cfg_attr(not(target_os = "android"), allow(unused_mut))]
-        let mut under_bar = if self.fullscreen { 0.0 } else { self.bar_height() };
+        let mut under_bar = if self.fullscreen || tv && self.current().is_none() { 0.0 } else { self.bar_height() };
         // A phone: the mini player only with a song, and the bottom navigation under it.
         #[cfg(target_os = "android")]
         if phone && !self.fullscreen {

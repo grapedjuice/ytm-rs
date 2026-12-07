@@ -8,8 +8,8 @@ use egui::{Color32, Id, LayerId, Pos2, RawInput, Rect, Response, Sense, Ui, pos2
 use super::{Action, App, LibTab, NpTab, Page, widgets};
 use crate::theme::{self, icon};
 
-pub const NAV_WIDTH: f32 = 204.0;
-const NAV_ITEM_HEIGHT: f32 = 54.0;
+pub const NAV_WIDTH: f32 = 184.0;
+const NAV_ITEM_HEIGHT: f32 = 42.0;
 const PLAYER_SAFE_AREA: f32 = 86.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +37,8 @@ struct FocusMap {
     building: Vec<Target>,
     restore: Vec<(u64, Id)>,
     select_down_at: Option<Pos2>,
+    scroll_to: Option<Id>,
+    preferred: Option<Id>,
 }
 
 fn state_id() -> Id {
@@ -62,7 +64,11 @@ fn scope(app: &App) -> u64 {
         NpTab::Art => 4,
     }
     .hash(&mut h);
-    app.current().map(|track| track.id.as_str()).hash(&mut h);
+    // A track change should not reset focus in the middle of browsing.
+    if app.np_open {
+        app.current().map(|track| track.id.as_str()).hash(&mut h);
+    }
+    app.queue_open.hash(&mut h);
     app.settings_open.hash(&mut h);
     app.dialog.is_some().hash(&mut h);
     app.palette.is_open().hash(&mut h);
@@ -87,19 +93,21 @@ fn switch_scope(map: &mut FocusMap, next: u64) {
         .find_map(|(saved_scope, id)| (*saved_scope == next).then_some(*id));
     map.targets.clear();
     map.building.clear();
+    map.scroll_to = None;
+    map.preferred = None;
 }
 
 pub fn begin(app: &App, ctx: &egui::Context, screen: Rect) {
     let active = is_tv(screen);
     let next_scope = scope(app);
     ctx.data_mut(|data| {
-        let mut map = data.get_temp::<FocusMap>(state_id()).unwrap_or_default();
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
         map.active = active;
         if active {
-            switch_scope(&mut map, next_scope);
+            switch_scope(map, next_scope);
             map.building.clear();
+            map.preferred = None;
         }
-        data.insert_temp(state_id(), map);
     });
 }
 
@@ -113,7 +121,7 @@ fn overlap_ratio(a: Rect, b: Rect) -> f32 {
     (intersection.width().max(0.0) * intersection.height().max(0.0)) / smaller
 }
 
-fn score(from: &Target, to: &Target, direction: Direction) -> Option<f32> {
+fn score(from: &Target, to: &Target, direction: Direction) -> Option<(bool, bool, f32)> {
     if from.id == to.id || overlap_ratio(from.rect, to.rect) > 0.92 {
         return None;
     }
@@ -136,10 +144,9 @@ fn score(from: &Target, to: &Target, direction: Direction) -> Option<f32> {
         ),
         _ => return None,
     };
-    // A same-row/column target wins. The layer surcharge keeps transient overlays from
-    // stealing focus from the page while still allowing the player strip to be reached.
-    let layer_cost = if from.layer == to.layer { 0.0 } else { 1800.0 };
-    Some(main + cross * 2.4 + layer_cost)
+    // Prefer overlapping rows or columns before comparing distance. A short diagonal
+    // should not pull focus out of a row. Within a row prefer the current layer.
+    Some((cross > 0.0, from.layer != to.layer, main + cross * 2.4))
 }
 
 fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) -> Option<Id> {
@@ -147,7 +154,7 @@ fn next_target(targets: &[Target], focused: Option<Id>, direction: Direction) ->
     targets
         .iter()
         .filter_map(|target| score(from, target, direction).map(|cost| (cost, target.id)))
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .min_by(|a, b| a.0.0.cmp(&b.0.0).then(a.0.1.cmp(&b.0.1)).then(a.0.2.total_cmp(&b.0.2)))
         .map(|(_, id)| id)
 }
 
@@ -180,22 +187,23 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
     let screen = raw.screen_rect.unwrap_or_else(|| ctx.content_rect());
     if !is_tv(screen) {
         ctx.data_mut(|data| {
-            if let Some(mut map) = data.get_temp::<FocusMap>(state_id()) {
-                map.active = false;
-                data.insert_temp(state_id(), map);
-            }
+            data.get_temp_mut_or_default::<FocusMap>(state_id()).active = false;
         });
         return;
     }
 
+    if !raw.events.iter().any(|event| matches!(event, egui::Event::Key { key, modifiers, .. }
+        if modifiers.is_none() && (direction(*key).is_some() || matches!(*key, egui::Key::Enter | egui::Key::Space))))
+    {
+        return;
+    }
     let next_scope = scope(app);
     let mut map = ctx.data(|data| data.get_temp::<FocusMap>(state_id()).unwrap_or_default());
     map.active = true;
     switch_scope(&mut map, next_scope);
 
     let focused_widget = ctx.memory(|memory| memory.focused());
-    let editing = ctx.text_edit_focused()
-        || (ctx.egui_wants_keyboard_input() && focused_widget != map.focused);
+    let editing = ctx.text_edit_focused();
     let mut kept = Vec::with_capacity(raw.events.len());
     let mut generated = Vec::new();
 
@@ -222,37 +230,41 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
                 continue;
             }
             let target = next_target(&map.targets, current, dir).or_else(|| {
-                current.is_none().then(|| map.targets.first().map(|node| node.id)).flatten()
+                current.filter(|id| node_at(&map, *id).is_some()).is_none().then(|| initial_target(&map.targets, screen)).flatten()
             });
             if let Some(id) = target {
                 map.focused = Some(id);
+                map.scroll_to = Some(id);
                 ctx.memory_mut(|memory| memory.request_focus(id));
             }
             continue;
         }
 
         if matches!(*key, egui::Key::Enter | egui::Key::Space) {
-            let current = map.focused.or(focused_widget);
-            if let Some(center) = current.and_then(|id| node_at(&map, id).map(|target| target.rect.center())) {
-                if *pressed && !*repeat {
-                    map.select_down_at = Some(center);
-                    generated.push(egui::Event::PointerMoved(center));
-                    generated.push(egui::Event::PointerButton {
-                        pos: center,
-                        button: egui::PointerButton::Primary,
-                        pressed: true,
-                        modifiers: egui::Modifiers::NONE,
-                    });
-                } else if !pressed {
-                    let at = map.select_down_at.take().unwrap_or(center);
-                    generated.push(egui::Event::PointerMoved(at));
-                    generated.push(egui::Event::PointerButton {
-                        pos: at,
-                        button: egui::PointerButton::Primary,
-                        pressed: false,
-                        modifiers: egui::Modifiers::NONE,
-                    });
+            let center = map.focused.or(focused_widget)
+                .and_then(|id| node_at(&map, id).map(|target| target.rect.center()));
+            let at = if *pressed && !*repeat {
+                map.select_down_at = center;
+                center
+            } else if !pressed {
+                map.select_down_at.take()
+            } else {
+                None
+            };
+            if let Some(pos) = at {
+                generated.push(egui::Event::PointerMoved(pos));
+                generated.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed: *pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+                if !pressed {
+                    generated.push(egui::Event::PointerGone);
                 }
+                continue;
+            }
+            if center.is_some() {
                 continue;
             }
         }
@@ -265,43 +277,38 @@ pub fn raw_input(app: &mut App, ctx: &egui::Context, raw: &mut RawInput) {
 }
 
 pub fn register_focus(response: &Response, label: &str) {
-    if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled() || !response.rect.is_positive() {
+    let visible = response.interact_rect;
+    if !response.sense.is_focusable() || !response.sense.senses_click() || !response.enabled()
+        || !visible.is_positive() || visible.width() < 8.0 || visible.height() < 8.0
+    {
         return;
     }
-    let tv = response.ctx.data(|data| data.get_temp::<FocusMap>(state_id()).is_some_and(|map| map.active));
-    if !tv {
-        return;
-    }
-
-    let target = Target { id: response.id, rect: response.rect, layer: response.layer_id, label: label.to_owned() };
-    // Read focus before taking the context lock again to update the focus map.
-    let has_focus = response.has_focus();
-    response.ctx.data_mut(|data| {
-        let mut map = data.get_temp::<FocusMap>(state_id()).unwrap_or_default();
-        if map.active {
-            if let Some(existing) = map.building.iter_mut().find(|item| item.id == target.id) {
-                *existing = target.clone();
-            } else {
-                map.building.push(target.clone());
-            }
-            if has_focus {
-                map.focused = Some(response.id);
-            }
-            data.insert_temp(state_id(), map);
+    let (focused, scroll) = response.ctx.data_mut(|data| {
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
+        if !map.active {
+            return (false, false);
         }
+        map.building.push(Target { id: response.id, rect: visible, layer: response.layer_id, label: label.to_owned() });
+        let focused = map.focused == Some(response.id);
+        let scroll = focused && map.scroll_to == Some(response.id);
+        if scroll {
+            map.scroll_to = None;
+        }
+        (focused, scroll)
     });
 
-    let focused = response.ctx.data(|data| data.get_temp::<FocusMap>(state_id()).is_some_and(|map| map.focused == Some(response.id)));
     if focused {
-        response.request_focus();
-        response.scroll_to_me(Some(egui::Align::Center));
+        if scroll {
+            response.scroll_to_me(None);
+        }
         let mode = if theme::light() { egui::Theme::Light } else { egui::Theme::Dark };
         let visuals = response.ctx.style_of(mode).visuals.clone();
         let painter = response.ctx.layer_painter(response.layer_id);
         let ink = if visuals.dark_mode { Color32::WHITE } else { Color32::BLACK };
         let accent = visuals.selection.bg_fill;
-        painter.rect_stroke(response.rect.expand(3.0), egui::CornerRadius::same(10), egui::Stroke::new(3.0, ink), egui::StrokeKind::Outside);
-        painter.rect_stroke(response.rect.expand(1.0), egui::CornerRadius::same(9), egui::Stroke::new(1.5, accent), egui::StrokeKind::Outside);
+        let painter = painter.with_clip_rect(response.interact_rect.expand(3.0));
+        painter.rect_stroke(response.rect.expand(1.0), 9.0, egui::Stroke::new(3.0, ink), egui::StrokeKind::Outside);
+        painter.rect_stroke(response.rect.shrink(1.0), 8.0, egui::Stroke::new(1.0, accent), egui::StrokeKind::Inside);
     }
 }
 
@@ -322,10 +329,6 @@ fn initial_target(targets: &[Target], screen: Rect) -> Option<Id> {
 }
 
 pub fn finish(app: &App, ctx: &egui::Context, screen: Rect) {
-    let mut map = ctx.data(|data| data.get_temp::<FocusMap>(state_id()).unwrap_or_default());
-    if !map.active {
-        return;
-    }
     let modal = ctx.memory(|memory| memory.top_modal_layer());
     let order = if modal.is_none() && egui::Popup::is_any_open(ctx) {
         Some(egui::Order::Foreground)
@@ -334,26 +337,42 @@ pub fn finish(app: &App, ctx: &egui::Context, screen: Rect) {
     } else {
         None
     };
-    keep_layer_targets(&mut map.building, modal, order);
-    let editing = ctx.text_edit_focused() || ctx.egui_wants_keyboard_input();
-    let current_is_visible = map.focused.is_some_and(|id| map.building.iter().any(|target| target.id == id));
-    if !editing && !current_is_visible {
-        map.focused = initial_target(&map.building, screen);
+    let editing = ctx.text_edit_focused();
+    let (focused, changed) = ctx.data_mut(|data| {
+        let map = data.get_temp_mut_or_default::<FocusMap>(state_id());
+        if !map.active {
+            return (None, false);
+        }
+        keep_layer_targets(&mut map.building, modal, order);
+        let before = map.focused;
+        let available = |id| map.building.iter().any(|target| target.id == id);
+        if !editing && !map.focused.is_some_and(available) {
+            map.focused = map.preferred.filter(|id| available(*id))
+                .or_else(|| initial_target(&map.building, screen));
+        }
+        let focused = map.focused.filter(|id| available(*id));
+        std::mem::swap(&mut map.targets, &mut map.building);
+        (focused, before != map.focused)
+    });
+    if !editing && let Some(id) = focused {
+        ctx.memory_mut(|memory| {
+            if !memory.has_focus(id) {
+                memory.request_focus(id);
+            }
+        });
     }
-    map.targets = std::mem::take(&mut map.building);
-    if let Some(id) = map.focused.filter(|id| map.targets.iter().any(|target| target.id == *id)) {
-        ctx.memory_mut(|memory| memory.request_focus(id));
+    if changed {
+        ctx.request_repaint();
     }
-    ctx.data_mut(|data| data.insert_temp(state_id(), map));
 }
 
 pub fn sidebar(app: &mut App, ui: &mut Ui) {
     ui.set_min_width(NAV_WIDTH - 28.0);
     ui.set_max_width(NAV_WIDTH - 28.0);
     ui.vertical(|ui| {
-        ui.add_space(12.0);
+        ui.spacing_mut().item_spacing.y = 6.0;
         let brand = ui.allocate_rect(
-            Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 60.0)),
+            Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), 44.0)),
             Sense::hover(),
         );
         widgets::icon_at(ui, pos2(brand.rect.left() + 18.0, brand.rect.center().y), icon::MUSIC, 25.0, app.accent_color());
@@ -364,45 +383,51 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             theme::bold(21.0),
             theme::text(),
         );
-        ui.add_space(14.0);
+        ui.add_space(10.0);
 
         let p = app.page.clone();
-        nav_item(app, ui, "tv-home", crate::tr!("nav-home"), icon::HOUSE, matches!(p, Page::Home), Page::Home);
+        nav_item(app, ui, "tv-home", crate::tr!("settings-home"), icon::HOUSE, matches!(p, Page::Home), Page::Home);
         nav_item(app, ui, "tv-explore", crate::tr!("nav-explore"), icon::COMPASS, matches!(p, Page::Explore | Page::Mood(_)), Page::Explore);
-        let search_page = Page::Search(app.search_text.clone());
-        nav_item(app, ui, "tv-search", crate::tr!("nav-search-music"), icon::SEARCH, matches!(p, Page::Search(_)), search_page);
+        #[cfg(target_os = "android")]
+        {
+            let ctx = ui.ctx().clone();
+            nav_action(app, ui, "tv-search", crate::tr!("nav-search"), icon::SEARCH, matches!(p, Page::Search(_)), move |_| {
+                super::mobile::open_search(ctx);
+            });
+        }
         nav_item(app, ui, "tv-library", crate::tr!("nav-library"), icon::LIBRARY, matches!(p, Page::Library(_)), Page::Library(LibTab::Playlists));
 
-        ui.add_space(18.0);
+        ui.add_space(6.0);
         if app.current().is_some() {
-            nav_action(app, ui, "tv-lyrics", crate::tr!("settings-lyrics"), icon::MIC_VOCAL, app.np_open && app.np_tab == NpTab::Lyrics, true, |app| {
+            nav_action(app, ui, "tv-lyrics", crate::tr!("settings-lyrics"), icon::MIC_VOCAL, app.np_open && app.np_tab == NpTab::Lyrics, |app| {
                 app.np_tab = NpTab::Lyrics;
                 app.actions.push(Action::OpenNowPlaying(true));
             });
-            nav_action(app, ui, "tv-now-playing", crate::tr!("ui-now-playing"), icon::MUSIC, app.np_open, true, |app| {
+            nav_action(app, ui, "tv-now-playing", crate::tr!("ui-now-playing"), icon::MUSIC, app.np_open, |app| {
                 app.actions.push(Action::OpenNowPlaying(true));
             });
-        } else {
-            nav_action(app, ui, "tv-lyrics", crate::tr!("settings-lyrics"), icon::MIC_VOCAL, false, false, |_| {});
-            nav_action(app, ui, "tv-now-playing", crate::tr!("ui-now-playing"), icon::MUSIC, false, false, |_| {});
         }
 
-        ui.add_space(18.0);
-        nav_action(app, ui, "tv-settings", crate::tr!("settings-title"), icon::SETTINGS, matches!(p, Page::Settings), true, |app| {
+        ui.add_space(6.0);
+        nav_action(app, ui, "tv-settings", crate::tr!("settings-title"), icon::SETTINGS, matches!(p, Page::Settings), |app| {
             app.actions.push(Action::Go(Page::Settings));
         });
     });
 }
 
 fn nav_item(app: &mut App, ui: &mut Ui, key: &'static str, label: &str, glyph: char, selected: bool, page: Page) {
-    nav_action(app, ui, key, label, glyph, selected, true, move |app| app.actions.push(Action::Go(page)));
+    nav_action(app, ui, key, label, glyph, selected, move |app| app.actions.push(Action::Go(page)));
 }
 
-fn nav_action(app: &mut App, ui: &mut Ui, key: &'static str, label: &str, glyph: char, selected: bool, enabled: bool, action: impl FnOnce(&mut App)) {
+fn nav_action(app: &mut App, ui: &mut Ui, key: &'static str, label: &str, glyph: char, selected: bool, action: impl FnOnce(&mut App)) {
     let size = vec2(ui.available_width(), NAV_ITEM_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-    let sense = if enabled { Sense::click() } else { Sense::hover() };
-    let resp = widgets::named(ui.interact(rect, ui.scope_id().with(key), sense), label);
+    let resp = widgets::named(ui.interact(rect, ui.scope_id().with(key), Sense::click()), label);
+    if selected {
+        ui.ctx().data_mut(|data| {
+            data.get_temp_mut_or_default::<FocusMap>(state_id()).preferred = Some(resp.id);
+        });
+    }
     let focused = resp.has_focus();
     let fill = if selected { theme::glass(0.16) } else if focused { theme::glass(0.09) } else { Color32::TRANSPARENT };
     if fill != Color32::TRANSPARENT {
@@ -415,16 +440,13 @@ fn nav_action(app: &mut App, ui: &mut Ui, key: &'static str, label: &str, glyph:
             app.accent_color(),
         );
     }
-    let color = if enabled { theme::text() } else { theme::text_faint() };
-    widgets::icon_at(ui, pos2(rect.left() + 25.0, rect.center().y), glyph, 20.0, color);
-    ui.painter().text(
-        pos2(rect.left() + 48.0, rect.center().y),
-        egui::Align2::LEFT_CENTER,
-        label,
-        theme::semibold(16.0),
-        color,
-    );
-    if enabled && resp.clicked() {
+    let color = theme::text();
+    widgets::icon_at(ui, pos2(rect.left() + 19.0, rect.center().y), glyph, 20.0, color);
+    let text_rect = Rect::from_min_max(pos2(rect.left() + 36.0, rect.top()), rect.max - vec2(9.0, 0.0));
+    let mut text = ui.new_child(egui::UiBuilder::new().max_rect(text_rect)
+        .layout(egui::Layout::left_to_right(egui::Align::Center)));
+    text.add(egui::Label::new(egui::RichText::new(label).font(theme::semibold(15.0)).color(color)).truncate());
+    if resp.clicked() {
         action(app);
     }
 }

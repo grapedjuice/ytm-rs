@@ -819,7 +819,8 @@ impl App {
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {
-        let v = (self.audio.volume() + if up { 0.05 } else { -0.05 }).clamp(0.0, 1.0);
+        let step = self.volume_step as f32 / 100.0;
+        let v = (self.audio.volume() + if up { step } else { -step }).clamp(0.0, 1.0);
         self.audio.set_volume(v);
     }
 

@@ -2162,7 +2162,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 cut |= clipped;
                 if let Some(id) = &a.id {
                     let resp = ui.interact(r, ui.scope_id().with(("artist", i)), Sense::click());
-                    let resp = named(resp, &a.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let resp = widgets::named_metadata(resp, &a.name).on_hover_cursor(egui::CursorIcon::PointingHand);
                     let resp = if clipped { resp.on_hover_text(&full_artists) } else { resp };
                     menu_on.push(resp.clone());
                     if resp.hovered() {
@@ -2190,7 +2190,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                     let (r, elided) = widgets::text_at_elided(ui, pos2(ax + sep_w, cy + 2.0), &album.name, byline_font.clone(), byline_color, room);
                     if let Some(id) = &album.id {
                         let resp = ui.interact(r, ui.scope_id().with("album"), Sense::click());
-                        let resp = named(resp, &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        let resp = widgets::named_metadata(resp, &album.name).on_hover_cursor(egui::CursorIcon::PointingHand);
                         let resp = if elided { resp.on_hover_text(&album.name) } else { resp };
                         menu_on.push(resp.clone());
                         if resp.hovered() {

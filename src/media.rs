@@ -197,7 +197,8 @@ impl Media {
         let now = Instant::now();
         // MPRIS widgets count on from the last position by themselves, so a jump goes out
         // with `Seeked`.
-        let jumped = MPRIS && jumped(self.sent.as_ref(), loading, pos, now);
+        #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
+        let jumped = jumped(self.sent.as_ref(), loading, pos, now);
         if let Some(pos) = due(self.sent.as_ref(), self.resend, playing, loading, pos, now) {
             self.send(playing, pos, now);
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
@@ -345,6 +346,7 @@ fn stale(sent: Option<&Sent>, playing: bool, pos: Duration, now: Instant) -> boo
 /// Whether `pos` is away from where the song would be by now (a seek, a skip, a stall, a
 /// song slow to start), not the song going on: what MPRIS's `Seeked` is for. Not while
 /// a song is loading, when the player's position is still the last one's.
+#[cfg(any(test, all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android")))))]
 fn jumped(sent: Option<&Sent>, loading: bool, pos: Duration, now: Instant) -> bool {
     !loading && sent.is_some_and(|s| pos.abs_diff(s.shown(now)) > DRIFT)
 }

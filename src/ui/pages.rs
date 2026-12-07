@@ -3943,7 +3943,7 @@ fn settings_about(app: &mut App, ui: &mut Ui) {
         }
         if super::tv_layout(ui.ctx().content_rect()) {
             divider(ui);
-            setting_row(ui, tr!("settings-tv-made-by"), Some(tr!("settings-tv-upstream-credit")), |_| {});
+            setting_row(ui, tr!("settings-tv-made-by"), None, |_| {});
         }
         divider(ui);
         setting_row(ui, tr!("settings-log-files"), Some(tr!("settings-log-files-desc")), |ui| {

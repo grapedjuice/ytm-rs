@@ -1,3 +1,5 @@
+> **Android TV (ARM32):** [Preview APK and remote controls](docs/ANDROID-TV.md)
+
 > **📱 Android:** [baixar o APK mais recente](https://github.com/chrisdacostta/ytm-rs-android/releases/latest/download/ytm-rs-android.apk) · Android 8+ · [guia de instalação](docs/MOBILE.md)
 >
 > Este fork é o ytm-rs de PC ([grapedjuice/ytm-rs](https://github.com/grapedjuice/ytm-rs)) compilado para Android, com o mesmo login Google. GPL-3.0.

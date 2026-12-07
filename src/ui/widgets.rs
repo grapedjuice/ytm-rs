@@ -1133,12 +1133,15 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id) {
 }
 
 /// Frost behind an open dialog, and the line along its bottom if the theme has only that.
+/// `id` is the dialog's `Order::Foreground` area, and this runs before the area is shown.
 pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     let look = &crate::preset::active().app;
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
     if let Some(glass) = look.glass.dialog {
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dialog-frost"));
-        ctx.move_to_top(layer);
+        // In the dialog's own layer, before its frame, as a menu's. A layer of its own fell
+        // under Settings' sheet once the dialog had been closed, and the sheet's rows showed
+        // sharp through it (#727).
+        let layer = egui::LayerId::new(egui::Order::Foreground, id);
         crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: theme::menu_radius() as f32, opacity: 1.0, fade: 0.0 });
     }
     if look.dialog_bottom_line {

@@ -8,7 +8,7 @@ use crate::link::Link;
 use crate::model::{Target, Track};
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
-use super::queue::QueueFill;
+use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
@@ -81,25 +81,30 @@ impl App {
             a
         };
         match a {
-            // Clicking the song that's already playing pauses/resumes it, not restart it.
-            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() => {
+            // Clicking the song that's already playing pauses/resumes it, not restart it —
+            // unless it's clicked in another list than the queue's, which plays it again from there.
+            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() && !self.click_replays() => {
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
                 self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
                 self.play_list(tracks, i);
             }
             Action::PlayOffline(tracks, i) => {
                 self.queue_source = None;
+                self.queue_list = self.page_queue_list();
                 self.play_offline_list(tracks, i);
             }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(&tracks);
                 self.play_list_filling(self.listed(tracks), i, fill);
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(&tracks);
                 self.play_shuffled(self.listed(tracks), fill);
             }
@@ -148,6 +153,7 @@ impl App {
                     return;
                 }
                 self.queue_source = None;
+                self.queue_list = None;
                 // A radio still on its way was for the queue this replaces, even if its
                 // song comes back.
                 self.radio_pending = None;
@@ -445,9 +451,12 @@ impl App {
                     self.dialog = Some(Dialog::ConfirmDelete { id: c.id.clone(), title: c.title.clone() });
                 }
             }
-            Action::SaveCollection(id, save) => {
-                if self.logged_in { self.backend.request(Req::SaveCollection { id, save }); }
-                else { self.toast(crate::tr!("status-sign-in-save")); }
+            Action::SaveToLibrary(target, save) => {
+                if !self.logged_in {
+                    self.toast(crate::tr!("status-sign-in-save"));
+                } else {
+                    self.backend.request(Req::SaveToLibrary { target, save });
+                }
             }
             Action::Subscribe(on) => {
                 if !self.logged_in {
@@ -514,6 +523,26 @@ impl App {
             Page::Artist(id) => Some(Target::Artist(id.clone())),
             _ => None,
         }
+    }
+
+    /// The song list this page shows, for a click on the song playing to pause it or play it
+    /// again from here (see `queue::pauses_in`). `None`: not a list.
+    pub(super) fn page_queue_list(&self) -> Option<QueueList> {
+        match &self.page {
+            Page::Library(LibTab::History) => Some(QueueList::History),
+            Page::Library(LibTab::Uploads) => Some(QueueList::Uploads),
+            Page::Library(LibTab::Downloads) => Some(match &self.offline_playlist {
+                Some(id) => QueueList::Offline(id.clone()),
+                None => QueueList::Downloads,
+            }),
+            _ => self.page_source().as_ref().and_then(QueueList::of),
+        }
+    }
+
+    /// A click on the song playing, in this page's list, plays it again from here and the
+    /// queue becomes this list, rather than pausing it: the queue plays from somewhere else.
+    pub(super) fn click_replays(&self) -> bool {
+        !super::queue::pauses_in(self.page_queue_list().as_ref(), self.queue_list.as_ref(), self.queue.plays_elsewhere())
     }
 
     /// `tracks` are all of the playlist on screen that's still coming in: the rest follows.
@@ -649,6 +678,7 @@ impl App {
                 ctrl(egui::Key::ArrowLeft),
                 k(egui::Key::L),
                 k(egui::Key::Q),
+                k(egui::Key::Plus),
                 k(egui::Key::F) || k(egui::Key::F11),
                 i.key_pressed(egui::Key::Escape),
                 ctrl(egui::Key::ArrowUp),
@@ -666,7 +696,7 @@ impl App {
                 !editing && i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
             )
         });
-        let (space, back, fwd, next, prev, lyr, queue, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
+        let (space, back, fwd, next, prev, lyr, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
@@ -723,6 +753,10 @@ impl App {
         }
         if queue {
             self.toggle_queue();
+        }
+        // A key is pressed on purpose, as the palette's Like is: no hold to unlike.
+        if like && let Some(action) = self.heard_like_action(!self.heard_liked()) {
+            self.actions.push(action);
         }
         if full && self.np_open {
             self.toggle_fullscreen(ctx);

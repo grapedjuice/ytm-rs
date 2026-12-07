@@ -241,7 +241,11 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
             picked = Some(i);
         }
     });
-    if play_all || picked.is_some() {
+    // The song playing, clicked in the list the queue plays from: it pauses or resumes.
+    let toggles = picked.is_some_and(|i| app.playing_song().is(&tracks[i].id)) && app.resume_at.is_none() && !app.click_replays();
+    if toggles {
+        app.actions.push(Action::TogglePlay);
+    } else if play_all || picked.is_some() {
         let tracks = tracks.into_iter().cloned().collect();
         app.drop_pending_play();
         let ready = app.backend.check_offline_playlist(tracks, picked, allow_song, clean);

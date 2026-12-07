@@ -36,6 +36,7 @@ mod ratings;
 mod responses;
 mod resume;
 mod row_drag;
+mod saved;
 mod seek_wheel;
 mod shell;
 mod shuffle;
@@ -320,7 +321,8 @@ pub enum Action {
     DeletePlaylist,
     /// Delete an uploaded song from the account, after asking.
     DeleteUpload(Track),
-    SaveCollection(String, bool),
+    /// A song (to Library › Songs), an album or someone else's playlist: saved (true) or removed.
+    SaveToLibrary(Target, bool),
     /// Subscribe to the open artist (true), or unsubscribe.
     Subscribe(bool),
     HomeChip(Option<String>),
@@ -513,6 +515,8 @@ pub struct App {
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
+    /// The list the queue was started from (see `QueueList`), kept across launches.
+    queue_list: Option<queue::QueueList>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
@@ -658,6 +662,8 @@ pub struct App {
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
     resume: resume::Points,
+    /// The song each playlist was played up to, for its Resume.
+    left_lists: resume::Lists,
     /// The track playing, once it has started, for where it's left to be noted when another starts.
     left_from: Option<String>,
     /// The track about to start was picked (clicked, a list played, one jumped to in the
@@ -1071,6 +1077,7 @@ impl App {
         );
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
+        saved::reset(logged_in);
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
@@ -1137,6 +1144,7 @@ impl App {
             focus_mini_interacted: false,
             was_focused: false,
             queue_source: None,
+            queue_list: None,
             played_title: None,
             play_pending: None,
             queue_pending: Vec::new(),
@@ -1212,6 +1220,7 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
             picked: false,
             queue: Queue::new(match get("repeat").as_deref() {
@@ -2125,6 +2134,8 @@ impl eframe::App for App {
         }
         self.mini.tick(ctx, now, self.fullscreen);
         self.tray_window(ctx, frame);
+        #[cfg(target_os = "macos")]
+        self.mac_window(ctx);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
@@ -2203,6 +2214,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Linux: links asked for this frame are opened with the session's own environment (see `open`).
+        let _links = crate::open::DrainLinks(ctx.clone());
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
@@ -2320,7 +2333,7 @@ impl eframe::App for App {
         }
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.
-            titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+            titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
         // While now playing is up or on its way, it's one sheet over the whole window, the
@@ -2485,7 +2498,7 @@ impl eframe::App for App {
                     pages::page(self, &mut page_ui, now);
                     if under_top {
                         // Dragging the window still works over what's scrolled up there.
-                        titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
+                        titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
@@ -2766,6 +2779,7 @@ impl eframe::App for App {
         if !test_run {
             self.note_where_left();
             storage.set_string("resume_points", serde_json::to_string(&self.resume).unwrap_or_default());
+            storage.set_string("playlist_left_at", serde_json::to_string(&self.left_lists).unwrap_or_default());
         }
     }
 
@@ -2903,6 +2917,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// The list the queue was started from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    list: Option<queue::QueueList>,
 }
 
 /// When the sleep timer pauses: at a moment (the audio thread pauses then, see

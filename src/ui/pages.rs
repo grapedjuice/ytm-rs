@@ -12,7 +12,7 @@ use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
-use crate::model::{Card, ShelfKind, Target, Track};
+use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::Scope;
 
@@ -89,6 +89,7 @@ pub(super) struct Rows {
     accent: Color32,
     now: f64,
     hide_explicit: bool,
+    replays: bool,
 }
 
 impl Rows {
@@ -99,7 +100,14 @@ impl Rows {
             accent: app.accent_color(),
             now,
             hide_explicit: app.hide_explicit,
+            replays: app.click_replays(),
         }
+    }
+
+    /// Rows a click doesn't play from as a list (the queue, Related): the song playing keeps its bars.
+    pub(super) fn without_replay(mut self) -> Self {
+        self.replays = false;
+        self
     }
 
     /// `t` is listed: it isn't an explicit song while those are hidden.
@@ -122,6 +130,8 @@ impl Rows {
             selected: None,
             remove: None,
             queue_remove: None,
+            album_artists: false,
+            replays: self.replays && self.current.is(&t.id),
         }
     }
 }
@@ -289,13 +299,26 @@ struct ListCtx<'a> {
     movable: bool,
     page: &'a Page,
     own: bool,
+    /// An album's own artists: rows by just them leave their artist line out.
+    album_artists: &'a [Link],
+}
+
+/// A song is by the album's own artists (in any order), so its row needn't name them:
+/// only features, compilations and the like show who's on each song. The same artist is
+/// the same profile where both are linked, else the same name (in any case).
+fn by_album_artists(song: &[Link], album: &[Link]) -> bool {
+    let same = |a: &Link, b: &Link| match (&a.id, &b.id) {
+        (Some(x), Some(y)) => x == y,
+        _ => a.name.to_lowercase() == b.name.to_lowercase(),
+    };
+    !album.is_empty() && song.len() == album.len() && song.iter().all(|a| album.iter().any(|b| same(a, b)))
 }
 
 /// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
-    let ListCtx { sel, find, drag, movable, page, own } = cx;
+    let ListCtx { sel, find, drag, movable, page, own, album_artists } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let mods = ui.input(|i| i.modifiers);
@@ -320,6 +343,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
+                album_artists: by_album_artists(&t.artists, album_artists),
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             if arrive::item(ui, g, k, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
@@ -1281,6 +1305,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
                     play_pill(ui, acts, &target, tracks, find, page);
+                    // Played partway and left for something else: on from the song it got
+                    // to. Not from its first, which is Play's.
+                    if !is_album
+                        && widgets::active_state(ui, &target).is_none()
+                        && let Some(i) = app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0)
+                        && pill(ui, crate::tr!("ui-resume"), Some(icon::HISTORY), false).on_hover_text(tr!("ui-resume-from", title = tracks[i].title.as_str())).clicked()
+                    {
+                        acts.push(Action::Play(tracks.clone(), i));
+                    }
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         acts.push(Action::Shuffle(tracks.clone()));
                     }
@@ -1303,7 +1336,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         let save_id = if is_album { c.save_id.clone() } else { (!c.owned).then(|| id.to_owned()) };
                         if let Some(save_id) = save_id
                             && pill(ui, if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, None, false).clicked() {
-                                acts.push(Action::SaveCollection(save_id, !saved));
+                                acts.push(Action::SaveToLibrary(Target::Playlist(save_id), !saved));
                             }
                     }
                     if let Some((.., true)) = run {
@@ -1369,7 +1402,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own }, acts);
+    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album_artists: if is_album { &c.artists } else { &[] } }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
@@ -1698,7 +1731,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let Some(h) = &app.history else { return };
             ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
         }
         LibTab::Uploads => {
             ui.horizontal(|ui| {
@@ -1724,7 +1757,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
-            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
         }
         LibTab::Downloads => {
             if super::offline_playlists::draw(app, ui, &rows) {
@@ -1779,7 +1812,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-no-downloads")).color(theme::text_dim()));
                 return;
             }
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
@@ -1809,7 +1842,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 });
                 ui.add_space(10.0);
             }
-            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false }, &mut app.actions);
+            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
             if more {
                 widgets::skeleton_rows(ui, now, 3);
             }
@@ -3857,6 +3890,7 @@ fn settings_shortcuts(ui: &mut Ui) {
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),
             (tr!("settings-volume-up-down"), &[tr!("settings-ctrl"), "↑ / ↓"]),
             (tr!("settings-shortcut-seek"), &["← / →"]),
+            (tr!("settings-shortcut-like"), &["+"]),
             (tr!("settings-shortcut-command-palette"), &[tr!("settings-ctrl"), "K"]),
             (tr!("settings-search"), &[tr!("settings-ctrl"), "F"]),
             (tr!("settings-shortcut-find-in-list"), &[tr!("settings-ctrl"), tr!("settings-shift"), "F"]),
@@ -5179,6 +5213,33 @@ mod settings_search_tests {
         // Jam and transfer use the same rows, with no search on their pages.
         assert!(!filtering());
         assert!(filter_hit("anything at all"));
+    }
+}
+
+#[cfg(test)]
+mod album_artist_tests {
+    use super::by_album_artists;
+    use crate::model::Link;
+
+    fn names(n: &[&str]) -> Vec<Link> {
+        n.iter().map(|n| Link { name: (*n).to_owned(), id: None }).collect()
+    }
+
+    /// A solo album's songs leave their artists out; a feature and a compilation's song
+    /// name theirs. A duo's names in another order are still the album's.
+    #[test]
+    fn only_songs_by_others_than_the_album_artists_name_them() {
+        let album = names(&["Lead"]);
+        assert!(by_album_artists(&names(&["Lead"]), &album));
+        assert!(!by_album_artists(&names(&["Lead", "Guest"]), &album));
+        assert!(!by_album_artists(&names(&["Someone"]), &names(&["Various Artists"])));
+        assert!(by_album_artists(&names(&["B", "A"]), &names(&["A", "B"])));
+        assert!(!by_album_artists(&names(&["Lead"]), &[]));
+        assert!(by_album_artists(&names(&["LEAD"]), &album));
+        // Two artists of one name are told apart by their profiles.
+        let linked = |id: &str| vec![Link { name: "Nova".to_owned(), id: Some(id.to_owned()) }];
+        assert!(by_album_artists(&linked("UC_a"), &linked("UC_a")));
+        assert!(!by_album_artists(&linked("UC_b"), &linked("UC_a")));
     }
 }
 

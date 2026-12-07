@@ -20,14 +20,14 @@ only logs it and goes on, so on a plan that is too small the caching would silen
   at most 4 KB, with a `Content-Length`: 411 without one, 413 over the limit): `videoId`
   (required, `[A-Za-z0-9_-]`, 1 to 32 characters, else 400), and optionally `song`, `artist`,
   `duration`, `album` and `alwaysFetchMetadata`. Any other field, `token` included, is
-  ignored and never forwarded. If a field is repeated, only its first value is used.
+  ignored and never forwarded (`unison` and `unisonKeyId` too: see "Unison" below). If a field is repeated, only its first value is used.
   `song`, `artist` and `album` are forwarded canonicalized (see below), and an empty `album`
   is left out. `alwaysFetchMetadata` is always sent to the API as `false`. The answer carries an
   `x-cache` header:
   - `hit`: served from KV. The API isn't called.
   - `miss`: fetched from the API and stored.
   - `bypass`: fetched from the API (or failed trying) and **not** stored. See below.
-  - `limited`: a miss from an IP over the miss limit. This is a 429 with `Retry-After`.
+  - `limited`: an IP over the all-requests limit, or a miss from an IP over the miss limit. This is a 429 with `Retry-After`.
 - `POST /invalidate` removes cached lyrics. See below.
 
 If `BL_API_KEY` isn't set (or is blank), a miss returns 503 and the API is never called.
@@ -70,6 +70,29 @@ A clean answer with lyrics is kept for `CACHE_TTL_SECS`. A clean answer with no 
 (a provider event with empty `synced`, `plain` and `lyrics`, or none) is kept for the shorter
 `EMPTY_TTL_SECS`.
 
+**Spicy lyrics expire at `fetchedAt` + 30 days.** Spicy Lyrics' terms don't allow keeping its
+lyrics longer than that. The API's `spicy` provider event carries `results.fetchedAt`, the Unix
+time in seconds when the API fetched those lyrics. When an answer is stored (`store_ttl` in
+`src/lib.rs`):
+
+- no Spicy lyrics: the normal TTL;
+- Spicy lyrics with a `fetchedAt`: the TTL is the smaller of the normal TTL and
+  `fetchedAt + 30 days - now` (a `fetchedAt` in the future counts as now);
+- nothing is stored (`x-cache: bypass`) when that leaves under 60 seconds (KV's minimum), or when
+  the Spicy lyrics have no usable `fetchedAt` (missing, null, not a positive whole number). The
+  age is unknown then, so the safe choice is not to keep them.
+
+On a hit the stored stream is checked again: if its Spicy lyrics are past `fetchedAt + 30 days`
+(or can't be dated), the entry is deleted and the request is treated as a miss. The API also
+calls `/invalidate` when it removes Spicy lyrics.
+
+**Unison.** The API can add Unison lyrics to a stream when the form has `unison=1`. Its
+`/invalidate` callbacks don't cover those, so they must never be cached. This worker never
+forwards `unison` (or `unisonKeyId`) to the API, so the API never sends Unison events. As a second
+guard, an answer that has a `unison` provider event anyway is returned with `x-cache: bypass` and
+never stored, and a stored one is dropped on a hit. The app gets Unison lyrics from Unison's own
+public API, not through this proxy.
+
 An answer is stored only if the request carried what the API needs to find the right song
 (`storable` in `src/lib.rs`):
 
@@ -94,8 +117,12 @@ check them; there is no such check.)
 
 ### Invalidation
 
-`POST /invalidate` mirrors the API's own `POST /unison/invalidate`, so its operator can send
-the same callback to both:
+`POST /invalidate` is the callback the API's operator calls when lyrics it already served for a
+video change (a provider refetch finds different lyrics, a provider finds lyrics where it had
+none, a manual cache delete, or Spicy lyrics expiring). It has the same format as the API's own
+`POST /unison/invalidate`. The operator batches changes and calls every 10 minutes, with at most
+100 ids per call; anything but a 2xx is retried every 10 minutes for up to a day (Spicy changes
+until delivered):
 
 ```
 POST /invalidate
@@ -108,13 +135,15 @@ Content-Type: application/json
 - Auth: `Authorization: Bearer <secret>`, compared in constant time. A wrong or missing
   secret is 403 `{"success": false, "error": "Unauthorized"}`. With `INVALIDATE_SECRET` unset
   the endpoint stays shut.
-- Body: a JSON object whose `videoIds` is an array of at most 500 entries, else 400
+- Body: a JSON object whose `videoIds` is an array of at most 500 entries (the operator sends at
+  most 100; see the budget below), else 400
   `{"success": false, "error": "videoIds must be an array of at most 500 ids"}`. Entries that
   aren't valid ids (`[A-Za-z0-9_-]{1,64}`) are skipped, not an error, and repeated ids count
   once. A missing `Content-Length` is 411 and a body over 64 KB is 413, both as JSON
   `{"success": false, "error": "..."}`.
 - Answer: 200 `{"success": true, "invalidated": N}`, where N is the number of distinct valid
-  ids in the request (as in the API: it doesn't say whether anything was cached).
+  ids in the request (as in the API: it doesn't say whether anything was cached). A video with
+  nothing cached counts as done. The answer is a 2xx only when every id was handled.
 - Every entry of a video is deleted: for each id the worker lists the KV keys with the prefix
   `v1:{videoId}:` (following the list cursor to the end) and deletes them, 50 at a time.
 - If a list or delete fails, or the call runs out of KV operations (below), the answer is 502
@@ -122,17 +151,32 @@ Content-Type: application/json
   idempotent, and ids already done cost only one list call, so a retry gets further.
 
 KV allows 1000 operations (every list page and every delete) per invocation, on the Workers
-Paid plan too, and the worker stops at that number. 500 ids need at least 500 list calls, so
-a full batch of 500 videos with at most one entry each just fits; videos with several entries
-use more. A batch that needs more answers 502 with the ids it finished, and resending it
-completes the rest. The Workers Paid limit of 10,000 subrequests per invocation is not the
-tighter one. To avoid retries, send batches of about 100 videos or fewer.
+Paid plan too, and the worker stops at that number. A full 100-id batch costs 100 list calls
+plus one delete per cached entry, so it fits as long as the videos average under 9 entries each
+(typically 1 to 3, so 200 to 400 operations). A batch that needs more answers 502 with the ids it
+finished, and the operator's retry completes the rest. The Workers Paid limit of 10,000
+subrequests per invocation is not the tighter one. Batches of 500 ids are accepted but only fit
+when videos have about one entry each.
 
 ## Limits and privacy
 
-Only misses spend the API's quota, so only misses are rate limited: 60 per 60 seconds per IP
-(per location, approximately), through the Workers [Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
-binding `MISS_LIMIT` (change the numbers in `wrangler.jsonc`). Hits aren't limited.
+There are two per-IP limits (per location, approximately), both through the Workers
+[Rate Limiting](https://developers.cloudflare.com/workers/runtime-apis/bindings/rate-limit/)
+bindings in `wrangler.jsonc` (change the numbers there; each needs its own `namespace_id`, and
+`period` must be 10 or 60):
+
+- `ALL_LIMIT`: 300 per 60 seconds on every `POST /v2/lyrics`, hits included, so one machine
+  can't flood cheap cache hits and run up Worker request and KV read costs. It is checked first,
+  before the body is read and before KV, so a limited request costs no KV read.
+- `MISS_LIMIT`: 60 per 60 seconds on cache misses, the only requests that spend the API's quota.
+
+If either limiter itself errors, the request is allowed and a fixed line is logged (never the
+IP), so a limiter outage never turns into a 5xx the app would read as "proxy down".
+
+Over either limit the answer is 429 with `Retry-After: 60` and `x-cache: limited`. The app
+shows no Better Lyrics for that song on a 429 (it calls Better Lyrics directly only with `YTM_LYRICS_DIRECT=1`). `GET /` and `POST /invalidate` aren't
+limited: the first is a static string, the second is called only by the API operator and needs
+the bearer secret.
 
 The worker never logs IPs, video ids or song names. It logs only the outcome of each request
 (`hit`, `miss`, `bypass`, `limited`, `error`). `/invalidate` also logs counts (never ids). `wrangler.jsonc` also turns off Cloudflare's
@@ -155,37 +199,46 @@ Secrets:
 
 | Name | Meaning |
 |---|---|
-| `BL_API_KEY` | The API key the operator gives us. |
-| `INVALIDATE_SECRET` | The bearer token the operator's callbacks must send. |
+| `BL_API_KEY` | The API key the operator gave us. Sent upstream as `x-api-key`. |
+| `INVALIDATE_SECRET` | The second secret the operator gave us: the bearer token their `/invalidate` callbacks send. |
 
-The API key is sent upstream in a plain `x-admin-key: <key>` header (no `Bearer` prefix, and
-no `Authorization` header). That matches the upstream's existing key header, which it checks
-against its `ADMIN_KEYS`. The header is set in `attach_api_key` in `src/lib.rs`.
+The API key is sent upstream in a plain `x-api-key: <key>` header on `POST /v2/lyrics` (no
+`Bearer` prefix, no `Authorization` header). It is set in `attach_api_key` in `src/lib.rs`. A
+keyed request skips the API's own edge cache, so this worker's KV is the only cache layer. The API
+limits a key per minute and per day and answers 429 with `Retry-After` over either; that is passed
+on (capped at 3600 seconds). If the API refuses the key (401 or 403), the worker answers 503 and
+logs "upstream auth rejected".
 
-Note: the upstream's `/v2/lyrics` does not accept a key yet. The operator has to enable it
-before a key is checked there.
+User-Agent: the API requires a `ytm-rs/...` one. If the client's `User-Agent` starts with
+`ytm-rs/`, it is forwarded (printable ASCII only, at most 200 characters). Otherwise the worker
+sends `ytm-rs/lyrics-proxy-<version> (+https://github.com/grapedjuice/ytm-rs)`
+(`upstream_user_agent` in `src/lib.rs`).
 
-## Deploy
+## Deploy (going live)
 
 You need Rust with the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`)
 and Node (for `npx`). Wrangler runs the build for you through `worker-build`.
 
 ```sh
 cd lyrics-server
-npx wrangler login
+npx wrangler login                          # once
 npx wrangler kv namespace create LYRICS     # paste the id it prints into wrangler.jsonc
-npx wrangler secret put BL_API_KEY
-npx wrangler secret put INVALIDATE_SECRET
+npx wrangler secret put BL_API_KEY          # the API key from the operator, sent as x-api-key
+npx wrangler secret put INVALIDATE_SECRET   # the operator's second secret
 npx wrangler deploy
 ```
 
-The worker comes up at `https://ytm-rs-lyrics.<your-subdomain>.workers.dev`.
+In `wrangler.jsonc`, replace the KV namespace id with the id from the second command (the file holds the operator's production id).
+
+The worker (`ytm-rs-lyrics`) comes up at `https://ytm-rs-lyrics.<your-subdomain>.workers.dev`.
+Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers.dev/invalidate`
+(here `https://ytm-rs-lyrics.<your-subdomain>.workers.dev/invalidate`).
 
 ## Develop and test
 
 Unit tests cover the pure logic (cache key and the canonical details, video ids, clean and empty
-streams, which answers may be stored, the status mapping, the invalidate body, form
-re-encoding) and run natively:
+streams, which answers may be stored, Spicy expiry, Unison, the upstream User-Agent, the status
+mapping, the invalidate body, form re-encoding) and run natively:
 
 ```sh
 cargo test
@@ -193,8 +246,8 @@ cargo clippy --all-targets -- -D warnings
 ```
 
 To try the whole worker locally, with no account, run a small mock of the API (anything that
-answers `POST /v2/lyrics` with an SSE body, counts its requests, and expects `x-admin-key: testkey`), put dummy values in
-`.dev.vars` (it is gitignored), and start wrangler:
+answers `POST /v2/lyrics` with an SSE body, counts its requests, and expects `x-api-key: testkey` and a `ytm-rs/` User-Agent), put dummy values in
+`.dev.vars` (it is gitignored), and start wrangler (the rate limit bindings work locally too):
 
 ```
 BL_API_KEY=testkey
@@ -215,7 +268,7 @@ curl -i -X POST -H "authorization: Bearer wrong" -d '{"videoIds":["abc123"]}' ht
 ```
 
 For the answer to be stored, the request needs a `song`, an `artist` and a plain-digits
-`duration` from 1 to 7200; otherwise the answer is `x-cache: bypass`. The miss limit applies locally too (60 per
-minute), so a script that sends hundreds of misses gets `x-cache: limited`.
+`duration` from 1 to 7200; otherwise the answer is `x-cache: bypass`. The limits apply locally too (300 requests
+and 60 misses per minute), so a script that sends hundreds of requests gets `x-cache: limited`.
 
 Local KV lives in `.wrangler/` and is also gitignored.

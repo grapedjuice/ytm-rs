@@ -35,7 +35,8 @@ sessions and their average length), all-time peaks, and the last 30 days of room
 and peak listeners (UTC). It never includes room codes or names.
 
 Rooms report on every join, leave and end, plus a heartbeat every 10 minutes while people
-are in them. A room that stops reporting for 25 minutes drops out of the live counts. Each
+are in them. A room that stops reporting for 25 minutes drops out of the live counts (Stats sweeps every
+5 minutes, so it can take up to 30), and `/stats` answers are reused for 20 seconds. Each
 report is also logged as JSON (`{"jam": "create", "room": ..., "members": ...}`), so
 Workers Logs can query it.
 

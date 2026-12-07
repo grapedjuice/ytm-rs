@@ -1,4 +1,4 @@
-> **Android TV (ARM32) preview:** [Build 18 APK artifact](https://github.com/Shvxnsh/ytm-rs-Android-TV/actions/runs/47832015541) · [install notes and D-pad controls](docs/ANDROID-TV.md) · Croma SWTV-22AE-FHD / Android 8+.
+> **Android TV (ARM32) preview:** [Croma preview 4 APK release](https://github.com/Shvxnsh/ytm-rs-Android-TV/releases/tag/android-tv-0.4.1-croma-preview.4) · [install notes and D-pad controls](docs/ANDROID-TV.md) · Croma SWTV-22AE-FHD / Android 8+.
 
 > **📱 Android:** [baixar o APK mais recente](https://github.com/chrisdacostta/ytm-rs-android/releases/latest/download/ytm-rs-android.apk) · Android 8+ · [guia de instalação](docs/MOBILE.md)
 >
@@ -6,7 +6,7 @@
 
 ## Android TV preview
 
-This fork adds a 32-bit ARM Android TV build of [ytm-rs](https://github.com/grapedjuice/ytm-rs), aimed at TV remotes and 10-foot screens. The latest successful build is [Build 18](https://github.com/Shvxnsh/ytm-rs-Android-TV/actions/runs/47832015541); it is a preview, and its final Build 18 device pass is still pending. See the [TV guide](docs/ANDROID-TV.md) before sideloading.
+This fork adds a 32-bit ARM Android TV build of [ytm-rs](https://github.com/grapedjuice/ytm-rs), aimed at TV remotes and 10-foot screens. The latest release is [Croma preview 4](https://github.com/Shvxnsh/ytm-rs-Android-TV/releases/tag/android-tv-0.4.1-croma-preview.4), built from Build 18. It is a preview, and its final Build 18 device pass is still pending. See the [TV guide](docs/ANDROID-TV.md) before sideloading.
 
 ### Screenshots
 

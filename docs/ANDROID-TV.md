@@ -4,7 +4,7 @@ This is an ARM32 (`armeabi-v7a`) Android TV port of [ytm-rs](https://github.com/
 
 ## Current build
 
-[Build 18](https://github.com/Shvxnsh/ytm-rs-Android-TV/actions/runs/47832015541) is the latest successful GitHub Actions build at commit [`2208544`](https://github.com/Shvxnsh/ytm-rs-Android-TV/commit/2208544ba7f203c4a8d01a2a55bced06b3b47db5). Download the ARM32 APK artifact from the run and unzip it before sideloading. Actions artifacts expire after 30 days.
+[Croma preview 4](https://github.com/Shvxnsh/ytm-rs-Android-TV/releases/tag/android-tv-0.4.1-croma-preview.4) is the latest release. It packages the ARM32 APK from successful [Build 18](https://github.com/Shvxnsh/ytm-rs-Android-TV/actions/runs/47832015541), built at commit [`2208544`](https://github.com/Shvxnsh/ytm-rs-Android-TV/commit/2208544ba7f203c4a8d01a2a55bced06b3b47db5). The release includes a SHA-256 checksum. The original Actions artifact is also available for 30 days.
 
 Build 18 uses the workflow's temporary test signing key. Android will reject an in-place update if the installed copy was signed with another key; uninstall the old `org.ytmrs.android` package before installing this APK. This preview does not include the private release signing key.
 
@@ -37,6 +37,6 @@ These real Croma captures document the Home screen, lyric typography, and Settin
 - Build 18's GitHub Actions run succeeded, producing the ARM32 APK and validating its package, signature, and Android TV manifest requirements.
 - Earlier Croma checks confirmed launch, Home navigation, playlist activation, Settings navigation, and D-pad focus behavior. The Settings check used Build 15; lyric and Hindi font checks used earlier previews; non-focusable artist/album text was checked on Build 17.
 - A short graphics trace on Build 13 measured about 8 frames per second before the lyric-effects reduction and about 52 afterward. That was one song/device sample, not a guarantee. Build 18 adds more TV performance changes, but no Build 18 frame-time trace or final Croma interaction pass was completed.
-- The previous public release is [Croma preview 3](https://github.com/Shvxnsh/ytm-rs-Android-TV/releases/tag/android-tv-0.4.1-croma-preview.3). It predates the newer focus, lyrics, and performance work. Build 18 is currently distributed as a temporary Actions artifact, not a stable signed update.
+- Preview 4 is still an experimental pre-release, not a stable signed update. It carries Build 18's successful CI artifact and the changes listed above; the latest APK still needs a fresh Croma device pass before its on-TV behavior can be confirmed.
 
 This remains an experimental sideloaded preview. Streaming providers can present an access or security check that must be completed on the device; the app cannot guarantee playback until that flow is cleared.

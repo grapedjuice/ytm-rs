@@ -583,10 +583,19 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     // highlights cut off at the rail's edge.
     let row_w = ui.available_width();
     let head_rect = Rect::from_min_size(ui.cursor().min, vec2(row_w, ui.spacing().interact_size.y));
-    let mut head = ui.new_child(egui::UiBuilder::new().max_rect(head_rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let mirrored = widgets::mirrored();
+    let row_dir = if mirrored { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    let mut head = ui.new_child(egui::UiBuilder::new().max_rect(head_rect).layout(row_dir));
     {
         let ui = &mut head;
         ui.spacing_mut().item_spacing.x = 0.0;
+        // On the right, the row starts where the window buttons are, when they're over it.
+        if mirrored {
+            let gap = super::titlebar::right_gap(ui.ctx(), head_rect, 0.0);
+            if gap > 0.0 {
+                ui.add_space(gap);
+            }
+        }
         if cfg!(target_os = "macos") {
             ui.add_space(icon_x - 16.0);
         } else {
@@ -635,8 +644,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let mut resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
         // A label too long for a narrowed sidebar ends in "…", in full on hover while it's
         // open all the way.
-        let x0 = rect.left();
-        let room = rect.right() - item.side_margin - 8.0 - (x0 + 48.0 + item.slide);
+        let row = rect;
+        let room = rect.width() - item.side_margin - 8.0 - 48.0 - item.slide;
         let font = if selected { theme::semibold(15.0) } else { theme::regular(15.0) };
         // Cut at its logical end in a right-to-left language too.
         let text = widgets::galley_based(ui, label, font, Color32::PLACEHOLDER, room, widgets::ui_base());
@@ -670,7 +679,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         let icon_fg = theme::with_alpha(icon_fg, lerp(idle..=1.0, (h + s).min(1.0)));
         let slid = item.slide * h;
         let icon_y = if under.is_some() { rect.center().y - 9.0 } else { rect.center().y };
-        icon_at(ui, pos2(if under.is_some() { rect.center().x } else { x0 + icon_x + slid }, icon_y), glyph, 19.0, icon_fg);
+        icon_at(ui, pos2(if under.is_some() { rect.center().x } else { widgets::lead_x(row, icon_x + slid) }, icon_y), glyph, 19.0, icon_fg);
         if let Some(g) = under {
             ui.painter().galley(pos2(rect.center().x, rect.center().y + 14.0) - g.size() / 2.0, g, icon_fg);
         }
@@ -681,7 +690,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 crate::preset::NavStyle::Inverse => theme::lerp_color(fg, theme::on_text(), s),
                 _ => fg,
             };
-            let at = pos2(x0 + 48.0 + slid, rect.center().y - text.size().y / 2.0);
+            let at = pos2(widgets::lead_start(widgets::lead_x(row, 48.0 + slid), text.size().x), rect.center().y - text.size().y / 2.0);
             ui.painter().galley(at, text, theme::with_alpha(fg, a * lerp(idle..=1.0, (h + s).min(1.0))));
         }
         if resp.clicked() {
@@ -761,9 +770,10 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 "Playlists" => crate::tr!("nav-playlists").to_owned(),
                 custom => custom.to_owned(),
             };
-            ui.painter().text(head.left_top(), Align2::LEFT_TOP, label, theme::semibold(11.5), theme::with_alpha(theme::text_faint(), a));
+            let (at, align) = if mirrored { (head.right_top(), Align2::RIGHT_TOP) } else { (head.left_top(), Align2::LEFT_TOP) };
+            ui.painter().text(at, align, crate::bidi::visual(&label), theme::semibold(11.5), theme::with_alpha(theme::text_faint(), a));
             if item.playlists_plus {
-                let plus = Rect::from_center_size(pos2(head.right() - 10.0, head.top() + 7.0), Vec2::splat(22.0));
+                let plus = Rect::from_center_size(pos2(widgets::trail_x(head, 10.0), head.top() + 7.0), Vec2::splat(22.0));
                 let resp = named(ui.interact(plus, ui.scope_id().with("new-playlist"), Sense::click()), crate::tr!("ui-new-playlist")).on_hover_text(crate::tr!("ui-new-playlist")).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let color = if resp.hovered() { theme::text() } else { theme::text_faint() };
                 let stroke = egui::Stroke::new(1.6, theme::with_alpha(color, a));
@@ -780,7 +790,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             let Some(playlists) = app.library.as_ref().map(|l| &l.playlists).or(app.sidebar_cache.as_ref()) else {
                 // The spinner animates every frame: give up on a request that never answered.
                 if app.library_requested.elapsed() < std::time::Duration::from_secs(20) {
-                    ui.horizontal(|ui| {
+                    ui.with_layout(row_dir, |ui| {
                         ui.add_space(icon_x - 8.0);
                         widgets::loader(ui);
                     });
@@ -816,7 +826,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let selected = !app.settings_open && matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
                 let pinned = matches!(&c.target, Target::Playlist(id) if app.pinned.contains(id));
                 // Under the nav's icons, which centre on their row on a labelled rail.
-                let img_x = if item.rail_labels && t > 0.5 { rect.shrink2(vec2(item.side_margin, 0.0)).center().x } else { rect.left() + icon_x };
+                let img_x = if item.rail_labels && t > 0.5 { rect.shrink2(vec2(item.side_margin, 0.0)).center().x } else { widgets::lead_x(rect, icon_x) };
                 let img = Rect::from_center_size(pos2(img_x, rect.center().y), Vec2::splat(36.0));
                 // A click on the cover's middle plays the playlist without opening it (#633),
                 // as a card's cover does; the row itself still opens it everywhere else.
@@ -847,7 +857,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 // Pinned: a badge on the cover's corner, on the rail too.
                 if pinned {
-                    let at = img.right_bottom() - vec2(1.0, 1.0);
+                    let at = if mirrored { img.left_bottom() + vec2(1.0, -1.0) } else { img.right_bottom() - vec2(1.0, 1.0) };
                     ui.painter().circle_filled(at, 8.0, theme::shade(0.8));
                     widgets::icon_turned(ui, at, icon::PIN, 10.0, Color32::WHITE, PIN_TILT);
                 }
@@ -859,13 +869,15 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     // The one the queue was started from, while it plays from it: in the accent,
                     // as the playing song's row is (#486).
                     let title_col = if widgets::active_state(ui, &c.target).is_some() { accent } else { theme::text() };
-                    text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
+                    // Beside the cover, on its far side from the window's edge.
+                    let (x, step) = if mirrored { (img.left() - 10.0, -1.0) } else { (img.right() + 10.0, 1.0) };
+                    widgets::text_from(ui, x, rect.top() + 7.0, &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
                     // A playlist kept downloaded: marked at the start of its subtitle.
                     let mark_w = if widgets::kept_downloaded(ui, &c.target) { widgets::DOWNLOAD_MARK_W } else { 0.0 };
                     if mark_w > 0.0 {
-                        widgets::download_mark(ui, img.right() + 10.0, rect.top() + 33.0, a);
+                        widgets::download_mark(ui, widgets::lead_start(x, 13.0), rect.top() + 33.0, a);
                     }
-                    text_at(ui, pos2(img.right() + 10.0 + mark_w, rect.top() + 26.0), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w - mark_w);
+                    widgets::text_from(ui, x + step * mark_w, rect.top() + 26.0, &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w - mark_w);
                 }
                 // The first click opens it; a double click plays it too, as its menu's Play does.
                 // Only if the first click was on it: the list can change between the two. The
@@ -896,7 +908,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         });
     });
     let mut restart = false;
-    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+    ui.with_layout(egui::Layout::bottom_up(if mirrored { egui::Align::Max } else { egui::Align::Min }), |ui| {
         nav(ui, icon::SETTINGS, crate::tr!("settings-title"), Page::Settings, app.settings_open, &mut go_to);
         if transferring {
             super::transfer::sidebar_card(app, ui, collapsed, a, icon_x);
@@ -911,10 +923,11 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
             }
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
             ui.painter().rect_filled(rect, theme::corner(12.0), theme::with_alpha(look.accent, 0.22 + 0.12 * h));
-            icon_at(ui, pos2(rect.left() + icon_x, rect.center().y), icon::SPARKLES, 18.0, theme::text());
+            icon_at(ui, pos2(widgets::lead_x(rect, icon_x), rect.center().y), icon::SPARKLES, 18.0, theme::text());
             if a > 0.0 {
-                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 17.0), Align2::LEFT_CENTER, title, theme::semibold(13.5), theme::with_alpha(theme::text(), a));
-                ui.painter().text(pos2(rect.left() + 46.0, rect.top() + 35.0), Align2::LEFT_CENTER, format!("ytm-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
+                let (x, align) = (widgets::lead_x(rect, 46.0), if mirrored { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER });
+                ui.painter().text(pos2(x, rect.top() + 17.0), align, crate::bidi::visual(title), theme::semibold(13.5), theme::with_alpha(theme::text(), a));
+                ui.painter().text(pos2(x, rect.top() + 35.0), align, format!("ytm-rs {v}"), theme::regular(12.0), theme::with_alpha(theme::text(), 0.75 * a));
             }
             if resp.clicked() && available {
                 app.notes_dialog = Some(super::notes::NotesDialog { version: v.clone(), ready: true });
@@ -934,7 +947,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
 /// The sidebar's edge, held.
 #[derive(Clone, Copy, Default)]
 struct Grab {
-    /// How far right of the edge it was grabbed.
+    /// How far outwards of the edge it was grabbed (negative: inside it).
     off: f32,
     /// Where it was pressed.
     from: f32,
@@ -965,18 +978,22 @@ pub fn sidebar_resize_settle(app: &App, ctx: &egui::Context) {
     }
 }
 
-/// The open sidebar's right edge drags to any width in [`SIDEBAR_RANGE`]; a double click
-/// puts back the theme's. `drawn` is the sidebar as painted, inside the panel's outer
-/// margin (a floating sidebar's gap), and the sidebar is on the left in every language.
+/// The open sidebar's edge by the page drags to any width in [`SIDEBAR_RANGE`]; a double
+/// click puts back the theme's. `drawn` is the sidebar as painted, inside the panel's outer
+/// margin (a floating sidebar's gap). It's on the left, or the right when mirrored (#789).
 pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
-    let x = drawn.right();
+    let mirrored = widgets::mirrored();
+    // Which way is wider: right, or left when the sidebar is on the right.
+    let out = if mirrored { -1.0 } else { 1.0 };
+    let x = widgets::trail_x(drawn, 0.0);
     // Inside the sidebar, so it takes nothing from the page, and clear of the title bar's
     // row, which moves the window.
-    let edge = Rect::from_min_max(pos2(x - 6.0, drawn.top() + super::titlebar::HEIGHT), pos2(x, drawn.bottom()));
+    let inner = x - 6.0 * out;
+    let edge = Rect::from_min_max(pos2(x.min(inner), drawn.top() + super::titlebar::HEIGHT), pos2(x.max(inner), drawn.bottom()));
     egui::Area::new(egui::Id::unique("sidebar-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);
         let resp = named(resp, crate::tr!("nav-resize-sidebar"));
-        // How far right of the edge it was grabbed (within the strip, should the window have
+        // How far outwards of the edge it was grabbed (within the strip, should the window have
         // changed since), so the edge stays under the pointer, past either end and back too;
         // and whether it's moved. From the press: what it moved before it counted as a drag
         // counts too.
@@ -984,7 +1001,7 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
         if resp.drag_started()
             && let Some(p) = ctx.input(|i| i.pointer.press_origin()).or(resp.interact_pointer_pos())
         {
-            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: (p.x - x).clamp(-6.0, 0.0), from: p.x, last: p.x, ..Grab::default() }));
+            ctx.data_mut(|d| d.insert_temp(grab, Grab { off: ((p.x - x) * out).clamp(-6.0, 0.0), from: p.x, last: p.x, ..Grab::default() }));
         }
         // The release frame's move counts too, up to where it was let go.
         let released = resp.drag_stopped().then(|| ctx.input(|i| i.events.iter().rev().find_map(|e| match e {
@@ -1000,7 +1017,7 @@ pub fn sidebar_resize_handle(app: &mut App, ctx: &egui::Context, drawn: Rect) {
             let step = g.moved && p.x != g.last;
             g.last = p.x;
             let now = sidebar_w(app, ctx);
-            let w = now + (p.x - g.off - x);
+            let w = now + ((p.x - x) * out - g.off);
             if step && g.changed {
                 // Its width now, capped or not: where the pointer is once the room opens.
                 set_sidebar_w(w);
@@ -2705,19 +2722,24 @@ pub fn queue_w(app: &App, room: f32) -> f32 {
 pub fn queue_resize_handle(app: &mut App, ctx: &egui::Context, panel: Rect, room: f32) {
     // Below the title bar's row, which moves the window, and mostly over the panel: the
     // page's scroll bar is just left of it.
-    let edge = Rect::from_min_max(pos2(panel.left() - 2.0, panel.top() + super::titlebar::HEIGHT), pos2(panel.left() + 5.0, panel.bottom()));
+    // Its edge by the page: the left, or the right when it's on the left (#789).
+    let mirrored = widgets::mirrored();
+    let x = widgets::trail_x(panel, panel.width());
+    let (a, b) = if mirrored { (x - 5.0, x + 2.0) } else { (x - 2.0, x + 5.0) };
+    let edge = Rect::from_min_max(pos2(a, panel.top() + super::titlebar::HEIGHT), pos2(b, panel.bottom()));
     egui::Area::new(egui::Id::unique("queue-resize")).order(egui::Order::Middle).fixed_pos(edge.min).show(ctx, |ui| {
         let resp = ui.allocate_rect(edge, Sense::click_and_drag()).on_hover_cursor(egui::CursorIcon::ResizeHorizontal);        if resp.dragged() {
-            // Leftwards is wider. From the width drawn, so a drag starts where the edge is.
+            // Towards the page is wider. From the width drawn, so a drag starts where the edge is.
             let from = app.queue_w.min(room).max(QUEUE_W.0);
-            app.queue_w = (from - resp.drag_delta().x).clamp(QUEUE_W.0, room.clamp(QUEUE_W.0, QUEUE_W.2));
+            let wider = if mirrored { resp.drag_delta().x } else { -resp.drag_delta().x };
+            app.queue_w = (from + wider).clamp(QUEUE_W.0, room.clamp(QUEUE_W.0, QUEUE_W.2));
         }
         if resp.double_clicked() {
             app.queue_w = QUEUE_W.1;
         }
         let shown = theme::anim_bool(ctx, "queue-resize-hover", resp.hovered() || resp.dragged(), 0.12);
         if shown > 0.0 {
-            let x = panel.left() + 1.0;
+            let x = if mirrored { x - 1.0 } else { x + 1.0 };
             ui.painter().line_segment([pos2(x, edge.top()), pos2(x, edge.bottom())], egui::Stroke::new(2.0, theme::with_alpha(theme::text(), 0.3 * shown)));
         }
     });

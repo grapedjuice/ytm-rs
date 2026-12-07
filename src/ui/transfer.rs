@@ -1517,16 +1517,22 @@ pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(0.06 + 0.04 * h));
     ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.0, theme::glass(0.10)), egui::StrokeKind::Inside);
-    let b = Rect::from_center_size(pos2(rect.left() + icon_x, rect.top() + 22.0), vec2(20.0, 20.0));
+    // From the sidebar's leading edge: the right when mirrored (#789).
+    let mirrored = widgets::mirrored();
+    let b = Rect::from_center_size(pos2(widgets::lead_x(rect, icon_x), rect.top() + 22.0), vec2(20.0, 20.0));
     badge(ui, b);
     if fade > 0.0 {
         let c = theme::with_alpha(theme::text(), fade);
-        let st = ui.painter().text(pos2(rect.right() - 12.0, rect.top() + 22.0), Align2::RIGHT_CENTER, &status, theme::regular(12.0), theme::with_alpha(if needs_review { accent } else { theme::text_dim() }, fade));
-        text_at(ui, pos2(rect.left() + 48.0, rect.top() + 14.0), crate::tr!("transfer-short-title"), theme::semibold(13.0), c, st.left() - rect.left() - 56.0);
+        let status_align = if mirrored { Align2::LEFT_CENTER } else { Align2::RIGHT_CENTER };
+        let st = ui.painter().text(pos2(widgets::trail_x(rect, 12.0), rect.top() + 22.0), status_align, crate::bidi::visual(&status), theme::regular(12.0), theme::with_alpha(if needs_review { accent } else { theme::text_dim() }, fade));
+        widgets::text_from(ui, widgets::lead_x(rect, 48.0), rect.top() + 14.0, crate::tr!("transfer-short-title"), theme::semibold(13.0), c, rect.width() - st.width() - 68.0);
     }
     let bar = Rect::from_min_max(pos2(rect.left() + 12.0, rect.bottom() - 14.0), pos2(rect.right() - 12.0, rect.bottom() - 10.0));
     ui.painter().rect_filled(bar, 2.0, theme::glass(0.14));
-    ui.painter().rect_filled(Rect::from_min_size(bar.min, vec2(bar.width() * frac.clamp(0.0, 1.0), bar.height())), 2.0, accent);
+    // It fills from the leading edge.
+    let done = bar.width() * frac.clamp(0.0, 1.0);
+    let fill = if mirrored { Rect::from_min_max(pos2(bar.right() - done, bar.top()), bar.max) } else { Rect::from_min_size(bar.min, vec2(done, bar.height())) };
+    ui.painter().rect_filled(fill, 2.0, accent);
     if resp.clicked() {
         app.actions.push(Action::Go(Page::Transfer));
     }

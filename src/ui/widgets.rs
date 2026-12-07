@@ -24,7 +24,8 @@ pub fn named(resp: Response, name: &str) -> Response {
 /// an item covers the next one.
 pub fn side_tip(resp: Response, text: &str) -> Response {
     let mut tip = egui::containers::Tooltip::for_enabled(&resp);
-    tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
+    // Away from the window's edge: the sidebar is on the right when mirrored.
+    tip.popup = tip.popup.align(if mirrored() { egui::RectAlign::LEFT } else { egui::RectAlign::RIGHT });
     tip.show(|ui| {
         ui.set_max_width(ui.spacing().tooltip_width);
         ui.label(text);
@@ -41,6 +42,40 @@ pub fn galley(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f3
 /// The interface's own text reads its language's way, whatever a sentence starts with.
 pub fn ui_base() -> Option<bool> {
     crate::i18n::rtl().then_some(true)
+}
+
+/// Whether the frame is laid out from the right: the interface is in a right-to-left
+/// language (#789).
+pub fn mirrored() -> bool {
+    crate::i18n::rtl()
+}
+
+/// `d` in from `r`'s leading edge: its left, or its right when [`mirrored`].
+pub fn lead_x(r: Rect, d: f32) -> f32 {
+    if mirrored() { r.right() - d } else { r.left() + d }
+}
+
+/// `d` in from `r`'s trailing edge: its right, or its left when [`mirrored`].
+pub fn trail_x(r: Rect, d: f32) -> f32 {
+    if mirrored() { r.left() + d } else { r.right() - d }
+}
+
+/// Where something `w` wide starts whose leading edge is at `x`.
+pub fn lead_start(x: f32, w: f32) -> f32 {
+    if mirrored() { x - w } else { x }
+}
+
+/// [`text_at`] whose leading edge is at `x`: it runs right from there, or left when
+/// [`mirrored`].
+pub fn text_from(ui: &Ui, x: f32, y: f32, text: &str, font: egui::FontId, color: Color32, width: f32) -> Rect {
+    let g = galley(ui, text, font, color, width);
+    let rect = Rect::from_min_size(pos2(lead_start(x, g.size().x), y), g.size());
+    let elided = is_elided(&g, text);
+    ui.painter().galley(rect.min, g, color);
+    if elided && color.a() >= 16 {
+        tip_full_text(ui, rect, text);
+    }
+    rect
 }
 
 /// [`galley`], read right to left or not as `base` says (`None`: by its first letter
@@ -140,13 +175,19 @@ pub fn galley_wrapped_based(
     rows: usize,
     base: Option<bool>,
 ) -> std::sync::Arc<egui::Galley> {
+    let job = wrapped_job(ui, text, font, color, width, rows, base);
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// The layout of [`galley_wrapped_based`], before it's laid out.
+fn wrapped_job(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, rows: usize, base: Option<bool>) -> egui::text::LayoutJob {
     let width = width.max(10.0);
     if !crate::bidi::has_rtl(text) {
         let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, width);
         job.wrap.max_rows = rows;
         job.wrap.break_anywhere = false;
         job.wrap.overflow_character = Some('…');
-        return ui.fonts_mut(|f| f.layout_job(job));
+        return job;
     }
     // Wrapped in reading order, then each row put in display order on its own (ordering
     // the whole text first would start the first row with the end of the sentence). The
@@ -155,7 +196,7 @@ pub fn galley_wrapped_based(
     let measure = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x);
     let rows_text = wrap_rows(text, width, rows, measure);
     let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
-    ui.fonts_mut(|f| f.layout_job(crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))))
+    crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))
 }
 
 /// `text` in rows no wider than `width` by `measure`, broken between words, at most
@@ -202,9 +243,15 @@ pub fn note(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Resp
         return ui.label(egui::RichText::new(text).font(font).color(color));
     }
     let w = ui.available_width();
-    let g = galley_wrapped_based(ui, text, font, color, w, usize::MAX, ui_base());
+    let mut job = wrapped_job(ui, text, font, color, w, usize::MAX, ui_base());
+    // Every row from the right, not just the longest (#789): the rows then end at x = 0.
+    let rtl = crate::i18n::rtl();
+    if rtl {
+        job.halign = egui::Align::RIGHT;
+    }
+    let g = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
-    let x = if crate::i18n::rtl() { rect.right() - g.size().x } else { rect.left() };
+    let x = if rtl { rect.right() } else { rect.left() };
     ui.painter().galley(pos2(x, rect.top()), g, color);
     resp
 }

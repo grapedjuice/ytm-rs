@@ -1450,7 +1450,18 @@ const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
     ("C:\\Windows\\Fonts\\LeelawUI.ttf", [("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0), ("C:\\Windows\\Fonts\\LeelaUIb.ttf", 0)]),
     ("C:\\Windows\\Fonts\\ebrima.ttf", [("C:\\Windows\\Fonts\\ebrimabd.ttf", 0), ("C:\\Windows\\Fonts\\ebrimabd.ttf", 0)]),
 ];
-#[cfg(not(windows))]
+#[cfg(target_os = "android")]
+const HEAVIER: &[(&str, [(&str, u32); 2])] = &[
+    ("/system/fonts/NotoSansDevanagari-Regular.otf", [
+        ("/system/fonts/NotoSansDevanagari-Medium.otf", 0),
+        ("/system/fonts/NotoSansDevanagari-Bold.otf", 0),
+    ]),
+    ("/system/fonts/NotoSansDevanagari-Regular.ttf", [
+        ("/system/fonts/NotoSansDevanagari-Medium.ttf", 0),
+        ("/system/fonts/NotoSansDevanagari-Bold.ttf", 0),
+    ]),
+];
+#[cfg(not(any(windows, target_os = "android")))]
 const HEAVIER: &[(&str, [(&str, u32); 2])] = &[];
 
 #[cfg(target_os = "macos")]
@@ -1463,6 +1474,10 @@ const CANDIDATES: &[(&str, u32)] = &[
 
 #[cfg(target_os = "android")]
 const CANDIDATES: &[(&str, u32)] = &[
+    // Android's text engine normally supplies these from fonts.xml. egui only sees
+    // the faces we install here. Vendors ship the same family in either format.
+    ("/system/fonts/NotoSansDevanagari-Regular.otf", 0),
+    ("/system/fonts/NotoSansDevanagari-Regular.ttf", 0),
     ("/system/fonts/NotoSansHebrew-Regular.ttf", 0),
     ("/system/fonts/NotoSansCJK-Regular.ttc", 0),
 ];

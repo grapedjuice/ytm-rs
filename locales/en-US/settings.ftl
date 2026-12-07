@@ -391,6 +391,12 @@ settings-song-info-language-desc = The language song titles, artist and album na
 settings-song-info-country = Song info country
 settings-song-info-country-desc = The country charts and recommendations are for.
 
+## Sharing: what Copy link and Share hand out.
+
+settings-sharing = Sharing
+settings-youtube-links = Copy as YouTube links
+settings-youtube-links-desc = Copied and shared links point at youtube.com instead of music.youtube.com.
+
 ## Window
 
 settings-window = Window

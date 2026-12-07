@@ -1017,6 +1017,9 @@ pub struct App {
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     download_confirmations: dialogs::DownloadConfirmations,
+    /// Settings › General › Sharing: copy and share links as youtube.com rather than
+    /// music.youtube.com.
+    youtube_links: bool,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
@@ -1436,6 +1439,7 @@ impl App {
             actions: Vec::new(),
             dialog: None,
             download_confirmations: Default::default(),
+            youtube_links: get("youtube_links").is_some_and(|v| v == "1"),
             share_pending: None,
             smoke: None,
             zoom: 1.0,
@@ -2644,6 +2648,7 @@ impl eframe::App for App {
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
+        storage.set_string("youtube_links", b(self.youtube_links));
         // Pretend versions (dev hook) mustn't decide the real "what's new".
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());

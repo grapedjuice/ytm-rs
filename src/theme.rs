@@ -1451,7 +1451,6 @@ fn windows_candidates() -> Vec<(&'static str, u32)> {
         ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
         ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0), // Thai, Lao, Khmer
         ("C:\\Windows\\Fonts\\ebrima.ttf", 0),   // Ethiopic, N'Ko, etc.
-        ("C:\\Windows\\Fonts\\seguiemj.ttf", 0), // emoji (drawn monochrome)
     ]);
     out
 }
@@ -1490,6 +1489,20 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+];
+
+// Prefer native color emoji before the broad symbol fallbacks, which may have
+// outline versions of the same glyph. Keep the bundled fallback on minimal systems.
+#[cfg(windows)]
+const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
+#[cfg(target_os = "macos")]
+const COLOR_EMOJI: &[&str] = &["/System/Library/Fonts/Apple Color Emoji.ttc"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const COLOR_EMOJI: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
 ];
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
@@ -1558,9 +1571,9 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
         #[cfg(not(windows))]
         let candidates = CANDIDATES;
         std::array::from_fn(|w| {
-            candidates
-                .iter()
-                .filter_map(|&(path, index)| {
+            COLOR_EMOJI.iter().map(|&path| (path, 0))
+                .chain(candidates.iter().copied())
+                .filter_map(|(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));
                     heavy.and_then(mapped).or_else(|| mapped((path, index)))

@@ -42,6 +42,7 @@ pub struct Snapshot {
     pub cover_url: Option<String>,
     pub playing: bool,
     pub liked: bool,
+    pub disliked: bool,
     pub repeat: RepeatMode,
     pub shuffle: bool,
     /// 0.0–1.0.
@@ -59,6 +60,7 @@ impl Default for Snapshot {
             cover_url: None,
             playing: false,
             liked: false,
+            disliked: false,
             repeat: RepeatMode::Off,
             shuffle: false,
             volume: 1.0,
@@ -78,6 +80,8 @@ pub enum Cmd {
     SetVolume(f32),
     /// `None` toggles the heart of what's playing.
     Like(Option<bool>),
+    /// `None` toggles the thumbs-down of what's playing.
+    Dislike(Option<bool>),
     /// Toggles shuffle.
     Shuffle,
     /// `None` cycles off, then all, then one.
@@ -324,6 +328,10 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
             None => None,
             Some(v) => Some(v.as_bool()?),
         }),
+        "dislike" => Cmd::Dislike(match value {
+            None => None,
+            Some(v) => Some(v.as_bool()?),
+        }),
         "shuffle" => Cmd::Shuffle,
         "repeat" => Cmd::Repeat(match value {
             None => None,
@@ -358,6 +366,11 @@ mod tests {
             parse_cmd(r#"{"cmd":"like","value":false}"#),
             Some(Cmd::Like(Some(false)))
         );
+        assert_eq!(parse_cmd(r#"{"cmd":"dislike"}"#), Some(Cmd::Dislike(None)));
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"dislike","value":false}"#),
+            Some(Cmd::Dislike(Some(false)))
+        );
         assert_eq!(parse_cmd(r#"{"cmd":"shuffle"}"#), Some(Cmd::Shuffle));
         assert_eq!(parse_cmd(r#"{"cmd":"repeat"}"#), Some(Cmd::Repeat(None)));
         assert_eq!(
@@ -374,6 +387,7 @@ mod tests {
             "{}",
             r#"{"cmd":"fly"}"#,
             r#"{"cmd":"like","value":"yes"}"#,
+            r#"{"cmd":"dislike","value":"no"}"#,
             r#"{"cmd":"set_volume"}"#,
             r#"{"cmd":"repeat","value":"two"}"#,
         ] {
@@ -406,6 +420,8 @@ mod tests {
         let v: Value = serde_json::from_str(&snapshot_json(&snap)).unwrap();
         assert_eq!(v["title"], "Song");
         assert_eq!(v["playing"], true);
+        assert_eq!(v["liked"], false);
+        assert_eq!(v["disliked"], false);
         assert_eq!(v["repeat"], "off");
         assert_eq!(v["shuffle"], false);
         assert!(v["album"].is_null());

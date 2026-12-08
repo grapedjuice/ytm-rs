@@ -2139,15 +2139,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
     // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
     let right_buttons = |fold: usize| bar_right_buttons(fold) + speed_w;
+    // How the theme spreads and scales the transport's buttons.
+    let spread = [chrome.transport_gap.clamp(0.7, 1.5), bar_scale * chrome.transport_scale.clamp(0.75, 1.5)];
+    let shift = chrome.transport_shift + chrome.transport_shift_frac * full.width();
+    // With the song in the middle, the transport's middle, on the left: closer to the edge by
+    // as much as shuffle and repeat took, once they've folded away.
+    let left_transport_x = |fold: usize| row.left() + 130.0 + shift - (transport_half(false, 0, spread) - transport_half(false, fold, spread));
     // Where the song goes with its text `song_text` wide: (art's middle, text's left, room for
     // it with the song in the middle, where its buttons end).
     let place = |song_text: f32, fold: usize| {
         let art_x = if song_middle {
             // The song centred in the bar, never under the transport to its left.
             let block = art_side + 14.0 + song_text.min(title_w(f32::INFINITY)) + song_tail;
-            // Shuffle and repeat folded away, the transport ends sooner.
-            let min = (if show_dislike { 290.0 } else { 300.0 }) - (transport_half(false, 0) - transport_half(false, fold));
-            (row.center().x - block / 2.0 + art_side / 2.0).max(row.left() + min)
+            (row.center().x - block / 2.0 + art_side / 2.0).max(cover_least_x(left_transport_x(fold), fold, spread, art_side))
         } else {
             row.left() + 30.0
         };
@@ -2160,22 +2164,26 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     };
     // With the song on the left, where its title starts.
     let left_x = track.is_some().then(|| place(plain_text, 0).1);
-    let mid_at = |half: f32, fold: usize| transport_mid(row.x_range(), half, right_buttons(fold), left_x, least_tail(fold));
+    let transport_at = |fold: usize| left_transport(row.x_range(), left_x, right_buttons(fold), time_w, fold, spread);
     // Room between the repeat button's edge (plus a gap) and the speed/output/lyrics/queue/expand/
     // mini player buttons. The volume with its slider takes 140 px plus the time; the icon alone, 36.
     // (Transport tightened, volume folded into its icon, room right of the transport.)
     let fits = |song_end: f32, fold: usize| {
-        let free = |half: f32| row.right() - right_buttons(fold) - if song_middle { song_end } else { mid_at(half, fold) + half + 12.0 };
-        let tight = free(transport_half(false, fold)) < 140.0 + time_w;
-        let half = transport_half(tight, fold);
-        let compact_vol = free(half) < 140.0 + time_w || chrome.volume_on_hover || chrome.hide_volume;
-        (tight, compact_vol, free(half))
+        let (tight, free) = if song_middle {
+            let free = row.right() - right_buttons(fold) - song_end;
+            (free < 140.0 + time_w, free)
+        } else {
+            let (tight, _, _, free) = transport_at(fold);
+            (tight, free)
+        };
+        let compact_vol = free < 140.0 + time_w || chrome.volume_on_hover || chrome.hide_volume;
+        (tight, compact_vol, free)
     };
     let fold = if song_middle {
         // As few folded as leave the volume's icon its room right of the song.
         (0..6).find(|&fold| fits(place(plain_text, fold).3, fold).2 >= 36.0).unwrap_or(6)
     } else {
-        song_left_fold(row.x_range(), left_x, speed_w, time_w)
+        song_left_fold(row.x_range(), left_x, speed_w, time_w, spread)
     };
     // The album only takes room that's free: never the volume slider's or the time's.
     let room_at = |song_end: f32| {
@@ -2185,8 +2193,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let album_fits = room_at(place(album_text, fold).3) == room_at(place(plain_text, fold).3);
     let (art_x, song_x, middle_room, song_end) = place(if album_fits { album_text } else { plain_text }, fold);
     let (tight, compact_vol, time_fits) = room_at(song_end);
-    let half = transport_half(tight, fold);
-    let mid = mid_at(half, fold);
+    let half = transport_half(tight, fold, spread);
+    let mid = transport_at(fold).2;
     let show_time = time_fits && !time_under && chrome.time_at != crate::preset::TimeAt::AboveProgress;
     // In a narrow window the thumbs-down folds into the song's menu (Dislike is there too)
     // rather than leave the title a few points: it was cut to "…" at the smallest size. Only
@@ -2370,7 +2378,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let menu_x = if show_dislike { dpos.x } else { lpos.x };
         let kr = Rect::from_center_size(pos2(menu_x + 34.0, cy), Vec2::splat(30.0));
         if let (Some(slot), Some([a, r])) = (block_slot, chrome.track_block) {
-            let block = Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(kr.right() + 4.0, art.bottom() + 4.0));
+            // Around the heart and menu, or with them folded away, the text.
+            let end = if fold < 5 { kr.right() + 4.0 } else { text_end + 12.0 };
+            let block = Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(end, art.bottom() + 4.0));
             ui.painter().set(slot, egui::epaint::RectShape::filled(block, r, theme::glass(a)));
         }
         // The playlist row the song was played from, when it can come out of your own playlist:
@@ -2433,11 +2443,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let accent = app.accent_color();
     // Active dots stay inside a short bar, clear of a progress line along its bottom.
     let dot_floor = full.bottom() - 5.0 - if at_bottom { progress_px } else { 0.0 };
-    let center = if song_middle { pos2(row.left() + 130.0, cy) } else { pos2(mid, cy) } + vec2(chrome.transport_shift + chrome.transport_shift_frac * full.width(), if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
+    let center = pos2(if song_middle { left_transport_x(fold) } else { mid + shift }, cy) + vec2(0.0, if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
     let ctl = |ui: &mut Ui, dx: f32, glyph: char, name: &str, active: bool, size: f32| -> bool {
-        let size = size * bar_scale * chrome.transport_scale.clamp(0.75, 1.5);
-        let dx = dx * chrome.transport_gap.clamp(0.7, 1.5);
-        let r = Rect::from_center_size(center + vec2(dx, 0.0), Vec2::splat(size + 16.0));
+        let r = transport_button(center, dx, size, spread);
+        let size = size * spread[1];
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
         if matches!(glyph, icon::SKIP_BACK | icon::SKIP_FORWARD) {
             child.multiply_opacity(chrome.side_alpha.clamp(0.5, 1.0));
@@ -2448,7 +2457,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
         resp.clicked()
     };
-    let (outer, inner) = if tight { (108.0, 56.0) } else { (124.0, 64.0) };
+    let (outer, inner) = transport_dx(tight);
     let ends = fold < 4;
     if ends && ctl(ui, -outer, icon::SHUFFLE, crate::tr!("ui-shuffle"), app.queue.shuffled(), 18.0) {
         app.toggle_shuffle();
@@ -2715,24 +2724,34 @@ fn bar_right_buttons(fold: usize) -> f32 {
     (5 - fold.min(3) - usize::from(fold >= 6)) as f32 * 40.0
 }
 
-/// Half the player bar's transport: `tight`ened, and without shuffle and repeat.
-fn transport_half(tight: bool, fold: usize) -> f32 {
-    if fold >= 4 {
-        73.0
-    } else if tight {
-        125.0
-    } else {
-        141.0
-    }
+/// One of the player bar's transport buttons, `dx` off its middle `center` with its icon
+/// `size`, as the theme spreads (`look[0]`) and scales (`look[1]`) them.
+fn transport_button(center: egui::Pos2, dx: f32, size: f32, look: [f32; 2]) -> Rect {
+    Rect::from_center_size(center + vec2(dx * look[0], 0.0), Vec2::splat(size * look[1] + 16.0))
+}
+
+/// How far the player bar's transport buttons sit from its middle, `tight`ened or not:
+/// shuffle and repeat, then previous and next.
+fn transport_dx(tight: bool) -> (f32, f32) {
+    if tight { (108.0, 56.0) } else { (124.0, 64.0) }
+}
+
+/// Half the player bar's transport as it's drawn: to repeat's far edge, or with shuffle
+/// and repeat folded away (`fold` 4 on), to next's.
+fn transport_half(tight: bool, fold: usize, look: [f32; 2]) -> f32 {
+    let (outer, inner) = transport_dx(tight);
+    let end = if fold >= 4 { transport_button(egui::Pos2::ZERO, inner, 22.0, look) } else { transport_button(egui::Pos2::ZERO, outer, 18.0, look) };
+    end.right()
 }
 
 /// With the song on the left of a bar spanning `row`, the transport's middle, `half` its
-/// half width: the bar's, or off it so it never runs under the volume's icon and the
-/// buttons, `right` wide, right of it, nor, if it can help it, under the song's title
-/// starting at `song_x` with some room and its buttons, `tail` wide, after it.
+/// half width: the bar's, or off it so it never runs under the volume's icon (32, and a
+/// few points before it) and the buttons, `right` wide, right of it, nor, if it can help
+/// it, past the bar's left or under the song's title starting at `song_x` with some room
+/// and its buttons, `tail` wide, after it.
 fn transport_mid(row: egui::Rangef, half: f32, right: f32, song_x: Option<f32>, tail: f32) -> f32 {
-    let least = song_x.map_or(f32::NEG_INFINITY, |x| x + 10.0 + tail + 32.0 + half);
-    row.center().max(least).min(row.max - right - 36.0 - 12.0 - half)
+    let least = song_x.map_or(row.min, |x| x + 10.0 + tail + 32.0) + half;
+    row.center().max(least).min(row.max - right - 36.0 - half)
 }
 
 /// The song's heart and menu, as wide as they take at least, `fold` of the bar's buttons folded away.
@@ -2740,22 +2759,43 @@ fn least_tail(fold: usize) -> f32 {
     if fold >= 5 { 0.0 } else { 80.0 }
 }
 
+/// With the song on the left of a bar spanning `row`, its title starting at `song_x`, the
+/// buttons right of the transport `right` wide, `fold` of the bar's buttons folded away and
+/// the time `time_w` wide: (the transport tightened, half its width, its middle, the room
+/// between it and those buttons). The drawing and `song_left_fold` both go by it.
+fn left_transport(row: egui::Rangef, song_x: Option<f32>, right: f32, time_w: f32, fold: usize, look: [f32; 2]) -> (bool, f32, f32, f32) {
+    let at = |tight: bool| {
+        let half = transport_half(tight, fold, look);
+        let mid = transport_mid(row, half, right, song_x, least_tail(fold));
+        (half, mid, row.max - right - (mid + half + 12.0))
+    };
+    let tight = at(false).2 < 140.0 + time_w;
+    let (half, mid, free) = at(tight);
+    (tight, half, mid, free)
+}
+
 /// With the song on the left of a bar spanning `row`, its title starting at `song_x` (none
 /// without a song), and `speed` wide for the speed button: how many of the buttons that have
 /// another way in fold away. A window narrower than the least it asks for, as a tiling window
-/// manager makes it (#685), gives them up in turn, until the title has some room before the
-/// transport: where it plays (in Settings), the mini player and lyrics (in the command
-/// palette), shuffle and repeat (both), the song's heart and menu (a right click on the song
-/// has them), the queue (Q).
-fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32) -> usize {
+/// manager makes it (#685), gives them up in turn, until the transport fits in the bar and the
+/// title has some room before it: where it plays (in Settings), the mini player and lyrics (in
+/// the command palette), shuffle and repeat (both), the song's heart and menu (a right click
+/// on the song has them), the queue (Q).
+fn song_left_fold(row: egui::Rangef, song_x: Option<f32>, speed: f32, time_w: f32, look: [f32; 2]) -> usize {
     (0..6)
         .find(|&fold| {
-            let right = bar_right_buttons(fold) + speed;
-            let mid = |half: f32| transport_mid(row, half, right, song_x, least_tail(fold));
-            let half = transport_half(row.max - right - (mid(transport_half(false, fold)) + transport_half(false, fold) + 12.0) < 140.0 + time_w, fold);
-            song_x.is_none_or(|x| mid(half) - half - 32.0 - least_tail(fold) - x >= 10.0)
+            let (_, half, mid, _) = left_transport(row, song_x, bar_right_buttons(fold) + speed, time_w, fold, look);
+            let left = mid - half;
+            left >= row.min - 0.5 && song_x.is_none_or(|x| left - 32.0 - least_tail(fold) - x >= 10.0)
         })
         .unwrap_or(6)
+}
+
+/// With the song in the middle of the bar and the transport's middle at `transport_x`, the
+/// least the cover's middle can be, the cover `art_side` wide: clear of where the transport
+/// ends, `fold` of the bar's buttons folded away.
+fn cover_least_x(transport_x: f32, fold: usize, look: [f32; 2], art_side: f32) -> f32 {
+    transport_x + transport_half(false, fold, look) + 10.0 + art_side / 2.0
 }
 
 /// The side Up next's width: narrowest, as it starts, and widest.
@@ -3039,7 +3079,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
 
 #[cfg(test)]
 mod tests {
-    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_play_rect, least_tail, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_half, transport_mid};
+    use super::{BG_BRIGHTNESS, BG_SPEED, QUEUE_W, autoplay_toggle, bar_right_buttons, cover_least_x, cover_play_rect, least_tail, left_transport, load_anim_speed, load_factor, fitted_sidebar_w, load_queue_w, logo_in_bar, parse_sidebar_w, save_anim_speed, search_box_layout, song_left_fold, tempo_parts, transport_button, transport_dx};
 
     /// The bars take a flat page colour, and are unchanged without one.
     #[test]
@@ -3158,31 +3198,68 @@ mod tests {
 
     #[test]
     fn a_narrow_bar_folds_buttons_rather_than_overlap_them() {
-        // A song on the left, its title from 76 in; the time 80 wide (#685).
-        let mut folded = 0;
-        for width in (300..=1400).rev().step_by(5) {
-            let row = egui::Rangef::new(0.0, width as f32);
-            let fold = song_left_fold(row, Some(76.0), 0.0, 80.0);
-            assert!(fold >= folded, "{width}: a narrower bar folds less ({fold} < {folded})");
-            folded = fold;
-            let right = bar_right_buttons(fold);
-            let tail = least_tail(fold);
-            let wide = transport_half(false, fold);
-            let half = transport_half(row.max - right - (transport_mid(row, wide, right, Some(76.0), tail) + wide + 12.0) < 140.0 + 80.0, fold);
-            let mid = transport_mid(row, half, right, Some(76.0), tail);
-            // Clear of the volume's icon and the buttons on the right, ...
-            assert!(mid + half + 12.0 + 36.0 + right <= row.max, "{width}");
-            // ... and from 355 on (as in #685), of the song's title and its buttons on the left.
-            assert!(width < 355 || mid - half - 32.0 - tail - 76.0 >= 10.0, "{width}: fold {fold}");
-            // As wide as the window's least, or wider, nothing folds and it's in the middle.
-            if width >= 760 {
-                assert_eq!(fold, 0, "{width}");
-                assert_eq!(mid, row.center(), "{width}");
+        let flat = [1.0, 1.0];
+        // A song on the left, its title 67 in, and none playing; the time 80 wide (#685).
+        for song in [Some(67.0), None] {
+            let mut folded = 0;
+            for width in (300..=1400).rev().step_by(5) {
+                // The bar's row, inside its padding.
+                let row = egui::Rangef::new(16.0, width as f32 - 16.0);
+                let song_x = song.map(|x| row.min + x);
+                let fold = song_left_fold(row, song_x, 0.0, 80.0, flat);
+                assert!(fold >= folded, "{width} {song:?}: a narrower bar folds less ({fold} < {folded})");
+                folded = fold;
+                let right = bar_right_buttons(fold);
+                let (tight, half, mid, _) = left_transport(row, song_x, right, 80.0, fold, flat);
+                // The buttons as drawn end where its half says.
+                let (outer, inner) = transport_dx(tight);
+                let end = if fold < 4 { transport_button(egui::pos2(mid, 0.0), outer, 18.0, flat) } else { transport_button(egui::pos2(mid, 0.0), inner, 22.0, flat) };
+                assert!((end.right() - (mid + half)).abs() < 0.01, "{width} {song:?}");
+                // Inside the bar, clear of the volume's icon and the buttons on the right, ...
+                assert!(mid - half >= row.min - 0.5, "{width} {song:?}: fold {fold}");
+                assert!(mid + half + 36.0 + right <= row.max + 0.01, "{width} {song:?}");
+                // ... and from 355 on (as in #685), of the song's title, cut to its least, and its
+                // buttons on the left, with as much room as between the cover and the title.
+                if let Some(x) = song_x {
+                    let title = (mid - half - 32.0 - least_tail(fold) - x).max(10.0);
+                    assert!(width < 355 || x + title + least_tail(fold) + 14.0 <= mid - half, "{width}: fold {fold}");
+                }
+                // As wide as the window's least, or wider, nothing folds and it's in the middle.
+                if width >= 760 {
+                    assert_eq!(fold, 0, "{width} {song:?}");
+                    assert_eq!(mid, row.center(), "{width} {song:?}");
+                }
+            }
+            assert!(folded > 0, "{song:?}");
+        }
+        // Nothing playing, a narrow window folds too rather than run off the left.
+        assert!(song_left_fold(egui::Rangef::new(16.0, 434.0), None, 0.0, 0.0, flat) > 0);
+        assert_eq!(song_left_fold(egui::Rangef::new(16.0, 339.0), Some(83.0), 0.0, 80.0, flat), 6);
+    }
+
+    /// With the song in the middle, as in Lucid, the cover never reaches the transport on its
+    /// left, whatever the theme spreads and scales it to and however much has folded.
+    #[test]
+    fn the_cover_keeps_clear_of_the_transport_left_of_it() {
+        let middle: Vec<_> = crate::preset::all().iter().filter(|p| p.chrome.bar_layout == crate::preset::BarLayout::SongMiddle).collect();
+        assert!(middle.iter().any(|p| p.name == "Lucid"));
+        for preset in middle {
+            let c = &preset.chrome;
+            let look = [c.transport_gap.clamp(0.7, 1.5), c.icon_scale.clamp(0.75, 1.5) * c.transport_scale.clamp(0.75, 1.5)];
+            let x = 146.0;
+            for fold in 0..=6 {
+                for art_side in [28.0, 46.0, 64.0] {
+                    let cover_left = cover_least_x(x, fold, look, art_side) - art_side / 2.0;
+                    for tight in [false, true] {
+                        let (outer, inner) = transport_dx(tight);
+                        let next = transport_button(egui::pos2(x, 0.0), inner, 22.0, look);
+                        let repeat = transport_button(egui::pos2(x, 0.0), outer, 18.0, look);
+                        let end = if fold < 4 { next.right().max(repeat.right()) } else { next.right() };
+                        assert!(cover_left >= end + 10.0 - 0.01, "{}: fold {fold}, cover {art_side}", preset.name);
+                    }
+                }
             }
         }
-        assert_eq!(folded, 6);
-        assert_eq!(song_left_fold(egui::Rangef::new(0.0, 355.0), Some(76.0), 0.0, 80.0), 6);
-        assert_eq!(song_left_fold(egui::Rangef::new(0.0, 355.0), None, 0.0, 80.0), 0);
     }
 
     /// Off by default, the search box stays beside the navigation buttons with no leading gap.

@@ -17,7 +17,8 @@ pub fn set(icon: &egui::IconData) {
         return;
     };
     if let Some(image) = image(icon) {
-        NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image));
+        // SAFETY: `mtm` proves we are on the main thread and `image` is a valid NSImage.
+        unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
     }
 }
 

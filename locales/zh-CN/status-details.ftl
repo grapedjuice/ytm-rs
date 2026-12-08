@@ -3,6 +3,7 @@
 status-upload-complete = 上传完成({ $count })。 YouTube Music 可能需要一分钟来处理曲目。
 status-upload-failed = 上传失败：{ $details }
 status-upload-partial = 已上传：{ $count }。失败：{ $details }
+status-upload-duplicate = { $name }（已在您的上传中）
 status-waiting-transfer = 正在等待传输完成添加到“喜欢的音乐”...
 status-liking-progress = 添加赞：{ $total } 的 { $done }…
 status-unliking-progress = 删除点赞：{ $total } 的 { $done }…
@@ -10,6 +11,7 @@ status-playlist-created = 播放列表已创建
 status-new-playlist-tracks = 曲目已添加到新播放列表：{ $count }
 status-playlist-added = 已添加到播放列表
 status-playlist-updated = 播放列表已更新
+status-picture-unreadable = 无法读取该图片。请尝试 JPEG、PNG 或 WebP。
 status-playlist-sorted = 播放列表已排序
 status-playlist-sort-failed = 无法对播放列表进行排序
 status-playlist-move-failed = YouTube Music 没有采取那一步
@@ -35,6 +37,7 @@ status-play-sign-in = 登录玩“{ $title }”
 status-age-restricted = 有年龄限制
 status-songs = { $count } 首歌曲
 status-episodes = { $count } 集
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $shown } 次播放
 status-subscribers = { $shown } 位订阅者
 status-download-quoted-title = “{ $title }”

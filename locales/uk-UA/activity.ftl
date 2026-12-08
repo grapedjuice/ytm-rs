@@ -4,6 +4,8 @@ status-link-copied = Посилання скопійовано
 status-starting-playback = Запуск відтворення…
 status-playing-next = Гратиме наступним
 status-added-queue = Додано до черги
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Відтворення музики
 status-removed-queue = Вилучено з черги
 status-cleared-queue = Чергу очищено
 status-removed-playlist = Вилучено зі списку відтворення
@@ -28,6 +30,7 @@ status-uploading = Завантаження треків: { $count }…
 status-liking = Додавання вподобайок: { $count }…
 status-downloading = Завантажується «{ $title }»
 status-downloaded = Завантажено «{ $title }»
+status-deleted = «{ $title }» видалено
 status-playlist-loading = Список ще завантажується. Спробуйте за мить.
 status-playlist-reload = YouTube Music не передав позиції треків. Оновіть список і спробуйте ще раз.
 status-queue-changed = Черга змінилася, тому скасувати дію неможливо

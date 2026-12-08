@@ -1121,25 +1121,27 @@ fn popup_extras(ctx: &egui::Context, id: egui::Id) {
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
     // Set every frame, so the zoom's last frame leaves the menu at full size.
     let c = rect.center().to_vec2();
-    ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, id), egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c));
+    let layer = egui::LayerId::new(egui::Order::Foreground, id);
+    ctx.set_transform_layer(layer, egui::emath::TSTransform::from_translation(c) * egui::emath::TSTransform::from_scaling(scale) * egui::emath::TSTransform::from_translation(-c));
     if let Some(glass) = look.glass.menu {
-        // On a layer of its own just under the popups.
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("menu-frost"));
-        ctx.move_to_top(layer);
-        let painter = ctx.layer_painter(layer);
-        let r = Rect::from_center_size(rect.center(), rect.size() * scale);
+        // In the menu's own layer, before its frame, so it frosts all that's under the menu
+        // and zooms with it. A layer of its own fell under Settings' sheet once the menu had
+        // been closed, and the sheet's rows showed sharp through the menu (#727).
         let radius = ctx.global_style().visuals.menu_corner_radius.nw as f32;
-        crate::shader::frost(&painter, r, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
+        crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius, opacity: 1.0, fade: 0.0 });
     }
 }
 
 /// Frost behind an open dialog, and the line along its bottom if the theme has only that.
+/// `id` is the dialog's `Order::Foreground` area, and this runs before the area is shown.
 pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
     let look = &crate::preset::active().app;
     let Some(rect) = ctx.memory(|m| m.area_rect(id)) else { return };
     if let Some(glass) = look.glass.dialog {
-        let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("dialog-frost"));
-        ctx.move_to_top(layer);
+        // In the dialog's own layer, before its frame, as a menu's. A layer of its own fell
+        // under Settings' sheet once the dialog had been closed, and the sheet's rows showed
+        // sharp through it (#727).
+        let layer = egui::LayerId::new(egui::Order::Foreground, id);
         crate::shader::frost(&ctx.layer_painter(layer), rect, crate::shader::Frost { look: glass, radius: theme::menu_radius() as f32, opacity: 1.0, fade: 0.0 });
     }
     if look.dialog_bottom_line {

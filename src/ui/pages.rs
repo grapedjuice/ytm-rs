@@ -2372,10 +2372,14 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::General => {
             settings_language(app, ui);
             settings_song_info(app, ui);
+            settings_sharing(app, ui);
             settings_window(app, ui);
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
         SettingsTab::Shortcuts => {
+            settings_section(ui, tab.label(), None, None, |ui| {
+                super::hotkeys::settings_rows(app, ui, &[crate::hotkeys::Cmd::OpenSettings]);
+            });
             super::hotkeys::settings_section(app, ui);
             settings_shortcuts(ui);
         }
@@ -2519,6 +2523,30 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                     sign_in = pill(ui, tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked();
                 }
             });
+            divider(ui);
+            setting_row(ui, tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), |ui| {
+                if pill(ui, tr!("settings-paste-cookies"), None, false).clicked() {
+                    app.cookie_import_open = !app.cookie_import_open;
+                }
+            });
+            if app.cookie_import_open {
+                ui.add_space(4.0);
+                if super::account::cookie_paste_box(
+                    ui,
+                    &mut app.cookie_input,
+                    tr!("settings-cookie-instructions"),
+                    tr!("settings-cookie-hint"),
+                    "https://music.youtube.com/",
+                    busy,
+                ) {
+                    let cookie = super::account::normalize_cookie_header(&app.cookie_input);
+                    if !cookie.is_empty() {
+                        app.backend.request(crate::backend::Req::SetCookie(cookie));
+                        app.cookie_input.clear();
+                        app.cookie_import_open = false;
+                    }
+                }
+            }
         }
     });
     if busy && !filtering() {
@@ -2590,6 +2618,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.resume_on_open, tr!("settings-resume-on-open"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-shuffle-unplayed-albums"), Some(tr!("settings-shuffle-unplayed-albums-desc")), |ui| {
+            toggle(ui, &mut app.shuffle_unplayed_albums, tr!("settings-shuffle-unplayed-albums"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-smart-shuffle"), Some(tr!("settings-smart-shuffle-desc")), |ui| {
             if toggle(ui, &mut app.smart_shuffle, tr!("settings-smart-shuffle")).changed() {
                 if app.smart_shuffle {
@@ -2622,6 +2654,21 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
                     app.set_crossfade();
                 }
+            });
+            divider(ui);
+            let title = tr!("settings-crossfade-style");
+            setting_row(ui, title, Some(tr!("settings-crossfade-style-desc")), |ui| {
+                let btn = dropdown_button(ui, app.crossfade_style.label(), 160.0, title);
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for style in crate::audio::CrossfadeStyle::ALL {
+                        if option_row(ui, style.label(), style == app.crossfade_style).clicked() {
+                            app.crossfade_style = style;
+                            app.audio.set_crossfade_style(style);
+                            ui.close();
+                        }
+                    }
+                });
             });
             divider(ui);
             setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
@@ -2727,6 +2774,20 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.log_volume, tr!("settings-logarithmic-volume")).changed() {
                 app.audio.set_log_volume(app.log_volume);
             }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-volume-step"), Some(tr!("settings-volume-step-desc")), |ui| {
+            let pct = |s: u32| format!("{s}%");
+            let btn = dropdown_button(ui, &pct(app.volume_step), 120.0, tr!("settings-volume-step"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 120.0);
+                for step in super::volume_wheel::STEPS {
+                    if option_row(ui, &pct(step), step == app.volume_step).clicked() {
+                        app.volume_step = step;
+                        ui.close();
+                    }
+                }
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), |ui| {
@@ -3435,6 +3496,16 @@ fn settings_song_info(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// Settings › General › Sharing: whether Copy link and Share hand out youtube.com links
+/// rather than music.youtube.com ones. Applies at once.
+fn settings_sharing(app: &mut App, ui: &mut Ui) {
+    settings_section(ui, tr!("settings-sharing"), None, None, |ui| {
+        setting_row(ui, tr!("settings-youtube-links"), Some(tr!("settings-youtube-links-desc")), |ui| {
+            toggle(ui, &mut app.youtube_links, tr!("settings-youtube-links"));
+        });
+    });
+}
+
 /// Settings › Window.
 fn settings_window(app: &mut App, ui: &mut Ui) {
     settings_section(ui, tr!("settings-window"), None, None, |ui| {
@@ -3624,6 +3695,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                     step_slider_home(ui, &mut app.mini.cover_opacity, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-cover-opacity"));
                 });
             }
+            divider(ui);
+            setting_row_wide(ui, tr!("settings-mini-pill-opacity"), Some(tr!("settings-mini-pill-opacity-desc")), SLIDER_W, |ui| {
+                step_slider_home(ui, &mut app.mini.pill_opacity, (10.0, 100.0, 1.0), Some(10.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-mini-pill-opacity"));
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
@@ -3882,9 +3957,9 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Keyboard shortcuts.
+/// The fixed in-window shortcuts, below the editable ones.
 fn settings_shortcuts(ui: &mut Ui) {
-    settings_section(ui, tr!("settings-keyboard-shortcuts"), None, None, |ui| {
+    settings_section(ui, tr!("settings-other-keyboard-shortcuts"), None, None, |ui| {
         let keys: &[(&str, &[&str])] = &[
             (tr!("settings-play-pause"), &[tr!("settings-space")]),
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),

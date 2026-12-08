@@ -494,6 +494,9 @@ pub struct Mini {
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
     pub cover_opacity: f32,
+    /// How solid the pill's and the card's background is, in percent: lower, what's
+    /// behind the window shows through it.
+    pub pill_opacity: f32,
     /// The blurred cover texture currently made for the card's background.
     cover_tex: Option<(String, egui::TextureHandle)>,
     /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
@@ -587,6 +590,7 @@ impl Mini {
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
+            pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
             cover_tex: None,
             pill_lyric_view: Default::default(),
             pill_lyric_key: 0,
@@ -768,6 +772,7 @@ impl Mini {
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
+        storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         for (key, place) in [(strip_key, &self.place), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
@@ -1331,7 +1336,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
     if vresp.clicked() {
@@ -1441,7 +1446,14 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     if named(drag, &name).double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(rect, radius, super::shell::base_color(app));
+    // See-through as far as the pill's opacity has it; the text, covers and buttons stay
+    // solid. A card with its cover behind is solid, turning so in the first half of its
+    // opening, before the cover comes in: the cover's layers made see-through one by one
+    // would add up to more than that opacity, and while a new song's cover loads there's
+    // nothing in it.
+    let see_through = app.mini.pill_opacity / 100.0;
+    let solid = if app.mini.cover_bg && app.mini.cover_opacity > 0.0 && app.current().is_some() { egui::lerp(see_through..=1.0, (grow * 2.0).min(1.0)) } else { see_through };
+    ui.painter().rect_filled(rect, radius, super::shell::base_color(app).gamma_multiply(solid));
     // The cover, full-bleed under everything the card draws: cropped to fill, dimmed the
     // theme's way so the normal lyrics and controls keep their colours over it. The blur
     // index blends the sharp cover with the app's blurred cover art.
@@ -1487,7 +1499,8 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+    let px = 1.0 / ctx.pixels_per_point();
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -2039,7 +2052,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            let vol = (app.audio.volume() + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0);
+            let vol = (app.audio.volume() + scroll * app.volume_per_px()).clamp(0.0, 1.0);
             app.audio.set_volume(vol);
             app.mini.volume_at = now + theme::secs(1.2);
         }
@@ -2675,15 +2688,20 @@ mod tests {
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
+        // The pill is solid unless made see-through, and never so far that it's gone.
+        assert_eq!(m.pill_opacity, 100.0);
+        assert_eq!(Mini::load(|k| (k == "mini_pill_opacity").then(|| "2".to_owned())).pill_opacity, 10.0);
+        assert_eq!(Mini::load(|k| (k == "mini_pill_opacity").then(|| "NaN".to_owned())).pill_opacity, 100.0);
         let m = Mini::load(|k| {
             (k == "mini_lyrics_autohide" || k == "mini_cover_bg" || k == "mini_pill_extended").then(|| "1".to_owned()).or_else(|| match k {
                 "mini_cover_blur" => Some("6".to_owned()),
                 "mini_cover_opacity" => Some("45".to_owned()),
+                "mini_pill_opacity" => Some("60".to_owned()),
                 _ => None,
             })
         });
         assert!(m.lyrics_autohide && m.cover_bg && m.pill_extended);
-        assert_eq!((m.cover_blur, m.cover_opacity), (6.0, 45.0));
+        assert_eq!((m.cover_blur, m.cover_opacity, m.pill_opacity), (6.0, 45.0, 60.0));
     }
 
     #[test]

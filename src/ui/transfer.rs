@@ -56,6 +56,9 @@ pub struct Setup {
     pub signed_out_query: Option<String>,
     /// The review is open; until then the song list stays up so the matches can be looked over.
     reviewing: bool,
+    /// Expandable "Paste sp_dc cookie" input in the Spotify account section.
+    cookie_import_open: bool,
+    cookie_input: String,
 }
 
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -494,6 +497,32 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
     });
     if busy {
         dim(ui, crate::tr!("settings-sign-in-finish"));
+    }
+    if !signed_in && !busy {
+        super::pages::divider(ui);
+        setting_row(ui, crate::tr!("settings-sign-in-with-cookies"), Some(crate::tr!("transfer-sp-dc-desc")), |ui| {
+            if pill(ui, crate::tr!("transfer-paste-sp-dc"), None, false).clicked() {
+                app.xfer.cookie_import_open = !app.xfer.cookie_import_open;
+            }
+        });
+        if app.xfer.cookie_import_open {
+            ui.add_space(4.0);
+            if super::account::cookie_paste_box(
+                ui,
+                &mut app.xfer.cookie_input,
+                crate::tr!("transfer-sp-dc-instructions"),
+                crate::tr!("transfer-sp-dc-hint"),
+                "https://open.spotify.com/",
+                busy,
+            ) {
+                let sp_dc = super::account::normalize_spotify_sp_dc(&app.xfer.cookie_input);
+                if !sp_dc.is_empty() {
+                    xfer.set_cookie(Some(sp_dc), &app.backend);
+                    app.xfer.cookie_input.clear();
+                    app.xfer.cookie_import_open = false;
+                }
+            }
+        }
     }
     if sign_out {
         xfer.set_cookie(None, &app.backend);

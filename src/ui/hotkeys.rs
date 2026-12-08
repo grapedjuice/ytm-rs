@@ -1,11 +1,11 @@
-//! Settings › Keyboard shortcuts: the system-wide ones, and running them.
+//! Settings › Keyboard shortcuts: configuring and running the shortcuts.
 
 use std::path::Path;
 
 use egui::{Align2, Sense, Ui, pos2, vec2};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
-use crate::hotkeys::{Bindings, Cmd, GlobalHotkeys, keycaps, safe_to_grab};
+use crate::hotkeys::{Bindings, Cmd, GlobalHotkeys, keycaps, safe_alone, safe_to_grab};
 use crate::theme;
 
 use super::{App, integrations, notes, pages, widgets};
@@ -36,6 +36,26 @@ impl State {
     pub(super) fn capturing(&self) -> bool {
         self.capture.is_some()
     }
+
+    pub(super) fn take_open_settings(&self, ctx: &egui::Context) -> bool {
+        self.bindings.is_on(Cmd::OpenSettings) && ctx.input_mut(|input| take_shortcut(input, self.bindings.get(Cmd::OpenSettings)))
+    }
+}
+
+fn take_shortcut(input: &mut egui::InputState, combo: &str) -> bool {
+    if !input.focused || input.events.is_empty() {
+        return false;
+    }
+    let Ok(hotkey) = combo.parse::<HotKey>() else { return false };
+    let mut pressed = false;
+    input.events.retain(|event| {
+        let egui::Event::Key { key, physical_key, modifiers, pressed: true, repeat } = event else { return true };
+        let code = key_code(*key).or_else(|| physical_key.and_then(key_code));
+        let matches = code.is_some_and(|code| hotkey.matches(mods_of(*modifiers), code));
+        pressed |= matches && !repeat;
+        !matches
+    });
+    pressed
 }
 
 /// Runs every frame, the hidden ones included.
@@ -69,6 +89,7 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
             Cmd::VolumeUp => app.nudge_volume(true),
             Cmd::VolumeDown => app.nudge_volume(false),
             Cmd::Recognize => super::recognize::toggle(app),
+            Cmd::OpenSettings => {}
         }
     }
 }
@@ -83,11 +104,16 @@ fn register(app: &mut App) {
 /// Saves `combo` and puts it to work at once.
 fn set(app: &mut App, cmd: Cmd, combo: String) {
     app.hotkeys.bindings.set(cmd, combo);
+    app.hotkeys.capture = None;
+    save(app);
+}
+
+/// Saves the bindings and the switches, and puts them to work at once.
+fn save(app: &mut App) {
     if let Err(e) = app.hotkeys.bindings.save(app.backend.data_dir()) {
         log::warn!("could not save the shortcuts: {e}");
         app.toast(crate::tr!("extra-shortcut-failed"));
     }
-    app.hotkeys.capture = None;
     register(app);
 }
 
@@ -123,11 +149,15 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
         if key == egui::Key::Escape {
             return cancel(app);
         }
+        // Backspace alone clears it, as the Clear button does. With Ctrl or Alt it's a combination.
+        if key == egui::Key::Backspace && modifiers.is_none() {
+            return set(app, cmd, String::new());
+        }
         // With Shift, the key can read as what it types there (`!`, not 1).
         let Some(code) = key_code(key).or(physical_key.and_then(key_code)) else { continue };
         let mods = mods_of(modifiers);
         let hotkey = HotKey::new(Some(mods), code);
-        let error = if !safe_to_grab(mods) {
+        let error = if !safe_to_grab(mods) && !safe_alone(code) {
             Some(crate::tr!("extra-shortcut-hold", keys = if cfg!(target_os = "macos") { "Cmd / Ctrl / Option" } else { "Ctrl / Alt" }))
         } else {
             app.hotkeys.bindings.used_by(hotkey, cmd).map(|other| crate::tr!("extra-shortcut-occupied", command = other.label()))
@@ -142,6 +172,7 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     }
     let error = app.hotkeys.capture.as_ref().and_then(|c| c.error.clone());
     let mut cancelled = false;
+    let mut cleared = false;
     egui::Modal::new(egui::Id::unique("hotkey-capture")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
@@ -158,11 +189,17 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(error).font(theme::regular(12.5)).color(theme::RED));
             }
             ui.add_space(20.0);
-            cancelled = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+            ui.horizontal(|ui| {
+                cancelled = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+                ui.add_space(8.0);
+                cleared = widgets::pill(ui, crate::tr!("extra-shortcut-clear"), None, false).clicked();
+            });
         });
     });
     if cancelled {
         cancel(app);
+    } else if cleared {
+        set(app, cmd, String::new());
     }
 }
 
@@ -178,63 +215,90 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
             pages::setting_row(ui, crate::tr!("extra-unavailable-here"), Some(why), |_| {});
             return;
         }
-        let mut change = None;
-        let mut reset = None;
-        let defaults = Bindings::default();
-        for (i, cmd) in Cmd::ALL.into_iter().enumerate() {
-            let caps = keycaps(app.hotkeys.bindings.get(cmd));
-            if !pages::filter_show(ui, &format!("{} {}", cmd.label(), caps.join(" "))) {
-                continue;
+        let mut all_on = app.hotkeys.bindings.enabled;
+        pages::setting_row(ui, crate::tr!("extra-shortcuts-on"), None, |ui| {
+            if pages::toggle(ui, &mut all_on, crate::tr!("extra-shortcuts-on")).changed() {
+                app.hotkeys.bindings.enabled = all_on;
+                save(app);
             }
-            if i > 0 {
-                pages::divider(ui);
-            }
-            let refused = app.hotkeys.active.as_ref().is_some_and(|k| k.failed(cmd));
-            let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
-            let mid = rect.center().y;
-            // Reset goes under the name, so the keys and Change hold still when it appears.
-            let customized = app.hotkeys.bindings.get(cmd) != defaults.get(cmd);
-            let label_y = if refused || customized { mid - 9.0 } else { mid };
-            ui.painter().text(pos2(rect.left(), label_y), Align2::LEFT_CENTER, cmd.label(), theme::regular(14.0), theme::text());
-            let mut detail_x = rect.left();
-            if refused {
-                let text = ui.painter().text(pos2(detail_x, mid + 10.0), Align2::LEFT_CENTER, crate::tr!("extra-shortcut-app-conflict"), theme::regular(12.5), theme::RED);
-                detail_x = text.right() + 10.0;
-            }
-            if customized {
-                let size = ui.painter().layout_no_wrap(crate::tr!("extra-reset").to_owned(), theme::regular(12.5), theme::text_dim()).size();
-                let area = Align2::LEFT_CENTER.anchor_size(pos2(detail_x, mid + 10.0), size);
-                let link = ui.interact(area.expand(3.0), ui.scope_id().with(("hotkey-reset", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                let color = if link.hovered() { theme::text() } else { theme::text_dim() };
-                ui.painter().text(area.left_center(), Align2::LEFT_CENTER, crate::tr!("extra-reset"), theme::regular(12.5), color);
-                if link.clicked() {
-                    reset = Some(cmd);
-                }
-            }
-            let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-            if widgets::pill(&mut controls, crate::tr!("settings-change"), None, false).clicked() {
-                change = Some(cmd);
-            }
-            let mut x = controls.cursor().right() - 14.0;
-            for (j, key) in caps.iter().enumerate().rev() {
-                x = pages::keycap(ui, pos2(x, mid), key) - 6.0;
-                if j > 0 {
-                    let plus = ui.painter().text(pos2(x, mid), Align2::RIGHT_CENTER, "+", theme::regular(13.0), theme::text_dim());
-                    x = plus.left() - 6.0;
-                }
-            }
+        });
+        pages::divider(ui);
+        // Off: the rows stay, so what's set can still be seen, and wait dimmed.
+        if !all_on {
+            ui.disable();
         }
-        if let Some(cmd) = reset {
-            set(app, cmd, defaults.get(cmd).to_owned());
-        }
-        if let Some(cmd) = change {
-            // Let go first: pressing a combination still held would never reach the window.
-            if let Some(keys) = &mut app.hotkeys.active {
-                keys.unregister_all();
-            }
-            app.hotkeys.capture = Some(Capture { cmd, error: None, armed: false });
-        }
+        settings_rows(app, ui, &Cmd::GLOBAL);
     });
+}
+
+/// Editable shortcuts in either the system-wide or in-window section.
+pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
+    let mut change = None;
+    let mut reset = None;
+    let mut switched = None;
+    let defaults = Bindings::default();
+    for (i, &cmd) in commands.iter().enumerate() {
+        let caps = keycaps(app.hotkeys.bindings.get(cmd));
+        if !pages::filter_show(ui, &format!("{} {} {}", cmd.label(), caps.join(" "), caps.join("+"))) {
+            continue;
+        }
+        if i > 0 {
+            pages::divider(ui);
+        }
+        let refused = app.hotkeys.active.as_ref().is_some_and(|k| k.failed(cmd));
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
+        let mid = rect.center().y;
+        // Reset goes under the name, so the keys and Change hold still when it appears.
+        let customized = app.hotkeys.bindings.get(cmd) != defaults.get(cmd);
+        let label_y = if refused || customized { mid - 9.0 } else { mid };
+        ui.painter().text(pos2(rect.left(), label_y), Align2::LEFT_CENTER, cmd.label(), theme::regular(14.0), theme::text());
+        let mut detail_x = rect.left();
+        if refused {
+            let text = ui.painter().text(pos2(detail_x, mid + 10.0), Align2::LEFT_CENTER, crate::tr!("extra-shortcut-app-conflict"), theme::regular(12.5), theme::RED);
+            detail_x = text.right() + 10.0;
+        }
+        if customized {
+            let size = ui.painter().layout_no_wrap(crate::tr!("extra-reset").to_owned(), theme::regular(12.5), theme::text_dim()).size();
+            let area = Align2::LEFT_CENTER.anchor_size(pos2(detail_x, mid + 10.0), size);
+            let link = ui.interact(area.expand(3.0), ui.scope_id().with(("hotkey-reset", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+            let color = if link.hovered() { theme::text() } else { theme::text_dim() };
+            ui.painter().text(area.left_center(), Align2::LEFT_CENTER, crate::tr!("extra-reset"), theme::regular(12.5), color);
+            if link.clicked() {
+                reset = Some(cmd);
+            }
+        }
+        let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let mut on = app.hotkeys.bindings.is_on(cmd);
+        if pages::toggle(&mut controls, &mut on, cmd.label()).changed() {
+            switched = Some((cmd, on));
+        }
+        controls.add_space(12.0);
+        if widgets::pill(&mut controls, crate::tr!("settings-change"), None, false).clicked() {
+            change = Some(cmd);
+        }
+        let mut x = controls.cursor().right() - 14.0;
+        for (j, key) in caps.iter().enumerate().rev() {
+            x = pages::keycap(ui, pos2(x, mid), key) - 6.0;
+            if j > 0 {
+                let plus = ui.painter().text(pos2(x, mid), Align2::RIGHT_CENTER, "+", theme::regular(13.0), theme::text_dim());
+                x = plus.left() - 6.0;
+            }
+        }
+    }
+    if let Some(cmd) = reset {
+        set(app, cmd, defaults.get(cmd).to_owned());
+    }
+    if let Some((cmd, on)) = switched {
+        app.hotkeys.bindings.set_on(cmd, on);
+        save(app);
+    }
+    if let Some(cmd) = change {
+        // Let go first: pressing a combination still held would never reach the window.
+        if let Some(keys) = &mut app.hotkeys.active {
+            keys.unregister_all();
+        }
+        app.hotkeys.capture = Some(Capture { cmd, error: None, armed: false });
+    }
 }
 
 fn mods_of(m: egui::Modifiers) -> Modifiers {
@@ -252,7 +316,7 @@ fn held_names(m: egui::Modifiers) -> String {
     names.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join(" + ")
 }
 
-/// The keys a media shortcut makes sense on.
+/// The keys that can be picked for a shortcut.
 fn key_code(key: egui::Key) -> Option<Code> {
     use egui::Key;
     Some(match key {
@@ -304,6 +368,18 @@ fn key_code(key: egui::Key) -> Option<Code> {
         Key::F10 => Code::F10,
         Key::F11 => Code::F11,
         Key::F12 => Code::F12,
+        Key::F13 => Code::F13,
+        Key::F14 => Code::F14,
+        Key::F15 => Code::F15,
+        Key::F16 => Code::F16,
+        Key::F17 => Code::F17,
+        Key::F18 => Code::F18,
+        Key::F19 => Code::F19,
+        Key::F20 => Code::F20,
+        Key::F21 => Code::F21,
+        Key::F22 => Code::F22,
+        Key::F23 => Code::F23,
+        Key::F24 => Code::F24,
         Key::ArrowUp => Code::ArrowUp,
         Key::ArrowDown => Code::ArrowDown,
         Key::ArrowLeft => Code::ArrowLeft,
@@ -330,4 +406,30 @@ fn key_code(key: egui::Key) -> Option<Code> {
         Key::Backtick => Code::Backquote,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{Event, Key, RawInput};
+
+    #[test]
+    fn settings_shortcut_needs_focus_and_the_exact_combination() {
+        let combo = "control+Comma";
+        let ctrl = egui::Modifiers::CTRL;
+        let command = egui::Modifiers::MAC_CMD;
+        for (focused, modifiers, opens) in [(true, ctrl, true), (false, ctrl, false), (true, command, false), (true, ctrl | command, false)] {
+            let input = RawInput {
+                focused,
+                events: vec![Event::Key { key: Key::Comma, physical_key: Some(Key::Comma), pressed: true, repeat: false, modifiers }],
+                ..Default::default()
+            };
+            let mut state = egui::InputState::default().begin_pass(input.clone(), false, 1.0, Default::default());
+            assert_eq!(take_shortcut(&mut state, combo), opens);
+            if opens {
+                let mut state = state.begin_pass(input, false, 1.0, Default::default());
+                assert!(!take_shortcut(&mut state, combo), "holding the shortcut must not open settings again");
+            }
+        }
+    }
 }

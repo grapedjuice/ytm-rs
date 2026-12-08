@@ -82,6 +82,7 @@ pub enum RemoteState {
 }
 
 pub enum AudioEvent {
+    Started { generation: u64 },
     Finished { generation: u64 },
     /// Close enough to the end that the next song should start, to crossfade into it.
     Ending { generation: u64 },
@@ -146,6 +147,7 @@ pub struct AudioStatus {
     remote: std::sync::Mutex<RemoteState>,
     /// Crossfade length in ms; 0 = off.
     crossfade_ms: AtomicU32,
+    crossfade_style: AtomicU32,
     /// The sleep timer waits for the song's end: nothing runs into the next song (no
     /// crossfade's `Ending`), so it plays out and ends with `Finished`. Anything that would
     /// start the next song early has to check this.
@@ -289,26 +291,92 @@ impl AudioStatus {
     }
 }
 
-/// A crossfade ramp in progress, in samples. Linear, like Strawberry's and
-/// Liquidsoap's crossfades: the outgoing song gets steadily quieter as the next one
-/// comes up (an equal-power curve kept it near full volume for half the fade).
-#[derive(Clone, Copy)]
-enum Ramp {
-    In { at: u32, len: u32 },
-    /// Down from `from` (a fade-in may have been cut short) to silence, then the source
-    /// ends. Held at `from` for the first `hold` samples.
-    Out { from: f32, at: u32, len: u32, hold: u32 },
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[repr(u32)]
+pub enum CrossfadeStyle {
+    /// The outgoing song gets steadily quieter as the next one comes up (an equal-power
+    /// curve kept it near full volume for half the fade).
+    #[default]
+    Linear = 0,
+    Smooth = 1 << 29,
+    BassSwap = 1 << 30,
 }
 
-impl Ramp {
-    fn gain(self) -> f32 {
+impl CrossfadeStyle {
+    pub const ALL: [Self; 3] = [Self::Linear, Self::Smooth, Self::BassSwap];
+
+    pub fn label(self) -> &'static str {
         match self {
-            Ramp::In { at, len } => at as f32 / len as f32,
-            Ramp::Out { from, at, len, hold } => from * (1.0 - at.saturating_sub(hold) as f32 / (len - hold) as f32),
+            Self::Linear => crate::tr!("settings-crossfade-linear"),
+            Self::Smooth => crate::tr!("settings-crossfade-smooth"),
+            Self::BassSwap => crate::tr!("settings-crossfade-bass-swap"),
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Linear => "linear",
+            Self::Smooth => "smooth",
+            Self::BassSwap => "bass-swap",
+        }
+    }
+
+    pub fn from_key(key: &str) -> Self {
+        Self::ALL.into_iter().find(|style| style.key() == key).unwrap_or_default()
+    }
+
+    fn from_bits(fade: u32) -> Self {
+        match fade & STYLE_MASK {
+            x if x == Self::Smooth as u32 => Self::Smooth,
+            x if x == Self::BassSwap as u32 => Self::BassSwap,
+            _ => Self::Linear,
+        }
+    }
+
+    fn gains(self, x: f32) -> FadeGains {
+        let smooth = |x: f32| x * x * (3.0 - 2.0 * x);
+        match self {
+            Self::Linear => FadeGains { full: x, bass: x },
+            Self::Smooth => {
+                let gain = smooth(x);
+                FadeGains { full: gain, bass: gain }
+            }
+            // Keep the transition's regular blend above the bass, and exchange the bass
+            // itself over the middle 40% so the two basslines spend less time overlapping.
+            Self::BassSwap => FadeGains { full: x, bass: smooth(((x - 0.3) / 0.4).clamp(0.0, 1.0)) },
         }
     }
 }
 
+#[derive(Clone, Copy)]
+struct FadeGains {
+    full: f32,
+    bass: f32,
+}
+
+/// A crossfade ramp in progress, in samples.
+#[derive(Clone, Copy)]
+enum Ramp {
+    In { at: u32, len: u32, style: CrossfadeStyle },
+    /// Down from `from` (a fade-in may have been cut short) to silence, then the source
+    /// ends. Held at `from` for the first `hold` samples.
+    Out { from: FadeGains, at: u32, len: u32, hold: u32, style: CrossfadeStyle },
+}
+
+impl Ramp {
+    fn gains(self) -> FadeGains {
+        match self {
+            Ramp::In { at, len, style } => style.gains(at as f32 / len as f32),
+            Ramp::Out { from, at, len, hold, style } => {
+                let gain = style.gains(1.0 - at.saturating_sub(hold) as f32 / (len - hold) as f32);
+                FadeGains { full: from.full * gain.full, bass: from.bass * gain.bass }
+            }
+        }
+    }
+}
+
+// Store the outgoing style with its length so the mixer sees both in a single update.
+const STYLE_MASK: u32 = CrossfadeStyle::Smooth as u32 | CrossfadeStyle::BassSwap as u32;
 /// In a fade-out's length: keep full volume and fade only over its last
 /// `QUICK_FADE_MS`, for a song that's already fading out by itself.
 const HOLD: u32 = 1 << 31;
@@ -350,8 +418,8 @@ struct GaplessGate {
 
 /// Pass-through source that tracks loudness (RMS over ~23 ms windows, smoothed) and
 /// applies per-song normalization gain and crossfade ramps. `fade_out` is set by the audio
-/// thread to the fade-out length in ms (0 = keep playing, maybe with `HOLD`); a new value
-/// restarts it from the current gain. On top of that, it fades to silence while `hushed`, and back up from
+/// thread to the fade-out length in ms (0 = keep playing), with optional style and hold flags.
+/// A new value restarts it from the current gains. On top of that, it fades to silence while `hushed`, and back up from
 /// wherever it got to when that's cleared, so pausing and playing again quickly never jumps.
 struct Meter<S> {
     inner: S,
@@ -364,6 +432,8 @@ struct Meter<S> {
     fade_out: Arc<AtomicU32>,
     seen_out: u32,
     ramp: Option<Ramp>,
+    bass: Vec<f32>,
+    bass_alpha: f32,
     gate: Option<GaplessGate>,
     aborted: bool,
     /// The pause fade's gain, how far it moves each sample (with the fade on, and off),
@@ -387,18 +457,25 @@ impl<S: rodio::Source> Meter<S> {
         // A decoder put in mid-fade (a seek's) carries on from there; while paused, from silence.
         let pause = 1.0 - f32::from_bits(status.faded.load(Ordering::Relaxed));
         let seen_silenced = status.silenced.load(Ordering::Relaxed);
+        let bass = vec![0.0; inner.channels().get() as usize];
+        const BASS_CUTOFF_HZ: f32 = 160.0;
+        let bass_alpha = 1.0 - (-std::f32::consts::TAU * BASS_CUTOFF_HZ / inner.sample_rate().get() as f32).exp();
         let mut m = Self {
             inner, status, norm: Arc::new(AtomicU32::new(1f32.to_bits())), cur_norm: 1.0, norm_alpha: 1.0,
-            fade_out, seen_out: 0, ramp: None, gate: None, aborted: false,
+            fade_out, seen_out: 0, ramp: None, bass, bass_alpha, gate: None, aborted: false,
             pause, pause_step: 0.0, instant_step: 0.0, seen_silenced, acc: 0.0, n: 0, smooth: 0.0, spectrum: None, tail: None, phase: 0,
         };
         m.pause_step = 1.0 / m.samples(PAUSE_FADE_MS) as f32;
         m.instant_step = 1.0 / m.samples(INSTANT_FADE_MS) as f32;
         m.norm_alpha = 1.0 - (-1.0 / m.samples(NORM_GLIDE_TAU_MS) as f32).exp();
-        if fade_in_ms > 0 {
-            m.ramp = Some(Ramp::In { at: 0, len: m.samples(fade_in_ms) });
+        m.with_fade_in(fade_in_ms, CrossfadeStyle::Linear)
+    }
+
+    fn with_fade_in(mut self, ms: u32, style: CrossfadeStyle) -> Self {
+        if ms > 0 {
+            self.ramp = Some(Ramp::In { at: 0, len: self.samples(ms), style });
         }
-        m
+        self
     }
 
     fn with_norm(mut self, norm: Arc<AtomicU32>) -> Self {
@@ -460,10 +537,10 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         let out = self.fade_out.load(Ordering::Relaxed);
         if out != self.seen_out {
             self.seen_out = out;
-            let from = self.ramp.map_or(1.0, Ramp::gain);
-            let len = self.samples(out & !HOLD);
+            let from = self.ramp.map_or(FadeGains { full: 1.0, bass: 1.0 }, Ramp::gains);
+            let len = self.samples(out & !(HOLD | STYLE_MASK));
             let hold = if out & HOLD != 0 { len.saturating_sub(self.samples(QUICK_FADE_MS)) } else { 0 };
-            self.ramp = Some(Ramp::Out { from, at: 0, len, hold });
+            self.ramp = Some(Ramp::Out { from, at: 0, len, hold, style: CrossfadeStyle::from_bits(out) });
         }
         if let Some(Ramp::Out { at, len, .. }) = self.ramp
             && at >= len
@@ -480,9 +557,17 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         }
         let mut s = self.raw()? * self.cur_norm;
         if let Some(ramp) = &mut self.ramp {
-            s *= ramp.gain();
+            let gain = ramp.gains();
+            let mut bass = 0.0;
+            let swapping_bass = matches!(ramp, Ramp::In { style: CrossfadeStyle::BassSwap, .. } | Ramp::Out { style: CrossfadeStyle::BassSwap, .. });
+            if (swapping_bass || gain.full != gain.bass) && let Some(low) = self.bass.get_mut(self.phase) {
+                *low += self.bass_alpha * (s - *low);
+                // The rest of the signal is s - low, so matching gains reproduce s.
+                bass = *low * (gain.bass - gain.full);
+            }
+            s = s * gain.full + bass;
             match ramp {
-                Ramp::In { at, len } => {
+                Ramp::In { at, len, .. } => {
                     *at += 1;
                     if *at >= *len {
                         self.ramp = None;
@@ -615,6 +700,10 @@ impl AudioHandle {
         if secs > 0 {
             self.send(AudioCmd::ClearNext);
         }
+    }
+
+    pub fn set_crossfade_style(&self, style: CrossfadeStyle) {
+        self.status.crossfade_style.store(style as u32, Ordering::Relaxed);
     }
 
     /// Whether consecutive songs chain sample-accurately without a pause between them.
@@ -767,11 +856,11 @@ impl Fading {
     /// Start the fade-out, over what's left of the song's music if that's shorter.
     /// Returns its length. A song fading out by itself isn't faded again on top: it
     /// plays out to where its music ends.
-    fn start(&mut self, crossfade: u32) -> u32 {
+    fn start(&mut self, crossfade: u32, style: CrossfadeStyle) -> u32 {
         let left = self.waiting.take().and_then(|(at, left)| Some(left?.saturating_sub(at.elapsed())));
         let left = left.map_or(u32::MAX, |l| l.as_millis() as u32);
         let len = crossfade.min(left).max(QUICK_FADE_MS);
-        self.out.store(if self.outro && left <= crossfade { len | HOLD } else { len }, Ordering::Relaxed);
+        self.out.store(if self.outro && left <= crossfade { len | HOLD } else { len | style as u32 }, Ordering::Relaxed);
         len
     }
 }
@@ -1933,16 +2022,17 @@ fn run(
                     Duration::ZERO
                 };
                 let crossfade = status.crossfade_ms.load(Ordering::Relaxed);
+                let style = CrossfadeStyle::from_bits(status.crossfade_style.load(Ordering::Relaxed));
                 let mut fade_in = 0;
                 for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
-                    fade_in = f.start(crossfade);
-                    log::debug!("audio: crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
+                    fade_in = f.start(crossfade, style);
+                    log::debug!("audio: {style:?} crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
                 }
                 fade_out = Arc::new(AtomicU32::new(0));
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at + lead;
-                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), fade_in, fade_out.clone()).with_norm(norm.clone()));
+                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
@@ -1967,6 +2057,8 @@ fn run(
                 status.stream_ms.store(s.duration_ms, Ordering::Relaxed);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
+                let _ = events.send(AudioEvent::Started { generation });
+                wake();
             }
             Ok(AudioCmd::QueueNext { after, generation, tempo: next_tempo, song_ms: next_song_ms, shared: s, fallback_duration_ms }) => {
                 let prev_failed = (after == current
@@ -2495,7 +2587,7 @@ fn run(
         if !fading.is_empty() {
             // The next song is taking too long: don't hold this one up any longer.
             for f in fading.iter_mut().filter(|f| f.waiting.is_some_and(|(at, _)| at.elapsed() > HANDOFF_WAIT)) {
-                log::debug!("audio: next song not ready, fading out over {} ms", f.start(status.crossfade_ms.load(Ordering::Relaxed)));
+                log::debug!("audio: next song not ready, fading out over {} ms", f.start(status.crossfade_ms.load(Ordering::Relaxed), CrossfadeStyle::Linear));
             }
             fading.retain(|f| !f.player.empty());
             if fading.is_empty() {
@@ -2942,6 +3034,61 @@ mod tests {
     }
 
     #[test]
+    fn crossfade_styles_blend_both_tracks_without_a_level_jump() {
+        use std::num::NonZero;
+        let ones = || rodio::buffer::SamplesBuffer::new(NonZero::new(1).unwrap(), NonZero::new(8000).unwrap(), vec![1.0; 8100]);
+
+        for (style, expected_at_quarter) in [(CrossfadeStyle::Smooth, 0.15625), (CrossfadeStyle::BassSwap, 0.0)] {
+            let status = Arc::new(AudioStatus::default());
+            let mut incoming = Meter::new(ones(), status.clone(), 0, Arc::new(AtomicU32::new(0))).with_fade_in(1000, style);
+            let mut outgoing = Meter::new(ones(), status, 0, Arc::new(AtomicU32::new(1000 | style as u32)));
+            for at in 0..8000 {
+                let a = incoming.next().unwrap();
+                let b = outgoing.next().unwrap();
+                assert!((a + b - 1.0).abs() < 1e-5, "{style:?} at {at}: {a} + {b}");
+                if at == 2000 {
+                    assert!((a - expected_at_quarter).abs() < 1e-5, "{style:?}: {a}");
+                }
+            }
+            assert_eq!(incoming.next(), Some(1.0));
+            assert_eq!(outgoing.next(), None);
+        }
+    }
+
+    #[test]
+    fn bass_swap_keeps_the_treble_blending_and_a_skip_cuts_it_without_a_jump() {
+        use std::num::NonZero;
+        let signal = || {
+            // Bass on the left, 2 kHz on the right. Each channel needs its own filter state.
+            let frames = (0..8000).flat_map(|i| [1.0, (i as f32 * std::f32::consts::FRAC_PI_2).sin()]);
+            rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(8000).unwrap(), frames.collect::<Vec<_>>())
+        };
+        let status = Arc::new(AudioStatus::default());
+        let out = Arc::new(AtomicU32::new(0));
+        let incoming = |out| Meter::new(signal(), status.clone(), 0, out).with_fade_in(1000, CrossfadeStyle::BassSwap);
+        let mut track = incoming(out.clone());
+        let mut reference = incoming(Arc::new(AtomicU32::new(0)));
+        let first_quarter = 4000;
+        assert!(track.nth(first_quarter).unwrap().abs() < 1e-5);
+        track.next();
+        assert!(track.next().unwrap().abs() < 1e-5);
+        assert!((track.next().unwrap().abs() - 0.25).abs() < 0.03);
+
+        out.store(QUICK_FADE_MS, Ordering::Relaxed);
+        let expected = reference.nth(first_quarter + 4).unwrap();
+        assert!((track.next().unwrap() - expected).abs() < 1e-5);
+        assert_eq!(track.count(), QUICK_FADE_MS as usize * 16 - 1);
+    }
+
+    #[test]
+    fn crossfade_style_keys_round_trip_with_linear_as_the_fallback() {
+        for style in CrossfadeStyle::ALL {
+            assert_eq!(CrossfadeStyle::from_key(style.key()), style);
+        }
+        assert_eq!(CrossfadeStyle::from_key("unknown"), CrossfadeStyle::Linear);
+    }
+
+    #[test]
     fn pausing_fades_out_and_playing_again_fades_back_from_there() {
         use std::num::NonZero;
         // 1 kHz mono of full-scale samples: 1 ms = 1 sample.
@@ -3081,15 +3228,15 @@ mod tests {
         // (Less a moment: the time since the handoff.)
         let about = |ms: u32| ms - 100..=ms;
         let mut f = fading(3, true);
-        assert!(about(3000).contains(&f.start(5000)));
+        assert!(about(3000).contains(&f.start(5000, CrossfadeStyle::BassSwap)));
         let out = f.out.load(Ordering::Relaxed);
         assert!(out & HOLD != 0 && about(3000).contains(&(out & !HOLD)));
         // A skip in the middle of a long outro fades it as usual, over the crossfade.
         let mut f = fading(10, true);
-        assert_eq!(f.start(5000), 5000);
-        assert_eq!(f.out.load(Ordering::Relaxed), 5000);
+        assert_eq!(f.start(5000, CrossfadeStyle::Smooth), 5000);
+        assert_eq!(f.out.load(Ordering::Relaxed), 5000 | CrossfadeStyle::Smooth as u32);
         let mut f = fading(3, false);
-        f.start(5000);
+        f.start(5000, CrossfadeStyle::Linear);
         assert!(about(3000).contains(&f.out.load(Ordering::Relaxed)));
     }
 

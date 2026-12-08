@@ -14,6 +14,8 @@ const MAX_RICH_LINES: usize = 5_000;
 const MAX_RICH_WORDS: usize = 50_000;
 const MAX_TIMESTAMP_MS: i32 = 24 * 60 * 60 * 1_000;
 const UNAVAILABLE_RETRY: Duration = Duration::from_secs(2 * 60);
+const REQUEST_TIMEOUT: Duration = Duration::from_secs(3);
+const FETCH_DEADLINE: Duration = Duration::from_secs(5);
 
 #[derive(Debug)]
 pub(super) struct StatusFailure(StatusCode);
@@ -115,7 +117,8 @@ pub(super) async fn fetch_with_backoff(
         &base,
         unavailable_until,
         now,
-        Duration::from_secs(8),
+        REQUEST_TIMEOUT,
+        FETCH_DEADLINE,
     )
     .await
 }
@@ -140,13 +143,17 @@ async fn fetch_backoff_at(
     base: &str,
     unavailable_until: &std::sync::Mutex<Option<Instant>>,
     now: Instant,
-    timeout: Duration,
+    request_timeout: Duration,
+    overall_timeout: Duration,
 ) -> anyhow::Result<Vec<Lyrics>> {
     let until = *unavailable_until.lock().unwrap();
     if backoff_active(until, now) {
         return Err(anyhow::Error::new(BackoffActive));
     }
-    let result = fetch_at(http, q, base, timeout).await;
+    let result = tokio::time::timeout(overall_timeout, fetch_at(http, q, base, request_timeout))
+        .await
+        .context("SimpMusic fetch exceeded its overall deadline")?;
+    let result = result;
     if let Err(error) = &result
         && let Some(status) = unavailable_status(error)
         && let Some(until) = retry_until(status, now)
@@ -722,6 +729,28 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn direct_lookup_and_search_share_one_overall_deadline() {
+        let (base, server) = mock_server(vec![
+            (404, String::new(), Duration::from_millis(80)),
+            (200, "[]".into(), Duration::from_millis(80)),
+        ])
+        .await;
+        let error = fetch_backoff_at(
+            &Client::new(),
+            &test_query("video"),
+            &base,
+            &std::sync::Mutex::new(None),
+            Instant::now(),
+            Duration::from_secs(1),
+            Duration::from_millis(120),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("overall deadline"));
+        assert_eq!(server.await.unwrap().len(), 2);
+    }
+
+    #[tokio::test]
     async fn blocked_statuses_are_errors_and_do_not_trigger_search() {
         for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS] {
             let (base, server) =
@@ -751,6 +780,7 @@ mod tests {
             &unavailable,
             now,
             Duration::from_secs(1),
+            Duration::from_secs(2),
         )
         .await
         .unwrap_err();
@@ -762,6 +792,7 @@ mod tests {
             &unavailable,
             now + Duration::from_secs(1),
             Duration::from_secs(1),
+            Duration::from_secs(2),
         )
         .await
         .unwrap_err();

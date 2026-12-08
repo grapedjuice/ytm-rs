@@ -614,9 +614,10 @@ fn is_retryable(e: &anyhow::Error) -> bool {
 }
 
 /// Whether music.youtube.com answers at all through `http`, whatever it says: what
-/// `Req::Reachable` asks. Quick, so a check while offline doesn't hang about.
+/// `Req::Reachable` asks. Offline, the connect fails at once; a slow line gets as long
+/// as any request has to reach it, or the page would never come back by itself (#777).
 pub async fn reachable(http: &reqwest::Client) -> bool {
-    http.head(ORIGIN).timeout(Duration::from_secs(5)).send().await.is_ok()
+    http.head(ORIGIN).timeout(crate::proxy::CONNECT + Duration::from_secs(5)).send().await.is_ok()
 }
 
 /// Whether music.youtube.com is offered through `http`: its "not available in your

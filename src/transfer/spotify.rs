@@ -141,7 +141,7 @@ impl Client {
     pub async fn connect(sp_dc: Option<&str>, data_dir: &Path) -> Result<Self> {
         let http = crate::proxy::apply(reqwest::Client::builder())
             .user_agent(UA)
-            .connect_timeout(std::time::Duration::from_secs(5))
+            .connect_timeout(crate::proxy::CONNECT)
             .timeout(std::time::Duration::from_secs(20))
             .build()?;
 

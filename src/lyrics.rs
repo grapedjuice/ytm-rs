@@ -482,21 +482,12 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let simpmusic = async {
-            let now = std::time::Instant::now();
-            let until = *self.simpmusic_unavailable_until.lock().unwrap();
-            if simpmusic::backoff_active(until, now) {
-                return Err(anyhow::Error::new(simpmusic::BackoffActive));
-            }
-            let result = simpmusic::fetch(&self.http, q).await;
-            if let Err(error) = &result
-                && let Some(status) = simpmusic::unavailable_status(error)
-                && let Some(until) = simpmusic::retry_until(status, now)
-            {
-                *self.simpmusic_unavailable_until.lock().unwrap() = Some(until);
-            }
-            result
-        };
+        let simpmusic = simpmusic::fetch_with_backoff(
+            &self.http,
+            q,
+            &self.simpmusic_unavailable_until,
+            std::time::Instant::now(),
+        );
         let (stream, unison, youtube, netease, simpmusic) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, simpmusic);
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is

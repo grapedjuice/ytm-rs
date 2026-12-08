@@ -88,9 +88,44 @@ fn response(value: Value) -> Vec<Response> {
     }
 }
 
-pub(super) async fn fetch(http: &Client, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
+pub(super) async fn fetch_with_backoff(
+    http: &Client,
+    q: &Query<'_>,
+    unavailable_until: &std::sync::Mutex<Option<Instant>>,
+    now: Instant,
+) -> anyhow::Result<Vec<Lyrics>> {
     let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| API.to_owned());
-    fetch_at(http, q, &base, Duration::from_secs(8)).await
+    fetch_backoff_at(
+        http,
+        q,
+        &base,
+        unavailable_until,
+        now,
+        Duration::from_secs(8),
+    )
+    .await
+}
+
+async fn fetch_backoff_at(
+    http: &Client,
+    q: &Query<'_>,
+    base: &str,
+    unavailable_until: &std::sync::Mutex<Option<Instant>>,
+    now: Instant,
+    timeout: Duration,
+) -> anyhow::Result<Vec<Lyrics>> {
+    let until = *unavailable_until.lock().unwrap();
+    if backoff_active(until, now) {
+        return Err(anyhow::Error::new(BackoffActive));
+    }
+    let result = fetch_at(http, q, base, timeout).await;
+    if let Err(error) = &result
+        && let Some(status) = unavailable_status(error)
+        && let Some(until) = retry_until(status, now)
+    {
+        *unavailable_until.lock().unwrap() = Some(until);
+    }
+    result
 }
 
 async fn fetch_at(
@@ -565,6 +600,36 @@ mod tests {
             assert_eq!(unavailable_status(&error), Some(status));
             assert_eq!(server.await.unwrap().len(), 1);
         }
+    }
+
+    #[tokio::test]
+    async fn blocked_provider_is_not_called_again_during_backoff() {
+        let (base, server) = mock_server(vec![(403, String::new(), Duration::ZERO)]).await;
+        let unavailable = std::sync::Mutex::new(None);
+        let now = Instant::now();
+        let error = fetch_backoff_at(
+            &Client::new(),
+            &test_query("video"),
+            &base,
+            &unavailable,
+            now,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unavailable_status(&error), Some(StatusCode::FORBIDDEN));
+        let second = fetch_backoff_at(
+            &Client::new(),
+            &test_query("video"),
+            &base,
+            &unavailable,
+            now + Duration::from_secs(1),
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err();
+        assert!(second.downcast_ref::<BackoffActive>().is_some());
+        assert_eq!(server.await.unwrap().len(), 1);
     }
 
     #[tokio::test]

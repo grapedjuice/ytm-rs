@@ -2747,6 +2747,20 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-volume-step"), Some(tr!("settings-volume-step-desc")), |ui| {
+            let pct = |s: u32| format!("{s}%");
+            let btn = dropdown_button(ui, &pct(app.volume_step), 120.0, tr!("settings-volume-step"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 120.0);
+                for step in super::volume_wheel::STEPS {
+                    if option_row(ui, &pct(step), step == app.volume_step).clicked() {
+                        app.volume_step = step;
+                        ui.close();
+                    }
+                }
+            });
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), |ui| {
             if toggle(ui, &mut app.pause_fade, tr!("settings-fade-when-pausing")).changed() {
                 app.audio.set_pause_fade(app.pause_fade);

@@ -3966,6 +3966,7 @@ fn settings_shortcuts(ui: &mut Ui) {
         let keys: &[(&str, &[&str])] = &[
             (tr!("settings-play-pause"), &[tr!("settings-space")]),
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),
+            (tr!("settings-next-previous-song"), &[tr!("settings-shift"), "N / P"]),
             (tr!("settings-volume-up-down"), &[tr!("settings-ctrl"), "↑ / ↓"]),
             (tr!("settings-shortcut-seek"), &["← / →"]),
             (tr!("settings-shortcut-like"), &["+"]),

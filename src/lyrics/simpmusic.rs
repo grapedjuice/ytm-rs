@@ -123,20 +123,22 @@ fn map(r: &Response) -> Option<Lyrics> {
     }
     if !empty(&r.synced_lyrics) {
         let lines = parse_lrc(r.synced_lyrics.as_deref()?, 0);
-        if lines.is_empty() {
-            return None;
+        if !lines.is_empty() {
+            return Some(Lyrics {
+                sync: super::derive_sync(&lines),
+                lines,
+                provider: Provider::SimpMusic,
+                language: None,
+                songwriters: vec![],
+                unison: None,
+            });
         }
-        return Some(Lyrics {
-            sync: super::derive_sync(&lines),
-            lines,
-            provider: Provider::SimpMusic,
-            language: None,
-            songwriters: vec![],
-            unison: None,
-        });
     }
     if !empty(&r.plain_lyric) {
-        let lines = parse_plain(r.plain_lyric.as_deref()?);
+        let lines: Vec<_> = parse_plain(r.plain_lyric.as_deref()?)
+            .into_iter()
+            .filter(|line| !line.text.trim().is_empty())
+            .collect();
         if lines.is_empty() {
             return None;
         }
@@ -297,6 +299,34 @@ mod tests {
     fn synchronized_lrc_maps() {
         let r: Response = serde_json::from_str(r#"{"syncedLyrics":"[00:01.00]hello"}"#).unwrap();
         assert!(map(&r).unwrap().lines[0].start > 0);
+    }
+    #[test]
+    fn empty_or_unparseable_lyrics_are_not_found() {
+        for value in [
+            r#"{"plainLyric":"  ","syncedLyrics":""}"#,
+            r#"{"syncedLyrics":"not an LRC"}"#,
+            r#"{"plainLyric":"\n  \n"}"#,
+        ] {
+            let parsed: Response = serde_json::from_str(value).unwrap();
+            assert!(map(&parsed).is_none());
+        }
+    }
+
+    #[test]
+    fn mapping_falls_back_from_rich_to_synced_to_plain() {
+        let rich_bad = Response {
+            rich_sync_lyrics: Some("malformed".into()),
+            synced_lyrics: Some("[00:01.00]synced".into()),
+            plain_lyric: Some("plain".into()),
+            ..Default::default()
+        };
+        assert_eq!(map(&rich_bad).unwrap().lines[0].text, "synced");
+        let synced_bad = Response {
+            synced_lyrics: Some("not lrc".into()),
+            plain_lyric: Some("plain".into()),
+            ..Default::default()
+        };
+        assert_eq!(map(&synced_bad).unwrap().lines[0].text, "plain");
     }
     #[test]
     fn rich_timing_maps_words() {

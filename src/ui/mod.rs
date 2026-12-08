@@ -816,6 +816,7 @@ pub struct App {
     /// Crossfade between songs, and over how many seconds.
     crossfade: bool,
     crossfade_secs: u32,
+    crossfade_style: crate::audio::CrossfadeStyle,
     /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
@@ -1360,6 +1361,7 @@ impl App {
             sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
+            crossfade_style: get("crossfade_style").as_deref().map(crate::audio::CrossfadeStyle::from_key).unwrap_or_default(),
             eq_on: get("eq").is_some_and(|v| v == "1"),
             eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
             eq_no_clip: get("eq_no_clip").is_none_or(|v| v == "1"),
@@ -1540,6 +1542,7 @@ impl App {
         app.set_gapless();
         app.audio.set_spectrum(app.visualizer);
         app.set_crossfade();
+        app.audio.set_crossfade_style(app.crossfade_style);
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
@@ -2690,6 +2693,7 @@ impl eframe::App for App {
         storage.set_string("gapless", b(self.gapless));
         storage.set_string("crossfade", b(self.crossfade));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
+        storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));

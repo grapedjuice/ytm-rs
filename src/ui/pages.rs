@@ -2624,6 +2624,21 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 }
             });
             divider(ui);
+            let title = tr!("settings-crossfade-style");
+            setting_row(ui, title, Some(tr!("settings-crossfade-style-desc")), |ui| {
+                let btn = dropdown_button(ui, app.crossfade_style.label(), 160.0, title);
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for style in crate::audio::CrossfadeStyle::ALL {
+                        if option_row(ui, style.label(), style == app.crossfade_style).clicked() {
+                            app.crossfade_style = style;
+                            app.audio.set_crossfade_style(style);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
             setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
                 toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
             });

@@ -183,6 +183,10 @@ pub fn keycaps(combo: &str) -> Vec<String> {
 }
 
 fn key_name(key: Code) -> String {
+    #[cfg(windows)]
+    if let Some(symbol) = layout::symbol(key, layout::active()) {
+        return symbol;
+    }
     let symbol = match key {
         Code::Equal => "=",
         Code::Minus => "-",
@@ -194,6 +198,7 @@ fn key_name(key: Code) -> String {
         Code::BracketLeft => "[",
         Code::BracketRight => "]",
         Code::Backquote => "`",
+        Code::Quote => "'",
         Code::ArrowUp => "↑",
         Code::ArrowDown => "↓",
         Code::ArrowLeft => "←",
@@ -205,6 +210,58 @@ fn key_name(key: Code) -> String {
     }
     let name = key.to_string();
     name.strip_prefix("Key").or_else(|| name.strip_prefix("Digit")).unwrap_or(&name).to_owned()
+}
+
+/// On Windows a shortcut is registered by virtual key, and which key has which one depends
+/// on the keyboard layout: on Spanish (Latin America) the key right of 0 types `'` and has
+/// the one `[` has on US. So keys are picked by the virtual key they have in the layout in
+/// use, and punctuation is shown as that layout types it.
+#[cfg(windows)]
+pub mod layout {
+    use global_hotkey::hotkey::Code;
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayout, HKL, MAPVK_VK_TO_CHAR, MAPVK_VSC_TO_VK, MapVirtualKeyExW};
+
+    /// What global-hotkey registers each punctuation code as (its virtual key).
+    const OEM: [(Code, u32); 12] = [
+        (Code::Semicolon, 0xBA),
+        (Code::Equal, 0xBB),
+        (Code::Comma, 0xBC),
+        (Code::Minus, 0xBD),
+        (Code::Period, 0xBE),
+        (Code::Slash, 0xBF),
+        (Code::Backquote, 0xC0),
+        (Code::BracketLeft, 0xDB),
+        (Code::Backslash, 0xDC),
+        (Code::BracketRight, 0xDD),
+        (Code::Quote, 0xDE),
+        (Code::IntlBackslash, 0xE2),
+    ];
+
+    /// The layout in use for this thread's windows.
+    pub fn active() -> HKL {
+        unsafe { GetKeyboardLayout(0) }
+    }
+
+    /// The code that registers the key at `scan` (a set-1 scan code) under `hkl`. None
+    /// for a key whose virtual key no code stands for (`VK_OEM_8`, the UK grave key).
+    pub fn code_at(scan: u32, hkl: HKL) -> Option<Code> {
+        let vk = unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK, Some(hkl)) };
+        match char::from_u32(vk)? {
+            d @ '0'..='9' => format!("Digit{d}").parse().ok(),
+            c @ 'A'..='Z' => format!("Key{c}").parse().ok(),
+            _ => OEM.iter().find(|(_, v)| *v == vk).map(|(code, _)| *code),
+        }
+    }
+
+    /// What the punctuation key `code` stands for types under `hkl`, without Shift.
+    pub fn symbol(code: Code, hkl: HKL) -> Option<String> {
+        let (_, vk) = OEM.iter().find(|(c, _)| *c == code)?;
+        // A dead key (´ on Spanish) comes with the top bit set.
+        let ch = char::from_u32(unsafe { MapVirtualKeyExW(*vk, MAPVK_VK_TO_CHAR, Some(hkl)) } & 0xFFFF)?;
+        // Upper case unless that's more than one letter (ß, not SS).
+        let upper: String = ch.to_uppercase().collect();
+        (!ch.is_control()).then(|| if upper.chars().count() == 1 { upper } else { ch.to_string() })
+    }
 }
 
 pub struct GlobalHotkeys {
@@ -357,9 +414,44 @@ mod tests {
         let alt = if cfg!(target_os = "macos") { "Option" } else { "Alt" };
         assert_eq!(keycaps("shift+alt+KeyP"), [alt, "Shift", "P"]);
         assert_eq!(keycaps("control+Digit7"), ["Ctrl", "7"]);
-        assert_eq!(keycaps("alt+Equal"), [alt, "="]);
+        // On Windows that one reads as the layout in use has it (see `layout`).
+        if !cfg!(windows) {
+            assert_eq!(keycaps("alt+Equal"), [alt, "="]);
+        }
         assert_eq!(keycaps("alt+F9"), [alt, "F9"]);
         assert_eq!(keycaps("F16"), ["F16"]);
         assert_eq!(keycaps("not a key"), ["not a key"]);
+    }
+
+    /// Picked by scan code on a few layouts, keys read and register as that layout has them:
+    /// right of 0 on Spanish (Latin America) is `'` and `¿`, not US `-` and `=`; German keeps
+    /// `ß` and has `<` beside left Shift; the French digit row stays digits. Ignored: it loads those layouts into this
+    /// Windows session for a moment, each one unless it's there already.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "loads keyboard layouts"]
+    fn keys_follow_the_layout() {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyboardLayoutList, KLF_NOTELLSHELL, LoadKeyboardLayoutW, UnloadKeyboardLayout};
+        use windows::core::HSTRING;
+        let mut had = [Default::default(); 64];
+        let n = unsafe { GetKeyboardLayoutList(Some(&mut had)) } as usize;
+        let had = &had[..n];
+        let read = |id: &str, scans: &[u32]| {
+            let hkl = unsafe { LoadKeyboardLayoutW(&HSTRING::from(id), KLF_NOTELLSHELL) }.unwrap();
+            let keys: Vec<_> = scans.iter().map(|scan| layout::code_at(*scan, hkl).map(|code| (code, layout::symbol(code, hkl)))).collect();
+            if !had.contains(&hkl) {
+                unsafe { UnloadKeyboardLayout(hkl) }.expect("the layout loaded for the test stays loaded");
+            }
+            keys
+        };
+        let symbols = |keys: &[Option<(Code, Option<String>)>]| keys.iter().map(|k| k.as_ref().and_then(|(_, s)| s.clone())).collect::<Vec<_>>();
+        let latam = read("0000080A", &[0x0C, 0x0D]);
+        assert_eq!(symbols(&latam), [Some("'".to_owned()), Some("¿".to_owned())]);
+        assert!(latam.iter().all(|k| !matches!(k, Some((Code::Minus | Code::Equal, _)))), "{latam:?}");
+        let german = read("00000407", &[0x0C, 0x56]);
+        assert_eq!(symbols(&german), [Some("ß".to_owned()), Some("<".to_owned())]);
+        assert!(matches!(german[1], Some((Code::IntlBackslash, _))), "{german:?}");
+        let french = read("0000040C", &[0x05, 0x10]);
+        assert_eq!(french.iter().map(|k| k.as_ref().map(|(code, _)| *code)).collect::<Vec<_>>(), [Some(Code::Digit4), Some(Code::KeyA)]);
     }
 }

@@ -8,6 +8,10 @@ use serde_json::Value;
 use std::time::Duration;
 
 const API: &str = "https://api-lyrics.simpmusic.org";
+const MAX_RESPONSE_BYTES: usize = 1_000_000;
+const MAX_RICH_LINES: usize = 5_000;
+const MAX_RICH_WORDS: usize = 50_000;
+const MAX_TIMESTAMP_MS: i32 = 24 * 60 * 60 * 1_000;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -96,7 +100,7 @@ async fn get(http: &Client, url: String) -> anyhow::Result<Option<Value>> {
                 .bytes()
                 .await
                 .context("reading SimpMusic response")?;
-            if bytes.len() > 1_000_000 {
+            if bytes.len() > MAX_RESPONSE_BYTES {
                 anyhow::bail!("SimpMusic response exceeds 1 MB");
             }
             Ok(Some(
@@ -161,13 +165,17 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
     // and src/main/kotlin/org/simpmusic/lyrics/presentation/controller/LyricController.kt.
     // Rich token format follows maxrave-dev/SimpMusic RichSyncParser.kt.
     let mut lines = Vec::<Line>::new();
-    if value.len() > 1_000_000 || value.lines().count() > 5_000 {
+    if value.len() > MAX_RESPONSE_BYTES || value.lines().count() > MAX_RICH_LINES {
         return None;
     }
     let mut words = 0usize;
+    let mut previous_line_start = None;
     for raw in value.lines() {
         let (line_start, body) = raw.split_once(']')?;
         let line_start = parse_stamp(line_start.trim_start_matches('['))?;
+        if previous_line_start.is_some_and(|previous| line_start < previous) {
+            return None;
+        }
         let mut entries = Vec::new();
         let mut rest = body;
         while let Some(open) = rest.find('<') {
@@ -180,7 +188,7 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             let word = tail[..next_open].trim();
             if !word.is_empty() {
                 words += 1;
-                if words > 50_000 {
+                if words > MAX_RICH_WORDS {
                     return None;
                 }
                 entries.push((stamp, word.to_owned()));
@@ -202,7 +210,7 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             timed_roman: vec![],
         };
         for (i, (start, text)) in entries.iter().enumerate() {
-            if *start < line_start || entries.get(i + 1).is_some_and(|x| x.0 < *start) {
+            if *start < line_start || entries.get(i + 1).is_some_and(|x| x.0 <= *start) {
                 return None;
             }
             let end = entries.get(i + 1).map_or(start.checked_add(500)?, |x| x.0);
@@ -219,6 +227,7 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             line.dur = line.dur.max(end - line_start);
         }
         lines.push(line);
+        previous_line_start = Some(line_start);
     }
     (!lines.is_empty()).then_some(lines)
 }
@@ -233,13 +242,14 @@ fn parse_stamp(s: &str) -> Option<i32> {
     };
     let minutes = m.parse::<i32>().ok()?;
     let seconds = sec.parse::<i32>().ok()?;
-    if minutes < 0 || !(0..60).contains(&seconds) {
+    if minutes < 0 || !(0..60).contains(&seconds) || f >= 1_000 {
         return None;
     }
-    minutes
+    let timestamp = minutes
         .checked_mul(60_000)?
         .checked_add(seconds.checked_mul(1_000)?)?
-        .checked_add(f)
+        .checked_add(f)?;
+    (timestamp <= MAX_TIMESTAMP_MS).then_some(timestamp)
 }
 
 fn normalize(s: &str) -> String {
@@ -334,5 +344,30 @@ mod tests {
         let line = rich_lines(words).unwrap().remove(0);
         assert_eq!(line.parts.len(), 2);
         assert_eq!(line.parts[1].start, 400);
+    }
+
+    #[test]
+    fn rich_timing_rejects_bad_order_overlaps_and_out_of_range_values() {
+        for value in [
+            "[00:02.00]<00:02.00>later\n[00:01.00]<00:01.00>earlier",
+            "[00:01.00]<00:01.50>one <00:01.50>overlap",
+            "[00:01.00]<99:99.00>invalid seconds",
+            "[00:01.00]<999999999999999999999999:00.00>overflow",
+            "[00:01.00]<00:01.9999>invalid fraction",
+        ] {
+            assert!(rich_lines(value).is_none(), "accepted {value:?}");
+        }
+    }
+
+    #[test]
+    fn rich_timing_bounds_large_inputs() {
+        assert!(rich_lines(&"[00:01.00]<00:01.00>x\n".repeat(MAX_RICH_LINES + 1)).is_none());
+        assert!(
+            rich_lines(&format!(
+                "[00:01.00]<00:01.00>{}",
+                "x".repeat(MAX_RESPONSE_BYTES + 1)
+            ))
+            .is_none()
+        );
     }
 }

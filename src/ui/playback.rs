@@ -93,6 +93,7 @@ impl App {
             video_id: id.clone(),
             source: l.provider.key().to_owned(),
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
+            starts: l.lines.iter().map(|x| x.start).collect(),
             lang: l.language.clone(),
             target,
             translate: self.show_trans,

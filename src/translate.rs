@@ -40,12 +40,12 @@ impl Client {
 
     /// Prefer SimpMusic's submitted translation when this source is displayed. The API
     /// is alpha and may refuse non-SimpMusic clients; that simply falls through below.
-    pub async fn simpmusic_translation(&self, video_id: &str, target: &str, lines: &[String]) -> Option<Extras> {
+    pub async fn simpmusic_translation(&self, video_id: &str, target: &str, lines: &[String], starts: &[i32]) -> Option<Extras> {
         let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| "https://api-lyrics.simpmusic.org".into());
-        self.simpmusic_translation_at(&base, video_id, target, lines, Instant::now()).await
+        self.simpmusic_translation_at(&base, video_id, target, lines, starts, Instant::now()).await
     }
 
-    async fn simpmusic_translation_at(&self, base: &str, video_id: &str, target: &str, lines: &[String], now: Instant) -> Option<Extras> {
+    async fn simpmusic_translation_at(&self, base: &str, video_id: &str, target: &str, lines: &[String], starts: &[i32], now: Instant) -> Option<Extras> {
         if translation_backoff_active(*self.simpmusic_unavailable_until.lock().unwrap(), now) {
             return None;
         }
@@ -72,7 +72,7 @@ impl Client {
         let translated: Value = translated_response.error_for_status().ok()?.json().await.ok()?;
         let text = simpmusic_translation_text(&translated, target)?;
         let mapped = crate::lyrics::parse_lrc(text, 0);
-        let trans = lines.iter().enumerate().map(|(i, _)| mapped.get(i).map(|l| l.text.clone())).collect();
+        let trans = align_simpmusic_translation(lines, starts, &mapped)?;
         Some(Extras { roman: vec![None; lines.len()], trans })
     }
 
@@ -231,6 +231,47 @@ impl Client {
     }
 }
 
+/// Keep the existing provider's romanization and use submitted SimpMusic translations
+/// where their timestamps line up. Any unmatched rows retain the existing fallback.
+pub(crate) fn merge_simpmusic_translation(
+    fallback: Option<Extras>,
+    simpmusic: Option<Extras>,
+    len: usize,
+) -> Option<Extras> {
+    let mut extras = fallback.or_else(|| simpmusic.clone())?;
+    extras.roman.resize(len, None);
+    extras.trans.resize(len, None);
+    if let Some(simpmusic) = simpmusic {
+        for (index, translation) in simpmusic.trans.into_iter().enumerate().take(len) {
+            if translation.as_ref().is_some_and(|text| !text.trim().is_empty()) {
+                extras.trans[index] = translation;
+            }
+        }
+    }
+    Some(extras)
+}
+
+const SIMPMUSIC_ALIGNMENT_TOLERANCE_MS: u32 = 500;
+
+fn align_simpmusic_translation(
+    lines: &[String],
+    starts: &[i32],
+    translated: &[crate::lyrics::Line],
+) -> Option<Vec<Option<String>>> {
+    let mut matched = false;
+    let aligned = lines.iter().enumerate().map(|(index, source)| {
+        if source.trim().is_empty() { return None; }
+        let start = *starts.get(index)?;
+        let best = translated
+            .iter()
+            .filter(|line| !line.text.trim().is_empty() && line.start.abs_diff(start) <= SIMPMUSIC_ALIGNMENT_TOLERANCE_MS)
+            .min_by_key(|line| line.start.abs_diff(start))?;
+        matched = true;
+        Some(best.text.clone())
+    }).collect::<Vec<_>>();
+    matched.then_some(aligned)
+}
+
 fn simpmusic_translation_text<'a>(value: &'a Value, target: &str) -> Option<&'a str> {
     let data = value.get("data").unwrap_or(value);
     let target = primary_language(target);
@@ -383,7 +424,10 @@ mod simpmusic_translation_tests {
             (200, r#"{"success":true,"data":{"language":"vi-VN","translatedLyric":"[00:01.00]xin chao"}}"#.into()),
         ]).await;
         let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
-        let extras = client.simpmusic_translation_at(&base, "video", "VI_vn", &["hello".into()], Instant::now()).await.unwrap();
+        let extras = client
+            .simpmusic_translation_at(&base, "video", "VI_vn", &["hello".into()], &[1_000], Instant::now())
+            .await
+            .unwrap();
         assert_eq!(extras.trans, vec![Some("xin chao".into())]);
         let requests = server.await.unwrap();
         assert!(requests[0].starts_with("get /v1/translated/video "));
@@ -394,7 +438,7 @@ mod simpmusic_translation_tests {
     async fn missing_translation_and_endpoint_errors_fall_through() {
         let (base, server) = mock_server(vec![(200, r#"{"data":[]}"#.into())]).await;
         let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
-        assert!(client.simpmusic_translation_at(&base, "video", "fr", &["hello".into()], Instant::now()).await.is_none());
+        assert!(client.simpmusic_translation_at(&base, "video", "fr", &["hello".into()], &[1_000], Instant::now()).await.is_none());
         assert_eq!(server.await.unwrap().len(), 1);
 
         for response in [
@@ -404,7 +448,7 @@ mod simpmusic_translation_tests {
         ] {
             let (base, server) = mock_server(vec![response]).await;
             let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
-            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], Instant::now()).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], &[1_000], Instant::now()).await.is_none());
             let _ = server.await.unwrap();
         }
     }
@@ -415,8 +459,8 @@ mod simpmusic_translation_tests {
             let (base, server) = mock_server(vec![(status, String::new())]).await;
             let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
             let now = Instant::now();
-            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now).await.is_none());
-            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now + Duration::from_secs(1)).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], &[1_000], now).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], &[1_000], now + Duration::from_secs(1)).await.is_none());
             assert_eq!(server.await.unwrap().len(), 1);
             assert!(translation_backoff_active(*client.simpmusic_unavailable_until.lock().unwrap(), now));
         }
@@ -431,13 +475,39 @@ mod simpmusic_translation_tests {
             ]).await;
             let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
             let now = Instant::now();
-            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now).await.is_none());
-            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now + Duration::from_secs(1)).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], &[1_000], now).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], &[1_000], now + Duration::from_secs(1)).await.is_none());
             assert_eq!(server.await.unwrap().len(), 2);
             assert!(translation_backoff_active(*client.simpmusic_unavailable_until.lock().unwrap(), now));
         }
 
         let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
-        assert!(client.simpmusic_translation_at("http://127.0.0.1:9", "video", "vi", &["hello".into()], Instant::now()).await.is_none());
+        assert!(client.simpmusic_translation_at("http://127.0.0.1:9", "video", "vi", &["hello".into()], &[1_000], Instant::now()).await.is_none());
+    }
+
+    #[test]
+    fn non_lrc_translation_is_not_attached_by_position() {
+        let lines = vec!["source".to_owned()];
+        let mapped = crate::lyrics::parse_lrc("translation without timestamps", 0);
+        assert!(align_simpmusic_translation(&lines, &[1_000], &mapped).is_none());
+    }
+
+    #[test]
+    fn translations_align_by_time_and_skip_instrumental_lines() {
+        let lines = vec![String::new(), "second source".into(), "first source".into()];
+        let translated = crate::lyrics::parse_lrc("[00:02.00]second\n[00:01.00]first", 0);
+        let aligned = align_simpmusic_translation(&lines, &[0, 2_000, 1_000], &translated).unwrap();
+        assert_eq!(aligned, [None, Some("second".into()), Some("first".into())]);
+        let too_far = crate::lyrics::parse_lrc("[00:03.00]unmatched", 0);
+        assert!(align_simpmusic_translation(&["source".into()], &[1_000], &too_far).is_none());
+    }
+
+    #[test]
+    fn simpmusic_translation_keeps_fallback_romanization() {
+        let fallback = Extras { roman: vec![Some("romaji".into()), None], trans: vec![Some("fallback".into()), None] };
+        let simpmusic = Extras { roman: vec![None, None], trans: vec![None, Some("submitted".into())] };
+        let merged = merge_simpmusic_translation(Some(fallback), Some(simpmusic), 2).unwrap();
+        assert_eq!(merged.roman, [Some("romaji".into()), None]);
+        assert_eq!(merged.trans, [Some("fallback".into()), Some("submitted".into())]);
     }
 }

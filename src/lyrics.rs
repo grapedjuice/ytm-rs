@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
+mod simpmusic;
+
 const API: &str = "https://lyrics.api.dacubeking.com/";
 /// The maintainer's caching proxy in front of `API`, asked first for the Better Lyrics
 /// stream. `YTM_LYRICS_SERVER` overrides it (e.g. `http://127.0.0.1:8787/` for `wrangler
@@ -60,6 +62,7 @@ pub enum Provider {
     LrclibPlain,
     NeteasePlain,
     YoutubePlain,
+    SimpMusic,
     /// Musixmatch lyrics a downloaded song kept from when it was a source. Never asked
     /// for, and not in the listener's order: shown after every source that is.
     #[serde(alias = "MusixmatchRich", alias = "MusixmatchSynced")]
@@ -76,7 +79,7 @@ pub enum SyncKind {
 }
 
 impl Provider {
-    pub const ALL: [Provider; 17] = [
+    pub const ALL: [Provider; 18] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
@@ -94,6 +97,7 @@ impl Provider {
         Provider::LrclibPlain,
         Provider::NeteasePlain,
         Provider::YoutubePlain,
+        Provider::SimpMusic,
     ];
 
     /// The extension's key for it (also how the order is stored).
@@ -116,6 +120,7 @@ impl Provider {
             Provider::LrclibPlain => "lrclib-plain",
             Provider::NeteasePlain => "netease-plain",
             Provider::YoutubePlain => "yt-lyrics",
+            Provider::SimpMusic => "simpmusic",
             Provider::MusixmatchSaved => "musixmatch-saved",
         }
     }
@@ -148,6 +153,7 @@ impl Provider {
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
+            Provider::SimpMusic => "SimpMusic",
             Provider::MusixmatchSaved => "Musixmatch",
         }
     }
@@ -172,7 +178,7 @@ impl Provider {
             | Provider::LegatoSynced
             | Provider::NeteaseSynced
             | Provider::OriginalRetimed
-            | Provider::MusixmatchSaved => SyncKind::Line,
+            | Provider::MusixmatchSaved | Provider::SimpMusic => SyncKind::Line,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::NeteasePlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }
@@ -472,7 +478,7 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let (stream, unison, youtube, netease) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease);
+        let (stream, unison, youtube, netease, simpmusic) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, simpmusic::fetch(&self.http, q));
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
@@ -507,6 +513,10 @@ impl Client {
                 all_ok = false;
                 log::info!("NetEase lyrics: {err:#}");
             }
+        }
+        match simpmusic {
+            Ok(source) => sources.extend(source),
+            Err(err) => { all_ok = false; log::info!("SimpMusic lyrics: {err:#}"); }
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.

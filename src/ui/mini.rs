@@ -1223,7 +1223,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let x0 = art.right() + 12.0;
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
-    let title_w = if reveal > 0.0 { text_w - 30.0 * count } else { text_w };
+    let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
         None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
@@ -1235,15 +1235,32 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     }
     text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
 
+    if !cfg!(target_os = "macos") {
+        let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
+        // Opaque, so the title under it fades out instead of showing through.
+        let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
+        ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    }
     let mut bx = r.right() - 6.0;
-    let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str| -> bool {
+    let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, on: bool| -> bool {
         let b = Rect::from_min_size(pos2(bx - 28.0, r.top() + 6.0), Vec2::splat(28.0));
         bx -= 30.0;
         let resp = ui.interact(b, btn_id(key), Sense::click());
         let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
-        let fg = theme::text().gamma_multiply(reveal * (0.84 + 0.16 * h));
-        icon_at(ui, b.center(), glyph, if resp.is_pointer_button_down_on() { 13.0 } else { 14.0 }, fg);
+        let down = resp.is_pointer_button_down_on();
+        let fg = if cfg!(target_os = "macos") {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
+            theme::text().gamma_multiply(0.84 + 0.16 * h)
+        } else {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            if h > 0.0 {
+                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
+                ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
+            }
+            let idle = if on { theme::text() } else { theme::text_dim() };
+            theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h)
+        };
+        icon_at(ui, b.center(), glyph, if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
         if resp.has_focus() {
             ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
         }
@@ -1251,14 +1268,14 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         resp.clicked() && (reveal > 0.5 || resp.has_focus())
     };
     // The system's frame has its own close button.
-    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close")) {
+    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
         close_window(app, &ctx);
     }
-    if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M")) {
+    if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, false) {
         app.actions.push(Action::Mini(false));
     }
     let pinned = app.mini.pinned;
-    if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }) {
+    if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned) {
         app.mini.set_pinned(&ctx, !pinned);
     }
 

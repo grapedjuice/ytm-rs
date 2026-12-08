@@ -533,6 +533,7 @@ mod tests {
 
     #[test]
     fn tolerant_shapes_and_mapping() {
+        assert!(include_str!("fixtures/simpmusic_lyric.json").ends_with('\n'));
         let v: Value = serde_json::from_str(include_str!("fixtures/simpmusic_lyric.json")).unwrap();
         let r = response(v);
         assert_eq!(r.len(), 1);

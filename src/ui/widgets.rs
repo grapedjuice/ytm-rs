@@ -2078,7 +2078,16 @@ fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) 
 pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let gap = 10.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let galley = ui.painter().layout(text.to_owned(), font, Color32::PLACEHOLDER, (ui.available_width() - 20.0 - gap).max(40.0));
+    let wrap = (ui.available_width() - 20.0 - gap).max(40.0);
+    // Mirrored, the box is on the right and every row of the label ends by it (#789).
+    let mirrored = mirrored();
+    let galley = if mirrored {
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, Color32::PLACEHOLDER, wrap);
+        job.halign = egui::Align::RIGHT;
+        ui.fonts_mut(|f| f.layout_job(job))
+    } else {
+        ui.painter().layout(text.to_owned(), font, Color32::PLACEHOLDER, wrap)
+    };
     let (rect, mut resp) = ui.allocate_exact_size(vec2(20.0 + gap + galley.size().x, galley.size().y.max(22.0)), Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -2089,9 +2098,11 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let first = galley.rows.first().map_or(galley.size().y, |r| r.rect().height());
     let top = rect.top() + ((rect.height() - galley.size().y) / 2.0).max(0.0);
-    checkbox(ui, resp.id, pos2(rect.left() + 10.0, top + first / 2.0), value, resp.hovered(), resp.is_pointer_button_down_on());
+    checkbox(ui, resp.id, pos2(lead_x(rect, 10.0), top + first / 2.0), value, resp.hovered(), resp.is_pointer_button_down_on());
     let h = theme::anim_bool(ui.ctx(), resp.id.with("label"), resp.hovered(), 0.12);
-    ui.painter().galley(pos2(rect.left() + 20.0 + gap, top), galley, theme::lerp_color(theme::text_dim(), theme::text(), h));
+    // Right-aligned, the galley's rows end at x = 0: it's placed by its right edge.
+    let x = if mirrored { rect.right() - 20.0 - gap } else { rect.left() + 20.0 + gap };
+    ui.painter().galley(pos2(x, top), galley, theme::lerp_color(theme::text_dim(), theme::text(), h));
     resp
 }
 

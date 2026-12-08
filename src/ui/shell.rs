@@ -2764,8 +2764,16 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
         ui.painter().rect_filled(r, 0.0, theme::shade(0.35));
         white_on_card = theme::light();
     }
+    // The buttons from the trailing edge, Close outermost, and the heading from the
+    // leading one: mirrored, Close is on the left and the heading on the right (#789).
+    let mirrored = widgets::mirrored();
+    let (buttons, heading) = if mirrored {
+        (egui::Layout::left_to_right(egui::Align::Center), egui::Layout::right_to_left(egui::Align::Center))
+    } else {
+        (egui::Layout::right_to_left(egui::Align::Center), egui::Layout::left_to_right(egui::Align::Center))
+    };
     ui.horizontal(|ui| {
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        ui.with_layout(buttons, |ui| {
             let close = if white_on_card {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(32.0), Sense::click());
                 let resp = named(resp, crate::tr!("ui-close-queue")).on_hover_text(crate::tr!("ui-close-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2780,23 +2788,28 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             if close.clicked() {
                 app.queue_open = false;
             }
-            // Left of Close, with more in the queue than the song playing.
+            // Beside Close, with more in the queue than the song playing.
             if app.queue.entries.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
                 app.actions.push(Action::QueueClear);
             }
-            // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
+            // Beside Clear queue, signed in: all of it into a new playlist or one of yours.
             if app.logged_in && !app.queue.entries.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
                 app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
             }
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
-            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            ui.with_layout(heading, |ui| {
                 let label = crate::tr!("ui-up-next");
                 let (label, size) = if q.queue_upper { (label.to_uppercase(), 13.0) } else { (label.to_owned(), 20.0) };
                 let font = theme::bold(size);
                 // Cut at its end, which in Arabic is its left: egui's own truncation keeps the end.
                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), ui.fonts_mut(|f| f.row_height(&font))), Sense::hover());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &label));
-                text_at(ui, r.min, &label, font, if white_on_card { Color32::WHITE } else { theme::text() }, r.width());
+                let color = if white_on_card { Color32::WHITE } else { theme::text() };
+                if mirrored {
+                    widgets::text_from(ui, r.right(), r.top(), &label, font, color, r.width());
+                } else {
+                    text_at(ui, r.min, &label, font, color, r.width());
+                }
             });
         });
     });
@@ -2807,19 +2820,27 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
 /// "Play similar songs automatically". A long translation wraps: one wider than Up next
 /// would widen it past the window, and the page would take that overflow, over the drawer.
 fn autoplay_toggle(ui: &mut Ui, on: &mut bool, pad: f32, text: &str) {
-    ui.horizontal(|ui| {
+    // From the right when mirrored, the box by the right edge (#789).
+    let row = |ui: &mut Ui| {
         ui.add_space(pad);
         widgets::check(ui, on, text);
-    });
+    };
+    if widgets::mirrored() {
+        ui.allocate_ui_with_layout(vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y), egui::Layout::right_to_left(egui::Align::Center), row);
+    } else {
+        ui.horizontal(row);
+    }
 }
 
 /// "Playing from playlist", and its name, which opens it.
 fn playing_from(app: &mut App, ui: &mut Ui) {
     let Some((label, name, target)) = app.playing_from() else { return };
-    ui.label(egui::RichText::new(label).font(theme::regular(12.5)).color(theme::text_dim()));
+    // Both from the right when mirrored (#789).
+    widgets::note(ui, label, theme::regular(12.5), theme::text_dim());
     let w = ui.available_width();
     let (rect, _) = ui.allocate_exact_size(vec2(w, 22.0), Sense::hover());
-    let (r, elided) = widgets::text_at_elided(ui, pos2(rect.left(), rect.top() + 1.0), &name, theme::semibold(15.0), theme::text(), w);
+    let x = if widgets::mirrored() { rect.right() - widgets::galley(ui, &name, theme::semibold(15.0), theme::text(), w).size().x } else { rect.left() };
+    let (r, elided) = widgets::text_at_elided(ui, pos2(x, rect.top() + 1.0), &name, theme::semibold(15.0), theme::text(), w);
     let resp = named(ui.interact(r, ui.scope_id().with("playing-from"), Sense::click()), &name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let resp = if elided { resp.on_hover_text(&name) } else { resp };
     if resp.hovered() {
@@ -2840,7 +2861,12 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
     if app.queue.entries.is_empty() {
-        ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
+        if widgets::mirrored() {
+            // From the right (#789).
+            widgets::note(ui, crate::tr!("ui-empty-queue"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+        } else {
+            ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
+        }
         return;
     }
     let start = app.queue.index.unwrap_or(0);

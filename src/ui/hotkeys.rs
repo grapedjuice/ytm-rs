@@ -5,7 +5,7 @@ use std::path::Path;
 use egui::{Align2, Sense, Ui, pos2, vec2};
 use global_hotkey::hotkey::{Code, HotKey, Modifiers};
 
-use crate::hotkeys::{Bindings, Cmd, GlobalHotkeys, keycaps, safe_to_grab};
+use crate::hotkeys::{Bindings, Cmd, GlobalHotkeys, keycaps, safe_alone, safe_to_grab};
 use crate::theme;
 
 use super::{App, integrations, notes, pages, widgets};
@@ -38,7 +38,7 @@ impl State {
     }
 
     pub(super) fn take_open_settings(&self, ctx: &egui::Context) -> bool {
-        ctx.input_mut(|input| take_shortcut(input, self.bindings.get(Cmd::OpenSettings)))
+        self.bindings.is_on(Cmd::OpenSettings) && ctx.input_mut(|input| take_shortcut(input, self.bindings.get(Cmd::OpenSettings)))
     }
 }
 
@@ -104,11 +104,16 @@ fn register(app: &mut App) {
 /// Saves `combo` and puts it to work at once.
 fn set(app: &mut App, cmd: Cmd, combo: String) {
     app.hotkeys.bindings.set(cmd, combo);
+    app.hotkeys.capture = None;
+    save(app);
+}
+
+/// Saves the bindings and the switches, and puts them to work at once.
+fn save(app: &mut App) {
     if let Err(e) = app.hotkeys.bindings.save(app.backend.data_dir()) {
         log::warn!("could not save the shortcuts: {e}");
         app.toast(crate::tr!("extra-shortcut-failed"));
     }
-    app.hotkeys.capture = None;
     register(app);
 }
 
@@ -144,11 +149,15 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
         if key == egui::Key::Escape {
             return cancel(app);
         }
+        // Backspace alone clears it, as the Clear button does. With Ctrl or Alt it's a combination.
+        if key == egui::Key::Backspace && modifiers.is_none() {
+            return set(app, cmd, String::new());
+        }
         // With Shift, the key can read as what it types there (`!`, not 1).
         let Some(code) = key_code(key).or(physical_key.and_then(key_code)) else { continue };
         let mods = mods_of(modifiers);
         let hotkey = HotKey::new(Some(mods), code);
-        let error = if !safe_to_grab(mods) {
+        let error = if !safe_to_grab(mods) && !safe_alone(code) {
             Some(crate::tr!("extra-shortcut-hold", keys = if cfg!(target_os = "macos") { "Cmd / Ctrl / Option" } else { "Ctrl / Alt" }))
         } else {
             app.hotkeys.bindings.used_by(hotkey, cmd).map(|other| crate::tr!("extra-shortcut-occupied", command = other.label()))
@@ -163,6 +172,7 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     }
     let error = app.hotkeys.capture.as_ref().and_then(|c| c.error.clone());
     let mut cancelled = false;
+    let mut cleared = false;
     egui::Modal::new(egui::Id::unique("hotkey-capture")).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
@@ -179,11 +189,17 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
                 ui.label(egui::RichText::new(error).font(theme::regular(12.5)).color(theme::RED));
             }
             ui.add_space(20.0);
-            cancelled = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+            ui.horizontal(|ui| {
+                cancelled = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+                ui.add_space(8.0);
+                cleared = widgets::pill(ui, crate::tr!("extra-shortcut-clear"), None, false).clicked();
+            });
         });
     });
     if cancelled {
         cancel(app);
+    } else if cleared {
+        set(app, cmd, String::new());
     }
 }
 
@@ -199,6 +215,18 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
             pages::setting_row(ui, crate::tr!("extra-unavailable-here"), Some(why), |_| {});
             return;
         }
+        let mut all_on = app.hotkeys.bindings.enabled;
+        pages::setting_row(ui, crate::tr!("extra-shortcuts-on"), None, |ui| {
+            if pages::toggle(ui, &mut all_on, crate::tr!("extra-shortcuts-on")).changed() {
+                app.hotkeys.bindings.enabled = all_on;
+                save(app);
+            }
+        });
+        pages::divider(ui);
+        // Off: the rows stay, so what's set can still be seen, and wait dimmed.
+        if !all_on {
+            ui.disable();
+        }
         settings_rows(app, ui, &Cmd::GLOBAL);
     });
 }
@@ -207,6 +235,7 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
 pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
     let mut change = None;
     let mut reset = None;
+    let mut switched = None;
     let defaults = Bindings::default();
     for (i, &cmd) in commands.iter().enumerate() {
         let caps = keycaps(app.hotkeys.bindings.get(cmd));
@@ -239,6 +268,11 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
             }
         }
         let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let mut on = app.hotkeys.bindings.is_on(cmd);
+        if pages::toggle(&mut controls, &mut on, cmd.label()).changed() {
+            switched = Some((cmd, on));
+        }
+        controls.add_space(12.0);
         if widgets::pill(&mut controls, crate::tr!("settings-change"), None, false).clicked() {
             change = Some(cmd);
         }
@@ -253,6 +287,10 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
     }
     if let Some(cmd) = reset {
         set(app, cmd, defaults.get(cmd).to_owned());
+    }
+    if let Some((cmd, on)) = switched {
+        app.hotkeys.bindings.set_on(cmd, on);
+        save(app);
     }
     if let Some(cmd) = change {
         // Let go first: pressing a combination still held would never reach the window.
@@ -330,6 +368,18 @@ fn key_code(key: egui::Key) -> Option<Code> {
         Key::F10 => Code::F10,
         Key::F11 => Code::F11,
         Key::F12 => Code::F12,
+        Key::F13 => Code::F13,
+        Key::F14 => Code::F14,
+        Key::F15 => Code::F15,
+        Key::F16 => Code::F16,
+        Key::F17 => Code::F17,
+        Key::F18 => Code::F18,
+        Key::F19 => Code::F19,
+        Key::F20 => Code::F20,
+        Key::F21 => Code::F21,
+        Key::F22 => Code::F22,
+        Key::F23 => Code::F23,
+        Key::F24 => Code::F24,
         Key::ArrowUp => Code::ArrowUp,
         Key::ArrowDown => Code::ArrowDown,
         Key::ArrowLeft => Code::ArrowLeft,

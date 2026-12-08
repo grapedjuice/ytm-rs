@@ -370,4 +370,47 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn search_match_is_exact_and_version_aware() {
+        let query = Query {
+            video_id: "",
+            song: "Song",
+            artist: "Artist",
+            album: None,
+            duration: Some(180_000),
+            bare_song: "Song",
+            main_artist: "Artist",
+        };
+        let record = |title: &str, artist: &str, duration| Response {
+            title: Some(title.into()),
+            artist: Some(Value::String(artist.into())),
+            duration_seconds: duration,
+            ..Default::default()
+        };
+        assert!(matches_query(
+            &record("sOnG!", "ARTIST", Some(182.0)),
+            &query
+        ));
+        for title in [
+            "Song (Cover)",
+            "Song Remix",
+            "Song feat. Guest",
+            "Song (Live)",
+        ] {
+            assert!(
+                !matches_query(&record(title, "Artist", Some(180.0)), &query),
+                "matched {title}"
+            );
+        }
+        assert!(!matches_query(
+            &record("Song", "Different Artist", Some(180.0)),
+            &query
+        ));
+        assert!(!matches_query(
+            &record("Song", "Artist", Some(186.0)),
+            &query
+        ));
+        assert!(matches_query(&record("Song", "Artist", None), &query));
+    }
 }

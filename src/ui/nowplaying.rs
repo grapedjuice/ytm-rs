@@ -2242,7 +2242,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
-                hash_roman(&roman, &mut h);
+        hash_roman(&roman, &mut h);
         trans.hash(&mut h);
         h.finish()
     };

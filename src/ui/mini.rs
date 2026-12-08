@@ -1807,17 +1807,40 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
 }
 
 /// The lyrics with each line's romanization sung in its place: its own timing when it
-/// has one, else swept across the line.
+/// has one, else its words spread over the line's time (a line sung word by word) or
+/// swept across the line.
 fn romanized(lyrics: &crate::lyrics::Lyrics, roman: &[Option<super::karaoke::Roman<'_>>]) -> crate::lyrics::Lyrics {
     let mut out = lyrics.clone();
     for (line, r) in out.lines.iter_mut().zip(roman) {
         match r {
             Some(super::karaoke::Roman::Timed(parts, text)) => (line.text, line.parts) = ((*text).to_owned(), parts.to_vec()),
-            Some(super::karaoke::Roman::Text(text)) => (line.text, line.parts) = ((*text).to_owned(), Vec::new()),
+            Some(super::karaoke::Roman::Text(text)) => {
+                // Word by word, a romanization that wraps rolls the pill on to its next
+                // row only once the first is sung.
+                let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
+                (line.text, line.parts) = ((*text).to_owned(), parts);
+            }
             None => {}
         }
     }
     out
+}
+
+/// `text`'s words as parts sharing `dur` from `start` by their length.
+fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
+    let words: Vec<&str> = text.split_inclusive(char::is_whitespace).collect();
+    let weight = |w: &str| w.trim().chars().count().max(1) as i64;
+    let total: i64 = words.iter().map(|w| weight(w)).sum();
+    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
+    let mut done = 0;
+    words
+        .into_iter()
+        .map(|w| {
+            let from = at(done);
+            done += weight(w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w.to_owned(), bg: false }
+        })
+        .collect()
 }
 
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
@@ -1839,7 +1862,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
-    // The card shows romanization over the line, as Now playing does (#769).
+    // The card shows romanization under the line, as Now playing does (#769).
     let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
@@ -2585,14 +2608,16 @@ mod tests {
             Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
         ];
         let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
-        let extras = crate::translate::Extras { roman: vec![None, Some("aitai".into()), Some("hello".into())], trans: vec![] };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![] };
         let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
         let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
         let out = romanized(&lyrics, &roman);
         assert_eq!(out.lines[0].text, "kimi ni");
         assert_eq!(out.lines[0].parts, lyrics.lines[0].timed_roman);
-        assert_eq!(out.lines[1].text, "aitai");
-        assert!(out.lines[1].parts.is_empty(), "an untimed romanization is swept across the line");
+        assert_eq!(out.lines[1].text, "ai tai");
+        // An untimed romanization's words share the line's time by their length.
+        let spread = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(out.lines[1].parts, vec![spread(1000, 320, "ai "), spread(1320, 480, "tai")]);
         assert_eq!(out.lines[2], lyrics.lines[2]);
         // Switched off, the pill sings the lyrics as they are.
         let (roman, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);

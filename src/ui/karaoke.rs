@@ -1747,7 +1747,9 @@ impl View {
             // Whole-line opacity and blur by state, as the themes' `.blyrics--active` rules.
             let on = sung_now;
             if on {
-                active_h = b.height;
+                // The pill's one-line window shows the row being sung, not the whole
+                // block: a line that wraps scrolls through it row by row.
+                active_h = if f.own.follow { b.height.min(line_h) } else { b.height };
             }
             let (past_t, up_t) = if richsync { (&cfg.past, &cfg.upcoming) } else { (&cfg.past_lines, &cfg.upcoming_lines) };
             let is_past = match first_active {
@@ -2061,9 +2063,10 @@ impl View {
                             DecoBody::Text(text, font) => {
                                 let g = ctx.fonts_mut(|fv| deco_galley(fv, text.clone(), font.clone(), d.wrap, b.align));
                                 let pad = if d.roman { vec2(cfg.deco_rem() * 0.75 + 1.0, cfg.deco_rem() * 0.25 + 1.0) } else { Vec2::ZERO };
-                                // `--blyrics-translated-color`. Drawn through the line's transform
-                                // at the one laid-out size.
-                                paint_galley(&painter, &g, d.rect.min + pad, &dxf, theme::with_alpha(Color32::WHITE, DECO_ALPHA * a), atlas);
+                                // `--blyrics-translated-color`, in the mini card's own ink (black on a
+                                // light card). Drawn through the line's transform at the one laid-out size.
+                                let ink = cfg.ink.unwrap_or(Color32::WHITE);
+                                paint_galley(&painter, &g, d.rect.min + pad, &dxf, theme::with_alpha(ink, DECO_ALPHA * a), atlas);
                             }
                         }
                     }

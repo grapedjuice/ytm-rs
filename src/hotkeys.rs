@@ -69,7 +69,8 @@ impl Default for Bindings {
             volume_down: combo("Minus"),
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
-            open_settings: "control+Comma".to_owned(),
+            // The Mac app menu already has Settings… on ⌘,.
+            open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
         }
     }
 }
@@ -273,7 +274,7 @@ mod tests {
         let bindings: Bindings = serde_json::from_str(r#"{ "next": "control+alt+KeyJ" }"#).unwrap();
         assert_eq!(bindings.get(Cmd::Next), "control+alt+KeyJ");
         assert_eq!(bindings.get(Cmd::Prev), Bindings::default().get(Cmd::Prev));
-        assert_eq!(bindings.get(Cmd::OpenSettings), "control+Comma");
+        assert_eq!(bindings.get(Cmd::OpenSettings), Bindings::default().get(Cmd::OpenSettings));
     }
 
     #[test]
@@ -282,7 +283,7 @@ mod tests {
         // Recognize song starts unset.
         assert_eq!(d.get(Cmd::Recognize), "");
         assert!(keycaps(d.get(Cmd::Recognize)).is_empty());
-        for cmd in Cmd::all().filter(|c| *c != Cmd::Recognize) {
+        for cmd in Cmd::all().filter(|c| *c != Cmd::Recognize && !d.get(*c).is_empty()) {
             let hotkey: HotKey = d.get(cmd).parse().unwrap();
             assert!(safe_to_grab(hotkey.mods));
             assert_eq!(d.used_by(hotkey, cmd), None);

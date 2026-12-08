@@ -365,8 +365,7 @@ mod tests {
 
     #[test]
     fn settings_shortcut_needs_focus_and_the_exact_combination() {
-        let bindings = Bindings::default();
-        let combo = bindings.get(Cmd::OpenSettings);
+        let combo = "control+Comma";
         let ctrl = egui::Modifiers::CTRL;
         let command = egui::Modifiers::MAC_CMD;
         for (focused, modifiers, opens) in [(true, ctrl, true), (false, ctrl, false), (true, command, false), (true, ctrl | command, false)] {

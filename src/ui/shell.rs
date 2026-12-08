@@ -1873,7 +1873,9 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
     }
     // A small card over the button: the speed, the transpose and the reverb, each a slider.
-    let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+    // Hanging toward the middle: from its right, or its left when mirrored.
+    let (top, bottom) = if widgets::mirrored() { (egui::RectAlign::TOP_START, &[egui::RectAlign::BOTTOM_START]) } else { (egui::RectAlign::TOP_END, &[egui::RectAlign::BOTTOM_END]) };
+    let popup = widgets::menu_popup(&resp).align(top).align_alternatives(bottom);
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         use super::pages as p;
         use crate::audio::tempo::{MAX_SEMITONES, MAX_SPEED, MIN_SPEED};
@@ -1883,7 +1885,16 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
         if jam {
             ui.horizontal(|ui| {
                 ui.add_space(pad);
-                ui.add(egui::Label::new(egui::RichText::new(p::tempo_in_jam()).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
+                if widgets::mirrored() {
+                    // From the right, in display order, as wide as the sliders.
+                    let w = ui.available_width() - pad;
+                    ui.vertical(|ui| {
+                        ui.set_width(w);
+                        widgets::note(ui, p::tempo_in_jam(), theme::regular(12.5), theme::text_dim());
+                    });
+                } else {
+                    ui.add(egui::Label::new(egui::RichText::new(p::tempo_in_jam()).font(theme::regular(12.5)).color(theme::text_dim())).wrap());
+                }
             });
             ui.add_space(6.0);
         }
@@ -1903,7 +1914,9 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                 let gap = 6.0;
                 ui.spacing_mut().item_spacing.x = gap;
                 let each = (ui.available_width() - pad - gap * (rooms.len() - 1) as f32) / rooms.len() as f32;
-                for room in rooms {
+                // Smallest first from the leading side: mirrored, from the right.
+                let order: Vec<_> = if widgets::mirrored() { rooms.iter().rev().copied().collect() } else { rooms.to_vec() };
+                for room in order {
                     if widgets::chip_at_least(ui, room.label(), room == app.reverb_room, each).clicked() {
                         app.reverb_room = room;
                     }
@@ -1929,12 +1942,18 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
 /// One of the speed card's sliders: its name and value over it.
 fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, f32, f32), home: f32) {
     let pad = 10.0;
+    // The name at the leading side, the value at the other; mirrored, in display order.
+    let (lead, trail): (egui::WidgetText, egui::WidgetText) = if widgets::mirrored() {
+        (widgets::ui_text(value, theme::regular(13.0), theme::text_dim()), widgets::ui_text(name, theme::semibold(13.5), theme::text()))
+    } else {
+        (egui::RichText::new(name).font(theme::semibold(13.5)).color(theme::text()).into(), egui::RichText::new(value).font(theme::regular(13.0)).color(theme::text_dim()).into())
+    };
     ui.horizontal(|ui| {
         ui.add_space(pad);
-        ui.label(egui::RichText::new(name).font(theme::semibold(13.5)).color(theme::text()));
+        ui.label(lead);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.add_space(pad);
-            ui.label(egui::RichText::new(value).font(theme::regular(13.0)).color(theme::text_dim()));
+            ui.label(trail);
         });
     });
     ui.horizontal(|ui| {
@@ -1943,11 +1962,89 @@ fn tempo_slider(ui: &mut Ui, name: &str, value: &str, v: &mut f32, range: (f32, 
     });
 }
 
+/// The player bar's title, from `pos` at its leading edge: when mirrored, the title and its
+/// explicit badge end there. Its bounds and whether it was cut short.
+#[allow(clippy::too_many_arguments)]
+fn bar_title(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) -> (Rect, bool) {
+    if !widgets::mirrored() {
+        return widgets::title_at_elided(ui, pos, title, explicit, font, color, width);
+    }
+    // The badge's room, as `title_at_elided` leaves it.
+    let badge = if explicit {
+        let ppp = ui.ctx().pixels_per_point();
+        let side = (font.size * 0.8 * ppp).round().max(9.0);
+        side / ppp + (side * 0.4).round() / ppp
+    } else {
+        0.0
+    };
+    let w = widgets::galley(ui, title, font.clone(), color, width - badge).size().x + badge;
+    widgets::title_at_elided(ui, pos2(pos.x - w, pos.y), title, explicit, font, color, width)
+}
+
+/// The player bar's byline when mirrored: the artists, then the album when there's room for
+/// some of it, as one line read from the right that ends at `end`, its names opening their
+/// pages. Returns its left edge.
+#[allow(clippy::too_many_arguments)]
+fn bar_byline_mirrored(app: &mut App, ui: &Ui, t: &crate::model::Track, end: Pos2, w: f32, font: egui::FontId, color: Color32, album_fits: bool, menu_on: &mut Vec<egui::Response>) -> f32 {
+    let artists = t.artist_line();
+    let sep = if t.artists.is_empty() { "" } else { " \u{2022} " };
+    let width = |s: &str| ui.painter().layout_no_wrap(s.to_owned(), font.clone(), color).size().x;
+    let album = t.album.as_ref().filter(|a| album_fits && !a.name.trim().is_empty() && w - width(&artists) - width(sep) >= ALBUM_MIN_W);
+    let line = match album {
+        Some(a) => format!("{artists}{sep}{}", a.name),
+        None => artists,
+    };
+    let g = widgets::galley(ui, &line, font.clone(), color, w);
+    let rect = Rect::from_min_size(pos2(end.x - g.size().x, end.y), g.size());
+    let elided = widgets::is_elided(&g, &line);
+    if elided {
+        ui.interact(rect, ui.scope_id().with("byline-tip"), Sense::hover()).on_hover_text(&line);
+    }
+    // Each name where it shows: right-to-left text is reordered, its names with it.
+    let shown = g.job.text.clone();
+    let rtl = crate::bidi::has_rtl(&line);
+    let links = t.artists.iter().enumerate().map(|(i, a)| (&a.name, a.id.clone().map(Target::Artist), ui.scope_id().with(("artist", i))));
+    let links = links.chain(album.map(|a| (&a.name, a.id.clone().map(Target::Album), ui.scope_id().with("album"))));
+    let mut search_from = 0;
+    for (name, target, id) in links {
+        let name = crate::bidi::visual(name);
+        let from = if rtl { 0 } else { search_from };
+        let Some(off) = shown.get(from..).and_then(|s| s.find(name.as_ref())) else { continue };
+        let start = from + off;
+        search_from = start + name.len();
+        let Some(target) = target else { continue };
+        let x0 = g.pos_from_cursor(egui::text::CCursor::new(shown[..start].chars().count())).min.x;
+        let x1 = g.pos_from_cursor(egui::text::CCursor::new(shown[..search_from].chars().count())).min.x;
+        if x1 - x0 < 2.0 {
+            continue; // cut away
+        }
+        let r = Rect::from_min_max(pos2(rect.left() + x0, rect.top()), pos2(rect.left() + x1, rect.bottom()));
+        let resp = named(ui.interact(r, id, Sense::click()), &name).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let resp = if elided { resp.on_hover_text(&line) } else { resp };
+        menu_on.push(resp.clone());
+        if resp.hovered() {
+            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, theme::text_dim()));
+        }
+        if resp.clicked() {
+            app.actions.push(Action::Open(target));
+        }
+    }
+    ui.painter().galley(rect.min, g, color);
+    rect.left()
+}
+
 /// How far above the player bar's progress line, along its top edge, a press still grabs it.
 const SEEK_LIP: f32 = 6.0;
 
 pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let full = ui.max_rect();
+    // Laid out for left to right; a right-to-left language sees it in a mirror (#789): the
+    // song on the right, the volume and the buttons by it on the left. The transport keeps
+    // its order, and the progress line and the volume run left to right all the same.
+    let m = widgets::mirrored();
+    let fx = |x: f32| if m { full.left() + full.right() - x } else { x };
+    // Which way the song's buttons follow its text: rightward, or leftward when mirrored.
+    let dir = if m { -1.0 } else { 1.0 };
     // A click on the bar's empty space opens Now playing, or closes it, as on the website.
     // Registered first, so everything on the bar keeps its own clicks.
     if ui.interact(full, ui.scope_id().with("bar-np"), Sense::click()).clicked() {
@@ -1972,7 +2069,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if chrome.bar_tint.len() >= 2 && chrome.bar_tint_alpha > 0.0 && !theme::light() {
         let stops = chrome.bar_tint.len();
         for i in 0..stops - 1 {
-            let at = |k: usize| theme::with_alpha(crate::preset::paint(&chrome.bar_tint[k], app.accent_color()), chrome.bar_tint_alpha);
+            // Its first colour at the leading side: mirrored, from the right.
+            let at = |k: usize| theme::with_alpha(crate::preset::paint(&chrome.bar_tint[if m { stops - 1 - k } else { k }], app.accent_color()), chrome.bar_tint_alpha);
             let seg = Rect::from_min_max(pos2(egui::lerp(full.x_range(), i as f32 / (stops - 1) as f32), full.top()), pos2(egui::lerp(full.x_range(), (i + 1) as f32 / (stops - 1) as f32), full.bottom()));
             hgradient(ui.painter(), seg, at(i), at(i + 1));
         }
@@ -2013,7 +2111,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Progress line along the top edge; thickens with a knob on hover.
     let above = look.chrome.progress_at == crate::preset::ProgressAt::AboveTransport;
     // Over the transport, as wide as a third of the bar.
-    let track_rect = if above { Rect::from_center_size(pos2(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width(), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
+    let track_rect = if above { Rect::from_center_size(pos2(fx(full.center().x + look.chrome.transport_shift + look.chrome.transport_shift_frac * full.width()), track_rect.center().y), vec2(look.chrome.progress_width_frac.map_or((full.width() * 0.34).clamp(220.0, 520.0), |f| (full.width() * f).max(160.0)), track_rect.height())) } else { track_rect };
     // The time sits over the line, the line coming down to make room.
     let time_over = above && look.chrome.time_at == crate::preset::TimeAt::AboveProgress;
     let edge_y = if time_over { track_rect.top() + 24.0 } else if above { track_rect.top() + 7.0 } else if at_bottom { track_rect.bottom() - progress_px } else { track_rect.top() };
@@ -2259,7 +2357,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
 
     // Left: now playing
     if let Some(t) = &track {
-        let art = Rect::from_center_size(pos2(art_x, cy), Vec2::splat(art_side));
+        let art = Rect::from_center_size(pos2(fx(art_x), cy), Vec2::splat(art_side));
         let thumb_r = chrome.thumb_radius.unwrap_or(theme::thumb_radius() + 1.0);
         // Under the song, sized once the title and its buttons have been placed.
         let block_slot = chrome.track_block.map(|_| ui.painter().add(egui::Shape::Noop));
@@ -2267,10 +2365,16 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // With the song on the left, its buttons end before the shuffle button.
         let room = if song_middle { middle_room } else { row.center().x - half - 18.0 - 14.0 - song_tail - x };
         let w = title_w(room);
+        // Where the text starts, on the screen: its left, or its right when mirrored.
+        let lx = fx(x);
         // Right click on the song has everything about it, like on any song's row. Registered
         // first, so the art, title and artist links above it keep their clicks; they get the
         // same menu below.
-        let song_area = Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()));
+        let song_area = if m {
+            Rect::from_min_max(pos2(lx - w - song_tail, art.top()), art.right_bottom())
+        } else {
+            Rect::from_min_max(art.left_top(), pos2(x + w + song_tail, art.bottom()))
+        };
         let song_menu = ui.interact(song_area, ui.scope_id().with("song-menu"), Sense::click());
         // Between the art, the title and the artists, a click is on the bar's empty space.
         if song_menu.clicked() {
@@ -2283,7 +2387,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // Out of its sleeve while playing, back in on pause, if the theme has it move.
             let slide = look.cover.disc_slide_secs;
             let out = if slide > 0.0 { theme::ease_in_out(ui.ctx().animate_bool_with_time(egui::Id::unique("bar-disc-out"), playing, slide / theme::anim_speed())) } else { 1.0 };
-            let c = art.center().lerp(art.right_center(), out);
+            let c = art.center().lerp(if m { art.left_center() } else { art.right_center() }, out);
             ui.painter().circle_filled(c, art.height() * 0.46, Color32::from_gray(18));
             // Its edge, or on a dark bar only the label in the middle shows.
             ui.painter().circle_stroke(c, art.height() * 0.46, egui::Stroke::new(1.0, theme::glass(0.25)));
@@ -2322,7 +2426,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if ar.clicked() {
             app.actions.push(Action::OpenNowPlaying(!np_open));
         }
-        let (tr, title_elided) = widgets::title_at_elided(ui, pos2(x, cy - 19.0), &t.title, t.explicit, theme::weighted(chrome.bar_title_weight, chrome.bar_title_px), theme::text(), w);
+        let (tr, title_elided) = bar_title(ui, pos2(lx, cy - 19.0), &t.title, t.explicit, theme::weighted(chrome.bar_title_weight, chrome.bar_title_px), theme::text(), w);
         let tresp = ui.interact(tr, ui.scope_id().with("np-title"), Sense::click());
         menu_on.push(tresp.clone());
         let tresp = named(tresp, &widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2330,11 +2434,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         if tresp.clicked() {
             app.actions.push(Action::OpenNowPlaying(true));
         }
-        let mut ax = x;
+        // Where the byline ends, on the screen: its right, or its left when mirrored.
+        let mut ax = lx;
         // A byline too long for its room scrolls while hovered, and still opens the artist.
         let byline_font = theme::regular(chrome.bar_byline_px);
         let byline_color = theme::with_alpha(theme::text_dim(), chrome.bar_byline_alpha);
-        let byline_area = Rect::from_min_size(pos2(x, cy + 2.0), vec2(w, chrome.bar_byline_px + 4.0));
+        let byline_area = Rect::from_min_size(pos2(widgets::lead_start(lx, w), cy + 2.0), vec2(w, chrome.bar_byline_px + 4.0));
         let on_song = ui.rect_contains_pointer(song_area);
         let long = if chrome.byline_marquee && ui.rect_contains_pointer(byline_area) {
             Some(ui.painter().layout_no_wrap(t.artist_line(), byline_font.clone(), byline_color)).filter(|g| g.size().x > w)
@@ -2347,8 +2452,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let speed = chrome.marquee_secs.map_or(30.0, |s| cycle / s.max(1.0));
             let shift = (now as f32 * speed) % cycle;
             let clip = ui.painter().with_clip_rect(byline_area);
-            clip.galley(byline_area.min - vec2(shift, 0.0), g.clone(), byline_color);
-            clip.galley(byline_area.min + vec2(cycle - shift, 0.0), g, byline_color);
+            if m {
+                // From the right, moving rightward, as it reads.
+                let start = pos2(byline_area.right() - g.size().x, byline_area.top());
+                clip.galley(start + vec2(shift, 0.0), g.clone(), byline_color);
+                clip.galley(start - vec2(cycle - shift, 0.0), g, byline_color);
+            } else {
+                clip.galley(byline_area.min - vec2(shift, 0.0), g.clone(), byline_color);
+                clip.galley(byline_area.min + vec2(cycle - shift, 0.0), g, byline_color);
+            }
             if chrome.marquee_fade > 0.0 {
                 // The bar's own colour over each end, so it fades rather than cuts.
                 let edge = bar_fill(flat_bar_color(app), look, 1.0);
@@ -2364,7 +2476,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             {
                 app.actions.push(Action::Open(Target::Artist(id)));
             }
-            ax = x + w;
+            ax = lx + dir * w;
+        } else if m {
+            ax = bar_byline_mirrored(app, ui, t, pos2(lx, cy + 2.0), w, byline_font, byline_color, album_fits, &mut menu_on);
         } else {
             let full_artists = t.artist_line();
             let mut cut = false;
@@ -2423,15 +2537,19 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // What's heard, like Now playing's menu: a song version standing in for the music video.
         let t = &app.playing_track().cloned().unwrap_or_else(|| t.clone());
         let liked = app.heard_liked();
-        let text_end = tr.right().max(ax).min(x + w);
-        let lpos = pos2(text_end + 24.0, cy);
+        let text_end = if m { tr.left().min(ax).max(lx - w) } else { tr.right().max(ax).min(x + w) };
+        let lpos = pos2(text_end + dir * 24.0, cy);
         let lr = Rect::from_center_size(lpos, Vec2::splat(36.0));
-        let dpos = lpos + vec2(36.0, 0.0);
+        let dpos = lpos + vec2(dir * 36.0, 0.0);
         let dr = Rect::from_center_size(dpos, Vec2::splat(34.0));
         let menu_x = if show_dislike { dpos.x } else { lpos.x };
-        let kr = Rect::from_center_size(pos2(menu_x + 34.0, cy), Vec2::splat(30.0));
+        let kr = Rect::from_center_size(pos2(menu_x + dir * 34.0, cy), Vec2::splat(30.0));
         if let (Some(slot), Some([a, r])) = (block_slot, chrome.track_block) {
-            let block = Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(kr.right() + 4.0, art.bottom() + 4.0));
+            let block = if m {
+                Rect::from_min_max(pos2(kr.left() - 4.0, art.top() - 4.0), art.max + Vec2::splat(4.0))
+            } else {
+                Rect::from_min_max(art.min - Vec2::splat(4.0), pos2(kr.right() + 4.0, art.bottom() + 4.0))
+            };
             ui.painter().set(slot, egui::epaint::RectShape::filled(block, r, theme::glass(a)));
         }
         // The playlist row the song was played from, when it can come out of your own playlist:
@@ -2480,8 +2598,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let open_id = kid.with("open");
         if !chrome.like_on_hover || on_song || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
             let more = widgets::more_button(ui, kr, kid, crate::tr!("ui-song-options")).on_hover_text(crate::tr!("ui-song-options"));
-            // Up from the bar: below it is the window's edge.
-            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(egui::RectAlign::TOP_START).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), None, &mut app.actions));
+            // Up from the bar: below it is the window's edge. Toward the middle.
+            widgets::menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).align(if m { egui::RectAlign::TOP_END } else { egui::RectAlign::TOP_START }).show(|ui| widgets::song_menu(ui, t, None, liked, remove.as_ref(), None, &mut app.actions));
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
@@ -2492,6 +2610,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Active dots stay inside a short bar, clear of a progress line along its bottom.
     let dot_floor = full.bottom() - 5.0 - if at_bottom { progress_px } else { 0.0 };
     let center = if song_middle { pos2(row.left() + 130.0, cy) } else { pos2(row.center().x, cy) } + vec2(chrome.transport_shift + chrome.transport_shift_frac * full.width(), if time_under { -9.0 } else if time_over { 12.0 } else { 0.0 });
+    let center = pos2(fx(center.x), center.y);
     let ctl = |ui: &mut Ui, dx: f32, glyph: char, name: &str, active: bool, size: f32| -> bool {
         let size = size * bar_scale * chrome.transport_scale.clamp(0.75, 1.5);
         let dx = dx * chrome.transport_gap.clamp(0.7, 1.5);
@@ -2596,7 +2715,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let size = 18.0 * bar_scale;
     // The button is the icon's size plus 16: centred, whatever the theme scales it to. No
     // wider than the step to the next, so a big icon doesn't take the next one's clicks.
-    let button_rect = |x| Rect::from_center_size(pos2(x - 18.0, cy), vec2((size + 16.0).min(right_button_step), size + 16.0));
+    let button_rect = |x| Rect::from_center_size(pos2(fx(x - 18.0), cy), vec2((size + 16.0).min(right_button_step), size + 16.0));
     let mut right_btn = |ui: &mut Ui, glyph: char, name: &str, active: bool| -> egui::Response {
         let r = button_rect(rx);
         rx -= right_button_step;
@@ -2650,7 +2769,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     };
     let out = right_btn(ui, kind.map_or(icon::MONITOR_SPEAKER, crate::destination::Kind::icon), &name, lit);
     let opened = out.clicked();
-    let popup = widgets::menu_popup(&out).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+    // Hanging toward the middle: from its right, or its left when mirrored.
+    let (top, bottom) = if m { (egui::RectAlign::TOP_START, &[egui::RectAlign::BOTTOM_START]) } else { (egui::RectAlign::TOP_END, &[egui::RectAlign::BOTTOM_END]) };
+    let popup = widgets::menu_popup(&out).align(top).align_alternatives(bottom);
     super::pages::play_on_menu(app, opened, popup, 320.0);
     if app.tempo_on {
         tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
@@ -2661,11 +2782,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // hides the volume hides only the slider in the bar: the icon and its popup stay.
     let vol = app.audio.volume();
     let vi = if compact_vol {
-        Rect::from_center_size(pos2(rx - 16.0, cy), Vec2::splat(32.0))
+        Rect::from_center_size(pos2(fx(rx - 16.0), cy), Vec2::splat(32.0))
     } else {
-        let slider = Rect::from_min_size(pos2(rx - 96.0, cy - 10.0), vec2(90.0, 20.0));
+        // Mirrored, it's on the icon's other side, still running left to right.
+        let left = rx - 96.0;
+        let slider = Rect::from_min_size(pos2(if m { fx(left + 90.0) } else { left }, cy - 10.0), vec2(90.0, 20.0));
         volume_slider(app, ui, slider, "vol");
-        Rect::from_center_size(pos2(slider.left() - 18.0, cy), Vec2::splat(32.0))
+        Rect::from_center_size(pos2(fx(left - 18.0), cy), Vec2::splat(32.0))
     };
     let vglyph = if vol == 0.0 { icon::VOLUME_X } else if vol < 0.5 { icon::VOLUME_1 } else { icon::VOLUME_2 };
     let mresp = named(ui.interact(vi, ui.scope_id().with("mute"), Sense::click()), crate::tr!("ui-mute")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -2699,9 +2822,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if let Some(g) = time_g.filter(|_| show_time) {
         let gap = if compact_vol { 4.0 } else { 10.0 };
-        let right = vi.left() - gap;
-        let at = pos2(right - g.size().x, cy - g.size().y / 2.0);
-        let hit = Rect::from_x_y_ranges(right - time_w..=right, at.y..=at.y + g.size().y);
+        // Beside the volume icon, on the side away from the edge.
+        let (at, hit_x) = if m {
+            let left = vi.right() + gap;
+            (pos2(left, cy - g.size().y / 2.0), left..=left + time_w)
+        } else {
+            let right = vi.left() - gap;
+            (pos2(right - g.size().x, cy - g.size().y / 2.0), right - time_w..=right)
+        };
+        let hit = Rect::from_x_y_ranges(hit_x, at.y..=at.y + g.size().y);
         widgets::time_toggle(ui, hit, at, g, time_c, &mut app.time_left);
     }
 }

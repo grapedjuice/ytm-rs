@@ -166,7 +166,7 @@ async fn fetch_at(
 }
 
 async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Option<Value>> {
-    let response = http
+    let mut response = http
         .get(url)
         .header(
             header::USER_AGENT,
@@ -187,12 +187,26 @@ async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Op
         }
         status if !status.is_success() => Err(anyhow::Error::new(StatusFailure(status))),
         _ => {
-            let bytes = response
-                .bytes()
-                .await
-                .context("reading SimpMusic response")?;
-            if bytes.len() > MAX_RESPONSE_BYTES {
+            if response
+                .content_length()
+                .is_some_and(|size| size > MAX_RESPONSE_BYTES as u64)
+            {
                 anyhow::bail!("SimpMusic response exceeds 1 MB");
+            }
+            let mut bytes = Vec::new();
+            while let Some(chunk) = response
+                .chunk()
+                .await
+                .context("reading SimpMusic response")?
+            {
+                if bytes
+                    .len()
+                    .checked_add(chunk.len())
+                    .is_none_or(|size| size > MAX_RESPONSE_BYTES)
+                {
+                    anyhow::bail!("SimpMusic response exceeds 1 MB");
+                }
+                bytes.extend_from_slice(&chunk);
             }
             Ok(Some(
                 serde_json::from_slice(&bytes).context("invalid SimpMusic JSON")?,
@@ -261,10 +275,13 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
     }
     let mut words = 0usize;
     let mut previous_line_start = None;
+    let mut previous_line_end = None;
     for raw in value.lines() {
         let (line_start, body) = raw.split_once(']')?;
         let line_start = parse_stamp(line_start.trim_start_matches('['))?;
-        if previous_line_start.is_some_and(|previous| line_start < previous) {
+        if previous_line_start.is_some_and(|previous| line_start < previous)
+            || previous_line_end.is_some_and(|previous| line_start < previous)
+        {
             return None;
         }
         let mut entries = Vec::new();
@@ -317,6 +334,7 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             });
             line.dur = line.dur.max(end - line_start);
         }
+        previous_line_end = Some(line_start.checked_add(line.dur)?);
         lines.push(line);
         previous_line_start = Some(line_start);
     }
@@ -491,6 +509,7 @@ mod tests {
         for value in [
             "[00:02.00]<00:02.00>later\n[00:01.00]<00:01.00>earlier",
             "[00:01.00]<00:01.50>one <00:01.50>overlap",
+            "[00:01.00]<00:01.00>one\n[00:01.20]<00:01.20>overlap",
             "[00:01.00]<99:99.00>invalid seconds",
             "[00:01.00]<999999999999999999999999:00.00>overflow",
             "[00:01.00]<00:01.9999>invalid fraction",
@@ -646,6 +665,22 @@ mod tests {
             .is_err()
         );
         assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn oversized_response_is_rejected_before_json_parsing() {
+        let body = format!("{{\"plainLyric\":\"{}\"}}", "x".repeat(MAX_RESPONSE_BYTES));
+        let (base, server) = mock_server(vec![(200, body, Duration::ZERO)]).await;
+        let error = fetch_at(
+            &Client::new(),
+            &test_query("video"),
+            &base,
+            Duration::from_secs(1),
+        )
+        .await
+        .unwrap_err();
+        assert!(error.to_string().contains("exceeds 1 MB"));
+        let _ = server.await;
     }
 
     #[tokio::test]

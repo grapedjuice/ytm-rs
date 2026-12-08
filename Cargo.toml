@@ -24,6 +24,7 @@ log = "0.4.34"
 memmap2 = "0.9.11"
 raw-window-handle = "0.6"
 reqwest = { version = "0.12", default-features = false, features = ["default-tls", "gzip", "json", "socks"] }
+rubato = "5.1.0"
 rodio = { version = "0.22.2", default-features = false, features = ["playback", "symphonia-aac", "symphonia-isomp4", "symphonia-mp3"] }
 rquickjs = "0.14.0"
 roxmltree = "0.21.1"
@@ -109,10 +110,11 @@ openssl = { version = "0.10", features = ["vendored"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 # The login Keychain for the sign-ins.
 keyring = { version = "3.6.3", features = ["apple-native"] }
-# The window's traffic lights on the app's own top row (ui/titlebar.rs).
+# The traffic lights on the app's own top row (ui/titlebar.rs), the Dock icon (dock_icon.rs),
+# and the menu bar and the Dock's reopen (macos.rs).
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSButton", "NSControl", "NSResponder", "NSView", "NSWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSApplication", "NSBitmapImageRep", "NSButton", "NSControl", "NSGraphics", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSView", "NSWindow"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "objc2-core-foundation", "NSAppleEventDescriptor", "NSAppleEventManager", "NSGeometry", "NSObjCRuntime", "NSProcessInfo", "NSString", "NSUserDefaults"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 # Recognize song: recording what plays (capture.rs). Newer than rodio's own cpal, for its
@@ -158,6 +160,9 @@ winresource = "0.1.31"
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size
 # from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
+# On Windows a maximized window keeps 2px off an edge with an auto-hide taskbar, so the
+# taskbar still slides up there: see leave_room_for_autohide_taskbars in
+# vendor/winit/src/platform_impl/windows/event_loop.rs.
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }

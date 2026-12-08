@@ -250,7 +250,7 @@ pub(super) fn unlike_hint(ui: &Ui, response: &Response) {
     let left = (anchor.center().x - size.x / 2.0).min(screen.right() - size.x - 4.0).max(screen.left() + 4.0);
     let top = (anchor.top() - size.y - 4.0).max(screen.top() + 4.0);
     let rect = Rect::from_min_size(pos2(left, top), size);
-    painter.rect_filled(rect, 7.0, theme::menu_fill_solid());
+    painter.rect_filled(rect, theme::corner(7.0), theme::menu_fill_solid());
     painter.galley(rect.min + vec2(8.0, 4.0), g, text);
     ctx.move_to_top(layer);
 }
@@ -661,7 +661,7 @@ mod tests {
         use SongRating::*;
 
         let track = Track { id: "audio".into(), title: "Song".into(), stands_for: Some("video".into()), ..Default::default() };
-        let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None };
+        let opts = widgets::RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false };
         let look = &crate::preset::active().app.row_look;
         // The neutral rating is only known after the account's reply.
         for (rating, icons) in [(None, true), (Some(Indifferent), true), (Some(Like), true), (Some(Dislike), true), (Some(Indifferent), false)] {

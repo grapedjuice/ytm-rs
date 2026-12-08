@@ -38,6 +38,8 @@ pub enum Req {
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Search(String),
+    /// A search sent signed out even when signed in (the Spotify import's Search buttons).
+    SearchSignedOut(String),
     /// A search of only your library or only your uploads.
     SearchIn { query: String, scope: ytm::Scope },
     /// The next page of a filtered search, by the token of the section it belongs to.
@@ -79,6 +81,8 @@ pub enum Req {
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
     /// unless `confirmed`.
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
+    /// Take one song's file out of the downloads folder, with its lyrics and its index entry.
+    Delete { track: Track },
     Lyrics(Track),
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
@@ -153,7 +157,8 @@ pub enum Req {
     /// A playlist's collaboration settings and invite link.
     Collaboration(String),
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
-    SaveCollection { id: String, save: bool },
+    /// A song (to Library › Songs), an album or someone else's playlist.
+    SaveToLibrary { target: Target, save: bool },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
     Logout,
@@ -168,7 +173,7 @@ impl Req {
             Req::MoreQuickPicks(_) => crate::tr!("nav-quick-picks"),
             Req::Explore(_) => crate::tr!("nav-explore"),
             Req::Mood(_) => crate::tr!("nav-mood-genres"),
-            Req::Search(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
+            Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
             Req::Suggest { .. } => crate::tr!("settings-search"),
             Req::ForgetSearch(_) => crate::tr!("nav-remove-recent-search"),
             Req::Album { .. } => crate::tr!("ui-album"),
@@ -184,6 +189,7 @@ impl Req {
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
+            Req::Delete { .. } => crate::tr!("widget-delete-download"),
             Req::Lyrics(_) => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
@@ -212,7 +218,8 @@ impl Req {
             Req::Credits(_) => crate::tr!("ui-song-info"),
             Req::Collaboration(_) => crate::tr!("ui-collaborate"),
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
-            Req::SaveCollection { .. } => crate::tr!("ui-save-library"),
+            Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
+            Req::SaveToLibrary { save: false, .. } => crate::tr!("ui-remove-library"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
@@ -533,6 +540,8 @@ pub enum Resp {
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
+    /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
+    Deleted { id: String, title: String, path: Option<PathBuf> },
     /// Every album, playlist or selection being downloaded, after one of them moved on.
     /// A finished one (`DownloadRun::finished`) is listed this once.
     Downloads(Vec<DownloadRun>),
@@ -1512,6 +1521,7 @@ impl Backend {
                 Req::Explore(preferred_artists) => self.explore(&preferred_artists, me).await?,
                 Req::Mood(params) => Resp::Mood(ytm::mood(api, &params, me).await?),
                 Req::Search(query) => self.search(query, me).await?,
+                Req::SearchSignedOut(query) => self.search(query, false).await?,
                 Req::SearchIn { query, scope } => Resp::SearchIn(search_in(ytm::search_in(api, &query, scope).await?, query, scope)),
                 Req::SearchMore { query, scope, section, token } => {
                     let page = ytm::search_more(api, &token, me).await?;
@@ -1692,6 +1702,11 @@ impl Backend {
                 Req::PlayCollection { target } => {
                     let (title, tracks) = self.tracks_of(&target, me).await?;
                     Resp::PlayQueue { target, title, tracks }
+                }
+                Req::Delete { track: t } => {
+                    let id = t.id.clone();
+                    let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
+                    Resp::Deleted { id: t.id, title: t.title, path }
                 }
                 Req::Download { track: t, for_video } => {
                     let (path, _) = self.download(&t, for_video, false, None).await?;
@@ -1893,9 +1908,24 @@ impl Backend {
                     ytm::set_collaboration(api, &info, change).await?;
                     Resp::Collaboration(ytm::collaboration(api, &info.playlist_id).await?)
                 }
-                Req::SaveCollection { id, save } => {
-                    ytm::save_collection(api, &id, save).await?;
-                    Resp::PlaylistChanged { id, change: if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary } }
+                Req::SaveToLibrary { target, save } => {
+                    let change = if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary };
+                    match target {
+                        Target::Song(t) => {
+                            ytm::save_song(api, &t.id, save).await?;
+                            Resp::PlaylistChanged { id: ytm::LIBRARY_SONGS.to_owned(), change }
+                        }
+                        Target::Album(id) => {
+                            let list = ytm::album_playlist(api, &id).await?;
+                            ytm::save_collection(api, &list, save).await?;
+                            Resp::PlaylistChanged { id: list, change }
+                        }
+                        Target::Playlist(id) => {
+                            ytm::save_collection(api, &id, save).await?;
+                            Resp::PlaylistChanged { id, change }
+                        }
+                        Target::Artist(_) => anyhow::bail!("an artist isn't saved to the library"),
+                    }
                 }
                 Req::Subscribe { channel_id, on } => {
                     let result = ytm::set_subscribed(api, &channel_id, on).await;

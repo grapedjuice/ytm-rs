@@ -342,10 +342,22 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
-    // it. A music video keeps its own: it's the only way from its song back to the video.
+    // it, unless this play already chose a side. A music video keeps its own: it's the only
+    // way from its song back to the video, and the switch's choice for this play keeps it
+    // there after Song.
     // A song standing in for a liked video is that video's too, as a music video is.
     let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
+    // Looked up only where the switch could show because of it, as before.
+    let song_video_found = look.now_playing.show_video_switch
+        && !app.jam.active()
+        && !track.has_video()
+        && !songs_only
+        && app.video_choice().is_none()
+        && app.playing_as().is_none()
+        && app.song_video().is_some();
+    let switch = look.now_playing.show_video_switch
+        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+    if switch {
         song_video_switch(app, ui, header);
     }
     // Its actions (like, download, share…) are for what's heard: a song version
@@ -1177,7 +1189,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     if vresp.hovered() || mute.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0));
+            app.audio.set_volume((app.audio.volume() + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
         }
     }
 }
@@ -1531,8 +1543,8 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
         (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
     };
     if (song && picked) || (video && !picked) {
-        let on_song = app.current().is_some_and(|t| !t.has_video());
-        app.actions.push(if on_song { Action::SongVideo(!picked) } else { Action::ToggleVideo });
+        // The switch is this play's choice: the "Show music videos" setting stays as it is.
+        app.actions.push(Action::SongVideo(!picked));
     }
 }
 
@@ -1674,7 +1686,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
             let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
             let tip = Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0));
-            ui.painter().rect_filled(tip, 6.0, theme::shade(0.75));
+            ui.painter().rect_filled(tip, theme::menu_radius() as f32, theme::shade(0.75));
             ui.painter().galley(tip.min + vec2(6.0, 3.0), g, Color32::WHITE);
         }
     }
@@ -1834,7 +1846,7 @@ fn quality_button(app: &mut App, ui: &mut Ui, playing_at: Option<u32>) {
     let resp = named(resp, crate::tr!("settings-video-quality")).on_hover_text(crate::tr!("settings-video-quality")).on_hover_cursor(egui::CursorIcon::PointingHand);
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
-    ui.painter().rect_filled(rect, 16.0, theme::glass(0.10 + 0.08 * h));
+    ui.painter().rect_filled(rect, theme::corner(16.0), theme::glass(0.10 + 0.08 * h));
     widgets::icon_at(ui, pos2(rect.left() + 17.0, rect.center().y), icon::SETTINGS, 15.0, Color32::WHITE);
     ui.painter().galley(pos2(rect.left() + 30.0, rect.center().y - g.size().y / 2.0), g, Color32::WHITE);
     widgets::focus_ring(ui, &resp, rect, 16.0);
@@ -2392,7 +2404,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
     if compact {
         super::titlebar::notch_highlight(ui, rect, h, resp.is_pointer_button_down_on() || open);
-        widgets::focus_ring(ui, &resp, rect, 7.0);
+        widgets::focus_ring(ui, &resp, rect, super::titlebar::button_radius());
     } else {
         ui.painter().circle_filled(rect.center(), 17.0, theme::glass(0.09 + 0.07 * h));
     }
@@ -2418,7 +2430,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             sleep_row(app, ui);
             menu_divider(ui);
         }
-        widgets::song_actions_rest(ui, track, None, &mut app.actions);
+        widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
     });
     open
 }
@@ -2609,7 +2621,7 @@ fn mini_icon(ui: &mut Ui, glyph: char, tip: &str, enabled: bool) -> egui::Respon
     let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() && enabled, 0.12);
     if h > 0.0 {
-        ui.painter().rect_filled(rect, 7.0, theme::glass(0.12 * h));
+        ui.painter().rect_filled(rect, theme::corner(7.0), theme::glass(0.12 * h));
     }
     let a = if enabled { 0.6 + 0.35 * h } else { 0.25 };
     widgets::icon_at(ui, rect.center(), glyph, 14.0, theme::with_alpha(Color32::WHITE, a));
@@ -2626,7 +2638,7 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
     let gold = Color32::from_rgb(255, 214, 120);
     let fill = if on { theme::with_alpha(Color32::from_rgb(255, 196, 64), 0.16 + 0.06 * h) } else { theme::glass(0.12 * h) };
     if fill.a() > 0 {
-        ui.painter().rect_filled(rect, 7.0, fill);
+        ui.painter().rect_filled(rect, theme::corner(7.0), fill);
     }
     let color = if on { gold } else { theme::with_alpha(Color32::WHITE, 0.6 + 0.35 * h) };
     ui.painter().galley_with_override_text_color(rect.center() - g.size() / 2.0, g, color);

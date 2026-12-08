@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. แสดงเวลาที่เหลือ
 player-time-show-length = { $time }. แสดงความยาวเพลง
+# For screen readers, a song marked E: { $title } is its title.
+player-song-explicit = { $title }, เนื้อหาไม่เหมาะสม
 
 # From the interface-wide catalog (#228).
 player-full-screen = เต็มหน้าจอ
@@ -13,11 +15,20 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = พอดีกับหน้าจอ
 player-fill-video = เติมเต็มหน้าจอ
 player-comments = ความคิดเห็น
+player-related = ที่เกี่ยวข้อง
+player-loading-related = กำลังโหลดรายการที่เกี่ยวข้อง…
+player-no-related = ไม่มีรายการที่เกี่ยวข้องสำหรับเพลงนี้
+player-related-load-failed = ไม่สามารถโหลดเพลงที่เกี่ยวข้องได้
 player-no-lyrics = ไม่มีเนื้อเพลงสำหรับเพลงนี้
 player-video-lyrics = เนื้อเพลงตั้งเวลาให้กับเพลง: สลับไปที่เพลง
 player-loading-lyrics = กำลังโหลดเนื้อเพลง...
 player-resume-autoscroll = เลื่อนอัตโนมัติต่อ
 player-lyrics-unsynced = เนื้อเพลงเหล่านี้ไม่ได้รับการซิงค์
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = คัดลอกบรรทัด
+player-copy-lyrics = คัดลอกเนื้อเพลง
+player-lyric-line-copied = คัดลอกบรรทัดแล้ว
+player-lyrics-copied = คัดลอกเนื้อเพลงแล้ว
 player-sync-syllable = พยางค์ซิงค์แล้ว
 player-sync-word = ซิงค์คำแล้ว
 player-sync-line = ซิงค์สายแล้ว
@@ -25,8 +36,13 @@ player-sync-none = ไม่ได้ซิงค์
 player-lyrics-source = แหล่งที่มาของเนื้อเพลง
 player-only-lyrics-source = แหล่งที่มาของเนื้อเพลง · พบเพียงอันเดียว
 player-lyrics-source-name = แหล่งที่มาของเนื้อเพลง: { $name }
+player-lyrics-original-retimed = ปรับจังหวะจากต้นฉบับ
 player-lyrics-from-unison = เนื้อเพลงจาก Unison
 player-lyrics-submitted-by = ส่งโดย { $name }
+# Under the lyrics, who wrote the song.
+player-lyrics-written-by = แต่งโดย { $name }
+# { $names } is all but the last of them, between commas.
+player-lyrics-written-by-several = แต่งโดย { $names } และ { $last }
 player-timing = จังหวะเวลา
 player-lyrics-later = เนื้อเพลงภายหลัง (+0.1 วิ)
 player-lyrics-earlier = เนื้อเพลงก่อนหน้า (−0.1 วินาที)
@@ -37,6 +53,9 @@ player-full-window = เต็มหน้าต่าง
 player-more = เพิ่มเติม
 player-less = น้อยลง
 player-volume-level = ปริมาณ { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $pitch } ครึ่งเสียง
+player-reverb-amount = รีเวิร์บ { $percent }%
 player-playing-playlist = กำลังเล่นจากเพลย์ลิสต์
 player-playing-album = กำลังเล่นจากอัลบั้ม
 player-playing-artist = การเล่นจากศิลปิน

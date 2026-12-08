@@ -1,6 +1,5 @@
 //! Discord, Last.fm, ListenBrainz, remote control, the system media controls, the app icon, updates and the tray.
 
-use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -309,15 +308,15 @@ impl App {
         }
     }
 
-    /// Check the pasted token with ListenBrainz, then keep it.
+    /// Check the pasted token with the typed server (ListenBrainz when empty), then keep it.
     pub(super) fn listenbrainz_connect(&mut self) {
         if self.listenbrainz_busy.swap(true, Ordering::Relaxed) {
             return;
         }
-        let token = self.listenbrainz_token.trim().to_owned();
+        let (server, token) = (self.listenbrainz_server.trim().to_owned(), self.listenbrainz_token.trim().to_owned());
         let (busy, result, http, backend) = (self.listenbrainz_busy.clone(), self.listenbrainz_result.clone(), self.backend.http(), self.backend.clone());
         self.backend.spawn(async move {
-            let r = crate::listenbrainz::connect(&http, &token).await.map_err(|e| format!("{e:#}"));
+            let r = crate::listenbrainz::connect(&http, &server, &token).await.map_err(|e| format!("{e:#}"));
             *result.lock().unwrap() = Some(r);
             busy.store(false, Ordering::Relaxed);
             backend.wake();
@@ -343,7 +342,14 @@ impl App {
         if cfg!(windows) {
             crate::appicon::set_window_icon(v);
         } else if let Some(icon) = v.icon_data() {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(Arc::new(icon))));
+            // winit ignores the window icon on macOS; the Dock takes the application's.
+            #[cfg(target_os = "macos")]
+            {
+                let _ = ctx;
+                crate::dock_icon::set(&icon);
+            }
+            #[cfg(not(target_os = "macos"))]
+            ctx.send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(icon))));
         }
         crate::appicon::sync_shortcuts(id, self.backend.data_dir());
         // `tray_window` makes it again with the new icon.
@@ -536,6 +542,35 @@ impl App {
         if let Some(t) = &mut self.tray {
             t.set_shown(shown);
             t.set_now(song.as_ref().map(|(title, artist)| (title.as_str(), artist.as_str())), playing);
+        }
+    }
+
+    /// macOS: the red button and ⌘W hide the window and the music plays on, as Mac apps
+    /// do, tray icon or not; the Dock icon brings it back. Settings… and Quit come from the
+    /// menu bar (see `crate::macos`). With the tray icon on, `tray_window` hides it already.
+    #[cfg(target_os = "macos")]
+    pub(super) fn mac_window(&mut self, ctx: &egui::Context) {
+        if self.tray.is_none() && !self.exiting && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
+        }
+        for cmd in crate::macos::take() {
+            match cmd {
+                crate::macos::Cmd::Settings => {
+                    // The mini player is this window without its pages: back to the full
+                    // window first, or Settings opens where it can't be seen.
+                    if self.mini.target() {
+                        self.mini.request(false);
+                        ctx.request_repaint();
+                    }
+                    self.show_window(ctx);
+                    self.go(super::Page::Settings);
+                }
+                crate::macos::Cmd::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                crate::macos::Cmd::Reopen => self.show_window(ctx),
+                crate::macos::Cmd::Quit => self.quit(ctx),
+            }
         }
     }
 

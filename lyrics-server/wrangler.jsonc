@@ -1,0 +1,57 @@
+{
+	"name": "ytm-rs-lyrics",
+	"main": "build/worker/shim.mjs",
+	"compatibility_date": "2026-09-01",
+	"workers_dev": true,
+	// No per-version preview URLs: they would keep older or undeployed versions publicly callable
+	// with the same secrets and KV. Only the main workers.dev URL answers.
+	"preview_urls": false,
+	"build": {
+		"command": "cargo install -q worker-build --version ~0.8 --locked && worker-build --release"
+	},
+	"kv_namespaces": [
+		// The id of the production `LYRICS` namespace, created with `npx wrangler kv namespace create LYRICS`.
+		// A fork deploying its own copy creates its own namespace the same way and replaces this id.
+		{
+			"binding": "LYRICS",
+			"id": "ad84c6d6583d4d569b5d14c3e1698871",
+			"remote": true
+		}
+	],
+	// Per-IP limits. MISS_LIMIT: cache misses (the only requests that cost the upstream anything).
+	// ALL_LIMIT: every POST /v2/lyrics, hits included, so one machine can't run up Worker and KV costs.
+	"ratelimits": [
+		{
+			"name": "ALL_LIMIT",
+			"namespace_id": "1002",
+			"simple": {
+				"limit": 300,
+				"period": 60
+			}
+		},
+		{
+			"name": "MISS_LIMIT",
+			"namespace_id": "1001",
+			"simple": {
+				"limit": 60,
+				"period": 60
+			}
+		}
+	],
+	"vars": {
+		"UPSTREAM": "https://lyrics.api.dacubeking.com",
+		// Seconds a found lyric is kept, and a confirmed "no lyrics".
+		"CACHE_TTL_SECS": "2592000",
+		"EMPTY_TTL_SECS": "259200"
+	},
+	// Secrets, set with `npx wrangler secret put` (never put them in this file):
+	// BL_API_KEY (the upstream API key, sent as `x-api-key`) and
+	// INVALIDATE_SECRET (the bearer secret the upstream's /invalidate callbacks must send).
+	// Console logs on; the per-request invocation logs (which carry request metadata) off.
+	"observability": {
+		"enabled": true,
+		"logs": {
+			"invocation_logs": false
+		}
+	}
+}

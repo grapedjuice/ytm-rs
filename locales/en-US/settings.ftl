@@ -65,6 +65,11 @@ settings-gapless-playback-desc = Play consecutive songs without a pause between 
 settings-crossfade-songs = Crossfade songs
 settings-crossfade-songs-desc = Blend the end of each song into the start of the next.
 settings-crossfade-length = Crossfade length
+settings-crossfade-style = Crossfade style
+settings-crossfade-style-desc = Blend at a steady rate, ease into and out of the fade, or switch the bass near the middle.
+settings-crossfade-linear = Linear
+settings-crossfade-smooth = Smooth
+settings-crossfade-bass-swap = Bass swap
 settings-crossfade-when-skipping = Crossfade when skipping
 settings-crossfade-when-skipping-desc = Also fade into the next song when you skip ahead. Going back or picking a song still switches right away.
 settings-skip-silence = Skip silence at the end
@@ -359,6 +364,8 @@ settings-lastfm-signed-out = Last.fm signed you out. Connect it again in Setting
 settings-disconnect = Disconnect
 settings-connect = Connect
 settings-listenbrainz-connected = Sending what you play to { $name }'s profile.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Sending what you play to { $name }'s profile on { $server }.
 settings-listenbrainz-desc = Send what you play to your ListenBrainz profile.
 settings-user-token = User token
 settings-listenbrainz-token-hint = Paste your ListenBrainz user token
@@ -366,6 +373,12 @@ settings-listenbrainz-token-link = Get your token on listenbrainz.org
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = paste your user token first
 settings-listenbrainz-token-refused = ListenBrainz didn't accept that token
+settings-listenbrainz-server = Server
+settings-listenbrainz-server-hint = Leave empty for ListenBrainz, or paste another server's API address
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = the server should be a web address, such as https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = that server address doesn't answer like the ListenBrainz API
 
 ## Language
 
@@ -516,6 +529,7 @@ settings-next-previous-song = Next / previous song
 settings-ctrl = Ctrl
 settings-volume-up-down = Volume up / down
 settings-shortcut-seek = Back / forward 5 seconds in the song
+settings-shortcut-like = Like the song playing, or remove its like
 settings-shortcut-command-palette = Command palette: pages, settings, playlists and actions
 settings-shortcut-open-settings = Open Settings
 settings-other-keyboard-shortcuts = Other in-app keyboard shortcuts

@@ -531,6 +531,9 @@ pub struct Mini {
     wanted: Option<bool>,
     /// When the current layout appeared, for its fade-in.
     shown_at: f64,
+    /// The window is hidden while the pill turns back into the full window, so the frame
+    /// Windows gives it again never shows at the pill's size. Shown when the switch ends.
+    cloaked: bool,
     /// The scale the size limits were last sent at: winit keeps them in pixels.
     limits_scale: Option<f32>,
     screens: Screens,
@@ -608,6 +611,7 @@ impl Mini {
             switch: None,
             wanted: None,
             shown_at: f64::NEG_INFINITY,
+            cloaked: false,
             limits_scale: None,
             screens: SYSTEM,
             restored_max: None,
@@ -691,9 +695,13 @@ impl Mini {
             return;
         }
         let shape = Some(region(rect.translate(-ctx.content_rect().min.to_vec2()), radius, ctx.pixels_per_point()));
-        if self.shape != shape {
-            self.shape = shape;
-            crate::fullscreen::set_window_shape(shape);
+        // Applied again if the window lost its region, and not counted as applied before the
+        // window handle is known.
+        if self.shape != shape || !crate::fullscreen::window_shaped() {
+            self.shape = None;
+            if crate::fullscreen::set_window_shape(shape) {
+                self.shape = shape;
+            }
         }
     }
 
@@ -922,6 +930,11 @@ impl Mini {
             }
         }
         self.keep_shape(ctx, now, !minimized && !maximized);
+        // Whichever way a switch ended, or if none is left, the window is shown again.
+        if self.cloaked && self.switch.is_none() {
+            self.cloaked = false;
+            crate::fullscreen::set_cloaked(false);
+        }
         let Some(sw) = &mut self.switch else { return };
         ctx.request_repaint_after(Duration::from_millis(16));
         let waited = now - sw.since;
@@ -955,6 +968,11 @@ impl Mini {
                     }
                     self.switch = None;
                     self.shown_at = now;
+                    // Shown again with the fade-in's first frame.
+                    if self.cloaked {
+                        self.cloaked = false;
+                        crate::fullscreen::set_cloaked(false);
+                    }
                     return;
                 }
                 None
@@ -1060,6 +1078,11 @@ impl Mini {
         let frame = if to_mini && pill_now() { Vec2::ZERO } else { full_frame };
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
+            // Hidden first: the frame comes back at once, the size a frame or two later.
+            if !to_mini {
+                self.cloaked = true;
+                crate::fullscreen::set_cloaked(true);
+            }
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
         }
@@ -1308,7 +1331,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
         }
     }
     if vresp.clicked() {
@@ -2016,7 +2039,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            let vol = (app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0);
+            let vol = (app.audio.volume() + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0);
             app.audio.set_volume(vol);
             app.mini.volume_at = now + theme::secs(1.2);
         }
@@ -2496,7 +2519,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
         let half = g.size().x / 2.0 + 6.0;
         let x = p.x.clamp(r.left() + half + 2.0, r.right() - half - 2.0);
         let bg = Rect::from_center_size(pos2(x, line.top() - 13.0), g.size() + vec2(12.0, 5.0));
-        ui.painter().rect_filled(bg, 5.0, theme::shade(0.8).gamma_multiply(h));
+        ui.painter().rect_filled(bg, theme::menu_radius() as f32, theme::shade(0.8).gamma_multiply(h));
         ui.painter().galley(bg.min + vec2(6.0, 2.5), g, Color32::WHITE.gamma_multiply(h));
     }
     if total > 0.0

@@ -8,6 +8,7 @@ discord-hide-details-desc = יוצג רק שמתנגנת מוזיקה. לא יש
 discord-status = סטטוס Discord
 discord-status-text = טקסט הסטטוס
 discord-status-text-desc = אפשר לבחור את השורה הראשונה מתחת לשם שלך ברשימת החברים. כרטיס הפרופיל תמיד מציג את שם האפליקציה.
+discord-status-both-desc = מציג את שתי השורות מתחת לשם שלך בצורה “שורה 1 - שורה 2”. גם השורה הראשונה בכרטיס הפרופיל מציגה את שתיהן.
 discord-app-name = שם האפליקציה
 discord-app-name-desc = מחליף את “{ $name }” ב-Discord. אם משאירים ריק, נשמר השם המקורי.
 discord-card = כרטיס Discord

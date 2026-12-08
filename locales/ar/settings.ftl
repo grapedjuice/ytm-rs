@@ -45,6 +45,13 @@ settings-not-signed-in = غير مسجّل الدخول
 settings-not-signed-in-desc = سجّل الدخول للحصول على خلاصتك الرئيسية ومكتبتك وإعجاباتك.
 settings-sign-in-with-google = تسجيل الدخول باستخدام Google
 settings-sign-in-finish = أكمل تسجيل الدخول في النافذة التي فُتحت.
+settings-sign-in-with-cookies = تسجيل الدخول باستخدام ملفات تعريف الارتباط
+settings-sign-in-with-cookies-desc = الصق ترويسة Cookie من music.youtube.com في متصفحك.
+settings-paste-cookies = الصق ملفات تعريف الارتباط
+settings-open-in-browser = فتح في المتصفح
+settings-cookie-instructions = سجّل الدخول في music.youtube.com من نافذة متصفح خاصة وافتح أدوات المطوّر (F12، أو ⌥⌘I على جهاز Mac). ومن Network أعد تحميل الصفحة، ثم انقر على أي طلب وانسخ ترويسة Cookie الخاصة به. بعد ذلك أغلق النافذة الخاصة دون تسجيل الخروج، حتى يتوقف المتصفح عن استخدام تسجيل الدخول هذا.
+settings-cookie-hint = ترويسة Cookie (SAPISID=…; SID=…)
+settings-sign-in = تسجيل الدخول
 settings-no-channel = { $name } (بدون قناة)
 settings-another-channel = قناة أخرى
 settings-channel-not-during-transfer = غير متاح أثناء إجراء عملية نقل
@@ -58,6 +65,8 @@ settings-pick-up-queue = استئناف قائمة الانتظار من الأ�
 settings-pick-up-queue-desc = عندما لا يُشغَّل شيء هنا، اجلب قائمة الانتظار التي شغّلتها آخر مرة على هاتفك أو في مكان آخر، مع الإيقاف المؤقت. يتطلب Premium.
 settings-resume-on-open = استئناف التشغيل عند فتح التطبيق
 settings-resume-on-open-desc = شغّل آخر أغنية من حيث توقفت، وكذلك عندما يبدأ التطبيق في شريط النظام عند تسجيل الدخول.
+settings-shuffle-unplayed-albums = تشغيل عشوائي لأغاني الألبوم التي لم تُشغَّل فقط
+settings-shuffle-unplayed-albums-desc = عند تفعيل التشغيل العشوائي أثناء ألبوم، لا يُخلَط لاحقاً إلا الأغاني التي لم يبدأ تشغيلها في قائمة الانتظار هذه.
 settings-smart-shuffle = التشغيل العشوائي الذكي
 settings-smart-shuffle-desc = أثناء التشغيل العشوائي تُدرج أغانٍ شبيهة بالأغنية الحالية، واحدة بعد كل ثلاث. وتختفي مجددًا عند إيقاف التشغيل العشوائي.
 settings-gapless-playback = تشغيل بلا فواصل
@@ -65,6 +74,11 @@ settings-gapless-playback-desc = يشغّل الأغاني المتتالية ب
 settings-crossfade-songs = التلاشي المتداخل بين الأغاني
 settings-crossfade-songs-desc = دمج نهاية كل أغنية مع بداية الأغنية التالية.
 settings-crossfade-length = مدة التلاشي المتداخل
+settings-crossfade-style = نمط التلاشي المتداخل
+settings-crossfade-style-desc = دمج بمعدّل ثابت، أو تدرّج في بداية التلاشي ونهايته، أو تبديل الجهير قرب المنتصف.
+settings-crossfade-linear = خطي
+settings-crossfade-smooth = سلس
+settings-crossfade-bass-swap = تبديل الجهير
 settings-crossfade-when-skipping = التلاشي المتداخل عند التخطّي
 settings-crossfade-when-skipping-desc = التلاشي أيضًا نحو الأغنية التالية عند التخطّي إلى الأمام. أما الرجوع للخلف أو اختيار أغنية فيبدّلان فورًا.
 settings-skip-silence = تخطّي الصمت في النهاية
@@ -105,6 +119,8 @@ settings-sound = الصوت
 settings-volume-normalization = موازنة مستوى الصوت
 settings-logarithmic-volume = الصوت اللوغاريتمي
 settings-logarithmic-volume-desc = توزيع شريط مستوى الصوت بالطريقة التي تدرك بها الأذن علوّ الصوت، بحيث لا تُضغط المستويات المنخفضة في بضعة بكسل الأولى.
+settings-volume-step = خطوة مستوى الصوت
+settings-volume-step-desc = مقدار تحريك مستوى الصوت بنقرة واحدة من عجلة الفأرة، أو بزر رفع / خفض مستوى الصوت.
 settings-fade-when-pausing = تلاشي الصوت عند الإيقاف المؤقت
 settings-fade-when-pausing-desc = خفض صوت الموسيقى تدريجياً عند الإيقاف المؤقت، ورفعه مجدداً عند التشغيل، خلال خُمس ثانية. عند الإيقاف، يتوقف الصوت ويبدأ فوراً.
 settings-high-quality-audio = صوت عالي الجودة
@@ -318,6 +334,8 @@ settings-mini-cover-bg = خلفية بصورة الغلاف
 settings-mini-cover-bg-desc = غلاف الأغنية يملأ بطاقة المشغّل المصغّر، خافتاً خلف الكلمات وعناصر التحكم.
 settings-mini-cover-blur = مؤشر ضبابية الغلاف
 settings-mini-cover-opacity = شفافية الغلاف
+settings-mini-pill-opacity = شفافية الكبسولة
+settings-mini-pill-opacity-desc = مدى كثافة خلفية الكبسولة، وخلفية البطاقة عند عدم وجود صورة غلاف. يبقى النص والغلاف والأزرار ثابتة الكثافة.
 settings-keep-on-top = الإبقاء في المقدمة
 settings-keep-on-top-desc = يبقى المشغّل المصغّر فوق النوافذ الأخرى.
 settings-pill-mini-player-restart-desc = يتغيّر شكل المشغّل المصغّر بدءًا من التشغيل التالي.
@@ -390,6 +408,12 @@ settings-song-info-language = لغة معلومات الأغنية
 settings-song-info-language-desc = اللغة التي تظهر بها عناوين الأغاني وأسماء الفنانين والألبومات وأقسام YouTube Music، عندما يوفّرها YouTube Music بها.
 settings-song-info-country = بلد معلومات الأغنية
 settings-song-info-country-desc = البلد الذي تُخصَّص له الرسوم البيانية والتوصيات.
+
+## Sharing: what Copy link and Share hand out.
+
+settings-sharing = المشاركة
+settings-youtube-links = النسخ كروابط YouTube
+settings-youtube-links-desc = تشير الروابط المنسوخة والمشاركة إلى youtube.com بدلاً من music.youtube.com.
 
 ## Window
 
@@ -524,7 +548,10 @@ settings-next-previous-song = الأغنية التالية / السابقة
 settings-ctrl = Ctrl
 settings-volume-up-down = رفع / خفض مستوى الصوت
 settings-shortcut-seek = الرجوع / التقديم 5 ثوانٍ في الأغنية
+settings-shortcut-like = الإعجاب بالأغنية الحالية، أو إزالة الإعجاب بها
 settings-shortcut-command-palette = لوحة الأوامر: الصفحات, الإعدادات, قوائم التشغيل والإجراءات
+settings-shortcut-open-settings = فتح الإعدادات
+settings-other-keyboard-shortcuts = اختصارات لوحة مفاتيح أخرى داخل التطبيق
 settings-search = بحث
 settings-shortcut-find-in-list = البحث في قائمة أغانٍ
 settings-shift = Shift

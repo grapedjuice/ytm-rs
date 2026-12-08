@@ -443,6 +443,8 @@ pub struct ArtistPage {
     pub name: String,
     pub banner: Vec<Thumb>,
     pub subscribers: Option<u64>,
+    /// How many people listened in the last month, as YouTube Music counts them.
+    pub monthly_audience: Option<u64>,
     /// The account subscribes to it (false signed out).
     pub subscribed: bool,
     /// What subscribing takes; it isn't always the page's id.

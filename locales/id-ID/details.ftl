@@ -18,6 +18,7 @@ backend-offline = Tidak dapat menghubungi YouTube Music. Lagu yang sudah diunduh
 backend-offline-in-downloads = Tidak dapat menghubungi YouTube Music. Lagu yang sudah diunduh tetap dapat diputar.
 backend-offline-proxy = Tidak dapat menghubungi YouTube Music melalui proxy (Pengaturan › Jaringan › Proxy). Lagu yang sudah diunduh tetap dapat diputar.
 backend-unreachable = tidak dapat menghubungi YouTube Music
+backend-stream-refused = Belakangan ini YouTube menolak setiap stream yang tersedia untuk lagu ini; coba lagi nanti
 backend-proxy-region = YouTube Music tidak tersedia di lokasi koneksi proxy Anda. Coba proxy atau server lain (Pengaturan › Jaringan)
 backend-signed-out = Sesi YouTube Music ini telah dikeluarkan; masuk kembali
 # { $status } is an HTTP status code, like 500; { $message } is what YouTube Music said, as it said it.

@@ -26,6 +26,7 @@ status-uploading = Mengunggah lagu: { $count }…
 status-liking = Menyukai lagu: { $count }…
 status-downloading = Mengunduh “{ $title }”
 status-downloaded = “{ $title }” telah diunduh
+status-deleted = “{ $title }” dihapus
 status-playlist-loading = Playlist ini masih dimuat. Coba lagi sebentar lagi.
 status-playlist-reload = YouTube Music tidak memberitahukan posisi lagu-lagu ini di playlist. Muat ulang playlist, lalu coba lagi.
 status-queue-changed = Antrean telah berubah, sehingga tidak dapat dibatalkan

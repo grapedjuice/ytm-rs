@@ -24,6 +24,11 @@ player-video-lyrics = 歌詞是跟著歌曲走的：請切換到歌曲模式
 player-loading-lyrics = 正在載入歌詞…
 player-resume-autoscroll = 繼續自動捲動
 player-lyrics-unsynced = 這些歌詞沒有對時
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = 複製此行
+player-copy-lyrics = 複製歌詞
+player-lyric-line-copied = 已複製此行
+player-lyrics-copied = 已複製歌詞
 player-sync-syllable = 已按音節對時
 player-sync-word = 已按字詞對時
 player-sync-line = 已按行對時

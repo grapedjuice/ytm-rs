@@ -31,7 +31,6 @@ settings-no-match = Tidak ada pengaturan yang cocok dengan “{ $query }”
 settings-title = Pengaturan
 settings-search-box = Cari pengaturan
 settings-clear = Hapus
-
 # A button above the settings, there while one changed here waits for the next start.
 settings-restart-to-apply = Mulai ulang untuk menerapkan
 
@@ -55,6 +54,10 @@ settings-switching = Beralih channel…
 
 settings-autoplay = Putar otomatis
 settings-autoplay-desc = Tetap memutar lagu yang serupa saat antrean habis.
+settings-pick-up-queue = Ambil antrean dari perangkat lain
+settings-pick-up-queue-desc = Saat tidak ada yang diputar di sini, ambil antrean yang terakhir diputar di ponsel atau tempat lain, dalam keadaan dijeda. Memerlukan Premium.
+settings-resume-on-open = Lanjutkan pemutaran saat aplikasi dibuka
+settings-resume-on-open-desc = Putar lagu terakhir dari tempat Anda berhenti, juga saat aplikasi dimulai di baki saat Anda masuk ke komputer.
 settings-smart-shuffle = Acak pintar
 settings-smart-shuffle-desc = Saat acak, lagu yang mirip dengan yang lagi diputar diselipkan, satu setiap tiga lagu. Hilang lagi kalau acaknya dimatikan.
 settings-gapless-playback = Putar tanpa jeda
@@ -66,6 +69,8 @@ settings-crossfade-when-skipping = Crossfade saat lompat lagu
 settings-crossfade-when-skipping-desc = Lagu juga memudar ke lagu berikutnya saat Anda beralih maju. Saat beralih mundur atau memilih lagu secara langsung, pemutaran tetap berpindah seketika.
 settings-skip-silence = Lewati hening di akhir
 settings-skip-silence-desc = Jika lagu hening selama beberapa detik di paruh akhir, pemutaran akan beralih ke lagu berikutnya. Fitur ini melewati bagian akhir yang hening lama dan trek tersembunyi sesudahnya.
+settings-keep-screen-on = Biarkan layar tetap menyala saat musik diputar
+settings-keep-screen-on-desc = Saat lagu diputar, aplikasi meminta sistem agar layar tetap menyala, seperti saat memutar video musik. Bagaimanapun, musik meminta komputer agar tidak tidur.
 settings-hide-explicit-songs = Sembunyikan lagu eksplisit
 settings-hide-explicit-songs-desc = Lagu bertanda E tidak ditampilkan di daftar lagu, hasil pencarian, antrean, dan putar otomatis. Lagu yang sedang diputar tetap dilanjutkan hingga selesai.
 settings-show-podcasts = Tampilkan podcast
@@ -133,7 +138,6 @@ settings-balance = Keseimbangan
 settings-balance-desc = Geser suara ke telinga kiri atau kanan. Total kerasnya tetap: sisi yang dituju makin keras, sisi lainnya makin pelan.
 settings-centre = Tengah
 
-
 ## Equalizer
 
 settings-equalizer = Equalizer
@@ -158,16 +162,21 @@ settings-prevent-clipping = Cegah clipping
 settings-prevent-clipping-desc = Seluruh suara diturunkan sebesar penguatan pada pita frekuensi, sehingga memperkecil kemungkinan audio pecah pada lagu yang bervolume tinggi.
 settings-0-db = 0 dB
 
+## Speed and effects
 
-## Playback speed
-
-settings-playback-speed = Kecepatan putar
-settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, juga dapat diakses dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali ke 1× setiap kali ytm-rs dijalankan.
+settings-playback-speed = Kecepatan dan efek
+settings-playback-speed-desc = Putar lagu lebih cepat atau lebih lambat, dalam kunci nada lain, atau dengan reverb, juga dari tombol di bilah pemutar. Lirik tetap sinkron. Kembali normal setiap kali ytm-rs dimulai.
 settings-speed = Kecepatan
 settings-keep-pitch = Jaga nada
 settings-keep-pitch-desc = Lebih cepat atau lebih lambat tanpa bunyinya jadi lebih tinggi atau lebih rendah. Kalau dimatiin, nadanya ikut berubah sama kecepatan, kayak piringan hitam.
 settings-transpose = Transposisi
 settings-transpose-desc = Menaikkan atau menurunkan nada per semitone dengan kecepatan tetap. 12 adalah satu oktaf.
+settings-reverb = Reverb
+settings-reverb-desc = Lagu terdengar seolah diputar di ruangan atau aula. Hanya Anda yang mendengarnya: unduhan tidak mendapatkannya.
+settings-reverb-room-size = Ukuran ruangan
+settings-reverb-room = Ruangan
+settings-reverb-hall = Aula
+settings-reverb-big-hall = Aula besar
 settings-playback-speed-jam-note = Kembali ke normal selama Anda berada di sesi Jam, agar semua orang mendengarkan lagu yang sama.
 
 ## Music videos
@@ -217,7 +226,6 @@ settings-quick-line-changes-desc = Baris berikutnya langsung pindah ke tempatnya
 settings-lyrics-full-frame-rate = Lirik sesuai refresh rate layar
 settings-lyrics-full-frame-rate-desc = Lirik yang tersinkron beranimasi secepat refresh rate layarmu, misalnya 144 fps di monitor 144 Hz, bukan 60. Lebih mulus di layar cepat, tapi kerja CPU dan grafis lebih berat.
 
-
 ## Lyrics timing
 
 settings-lyrics-timing = Waktu lirik
@@ -230,14 +238,13 @@ settings-line-synced-trim-desc = Geseran tambahan untuk lirik yang sinkron per b
 settings-later = Lebih lambat
 settings-earlier = Lebih cepat
 
-
 ## Lyrics sources
 
+settings-netease-source-desc = Mencari lagu di NetEase Cloud Music berdasarkan judul, artis, dan durasi. Unggul untuk lagu berbahasa Mandarin, dan sering menyertakan terjemahan bahasa Mandarin serta romanisasi.
 settings-lyrics-sources = Sumber lirik
 settings-lyrics-sources-note = Dicoba sesuai urutan ini. Nonaktifkan salah satu untuk melewatinya; bilah alat di bawah lirik dapat digunakan untuk memilih sumber lain untuk satu lagu.
 settings-lower = Turun
 settings-higher = Naik
-
 
 ## Appearance
 
@@ -254,6 +261,8 @@ settings-accent-coloured-controls = Kontrol berwarna aksen
 settings-accent-coloured-controls-desc = Tombol putar dan slider volume pakai warna aksen, sama kayak garis progres.
 settings-always-show-seek-knob = Selalu tampilkan seek bar
 settings-always-show-seek-knob-desc = Kenop pada garis progres selalu ditampilkan, bukan hanya saat kursor diarahkan, pada tema yang memiliki kenop.
+settings-centered-search-bar = Bilah pencarian di tengah
+settings-centered-search-bar-desc = Letakkan kotak pencarian di tengah bilah atas, bukan di samping tombol navigasi.
 settings-animated-background = Latar belakang bergerak
 settings-animated-background-desc = Sampul album bergeser pelan di belakang semuanya, di tema yang latarnya bergerak.
 settings-background-speed = Kecepatan latar
@@ -266,6 +275,8 @@ settings-brighter = Lebih terang
 settings-darker = Lebih gelap
 settings-animation-speed = Kecepatan animasi
 settings-animation-speed-desc = Seberapa cepat halaman, menu, dan panel bergerak serta memudar masuk. Lirik tetap mengikuti tempo lagu. 100% adalah bawaan tema.
+settings-smooth-scrolling = Gulir halus
+settings-smooth-scrolling-desc = Putaran roda tetikus meluncur halus. Jika mati, setiap langkah langsung bergulir. Panel sentuh menggulir sama saja dalam kedua kondisi.
 settings-flat-background = Latar datar
 settings-flat-background-desc = Satu warna di belakang halaman dan Sedang diputar, tanpa sampul dan tanpa gradien.
 settings-flat-background-colour = Warna latar
@@ -314,7 +325,6 @@ settings-keep-on-top-wayland = Selalu di atas di Wayland
 settings-keep-on-top-wayland-desc = Wayland tidak mengizinkan aplikasi menahan jendelanya di atas yang lain, jadi aplikasi terbuka lewat XWayland. Guliran touchpad di sana tidak meluncur terus, dan teks bisa terlihat lebih lembut dengan skala pecahan.
 settings-keep-on-top-wayland-restart-desc = Jendelanya berubah mulai peluncuran berikutnya.
 
-
 ## App icon
 
 settings-app-icon-note-linux = Mengubah ikon di menu aplikasi, di jendela, dan di tray
@@ -323,7 +333,6 @@ settings-app-icon = Ikon aplikasi
 settings-preview = Pratinjau
 settings-preview-desc = Tampilannya di taskbar dan di tray.
 settings-app-icon-named = Ikon aplikasi: { $name }
-
 # The app icons' names. "YT Music" and "Fluent" stay as they are.
 settings-app-icon-classic = Klasik
 settings-app-icon-smile-ring = Cincin senyum
@@ -343,17 +352,28 @@ settings-lastfm-allow = Izinkan ytm-rs di halaman Last.fm yang kebuka di browser
 # After "Last.fm: ", when signing in wasn't allowed on that page in time.
 settings-lastfm-not-allowed = izin Last.fm melewati batas waktu
 settings-lastfm-desc = Scrobble lagu yang kamu putar ke profil Last.fm kamu.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm tidak tersedia di build ytm-rs ini.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm mengeluarkan Anda. Hubungkan lagi di Pengaturan agar scrobbling tetap berjalan.
 settings-disconnect = Putuskan
 settings-connect = Sambungkan
 settings-listenbrainz-connected = Lagu yang kamu putar dikirim ke profil { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Mengirim lagu yang kamu putar ke profil { $name } di { $server }.
 settings-listenbrainz-desc = Kirim lagu yang kamu putar ke profil ListenBrainz kamu.
 settings-user-token = Token pengguna
 settings-listenbrainz-token-hint = Tempel token pengguna ListenBrainz kamu
 settings-listenbrainz-token-link = Ambil tokenmu di listenbrainz.org
-
 # After "ListenBrainz: ", when Connect is pressed.
 settings-listenbrainz-token-missing = tempel token pengguna Anda terlebih dahulu
 settings-listenbrainz-token-refused = ListenBrainz tidak menerima token tersebut
+settings-listenbrainz-server = Server
+settings-listenbrainz-server-hint = Kosongkan untuk ListenBrainz, atau tempel alamat API server lain
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = server harus berupa alamat web, misalnya https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = alamat server itu tidak menjawab seperti API ListenBrainz
 
 ## Language
 
@@ -363,7 +383,6 @@ settings-language = Bahasa
 settings-language-desc = Teks di dalam aplikasi. Judul lagu, nama, dan rak YouTube Music tampil dalam bahasa Info lagu di bawah.
 settings-language-restart-desc = Bahasa aplikasi berubah mulai dari peluncuran berikutnya.
 
-
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
 
 settings-song-info = Info lagu
@@ -371,7 +390,6 @@ settings-song-info-language = Bahasa info lagu
 settings-song-info-language-desc = Bahasa yang digunakan untuk judul lagu, nama artis dan album, serta rak YouTube Music, selama YouTube Music menyediakannya.
 settings-song-info-country = Negara info lagu
 settings-song-info-country-desc = Negara yang jadi acuan tangga lagu dan rekomendasi.
-
 
 ## Window
 
@@ -382,6 +400,13 @@ settings-home = Beranda
 settings-close-to-tray-desc-linux = Simpan ikon di tray. Mengklik × akan menyembunyikan jendela ke tray dan musik tetap diputar. Menu pada ikon dapat menampilkan kembali, menyembunyikan, atau menutup aplikasi. Mengklik lagu pada kontrol media sistem juga akan menampilkannya kembali, dan gunakan Ctrl+Q untuk keluar.
 settings-close-to-tray-desc = Simpan ikon di tray. Mengklik × menyembunyikan jendela ke tray dan musik tetap diputar. Klik ikon untuk menampilkan kembali jendela, atau klik kanan untuk menyembunyikan, menampilkan, atau keluar.
 settings-close-to-tray = Tutup ke tray
+settings-autostart = Buka saat masuk
+settings-autostart-desc = Menjalankan aplikasi saat Anda masuk ke komputer. Di baki juga mengaktifkan Tutup ke baki.
+settings-autostart-off = Mati
+settings-autostart-window = Di jendela
+settings-autostart-minimized = Diminimalkan
+settings-autostart-tray = Di baki
+settings-autostart-failed = Tidak dapat mengubah aplikasi yang berjalan bersama komputer: { $error }
 settings-tray-click-plays = Klik ikon tray untuk memutar atau menjeda
 settings-tray-click-plays-desc = Klik pada ikon akan memutar atau menjeda sesaat kemudian, alih-alih menampilkan jendela. Klik dua kali akan menampilkan jendela kembali, begitu pula klik saat tidak ada yang bisa diputar.
 # Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
@@ -398,7 +423,9 @@ settings-collapse-sidebar = Ciutkan bilah samping
 settings-collapse-sidebar-desc = Hanya menampilkan ikon pada bilah samping, cocok untuk layar sempit. Tombol menu di bagian atas juga dapat digunakan.
 settings-draw-with = Gambar pakai { $api }
 settings-renderer-restart-desc = Aplikasi menggambar pakai renderer baru mulai dari peluncuran berikutnya.
-
+settings-disable-rtss = Nonaktifkan overlay RTSS
+settings-disable-rtss-desc = Minta RivaTuner Statistics Server untuk tidak menampilkan overlay FPS dan perangkat keras di atas jendela ini.
+settings-rtss-restart-desc = Pengaturan overlay RTSS berlaku mulai pemulaian berikutnya.
 
 ## Downloads
 
@@ -425,14 +452,13 @@ settings-no-opus-desc = Beberapa lagu hanya ada dalam AAC.
 settings-no-opus-aac = Simpan sebagai AAC
 settings-no-opus-skip = Lewati
 
-
 ## Network
 
 settings-network = Jaringan
 settings-backup-stream = Stream cadangan saat lagu berhenti
 settings-backup-stream-desc = Saat sudah masuk, kalau YouTube menghentikan lagu karena cek bot (bisa terjadi kalau pakai VPN), lagu diputar dari stream bawaan videonya. Pakai lebih banyak data.
 settings-local-network = Cari speaker di jaringanmu
-settings-local-network-desc = Mencari speaker AirPlay di jaringan kamu, supaya musik bisa diputar di sana. Firewall mungkin sekali bertanya untuk mengizinkan aplikasi.
+settings-local-network-desc = Cari speaker AirPlay dan Chromecast di jaringan Anda agar musik dapat diputar di sana. Firewall Anda mungkin meminta izin sekali untuk aplikasi ini.
 settings-local-network-hint = Firewall mungkin bertanya untuk mengizinkan aplikasi
 settings-airplay-searching = Mencari speaker…
 settings-speakers-searching-more = Mencari lagi…
@@ -477,7 +503,6 @@ settings-proxy-sign-in-refused = proxy tidak menerima nama pengguna atau kata sa
 settings-proxy-not-found = tidak dapat menemukan alamat proxy tersebut.
 settings-proxy-restart-desc = Pengaturan proxy baru dipakai mulai dari peluncuran berikutnya.
 
-
 ## Storage
 
 settings-cache-cleared = Cache dibersihkan: { $size } lega
@@ -490,7 +515,6 @@ settings-clearing = Lagi dibersihin…
 settings-measuring = Lagi ngukur…
 settings-cache = Cache
 settings-clear-cache = Bersihkan cache
-
 
 ## Keyboard shortcuts
 
@@ -505,6 +529,7 @@ settings-search = Cari
 settings-shortcut-find-in-list = Cari di daftar lagu
 settings-shift = Shift
 settings-lyrics-and-now-playing = Lirik dan sedang diputar
+settings-shortcut-queue = Tampilkan / sembunyikan antrean
 settings-shortcut-full-screen = Layar penuh di sedang diputar: liriknya, atau video
 settings-shortcut-video-fill = Video layar penuh: penuhi layar, atau sesuaikan dengan layar
 settings-mini-player-on-off = Mini player nyala / mati
@@ -518,7 +543,6 @@ settings-zoom-in-out = Perbesar / perkecil
 settings-shortcut-zoom-reset = Atur ulang zoom ke 100%
 settings-shortcut-leave = Keluar dari layar penuh, sedang diputar, atau mode pilih
 settings-esc = Esc
-
 
 ## Updates
 
@@ -544,17 +568,22 @@ settings-download = Unduh
 settings-check-now = Periksa sekarang
 settings-another-copy = Salinan lain
 settings-another-copy-desc = ytm-rs juga terpasang melalui { $kind }. Untuk menghapus salinan tersebut, jalankan { $cmd }
-# { $kind } above, for the copy from the .deb or from the Arch package (install.sh stays as it is).
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
 settings-another-copy-deb = paket .deb
 settings-another-copy-arch = paket Arch
+settings-another-copy-rpm = paket .rpm
 settings-whats-new = Yang baru
 settings-whats-new-in = Yang baru di { $version }
-
 
 ## About
 
 settings-about-tagline = Klien YouTube Music native yang cepat dan ringan.
-settings-about-lyrics-sources = API lirik: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
+settings-copy = Salin
+settings-copy-version-tip = Klik ganda untuk menyalin versi
+settings-version-copied = Versi disalin
+settings-log-files = Berkas log
+settings-log-files-desc = ytm-rs.log sesi ini dan ytm-rs.prev.log sesi sebelumnya, untuk dilampirkan ke laporan bug.
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou, dan Better Lyrics TTML
 settings-about-themes-credit = Diadaptasi dari toko tema Better Lyrics; tiap kartu mencantumkan pembuatnya
 settings-background = Latar belakang
 settings-about-background-credit = Port dari Kawarp, MIT © Better Lyrics

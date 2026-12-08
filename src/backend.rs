@@ -89,7 +89,7 @@ pub enum Req {
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, translate: bool },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -1628,10 +1628,11 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, translate } => {
                     let key = format!("{video_id}_{source}");
-                    let simpmusic = if source == "simpmusic" { self.translate.simpmusic_translation(&video_id, &target, &lines).await } else { None };
-                    let Some(extras) = simpmusic.or(self.translate.extras(&key, &lines, lang.as_deref(), &target).await) else { return Ok(None) };
+                    let simpmusic = if source == "simpmusic" && translate { self.translate.simpmusic_translation(&video_id, &target, &lines).await } else { None };
+                    let extras = match simpmusic { Some(extras) => Some(extras), None => self.translate.extras(&key, &lines, lang.as_deref(), &target).await };
+                    let Some(extras) = extras else { return Ok(None) };
                     Resp::LyricsExtras { video_id, source, target, extras }
                 }
                 Req::Art { key, url } => {

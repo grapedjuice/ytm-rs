@@ -95,6 +95,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            translate: self.show_trans,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {

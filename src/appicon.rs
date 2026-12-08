@@ -1,7 +1,8 @@
 //! Settings › App icon: alternative icons for the window, the tray and the Start menu,
 //! desktop and pinned taskbar shortcuts that launch this exe. The exe's own embedded
 //! icon (Explorer's file view) stays the classic one. On Linux, the app's menu entry
-//! (its .desktop file), where the desktop takes the icon from.
+//! (its .desktop file), where the desktop takes the icon from. On macOS, the `.app`
+//! bundle's custom icon, which the Dock shows once the app quits.
 //!
 //! The choice lives in `<data dir>/app_icon` as plain text, so `main` can read it
 //! before the window opens.
@@ -492,7 +493,46 @@ mod shortcuts {
     pub use super::desktop::sync;
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+/// macOS: once the app quits, the Dock shows the icon of its `.app` bundle, so the chosen
+/// icon goes on the bundle as a custom icon (Classic takes it away). An update puts a new
+/// bundle in place without it, so this also runs at launch.
+#[cfg(target_os = "macos")]
+mod shortcuts {
+    use std::path::Path;
+
+    use super::Variant;
+
+    /// Finder's file for a folder's custom icon; the bundle has it while one is set.
+    const CUSTOM_ICON: &str = "Icon\r";
+    /// In the data dir: the icon last put on the bundle, so a launch doesn't set it again.
+    const MARK: &str = "bundle_icon";
+
+    /// How many bundles were changed (0 or 1).
+    pub fn sync(v: &Variant, data_dir: &Path) -> anyhow::Result<usize> {
+        let exe = std::env::current_exe()?;
+        // Not from a bundle: a development build.
+        let Some(bundle) = crate::update::bundle_of(&exe) else { return Ok(0) };
+        let has_custom = bundle.join(CUSTOM_ICON).exists();
+        let mark = data_dir.join(MARK);
+        if v.id == super::CLASSIC {
+            if !has_custom {
+                return Ok(0);
+            }
+            anyhow::ensure!(crate::dock_icon::set_bundle(None, bundle), "macOS kept the custom icon of {}", bundle.display());
+            let _ = std::fs::remove_file(&mark);
+            return Ok(1);
+        }
+        if has_custom && std::fs::read_to_string(&mark).is_ok_and(|m| m == v.id) {
+            return Ok(0);
+        }
+        let icon = v.icon_data().ok_or_else(|| anyhow::anyhow!("no pixels for icon {}", v.id))?;
+        anyhow::ensure!(crate::dock_icon::set_bundle(Some(&icon), bundle), "macOS didn't set the icon of {}", bundle.display());
+        std::fs::write(&mark, v.id)?;
+        Ok(1)
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 mod shortcuts {
     pub fn sync(_: &super::Variant, _: &std::path::Path) -> anyhow::Result<usize> {
         Ok(0)

@@ -2522,6 +2522,30 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                     sign_in = pill(ui, tr!("settings-sign-in-with-google"), Some(icon::CIRCLE_USER), true).clicked();
                 }
             });
+            divider(ui);
+            setting_row(ui, tr!("settings-sign-in-with-cookies"), Some(tr!("settings-sign-in-with-cookies-desc")), |ui| {
+                if pill(ui, tr!("settings-paste-cookies"), None, false).clicked() {
+                    app.cookie_import_open = !app.cookie_import_open;
+                }
+            });
+            if app.cookie_import_open {
+                ui.add_space(4.0);
+                if super::account::cookie_paste_box(
+                    ui,
+                    &mut app.cookie_input,
+                    tr!("settings-cookie-instructions"),
+                    tr!("settings-cookie-hint"),
+                    "https://music.youtube.com/",
+                    busy,
+                ) {
+                    let cookie = super::account::normalize_cookie_header(&app.cookie_input);
+                    if !cookie.is_empty() {
+                        app.backend.request(crate::backend::Req::SetCookie(cookie));
+                        app.cookie_input.clear();
+                        app.cookie_import_open = false;
+                    }
+                }
+            }
         }
     });
     if busy && !filtering() {

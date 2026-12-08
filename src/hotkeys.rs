@@ -425,7 +425,7 @@ mod tests {
 
     /// Picked by scan code on a few layouts, keys read and register as that layout has them:
     /// right of 0 on Spanish (Latin America) is `'` and `¿`, not US `-` and `=`; German keeps
-    /// `ß`; the French digit row stays digits. Ignored: it loads those layouts into this
+    /// `ß` and has `<` beside left Shift; the French digit row stays digits. Ignored: it loads those layouts into this
     /// Windows session for a moment, each one unless it's there already.
     #[cfg(windows)]
     #[test]
@@ -440,7 +440,7 @@ mod tests {
             let hkl = unsafe { LoadKeyboardLayoutW(&HSTRING::from(id), KLF_NOTELLSHELL) }.unwrap();
             let keys: Vec<_> = scans.iter().map(|scan| layout::code_at(*scan, hkl).map(|code| (code, layout::symbol(code, hkl)))).collect();
             if !had.contains(&hkl) {
-                let _ = unsafe { UnloadKeyboardLayout(hkl) };
+                unsafe { UnloadKeyboardLayout(hkl) }.expect("the layout loaded for the test stays loaded");
             }
             keys
         };
@@ -448,7 +448,9 @@ mod tests {
         let latam = read("0000080A", &[0x0C, 0x0D]);
         assert_eq!(symbols(&latam), [Some("'".to_owned()), Some("¿".to_owned())]);
         assert!(latam.iter().all(|k| !matches!(k, Some((Code::Minus | Code::Equal, _)))), "{latam:?}");
-        assert_eq!(symbols(&read("00000407", &[0x0C])), [Some("ß".to_owned())]);
+        let german = read("00000407", &[0x0C, 0x56]);
+        assert_eq!(symbols(&german), [Some("ß".to_owned()), Some("<".to_owned())]);
+        assert!(matches!(german[1], Some((Code::IntlBackslash, _))), "{german:?}");
         let french = read("0000040C", &[0x05, 0x10]);
         assert_eq!(french.iter().map(|k| k.as_ref().map(|(code, _)| *code)).collect::<Vec<_>>(), [Some(Code::Digit4), Some(Code::KeyA)]);
     }

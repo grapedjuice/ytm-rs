@@ -321,9 +321,14 @@ fn held_names(m: egui::Modifiers) -> String {
 /// as something else with Shift (`!`, not 1).
 fn press_code(key: egui::Key, physical: Option<egui::Key>) -> Option<Code> {
     #[cfg(windows)]
-    if let Some(scan) = physical.and_then(scan_code) {
+    {
         use crate::hotkeys::layout;
-        return layout::code_at(scan, layout::active());
+        use egui::Key::*;
+        // The keypad sends these with Num Lock off, from where egui puts the digits.
+        let keypad_moves = matches!(key, Home | End | PageUp | PageDown | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Insert | Delete);
+        if let Some(scan) = physical.and_then(scan_code).filter(|_| !keypad_moves) {
+            return layout::code_at(scan, layout::active());
+        }
     }
     key_code(key).or_else(|| physical.and_then(key_code))
 }
@@ -338,6 +343,9 @@ fn scan_code(key: egui::Key) -> Option<u32> {
         &[A, S, D, F, G, H, J, K, L, Semicolon, Quote, Backtick],
         &[Backslash, Z, X, C, V, B, N, M, Comma, Period, Slash],
     ];
+    if key == IntlBackslash {
+        return Some(0x56);
+    }
     // Each row's scan codes run on from its first key's.
     let first = [0x02, 0x10, 0x1E, 0x2B];
     ROWS.iter().zip(first).find_map(|(row, first)| row.iter().position(|k| *k == key).map(|i| first + i as u32))
@@ -439,6 +447,12 @@ fn key_code(key: egui::Key) -> Option<Code> {
 mod tests {
     use super::*;
     use egui::{Event, Key, RawInput};
+
+    #[test]
+    fn keypad_with_num_lock_off_keeps_the_key_it_sends() {
+        assert_eq!(press_code(Key::End, Some(Key::Num1)), Some(Code::End));
+        assert_eq!(press_code(Key::ArrowUp, Some(Key::Num8)), Some(Code::ArrowUp));
+    }
 
     #[test]
     fn settings_shortcut_needs_focus_and_the_exact_combination() {

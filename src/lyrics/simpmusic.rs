@@ -161,8 +161,11 @@ async fn fetch_at(
     let Some(value) = value else {
         return Ok(vec![]);
     };
-    let found = response(value).into_iter().find(|r| matches_query(r, q));
-    Ok(found.as_ref().and_then(map).into_iter().collect())
+    let found = response(value)
+        .into_iter()
+        .filter(|record| matches_query(record, q))
+        .find_map(|record| map(&record));
+    Ok(found.into_iter().collect())
 }
 
 async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Option<Value>> {
@@ -589,7 +592,7 @@ mod tests {
     async fn direct_not_found_falls_back_to_a_strictly_matched_search_result() {
         let (base, server) = mock_server(vec![
             (404, "".into(), Duration::ZERO),
-            (200, r#"{"data":[{"songTitle":"Song","artistName":"Artist","durationSeconds":180,"plainLyric":"line"}]}"#.into(), Duration::ZERO),
+            (200, r#"{"data":[{"songTitle":"Song","artistName":"Artist","durationSeconds":180,"plainLyric":" "},{"songTitle":"Song","artistName":"Artist","durationSeconds":180,"plainLyric":"line"}]}"#.into(), Duration::ZERO),
         ]).await;
         let http = Client::new();
         let result = fetch_at(&http, &test_query("video"), &base, Duration::from_secs(1))

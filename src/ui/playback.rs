@@ -227,9 +227,13 @@ impl App {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
+        let queued = super::jam::to_come(self);
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
+        if played {
+            super::jam::requeue(self, queued);
+        }
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
@@ -241,7 +245,11 @@ impl App {
 
     /// A kept playlist starts in its saved order even if shuffle was on.
     pub(super) fn play_offline_list(&mut self, tracks: Vec<Track>, start: usize) {
+        let queued = super::jam::to_come(self);
         let played = self.queue.replace(tracks, start, None);
+        if played {
+            super::jam::requeue(self, queued);
+        }
         self.start_queue(played, Start::Kept);
     }
 
@@ -291,8 +299,10 @@ impl App {
     pub(super) fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
+        let queued = super::jam::to_come(self);
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
+            super::jam::requeue(self, queued);
             super::jam::queue_came_back(self);
         }
         if hidden {

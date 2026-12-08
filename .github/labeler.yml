@@ -53,6 +53,7 @@
       - any-glob-to-any-file:
           - "src/{lyrics,lyrics_cache,translate,turnstile}.rs"
           - "src/lyrics/**/*.rs"
+          - src/lyrics/fixtures/**
           - src/testdata/unison-hey-boyyy.json
           - "src/ui/{karaoke,lyric_prefs}.rs"
 

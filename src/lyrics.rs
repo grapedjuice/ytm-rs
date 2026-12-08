@@ -406,6 +406,9 @@ pub struct Client {
     /// When the lyrics proxy last failed; it isn't asked again for a while, so a dead one
     /// doesn't add its wait to every song.
     proxy_down: std::sync::Mutex<Option<std::time::Instant>>,
+    /// SimpMusic's alpha API denies some third-party clients or rate limits them; avoid
+    /// retrying every track for a short period after either response.
+    simpmusic_unavailable_until: std::sync::Mutex<Option<std::time::Instant>>,
     /// The last few songs' lyrics, for replays and going back.
     recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
     /// What's kept between runs, behind `recent`.
@@ -447,6 +450,7 @@ impl Client {
             jwt: tokio::sync::Mutex::new(cached),
             challenge_failed: Default::default(),
             proxy_down: Default::default(),
+            simpmusic_unavailable_until: Default::default(),
             recent: Default::default(),
             disk,
         }
@@ -478,7 +482,22 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let (stream, unison, youtube, netease, simpmusic) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, simpmusic::fetch(&self.http, q));
+        let simpmusic = async {
+            let now = std::time::Instant::now();
+            let until = *self.simpmusic_unavailable_until.lock().unwrap();
+            if simpmusic::backoff_active(until, now) {
+                return Err(anyhow::Error::new(simpmusic::BackoffActive));
+            }
+            let result = simpmusic::fetch(&self.http, q).await;
+            if let Err(error) = &result
+                && let Some(status) = simpmusic::unavailable_status(error)
+                && let Some(until) = simpmusic::retry_until(status, now)
+            {
+                *self.simpmusic_unavailable_until.lock().unwrap() = Some(until);
+            }
+            result
+        };
+        let (stream, unison, youtube, netease, simpmusic) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, simpmusic);
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
@@ -516,7 +535,12 @@ impl Client {
         }
         match simpmusic {
             Ok(source) => sources.extend(source),
-            Err(err) => { all_ok = false; log::info!("SimpMusic lyrics: {err:#}"); }
+            Err(err) => {
+                all_ok = false;
+                if err.downcast_ref::<simpmusic::BackoffActive>().is_none() {
+                    log::info!("SimpMusic lyrics: {err:#}");
+                }
+            }
         }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.

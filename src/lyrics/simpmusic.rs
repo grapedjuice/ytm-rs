@@ -5,13 +5,54 @@ use anyhow::Context;
 use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use serde_json::Value;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const API: &str = "https://api-lyrics.simpmusic.org";
 const MAX_RESPONSE_BYTES: usize = 1_000_000;
 const MAX_RICH_LINES: usize = 5_000;
 const MAX_RICH_WORDS: usize = 50_000;
 const MAX_TIMESTAMP_MS: i32 = 24 * 60 * 60 * 1_000;
+const UNAVAILABLE_RETRY: Duration = Duration::from_secs(2 * 60);
+
+#[derive(Debug)]
+pub(super) struct StatusFailure(StatusCode);
+
+impl std::fmt::Display for StatusFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SimpMusic returned {}", self.0)
+    }
+}
+
+impl std::error::Error for StatusFailure {}
+
+#[derive(Debug)]
+pub(super) struct BackoffActive;
+
+impl std::fmt::Display for BackoffActive {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SimpMusic temporarily unavailable (backoff active)")
+    }
+}
+
+impl std::error::Error for BackoffActive {}
+
+pub(super) fn unavailable_status(error: &anyhow::Error) -> Option<StatusCode> {
+    error
+        .downcast_ref::<StatusFailure>()
+        .map(|failure| failure.0)
+}
+
+pub(super) fn retry_until(status: StatusCode, now: Instant) -> Option<Instant> {
+    matches!(
+        status,
+        StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS
+    )
+    .then(|| now + UNAVAILABLE_RETRY)
+}
+
+pub(super) fn backoff_active(until: Option<Instant>, now: Instant) -> bool {
+    until.is_some_and(|until| until > now)
+}
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -92,9 +133,9 @@ async fn get(http: &Client, url: String) -> anyhow::Result<Option<Value>> {
     match response.status() {
         StatusCode::NOT_FOUND => Ok(None),
         StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS => {
-            anyhow::bail!("SimpMusic returned {}", response.status())
+            Err(anyhow::Error::new(StatusFailure(response.status())))
         }
-        status if !status.is_success() => anyhow::bail!("SimpMusic returned {status}"),
+        status if !status.is_success() => Err(anyhow::Error::new(StatusFailure(status))),
         _ => {
             let bytes = response
                 .bytes()
@@ -412,5 +453,17 @@ mod tests {
             &query
         ));
         assert!(matches_query(&record("Song", "Artist", None), &query));
+    }
+
+    #[test]
+    fn unavailable_backoff_is_short_and_status_specific() {
+        let now = Instant::now();
+        for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS] {
+            let until = retry_until(status, now).unwrap();
+            assert!(backoff_active(Some(until), now));
+            assert!(!backoff_active(Some(until), until));
+            assert!(until.duration_since(now) <= Duration::from_secs(2 * 60));
+        }
+        assert!(retry_until(StatusCode::NOT_FOUND, now).is_none());
     }
 }

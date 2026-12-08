@@ -35,6 +35,7 @@ jam-end-button = End jam
 jam-leave-button = Leave
 jam-people = People
 jam-host = Host
+jam-member-you = { $name } (you)
 jam-listening-count = Listening: { $count }
 jam-leave-before-joining = Leave this jam to join the one in the link
 jam-started = Jam started: share the code or link

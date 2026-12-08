@@ -1028,9 +1028,8 @@ fn room(app: &mut App, ui: &mut Ui) {
             // From the leading side: the right when mirrored.
             let lead = super::widgets::lead_x;
             icon_at(ui, pos2(lead(rect, 12.0), rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
-            let you = if m.id == app.jam.you { " (you)" } else { "" };
+            let name = if m.id == app.jam.you { crate::tr!("jam-member-you", name = m.name.as_str()) } else { m.name.clone() };
             if mirrored() {
-                let name = format!("{}{you}", m.name);
                 let font = theme::semibold(14.5);
                 let y = rect.center().y - ui.fonts_mut(|f| f.row_height(&font)) / 2.0;
                 super::widgets::text_from(ui, lead(rect, 34.0), y, &name, font, theme::text(), rect.width() - 120.0);
@@ -1039,7 +1038,7 @@ fn room(app: &mut App, ui: &mut Ui) {
                     ui.painter().galley(pos2(rect.left() + 4.0, rect.center().y - g.size().y / 2.0), g, theme::text_dim());
                 }
             } else {
-                ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
+                ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, name, theme::semibold(14.5), theme::text());
                 if is_host {
                     ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
                 }

@@ -324,9 +324,12 @@ fn press_code(key: egui::Key, physical: Option<egui::Key>) -> Option<Code> {
     {
         use crate::hotkeys::layout;
         use egui::Key::*;
-        // The keypad sends these with Num Lock off, from where egui puts the digits.
-        let keypad_moves = matches!(key, Home | End | PageUp | PageDown | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Insert | Delete);
-        if let Some(scan) = physical.and_then(scan_code).filter(|_| !keypad_moves) {
+        // The keypad sends these with Num Lock off, from where egui puts the digits. They keep
+        // the key they send, and 5 (Clear) has no code, so it's refused rather than saved as 5.
+        if matches!(key, Home | End | PageUp | PageDown | ArrowUp | ArrowDown | ArrowLeft | ArrowRight | Insert | Delete | Clear) {
+            return key_code(key);
+        }
+        if let Some(scan) = physical.and_then(scan_code) {
             return layout::code_at(scan, layout::active());
         }
     }
@@ -452,6 +455,9 @@ mod tests {
     fn keypad_with_num_lock_off_keeps_the_key_it_sends() {
         assert_eq!(press_code(Key::End, Some(Key::Num1)), Some(Code::End));
         assert_eq!(press_code(Key::ArrowUp, Some(Key::Num8)), Some(Code::ArrowUp));
+        if cfg!(windows) {
+            assert_eq!(press_code(Key::Clear, Some(Key::Num5)), None);
+        }
     }
 
     #[test]

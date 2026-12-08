@@ -81,6 +81,8 @@ pub enum SyncKind {
     Word,
     Line,
     Unsynced,
+    /// The source can provide multiple timing styles, depending on the track.
+    Mixed,
 }
 
 impl Provider {
@@ -183,7 +185,8 @@ impl Provider {
             | Provider::LegatoSynced
             | Provider::NeteaseSynced
             | Provider::OriginalRetimed
-            | Provider::MusixmatchSaved | Provider::SimpMusic => SyncKind::Line,
+            | Provider::MusixmatchSaved => SyncKind::Line,
+            Provider::SimpMusic => SyncKind::Mixed,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::NeteasePlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }

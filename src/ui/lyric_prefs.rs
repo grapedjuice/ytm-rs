@@ -53,7 +53,9 @@ impl Prefs {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
             }
-            let at = if *p == Provider::OriginalRetimed {
+            let at = if *p == Provider::SimpMusic {
+                order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap_or(order.len())
+            } else if *p == Provider::OriginalRetimed {
                 order.iter().position(|(q, _)| q.sync() == SyncKind::Unsynced).unwrap_or(order.len())
             } else {
                 Provider::ALL[..di]
@@ -254,7 +256,10 @@ mod tests {
         let get = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,d_bLyrics-richsynced".to_owned());
         let p = Prefs::load(&get);
         assert_eq!(p.order.len(), Provider::ALL.len());
-        assert_eq!(p.order.last(), Some(&(Provider::SimpMusic, false)));
+        let simpmusic = p.order.iter().position(|(q, _)| *q == Provider::SimpMusic).unwrap();
+        let retimed = p.order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap();
+        assert!(simpmusic < retimed);
+        assert!(!p.order[simpmusic].1);
         let i = |q: Provider| p.order.iter().position(|(x, _)| *x == q).unwrap();
         assert!(i(Provider::LrclibSynced) < i(Provider::BLyricsRich));
         assert!(!p.order[i(Provider::BLyricsRich)].1);
@@ -292,10 +297,20 @@ mod tests {
             let i = p.order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap();
             assert!(p.order[i].1);
             assert!(p.order[..i].iter().all(|(q, _)| q.sync() != SyncKind::Unsynced));
-            assert!(p.order[i + 1..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced || *q == Provider::SimpMusic));
+            assert!(p.order[i + 1..].iter().all(|(q, _)| q.sync() == SyncKind::Unsynced));
         }
         let get = |k: &str| (k == "lyric_providers").then(|| "d_original-retimed".to_owned());
         assert!(Prefs::load(&get).order.contains(&(Provider::OriginalRetimed, false)));
+    }
+
+    #[test]
+    fn simpmusic_mixed_timing_is_grouped_before_retimed_original_and_off_by_default() {
+        let prefs = Prefs::load(&|_| None);
+        let simpmusic = prefs.order.iter().position(|(p, _)| *p == Provider::SimpMusic).unwrap();
+        let retimed = prefs.order.iter().position(|(p, _)| *p == Provider::OriginalRetimed).unwrap();
+        assert_eq!(Provider::SimpMusic.sync(), SyncKind::Mixed);
+        assert!(simpmusic < retimed);
+        assert!(!prefs.order[simpmusic].1);
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

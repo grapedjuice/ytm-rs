@@ -15,9 +15,13 @@ struct Response {
     plain_lyric: Option<String>,
     synced_lyrics: Option<String>,
     rich_sync_lyrics: Option<String>,
+    #[serde(alias = "songTitle")]
     title: Option<String>,
+    #[serde(alias = "artistName")]
     artist: Option<Value>,
-    duration: Option<f64>,
+    #[serde(alias = "durationSeconds")]
+    #[serde(alias = "duration")]
+    duration_seconds: Option<f64>,
 }
 
 fn response(value: Value) -> Vec<Response> {
@@ -87,9 +91,18 @@ async fn get(http: &Client, url: String) -> anyhow::Result<Option<Value>> {
             anyhow::bail!("SimpMusic returned {}", response.status())
         }
         status if !status.is_success() => anyhow::bail!("SimpMusic returned {status}"),
-        _ => Ok(Some(
-            response.json().await.context("invalid SimpMusic JSON")?,
-        )),
+        _ => {
+            let bytes = response
+                .bytes()
+                .await
+                .context("reading SimpMusic response")?;
+            if bytes.len() > 1_000_000 {
+                anyhow::bail!("SimpMusic response exceeds 1 MB");
+            }
+            Ok(Some(
+                serde_json::from_slice(&bytes).context("invalid SimpMusic JSON")?,
+            ))
+        }
     }
 }
 
@@ -110,6 +123,9 @@ fn map(r: &Response) -> Option<Lyrics> {
     }
     if !empty(&r.synced_lyrics) {
         let lines = parse_lrc(r.synced_lyrics.as_deref()?, 0);
+        if lines.is_empty() {
+            return None;
+        }
         return Some(Lyrics {
             sync: super::derive_sync(&lines),
             lines,
@@ -121,6 +137,9 @@ fn map(r: &Response) -> Option<Lyrics> {
     }
     if !empty(&r.plain_lyric) {
         let lines = parse_plain(r.plain_lyric.as_deref()?);
+        if lines.is_empty() {
+            return None;
+        }
         return Some(Lyrics {
             lines,
             sync: super::Sync::None,
@@ -134,9 +153,16 @@ fn map(r: &Response) -> Option<Lyrics> {
 }
 
 fn rich_lines(value: &str) -> Option<Vec<Line>> {
-    // SimpMusic's parser documents rich sync as `<MM:SS.mm> word ...`, following each
-    // line's normal LRC timestamp. See maxrave-dev/SimpMusic RichSyncParser.kt.
+    // DTO and envelope shapes follow diegochiang25-oss/lyrics at
+    // a803af41f7cf22d4f4cedb4a9b9f029a19cded66:
+    // src/main/kotlin/org/simpmusic/lyrics/application/dto/response/LyricResponseDTO.kt
+    // and src/main/kotlin/org/simpmusic/lyrics/presentation/controller/LyricController.kt.
+    // Rich token format follows maxrave-dev/SimpMusic RichSyncParser.kt.
     let mut lines = Vec::<Line>::new();
+    if value.len() > 1_000_000 || value.lines().count() > 5_000 {
+        return None;
+    }
+    let mut words = 0usize;
     for raw in value.lines() {
         let (line_start, body) = raw.split_once(']')?;
         let line_start = parse_stamp(line_start.trim_start_matches('['))?;
@@ -151,6 +177,10 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             let next_open = tail.find('<').unwrap_or(tail.len());
             let word = tail[..next_open].trim();
             if !word.is_empty() {
+                words += 1;
+                if words > 50_000 {
+                    return None;
+                }
                 entries.push((stamp, word.to_owned()));
             }
             rest = &tail[next_open..];
@@ -170,7 +200,10 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             timed_roman: vec![],
         };
         for (i, (start, text)) in entries.iter().enumerate() {
-            let end = entries.get(i + 1).map_or(*start + 500, |x| x.0);
+            if *start < line_start || entries.get(i + 1).is_some_and(|x| x.0 < *start) {
+                return None;
+            }
+            let end = entries.get(i + 1).map_or(start.checked_add(500)?, |x| x.0);
             if !line.text.is_empty() && !text.starts_with(char::is_whitespace) {
                 line.text.push(' ');
             }
@@ -196,12 +229,19 @@ fn parse_stamp(s: &str) -> Option<i32> {
         3 => fraction.parse().ok()?,
         _ => return None,
     };
-    Some(m.parse::<i32>().ok()? * 60_000 + sec.parse::<i32>().ok()? * 1_000 + f)
+    let minutes = m.parse::<i32>().ok()?;
+    let seconds = sec.parse::<i32>().ok()?;
+    if minutes < 0 || !(0..60).contains(&seconds) {
+        return None;
+    }
+    minutes
+        .checked_mul(60_000)?
+        .checked_add(seconds.checked_mul(1_000)?)?
+        .checked_add(f)
 }
 
 fn normalize(s: &str) -> String {
     let s = s.to_lowercase();
-    let s = s.split(['(', '[']).next().unwrap_or(&s);
     s.chars().filter(char::is_ascii_alphanumeric).collect()
 }
 fn matches_query(r: &Response, q: &Query<'_>) -> bool {
@@ -220,12 +260,20 @@ fn matches_query(r: &Response, q: &Query<'_>) -> bool {
             })
         })
         .unwrap_or_default();
-    let title_ok = super::similarity(&normalize(title), &normalize(q.bare_song)) >= 0.65;
-    let artist_ok = super::similarity(&normalize(&artist), &normalize(q.main_artist)) >= 0.55;
+    let title_key = normalize(title);
+    let query_key = normalize(q.bare_song);
+    let artist_key = normalize(&artist);
+    let query_artist_key = normalize(q.main_artist);
+    let title_ok = title_key == query_key;
+    let artist_ok = artist_key == query_artist_key;
     let duration_ok = r
-        .duration
+        .duration_seconds
         .zip(q.duration)
-        .is_none_or(|(a, b)| (a - b as f64).abs() <= 5.0);
+        .is_none_or(|(seconds, millis)| {
+            seconds.is_finite()
+                && seconds >= 0.0
+                && ((seconds * 1000.0) - millis as f64).abs() <= 5_000.0
+        });
     title_ok && artist_ok && duration_ok
 }
 
@@ -238,11 +286,11 @@ mod tests {
     use super::*;
     #[test]
     fn tolerant_shapes_and_mapping() {
-        let v: Value =
-            serde_json::from_str(r#"{"data":{"plainLyric":"hello\nworld","unknown":true}}"#)
-                .unwrap();
+        let v: Value = serde_json::from_str(include_str!("fixtures/simpmusic_lyric.json")).unwrap();
         let r = response(v);
         assert_eq!(r.len(), 1);
+        assert_eq!(r[0].title.as_deref(), Some("Fixture Song"));
+        assert_eq!(r[0].duration_seconds, Some(180.0));
         assert_eq!(map(&r[0]).unwrap().lines.len(), 2);
     }
     #[test]

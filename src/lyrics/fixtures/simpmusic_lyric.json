@@ -1,0 +1,19 @@
+{
+  "success": true,
+  "data": [
+    {
+      "id": "fixture-id",
+      "videoId": "fixture-video",
+      "songTitle": "Fixture Song",
+      "artistName": "Fixture Artist",
+      "albumName": "Fixture Album",
+      "durationSeconds": 180,
+      "plainLyric": "hello\nworld",
+      "syncedLyrics": null,
+      "richSyncLyrics": null,
+      "vote": 0,
+      "contributor": "fixture-user",
+      "contributorEmail": "fixture@example.invalid"
+    }
+  ]
+}

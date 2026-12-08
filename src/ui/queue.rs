@@ -201,6 +201,12 @@ impl Queue {
         }
     }
 
+    /// The songs still to come that someone queued in a jam (`Entry::jam`), in their order.
+    pub fn jam_to_come(&self) -> Vec<Entry> {
+        let from = self.index.map_or(self.entries.len(), |i| i + 1);
+        self.entries.iter().skip(from).filter(|e| e.jam.is_some()).cloned().collect()
+    }
+
     /// The song playing is the last one.
     pub fn at_end(&self) -> bool {
         self.index.is_some_and(|i| i + 1 >= self.entries.len())
@@ -737,7 +743,7 @@ impl Queue {
 
 #[cfg(test)]
 mod tests {
-    use super::{Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
+    use super::{Entry, JamEntry, Queue, QueueFill, QueueList, Repeat, Track, pauses_in};
 
     #[test]
     fn pauses_in_matches_list_and_elsewhere() {
@@ -940,6 +946,30 @@ mod tests {
         let mut q = Queue::new(Repeat::Off);
         q.play_now(track("x"));
         assert_eq!((ids(&q), q.index), (vec!["x"], Some(0)));
+    }
+
+    /// Songs queued in a jam and still to come go on right after a list played in the
+    /// queue's place, shuffled or not, and stay next when shuffle goes off (#774).
+    #[test]
+    fn songs_queued_in_a_jam_stay_next_after_a_list() {
+        let jam = |id: &str| Entry::new(track(id), Some(JamEntry::new("guest".into(), None)));
+        let mut q = queue(&["a", "b"], 0, Repeat::Off);
+        q.play_next(jam("g1"));
+        q.enqueue(jam("g2"));
+        q.entries.insert(0, jam("g0"));
+        q.index = Some(1);
+        let queued = q.jam_to_come();
+        assert_eq!(queued.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), ["g1", "g2"]);
+        let mut plain = Queue::new(Repeat::Off);
+        assert!(plain.replace(vec![track("x"), track("y"), track("z")], 1, None));
+        plain.add_many(queued.clone(), true);
+        assert_eq!((ids(&plain), plain.index), (vec!["x", "y", "g1", "g2", "z"], Some(1)));
+        q.toggle_shuffle();
+        assert!(q.replace_keeping_shuffle(vec![track("x"), track("y"), track("z")], 1, None));
+        q.add_many(queued, true);
+        assert_eq!((&ids(&q)[..3], q.index), (&["y", "g1", "g2"][..], Some(0)));
+        q.toggle_shuffle();
+        assert_eq!((ids(&q), q.index), (vec!["x", "y", "g1", "g2", "z"], Some(1)));
     }
 
     fn track(id: &str) -> Track {

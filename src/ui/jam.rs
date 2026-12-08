@@ -505,6 +505,21 @@ pub fn host_entry(app: &mut App, track: Track, next: bool) -> Entry {
     Entry::new(track, Some(jam))
 }
 
+/// Host: the songs people queued, the host too, that haven't played yet, for `requeue`.
+pub fn to_come(app: &App) -> Vec<Entry> {
+    if app.jam.is_host() { app.queue.jam_to_come() } else { Vec::new() }
+}
+
+/// Host: a list played in the queue's place goes on after the songs people had queued,
+/// which stay next, as they do for a song clicked (#774).
+pub fn requeue(app: &mut App, queued: Vec<Entry>) {
+    if queued.is_empty() {
+        return;
+    }
+    app.queue.add_many(queued, true);
+    reorder(app);
+}
+
 /// Host: keep the queue in `order` from now on. As added keeps the order it has. By
 /// listener turns the player's Shuffle off (keeping the order), which would reshuffle
 /// the playlist's next pages and, turned off, put back the order from before.

@@ -24,6 +24,29 @@ impl Thumb {
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
         }
     }
+
+    /// UV rect that shows a centred 16:9 crop of this image, trimming the letterboxing of
+    /// 4:3 video thumbnails and cropping square or wider images without stretching.
+    pub fn wide_uv(&self) -> egui::Rect {
+        use egui::{pos2, Rect};
+        const TARGET: f32 = 16.0 / 9.0;
+        let ratio = if self.height > 0 { self.width as f32 / self.height as f32 } else { TARGET };
+        if ratio > 1.6 {
+            if ratio > TARGET {
+                let w = TARGET / ratio;
+                Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
+            } else {
+                let h = ratio / TARGET;
+                Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+            }
+        } else if ratio > 1.2 {
+            // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
+            Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875))
+        } else {
+            let h = ratio / TARGET;
+            Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -140,7 +163,23 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::{sized, ytimg_max};
+    use super::{Thumb, sized, ytimg_max};
+
+    #[test]
+    fn wide_uv_crops_without_stretching_and_strips_letterboxing() {
+        let hd = Thumb { url: String::new(), width: 1280, height: 720 }.wide_uv();
+        assert!((hd.width() - 1.0).abs() < 1e-4 && (hd.height() - 1.0).abs() < 1e-4);
+
+        // 4:3 YouTube thumbnail (480x360) trims top/bottom 12.5% bars to 16:9.
+        let hq = Thumb { url: String::new(), width: 480, height: 360 }.wide_uv();
+        assert!((hq.width() - 1.0).abs() < 1e-4);
+        assert!((hq.min.y - 0.125).abs() < 1e-4 && (hq.max.y - 0.875).abs() < 1e-4);
+
+        // Square cover crops vertically to 9/16.
+        let sq = Thumb { url: String::new(), width: 544, height: 544 }.wide_uv();
+        assert!((sq.width() - 1.0).abs() < 1e-4);
+        assert!((sq.height() - 9.0 / 16.0).abs() < 1e-4);
+    }
 
     #[test]
     fn a_video_thumbnail_has_a_biggest_size() {

@@ -406,13 +406,20 @@ pub fn left_gap(ctx: &egui::Context, row: Rect, normal: f32) -> f32 {
     }
 }
 
+/// macOS: the sidebar's button. `open_right`: the open sidebar's edge by the page, its
+/// right, or its left when the frame is mirrored (#789), where Back is on the row's right
+/// and the button beside it on that side.
 #[cfg(target_os = "macos")]
 pub fn sidebar_button_rect(ctx: &egui::Context, open_right: f32, back: Rect, collapse: f32) -> Rect {
     let size = egui::lerp(SIDEBAR_BUTTON_SIZE..=back.height(), collapse);
     // Stay at the expanded sidebar's trailing edge until Back needs that space.
-    let right = (open_right - SIDEBAR_BUTTON_INSET).min(back.left() - 4.0);
+    let x = if super::widgets::mirrored() {
+        (open_right + SIDEBAR_BUTTON_INSET).max(back.right() + 4.0) + size / 2.0
+    } else {
+        (open_right - SIDEBAR_BUTTON_INSET).min(back.left() - 4.0) - size / 2.0
+    };
     let y = egui::lerp(ctx.content_rect().top() + HEIGHT / 2.0..=back.center().y, collapse);
-    Rect::from_center_size(pos2(right - size / 2.0, y), egui::Vec2::splat(size))
+    Rect::from_center_size(pos2(x, y), egui::Vec2::splat(size))
 }
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and

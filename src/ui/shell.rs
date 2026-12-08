@@ -1117,8 +1117,12 @@ const MIN_BAND_SHADE: f32 = 0.55;
 pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     // With the app's own title bar the account button sits in the window buttons' notch,
     // before the row works out its room. While now playing is up, or on its way, the notch
-    // is now playing's: the button doesn't come back to the row meanwhile.
-    let in_notch = super::titlebar::notch_shown(ui.ctx());
+    // is now playing's: the button doesn't come back to the row meanwhile. In a right-to-left
+    // language the row runs from the right, Back and Forward there and the account button at
+    // the left (#789): the notch is over the sidebar then, not this row, and the button stays
+    // in the row's end.
+    let mirrored = widgets::mirrored();
+    let in_notch = super::titlebar::notch_shown(ui.ctx()) && !mirrored;
     if in_notch
         && !app.np_open
         && let Some(mut n) = super::titlebar::notch_ui(ui, super::titlebar::Side::End, super::titlebar::NOTCH_BUTTON.x)
@@ -1138,7 +1142,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let r = ui.max_rect();
         let screen = ui.ctx().content_rect();
         let [a, px] = tb.band.unwrap_or([0.0, search_h + 34.0]);
-        let band = Rect::from_min_max(pos2(r.left() - 28.0, screen.top()), pos2(r.right(), r.top() + px));
+        // Over the page's margins too: the left one, and the right one when mirrored.
+        let band = Rect::from_min_max(pos2(r.left() - 28.0, screen.top()), pos2(r.right() + if mirrored { 28.0 } else { 0.0 }, r.top() + px));
         let scrolled = (app.page_scrolled / 40.0).clamp(0.0, 1.0);
         let on = if tb.band_on_scroll { scrolled } else { 1.0 };
         // The band takes the pointer from what's scrolled under it.
@@ -1172,10 +1177,15 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
     }
     if let Some(max) = tb.capsule_px {
         let r = ui.max_rect();
-        // Ends just past the search box (where it was last frame), not across the empty row.
-        let box_right = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("search-box-right")));
-        let w = box_right.map_or(r.width().min(max), |x| (x + 16.0 - r.left()).min(r.width()).min(max));
-        let pill = Rect::from_min_size(r.min - vec2(10.0, 6.0), vec2(w + 4.0, search_h + 12.0));
+        // Ends just past the search box (where it was last frame), not across the empty row:
+        // from the row's start, its right when mirrored.
+        let box_end = ui.ctx().data(|d| d.get_temp::<f32>(egui::Id::unique("search-box-right")));
+        let w = box_end.map_or(r.width().min(max), |x| (if mirrored { r.right() + 16.0 - x } else { x + 16.0 - r.left() }).min(r.width()).min(max));
+        let pill = if mirrored {
+            Rect::from_min_size(pos2(r.right() + 6.0 - w, r.top() - 6.0), vec2(w + 4.0, search_h + 12.0))
+        } else {
+            Rect::from_min_size(r.min - vec2(10.0, 6.0), vec2(w + 4.0, search_h + 12.0))
+        };
         // Dark glass on dark pages, light on light ones, so the box in it stays readable.
         let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
@@ -1186,10 +1196,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         ui.painter().rect_filled(pill, tb.capsule[1].min(127.0), fill);
         ui.painter().rect_stroke(pill, tb.capsule[1].min(127.0), egui::Stroke::new(1.0, theme::glass(0.08)), egui::StrokeKind::Inside);
     }
-    ui.horizontal(|ui| {
+    // As `ui.horizontal` lays it out, from the right when mirrored.
+    let row_dir = if mirrored { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    let row_size = vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+    ui.allocate_ui_with_layout(row_size, row_dir, |ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        // Clear of macOS's traffic lights, should the row start under them.
-        let gap = super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0);
+        // Clear of macOS's traffic lights, should the row start under them. Mirrored it
+        // starts at the right, under the window buttons when the sidebar is a narrow rail.
+        let gap = if mirrored { super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0) } else { super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0) };
         if gap > 0.0 {
             ui.add_space(gap);
         }
@@ -1197,7 +1211,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let brand = |app: &mut App, ui: &mut Ui| {
             ui.add_space(6.0);
             let accent = app.accent_color();
-            let text_r = ui.allocate_ui_with_layout(vec2(136.0, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
+            // Mirrored, the box is only as wide as the name, which reads left to right in it:
+            // the name then starts the row at the right, as it does at the left.
+            let box_w = if mirrored { ui.fonts_mut(|f| f.layout_no_wrap(tb.logo_text.clone(), theme::bold(17.0), Color32::PLACEHOLDER).size().x.ceil()).min(136.0) } else { 136.0 };
+            let text_r = ui.allocate_ui_with_layout(vec2(box_w, app.look().app.search_look.height.max(30.0)), egui::Layout::left_to_right(egui::Align::Center), |ui| logo_name(ui, tb, accent)).inner;
             let resp = named(ui.interact(text_r, ui.scope_id().with("bar-logo-home"), Sense::click()), crate::tr!("settings-home")).on_hover_cursor(egui::CursorIcon::PointingHand);
             if resp.clicked() {
                 app.actions.push(Action::Go(Page::Home));
@@ -1209,11 +1226,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         #[cfg(target_os = "macos")]
         ui.add_space((36.0 + ui.spacing().item_spacing.x) * sidebar_collapse(app, ui.ctx()));
-        let back = icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false);
+        // Back points the way the row reads from: right, when mirrored.
+        let (back_glyph, forward_glyph) = if mirrored { (icon::CHEVRON_RIGHT, icon::CHEVRON_LEFT) } else { (icon::CHEVRON_LEFT, icon::CHEVRON_RIGHT) };
+        let back = icon_button(ui, back_glyph, 20.0, crate::tr!("nav-back"), false);
         if back.clicked() {
             app.nav_back(ui.ctx());
         }
-        if icon_button(ui, icon::CHEVRON_RIGHT, 20.0, crate::tr!("nav-forward"), false).clicked() {
+        if icon_button(ui, forward_glyph, 20.0, crate::tr!("nav-forward"), false).clicked() {
             app.nav_forward();
         }
         if refresh_button(ui).clicked() {
@@ -1225,18 +1244,17 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         ui.add_space(12.0);
 
         // Room for the account button, and the window buttons when they're over this row;
-        // in a narrow window the box gives way rather than run under them.
-        let reserve = if in_notch { 0.0 } else { 50.0 } + super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0);
+        // in a narrow window the box gives way rather than run under them. Mirrored, that
+        // end is the left, where macOS's traffic lights are (the window buttons are over the
+        // sidebar, at the right), and the page's margin there is the edge's room already.
+        let end_gap = |ui: &Ui| if mirrored { super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0) } else { super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0) };
+        let reserve = if in_notch { 0.0 } else { 50.0 } + end_gap(ui);
         let narrowest = if super::titlebar::custom() { 120.0 } else { 240.0 };
         let sl = &app.look().app.search_look;
-        let (lead, width) = search_box_layout(
-            ui.max_rect().x_range(),
-            ui.cursor().left(),
-            reserve,
-            (narrowest, sl.max_px),
-            tb.capsule_px,
-            app.centered_search_bar,
-        );
+        // Mirrored, laid out as it would be with left and right swapped.
+        let row = ui.max_rect().x_range();
+        let (row, from) = if mirrored { (egui::Rangef::new(-row.max, -row.min), -ui.available_rect_before_wrap().right()) } else { (row, ui.cursor().left()) };
+        let (lead, width) = search_box_layout(row, from, reserve, (narrowest, sl.max_px), tb.capsule_px, app.centered_search_bar);
         if lead > 0.0 {
             ui.add_space(lead);
         }
@@ -1245,7 +1263,8 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         // Where the box is, for the drag areas drawn behind it next pass: a drag that starts
         // in it selects text, and never moves the window.
         super::titlebar::set_search_box(ui.ctx(), rect);
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
+        // Its far end from the row's start, for the capsule next pass.
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), if mirrored { rect.left() } else { rect.right() }));
         let box_look = &app.look().app;
         // At most a pill, whatever the box's height.
         let box_r = box_look.search_radius.min(rect.height() / 2.0);
@@ -1290,9 +1309,12 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             }
         }
         let search_icon = if sl.accent_icon { app.accent_color() } else { theme::text_dim() };
-        icon_at(ui, pos2(rect.left() + 22.0, rect.center().y), icon::SEARCH, 17.0, search_icon);
+        // The magnifier at its start, its buttons at its end: mirrored too.
+        icon_at(ui, pos2(widgets::lead_x(rect, 22.0), rect.center().y), icon::SEARCH, 17.0, search_icon);
         let clearable = !app.search_text.is_empty();
-        let inner = Rect::from_min_max(pos2(rect.left() + 42.0, rect.top() + 4.0), pos2(rect.right() - if clearable { 78.0 } else { 46.0 }, rect.bottom() - 4.0));
+        let (start, end) = (42.0, if clearable { 78.0 } else { 46.0 });
+        let (l, r) = if mirrored { (end, start) } else { (start, end) };
+        let inner = Rect::from_min_max(pos2(rect.left() + l, rect.top() + 4.0), pos2(rect.right() - r, rect.bottom() - 4.0));
         // Up and Down walk the suggestions (past either end back to what was typed). Taken
         // before the box sees them, where they'd move the caret. Only bare arrows (Shift
         // selects text), and only suggestions for what's typed now, not ones still being replaced.
@@ -1324,10 +1346,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let edit = ui.put(
             inner,
             egui::TextEdit::singleline(&mut app.search_text)
-                .hint_text(egui::RichText::new(hint).color(theme::text_faint()))
+                .hint_text(egui::RichText::new(crate::bidi::visual(hint)).color(theme::text_faint()))
                 .font(theme::regular(15.0))
                 .frame(egui::Frame::NONE)
-                .align(egui::Align2::LEFT_CENTER)
+                .align(if mirrored { egui::Align2::RIGHT_CENTER } else { egui::Align2::LEFT_CENTER })
                 .desired_width(inner.width()),
         ).accessible_name(hint);
         app.search_rect = Some(rect);
@@ -1340,7 +1362,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         // Recognize song, at the box's end: in the accent while it listens, and a click stops it.
         let busy = app.recognize.busy();
-        let b = Rect::from_center_size(pos2(rect.right() - 25.0, rect.center().y), Vec2::splat(30.0));
+        let b = Rect::from_center_size(pos2(widgets::trail_x(rect, 25.0), rect.center().y), Vec2::splat(30.0));
         let name = if busy { crate::tr!("recognize-cancel") } else { crate::tr!("recognize-overline") };
         let resp = named(ui.interact(b, ui.scope_id().with("search-recognize"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -1353,7 +1375,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             super::recognize::toggle(app);
         }
         if clearable {
-            let x = Rect::from_center_size(pos2(rect.right() - 57.0, rect.center().y), Vec2::splat(30.0));
+            let x = Rect::from_center_size(pos2(widgets::trail_x(rect, 57.0), rect.center().y), Vec2::splat(30.0));
             let resp = named(ui.interact(x, ui.scope_id().with("search-clear"), Sense::click()), crate::tr!("nav-clear-search")).on_hover_cursor(egui::CursorIcon::PointingHand);
             let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
             if h > 0.0 {
@@ -1397,8 +1419,10 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             }
         }
 
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 20.0));
+        // The row's end: its right, or its left when mirrored.
+        let end_dir = if mirrored { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        ui.with_layout(end_dir, |ui| {
+            ui.add_space(end_gap(ui));
             if !in_notch {
                 let (r, resp) = ui.allocate_exact_size(Vec2::splat(36.0), Sense::click());
                 account_button(app, ui, r, resp, 18.0);
@@ -1450,8 +1474,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
     // Attached, or sliding in from a little above.
     let gap = if sl.attached { 0.0 } else { 6.0 - 6.0 * (1.0 - t) };
     if sl.drop_grow && t < 1.0 {
-        // Grows down from the box, about its top edge.
-        let top = rect.left_bottom().to_vec2() + vec2(0.0, gap);
+        // Grows down from the box, about its top edge, from its start.
+        let top = if widgets::mirrored() { rect.right_bottom() } else { rect.left_bottom() }.to_vec2() + vec2(0.0, gap);
         ctx.set_transform_layer(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("suggestions")), egui::emath::TSTransform::from_translation(top) * egui::emath::TSTransform::from_scaling(0.85 + 0.15 * t) * egui::emath::TSTransform::from_translation(-top));
     }
     egui::Area::new(egui::Id::unique("suggestions"))
@@ -1522,8 +1546,8 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                                     ui.set_clip_rect(r.intersect(ui.clip_rect()));
                                     ui.set_opacity(1.0 - e);
                                     let cy = r.top() + 20.0;
-                                    icon_at(ui, pos2(r.left() + 20.0, cy), icon::HISTORY, 15.0, theme::text_dim());
-                                    suggestion_text(ui, pos2(r.left() + 42.0, cy - 9.0), &term, &app.suggestions.0, r.width() - 88.0);
+                                    icon_at(ui, pos2(widgets::lead_x(r, 20.0), cy), icon::HISTORY, 15.0, theme::text_dim());
+                                    suggestion_text(ui, pos2(widgets::lead_x(r, 42.0), cy - 9.0), &term, &app.suggestions.0, r.width() - 88.0);
                                 });
                                 ui.ctx().request_repaint();
                                 continue;
@@ -1536,12 +1560,12 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                             }
                             ui.painter().rect_filled(r, sl.item_radius, theme::glass(0.08 * h));
                             let glyph = if s.forget.is_some() { icon::HISTORY } else { icon::SEARCH };
-                            icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
+                            icon_at(ui, pos2(widgets::lead_x(r, 20.0), r.center().y), glyph, 15.0, theme::text_dim());
                             let room = if s.forget.is_some() { 88.0 } else { 52.0 };
-                            suggestion_text(ui, pos2(r.left() + 42.0, r.center().y - 9.0), &term, &app.suggestions.0, r.width() - room);
+                            suggestion_text(ui, pos2(widgets::lead_x(r, 42.0), r.center().y - 9.0), &term, &app.suggestions.0, r.width() - room);
                             // A past search can be removed from the account's history.
                             if let Some(token) = s.forget {
-                                let x = Rect::from_center_size(pos2(r.right() - 22.0, r.center().y), Vec2::splat(30.0));
+                                let x = Rect::from_center_size(pos2(widgets::trail_x(r, 22.0), r.center().y), Vec2::splat(30.0));
                                 let xr = named(ui.interact(x, resp.id.with("forget"), Sense::click()), crate::tr!("nav-remove-recent-search"))
                                     .on_hover_text(crate::tr!("ui-remove"))
                                     .on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1623,11 +1647,11 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
             // With a line under it, as tall as with its song.
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if line.is_some() { 56.0 } else { 40.0 }), Sense::click());
             ui.painter().rect_filled(r, item_radius, theme::glass(0.08));
-            icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
-            let (x, width) = (r.left() + 42.0, r.width() - 52.0);
-            text_at(ui, pos2(x, r.center().y - if line.is_some() { 19.0 } else { 9.0 }), label, theme::semibold(15.0), theme::text(), width);
+            icon_at(ui, pos2(widgets::lead_x(r, 20.0), r.center().y), glyph, 15.0, theme::text_dim());
+            let (x, width) = (widgets::lead_x(r, 42.0), r.width() - 52.0);
+            widgets::text_from(ui, x, r.center().y - if line.is_some() { 19.0 } else { 9.0 }, label, theme::semibold(15.0), theme::text(), width);
             if let Some(line) = line {
-                text_at(ui, pos2(x, r.center().y + 3.0), line, theme::regular(13.0), theme::text_dim(), width);
+                widgets::text_from(ui, x, r.center().y + 3.0, line, theme::regular(13.0), theme::text_dim(), width);
             }
             named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand)
         }
@@ -1650,14 +1674,15 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer() || lit, 0.1);
     ui.painter().rect_filled(r, item_radius, theme::glass(0.08 * h));
-    let art = Rect::from_center_size(pos2(r.left() + 30.0, r.center().y), Vec2::splat(40.0));
+    let art = Rect::from_center_size(pos2(widgets::lead_x(r, 30.0), r.center().y), Vec2::splat(40.0));
     let radius = if c.round { 20.0 } else { theme::thumb_radius().min(6.0) };
     paint_cover(ui, art, &c.thumbs, radius, 1.0);
-    let x = art.right() + 12.0;
-    let width = r.right() - x - 12.0;
+    // Beside the art, on its far side from the row's start.
+    let x = if widgets::mirrored() { art.left() - 12.0 } else { art.right() + 12.0 };
+    let width = r.width() - (30.0 + art.width() / 2.0 + 12.0) - 12.0;
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
-    widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
-    text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
+    title_from(ui, x, r.center().y - 19.0, &c.title, explicit, theme::semibold(14.5), theme::text(), width);
+    widgets::text_from(ui, x, r.center().y + 2.0, line, theme::regular(13.0), theme::text_dim(), width);
     resp
 }
 
@@ -1720,8 +1745,34 @@ fn hit_line(c: &crate::model::Card) -> String {
     }
 }
 
+/// [`widgets::title_at`] whose leading edge is at `x`: when mirrored, the title and its
+/// explicit badge end there.
+#[allow(clippy::too_many_arguments)]
+fn title_from(ui: &Ui, x: f32, y: f32, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) -> Rect {
+    if !widgets::mirrored() {
+        return widgets::title_at(ui, pos2(x, y), title, explicit, font, color, width);
+    }
+    // The badge's room, as `title_at` leaves it.
+    let badge = if explicit {
+        let ppp = ui.ctx().pixels_per_point();
+        let side = (font.size * 0.8 * ppp).round().max(9.0);
+        side / ppp + (side * 0.4).round() / ppp
+    } else {
+        0.0
+    };
+    let w = widgets::galley(ui, title, font.clone(), color, width - badge).size().x + badge;
+    widgets::title_at(ui, pos2(x - w, y), title, explicit, font, color, width)
+}
+
 /// A suggestion with what's typed in bold and the rest dimmed, as on music.youtube.com.
+/// `pos`: its leading edge's top; it runs leftwards from there when mirrored.
 fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
+    // Words in a right-to-left script need putting in display order, which splitting it
+    // into what's typed and the rest doesn't survive: such a suggestion is in one weight.
+    if crate::bidi::has_rtl(text) {
+        widgets::text_from(ui, pos.x, pos.y, text, theme::regular(15.0), theme::text(), width.max(10.0));
+        return;
+    }
     let n = text.chars().zip(typed.chars()).take_while(|(a, b)| a.to_lowercase().eq(b.to_lowercase())).count();
     let split = if n == typed.chars().count() { text.char_indices().nth(n).map_or(text.len(), |(i, _)| i) } else { 0 };
     let (bold, rest) = text.split_at(split);
@@ -1730,6 +1781,7 @@ fn suggestion_text(ui: &Ui, pos: Pos2, text: &str, typed: &str, width: f32) {
     job.append(rest, 0.0, egui::TextFormat { font_id: theme::regular(15.0), color: theme::text_dim(), ..Default::default() });
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(10.0));
     let g = ui.fonts_mut(|f| f.layout_job(job));
+    let pos = pos2(widgets::lead_start(pos.x, g.size().x), pos.y);
     widgets::galley_tipped(ui, pos, g, theme::text(), text);
 }
 

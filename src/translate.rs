@@ -46,6 +46,14 @@ impl Client {
     }
 
     async fn simpmusic_translation_at(&self, base: &str, video_id: &str, target: &str, lines: &[String], starts: &[i32], now: Instant) -> Option<Extras> {
+        let cache_file = self.simpmusic_translation_cache_file(video_id, target);
+        if let Some(text) = std::fs::read(&cache_file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<String>(&bytes).ok())
+            && let Some(trans) = align_simpmusic_translation(lines, starts, &crate::lyrics::parse_lrc(&text, 0))
+        {
+            return Some(Extras { roman: vec![None; lines.len()], trans });
+        }
         if translation_backoff_active(*self.simpmusic_unavailable_until.lock().unwrap(), now) {
             return None;
         }
@@ -73,7 +81,18 @@ impl Client {
         let text = simpmusic_translation_text(&translated, target)?;
         let mapped = crate::lyrics::parse_lrc(text, 0);
         let trans = align_simpmusic_translation(lines, starts, &mapped)?;
+        if let Some(parent) = cache_file.parent()
+            && std::fs::create_dir_all(parent).is_ok()
+            && let Ok(bytes) = serde_json::to_vec(text)
+        {
+            let _ = std::fs::write(cache_file, bytes);
+        }
         Some(Extras { roman: vec![None; lines.len()], trans })
+    }
+
+    fn simpmusic_translation_cache_file(&self, video_id: &str, target: &str) -> PathBuf {
+        let key = format!("simpmusic_{video_id}_{}", primary_language(target));
+        self.dir.join(format!("{}.json", safe_name(&key)))
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
@@ -419,11 +438,13 @@ mod simpmusic_translation_tests {
 
     #[tokio::test]
     async fn discovers_and_fetches_translated_endpoint_envelope() {
+        let dir = std::env::temp_dir().join(format!("ytm-simpmusic-envelope-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
         let (base, server) = mock_server(vec![
             (200, r#"{"data":[{"language":"vi-VN"}]}"#.into()),
             (200, r#"{"success":true,"data":{"language":"vi-VN","translatedLyric":"[00:01.00]xin chao"}}"#.into()),
         ]).await;
-        let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+        let client = Client::new(reqwest::Client::new(), &dir);
         let extras = client
             .simpmusic_translation_at(&base, "video", "VI_vn", &["hello".into()], &[1_000], Instant::now())
             .await
@@ -432,6 +453,26 @@ mod simpmusic_translation_tests {
         let requests = server.await.unwrap();
         assert!(requests[0].starts_with("get /v1/translated/video "));
         assert!(requests[1].starts_with("get /v1/translated/video/vi "));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn successful_simpmusic_translation_is_cached_by_video_and_language() {
+        let dir = std::env::temp_dir().join(format!("ytm-simpmusic-translation-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let (base, server) = mock_server(vec![
+            (200, r#"{"data":[{"language":"vi"}]}"#.into()),
+            (200, r#"{"data":{"language":"vi","translatedLyric":"[00:01.00]xin chao"}}"#.into()),
+        ]).await;
+        let client = Client::new(reqwest::Client::new(), &dir);
+        let lines = ["hello".to_owned()];
+        let starts = [1_000];
+        let first = client.simpmusic_translation_at(&base, "video", "VI_vn", &lines, &starts, Instant::now()).await.unwrap();
+        let second = client.simpmusic_translation_at("http://127.0.0.1:9", "video", "vi", &lines, &starts, Instant::now()).await.unwrap();
+        assert_eq!(first.trans, second.trans);
+        assert!(client.simpmusic_translation_cache_file("video", "vi").exists());
+        assert_eq!(server.await.unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]

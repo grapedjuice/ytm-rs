@@ -1000,6 +1000,33 @@ impl App {
         }
     }
 
+    /// Settings › Music videos › Show music videos on Home: re-fetch Home with or without
+    /// music videos, and strip any already shown when turned off.
+    pub(super) fn set_home_videos(&mut self) {
+        crate::ytm::set_home_videos(self.home_videos);
+        if !self.home_videos
+            && let Some(h) = &mut self.home
+        {
+            for s in &mut h.shelves {
+                match &mut s.kind {
+                    crate::model::ShelfKind::Cards(cards) => {
+                        cards.retain(|c| !matches!(&c.target, crate::model::Target::Song(t) if t.has_video()));
+                    }
+                    crate::model::ShelfKind::Songs { tracks, .. } => {
+                        tracks.retain(|t| !t.has_video());
+                    }
+                }
+            }
+            h.shelves.retain(|s| match &s.kind {
+                crate::model::ShelfKind::Cards(cards) => !cards.is_empty(),
+                crate::model::ShelfKind::Songs { tracks, .. } => !tracks.is_empty(),
+            });
+        }
+        super::HomeCache::store(self.backend.data_dir(), None);
+        self.home_mood = false;
+        self.request_home(None);
+    }
+
     /// Settings › Song info: what's on screen is asked for again in the new language.
     pub(super) fn set_locale(&mut self) {
         self.backend.set_locale(self.locale);

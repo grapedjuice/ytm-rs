@@ -720,6 +720,10 @@ pub struct App {
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
+    /// Show music videos and video shelves in the Home feed.
+    home_videos: bool,
+    /// Render Home music video cards in 16:9 widescreen instead of 1:1 square.
+    home_video_widescreen: bool,
     /// Leave explicit songs out of lists and the queue.
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
@@ -1092,7 +1096,9 @@ impl App {
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
+        let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
+        crate::ytm::set_home_videos(home_videos);
         // Load 1, which Home waits for (`home_load`).
         backend.request_load(Req::Home(None), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
@@ -1260,6 +1266,8 @@ impl App {
             cover_clip: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
+            home_videos,
+            home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
             hide_explicit,
             show_podcasts,
             show_comments,
@@ -1542,7 +1550,7 @@ impl App {
         if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
             .ok()
             .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
-            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && !c.shelves.is_empty())
+            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && c.videos == app.home_videos && !c.shelves.is_empty())
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
         }
@@ -2616,6 +2624,8 @@ impl eframe::App for App {
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
+        storage.set_string("home_videos", b(self.home_videos));
+        storage.set_string("home_video_widescreen", b(self.home_video_widescreen));
         storage.set_string("hide_explicit", b(self.hide_explicit));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
@@ -2808,6 +2818,8 @@ pub(super) struct HomeCache {
     pub hl: String,
     #[serde(default = "us")]
     pub gl: String,
+    #[serde(default)]
+    pub videos: bool,
     pub chips: Vec<crate::model::Chip>,
     pub shelves: Vec<crate::model::Shelf>,
 }

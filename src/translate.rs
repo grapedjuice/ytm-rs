@@ -91,7 +91,7 @@ impl Client {
     }
 
     fn simpmusic_translation_cache_file(&self, video_id: &str, target: &str) -> PathBuf {
-        let key = format!("simpmusic_{video_id}_{}", primary_language(target));
+        let key = format!("simpmusic_{video_id}_{target}");
         self.dir.join(format!("{}.json", safe_name(&key)))
     }
 
@@ -468,9 +468,10 @@ mod simpmusic_translation_tests {
         let lines = ["hello".to_owned()];
         let starts = [1_000];
         let first = client.simpmusic_translation_at(&base, "video", "VI_vn", &lines, &starts, Instant::now()).await.unwrap();
-        let second = client.simpmusic_translation_at("http://127.0.0.1:9", "video", "vi", &lines, &starts, Instant::now()).await.unwrap();
+        let second = client.simpmusic_translation_at("http://127.0.0.1:9", "video", "VI_vn", &lines, &starts, Instant::now()).await.unwrap();
         assert_eq!(first.trans, second.trans);
-        assert!(client.simpmusic_translation_cache_file("video", "vi").exists());
+        assert!(client.simpmusic_translation_cache_file("video", "VI_vn").exists());
+        assert!(!client.simpmusic_translation_cache_file("video", "vi").exists());
         assert_eq!(server.await.unwrap().len(), 2);
         let _ = std::fs::remove_dir_all(&dir);
     }

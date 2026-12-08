@@ -53,8 +53,8 @@ fn back_chevron() -> char {
 /// as wide as its text (up to `width`).
 #[allow(clippy::too_many_arguments)]
 fn linked_text_from(ui: &Ui, x: f32, y: f32, text: &str, links: &[Link], font: egui::FontId, color: Color32, width: f32, acts: &mut Vec<Action>) {
-    let w = if widgets::mirrored() { widgets::galley(ui, text, font.clone(), color, width).size().x.min(width) } else { width };
-    widgets::linked_text(ui, pos2(widgets::lead_start(x, w), y), text, links, font, color, width, acts);
+    // Measured the way it's drawn: mirrored, the line is laid out in its parts' reading order.
+    widgets::linked_from(ui, x, y, text, links, font, color, width, acts);
 }
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {

@@ -45,6 +45,13 @@ settings-not-signed-in = לא מחובר
 settings-not-signed-in-desc = אפשר להתחבר כדי לקבל דף בית, ספרייה ולייקים.
 settings-sign-in-with-google = התחברות עם Google
 settings-sign-in-finish = יש להשלים את ההתחברות בחלון שנפתח.
+settings-sign-in-with-cookies = התחברות עם עוגיות
+settings-sign-in-with-cookies-desc = יש להדביק את כותרת Cookie מ-music.youtube.com בדפדפן.
+settings-paste-cookies = הדבקת עוגיות
+settings-open-in-browser = פתיחה בדפדפן
+settings-cookie-instructions = יש להתחבר ל-music.youtube.com בחלון גלישה פרטית ולפתוח את כלי הפיתוח (F12, או ⌥⌘I ב-Mac). תחת Network יש לטעון מחדש את הדף, ללחוץ על בקשה כלשהי ולהעתיק את כותרת Cookie שלה. לאחר מכן יש לסגור את חלון הגלישה הפרטית בלי להתנתק, כדי שהדפדפן יפסיק להשתמש בהתחברות הזו.
+settings-cookie-hint = כותרת Cookie (SAPISID=…; SID=…)
+settings-sign-in = התחברות
 settings-no-channel = { $name } (ללא ערוץ)
 settings-another-channel = ערוץ אחר
 settings-channel-not-during-transfer = לא בזמן העברה
@@ -58,6 +65,8 @@ settings-pick-up-queue = המשך התור ממכשירים אחרים
 settings-pick-up-queue-desc = כשום דבר לא מתנגן כאן, מביא את התור שהושמע לאחרונה בטלפון או במקום אחר, במצב מושהה. דורש Premium.
 settings-resume-on-open = המשך הפעלה בפתיחת האפליקציה
 settings-resume-on-open-desc = ממשיך את השיר האחרון מהמקום שבו נעצר, גם כשהאפליקציה נפתחת במגש המערכת בהתחברות.
+settings-shuffle-unplayed-albums = ערבוב של שירי אלבום שטרם הושמעו בלבד
+settings-shuffle-unplayed-albums-desc = כשמפעילים ערבוב בזמן אלבום, רק שירים שעוד לא התחילו להתנגן בתור הזה יעורבבו בהמשך.
 settings-smart-shuffle = ערבוב חכם
 settings-smart-shuffle-desc = בזמן ערבוב, משולבים שירים דומים לשיר המתנגן, אחד אחרי כל שלושה. הם יוסרו כשהערבוב יכובה.
 settings-gapless-playback = הפעלה ללא הפסקות
@@ -65,6 +74,11 @@ settings-gapless-playback-desc = משמיע שירים רצופים בלי הפ�
 settings-crossfade-songs = מעבר הדרגתי בין שירים
 settings-crossfade-songs-desc = משלב את סוף כל שיר בתחילת השיר הבא.
 settings-crossfade-length = משך המעבר ההדרגתי
+settings-crossfade-style = סגנון המעבר ההדרגתי
+settings-crossfade-style-desc = מעבר בקצב קבוע, כניסה ויציאה הדרגתיות מהמעבר, או החלפת הבס סביב האמצע.
+settings-crossfade-linear = ליניארי
+settings-crossfade-smooth = חלק
+settings-crossfade-bass-swap = החלפת בס
 settings-crossfade-when-skipping = מעבר הדרגתי בדילוג
 settings-crossfade-when-skipping-desc = גם בדילוג קדימה השיר הבא נכנס בהדרגה. חזרה אחורה או בחירת שיר עדיין מחליפות מיד.
 settings-skip-silence = דילוג על שקט בסוף
@@ -105,6 +119,8 @@ settings-sound = שמע
 settings-volume-normalization = איזון עוצמת שמע
 settings-logarithmic-volume = עוצמת שמע לוגריתמית
 settings-logarithmic-volume-desc = מפזר את מחוון עוצמת השמע לפי האופן שבו האוזן שומעת עוצמה, כך שרמות שקטות לא נדחסות בכמה הפיקסלים הראשונים.
+settings-volume-step = צעד עוצמת שמע
+settings-volume-step-desc = כמה גלגל העכבר, או הגברה / הנמכה של עוצמת שמע, מזיזים את העוצמה בכל צעד.
 settings-fade-when-pausing = עמעום בהשהיה
 settings-fade-when-pausing-desc = מנמיך את המוזיקה בהשהיה ומגביר אותה בחזרה בהפעלה, בתוך חמישית שנייה. כשהאפשרות כבויה, הכול נעצר ומתחיל מיד.
 settings-high-quality-audio = שמע באיכות גבוהה
@@ -318,6 +334,8 @@ settings-mini-cover-bg = רקע מעטיפת האלבום
 settings-mini-cover-bg-desc = עטיפת השיר ממלאת את כרטיס הנגן המוקטן, מעומעמת מאחורי המילים והבקרים.
 settings-mini-cover-blur = רמת טשטוש העטיפה
 settings-mini-cover-opacity = אטימות העטיפה
+settings-mini-pill-opacity = אטימות הכמוסה
+settings-mini-pill-opacity-desc = עד כמה הרקע של הכמוסה אטום, וגם זה של הכרטיס כשאין עטיפה. הטקסט, העטיפה והכפתורים נשארים אטומים.
 settings-keep-on-top = השארה מעל הכול
 settings-keep-on-top-desc = הנגן המוקטן נשאר מעל חלונות אחרים.
 settings-pill-mini-player-restart-desc = הסגנון של הנגן המוקטן ישתנה מההפעלה הבאה.
@@ -390,6 +408,12 @@ settings-song-info-language = שפת פרטי השיר
 settings-song-info-language-desc = השפה שבה מגיעים שמות שירים, שמות אומנים ואלבומים והמדפים של YouTube Music, כשהם זמינים ב-YouTube Music בשפה הזו.
 settings-song-info-country = מדינת פרטי השיר
 settings-song-info-country-desc = המדינה שעבורה מוצגים המצעדים וההמלצות.
+
+## Sharing: what Copy link and Share hand out.
+
+settings-sharing = שיתוף
+settings-youtube-links = העתקה כקישורי YouTube
+settings-youtube-links-desc = קישורים שמועתקים ומשותפים מובילים ל-youtube.com במקום ל-music.youtube.com.
 
 ## Window
 
@@ -526,6 +550,8 @@ settings-volume-up-down = הגברת / הנמכת עוצמת שמע
 settings-shortcut-seek = אחורה / קדימה 5 שניות בשיר
 settings-shortcut-like = לייק לשיר המתנגן, או הסרת הלייק שלו
 settings-shortcut-command-palette = לוח פקודות: דפים, הגדרות, פלייליסטים ופעולות
+settings-shortcut-open-settings = פתיחת ההגדרות
+settings-other-keyboard-shortcuts = קיצורי מקשים נוספים באפליקציה
 settings-search = חיפוש
 settings-shortcut-find-in-list = חיפוש ברשימת שירים
 settings-shift = Shift

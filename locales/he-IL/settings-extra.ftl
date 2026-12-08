@@ -19,3 +19,5 @@ extra-shortcuts-blocked = המערכת לא אפשרה ל-ytm-rs להגדיר ק
 extra-unavailable-here = לא זמין כאן
 extra-shortcut-app-conflict = ייתכן שאפליקציה אחרת משתמשת בזה
 extra-reset = איפוס
+extra-shortcut-clear = ניקוי
+extra-shortcuts-on = שימוש בקיצורי מקשים גלובליים

@@ -19,6 +19,10 @@ window-system-titlebar = شريط النظام
 window-app-titlebar = شريط ytm-rs
 window-minimize = تصغير
 window-maximize = تكبير
+# macOS menu bar: the app menu's item that opens Settings, the Window menu and its Close.
+window-mac-settings = الإعدادات…
+window-mac-window = نافذة
+window-mac-close = إغلاق
 window-restore = استعادة
 window-tray-hide = إخفاء YT Music
 window-tray-show = إظهار YT Music

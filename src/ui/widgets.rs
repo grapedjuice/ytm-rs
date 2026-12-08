@@ -113,8 +113,44 @@ pub fn title_from(ui: &Ui, x: f32, y: f32, title: &str, explicit: bool, font: eg
 /// [`mirrored`].
 #[allow(clippy::too_many_arguments)]
 pub fn linked_from(ui: &Ui, x: f32, y: f32, text: &str, links: &[Link], font: egui::FontId, color: Color32, width: f32, acts: &mut Vec<Action>) -> Rect {
-    let x = if mirrored() { x - galley(ui, text, font.clone(), color, width).size().x } else { x };
+    let x = if mirrored() { x - galley_laid(ui, text, font.clone(), color, width, linked_lay()).0.size().x } else { x };
     linked_text(ui, pos2(x, y), text, links, font, color, width, acts)
+}
+
+/// How a line is laid out by [`galley_laid`].
+#[derive(Clone, Copy)]
+enum Lay {
+    /// Read right to left (`Some(true)`) or not, or by its first letter with a direction.
+    Based(Option<bool>),
+    /// Put together by the interface from parts ([`crate::bidi::joined_job`]), in a
+    /// right-to-left interface.
+    Joined,
+}
+
+/// How a line of [`linked_text`] is laid out. Such a line is put together by the
+/// interface ("artists • 73M plays", "Album • 2023 • artist"), so when [`mirrored`] its
+/// parts go from the right, even when it starts with a Latin name: the name at the right,
+/// the plays left of it (#789). Otherwise by its first letter with a direction.
+fn linked_lay() -> Lay {
+    if mirrored() { Lay::Joined } else { Lay::Based(None) }
+}
+
+/// The x, from a single-line galley's left, at which byte `at` of its (display-order)
+/// text starts: the width of what's before it, laid out as it is there. (Glyphs don't
+/// count letters in Arabic, where لا is one, so a cursor can't be used.)
+fn shown_x(ui: &Ui, g: &egui::Galley, at: usize) -> f32 {
+    if at == 0 {
+        return 0.0;
+    }
+    let mut job = (*g.job).clone();
+    job.text.truncate(at);
+    job.sections.retain_mut(|s| {
+        s.byte_range.end = egui::epaint::text::ByteIndex(s.byte_range.end.0.min(at));
+        s.byte_range.start.0 < at
+    });
+    job.wrap = egui::text::TextWrapping::default();
+    job.halign = egui::Align::LEFT;
+    ui.fonts_mut(|f| f.layout_job(job)).size().x.min(g.size().x)
 }
 
 /// [`galley_wrapped`] for the interface's own side: when [`mirrored`] every row ends at
@@ -131,28 +167,49 @@ fn galley_wrapped_lead(ui: &Ui, text: &str, font: egui::FontId, color: Color32, 
 /// [`galley`], read right to left or not as `base` says (`None`: by its first letter
 /// with a direction; see [`crate::bidi::job_based`]).
 pub fn galley_based(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, base: Option<bool>) -> std::sync::Arc<egui::Galley> {
-    let width = width.max(10.0);
-    let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
-    let mut job = if !crate::bidi::has_rtl(text) {
-        egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color)
-    } else if rtl {
-        crate::bidi::job_based(&rtl_fit(ui, text, &font, width), font, color, Some(true))
-    } else {
-        crate::bidi::job_based(text, font, color, Some(false))
-    };
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-    ui.fonts_mut(|f| f.layout_job(job))
+    galley_laid(ui, text, font, color, width, Lay::Based(base)).0
 }
 
-/// Right-to-left `text`, shortened at its logical end with "…" until it fits `width`
-/// (egui would cut the right side, the start of the line).
-fn rtl_fit(ui: &Ui, text: &str, font: &egui::FontId, width: f32) -> String {
-    let fits = |s: &str| ui.fonts_mut(|f| f.layout_job(crate::bidi::job(s, font.clone(), Color32::WHITE)).size().x) <= width;
+/// [`galley_based`] (or a line put together from parts), and what it lays out: `text`, or
+/// when it's reordered and too long, its start and "…"; and how (a line read its own
+/// way, with its way in `Some`).
+fn galley_laid(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, lay: Lay) -> (std::sync::Arc<egui::Galley>, String, Lay) {
+    let width = width.max(10.0);
+    let joined = matches!(lay, Lay::Joined) && text.contains(" \u{2022} ");
+    let rtl = match lay {
+        Lay::Based(base) => base.unwrap_or_else(|| crate::bidi::rtl_base(text)),
+        Lay::Joined => true,
+    };
+    let layout = |s: &str, font: egui::FontId, color: Color32| {
+        if joined { crate::bidi::joined_job(s, font, color) } else { crate::bidi::job_based(s, font, color, Some(rtl)) }
+    };
+    let (mut job, laid) = if !crate::bidi::has_rtl(text) && !joined {
+        (egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color), text.to_owned())
+    } else if rtl || joined || mirrored() {
+        // Cut at its logical end: egui would cut the right side, the start of a line read
+        // right to left, or (#789) the start of an RTL word ending one that isn't.
+        let laid = fit_end(ui, text, width, |s| layout(s, font.clone(), Color32::WHITE));
+        (layout(&laid, font, color), laid)
+    } else {
+        (crate::bidi::job_based(text, font, color, Some(false)), text.to_owned())
+    };
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    (ui.fonts_mut(|f| f.layout_job(job)), laid, if joined { Lay::Joined } else { Lay::Based(Some(rtl)) })
+}
+
+/// `text`, shortened at its logical end with "…" until it fits `width` as `layout` lays it
+/// out. egui would cut the right side: the start of a line read right to left, or the
+/// start of an RTL word ending one that isn't.
+fn fit_end(ui: &Ui, text: &str, width: f32, layout: impl Fn(&str) -> egui::text::LayoutJob) -> String {
+    let fits = |s: &str| ui.fonts_mut(|f| f.layout_job(layout(s)).size().x) <= width;
     if fits(text) {
         return text.to_owned();
     }
     let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let cut = |n: usize| format!("{}…", text[..chars.get(n).map_or(text.len(), |c| c.0)].trim_end());
+    // Mirrored, not after a part's "•" or a list's comma either: the "…" is apart from it there.
+    let mirrored = mirrored();
+    let trim = |c: char| c.is_whitespace() || (mirrored && matches!(c, '\u{2022}' | ',' | '،'));
+    let cut = |n: usize| format!("{}…", text[..chars.get(n).map_or(text.len(), |c| c.0)].trim_end_matches(trim));
     // The most characters that fit with the ellipsis.
     let (mut lo, mut hi) = (0, chars.len());
     while lo < hi {
@@ -471,26 +528,35 @@ pub fn linked_text(
     width: f32,
     acts: &mut Vec<Action>,
 ) -> Rect {
-    let g = galley(ui, text, font, color, width);
+    let (g, laid, lay) = galley_laid(ui, text, font, color, width, linked_lay());
     let rect = Rect::from_min_size(pos, g.size());
-    // Names are found in the text as shown: right-to-left text is reordered, its names
-    // with it, and they no longer come in reading order.
-    let shown = g.job.text.clone();
-    let rtl = crate::bidi::has_rtl(text);
+    let reordered = g.job.text != laid;
+    // What's left of the text when it was cut short at its end: the names past it aren't shown.
+    let kept = if laid != text { laid.strip_suffix('…').map_or(text.len(), str::len) } else { text.len() };
     let mut search_from = 0;
     for (i, l) in links.iter().enumerate() {
-        let name = crate::bidi::visual(&l.name);
-        let from = if rtl { 0 } else { search_from };
-        let Some(off) = shown[from..].find(name.as_ref()) else { continue };
-        let start = from + off;
-        let end = start + name.len();
-        // A shorter linked name can also occur inside a preceding unlinked name.
+        // Found in reading order; a shorter linked name can also occur inside a preceding
+        // unlinked name.
+        let Some(off) = text[search_from..].find(l.name.as_str()) else { continue };
+        let (start, end) = (search_from + off, search_from + off + l.name.len());
         search_from = end;
         let Some(id) = &l.id else { continue };
-        let c0 = shown[..start].chars().count();
-        let c1 = shown[..end].chars().count();
-        let x0 = g.pos_from_cursor(egui::text::CCursor::new(c0)).min.x;
-        let x1 = g.pos_from_cursor(egui::text::CCursor::new(c1)).min.x;
+        let end = end.min(kept);
+        if start >= end {
+            continue; // cut off
+        }
+        // Where it is as shown: right-to-left text is reordered, its names with it.
+        let (x0, x1) = if reordered {
+            let spans = match lay {
+                Lay::Joined => crate::bidi::joined_spans(&laid, start..end),
+                Lay::Based(rtl) => crate::bidi::visual_spans(&laid, rtl.unwrap_or(false), start..end),
+            };
+            let (Some(first), Some(last)) = (spans.first(), spans.last()) else { continue };
+            (shown_x(ui, &g, first.start), shown_x(ui, &g, last.end))
+        } else {
+            let x = |b: usize| g.pos_from_cursor(egui::text::CCursor::new(text[..b].chars().count())).min.x;
+            (x(start), x(end))
+        };
         if x1 - x0 < 2.0 {
             continue; // truncated away
         }
@@ -3087,6 +3153,34 @@ mod time_tests {
         out.textures_delta.clear();
     }
 
+    /// A name's place in a reordered line is measured: it starts where the text before it
+    /// ends, spaces included, and the "M" of a "73M" is found as the line shows it.
+    #[test]
+    fn a_place_in_a_line_is_the_width_before_it() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(13.0);
+            let g = super::galley(ui, "Adele • Hello", font.clone(), egui::Color32::WHITE, 500.0);
+            for at in [1, 5, 6, "Adele •".len(), "Adele • ".len()] {
+                let chars = "Adele • Hello"[..at].chars().count();
+                let want = g.pos_from_cursor(egui::text::CCursor::new(chars)).min.x;
+                assert!((super::shown_x(ui, &g, at) - want).abs() < 0.5, "{at}: {} vs {want}", super::shown_x(ui, &g, at));
+            }
+            let line = "Dalvin La Melodia • 73M استماع";
+            let g = ui.fonts_mut(|f| f.layout_job(crate::bidi::joined_job(line, font.clone(), egui::Color32::WHITE)));
+            let name = crate::bidi::joined_spans(line, 0.."Dalvin La Melodia".len());
+            // The name ends the line, at its right.
+            assert!((super::shown_x(ui, &g, name[0].end) - g.size().x).abs() < 0.5);
+            assert!(super::shown_x(ui, &g, name[0].start) > g.size().x / 3.0);
+            // Cut short, the start is kept and the "…" is at the left.
+            let cut = super::fit_end(ui, line, g.size().x * 0.8, |s| crate::bidi::joined_job(s, font.clone(), egui::Color32::WHITE));
+            assert!(cut.starts_with("Dalvin La Melodia • 7") && cut.ends_with('…'), "{cut}");
+            assert!(crate::bidi::joined_job(&cut, font.clone(), egui::Color32::WHITE).text.starts_with('…'));
+        });
+        out.textures_delta.clear();
+    }
+
     /// Up next in Arabic, too long for its room beside the window buttons, keeps its start.
     #[test]
     fn right_to_left_text_is_cut_at_its_end() {
@@ -3096,7 +3190,7 @@ mod time_tests {
             let font = egui::FontId::proportional(20.0);
             let text = "التالي في الانتظار";
             let full = ui.fonts_mut(|f| f.layout_job(crate::bidi::job(text, font.clone(), egui::Color32::WHITE)).size().x);
-            let cut = super::rtl_fit(ui, text, &font, full / 2.0);
+            let cut = super::fit_end(ui, text, full / 2.0, |s| crate::bidi::job_based(s, font.clone(), egui::Color32::WHITE, Some(true)));
             assert!(cut.starts_with("التالي") && cut.ends_with('…'), "{cut}");
         });
         out.textures_delta.clear();

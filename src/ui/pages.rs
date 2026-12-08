@@ -18,6 +18,45 @@ use crate::ytm::Scope;
 
 const CARD: f32 = 180.0;
 
+/// A row laid out from the side text starts on: the left, or the right when mirrored (#789).
+fn lead_layout(align: egui::Align) -> egui::Layout {
+    if widgets::mirrored() { egui::Layout::right_to_left(align) } else { egui::Layout::left_to_right(align) }
+}
+
+/// A row laid out from the other side: against the right edge, or the left when mirrored.
+fn trail_layout(align: egui::Align) -> egui::Layout {
+    if widgets::mirrored() { egui::Layout::left_to_right(align) } else { egui::Layout::right_to_left(align) }
+}
+
+/// A column whose rows start on the leading side; [`Ui::vertical`] when not mirrored. Rows
+/// in it (`ui.horizontal`) then run from the right too.
+fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    let align = if widgets::mirrored() { egui::Align::Max } else { egui::Align::Min };
+    ui.scope_builder(egui::UiBuilder::new().layout(egui::Layout::top_down(align)), add)
+}
+
+/// Text anchored at its leading side (left, or right when mirrored), centred on `y`.
+fn lead_align() -> Align2 {
+    if widgets::mirrored() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER }
+}
+
+/// A "›" that points the way things open: "‹" when mirrored. And a back chevron the other way.
+fn forward_chevron() -> char {
+    if widgets::mirrored() { icon::CHEVRON_LEFT } else { icon::CHEVRON_RIGHT }
+}
+
+fn back_chevron() -> char {
+    if widgets::mirrored() { icon::CHEVRON_RIGHT } else { icon::CHEVRON_LEFT }
+}
+
+/// [`widgets::linked_text`] with its leading edge at `x`: when mirrored it ends there,
+/// as wide as its text (up to `width`).
+#[allow(clippy::too_many_arguments)]
+fn linked_text_from(ui: &Ui, x: f32, y: f32, text: &str, links: &[Link], font: egui::FontId, color: Color32, width: f32, acts: &mut Vec<Action>) {
+    let w = if widgets::mirrored() { widgets::galley(ui, text, font.clone(), color, width).size().x.min(width) } else { width };
+    widgets::linked_text(ui, pos2(widgets::lead_start(x, w), y), text, links, font, color, width, acts);
+}
+
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
     let t = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - app.page_changed) / theme::secs(0.32)) as f32) };
@@ -48,17 +87,12 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
         ui.add_space(18.0 * (1.0 - t) + insets[0]);
-        match &page {
-            Page::Home => home(app, ui, now),
-            Page::Explore => explore(app, ui, now),
-            Page::Mood(p) => mood(app, ui, p, now),
-            Page::Search(q) => search(app, ui, q, now),
-            Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
-            Page::Artist(id) => artist(app, ui, id, now),
-            Page::Library(tab) => library(app, ui, *tab, now),
-            Page::Settings => {}
-            Page::Transfer => super::transfer::page(app, ui, now),
-            Page::Jam => super::jam::page(app, ui),
+        // Mirrored, the page's column runs from the right: its headings end there, and its
+        // rows of buttons start there.
+        if widgets::mirrored() && !matches!(page, Page::Transfer | Page::Jam) {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Max), |ui| page_body(app, ui, &page, now));
+        } else {
+            page_body(app, ui, &page, now);
         }
         ui.add_space(40.0 + insets[1]);
     });
@@ -79,6 +113,21 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                 app.backend.request(crate::backend::Req::HomeMore(token));
             }
         }
+    }
+}
+
+fn page_body(app: &mut App, ui: &mut Ui, page: &Page, now: f64) {
+    match page {
+        Page::Home => home(app, ui, now),
+        Page::Explore => explore(app, ui, now),
+        Page::Mood(p) => mood(app, ui, p, now),
+        Page::Search(q) => search(app, ui, q, now),
+        Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
+        Page::Artist(id) => artist(app, ui, id, now),
+        Page::Library(tab) => library(app, ui, *tab, now),
+        Page::Settings => {}
+        Page::Transfer => super::transfer::page(app, ui, now),
+        Page::Jam => super::jam::page(app, ui),
     }
 }
 
@@ -156,7 +205,7 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
             return;
         }
         ui.add_space(40.0);
-        ui.add(egui::Label::new(RichText::new(crate::tr!("nav-load-failed")).color(theme::text_dim())).wrap());
+        wrapped_label(ui, crate::tr!("nav-load-failed"), false);
         ui.add_space(12.0);
         if pill(ui, crate::tr!("ui-try-again"), None, false).clicked() {
             app.refresh();
@@ -164,6 +213,26 @@ fn placeholder(app: &mut App, ui: &mut Ui, now: f64, rows: usize, card: f32) {
     } else {
         widgets::skeleton(ui, now, rows, card);
     }
+}
+
+/// A dim line that wraps; `centered` in its column. Mirrored, its rows are in reading
+/// order, each from the right (or centered).
+fn wrapped_label(ui: &mut Ui, text: &str, centered: bool) {
+    if !widgets::mirrored() {
+        ui.add(egui::Label::new(RichText::new(text).color(theme::text_dim())).wrap());
+        return;
+    }
+    let font = egui::TextStyle::Body.resolve(ui.style());
+    if !centered {
+        widgets::note(ui, text, font, theme::text_dim());
+        return;
+    }
+    let w = ui.available_width();
+    let mut job = (*widgets::galley_wrapped_based(ui, text, font, theme::text_dim(), w, usize::MAX, widgets::ui_base()).job).clone();
+    job.halign = egui::Align::Center;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let (rect, _) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
+    ui.painter().galley(pos2(rect.center().x, rect.top()), g, theme::text_dim());
 }
 
 /// A page that couldn't load because YouTube Music can't be reached: a centered block
@@ -182,7 +251,7 @@ fn offline(app: &mut App, ui: &mut Ui) {
         let heading = if crate::proxy::in_use() { crate::tr!("nav-offline-proxy") } else { crate::tr!("nav-offline") };
         ui.label(RichText::new(heading).font(theme::bold(20.0)).color(theme::text()));
         ui.add_space(8.0);
-        ui.add(egui::Label::new(RichText::new(super::offline_text(false)).color(theme::text_dim())).wrap());
+        wrapped_label(ui, super::offline_text(false), true);
     });
     ui.add_space(20.0);
     let (retry, downloads) = (crate::tr!("ui-try-again"), LibTab::Downloads.label());
@@ -239,6 +308,9 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
 }
 
 fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
+    if shelf_scope(ui) {
+        return ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| release_card_row(ui, id, title, cards, acts, more)).inner;
+    }
     if cards.is_empty() {
         return false;
     }
@@ -253,11 +325,20 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
     }).1
 }
 
+/// A shelf on a mirrored page is laid out in a column of its own as on any other: the
+/// shelf mirrors itself, and its sideways scroll needs its content from the left.
+fn shelf_scope(ui: &Ui) -> bool {
+    widgets::mirrored() && ui.layout().prefer_right_to_left()
+}
+
 /// Songs laid out in columns of `rows`, scrolling sideways (Quick picks). Clicking a
 /// song starts its radio. Returns whether the arrows reached the end, where there can be
 /// `more` to bring in.
 #[allow(clippy::too_many_arguments)]
 fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, more: bool) -> bool {
+    if shelf_scope(ui) {
+        return ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| song_grid(ui, rows_ctx, liked, acts, id, title, strap, tracks, rows, more)).inner;
+    }
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, None, Some(shelf_arrows(ui, id, more))));
     let nudge = r as i32 - l as i32;
@@ -380,7 +461,8 @@ fn find_box_right(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &
 /// `busy`: it can't be sorted for now; `sorting`: because a sort of it is under way.
 #[allow(clippy::too_many_arguments)]
 fn find_tools(ui: &mut Ui, find: &mut ListFind, sel: &mut Selection, page: &Page, tracks: &[Track], saved: &[PlaylistSort], busy: bool, sorting: bool, acts: &mut Vec<Action>, right: bool) {
-    let layout = if right { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+    // Mirrored, "right" is the row's far end: its left edge.
+    let layout = if right { trail_layout(egui::Align::Center) } else { lead_layout(egui::Align::Center) };
     // A row of its own height: on a line of its own (under the page's buttons) the rest of
     // the page's height would be taken, with the row centred in it.
     ui.allocate_ui_with_layout(vec2(ui.available_width(), 38.0), layout, |ui| {
@@ -540,10 +622,10 @@ fn selection_bar(app: &mut App, ctx: &egui::Context, page: &Page, area: Rect) {
             egui::Frame::new()
                 .fill(theme::menu_fill_solid())
                 .corner_radius(ui.visuals().menu_corner_radius)
-                .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
+                .inner_margin(if widgets::mirrored() { egui::Margin { left: 10, right: 20, top: 8, bottom: 8 } } else { egui::Margin { left: 20, right: 10, top: 8, bottom: 8 } })
                 .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
                 .show(ui, |ui| {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.with_layout(lead_layout(egui::Align::Center), |ui| {
                         ui.spacing_mut().item_spacing.x = 8.0;
                         let count = if picked.is_empty() { crate::tr!("ui-select-songs").to_owned() } else { tr!("ui-selected-count", count = picked.len()) };
                         ui.label(RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
@@ -660,6 +742,9 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
 /// Cards scrolling sideways under a shelf's title.
 #[allow(clippy::too_many_arguments)]
 fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card]) {
+    if shelf_scope(ui) {
+        return ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| cards_shelf(ui, liked, acts, id, title, strap, thumb, cards)).inner;
+    }
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false))));
     let nudge = r as i32 - l as i32;
@@ -778,11 +863,13 @@ fn mood_button(ui: &mut Ui, m: &crate::ytm::Mood, w: f32) -> egui::Response {
     let p = ui.painter();
     p.rect_filled(rect, radius, theme::glass(0.08 + 0.06 * h));
     let [_, r, g, b] = m.color.to_be_bytes();
-    let stripe = Rect::from_min_size(rect.min, vec2(6.0, rect.height()));
-    p.rect_filled(stripe, egui::CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 }, Color32::from_rgb(r, g, b));
+    // Down the leading edge: the right when mirrored.
+    let stripe = Rect::from_min_size(pos2(widgets::lead_start(widgets::lead_x(rect, 0.0), 6.0), rect.top()), vec2(6.0, rect.height()));
+    let corners = if widgets::mirrored() { egui::CornerRadius { ne: radius, se: radius, nw: 0, sw: 0 } } else { egui::CornerRadius { nw: radius, sw: radius, ne: 0, se: 0 } };
+    p.rect_filled(stripe, corners, Color32::from_rgb(r, g, b));
     let font = theme::semibold(14.5);
     let y = rect.center().y - ui.fonts_mut(|f| f.row_height(&font)) / 2.0;
-    widgets::text_at(ui, pos2(rect.left() + 20.0, y), title, font, theme::text(), w - 28.0);
+    widgets::text_from(ui, widgets::lead_x(rect, 20.0), y, title, font, theme::text(), w - 28.0);
     resp
 }
 
@@ -882,7 +969,7 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
     };
     let mut songs = |ui: &mut Ui, acts: &mut Vec<Action>| {
-        ui.vertical(|ui| {
+        column(ui, |ui| {
             ui.horizontal(|ui| {
                 // The pill's height from the start, so the heading is centred beside it.
                 if !pick && !tracks.is_empty() {
@@ -1011,7 +1098,7 @@ fn search_play(t: &Track, pick: bool, current: &widgets::PlayingSong) -> Action 
 }
 
 fn show_all_pill(ui: &mut Ui) -> bool {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| pill(ui, crate::tr!("nav-show-all"), None, false).clicked()).inner
+    ui.with_layout(trail_layout(egui::Align::Center), |ui| pill(ui, crate::tr!("nav-show-all"), None, false).clicked()).inner
 }
 
 /// A search section's heading, with Show all at its end when there's more than it shows.
@@ -1046,7 +1133,7 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         ui.set_min_height(38.0);
-        if widgets::icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked() {
+        if widgets::icon_button(ui, back_chevron(), 20.0, crate::tr!("nav-back"), false).clicked() {
             close = true;
         }
         ui.label(RichText::new(title).font(theme::bold(24.0)));
@@ -1144,7 +1231,7 @@ const SONGS_MIN_W: f32 = 320.0;
 
 /// `pick`: choosing a transfer match, so clicking a song picks it.
 fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Action>) {
-    ui.vertical(|ui| {
+    column(ui, |ui| {
         ui.label(RichText::new(crate::tr!("nav-top-result")).font(theme::bold(24.0)));
         ui.add_space(8.0);
         // Narrower in a window too narrow for it.
@@ -1153,14 +1240,15 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), widgets::pointer_on(&resp), 0.2);
         ui.painter().rect_filled(rect, theme::corner(14.0), theme::glass(0.07 + 0.05 * h));
-        let img = Rect::from_min_size(rect.min + vec2(20.0, 20.0), Vec2::splat(110.0));
+        // The picture and the text from the leading side, the play button at the other.
+        let x = widgets::lead_x(rect, 20.0);
+        let img = Rect::from_min_size(pos2(widgets::lead_start(x, 110.0), rect.top() + 20.0), Vec2::splat(110.0));
         paint_cover(ui, img, &c.thumbs, if c.round { 55.0 } else { theme::card_radius() }, 1.0);
-        let x = rect.left() + 20.0;
-        widgets::text_at(ui, pos2(x, img.bottom() + 16.0), &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
+        widgets::text_from(ui, x, img.bottom() + 16.0, &c.title, theme::bold(26.0), theme::text(), rect.width() - 40.0);
         // The subtitle stops short of the play button, which sits on its line.
-        widgets::linked_text(ui, pos2(x, img.bottom() + 52.0), &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 20.0 - 82.0, acts);
+        linked_text_from(ui, x, img.bottom() + 52.0, &c.subtitle, &c.links, theme::regular(14.0), theme::text_dim(), rect.width() - 20.0 - 82.0, acts);
         // Floating play button
-        let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
+        let pc = pos2(widgets::trail_x(rect, 44.0), rect.bottom() - 44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));
         let active = widgets::active_state(ui, &c.target);
         let playing = active == Some(true);
@@ -1263,17 +1351,17 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
         }
         ui.add_space(26.0);
-        ui.vertical(|ui| {
+        column(ui, |ui| {
             let full = ui.available_width();
             ui.add_space(24.0);
-            ui.vertical(|ui| {
+            column(ui, |ui| {
                 ui.set_max_width(full.min(760.0));
                 let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
                 ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
                 ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
-                widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
+                linked_text_from(ui, widgets::lead_x(r, 0.0), r.top(), &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
                 let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
                 if total > 0 {
                     ui.label(
@@ -1301,7 +1389,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             let (selection, find) = (&mut app.selection, &mut app.find);
             ui.horizontal(|ui| {
                 let width = if beside { full - tools_w - 16.0 } else { full };
-                ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
+                ui.allocate_ui_with_layout(vec2(width, 38.0), lead_layout(egui::Align::Center).with_main_wrap(true), |ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
                     play_pill(ui, acts, &target, tracks, find, page);
@@ -1449,7 +1537,8 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
     let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
     let p = ui.painter();
     p.rect_filled(rect, theme::corner(10.0), theme::glass(0.04));
-    let img = Rect::from_min_size(rect.min + vec2(10.0, 10.0), Vec2::splat(44.0));
+    // Cover at the leading side, the cancel button at the other.
+    let img = Rect::from_min_size(pos2(widgets::lead_start(widgets::lead_x(rect, 10.0), 44.0), rect.top() + 10.0), Vec2::splat(44.0));
     if r.title.is_empty() {
         p.rect_filled(img, theme::thumb_radius(), theme::glass_panel(0.07));
         widgets::icon_at(ui, img.center(), icon::DOWNLOAD, 20.0, theme::text_dim());
@@ -1457,17 +1546,18 @@ fn download_run(ui: &mut Ui, r: &crate::backend::DownloadRun, thumbs: &[crate::m
         paint_cover(ui, img, thumbs, theme::thumb_radius(), 1.0);
         widgets::download_veil(ui, img, theme::thumb_radius(), &r.key);
     }
-    let close = Rect::from_center_size(pos2(rect.right() - 26.0, rect.center().y), Vec2::splat(32.0));
-    let x = img.right() + 14.0;
-    let w = close.left() - 14.0 - x;
+    let close = Rect::from_center_size(pos2(widgets::trail_x(rect, 26.0), rect.center().y), Vec2::splat(32.0));
+    let x = widgets::lead_x(rect, 10.0 + 44.0 + 14.0);
+    let w = (widgets::trail_x(rect, 26.0 + 16.0 + 14.0) - x).abs();
     let title = if r.title.is_empty() { crate::tr!("ui-selected-songs") } else { &r.title };
-    widgets::text_at(ui, pos2(x, rect.top() + 11.0), title, theme::semibold(14.0), theme::text(), w);
-    widgets::text_at(ui, pos2(x, rect.top() + 30.0), &if r.cancelled { crate::tr!("ui-stopping").to_owned() } else { tr!("ui-download-count-progress", done = r.done, total = r.total) }, theme::regular(12.5), theme::text_dim(), w);
-    let bar = Rect::from_min_size(pos2(x, rect.bottom() - 12.0), vec2(w, 3.0));
+    widgets::text_from(ui, x, rect.top() + 11.0, title, theme::semibold(14.0), theme::text(), w);
+    widgets::text_from(ui, x, rect.top() + 30.0, &if r.cancelled { crate::tr!("ui-stopping").to_owned() } else { tr!("ui-download-count-progress", done = r.done, total = r.total) }, theme::regular(12.5), theme::text_dim(), w);
+    let bar = Rect::from_min_size(pos2(widgets::lead_start(x, w), rect.bottom() - 12.0), vec2(w, 3.0));
     let f = theme::anim(ui.ctx(), ("download-run-bar", &r.key), r.done as f32 / r.total.max(1) as f32, 0.4);
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     p.rect_filled(bar, 1.5, theme::glass(0.1));
-    p.rect_filled(Rect::from_min_size(bar.min, vec2(w * f, bar.height())), 1.5, accent);
+    // It fills from the leading side.
+    p.rect_filled(Rect::from_min_size(pos2(widgets::lead_start(x, w * f), bar.top()), vec2(w * f, bar.height())), 1.5, accent);
     if r.cancelled {
         return false;
     }
@@ -1537,9 +1627,23 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if scrim > 0.002 {
         super::shell::picture_wash(ui.painter(), hero, egui::CornerRadius::same(theme::corner(14.0) as u8), theme::corner(14.0), egui::Rangef::new(base.y - 210.0, base.y - 110.0), 0.0, scrim);
     }
-    ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
-    if let Some(s) = a.subscribers {
-        ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s))), theme::regular(14.0), theme::text_dim());
+    let subscribers = a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s))));
+    if widgets::mirrored() {
+        // From the banner's right, in reading order.
+        let x = widgets::lead_x(hero, 28.0);
+        let line = |bottom: f32, text: &str, font: egui::FontId, color: Color32| {
+            let g = widgets::galley(ui, text, font, color, f32::INFINITY);
+            ui.painter().galley(pos2(x - g.size().x, bottom - g.size().y), g, color);
+        };
+        line(base.y - 44.0, &a.name, theme::bold(58.0), Color32::WHITE);
+        if let Some(s) = &subscribers {
+            line(base.y - 18.0, s, theme::regular(14.0), theme::text_dim());
+        }
+    } else {
+        ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
+        if let Some(s) = subscribers {
+            ui.painter().text(base - vec2(0.0, 18.0), Align2::LEFT_BOTTOM, s, theme::regular(14.0), theme::text_dim());
+        }
     }
     ui.add_space(18.0);
     ui.horizontal(|ui| {
@@ -1564,7 +1668,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         ui.horizontal(|ui| {
             ui.label(RichText::new(if uploaded { crate::tr!("nav-songs") } else { crate::tr!("nav-top-songs") }).font(theme::bold(24.0)).color(theme::text()));
             if let Some(pl) = &a.top_playlist {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(trail_layout(egui::Align::Center), |ui| {
                     if pill(ui, crate::tr!("nav-show-all"), None, false).clicked() {
                         acts.push(Action::Open(Target::Playlist(pl.clone())));
                     }
@@ -1581,7 +1685,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             let shown = top.len().min(8);
             ui.columns(2, |c| {
                 for (i, t) in top.iter().enumerate().take(shown) {
-                    c[i % 2].push_id(i, |ui| {
+                    c[if widgets::mirrored() { 1 - i % 2 } else { i % 2 }].push_id(i, |ui| {
                         row_drag::grip(ui, drag, list, i, t);
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
                         if track_row(ui, t, &o, acts).clicked() {
@@ -1866,7 +1970,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                     app.actions.push(Action::NewPlaylist(Vec::new()));
                 }
                 if !cards.is_empty() {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
+                    ui.with_layout(trail_layout(egui::Align::Center), |ui| sort_pill(ui, &mut app.find, page));
                 }
             });
             ui.add_space(14.0);
@@ -2164,15 +2268,20 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
                 }
             }
         } else {
-            let nav = sheet.with_max_x(sheet.left() + SETTINGS_NAV);
-            let rr = egui::CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 };
+            // The categories down the leading side: the right when mirrored.
+            let mirrored = widgets::mirrored();
+            let (nav, rr, edge) = if mirrored {
+                (sheet.with_min_x(sheet.right() - SETTINGS_NAV), egui::CornerRadius { ne: radius.ne, se: radius.se, nw: 0, sw: 0 }, sheet.right() - SETTINGS_NAV)
+            } else {
+                (sheet.with_max_x(sheet.left() + SETTINGS_NAV), egui::CornerRadius { nw: radius.nw, sw: radius.sw, ne: 0, se: 0 }, sheet.left() + SETTINGS_NAV)
+            };
             ui.painter().rect_filled(nav, rr, theme::glass(0.03));
-            ui.painter().vline(nav.right(), nav.y_range(), line);
+            ui.painter().vline(edge, nav.y_range(), line);
             let mut side = ui.new_child(egui::UiBuilder::new().max_rect(nav.shrink2(vec2(12.0, 14.0))).layout(egui::Layout::top_down(egui::Align::Min)));
             settings_search(app, &mut side);
             side.add_space(6.0);
             settings_nav(app, &mut side, false);
-            let main = sheet.with_min_x(nav.right() + 1.0);
+            let main = if mirrored { sheet.with_max_x(edge - 1.0) } else { sheet.with_min_x(edge + 1.0) };
             settings_header(app, ui, Rect::from_min_size(main.min, vec2(main.width(), SETTINGS_HEAD)), false);
             ui.painter().hline(main.x_range(), main.top() + SETTINGS_HEAD, line);
             settings_body(app, ui, main.with_min_y(main.top() + SETTINGS_HEAD + 1.0));
@@ -2187,15 +2296,17 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
 /// Above what's on show: where it is, and what closes it. A restart that settings changed
 /// here are waiting on is a button in it, so nothing on the page moves for it.
 fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
-    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(vec2(if narrow { 10.0 } else { 24.0 }, 0.0))).layout(lead_layout(egui::Align::Center)));
     let page = if filtering() { tr!("settings-search-results") } else { app.settings_tab.label() };
     if !narrow {
         row.label(RichText::new(tr!("settings-title")).font(theme::regular(14.5)).color(theme::text_dim()));
-        widgets::icon_at(&row, pos2(row.cursor().left() + 11.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_faint());
+        // Mirrored, the row's cursor runs leftward from its right side.
+        let at = if widgets::mirrored() { row.cursor().right() - 11.0 } else { row.cursor().left() + 11.0 };
+        widgets::icon_at(&row, pos2(at, rect.center().y), forward_chevron(), 14.0, theme::text_faint());
         row.add_space(22.0);
         row.label(RichText::new(page).font(theme::semibold(14.5)).color(theme::text()));
     } else if app.settings_page && !filtering() {
-        if widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
+        if widgets::icon_button(&mut row, back_chevron(), 18.0, crate::tr!("nav-back"), false).clicked() {
             app.settings_page = false;
         }
         row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
@@ -2203,7 +2314,7 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
         row.add_space(6.0);
         row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
     }
-    row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    row.with_layout(trail_layout(egui::Align::Center), |ui| {
         if widgets::icon_button(ui, icon::X, 16.0, crate::tr!("ui-close"), false).clicked() {
             app.settings_open = false;
         }
@@ -2266,7 +2377,7 @@ fn settings_body(app: &mut App, ui: &mut Ui, rect: Rect) {
     if let Some(y) = super::dev_var("YTM_SCROLL").and_then(|v| v.parse::<f32>().ok()) {
         area = area.vertical_scroll_offset(y);
     }
-    let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut column = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::top_down(if widgets::mirrored() { egui::Align::Max } else { egui::Align::Min })));
     column.set_clip_rect(rect.intersect(ui.clip_rect()));
     area.show_viewport(&mut column, |ui, viewport| {
         let w = ui.available_width();
@@ -2408,7 +2519,12 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
         ui.spacing_mut().item_spacing.y = 2.0;
         for (i, (group, tabs)) in SettingsTab::groups().into_iter().enumerate() {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), if i == 0 { 24.0 } else { 34.0 }), Sense::hover());
-            ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
+            if widgets::mirrored() {
+                let g = widgets::galley(ui, group, theme::semibold(12.0), theme::text_faint(), f32::INFINITY);
+                ui.painter().galley(pos2(widgets::lead_x(rect, 10.0) - g.size().x, rect.bottom() - 7.0 - g.size().y), g, theme::text_faint());
+            } else {
+                ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, group, theme::semibold(12.0), theme::text_faint());
+            }
             for &tab in tabs {
                 let selected = !chevrons && !filtering() && tab == app.settings_tab;
                 if settings_nav_row(ui, tab, selected, chevrons, accent).clicked() {
@@ -2436,10 +2552,10 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
         ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + 0.09 * s));
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
-    tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
-    ui.painter().galley(pos2(rect.left() + 40.0, rect.center().y - text.size().y / 2.0), text, color);
+    tab.paint_icon(ui, pos2(widgets::lead_x(rect, 20.0), rect.center().y), 16.0, theme::lerp_color(color, accent, s));
+    ui.painter().galley(pos2(widgets::lead_start(widgets::lead_x(rect, 40.0), text.size().x), rect.center().y - text.size().y / 2.0), text, color);
     if chevron {
-        widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHEVRON_RIGHT, 15.0, theme::text_faint());
+        widgets::icon_at(ui, pos2(widgets::trail_x(rect, 16.0), rect.center().y), forward_chevron(), 15.0, theme::text_faint());
     }
     resp
 }
@@ -2448,10 +2564,13 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
     let (rect, field) = ui.allocate_exact_size(vec2(ui.available_width(), SETTINGS_SEARCH_H), Sense::click());
     let field = field.on_hover_cursor(egui::CursorIcon::Text);
     ui.painter().rect_filled(rect, theme::corner(9.0), theme::glass(0.07));
-    widgets::icon_at(ui, pos2(rect.left() + 16.0, rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
+    // The magnifier at the leading side, the clear button or "/" at the other.
+    let mirrored = widgets::mirrored();
+    widgets::icon_at(ui, pos2(widgets::lead_x(rect, 16.0), rect.center().y), icon::SEARCH, 14.0, theme::text_dim());
     let clearable = !app.settings_query.is_empty();
-    let end = rect.right() - if clearable { 32.0 } else { 34.0 };
-    let inner = Rect::from_min_max(pos2(rect.left() + 31.0, rect.top() + 3.0), pos2(end, rect.bottom() - 3.0));
+    let end = widgets::trail_x(rect, if clearable { 32.0 } else { 34.0 });
+    let start = widgets::lead_x(rect, 31.0);
+    let inner = Rect::from_min_max(pos2(start.min(end), rect.top() + 3.0), pos2(start.max(end), rect.bottom() - 3.0));
     let hint = tr!("settings-search-box");
     let edit = ui.put(
         inner,
@@ -2460,11 +2579,11 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
             .hint_text(widgets::ui_text(hint, egui::TextStyle::Body.resolve(ui.style()), theme::text_faint()))
             .font(theme::regular(13.5))
             .frame(egui::Frame::NONE)
-            .align(Align2::LEFT_CENTER)
+            .align(if mirrored { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER })
             .desired_width(inner.width()),
     ).accessible_name(hint);
     if clearable {
-        let x = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), Vec2::splat(24.0));
+        let x = Rect::from_center_size(pos2(widgets::trail_x(rect, 17.0), rect.center().y), Vec2::splat(24.0));
         let resp = named(ui.interact(x, ui.scope_id().with("settings-clear"), Sense::click()), tr!("settings-clear")).on_hover_cursor(egui::CursorIcon::PointingHand);
         let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
         if h > 0.0 {
@@ -2477,7 +2596,7 @@ fn settings_search(app: &mut App, ui: &mut Ui) {
         }
     } else if !edit.has_focus() {
         // `/` goes to the search box, as on the web.
-        let key = Rect::from_center_size(pos2(rect.right() - 17.0, rect.center().y), vec2(18.0, 18.0));
+        let key = Rect::from_center_size(pos2(widgets::trail_x(rect, 17.0), rect.center().y), vec2(18.0, 18.0));
         ui.painter().rect_stroke(key, theme::corner(4.0), egui::Stroke::new(1.0, theme::glass(0.16)), egui::StrokeKind::Inside);
         ui.painter().text(key.center(), Align2::CENTER_CENTER, "/", theme::semibold(11.0), theme::text_faint());
     }
@@ -3107,7 +3226,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
-            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(lead_layout(egui::Align::Center)));
             let mut enabled = on;
             let toggle = toggle(&mut row, &mut enabled, p.name());
             let toggle = if p.is_netease() {
@@ -3129,7 +3248,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             };
             row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));
             row.label(egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim()));
-            row.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            row.with_layout(trail_layout(egui::Align::Center), |ui| {
                 if ui.add_enabled(i + 1 < n, egui::Button::new("↓").min_size(vec2(28.0, 24.0))).on_hover_text(tr!("settings-lower")).clicked() {
                     swap = Some((i, i + 1));
                 }
@@ -3922,8 +4041,8 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
             ui.add_space(12.0);
             let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::click());
             let resp = widgets::named(resp, tr!("settings-whats-new")).on_hover_cursor(egui::CursorIcon::PointingHand);
-            widgets::icon_at(ui, pos2(rect.left() + 8.0, rect.center().y), if open { icon::CHEVRON_DOWN } else { icon::CHEVRON_RIGHT }, 16.0, theme::text());
-            ui.painter().text(pos2(rect.left() + 24.0, rect.center().y), Align2::LEFT_CENTER, tr!("settings-whats-new-in", version = notes_v.to_string()), theme::semibold(14.0), theme::text());
+            widgets::icon_at(ui, pos2(widgets::lead_x(rect, 8.0), rect.center().y), if open { icon::CHEVRON_DOWN } else { forward_chevron() }, 16.0, theme::text());
+            ui.painter().text(pos2(widgets::lead_x(rect, 24.0), rect.center().y), lead_align(), tr!("settings-whats-new-in", version = notes_v.to_string()), theme::semibold(14.0), theme::text());
             if resp.clicked() {
                 open = !open;
                 ui.data_mut(|d| d.insert_temp(id, open));
@@ -3985,6 +4104,23 @@ fn settings_shortcuts(ui: &mut Ui) {
                 divider(ui);
             }
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+            if widgets::mirrored() {
+                // What it does on the right; the keys on the left, still read left to right.
+                let g = widgets::galley(ui, what, theme::regular(14.0), theme::text(), f32::INFINITY);
+                ui.painter().galley(pos2(rect.right() - g.size().x, rect.center().y - g.size().y / 2.0), g, theme::text());
+                let plus_w = ui.painter().layout_no_wrap("+".to_owned(), theme::regular(13.0), theme::text_dim()).size().x;
+                let caps: f32 = combo.iter().map(|k| (widgets::galley(ui, k, theme::semibold(12.5), theme::text(), 200.0).size().x + 18.0).max(30.0)).sum();
+                let combo_w = caps + combo.len().saturating_sub(1) as f32 * (plus_w + 12.0);
+                let mut x = rect.left() + combo_w;
+                for (j, k) in combo.iter().enumerate().rev() {
+                    x = keycap(ui, pos2(x, rect.center().y), k) - 6.0;
+                    if j > 0 {
+                        let plus = ui.painter().text(pos2(x, rect.center().y), Align2::RIGHT_CENTER, "+", theme::regular(13.0), theme::text_dim());
+                        x = plus.left() - 6.0;
+                    }
+                }
+                continue;
+            }
             ui.painter().text(pos2(rect.left(), rect.center().y), Align2::LEFT_CENTER, *what, theme::regular(14.0), theme::text());
             let mut x = rect.right();
             for (j, k) in combo.iter().enumerate().rev() {
@@ -4249,7 +4385,8 @@ fn app_icon_tile(ui: &mut Ui, v: &crate::appicon::Variant, w: f32, selected: boo
 /// The chosen icon on a dark taskbar, as a running app (24 px) and in the tray (16 px).
 fn icon_preview(ui: &mut Ui, v: &crate::appicon::Variant) {
     let (rect, _) = ui.allocate_exact_size(vec2(236.0, 48.0), Sense::hover());
-    let rect = Rect::from_min_size(pos2(ui.max_rect().right() - 236.0, rect.top()), rect.size());
+    // A taskbar's picture: as it's laid out on screen, at the row's far end.
+    let rect = if widgets::mirrored() { rect } else { Rect::from_min_size(pos2(ui.max_rect().right() - 236.0, rect.top()), rect.size()) };
     let painter = ui.painter();
     painter.rect(rect, 10.0, Color32::from_rgb(28, 28, 28), egui::Stroke::new(1.0, Color32::from_white_alpha(18)), egui::StrokeKind::Inside);
     let mut x = rect.left() + 12.0;
@@ -4432,9 +4569,9 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
             if let Some(note) = note {
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 30.0), Sense::hover());
                 if looking {
-                    spinner(ui, pos2(r.left() + 20.0, r.center().y), 5.0, theme::text_faint());
+                    spinner(ui, pos2(widgets::lead_x(r, 20.0), r.center().y), 5.0, theme::text_faint());
                 }
-                widgets::text_at(ui, pos2(r.left() + 38.0, r.center().y - 8.0), note, theme::regular(13.0), theme::text_faint(), r.width() - 50.0);
+                widgets::text_from(ui, widgets::lead_x(r, 38.0), r.center().y - 8.0, note, theme::regular(13.0), theme::text_faint(), r.width() - 50.0);
             }
         });
     });
@@ -4472,16 +4609,24 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
     }
     let kind = r.best();
     let y = rect.top() + 17.0;
-    let x = rect.left() + 38.0;
-    widgets::icon_at(ui, pos2(rect.left() + 20.0, y), kind.icon(), 15.0, theme::text_dim());
+    // The icon and name from the leading side; the kind and the check at the other.
+    let x = widgets::lead_x(rect, 38.0);
+    widgets::icon_at(ui, pos2(widgets::lead_x(rect, 20.0), y), kind.icon(), 15.0, theme::text_dim());
     let label = ui.painter().layout_no_wrap(kind.label().to_owned(), theme::regular(12.0), theme::text_faint());
+    let label_w = label.size().x;
     // At the edge, leaving room for the check only on the row that has it.
-    let label_x = rect.right() - if selected { 36.0 } else { 12.0 } - label.size().x;
+    let label_end = widgets::trail_x(rect, if selected { 36.0 } else { 12.0 });
+    let label_x = if widgets::mirrored() { label_end } else { label_end - label_w };
     ui.painter().galley(pos2(label_x, y - label.size().y / 2.0), label, theme::text_faint());
     let font = if selected { theme::semibold(14.0) } else { theme::regular(14.0) };
-    widgets::text_at_elided(ui, pos2(x, y - 9.0), &r.name, font, theme::text(), label_x - 10.0 - x);
+    let name_w = (label_end - x).abs() - label_w - 10.0;
+    if widgets::mirrored() {
+        widgets::text_from(ui, x, y - 9.0, &r.name, font, theme::text(), name_w);
+    } else {
+        widgets::text_at_elided(ui, pos2(x, y - 9.0), &r.name, font, theme::text(), label_x - 10.0 - x);
+    }
     if selected {
-        let mark = pos2(rect.right() - 16.0, y);
+        let mark = pos2(widgets::trail_x(rect, 16.0), y);
         if *state == RemoteState::Connecting {
             spinner(ui, mark, 6.0, theme::text());
         } else {
@@ -4489,7 +4634,11 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
         }
     }
     if let Some(why) = why {
-        widgets::text_at_elided(ui, pos2(x, y + 10.0), why, theme::regular(12.0), theme::text_dim(), rect.right() - 16.0 - x);
+        if widgets::mirrored() {
+            widgets::text_from(ui, x, y + 10.0, why, theme::regular(12.0), theme::text_dim(), rect.width() - 16.0 - 38.0);
+        } else {
+            widgets::text_at_elided(ui, pos2(x, y + 10.0), why, theme::regular(12.0), theme::text_dim(), rect.right() - 16.0 - x);
+        }
     }
     resp
 }
@@ -4499,8 +4648,16 @@ fn speaker_row(ui: &mut Ui, r: &crate::destination::Receiver, selected: bool, st
 fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<&str>) -> egui::Response {
     // The label and hint wrap: in some languages they don't fit on one line beside the switch.
     let w = ui.available_width();
-    let label_g = ui.painter().layout(label.to_owned(), theme::regular(14.0), theme::text(), w - 89.0);
-    let hint_g = hint.map(|h| ui.painter().layout(h.to_owned(), theme::regular(12.0), theme::text_faint(), w - 50.0));
+    // Mirrored, in reading order from the right.
+    let layout = |text: &str, font: egui::FontId, color: Color32, width: f32| {
+        if widgets::mirrored() {
+            widgets::galley_wrapped_based(ui, text, font, color, width, usize::MAX, widgets::ui_base())
+        } else {
+            ui.painter().layout(text.to_owned(), font, color, width)
+        }
+    };
+    let label_g = layout(label, theme::regular(14.0), theme::text(), w - 89.0);
+    let hint_g = hint.map(|h| layout(h, theme::regular(12.0), theme::text_faint(), w - 50.0));
     let height = 16.0 + label_g.size().y + hint_g.as_ref().map_or(0.0, |g| 1.0 + g.size().y);
     let (rect, resp) = ui.allocate_exact_size(vec2(w, height.max(34.0)), Sense::click());
     let mut resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -4515,16 +4672,24 @@ fn switch_row(ui: &mut Ui, mark: char, on: &mut bool, label: &str, hint: Option<
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), value, 0.16);
-    let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.top() + 17.0), vec2(32.0, 18.0));
+    // The icon and text from the leading side, the switch at the other.
+    let track = Rect::from_center_size(pos2(widgets::trail_x(rect, 27.0), rect.top() + 17.0), vec2(32.0, 18.0));
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    ui.painter().circle_filled(pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y), 7.0, Color32::WHITE);
-    let x = rect.left() + 38.0;
-    widgets::icon_at(ui, pos2(rect.left() + 20.0, rect.top() + 17.0), mark, 15.0, theme::text_dim());
+    ui.painter().circle_filled(pos2(egui::lerp(widgets::lead_x(track, 9.0)..=widgets::trail_x(track, 9.0), t), track.center().y), 7.0, Color32::WHITE);
+    let x = widgets::lead_x(rect, 38.0);
+    widgets::icon_at(ui, pos2(widgets::lead_x(rect, 20.0), rect.top() + 17.0), mark, 15.0, theme::text_dim());
     let label_h = label_g.size().y;
-    ui.painter().galley(pos2(x, rect.top() + 8.0), label_g, theme::text());
-    if let Some(g) = hint_g {
-        ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
+    if widgets::mirrored() {
+        galley_ending(ui, pos2(x, rect.top() + 8.0), &label_g, theme::text(), label);
+        if let (Some(g), Some(full)) = (hint_g, hint) {
+            galley_ending(ui, pos2(x, rect.top() + 9.0 + label_h), &g, theme::text_faint(), full);
+        }
+    } else {
+        ui.painter().galley(pos2(x, rect.top() + 8.0), label_g, theme::text());
+        if let Some(g) = hint_g {
+            ui.painter().galley(pos2(x, rect.top() + 9.0 + label_h), g, theme::text_faint());
+        }
     }
     resp
 }
@@ -4804,9 +4969,9 @@ pub(super) fn dropdown_button(ui: &mut Ui, value: &str, width: f32, name: &str) 
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
     ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 + 0.05 * h));
-    widgets::text_at(ui, pos2(rect.left() + 14.0, rect.center().y - 9.0), value, theme::regular(14.0), theme::text(), rect.width() - 44.0);
+    widgets::text_from(ui, widgets::lead_x(rect, 14.0), rect.center().y - 9.0, value, theme::regular(14.0), theme::text(), rect.width() - 44.0);
     let glyph = if open { theme::icon::CHEVRON_UP } else { theme::icon::CHEVRON_DOWN };
-    widgets::icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), glyph, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
+    widgets::icon_at(ui, pos2(widgets::trail_x(rect, 18.0), rect.center().y), glyph, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
     resp
 }
 
@@ -4841,14 +5006,15 @@ fn option_row_marked(ui: &mut Ui, label: &str, mark: Option<char>, selected: boo
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * selected as u8 as f32 + 0.08 * h));
     }
     let font = if selected { theme::semibold(14.0) } else { theme::regular(14.0) };
-    let mut x = rect.left() + 12.0;
+    // From the leading side; the check at the other.
+    let mut d = 12.0;
     if let Some(m) = mark {
-        widgets::icon_at(ui, pos2(x + 8.0, rect.center().y), m, 15.0, theme::text_dim());
-        x += 26.0;
+        widgets::icon_at(ui, pos2(widgets::lead_x(rect, d + 8.0), rect.center().y), m, 15.0, theme::text_dim());
+        d += 26.0;
     }
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, font, theme::text(), rect.right() - 32.0 - x);
+    widgets::text_from(ui, widgets::lead_x(rect, d), rect.center().y - 9.0, label, font, theme::text(), rect.width() - 32.0 - d);
     if selected {
-        widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), theme::icon::CHECK, 15.0, theme::text());
+        widgets::icon_at(ui, pos2(widgets::trail_x(rect, 16.0), rect.center().y), theme::icon::CHECK, 15.0, theme::text());
     }
     resp
 }
@@ -4875,6 +5041,19 @@ pub(super) fn section_label(ui: &mut Ui, title: &str, value: Option<&str>) {
 }
 
 fn section_heading(ui: &Ui, rect: Rect, title: &str, value: Option<&str>) {
+    if widgets::mirrored() {
+        // The title from the right, in reading order; the value at the left.
+        let row = |text: &str, font: egui::FontId, color: Color32, x: f32, lead: bool| {
+            let g = widgets::galley(ui, text, font, color, f32::INFINITY);
+            let left = if lead { x - g.size().x } else { x };
+            ui.painter().galley(pos2(left, rect.center().y - g.size().y / 2.0), g, color);
+        };
+        row(title, theme::bold(17.0), theme::text(), rect.right() - 2.0, true);
+        if let Some(v) = value {
+            row(v, theme::semibold(13.0), theme::text_dim(), rect.left() + 2.0, false);
+        }
+        return;
+    }
     ui.painter().text(pos2(rect.left() + 2.0, rect.center().y), Align2::LEFT_CENTER, title, theme::bold(17.0), theme::text());
     if let Some(v) = value {
         ui.painter().text(pos2(rect.right() - 2.0, rect.center().y), Align2::RIGHT_CENTER, v, theme::semibold(13.0), theme::text_dim());
@@ -4925,7 +5104,7 @@ pub(super) fn settings_section(ui: &mut Ui, title: &str, value: Option<&str>, no
     // In a child, for whether it had anything to show to decide if it takes up room.
     const HEADING: f32 = 60.0;
     let area = ui.available_rect_before_wrap();
-    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("settings-section", title)).max_rect(area).layout(egui::Layout::top_down(egui::Align::Min)));
+    let mut child = ui.new_child(egui::UiBuilder::new().id_salt(("settings-section", title)).max_rect(area).layout(egui::Layout::top_down(if widgets::mirrored() { egui::Align::Max } else { egui::Align::Min })));
     child.add_space(HEADING);
     let mut card = settings_frame().begin(&mut child);
     let w = card.content_ui.available_width();
@@ -4970,16 +5149,27 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
     let (rect, row) = ui.allocate_exact_size(vec2(w, h), Sense::hover());
     let fade = if ui.is_enabled() { 1.0 } else { 0.45 };
     let top = rect.center().y - text_h / 2.0;
-    // In a right-to-left language, the text starts at the right of its column.
-    let x = |g: &egui::Galley| if base.is_some() { rect.left() + text_w - g.size().x } else { rect.left() };
-    let title_pos = pos2(x(&title_g), top);
-    widgets::galley_tipped(ui, title_pos, title_g.clone(), theme::with_alpha(theme::text(), fade), title);
-    if let (Some(d), Some(g)) = (desc, desc_g) {
-        let desc_pos = pos2(x(&g), top + title_g.size().y + 3.0);
-        widgets::galley_tipped(ui, desc_pos, g, theme::with_alpha(theme::text_dim(), fade), d);
+    let mirrored = widgets::mirrored();
+    if mirrored {
+        // The text on the right, every row of it ending there; the control on the left.
+        galley_ending(ui, pos2(rect.right(), top), &title_g, theme::with_alpha(theme::text(), fade), title);
+        if let (Some(d), Some(g)) = (desc, &desc_g) {
+            galley_ending(ui, pos2(rect.right(), top + title_g.size().y + 3.0), g, theme::with_alpha(theme::text_dim(), fade), d);
+        }
+    } else {
+        let title_pos = pos2(rect.left(), top);
+        widgets::galley_tipped(ui, title_pos, title_g.clone(), theme::with_alpha(theme::text(), fade), title);
+        if let (Some(d), Some(g)) = (desc, desc_g) {
+            let desc_pos = pos2(rect.left(), top + title_g.size().y + 3.0);
+            widgets::galley_tipped(ui, desc_pos, g, theme::with_alpha(theme::text_dim(), fade), d);
+        }
     }
-    let ctl = Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max);
-    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    let ctl = if mirrored {
+        Rect::from_min_max(rect.min, pos2(rect.right() - text_w - 20.0, rect.bottom()))
+    } else {
+        Rect::from_min_max(pos2(rect.left() + text_w + 20.0, rect.top()), rect.max)
+    };
+    let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(ctl).layout(trail_layout(egui::Align::Center)));
     control(&mut cui);
     let used = cui.min_rect().width();
     if used > control_w + 0.5 {
@@ -4987,6 +5177,17 @@ fn setting_row_response(ui: &mut Ui, title: &str, desc: Option<&str>, control_w:
         ui.ctx().request_repaint();
     }
     Some(row)
+}
+
+/// `g` again with every row ending at `right_top`'s x, as right-to-left text is set
+/// (#789); its full text on hover when it's cut short.
+fn galley_ending(ui: &Ui, right_top: egui::Pos2, g: &egui::Galley, color: Color32, text: &str) {
+    let mut job = (*g.job).clone();
+    job.halign = egui::Align::RIGHT;
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let rect = g.rect.translate(right_top.to_vec2());
+    ui.painter().galley(right_top, g.clone(), color);
+    widgets::tip_if_elided(ui, rect, &g, text);
 }
 
 pub(super) fn divider(ui: &mut Ui) {
@@ -5032,7 +5233,8 @@ pub(super) fn toggle(ui: &mut Ui, on: &mut bool, name: &str) -> egui::Response {
         ui.painter().rect_stroke(rect, th / 2.0, egui::Stroke::new(2.0, theme::with_alpha(Color32::WHITE, t * fade)), egui::StrokeKind::Inside);
     }
     let knob_r = tl.knob.unwrap_or(20.0) / 2.0;
-    let knob = pos2(egui::lerp(rect.left() + th / 2.0..=rect.right() - th / 2.0, t), rect.center().y);
+    // On toward the trailing side: the left when mirrored, as switches are in right-to-left languages.
+    let knob = pos2(egui::lerp(widgets::lead_x(rect, th / 2.0)..=widgets::trail_x(rect, th / 2.0), t), rect.center().y);
     ui.painter().circle_filled(knob + vec2(0.0, 1.0), knob_r, theme::shade(0.25 * fade));
     // On a pale accent a white knob would vanish into its track.
     let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620 && !tl.on_outline;
@@ -5066,11 +5268,14 @@ fn step_slider_home(ui: &mut Ui, v: &mut f32, (lo, hi, step): (f32, f32, f32), f
     let (hi_g, lo_g) = (end(ui, hi), end(ui, lo));
     label(ui, widgets::galley(ui, &text(*v), theme::semibold(13.0), theme::text(), 60.0), Some(40.0), theme::text());
     ui.add_space(6.0);
-    label(ui, hi_g, None, theme::text_dim());
+    // Mirrored, the row is laid out from the left, the value at its end as before. The
+    // track still runs low to high left to right, as numbers do (and Balance's L and R).
+    let (first, last) = if widgets::mirrored() { (lo_g, hi_g) } else { (hi_g, lo_g) };
+    label(ui, first, None, theme::text_dim());
     // Shorter where the row hasn't the room (a narrow window), not over its description.
-    let width = (ui.available_width() - lo_g.size().x - 2.0 * ui.spacing().item_spacing.x).clamp(60.0, 170.0);
+    let width = (ui.available_width() - last.size().x - 2.0 * ui.spacing().item_spacing.x).clamp(60.0, 170.0);
     let resp = slider_track_home(ui, v, (lo, hi, step), fill_from, home, width, name);
-    label(ui, lo_g, None, theme::text_dim());
+    label(ui, last, None, theme::text_dim());
     resp
 }
 
@@ -5186,14 +5391,14 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     }
     if s > 0.0 {
         painter.rect_stroke(img.expand(2.0), theme::corner(12.0), egui::Stroke::new(2.5, theme::with_alpha(Color32::WHITE, s)), egui::StrokeKind::Outside);
-        let badge = pos2(img.right() - 18.0, img.top() + 18.0);
+        let badge = pos2(widgets::trail_x(img, 18.0), img.top() + 18.0);
         painter.circle_filled(badge, 12.0 * s, Color32::WHITE);
         widgets::icon_at(ui, badge, icon::CHECK, 14.0 * s, Color32::from_gray(15));
     }
     let name_y = img.bottom() + 10.0;
-    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y), &p.name, theme::semibold(14.5), theme::text(), w - 4.0);
+    widgets::text_from(ui, widgets::lead_x(rect, 2.0), name_y, &p.name, theme::semibold(14.5), theme::text(), w - 4.0);
     let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
-    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y + 20.0), &by, theme::regular(12.0), theme::text_faint(), w - 4.0);
+    widgets::text_from(ui, widgets::lead_x(rect, 2.0), name_y + 20.0, &by, theme::regular(12.0), theme::text_faint(), w - 4.0);
     // Just where it comes from, on one small line: the card already has its name and maker.
     resp.on_hover_ui(|ui| {
         ui.add(egui::Label::new(egui::RichText::new(tr!("extra-theme-source", source = p.source.as_str())).font(theme::regular(12.0)).color(theme::text_dim())).extend());

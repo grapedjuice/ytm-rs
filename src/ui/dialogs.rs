@@ -143,6 +143,12 @@ impl App {
             return;
         }
         let Some(mut dialog) = self.dialog.take() else { return };
+        if let Dialog::AlbumCover(cover) = &mut dialog {
+            if !cover.show(ctx) {
+                self.dialog = Some(dialog);
+            }
+            return;
+        }
         let accent = self.accent_color();
         let mut done = false;
         let heading = match &dialog {
@@ -156,6 +162,7 @@ impl App {
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
             Dialog::Description { title, .. } => title.as_str(),
+            Dialog::AlbumCover(_) => unreachable!("drawn by the cover preview"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -177,6 +184,7 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
+                Dialog::AlbumCover(_) => unreachable!("drawn by the cover preview"),
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
             },
         ));
@@ -327,6 +335,7 @@ impl App {
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
+                    Dialog::AlbumCover(_) => unreachable!("drawn by the cover preview"),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
             });
@@ -855,6 +864,123 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
         answer = Some(false);
     }
     answer
+}
+
+pub(super) struct AlbumCover {
+    thumbs: Vec<crate::model::Thumb>,
+    state: CoverState,
+}
+
+enum CoverState {
+    Capture,
+    Waiting { since: f64, frame: std::sync::mpsc::Receiver<egui::ColorImage> },
+    Showing { opened_at: f64, closing_at: Option<f64>, backdrop: Option<egui::TextureHandle> },
+}
+
+impl AlbumCover {
+    pub(super) fn new(thumbs: Vec<crate::model::Thumb>) -> Self {
+        Self { thumbs, state: CoverState::Capture }
+    }
+
+    fn show(&mut self, ctx: &egui::Context) -> bool {
+        let now = ctx.input(|i| i.time);
+        if matches!(self.state, CoverState::Capture) {
+            let (send, frame) = std::sync::mpsc::channel();
+            let wake = ctx.clone();
+            // The one-shot capture includes the album art and every other background layer.
+            ctx.request_screenshot(move |frame| {
+                let mut gray = std::sync::Arc::unwrap_or_clone(frame);
+                for pixel in &mut gray.pixels {
+                    let [r, g, b, _] = pixel.to_srgba_unmultiplied();
+                    let luma = (54 * u32::from(r) + 183 * u32::from(g) + 19 * u32::from(b)) / 256;
+                    *pixel = Color32::from_gray(luma as u8);
+                }
+                if send.send(gray).is_ok() {
+                    wake.request_repaint();
+                }
+            });
+            self.state = CoverState::Waiting { since: now, frame };
+        }
+        if let CoverState::Waiting { since, frame } = &self.state {
+            let image = frame.try_recv().ok();
+            if image.is_none() && now - since < 0.35 {
+                ctx.request_repaint_after(std::time::Duration::from_millis(32));
+                return ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            }
+            let backdrop = image.map(|image| ctx.load_texture("album-cover-backdrop", image, egui::TextureOptions::LINEAR));
+            self.state = CoverState::Showing { opened_at: now, closing_at: None, backdrop };
+        }
+        let CoverState::Showing { opened_at, closing_at, backdrop } = &mut self.state else {
+            unreachable!("the capture has completed or timed out");
+        };
+        draw_album_cover(ctx, &self.thumbs, now, *opened_at, closing_at, backdrop.as_ref())
+    }
+}
+
+fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f64, opened_at: f64, closing_at: &mut Option<f64>, background: Option<&egui::TextureHandle>) -> bool {
+    use egui::{Rect, Sense, Vec2, vec2};
+
+    let id = egui::Id::unique("album-cover-preview");
+    let screen = ctx.content_rect();
+    let side = (screen.width() - 72.0).min(screen.height() - 108.0).clamp(32.0, 800.0);
+    let animations = !theme::anim_off();
+    let elapsed = now - opened_at;
+    let progress = if animations { theme::ease_out((elapsed / theme::secs(0.32)) as f32) } else { 1.0 };
+    let backdrop_in = if animations {
+        theme::ease_in_out(((closing_at.unwrap_or(now) - opened_at) / theme::secs(0.48)) as f32)
+    } else {
+        1.0
+    };
+    let backdrop_out = closing_at.map_or(0.0, |closed| theme::ease_in_out(((now - closed) / theme::secs(0.28)) as f32));
+    if closing_at.is_some() && (!animations || backdrop_out >= 1.0) {
+        return true;
+    }
+    if closing_at.is_some() || progress < 1.0 || backdrop_in < 1.0 {
+        ctx.request_repaint();
+    }
+    let backdrop_opacity = backdrop_in * (1.0 - backdrop_out);
+    let modal = egui::Modal::new(id)
+        .frame(egui::Frame::NONE)
+        .backdrop_color(Color32::from_black_alpha(if background.is_some() { 0 } else { (60.0 * backdrop_opacity) as u8 }))
+        .show(ctx, |ui| {
+            if let Some(texture) = background {
+                ctx.layer_painter(ui.layer_id()).with_clip_rect(screen).image(
+                    texture.id(),
+                    ctx.viewport_rect(),
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    Color32::from_gray(205).gamma_multiply(backdrop_opacity),
+                );
+            }
+            if closing_at.is_some() {
+                return false;
+            }
+            ui.set_opacity(progress);
+            ui.set_width(side);
+            let (slot, hover) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+            let art = Rect::from_center_size(slot.center(), slot.size() * egui::lerp(0.68..=1.0, progress));
+            let pointer = hover.hover_pos().filter(|pos| art.contains(*pos));
+            let normal = pointer.map_or(Vec2::ZERO, |pos| (pos - art.center()) / (side * 0.5));
+            let tilt = if !animations {
+                Vec2::ZERO
+            } else {
+                let time = theme::secs(0.14) as f32;
+                vec2(
+                    ctx.animate_value_with_time(id.with("tilt-x"), normal.x, time),
+                    ctx.animate_value_with_time(id.with("tilt-y"), normal.y, time),
+                ) * progress * 0.16
+            };
+            widgets::paint_preview_cover(ui, art, thumbs, side, tilt);
+            ui.add_space(14.0);
+            ui.vertical_centered(|ui| widgets::default_chip(ui, crate::tr!("ui-close"), true).clicked()).inner
+        });
+    if closing_at.is_none() && (modal.inner || modal.should_close()) {
+        if !animations {
+            return true;
+        }
+        *closing_at = Some(now);
+        ctx.request_repaint();
+    }
+    false
 }
 
 #[cfg(test)]

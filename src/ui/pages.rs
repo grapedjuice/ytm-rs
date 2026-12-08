@@ -1243,8 +1243,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
+    let preview = is_album && !c.thumbs.is_empty();
     ui.horizontal_top(|ui| {
-        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable { Sense::click() } else { Sense::hover() });
+        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
@@ -1260,6 +1261,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
             if resp.clicked() {
                 acts.push(Action::EditPlaylist);
+            }
+        } else if preview {
+            let label = tr!("ui-preview-album-cover");
+            let resp = widgets::named(img_resp, label).on_hover_cursor(egui::CursorIcon::ZoomIn);
+            widgets::focus_ring(ui, &resp, img, theme::card_radius() + 2.0);
+            if resp.on_hover_text(label).clicked() {
+                acts.push(Action::PreviewAlbumCover(c.thumbs.clone()));
             }
         }
         ui.add_space(26.0);

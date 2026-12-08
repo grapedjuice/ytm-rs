@@ -744,6 +744,43 @@ pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32
     cover_shown(ui, rect, thumbs, radius, zoom);
 }
 
+/// Perspective needs a small grid so the texture doesn't kink across one diagonal.
+pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, tilt: Vec2) {
+    let px = fetch_px((side * ui.ctx().pixels_per_point()) as u32);
+    let Some(thumb) = pick_thumb(thumbs, px.min(544)) else { return };
+    let url = steady_url(ui.ctx(), &thumb.url, px);
+    let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url.as_str()).load_for_size(ui.ctx(), rect.size()) else {
+        paint_cover_px(ui, rect, thumbs, 6.0, 1.0, px);
+        return;
+    };
+    let mut mesh = egui::Mesh::with_texture(texture.id);
+    let uv = thumb.square_uv();
+    let half = rect.width() * 0.5;
+    let (sin_x, cos_x) = tilt.y.sin_cos();
+    let (sin_y, cos_y) = tilt.x.sin_cos();
+    const STEPS: u32 = 8;
+    for row in 0..=STEPS {
+        for col in 0..=STEPS {
+            let u = col as f32 / STEPS as f32;
+            let v = row as f32 / STEPS as f32;
+            let (x, y) = (u * 2.0 - 1.0, v * 2.0 - 1.0);
+            let depth = x * sin_y + y * sin_x * cos_y;
+            let projection = half / (1.0 - depth * 0.36);
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos: rect.center() + vec2(x * cos_y - y * sin_x * sin_y, y * cos_x) * projection,
+                uv: pos2(egui::lerp(uv.x_range(), u), egui::lerp(uv.y_range(), v)),
+                color: Color32::WHITE,
+            });
+            if row < STEPS && col < STEPS {
+                let i = row * (STEPS + 1) + col;
+                let below = i + STEPS + 1;
+                mesh.indices.extend([i, i + 1, below, below, i + 1, below + 1]);
+            }
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 /// [`paint_cover`], false when there's none to show: no thumbnail, or it couldn't be had.
 fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) -> bool {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;

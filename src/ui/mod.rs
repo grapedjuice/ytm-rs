@@ -259,6 +259,7 @@ pub enum Action {
     SongInfo(Track),
     /// An album's or playlist's whole description (`.1`), titled with its name, in a dialog.
     Description(String, String),
+    PreviewAlbumCover(Vec<crate::model::Thumb>),
     Go(Page),
     QueueJump(usize),
     QueueRemove(usize),
@@ -371,6 +372,7 @@ enum Dialog {
     SongInfo { track: Track, credits: SongCredits },
     /// An album's or playlist's description, in full under its `title`.
     Description { title: String, text: String },
+    AlbumCover(dialogs::AlbumCover),
 }
 
 /// Song info's credits: none to ask for (an upload), on their way, or as they came.

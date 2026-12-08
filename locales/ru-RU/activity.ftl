@@ -4,6 +4,8 @@ status-link-copied = Ссылка скопирована
 status-starting-playback = Запуск воспроизведения…
 status-playing-next = Будет играть следующим
 status-added-queue = Добавлено в очередь
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Воспроизведение музыки
 status-removed-queue = Удалено из очереди
 status-cleared-queue = Очередь очищена
 status-removed-playlist = Удалено из плейлиста
@@ -28,6 +30,7 @@ status-uploading = Загрузка треков: { $count }…
 status-liking = Добавление лайков: { $count }…
 status-downloading = Скачивается «{ $title }»
 status-downloaded = Скачано: «{ $title }»
+status-deleted = «{ $title }» удалено
 status-playlist-loading = Плейлист ещё загружается. Попробуйте через несколько секунд.
 status-playlist-reload = YouTube Music не передал позиции треков. Обновите плейлист и повторите попытку.
 status-queue-changed = Очередь изменилась, поэтому отменить действие нельзя

@@ -1331,7 +1331,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
     if vresp.clicked() {
@@ -1487,7 +1487,8 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+    let px = 1.0 / ctx.pixels_per_point();
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -2039,7 +2040,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            let vol = (app.audio.volume() + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0);
+            let vol = (app.audio.volume() + scroll * app.volume_per_px()).clamp(0.0, 1.0);
             app.audio.set_volume(vol);
             app.mini.volume_at = now + theme::secs(1.2);
         }

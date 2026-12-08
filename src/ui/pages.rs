@@ -89,6 +89,7 @@ pub(super) struct Rows {
     accent: Color32,
     now: f64,
     hide_explicit: bool,
+    replays: bool,
 }
 
 impl Rows {
@@ -99,7 +100,14 @@ impl Rows {
             accent: app.accent_color(),
             now,
             hide_explicit: app.hide_explicit,
+            replays: app.click_replays(),
         }
+    }
+
+    /// Rows a click doesn't play from as a list (the queue, Related): the song playing keeps its bars.
+    pub(super) fn without_replay(mut self) -> Self {
+        self.replays = false;
+        self
     }
 
     /// `t` is listed: it isn't an explicit song while those are hidden.
@@ -123,6 +131,7 @@ impl Rows {
             remove: None,
             queue_remove: None,
             album_artists: false,
+            replays: self.replays && self.current.is(&t.id),
         }
     }
 }
@@ -1296,6 +1305,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
                     play_pill(ui, acts, &target, tracks, find, page);
+                    // Played partway and left for something else: on from the song it got
+                    // to. Not from its first, which is Play's.
+                    if !is_album
+                        && widgets::active_state(ui, &target).is_none()
+                        && let Some(i) = app.left_lists.at(id).and_then(|at| tracks.iter().position(|t| t.id == at)).filter(|&i| i > 0)
+                        && pill(ui, crate::tr!("ui-resume"), Some(icon::HISTORY), false).on_hover_text(tr!("ui-resume-from", title = tracks[i].title.as_str())).clicked()
+                    {
+                        acts.push(Action::Play(tracks.clone(), i));
+                    }
                     if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !tracks.is_empty() {
                         acts.push(Action::Shuffle(tracks.clone()));
                     }
@@ -2358,6 +2376,9 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
         SettingsTab::Shortcuts => {
+            settings_section(ui, tab.label(), None, None, |ui| {
+                super::hotkeys::settings_rows(app, ui, &[crate::hotkeys::Cmd::OpenSettings]);
+            });
             super::hotkeys::settings_section(app, ui);
             settings_shortcuts(ui);
         }
@@ -2610,6 +2631,21 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 }
             });
             divider(ui);
+            let title = tr!("settings-crossfade-style");
+            setting_row(ui, title, Some(tr!("settings-crossfade-style-desc")), |ui| {
+                let btn = dropdown_button(ui, app.crossfade_style.label(), 160.0, title);
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for style in crate::audio::CrossfadeStyle::ALL {
+                        if option_row(ui, style.label(), style == app.crossfade_style).clicked() {
+                            app.crossfade_style = style;
+                            app.audio.set_crossfade_style(style);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
             setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
                 toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
             });
@@ -2713,6 +2749,20 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.log_volume, tr!("settings-logarithmic-volume")).changed() {
                 app.audio.set_log_volume(app.log_volume);
             }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-volume-step"), Some(tr!("settings-volume-step-desc")), |ui| {
+            let pct = |s: u32| format!("{s}%");
+            let btn = dropdown_button(ui, &pct(app.volume_step), 120.0, tr!("settings-volume-step"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 120.0);
+                for step in super::volume_wheel::STEPS {
+                    if option_row(ui, &pct(step), step == app.volume_step).clicked() {
+                        app.volume_step = step;
+                        ui.close();
+                    }
+                }
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-fade-when-pausing"), Some(tr!("settings-fade-when-pausing-desc")), |ui| {
@@ -3864,9 +3914,9 @@ fn settings_updates(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// Settings › Keyboard shortcuts.
+/// The fixed in-window shortcuts, below the editable ones.
 fn settings_shortcuts(ui: &mut Ui) {
-    settings_section(ui, tr!("settings-keyboard-shortcuts"), None, None, |ui| {
+    settings_section(ui, tr!("settings-other-keyboard-shortcuts"), None, None, |ui| {
         let keys: &[(&str, &[&str])] = &[
             (tr!("settings-play-pause"), &[tr!("settings-space")]),
             (tr!("settings-next-previous-song"), &[tr!("settings-ctrl"), "→ / ←"]),

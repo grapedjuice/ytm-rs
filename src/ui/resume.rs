@@ -45,10 +45,46 @@ impl Points {
     }
 }
 
+/// The song each playlist was played up to, the one left longest ago first: a list
+/// heard in order (an audiobook in parts) can go on from there after something else.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub struct Lists(Vec<(String, String)>);
+
+impl Lists {
+    /// Playlist `list` has got to song `id`.
+    pub fn note(&mut self, list: &str, id: &str) {
+        self.0.retain(|(l, _)| l != list);
+        self.0.push((list.to_owned(), id.to_owned()));
+        if self.0.len() > KEPT {
+            self.0.remove(0);
+        }
+    }
+
+    /// The song playlist `list` was played up to.
+    pub fn at(&self, list: &str) -> Option<&str> {
+        self.0.iter().find(|(l, _)| l == list).map(|(_, id)| id.as_str())
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{KEPT, LONG, Points};
+    use super::{KEPT, LONG, Lists, Points};
     use std::time::Duration;
+
+    #[test]
+    fn a_playlist_goes_on_from_the_song_it_got_to() {
+        let mut l = Lists::default();
+        assert_eq!(l.at("PL"), None);
+        l.note("PL", "part-3");
+        l.note("other", "song");
+        l.note("PL", "part-4");
+        assert_eq!((l.at("PL"), l.at("other")), (Some("part-4"), Some("song")));
+        // The latest are kept: "other" goes first, "PL" was noted after it.
+        for i in 0..KEPT - 1 {
+            l.note(&i.to_string(), "song");
+        }
+        assert_eq!((l.at("other"), l.at("PL")), (None, Some("part-4")));
+    }
 
     #[test]
     fn a_long_track_left_partway_picks_up_there() {

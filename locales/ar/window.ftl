@@ -32,6 +32,15 @@ window-loading-notes = جارٍ تحميل ملاحظات الإصدار…
 window-later = لاحقاً
 window-updated = تم التحديث إلى { $version }
 window-what-changed = إليك ما تغيّر.
+# Last in the card shown after updating, for the changes it leaves out.
+window-more-changes = { $count ->
+    [zero] + { $count } تغيير إضافي
+    [one] + تغيير واحد إضافي
+    [two] + تغييران إضافيان
+    [few] + { $count } تغييرات إضافية
+    [many] + { $count } تغييراً إضافياً
+   *[other] + { $count } تغيير إضافي
+}
 window-dismiss = تجاهل
 window-all-notes = عرض كل الملاحظات
 window-got-it = حسناً
@@ -39,6 +48,7 @@ window-installed-when-closed = الإصدار { $version } جاهز، وسيُث
 window-notes-status = أنت تستخدم الإصدار { $version }. { $step }
 window-package-instructions = نزّل الحزمة الجديدة وثبّتها باستخدام sudo pacman -U.
 window-package-download = نزّل ملف ‎.deb الجديد وافتحه لتثبيته فوق الإصدار الحالي.
+window-package-rpm = نزّل ملف .rpm الجديد وثبّته فوق هذه النسخة، باستخدام sudo dnf install على Fedora أو sudo zypper install --oldpackage --allow-unsigned-rpm على openSUSE.
 window-package-appimage = نزّل ملف AppImage الجديد واستخدمه بدل هذا.
 window-package-flatpak = تُحدَّث هذه النسخة عبر Flatpak: شغّل flatpak update، أو راجع متجر البرامج.
 window-keyboard-volume-up = رفع مستوى الصوت
@@ -46,6 +56,7 @@ window-keyboard-volume-down = خفض مستوى الصوت
 widget-pin-playlist = تثبيت قائمة التشغيل
 widget-unpin-playlist = إلغاء تثبيت قائمة التشغيل
 widget-show-in-folder = إظهار في المجلد
+widget-delete-download = حذف من مجلد التنزيلات
 palette-pages = الصفحات
 palette-actions = الإجراءات
 palette-title = لوحة الأوامر

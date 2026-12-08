@@ -253,6 +253,7 @@ mod tests {
         let get = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,d_bLyrics-richsynced".to_owned());
         let p = Prefs::load(&get);
         assert_eq!(p.order.len(), Provider::ALL.len());
+        assert_eq!(p.order.last(), Some(&(Provider::SimpMusic, true)));
         let i = |q: Provider| p.order.iter().position(|(x, _)| *x == q).unwrap();
         assert!(i(Provider::LrclibSynced) < i(Provider::BLyricsRich));
         assert!(!p.order[i(Provider::BLyricsRich)].1);

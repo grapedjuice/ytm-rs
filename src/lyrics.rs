@@ -527,7 +527,7 @@ impl Client {
         match simpmusic {
             Ok(source) => sources.extend(source),
             Err(err) => {
-                all_ok = false;
+                all_ok &= simpmusic::invalidates_cache(&err);
                 if err.downcast_ref::<simpmusic::BackoffActive>().is_none() {
                     log::info!("SimpMusic lyrics: {err:#}");
                 }

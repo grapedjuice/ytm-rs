@@ -42,6 +42,19 @@ pub(super) fn unavailable_status(error: &anyhow::Error) -> Option<StatusCode> {
         .map(|failure| failure.0)
 }
 
+/// Whether a SimpMusic failure makes this combined provider result incomplete enough
+/// that it should not be stored as a complete lyrics set. A 403/429 or backoff means
+/// SimpMusic is unavailable, but the other providers' successful results remain useful.
+pub(super) fn invalidates_cache(error: &anyhow::Error) -> bool {
+    if error.downcast_ref::<BackoffActive>().is_some() {
+        return false;
+    }
+    if let Some(status) = unavailable_status(error) {
+        return status.is_server_error();
+    }
+    true
+}
+
 pub(super) fn retry_until(status: StatusCode, now: Instant) -> Option<Instant> {
     matches!(
         status,
@@ -586,6 +599,23 @@ mod tests {
             assert!(until.duration_since(now) <= Duration::from_secs(2 * 60));
         }
         assert!(retry_until(StatusCode::NOT_FOUND, now).is_none());
+    }
+
+    #[test]
+    fn unavailable_simp_music_does_not_prevent_other_sources_from_being_cached() {
+        let mut all_ok = true;
+        for error in [
+            anyhow::Error::new(StatusFailure(StatusCode::FORBIDDEN)),
+            anyhow::Error::new(StatusFailure(StatusCode::TOO_MANY_REQUESTS)),
+            anyhow::Error::new(BackoffActive),
+        ] {
+            all_ok &= !invalidates_cache(&error);
+        }
+        assert!(crate::lyrics_cache::cacheable(all_ok, Some(180)));
+        assert!(invalidates_cache(&anyhow::anyhow!("invalid JSON")));
+        assert!(invalidates_cache(&anyhow::Error::new(StatusFailure(
+            StatusCode::SERVICE_UNAVAILABLE
+        ))));
     }
 
     #[tokio::test]

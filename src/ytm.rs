@@ -2530,6 +2530,10 @@ fn shelf(s: &Value) -> Option<Shelf> {
     let strapline = text(&h["strapline"]);
     let strap_thumb = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]).into_iter().next().map(|t| t.url);
     let own = page_type(&h["thumbnail"]["musicThumbnailRenderer"]["onTap"]) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL");
+    // The speed dial opens Listen again from its More button, and sometimes from its title.
+    // The title is translated, so the id is what tells it apart.
+    let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
+    let speed_dial = listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
     let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).collect();
     let kind = if podcasts() && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
@@ -2546,7 +2550,9 @@ fn shelf(s: &Value) -> Option<Shelf> {
         ShelfKind::Cards(c) => c.is_empty(),
         ShelfKind::Songs { tracks, .. } => tracks.is_empty(),
     };
-    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, kind })
+    // Only a card shelf is drawn in two rows, so the flag says what is drawn.
+    let speed_dial = speed_dial && matches!(&kind, ShelfKind::Cards(_));
+    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, speed_dial, kind })
 }
 
 /// The album a menu's Go to album opens: a song card's only mention of its album.
@@ -4274,6 +4280,27 @@ mod tests {
         let channel = json!({"browseEndpoint": {"browseId": "UCme", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
         assert!(shelf(&shelf_with(channel)).unwrap().own);
         assert!(!shelf(&shelf_with(Value::Null)).unwrap().own);
+    }
+
+    #[test]
+    fn speed_dial_is_told_by_its_more_button_or_title() {
+        let card = json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Mellow"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_x",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}}});
+        let shelf_with = |header: Value| json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": header}, "contents": [card.clone()]}});
+        let plain = json!({"title": {"runs": [{"text": "Listen again"}]}});
+        // More opens Listen again: its language-independent id.
+        let more = json!({"title": {"runs": [{"text": "Listen again"}]},
+            "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}}});
+        assert!(shelf(&shelf_with(more)).unwrap().speed_dial);
+        // So does the title when it is the one linked there.
+        let linked = json!({"title": {"runs": [{"text": "Listen again",
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}]}});
+        assert!(shelf(&shelf_with(linked)).unwrap().speed_dial);
+        // A plain carousel, or one whose More goes elsewhere, keeps one row.
+        assert!(!shelf(&shelf_with(plain)).unwrap().speed_dial);
+        let elsewhere = json!({"title": {"runs": [{"text": "Listen again"}]},
+            "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_liked_playlists"}}}}});
+        assert!(!shelf(&shelf_with(elsewhere)).unwrap().speed_dial);
     }
 
     #[test]

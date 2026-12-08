@@ -3174,19 +3174,45 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
                 .show(ui, |ui| {
                     ui.set_max_width(520.0);
                     let color = crate::preset::hex(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
+                    // Mirrored (#789), the message reads from the right with Undo at its left.
+                    let mirrored = widgets::mirrored();
+                    let message = |ui: &mut Ui| {
+                        if mirrored && crate::bidi::has_rtl(&msg) {
+                            // In reading order, each wrapped line ending on the right.
+                            let w = ui.available_width();
+                            let mut job = (*widgets::galley_wrapped_based(ui, &msg, theme::regular(14.0), color, w, usize::MAX, widgets::ui_base()).job).clone();
+                            job.halign = egui::Align::RIGHT;
+                            let g = ui.fonts_mut(|f| f.layout_job(job));
+                            let (r, _) = ui.allocate_exact_size(g.size(), Sense::hover());
+                            ui.painter().galley(pos2(r.right(), r.top()), g, color);
+                        } else {
+                            ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
+                        }
+                    };
+                    let undo_link = |ui: &mut Ui| {
+                        let text = if mirrored { widgets::galley(ui, crate::tr!("ui-undo"), theme::semibold(14.0), color, f32::INFINITY) } else { ui.painter().layout_no_wrap(crate::tr!("ui-undo").to_owned(), theme::semibold(14.0), color) };
+                        let (r, resp) = ui.allocate_exact_size(text.size(), Sense::click());
+                        let resp = named(resp, crate::tr!("ui-undo")).on_hover_text(crate::tr!("ui-undo-shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if resp.hovered() {
+                            ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
+                        }
+                        widgets::focus_ring(ui, &resp, r.expand(3.0), 4.0);
+                        ui.painter().galley(r.min, text, color);
+                        resp.clicked()
+                    };
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
-                        if undo {
-                            ui.add_space(10.0);
-                            let text = ui.painter().layout_no_wrap(crate::tr!("ui-undo").to_owned(), theme::semibold(14.0), color);
-                            let (r, resp) = ui.allocate_exact_size(text.size(), Sense::click());
-                            let resp = named(resp, crate::tr!("ui-undo")).on_hover_text(crate::tr!("ui-undo-shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand);
-                            if resp.hovered() {
-                                ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
+                        if mirrored {
+                            if undo {
+                                clicked = undo_link(ui);
+                                ui.add_space(10.0);
                             }
-                            widgets::focus_ring(ui, &resp, r.expand(3.0), 4.0);
-                            ui.painter().galley(r.min, text, color);
-                            clicked = resp.clicked();
+                            message(ui);
+                        } else {
+                            message(ui);
+                            if undo {
+                                ui.add_space(10.0);
+                                clicked = undo_link(ui);
+                            }
                         }
                     });
                 });

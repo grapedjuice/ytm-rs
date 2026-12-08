@@ -305,15 +305,16 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
         ui.set_width(560.0_f32.min(screen.width() - 32.0));
         ui.spacing_mut().item_spacing = Vec2::ZERO;
         let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 54.0), Sense::hover());
-        widgets::icon_at(ui, pos2(rect.left() + 24.0, rect.center().y), icon::SEARCH, 17.0, theme::text_dim());
-        let inner = Rect::from_min_max(pos2(rect.left() + 46.0, rect.top()), pos2(rect.right() - 18.0, rect.bottom()));
+        // Mirrored (#789), the glass on the right and the text from there.
+        widgets::icon_at(ui, pos2(fx(rect, rect.left() + 24.0), rect.center().y), icon::SEARCH, 17.0, theme::text_dim());
+        let inner = flip(rect, Rect::from_min_max(pos2(rect.left() + 46.0, rect.top()), pos2(rect.right() - 18.0, rect.bottom())));
         let edit = ui.put(
             inner,
             egui::TextEdit::singleline(&mut p.query)
                 .hint_text(RichText::new(crate::tr!("palette-search")).color(theme::text_faint()))
                 .font(theme::regular(16.0))
                 .frame(egui::Frame::NONE)
-                .align(Align2::LEFT_CENTER)
+                .align(if widgets::mirrored() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER })
                 .desired_width(inner.width()),
         );
         // The one text box while it's open: Ctrl+F's search box doesn't keep it. Only
@@ -405,9 +406,32 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     ctx.request_repaint();
 }
 
+/// `x` in `r` as seen in a mirror when mirrored (#789): rows are laid out left to right
+/// and pass their places through this.
+fn fx(r: Rect, x: f32) -> f32 {
+    if widgets::mirrored() { r.left() + r.right() - x } else { x }
+}
+
+/// `inner` in `r` as seen in a mirror when mirrored.
+fn flip(r: Rect, inner: Rect) -> Rect {
+    if widgets::mirrored() { Rect::from_x_y_ranges(fx(r, inner.right())..=fx(r, inner.left()), inner.y_range()) } else { inner }
+}
+
+/// One line at its left-to-right place in `r`, anchored at `align`; mirrored, at that
+/// place's mirror with the anchor flipped, in reading order.
+fn line(ui: &Ui, r: Rect, pos: egui::Pos2, align: Align2, text: &str, font: egui::FontId, color: egui::Color32) -> Rect {
+    if !widgets::mirrored() {
+        return ui.painter().text(pos, align, text, font, color);
+    }
+    let g = widgets::galley(ui, text, font, color, f32::INFINITY);
+    let at = align.flipped_x().anchor_size(pos2(fx(r, pos.x), pos.y), g.size());
+    ui.painter().galley(at.min, g, color);
+    at
+}
+
 fn heading(ui: &mut Ui, label: &str) {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 28.0), Sense::hover());
-    ui.painter().text(pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, label.to_uppercase(), theme::semibold(11.0), theme::text_faint());
+    line(ui, rect, pos2(rect.left() + 10.0, rect.bottom() - 7.0), Align2::LEFT_BOTTOM, &label.to_uppercase(), theme::semibold(11.0), theme::text_faint());
 }
 
 fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_pressed: Option<bool>) -> (egui::Response, bool) {
@@ -423,7 +447,7 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
         ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.10 * s));
     }
     let mid = rect.center().y;
-    let at = pos2(rect.left() + 20.0, mid);
+    let at = pos2(fx(rect, rect.left() + 20.0), mid);
     let gesture = unlike.map(|target| super::ratings::like_gesture(ui, &resp, target, true, enter_pressed));
     if let Some(gesture) = &gesture {
         let color = theme::lerp_color(theme::text_dim(), theme::text(), s);
@@ -440,11 +464,12 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     let detail_w = if e.detail.is_empty() {
         0.0
     } else {
-        ui.painter().text(pos2(rect.right() - 12.0, mid), Align2::RIGHT_CENTER, e.detail, theme::regular(12.5), theme::text_faint()).width() + 16.0
+        line(ui, rect, pos2(rect.right() - 12.0, mid), Align2::RIGHT_CENTER, e.detail, theme::regular(12.5), theme::text_faint()).width() + 16.0
     };
     let x = rect.left() + 42.0;
     let g = widgets::galley(ui, &e.label, theme::regular(14.0), theme::text(), rect.right() - 12.0 - detail_w - x);
-    let pos = pos2(x, mid - g.size().y / 2.0);
+    // Mirrored, it ends where it would start.
+    let pos = pos2(if widgets::mirrored() { fx(rect, x) - g.size().x } else { x }, mid - g.size().y / 2.0);
     widgets::galley_tipped(ui, pos, g, theme::text(), &e.label);
     let activated = gesture.map_or_else(|| resp.clicked(), |gesture| gesture.activate);
     (resp, activated)

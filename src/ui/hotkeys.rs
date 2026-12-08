@@ -177,23 +177,34 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(cmd.label()).font(theme::bold(22.0)).color(theme::text()));
-            ui.add_space(6.0);
-            ui.label(egui::RichText::new(crate::tr!("extra-shortcut-press")).font(theme::regular(13.0)).color(theme::text_dim()));
-            ui.add_space(16.0);
-            let held = held_names(held);
-            let text = if held.is_empty() { crate::tr!("extra-shortcut-wait").to_owned() } else { format!("{held} + …") };
-            ui.label(egui::RichText::new(text).font(theme::semibold(17.0)).color(theme::text()));
-            if let Some(error) = error {
-                ui.add_space(10.0);
-                ui.label(egui::RichText::new(error).font(theme::regular(12.5)).color(theme::RED));
+            // Mirrored (#789), from the right, the buttons too.
+            let mirrored = widgets::mirrored();
+            let body = |ui: &mut Ui| {
+                ui_label(ui, cmd.label(), theme::bold(22.0), theme::text());
+                ui.add_space(6.0);
+                ui_label(ui, crate::tr!("extra-shortcut-press"), theme::regular(13.0), theme::text_dim());
+                ui.add_space(16.0);
+                let held = held_names(held);
+                // The keys still read left to right.
+                let text = if held.is_empty() { crate::tr!("extra-shortcut-wait").to_owned() } else { format!("{held} + …") };
+                ui.label(egui::RichText::new(text).font(theme::semibold(17.0)).color(theme::text()));
+                if let Some(error) = error {
+                    ui.add_space(10.0);
+                    ui_label(ui, &error, theme::regular(12.5), theme::RED);
+                }
+                ui.add_space(20.0);
+                let row = if mirrored { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+                ui.with_layout(row, |ui| {
+                    cancelled = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
+                    ui.add_space(8.0);
+                    cleared = widgets::pill(ui, crate::tr!("extra-shortcut-clear"), None, false).clicked();
+                });
+            };
+            if mirrored {
+                ui.with_layout(egui::Layout::top_down(egui::Align::Max), body);
+            } else {
+                body(ui);
             }
-            ui.add_space(20.0);
-            ui.horizontal(|ui| {
-                cancelled = widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked();
-                ui.add_space(8.0);
-                cleared = widgets::pill(ui, crate::tr!("extra-shortcut-clear"), None, false).clicked();
-            });
         });
     });
     if cancelled {
@@ -201,6 +212,18 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
     } else if cleared {
         set(app, cmd, String::new());
     }
+}
+
+/// `ui.label`; mirrored, its words in reading order whatever it starts with (egui's own
+/// label would lay a sentence's words out left to right).
+fn ui_label(ui: &mut Ui, text: &str, font: egui::FontId, color: egui::Color32) -> egui::Response {
+    if !widgets::mirrored() || !crate::bidi::has_rtl(text) {
+        return ui.label(egui::RichText::new(text).font(font).color(color));
+    }
+    let g = widgets::galley_based(ui, text, font, color, ui.available_width(), widgets::ui_base());
+    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(rect.min, g, color);
+    resp
 }
 
 /// The section above the in-window shortcuts.
@@ -251,23 +274,43 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
         // Reset goes under the name, so the keys and Change hold still when it appears.
         let customized = app.hotkeys.bindings.get(cmd) != defaults.get(cmd);
         let label_y = if refused || customized { mid - 9.0 } else { mid };
-        ui.painter().text(pos2(rect.left(), label_y), Align2::LEFT_CENTER, cmd.label(), theme::regular(14.0), theme::text());
-        let mut detail_x = rect.left();
+        // Mirrored (#789): the name and what's under it from the right, in reading
+        // order; the switch and Change at the left with the keys beside them, still read
+        // left to right.
+        let mirrored = widgets::mirrored();
+        let line = |x: f32, y: f32, text: &str, size: f32, color: egui::Color32| {
+            if mirrored {
+                let g = widgets::galley(ui, text, theme::regular(size), color, f32::INFINITY);
+                let r = Align2::RIGHT_CENTER.anchor_size(pos2(x, y), g.size());
+                ui.painter().galley(r.min, g, color);
+                r
+            } else {
+                ui.painter().text(pos2(x, y), Align2::LEFT_CENTER, text, theme::regular(size), color)
+            }
+        };
+        line(widgets::lead_x(rect, 0.0), label_y, cmd.label(), 14.0, theme::text());
+        let mut detail_x = widgets::lead_x(rect, 0.0);
         if refused {
-            let text = ui.painter().text(pos2(detail_x, mid + 10.0), Align2::LEFT_CENTER, crate::tr!("extra-shortcut-app-conflict"), theme::regular(12.5), theme::RED);
-            detail_x = text.right() + 10.0;
+            let text = line(detail_x, mid + 10.0, crate::tr!("extra-shortcut-app-conflict"), 12.5, theme::RED);
+            detail_x = if mirrored { text.left() - 10.0 } else { text.right() + 10.0 };
         }
         if customized {
-            let size = ui.painter().layout_no_wrap(crate::tr!("extra-reset").to_owned(), theme::regular(12.5), theme::text_dim()).size();
-            let area = Align2::LEFT_CENTER.anchor_size(pos2(detail_x, mid + 10.0), size);
+            let size = if mirrored {
+                widgets::galley(ui, crate::tr!("extra-reset"), theme::regular(12.5), theme::text_dim(), f32::INFINITY).size()
+            } else {
+                ui.painter().layout_no_wrap(crate::tr!("extra-reset").to_owned(), theme::regular(12.5), theme::text_dim()).size()
+            };
+            let anchor = if mirrored { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER };
+            let area = anchor.anchor_size(pos2(detail_x, mid + 10.0), size);
             let link = ui.interact(area.expand(3.0), ui.scope_id().with(("hotkey-reset", i)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
             let color = if link.hovered() { theme::text() } else { theme::text_dim() };
-            ui.painter().text(area.left_center(), Align2::LEFT_CENTER, crate::tr!("extra-reset"), theme::regular(12.5), color);
+            line(if mirrored { area.right() } else { area.left() }, mid + 10.0, crate::tr!("extra-reset"), 12.5, color);
             if link.clicked() {
                 reset = Some(cmd);
             }
         }
-        let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+        let far = if mirrored { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        let mut controls = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(far));
         let mut on = app.hotkeys.bindings.is_on(cmd);
         if pages::toggle(&mut controls, &mut on, cmd.label()).changed() {
             switched = Some((cmd, on));
@@ -276,7 +319,14 @@ pub(super) fn settings_rows(app: &mut App, ui: &mut Ui, commands: &[Cmd]) {
         if widgets::pill(&mut controls, crate::tr!("settings-change"), None, false).clicked() {
             change = Some(cmd);
         }
-        let mut x = controls.cursor().right() - 14.0;
+        let mut x = if mirrored {
+            // The keys' right edge, so they're drawn from there back to Change.
+            let plus_w = ui.painter().layout_no_wrap("+".to_owned(), theme::regular(13.0), theme::text_dim()).size().x;
+            let keys: f32 = caps.iter().map(|k| (widgets::galley(ui, k, theme::semibold(12.5), theme::text(), 200.0).size().x + 18.0).max(30.0)).sum();
+            controls.cursor().left() + 14.0 + keys + caps.len().saturating_sub(1) as f32 * (plus_w + 12.0)
+        } else {
+            controls.cursor().right() - 14.0
+        };
         for (j, key) in caps.iter().enumerate().rev() {
             x = pages::keycap(ui, pos2(x, mid), key) - 6.0;
             if j > 0 {

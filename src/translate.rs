@@ -37,6 +37,27 @@ impl Client {
         Self { http, dir: data_dir.join("translations") }
     }
 
+    /// Prefer SimpMusic's submitted translation when this source is displayed. The API
+    /// is alpha and may refuse non-SimpMusic clients; that simply falls through below.
+    pub async fn simpmusic_translation(&self, video_id: &str, target: &str, lines: &[String]) -> Option<Extras> {
+        let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| "https://api-lyrics.simpmusic.org".into());
+        let base = base.trim_end_matches('/');
+        let get = |url: String| self.http.get(url)
+            .header(reqwest::header::USER_AGENT, concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)"))
+            .header(reqwest::header::ACCEPT, "application/json")
+            .timeout(Duration::from_secs(8));
+        let id = url::form_urlencoded::byte_serialize(video_id.as_bytes()).collect::<String>();
+        let languages: Value = get(format!("{base}/v1/translated/{id}")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        let items = languages.get("data")?.as_array()?;
+        if !items.iter().any(|x| x.get("language").and_then(Value::as_str).is_some_and(|l| l.eq_ignore_ascii_case(target))) { return None; }
+        let language = url::form_urlencoded::byte_serialize(target.as_bytes()).collect::<String>();
+        let translated: Value = get(format!("{base}/v1/translated/{id}/{language}")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        let text = simpmusic_translation_text(&translated, target)?;
+        let mapped = crate::lyrics::parse_lrc(text, 0);
+        let trans = lines.iter().enumerate().map(|(i, _)| mapped.get(i).map(|l| l.text.clone())).collect();
+        Some(Extras { roman: vec![None; lines.len()], trans })
+    }
+
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
     pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
@@ -192,6 +213,10 @@ impl Client {
     }
 }
 
+fn simpmusic_translation_text<'a>(value: &'a Value, target: &str) -> Option<&'a str> {
+    value.get("data")?.as_array()?.iter().find(|x| x.get("language").and_then(Value::as_str).is_some_and(|l| l.eq_ignore_ascii_case(target)))?.get("translatedLyric")?.as_str()
+}
+
 fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect()
 }
@@ -255,4 +280,16 @@ pub fn script_language(s: &str) -> Option<&'static str> {
 /// Whether a line has letters outside the Latin script (kana, hangul, Cyrillic, ...).
 pub fn non_latin(s: &str) -> bool {
     s.chars().any(|c| c.is_alphabetic() && !matches!(c as u32, 0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xFF21..=0xFF5A))
+}
+
+#[cfg(test)]
+mod simpmusic_translation_tests {
+    use super::*;
+    #[test]
+    fn translation_envelope_and_missing_language() {
+        let value = serde_json::json!({"success": true, "data": [{"language":"vi", "translatedLyric":"[00:01.00]xin chào"}]});
+        assert_eq!(simpmusic_translation_text(&value, "VI"), Some("[00:01.00]xin chào"));
+        assert_eq!(simpmusic_translation_text(&value, "fr"), None);
+        assert_eq!(simpmusic_translation_text(&serde_json::json!({"data":{}}), "vi"), None);
+    }
 }

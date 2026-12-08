@@ -1630,7 +1630,8 @@ impl Backend {
                 }
                 Req::LyricsExtras { video_id, source, lines, lang, target } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
+                    let simpmusic = if source == "simpmusic" { self.translate.simpmusic_translation(&video_id, &target, &lines).await } else { None };
+                    let Some(extras) = simpmusic.or(self.translate.extras(&key, &lines, lang.as_deref(), &target).await) else { return Ok(None) };
                     Resp::LyricsExtras { video_id, source, target, extras }
                 }
                 Req::Art { key, url } => {

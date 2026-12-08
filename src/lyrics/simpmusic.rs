@@ -14,7 +14,7 @@ const API: &str = "https://api-lyrics.simpmusic.org";
 struct Response {
     plain_lyric: Option<String>,
     synced_lyrics: Option<String>,
-    rich_sync_lyrics: Option<Value>,
+    rich_sync_lyrics: Option<String>,
     title: Option<String>,
     artist: Option<Value>,
     duration: Option<f64>,
@@ -133,60 +133,70 @@ fn map(r: &Response) -> Option<Lyrics> {
     None
 }
 
-fn rich_lines(value: &Value) -> Option<Vec<Line>> {
-    // SimpMusic rich sync is an array of timed word entries. Group adjacent words by
-    // their line text where available; the app model can retain word timing in Part.
-    let words = value
-        .as_array()
-        .or_else(|| value.get("lines")?.as_array())?;
+fn rich_lines(value: &str) -> Option<Vec<Line>> {
+    // SimpMusic's parser documents rich sync as `<MM:SS.mm> word ...`, following each
+    // line's normal LRC timestamp. See maxrave-dev/SimpMusic RichSyncParser.kt.
     let mut lines = Vec::<Line>::new();
-    for word in words {
-        let text = word
-            .get("text")
-            .or_else(|| word.get("word"))?
-            .as_str()?
-            .to_owned();
-        let start = millis(word.get("startTime").or_else(|| word.get("start"))?)?;
-        let dur = millis(word.get("duration").or_else(|| word.get("dur"))?).unwrap_or(0);
-        let line_text = word.get("line").and_then(Value::as_str);
-        if lines
-            .last()
-            .is_none_or(|l| line_text.is_some_and(|t| l.text != t) || start - l.start > 7000)
-        {
-            lines.push(Line {
-                start,
-                dur: 0,
-                text: line_text.unwrap_or("").to_owned(),
-                parts: vec![],
-                agent: None,
-                instrumental: false,
-                translations: vec![],
-                romanization: None,
-                timed_roman: vec![],
+    for raw in value.lines() {
+        let (line_start, body) = raw.split_once(']')?;
+        let line_start = parse_stamp(line_start.trim_start_matches('['))?;
+        let mut entries = Vec::new();
+        let mut rest = body;
+        while let Some(open) = rest.find('<') {
+            let after = &rest[open + 1..];
+            let close = after.find('>')?;
+            let stamp = parse_stamp(&after[..close])?;
+            let next = open + 1 + close + 1;
+            let tail = &rest[next..];
+            let next_open = tail.find('<').unwrap_or(tail.len());
+            let word = tail[..next_open].trim();
+            if !word.is_empty() {
+                entries.push((stamp, word.to_owned()));
+            }
+            rest = &tail[next_open..];
+        }
+        if entries.is_empty() {
+            continue;
+        }
+        let mut line = Line {
+            start: line_start,
+            dur: 0,
+            text: String::new(),
+            parts: vec![],
+            agent: None,
+            instrumental: false,
+            translations: vec![],
+            romanization: None,
+            timed_roman: vec![],
+        };
+        for (i, (start, text)) in entries.iter().enumerate() {
+            let end = entries.get(i + 1).map_or(*start + 500, |x| x.0);
+            if !line.text.is_empty() && !text.starts_with(char::is_whitespace) {
+                line.text.push(' ');
+            }
+            line.text.push_str(text);
+            line.parts.push(Part {
+                start: start - line_start,
+                dur: end.saturating_sub(*start),
+                text: text.clone(),
+                bg: false,
             });
+            line.dur = line.dur.max(end - line_start);
         }
-        let line = lines.last_mut()?;
-        if line.text.is_empty() || line_text.is_none() {
-            line.text.push_str(&text);
-        }
-        line.dur = (start + dur - line.start).max(line.dur);
-        line.parts.push(Part {
-            start: start - line.start,
-            dur,
-            text,
-            bg: false,
-        });
+        lines.push(line);
     }
-    Some(lines)
+    (!lines.is_empty()).then_some(lines)
 }
 
-fn millis(v: &Value) -> Option<i32> {
-    let n = v.as_f64()?;
-    Some(if n < 1000.0 {
-        (n * 1000.0) as i32
-    } else {
-        n as i32
-    })
+fn parse_stamp(s: &str) -> Option<i32> {
+    let (m, rest) = s.split_once(':')?;
+    let (sec, fraction) = rest.split_once('.')?;
+    let f = match fraction.len() {
+        2 => fraction.parse::<i32>().ok()? * 10,
+        3 => fraction.parse().ok()?,
+        _ => return None,
+    };
+    Some(m.parse::<i32>().ok()? * 60_000 + sec.parse::<i32>().ok()? * 1_000 + f)
 }
 
 fn normalize(s: &str) -> String {
@@ -242,7 +252,9 @@ mod tests {
     }
     #[test]
     fn rich_timing_maps_words() {
-        let words = serde_json::json!([{"startTime":1.0,"duration":0.4,"word":"Hi"}]);
-        assert_eq!(rich_lines(&words).unwrap()[0].parts[0].text, "Hi");
+        let words = "[00:01.00]<00:01.00>Hi <00:01.40>there";
+        let line = rich_lines(words).unwrap().remove(0);
+        assert_eq!(line.parts.len(), 2);
+        assert_eq!(line.parts[1].start, 400);
     }
 }

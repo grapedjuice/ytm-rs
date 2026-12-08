@@ -20,6 +20,7 @@ ui-volume = Volume
 ui-mute = Mute
 ui-unmute = Unmute
 ui-song = Song
+ui-audio = Audio
 ui-video = Video
 ui-artist = Artist
 ui-album = Album

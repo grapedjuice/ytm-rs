@@ -197,12 +197,6 @@ impl App {
         self.video_choice = self.current_id().map(|id| VideoChoice { listed: id.to_owned(), video });
     }
 
-    /// Whether the current play shows video rather than its song: the switch's choice for
-    /// it, or the setting.
-    fn video_on(&self) -> bool {
-        video_on(self.show_video, self.video_choice())
-    }
-
     pub(super) fn playing(&self) -> bool {
         self.audio.status.playing.load(Ordering::Relaxed)
     }
@@ -539,17 +533,29 @@ impl App {
         self.start_current(at, report, Start::Usual);
     }
 
-    /// The video on show, when one is: the music video playing, or the one picked on a
-    /// song's switch. Lyrics are timed to the song, so they don't go with it.
+    /// The video on show, when one is: the music video playing, the one picked on a
+    /// song's switch, or a podcast episode in video mode. Lyrics are timed to the song, so
+    /// they don't go with it.
     pub(super) fn shown_video(&self) -> Option<&Track> {
-        let t = self.playing_track().filter(|t| t.has_video() && !self.jam.active())?;
-        (self.video_on() || self.playing_as().is_some()).then_some(t)
+        let t = self.playing_track().filter(|t| !self.jam.active() && (t.has_video() || self.podcast_with_video(t)))?;
+        (self.video_on_for(t) || self.playing_as().is_some()).then_some(t)
     }
 
-    /// What the Song/Video switch shows picked: on a song, whether its music video plays
-    /// in its place; on a video, this play's Video choice (or the setting).
+    /// A podcast episode that hasn't turned out to be audio-only.
+    pub(super) fn podcast_with_video(&self, t: &Track) -> bool {
+        t.podcast && !t.has_video() && !self.audio_only_podcasts.contains(&t.id)
+    }
+
+    fn video_on_for(&self, t: &Track) -> bool {
+        video_on(if self.podcast_with_video(t) { true } else { self.show_video }, self.video_choice())
+    }
+
+    /// What the Song/Video (or Audio/Video) switch shows picked: on a podcast episode,
+    /// Video by default; on a song, whether its music video plays in its place; on a video,
+    /// this play's Video choice (or the setting).
     pub(super) fn video_picked(&self) -> bool {
         match self.current() {
+            Some(t) if self.podcast_with_video(t) => self.video_choice().unwrap_or(true),
             Some(t) if !t.has_video() => self.playing_as().is_some(),
             Some(_) => self.video_choice().unwrap_or(self.show_video && self.playing_as().is_none()),
             None => self.show_video,
@@ -559,7 +565,7 @@ impl App {
     /// The current song's music video, for its Song/Video switch. Asked for the first
     /// time it's wanted, once per song.
     pub(super) fn song_video(&mut self) -> Option<&crate::ytm::MusicVideo> {
-        let t = self.current().filter(|t| !t.has_video() && !self.jam.active())?;
+        let t = self.current().filter(|t| !t.has_video() && !t.podcast && !self.jam.active())?;
         if !self.music_videos.contains_key(&t.id) {
             let t = t.clone();
             if self.music_videos.len() >= 1000 {
@@ -605,6 +611,16 @@ impl App {
         } else {
             self.resume_at = Some(at);
             self.resume_as_song = true;
+        }
+    }
+
+    /// Switch a podcast episode between Audio (artwork) and Video without restarting audio.
+    pub(super) fn play_podcast_video(&mut self, video: bool) {
+        self.choose_video(video);
+        if !video && self.video.take().is_some() {
+            self.video_frame = None;
+            self.glow = None;
+            self.restore_art();
         }
     }
 

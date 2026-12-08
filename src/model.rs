@@ -24,6 +24,29 @@ impl Thumb {
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
         }
     }
+
+    /// UV rect that shows a centred 16:9 crop of this image, trimming the letterboxing of
+    /// 4:3 video thumbnails and cropping square or wider images without stretching.
+    pub fn wide_uv(&self) -> egui::Rect {
+        use egui::{pos2, Rect};
+        const TARGET: f32 = 16.0 / 9.0;
+        let ratio = if self.height > 0 { self.width as f32 / self.height as f32 } else { TARGET };
+        if ratio > 1.6 {
+            if ratio > TARGET {
+                let w = TARGET / ratio;
+                Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
+            } else {
+                let h = ratio / TARGET;
+                Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+            }
+        } else if ratio > 1.2 {
+            // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
+            Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875))
+        } else {
+            let h = ratio / TARGET;
+            Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -56,6 +79,10 @@ pub struct Track {
     /// Marked explicit (the "E" badge), which can be hidden.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub explicit: bool,
+    /// A podcast episode, which defaults to video mode when a video stream is available
+    /// and offers an Audio/Video switch in Now playing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub podcast: bool,
     /// The video this song stands in for: a video liked on YouTube shows in Liked Music
     /// as the song YouTube Music matched it to, and the like is the video's.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -106,6 +133,12 @@ pub fn pick(thumbs: &[Thumb], min_px: u32) -> Option<&str> {
     pick_thumb(thumbs, min_px).map(|t| t.url.as_str())
 }
 
+/// Whether `thumbs` comes from a widescreen video (16:9 or 4:3 YouTube thumbnail) rather
+/// than a square album/RSS podcast cover.
+pub fn has_wide_thumb(thumbs: &[Thumb]) -> bool {
+    thumbs.iter().any(|t| (t.height > 0 && (t.width as f32) > (t.height as f32) * 1.2) || ytimg_max(&t.url).is_some())
+}
+
 /// A YouTube video thumbnail's largest size (1280×720), for one listed smaller. Not every
 /// video has one that big: it fails to load, and the one listed stays.
 pub fn ytimg_max(url: &str) -> Option<String> {
@@ -140,7 +173,31 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::{sized, ytimg_max};
+    use super::{Thumb, has_wide_thumb, sized, ytimg_max};
+
+    #[test]
+    fn wide_thumb_distinguishes_video_thumbnails_from_square_covers() {
+        let yt = [Thumb { url: "https://i.ytimg.com/vi/abc/hqdefault.jpg".into(), width: 480, height: 360 }];
+        assert!(has_wide_thumb(&yt));
+        let sq = [Thumb { url: "https://lh3.googleusercontent.com/abc=w544-h544-l90-rj".into(), width: 544, height: 544 }];
+        assert!(!has_wide_thumb(&sq));
+    }
+
+    #[test]
+    fn wide_uv_crops_without_stretching_and_strips_letterboxing() {
+        let hd = Thumb { url: String::new(), width: 1280, height: 720 }.wide_uv();
+        assert!((hd.width() - 1.0).abs() < 1e-4 && (hd.height() - 1.0).abs() < 1e-4);
+
+        // 4:3 YouTube thumbnail (480x360) trims top/bottom 12.5% bars to 16:9.
+        let hq = Thumb { url: String::new(), width: 480, height: 360 }.wide_uv();
+        assert!((hq.width() - 1.0).abs() < 1e-4);
+        assert!((hq.min.y - 0.125).abs() < 1e-4 && (hq.max.y - 0.875).abs() < 1e-4);
+
+        // Square cover crops vertically to 9/16.
+        let sq = Thumb { url: String::new(), width: 544, height: 544 }.wide_uv();
+        assert!((sq.width() - 1.0).abs() < 1e-4);
+        assert!((sq.height() - 9.0 / 16.0).abs() < 1e-4);
+    }
 
     #[test]
     fn a_video_thumbnail_has_a_biggest_size() {

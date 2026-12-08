@@ -768,7 +768,7 @@ pub fn saved_since(from: usize) -> (usize, Vec<Track>) {
 fn listed(id: String, e: Entry) -> Track {
     let mut t = e.track.or(e.song).unwrap_or_else(|| from_tags(&id, &e.path));
     t.id = id;
-    (t.music_video, t.video) = (false, false);
+    (t.music_video, t.video, t.podcast) = (false, false, false);
     if e.duration_ms > 0 {
         t.duration = Some((e.duration_ms / 1000) as u32);
     }

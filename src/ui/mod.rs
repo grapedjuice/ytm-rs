@@ -739,6 +739,8 @@ pub struct App {
     /// Songs' music videos, for the Song/Video switch: looked up once each (`None`: it has
     /// none, or the answer hasn't come yet).
     music_videos: std::collections::HashMap<String, Option<crate::ytm::MusicVideo>>,
+    /// Podcast episodes confirmed to have no H.264 video stream (e.g. audio-only RSS feeds).
+    audio_only_podcasts: HashSet<String>,
     /// Where the music plays ("Play on"), and its name, for when it's not there; and the
     /// sound cards last listed there.
     destination: crate::destination::Destination,
@@ -1268,6 +1270,7 @@ impl App {
             playing_as: None,
             video_choice: None,
             music_videos: Default::default(),
+            audio_only_podcasts: Default::default(),
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
             output_devices: Vec::new(),
@@ -3153,14 +3156,17 @@ mod session_tests {
     fn sessions_saved_before_song_versions_still_load() {
         let old = r#"{"queue":[{"id":"a","title":"A","artists":[],"album":null,"duration":null,"thumbs":[],"track_nr":null,"plays":null}],"index":0,"position_ms":5000,"duration_ms":0}"#;
         let s: Session = serde_json::from_str(old).unwrap();
-        assert!(!s.queue[0].music_video && !s.queue[0].explicit && s.playing_as.is_none());
+        assert!(!s.queue[0].music_video && !s.queue[0].explicit && !s.queue[0].podcast && s.playing_as.is_none());
         // A song (or a session without a song version) saves as before, so an older
         // version, or a jam guest on one, reads it too.
         let saved = serde_json::to_string(&s).unwrap();
-        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("playing_as"), "{saved}");
+        assert!(!saved.contains("music_video") && !saved.contains("explicit") && !saved.contains("podcast") && !saved.contains("playing_as"), "{saved}");
         let video = Track { music_video: true, explicit: true, ..s.queue[0].clone() };
         let back: Track = serde_json::from_str(&serde_json::to_string(&video).unwrap()).unwrap();
         assert!(back.music_video && back.explicit);
+        let pod = Track { podcast: true, ..s.queue[0].clone() };
+        let back_pod: Track = serde_json::from_str(&serde_json::to_string(&pod).unwrap()).unwrap();
+        assert!(back_pod.podcast);
         // A song standing in for a liked video keeps that video across launches.
         assert!(!saved.contains("stands_for"), "{saved}");
         let stand_in = Track { stands_for: Some("u6Pr452s_2s".into()), ..s.queue[0].clone() };

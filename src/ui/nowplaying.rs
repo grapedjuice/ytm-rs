@@ -346,19 +346,21 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // way from its song back to the video, and the switch's choice for this play keeps it
     // there after Song.
     // A song standing in for a liked video is that video's too, as a music video is.
+    let podcast_video = app.podcast_with_video(&track);
     let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
     // Looked up only where the switch could show because of it, as before.
     let song_video_found = look.now_playing.show_video_switch
         && !app.jam.active()
         && !track.has_video()
+        && !track.podcast
         && !songs_only
         && app.video_choice().is_none()
         && app.playing_as().is_none()
         && app.song_video().is_some();
     let switch = look.now_playing.show_video_switch
-        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video() || podcast_video, app.playing_as().is_some(), song_video_found, app.jam.active());
     if switch {
-        song_video_switch(app, ui, header);
+        song_video_switch(app, ui, header, track.podcast);
     }
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
@@ -659,8 +661,13 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let beside_cover = wide && layout == Layout::LyricsOnly && look.background.fullbleed(app.fullscreen);
     let centered = portrait || (lyrics_only && !beside_cover);
     let stacked_portrait = portrait && !lyrics_only;
-    // Artwork alone: centered.
-    let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));
+    // Artwork alone: centered (widescreen podcasts keep their full 16:9 width instead of a square).
+    let wide_art = track.podcast && crate::model::has_wide_thumb(&track.thumbs);
+    let col_art = if wide_art {
+        content
+    } else {
+        Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()))
+    };
     let np = &look.now_playing;
     // On its own with the theme's corner card, it keeps below (or above) the card.
     let col_alone = match np.shows_info_card(app.fullscreen).then(|| info_card_room(np, content)).filter(|c| c.right() > col_art.left()) {
@@ -737,7 +744,12 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         };
         let col = Rect::from_min_max(col_art.min.lerp(col_panel.min, glide), col_art.max.lerp(col_panel.max, glide));
         // One image size for the whole glide, the bigger of its two ends.
-        let px = (art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w)) * ppp) as u32;
+        let art_px = if wide_art {
+            col_art.width().max(col_panel.width())
+        } else {
+            art_side(cs, col_art, app.fullscreen, window_w).max(art_side(cs, col_panel, app.fullscreen, window_w))
+        };
+        let px = (art_px * ppp) as u32;
         cover_column(app, ui, col, track, no_lyrics, now, px, None);
         card_at = col;
         if cover_side == Side::Right {
@@ -955,12 +967,19 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
 fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track) {
     let look = app.look();
     let side = r.height();
-    let art = Rect::from_min_size(r.min, Vec2::splat(side));
+    let wide_art = track.podcast && crate::model::has_wide_thumb(&track.thumbs);
+    let art_size = if wide_art { vec2((side * 16.0 / 9.0).min(r.width() * 0.45), side) } else { Vec2::splat(side) };
+    let art = Rect::from_min_size(r.min, art_size);
     let radius = look.cover.radius_pct.map_or(look.cover.radius, |p| p * side);
     if look.cover.shadow > 0.0 {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
     }
-    widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, (side * ui.ctx().pixels_per_point()) as u32);
+    let px = (art_size.x.max(art_size.y) * ui.ctx().pixels_per_point()) as u32;
+    if wide_art {
+        widgets::paint_cover_wide_px(ui, art, &track.thumbs, radius, 1.0, px);
+    } else {
+        widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
+    }
     let cover = named(ui.interact(art, ui.scope_id().with(("corner-cover", &track.id)), Sense::click()), if app.playing() { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     if cover.clicked() {
         app.actions.push(Action::TogglePlay);
@@ -1220,12 +1239,21 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let look = app.look();
     let cs = &look.cover;
     let np = &look.now_playing;
+    let wide_art = track.podcast && crate::model::has_wide_thumb(&track.thumbs);
     let side = stacked.map_or_else(|| art_side(cs, col, app.fullscreen, ui.ctx().content_rect().width()), |(s, _)| s);
+    let fs = cs.fullscreen.filter(|_| app.fullscreen).unwrap_or_default();
+    let art_size = if wide_art {
+        let max_w = if stacked.is_some() { col.width() } else { col.width() * fs.width_frac.unwrap_or(1.0) };
+        let max_h = if stacked.is_some() { side } else { (col.height() - 84.0).max(120.0) };
+        let scale = (max_w / 16.0).min(max_h / 9.0);
+        vec2(16.0 * scale, 9.0 * scale)
+    } else {
+        Vec2::splat(side)
+    };
     let free = 1.0 - stacked.map_or(0.0, |(_, g)| g);
     // Opening now playing, the cover grows into place.
     let opened = if cs.open_scale < 1.0 || cs.open_slide != 0.0 || cs.open_fade { theme::anim_bool_timed(ui.ctx(), "np-cover-open", app.np_open, cs.open_secs) } else { 1.0 };
     let mut opening = if cs.open_scale < 1.0 { egui::lerp(cs.open_scale..=1.0, opened) } else { 1.0 };
-    let fs = cs.fullscreen.filter(|_| app.fullscreen).unwrap_or_default();
     // Leaving full screen, it settles from a little bigger.
     // Going full screen, it grows from a little smaller. One value both ways, read every
     // frame: one read only on arriving would already be at its end.
@@ -1247,17 +1275,18 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let window_h = ui.ctx().content_rect().height();
     let [pad_x, pad_y] = fs.padding.unwrap_or(cs.padding);
     let shift = (vec2(cs.offset_vh[0], cs.offset_vh[1]) * window_h + vec2(pad_x, pad_y)) * free;
-    let center_y = col.top() + side / 2.0 + (col.height() - side - 110.0).max(0.0) * 0.35 * free;
-    let art = Rect::from_center_size(pos2(col.center().x, center_y), Vec2::splat(side)).translate(shift);
-    let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * side * (1.0 - opened), settling * window_h));
+    let center_y = col.top() + art_size.y / 2.0 + (col.height() - art_size.y - 110.0).max(0.0) * 0.35 * free;
+    let art = Rect::from_center_size(pos2(col.center().x, center_y), art_size).translate(shift);
+    let art = Rect::from_center_size(art.center(), art.size() * opening).translate(vec2(cs.open_slide * art_size.x * (1.0 - opened), settling * window_h));
     if cs.open_fade {
         ui.multiply_opacity(opened.clamp(0.0, 1.0));
     }
     if settle_fade < 1.0 {
         ui.multiply_opacity(settle_fade);
     }
-    let round = cs.shape != Shape::Rounded && !fs.plain_shape;
-    let radius = if round { side / 2.0 } else { fs.radius.or(fs.radius_pct.map(|p| p * side)).unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * side)).clamp(0.0, (side / 2.0).max(0.0)) };
+    let round = !wide_art && cs.shape != Shape::Rounded && !fs.plain_shape;
+    let ref_side = art_size.y;
+    let radius = if round { ref_side / 2.0 } else { fs.radius.or(fs.radius_pct.map(|p| p * ref_side)).unwrap_or(cs.radius_pct.map_or(cs.radius, |p| p * ref_side)).clamp(0.0, (ref_side / 2.0).max(0.0)) };
     let top_only = cs.top_only || fs.top_only;
     let cr = if top_only && !round { egui::CornerRadius { nw: radius.min(255.0) as u8, ne: radius.min(255.0) as u8, sw: 0, se: 0 } } else { egui::CornerRadius::same(radius.min(255.0) as u8) };
     let shadow_a = fs.shadow.unwrap_or(cs.shadow);
@@ -1305,14 +1334,16 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
     } else {
         if top_only {
-            widgets::paint_cover_corners(ui, art, &track.thumbs, cr, px);
+            widgets::paint_cover_corners_with(ui, art, &track.thumbs, cr, px, wide_art);
+        } else if wide_art {
+            widgets::paint_cover_wide_px(ui, art, &track.thumbs, radius, 1.0, px);
         } else {
             widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
         }
         // The animated cover over the still one, faded in once it's moving. Sized to the
         // cover as drawn: `px` is the biggest it may glide to, which can be twice that.
         let drawn = (side * ui.ctx().pixels_per_point()) as u32;
-        if let Some((tex, shown)) = cover_clip(app, ui.ctx(), track, drawn, now) {
+        if !wide_art && let Some((tex, shown)) = cover_clip(app, ui.ctx(), track, drawn, now) {
             egui::Image::from_texture(&tex).corner_radius(cr).tint(Color32::WHITE.gamma_multiply(shown)).paint_at(ui, art);
         }
         if brightness < 0.99 {
@@ -1412,7 +1443,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     let [title_px, artist_px] = np.fullscreen_text_px.filter(|_| app.fullscreen).unwrap_or([np.title_px, np.artist_px]);
     let title_card = np.fullscreen_title_card.filter(|_| app.fullscreen).or(np.title_card);
     let pad = title_card.map_or(0.0, |c| c.pad);
-    let w = side.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
+    let w = art_size.x.min(col.width()).min(np.title_max_px.unwrap_or(f32::INFINITY)) - pad * 2.0;
     let joined = title_card.is_some_and(|c| c.attached);
     let title_y = art.bottom().min(col.bottom() - title_px - artist_px - 24.0) + if joined { pad.max(12.0) } else { 22.0 };
     let line = track.artist_line();
@@ -1496,8 +1527,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
 }
 
-/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
-fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
+/// Song/Audio or Video, in the middle of the header, as YouTube Music's own apps have it.
+fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect, podcast: bool) {
     let look = app.look().now_playing.switch;
     // In the bottom corner, in some themes, rather than in the middle of the header.
     let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
@@ -1526,21 +1557,27 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
         let cell = Rect::from_center_size(header.center() + vec2(if picked { 34.0 } else { -36.0 }, 0.0), vec2(68.0, 34.0));
         ui.painter().rect_filled(cell, look.radius.unwrap_or(17.0), theme::with_alpha(Color32::WHITE, a));
     }
+    let audio_label = if podcast { crate::tr!("ui-audio") } else { crate::tr!("ui-song") };
+    let video_label = crate::tr!("ui-video");
     let (song, video) = if look.plain {
         // Plain words in the same places as the selected fill above.
-        let word = |ui: &mut Ui, label: &str, x: f32, on: bool| {
+        let word = |ui: &mut Ui, label: &str, icon_key: &str, fallback_icon: Option<&str>, x: f32, on: bool| {
             let r = Rect::from_center_size(header.center() + vec2(x, 0.0), vec2(68.0, 34.0));
             let resp = named(ui.interact(r, ui.scope_id().with(("av", label)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
             let c = if on || resp.hovered() { Color32::WHITE } else { theme::text_dim() };
-            if !super::vector::paint(ui, &label.to_lowercase(), r.center(), 18.0, c) {
+            let painted = super::vector::paint(ui, icon_key, r.center(), 18.0, c)
+                || fallback_icon.is_some_and(|k| super::vector::paint(ui, k, r.center(), 18.0, c));
+            if !painted {
                 ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.5), c);
             }
             widgets::focus_ring(ui, &resp, r, look.radius.unwrap_or(17.0));
             resp.clicked()
         };
-        (word(ui, crate::tr!("ui-song"), -36.0, !picked), word(ui, crate::tr!("ui-video"), 34.0, picked))
+        let audio_icon = if podcast { "audio" } else { "song" };
+        let audio_fallback = podcast.then_some("song");
+        (word(ui, audio_label, audio_icon, audio_fallback, -36.0, !picked), word(ui, video_label, "video", None, 34.0, picked))
     } else {
-        (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
+        (widgets::chip(&mut row, audio_label, !picked).clicked(), widgets::chip(&mut row, video_label, picked).clicked())
     };
     if (song && picked) || (video && !picked) {
         // The switch is this play's choice: the "Show music videos" setting stays as it is.

@@ -239,7 +239,21 @@ impl App {
                 {
                     let none = stream.is_none();
                     *player = stream.map(|s| crate::video::Player::start(s, self.backend.http(), self.audio.status.clone()));
-                    if none {
+                    if none && self.current().is_some_and(|t| t.id == video_id && t.podcast && !t.has_video()) {
+                        // Audio-only / RSS podcast episodes have no video stream: fall back
+                        // silently when auto-started, and stop showing the Video switch.
+                        if self.audio_only_podcasts.len() >= 500 {
+                            self.audio_only_podcasts.clear();
+                        }
+                        self.audio_only_podcasts.insert(video_id);
+                        self.video = None;
+                        self.video_frame = None;
+                        self.glow = None;
+                        self.restore_art();
+                        if self.video_choice().is_some() {
+                            self.toast(crate::tr!("status-video-unavailable"));
+                        }
+                    } else if none {
                         // Not the picture from before a change of quality, frozen.
                         self.video_frame = None;
                         self.toast(crate::tr!("status-video-unavailable"));

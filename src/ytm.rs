@@ -819,6 +819,9 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
             .find_map(|e| e["playlistId"].as_str())
             .map(str::to_owned)
     });
+    if let Some(list) = &save_id {
+        remember_album_playlist(id, list);
+    }
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
@@ -2312,6 +2315,33 @@ fn note_library_toggle(video_id: &str, menu: &Value) {
     }
 }
 
+/// An album's own playlist (`OLAK…`), by the album's browse id, as the cards and pages that
+/// showed it carried it. It's the album's same playlist on youtube.com, which Copy link
+/// turns into a plain link.
+static ALBUM_PLAYLISTS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// The album's playlist on youtube.com, as the last card or page that showed it said.
+pub fn album_playlist_id(album_id: &str) -> Option<String> {
+    ALBUM_PLAYLISTS.read().unwrap_or_else(|e| e.into_inner()).get(album_id).cloned()
+}
+
+/// Keep an album's playlist, which Copy link uses for its plain link.
+pub(crate) fn remember_album_playlist(album_id: &str, playlist_id: &str) {
+    ALBUM_PLAYLISTS.write().unwrap_or_else(|e| e.into_inner()).insert(album_id.to_owned(), playlist_id.to_owned());
+}
+
+/// Read an album card's playlist from its menu. The Shuffle row carries it; the mix row
+/// after it carries `RDAMPL` and the album's own id, which isn't it.
+fn note_album_playlist(album_id: &str, menu: &Value) {
+    let list = arr(&menu["menuRenderer"]["items"])
+        .iter()
+        .filter_map(|i| i["menuNavigationItemRenderer"]["navigationEndpoint"]["watchPlaylistEndpoint"]["playlistId"].as_str())
+        .find(|id| id.starts_with("OLAK"));
+    if let Some(list) = list {
+        remember_album_playlist(album_id, list);
+    }
+}
+
 /// A song menu's Save to library toggle. YouTube Music marks it with a bookmark now
 /// (`BOOKMARK_BORDER`, `isToggled` when saved; or `BOOKMARK`: saved, the default action
 /// removes it); older answers with `LIBRARY_ADD` and `LIBRARY_SAVED`/`LIBRARY_REMOVE`.
@@ -2556,6 +2586,9 @@ fn two_row(r: &Value) -> Option<Card> {
     };
     if let Target::Song(t) = &target {
         note_library_toggle(&t.id, &r["menu"]);
+    }
+    if let Target::Album(id) = &target {
+        note_album_playlist(id, &r["menu"]);
     }
     let round = matches!(target, Target::Artist(_));
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
@@ -3621,9 +3654,27 @@ mod tests {
         assert_eq!(a.subtitle, "Album • The Weeknd • 2020");
         assert_eq!(a.save_id.as_deref(), Some("OLAK5uy_x"));
         assert_eq!(a.mix.as_deref(), Some("RDAMPLOLAK5uy_x"));
+        // The page keeps its playlist for Copy link's plain link.
+        assert_eq!(album_playlist_id("MPREb_x").as_deref(), Some("OLAK5uy_x"));
         let t = &a.tracks[0];
         assert_eq!(t.artists[0].name, "The Weeknd");
         assert_eq!(t.album.as_ref().and_then(|l| l.id.as_deref()), Some("MPREb_x"));
+    }
+
+    #[test]
+    fn album_card_menu_names_its_youtube_playlist() {
+        let card = json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": "Even In Arcadia"}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREbMENU",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+            }},
+            "menu": {"menuRenderer": {"items": [
+                {"menuNavigationItemRenderer": {"navigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": "RDAMPLOLAK5uy_mix"}}}},
+                {"menuNavigationItemRenderer": {"navigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": "OLAK5uy_album"}}}}
+            ]}}
+        }});
+        assert_eq!(two_row(&card["musicTwoRowItemRenderer"]).unwrap().target, Target::Album("MPREbMENU".into()));
+        assert_eq!(album_playlist_id("MPREbMENU").as_deref(), Some("OLAK5uy_album"));
     }
 
     /// An album row as the web album page lists it (trimmed); `kind` is its musicVideoType.

@@ -2372,6 +2372,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::General => {
             settings_language(app, ui);
             settings_song_info(app, ui);
+            settings_sharing(app, ui);
             settings_window(app, ui);
         }
         SettingsTab::Downloads => settings_downloads(app, ui),
@@ -3493,6 +3494,16 @@ fn settings_song_info(app: &mut App, ui: &mut Ui) {
         app.locale = pick;
         app.set_locale();
     }
+}
+
+/// Settings › General › Sharing: whether Copy link and Share hand out youtube.com links
+/// rather than music.youtube.com ones. Applies at once.
+fn settings_sharing(app: &mut App, ui: &mut Ui) {
+    settings_section(ui, tr!("settings-sharing"), None, None, |ui| {
+        setting_row(ui, tr!("settings-youtube-links"), Some(tr!("settings-youtube-links-desc")), |ui| {
+            toggle(ui, &mut app.youtube_links, tr!("settings-youtube-links"));
+        });
+    });
 }
 
 /// Settings › Window.

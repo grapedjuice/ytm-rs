@@ -1487,7 +1487,8 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+    let px = 1.0 / ctx.pixels_per_point();
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));

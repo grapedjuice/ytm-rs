@@ -253,6 +253,10 @@ pub fn describe(e: &anyhow::Error) -> String {
     e.downcast_ref::<Failure>().map_or_else(|| tr!("airplay-failed").to_owned(), Failure::message)
 }
 
+fn is_pairing_refused(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref::<Failure>(), Some(Failure::PairingRefused))
+}
+
 /// A thread with a stop flag, which dropping it raises and then waits for the thread.
 struct Worker {
     stop: Arc<AtomicBool>,
@@ -504,12 +508,26 @@ impl Classic {
     /// The handshake: blocks for as long as the speaker takes to answer (`TIMEOUT` at most
     /// for each step).
     fn connect(speaker: &Speaker) -> anyhow::Result<Self> {
+        match Self::handshake(speaker, speaker.pair) {
+            Ok(session) => Ok(session),
+            Err(e) if speaker.pair && is_pairing_refused(&e) => {
+                log::info!("airplay: {:?} refused pairing; trying classic AirPlay without it", speaker.name);
+                Self::handshake(speaker, false).map_err(|again| {
+                    log::debug!("airplay: classic AirPlay without pairing failed too: {again:#}");
+                    e
+                })
+            }
+            Err(e) => Err(e),
+        }
+    }
+
+    fn handshake(speaker: &Speaker, pair: bool) -> anyhow::Result<Self> {
         let sid = random() as u32;
         let mut rtsp = Rtsp::open(speaker, sid)?;
         let local = rtsp.tcp.local_addr()?.ip();
         let remote = speaker.addr.ip();
         // Paired first, so everything after is encrypted (and some speakers answer nothing else).
-        if speaker.pair {
+        if pair {
             rtsp.pair()?;
         }
         rtsp.request("OPTIONS", Some("*"), &[], None)?;
@@ -689,7 +707,20 @@ impl Session {
         // AirPlay 2 speakers that play buffered audio take classic AirPlay's handshake too,
         // and then play nothing (Sonos): they get their own.
         if speaker.pair && speaker.buffered {
-            return Ok(Self::Buffered(ap2::Buffered::connect(speaker)?));
+            match ap2::Buffered::connect(speaker) {
+                Ok(buffered) => return Ok(Self::Buffered(buffered)),
+                Err(e) if is_pairing_refused(&e) => {
+                    log::info!("airplay: {:?} refused AirPlay 2 pairing; trying classic AirPlay without it", speaker.name);
+                    return match Classic::handshake(speaker, false) {
+                        Ok(classic) => Ok(Self::Classic(classic)),
+                        Err(again) => {
+                            log::debug!("airplay: classic AirPlay without pairing failed too: {again:#}");
+                            Err(e)
+                        }
+                    };
+                }
+                Err(e) => return Err(e),
+            }
         }
         Ok(Self::Classic(Classic::connect(speaker)?))
     }
@@ -998,39 +1029,112 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
-            let (mut tcp, _) = listener.accept().unwrap();
-            let mut buf = Vec::new();
-            let mut chunk = [0u8; 4096];
-            loop {
-                let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
-                    match tcp.read(&mut chunk) {
-                        Ok(0) | Err(_) => return,
-                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                    }
-                    continue;
-                };
-                let head = String::from_utf8_lossy(&buf[..end]).into_owned();
-                let len: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).map_or(0, |v| v.parse().unwrap());
-                while buf.len() < end + 4 + len {
-                    let n = tcp.read(&mut chunk).unwrap();
-                    buf.extend_from_slice(&chunk[..n]);
-                }
-                buf.drain(..end + 4 + len);
-                let method = head.split_whitespace().next().unwrap().to_owned();
-                let cseq = head.lines().find_map(|l| l.strip_prefix("CSeq: ")).unwrap().to_owned();
-                let extra = match method.as_str() {
-                    "SETUP" => format!("Session: 1;timeout=60\r\nTransport: RTP/AVP/UDP;unicast;mode=record;server_port={audio_port};control_port={audio_port};timing_port=0\r\n"),
-                    _ => String::new(),
-                };
-                // Noted before answering, so the sender never sees an answer before it's noted.
-                let _ = tx.send(method.clone());
-                tcp.write_all(format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nServer: AirTunes/366.0\r\n{extra}\r\n").as_bytes()).unwrap();
-                if method == "TEARDOWN" {
-                    return;
-                }
-            }
+            let (tcp, _) = listener.accept().unwrap();
+            serve_speaker(tcp, tx, audio_port);
         });
         (Speaker { id: "test".into(), name: "Test".into(), addr, pair: false, buffered: false, auth_setup: false }, rx, audio)
+    }
+
+    fn serve_speaker(mut tcp: TcpStream, tx: std::sync::mpsc::Sender<String>, audio_port: u16) {
+        let mut buf = Vec::new();
+        let mut chunk = [0u8; 4096];
+        loop {
+            let Some(end) = buf.windows(4).position(|w| w == b"\r\n\r\n") else {
+                match tcp.read(&mut chunk) {
+                    Ok(0) | Err(_) => return,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                }
+                continue;
+            };
+            let head = String::from_utf8_lossy(&buf[..end]).into_owned();
+            let len: usize = head.lines().find_map(|l| l.strip_prefix("Content-Length: ")).map_or(0, |v| v.parse().unwrap());
+            while buf.len() < end + 4 + len {
+                let n = tcp.read(&mut chunk).unwrap();
+                buf.extend_from_slice(&chunk[..n]);
+            }
+            buf.drain(..end + 4 + len);
+            let method = head.split_whitespace().next().unwrap().to_owned();
+            let cseq = head.lines().find_map(|l| l.strip_prefix("CSeq: ")).unwrap().to_owned();
+            let extra = match method.as_str() {
+                "SETUP" => format!("Session: 1;timeout=60\r\nTransport: RTP/AVP/UDP;unicast;mode=record;server_port={audio_port};control_port={audio_port};timing_port=0\r\n"),
+                _ => String::new(),
+            };
+            let _ = tx.send(method.clone());
+            tcp.write_all(format!("RTSP/1.0 200 OK\r\nCSeq: {cseq}\r\nServer: AirTunes/366.0\r\n{extra}\r\n").as_bytes()).unwrap();
+            if method == "TEARDOWN" {
+                return;
+            }
+        }
+    }
+
+    fn refuses_pairing_then_classic(buffered: bool) -> Vec<String> {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let audio = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let audio_port = audio.local_addr().unwrap().port();
+        let (tx, methods) = std::sync::mpsc::channel();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = tcp.read(&mut buf).unwrap();
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            assert!(head.contains("/pair-setup"), "{head}");
+            let body = pair::tlv_encode(&[(pair::ERROR, &[2])]);
+            let _ = tcp.write_all(
+                format!("RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
+            );
+            let _ = tcp.write_all(&body);
+
+            let (tcp, _) = listener.accept().unwrap();
+            serve_speaker(tcp, tx, audio_port);
+        });
+        let speaker = Speaker { id: String::new(), name: "AirPort Express".into(), addr, pair: true, buffered, auth_setup: true };
+        let session = Session::connect(&speaker).unwrap_or_else(|e| panic!("{e:#}"));
+        assert!(matches!(session, Session::Classic(_)));
+        methods.try_iter().collect()
+    }
+
+    #[test]
+    fn a_buffered_speaker_that_refuses_pairing_falls_back_to_classic() {
+        assert_eq!(
+            refuses_pairing_then_classic(true),
+            ["OPTIONS", "POST", "ANNOUNCE", "SETUP", "RECORD", "GET_PARAMETER"]
+        );
+    }
+
+    #[test]
+    fn a_classic_speaker_that_refuses_pairing_falls_back_to_classic() {
+        assert_eq!(
+            refuses_pairing_then_classic(false),
+            ["OPTIONS", "POST", "ANNOUNCE", "SETUP", "RECORD", "GET_PARAMETER"]
+        );
+    }
+
+    #[test]
+    fn a_speaker_that_refuses_pairing_and_classic_still_says_pairing_refused() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut tcp, _) = listener.accept().unwrap();
+            let mut buf = [0u8; 4096];
+            let n = tcp.read(&mut buf).unwrap();
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            assert!(head.contains("/pair-setup"), "{head}");
+            let body = pair::tlv_encode(&[(pair::ERROR, &[2])]);
+            let _ = tcp.write_all(
+                format!("RTSP/1.0 200 OK\r\nCSeq: 1\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\n\r\n", body.len()).as_bytes(),
+            );
+            let _ = tcp.write_all(&body);
+
+            let (mut tcp, _) = listener.accept().unwrap();
+            let n = tcp.read(&mut buf).unwrap();
+            let head = String::from_utf8_lossy(&buf[..n]).into_owned();
+            let cseq = head.lines().find_map(|l| l.strip_prefix("CSeq: ")).unwrap_or("1");
+            let _ = tcp.write_all(format!("RTSP/1.0 403 Forbidden\r\nCSeq: {cseq}\r\n\r\n").as_bytes());
+        });
+        let speaker = Speaker { id: String::new(), name: "AirPort Express".into(), addr, pair: true, buffered: false, auth_setup: false };
+        let e = Session::connect(&speaker).err().unwrap();
+        assert!(matches!(e.downcast_ref::<Failure>(), Some(Failure::PairingRefused)), "{e:#}");
     }
 
     #[test]

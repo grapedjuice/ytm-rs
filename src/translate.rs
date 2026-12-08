@@ -421,4 +421,23 @@ mod simpmusic_translation_tests {
             assert!(translation_backoff_active(*client.simpmusic_unavailable_until.lock().unwrap(), now));
         }
     }
+
+    #[tokio::test]
+    async fn translated_endpoint_access_limits_also_start_backoff() {
+        for status in [403, 429] {
+            let (base, server) = mock_server(vec![
+                (200, r#"{"data":[{"language":"vi"}]}"#.into()),
+                (status, String::new()),
+            ]).await;
+            let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+            let now = Instant::now();
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now + Duration::from_secs(1)).await.is_none());
+            assert_eq!(server.await.unwrap().len(), 2);
+            assert!(translation_backoff_active(*client.simpmusic_unavailable_until.lock().unwrap(), now));
+        }
+
+        let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+        assert!(client.simpmusic_translation_at("http://127.0.0.1:9", "video", "vi", &["hello".into()], Instant::now()).await.is_none());
+    }
 }

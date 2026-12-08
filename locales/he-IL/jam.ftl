@@ -35,6 +35,7 @@ jam-end-button = סיום
 jam-leave-button = יציאה
 jam-people = משתתפים
 jam-host = מארח
+jam-member-you = { $name } (את/ה)
 jam-listening-count = מאזינים: { $count }
 jam-leave-before-joining = יש לצאת מההאזנה הזו כדי להצטרף לזו שבקישור
 jam-started = ההאזנה המשותפת התחילה: אפשר לשתף את הקוד או הקישור

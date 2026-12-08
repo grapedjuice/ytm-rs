@@ -90,9 +90,23 @@ fn response(value: Value) -> Vec<Response> {
 
 pub(super) async fn fetch(http: &Client, q: &Query<'_>) -> anyhow::Result<Vec<Lyrics>> {
     let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| API.to_owned());
+    fetch_at(http, q, &base, Duration::from_secs(8)).await
+}
+
+async fn fetch_at(
+    http: &Client,
+    q: &Query<'_>,
+    base: &str,
+    timeout: Duration,
+) -> anyhow::Result<Vec<Lyrics>> {
     let base = base.trim_end_matches('/');
     if !q.video_id.is_empty()
-        && let Some(value) = get(http, format!("{base}/v1/{}", urlencoding(q.video_id))).await?
+        && let Some(value) = get(
+            http,
+            format!("{base}/v1/{}", urlencoding(q.video_id)),
+            timeout,
+        )
+        .await?
     {
         let records = response(value);
         let result = records.iter().find_map(map);
@@ -106,6 +120,7 @@ pub(super) async fn fetch(http: &Client, q: &Query<'_>) -> anyhow::Result<Vec<Ly
             "{base}/v1/search?q={}",
             urlencoding(&format!("{} {}", q.bare_song, q.main_artist))
         ),
+        timeout,
     )
     .await?;
     let Some(value) = value else {
@@ -115,7 +130,7 @@ pub(super) async fn fetch(http: &Client, q: &Query<'_>) -> anyhow::Result<Vec<Ly
     Ok(found.as_ref().and_then(map).into_iter().collect())
 }
 
-async fn get(http: &Client, url: String) -> anyhow::Result<Option<Value>> {
+async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Option<Value>> {
     let response = http
         .get(url)
         .header(
@@ -127,7 +142,7 @@ async fn get(http: &Client, url: String) -> anyhow::Result<Option<Value>> {
             ),
         )
         .header(header::ACCEPT, "application/json")
-        .timeout(Duration::from_secs(8))
+        .timeout(timeout)
         .send()
         .await?;
     match response.status() {
@@ -337,6 +352,55 @@ fn urlencoding(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn mock_server(
+        responses: Vec<(u16, String, Duration)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body, delay) in responses {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                requests.push(String::from_utf8_lossy(&request[..read]).to_ascii_lowercase());
+                if !delay.is_zero() {
+                    tokio::time::sleep(delay).await;
+                }
+                let reason = match status {
+                    200 => "OK",
+                    403 => "Forbidden",
+                    404 => "Not Found",
+                    429 => "Too Many Requests",
+                    _ => "Error",
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+            requests
+        });
+        (format!("http://{address}"), task)
+    }
+
+    fn test_query<'a>(video_id: &'a str) -> Query<'a> {
+        Query {
+            video_id,
+            song: "Song",
+            artist: "Artist",
+            album: None,
+            duration: Some(180_000),
+            bare_song: "Song",
+            main_artist: "Artist",
+        }
+    }
+
     #[test]
     fn tolerant_shapes_and_mapping() {
         let v: Value = serde_json::from_str(include_str!("fixtures/simpmusic_lyric.json")).unwrap();
@@ -465,5 +529,122 @@ mod tests {
             assert!(until.duration_since(now) <= Duration::from_secs(2 * 60));
         }
         assert!(retry_until(StatusCode::NOT_FOUND, now).is_none());
+    }
+
+    #[tokio::test]
+    async fn direct_not_found_falls_back_to_a_strictly_matched_search_result() {
+        let (base, server) = mock_server(vec![
+            (404, "".into(), Duration::ZERO),
+            (200, r#"{"data":[{"songTitle":"Song","artistName":"Artist","durationSeconds":180,"plainLyric":"line"}]}"#.into(), Duration::ZERO),
+        ]).await;
+        let http = Client::new();
+        let result = fetch_at(&http, &test_query("video"), &base, Duration::from_secs(1))
+            .await
+            .unwrap();
+        let requests = server.await.unwrap();
+        assert_eq!(result.len(), 1);
+        assert!(requests[0].starts_with("get /v1/video "));
+        assert!(requests[1].starts_with("get /v1/search?q=song+artist "));
+        assert!(requests[0].contains("user-agent: ytm-rs/"));
+        assert!(requests[0].contains("accept: application/json"));
+    }
+
+    #[tokio::test]
+    async fn blocked_statuses_are_errors_and_do_not_trigger_search() {
+        for status in [StatusCode::FORBIDDEN, StatusCode::TOO_MANY_REQUESTS] {
+            let (base, server) =
+                mock_server(vec![(status.as_u16(), String::new(), Duration::ZERO)]).await;
+            let error = fetch_at(
+                &Client::new(),
+                &test_query("video"),
+                &base,
+                Duration::from_secs(1),
+            )
+            .await
+            .unwrap_err();
+            assert_eq!(unavailable_status(&error), Some(status));
+            assert_eq!(server.await.unwrap().len(), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn malformed_response_is_an_error() {
+        let (base, server) = mock_server(vec![(200, "not-json".into(), Duration::ZERO)]).await;
+        assert!(
+            fetch_at(
+                &Client::new(),
+                &test_query("video"),
+                &base,
+                Duration::from_secs(1)
+            )
+            .await
+            .is_err()
+        );
+        assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn timeout_and_network_errors_are_reported_without_panics() {
+        let (base, server) =
+            mock_server(vec![(200, "{}".into(), Duration::from_millis(100))]).await;
+        assert!(
+            fetch_at(
+                &Client::new(),
+                &test_query("video"),
+                &base,
+                Duration::from_millis(20)
+            )
+            .await
+            .is_err()
+        );
+        let _ = server.await;
+        assert!(
+            fetch_at(
+                &Client::new(),
+                &test_query("video"),
+                "http://127.0.0.1:9",
+                Duration::from_millis(100)
+            )
+            .await
+            .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn not_found_and_wrong_search_matches_return_no_lyrics() {
+        let (base, server) = mock_server(vec![
+            (404, String::new(), Duration::ZERO),
+            (200, r#"{"data":[{"songTitle":"Song Remix","artistName":"Artist","durationSeconds":180,"plainLyric":"wrong"}]}"#.into(), Duration::ZERO),
+        ]).await;
+        assert!(
+            fetch_at(
+                &Client::new(),
+                &test_query("video"),
+                &base,
+                Duration::from_secs(1)
+            )
+            .await
+            .unwrap()
+            .is_empty()
+        );
+        let _ = server.await.unwrap();
+
+        let (base, server) = mock_server(vec![
+            (404, String::new(), Duration::ZERO),
+            (404, String::new(), Duration::ZERO),
+        ])
+        .await;
+        assert!(
+            fetch_at(
+                &Client::new(),
+                &test_query("video"),
+                &base,
+                Duration::from_secs(1)
+            )
+            .await
+            .unwrap()
+            .is_empty()
+        );
+        assert_eq!(server.await.unwrap().len(), 2);
     }
 }

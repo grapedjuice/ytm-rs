@@ -41,6 +41,10 @@ impl Client {
     /// is alpha and may refuse non-SimpMusic clients; that simply falls through below.
     pub async fn simpmusic_translation(&self, video_id: &str, target: &str, lines: &[String]) -> Option<Extras> {
         let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| "https://api-lyrics.simpmusic.org".into());
+        self.simpmusic_translation_at(&base, video_id, target, lines).await
+    }
+
+    async fn simpmusic_translation_at(&self, base: &str, video_id: &str, target: &str, lines: &[String]) -> Option<Extras> {
         let base = base.trim_end_matches('/');
         let get = |url: String| self.http.get(url)
             .header(reqwest::header::USER_AGENT, concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)"))
@@ -307,6 +311,30 @@ pub fn non_latin(s: &str) -> bool {
 #[cfg(test)]
 mod simpmusic_translation_tests {
     use super::*;
+
+    async fn mock_server(responses: Vec<(u16, String)>) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let task = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let Ok((mut stream, _)) = listener.accept().await else { break };
+                let mut request = vec![0; 4096];
+                let read = stream.read(&mut request).await.unwrap_or(0);
+                requests.push(String::from_utf8_lossy(&request[..read]).to_ascii_lowercase());
+                let reason = if status == 200 { "OK" } else { "Unavailable" };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                let _ = stream.write_all(response.as_bytes()).await;
+            }
+            requests
+        });
+        (format!("http://{address}"), task)
+    }
+
     #[test]
     fn translation_envelope_and_missing_language() {
         let value = serde_json::json!({"success": true, "data": [{"language":"vi", "translatedLyric":"[00:01.00]xin chào"}]});
@@ -323,5 +351,37 @@ mod simpmusic_translation_tests {
         assert_eq!(simpmusic_languages(&serde_json::json!({"data":[{"language":"vi-VN"}]})), vec!["vi-VN"]);
         assert!(simpmusic_languages(&serde_json::json!({"data":null})).is_empty());
         assert_eq!(primary_language("PT_br"), "pt");
+    }
+
+    #[tokio::test]
+    async fn discovers_and_fetches_translated_endpoint_envelope() {
+        let (base, server) = mock_server(vec![
+            (200, r#"{"data":[{"language":"vi-VN"}]}"#.into()),
+            (200, r#"{"success":true,"data":{"language":"vi-VN","translatedLyric":"[00:01.00]xin chao"}}"#.into()),
+        ]).await;
+        let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+        let extras = client.simpmusic_translation_at(&base, "video", "VI_vn", &["hello".into()]).await.unwrap();
+        assert_eq!(extras.trans, vec![Some("xin chao".into())]);
+        let requests = server.await.unwrap();
+        assert!(requests[0].starts_with("get /v1/translated/video "));
+        assert!(requests[1].starts_with("get /v1/translated/video/vi "));
+    }
+
+    #[tokio::test]
+    async fn missing_translation_and_endpoint_errors_fall_through() {
+        let (base, server) = mock_server(vec![(200, r#"{"data":[]}"#.into())]).await;
+        let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+        assert!(client.simpmusic_translation_at(&base, "video", "fr", &["hello".into()]).await.is_none());
+        assert_eq!(server.await.unwrap().len(), 1);
+
+        for response in [
+            (403, String::new()),
+            (429, String::new()),
+            (200, "invalid-json".into()),
+        ] {
+            let (base, server) = mock_server(vec![response]).await;
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()]).await.is_none());
+            let _ = server.await.unwrap();
+        }
     }
 }

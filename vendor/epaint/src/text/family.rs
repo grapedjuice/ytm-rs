@@ -32,6 +32,10 @@ pub(crate) struct Family {
     /// not on variation coordinates).
     face_cache: ahash::HashMap<char, FontFaceKey>,
 
+    /// ytm-rs: like [`Self::face_cache`], for clusters with emoji presentation
+    /// (see [`Self::resolve_cluster`]).
+    emoji_cache: ahash::HashMap<char, FontFaceKey>,
+
     /// Lazily calculated: every supported char, and the names of the faces that have it.
     characters: Option<BTreeMap<char, Vec<String>>>,
 }
@@ -69,6 +73,7 @@ impl Family {
             name: name.clone(),
             chain,
             face_cache: Default::default(),
+            emoji_cache: Default::default(),
             characters: None,
         }
     }
@@ -104,6 +109,11 @@ impl Family {
 
     /// Like [`Self::resolve`] for the first char of `cluster`,
     /// but lets the [`FontProviders`] see the whole grapheme cluster.
+    ///
+    /// ytm-rs: a cluster with emoji presentation (😀, ❤️, 👍🏽, 👨‍👩‍👧, 1️⃣) goes to the first face
+    /// that draws its first char as a color emoji, wherever that face is in the chain.
+    /// Text symbols (♥, ▶, ✔) keep the normal order, so a color emoji font placed
+    /// last does not take them over from the text fonts.
     #[inline]
     pub fn resolve_cluster(
         &mut self,
@@ -114,6 +124,23 @@ impl Family {
         let Some(base_char) = cluster.chars().next() else {
             return self.notdef_face();
         };
+        if crate::text::has_emoji_presentation(cluster) {
+            if let Some(font_key) = self.emoji_cache.get(&base_char) {
+                return *font_key;
+            }
+            return self.resolve_emoji_slow(faces, providers, cluster, base_char);
+        }
+        self.resolve_text(faces, providers, cluster, base_char)
+    }
+
+    #[inline]
+    fn resolve_text(
+        &mut self,
+        faces: &mut FaceStore,
+        providers: &mut FontProviders,
+        cluster: &str,
+        base_char: char,
+    ) -> FontFaceKey {
         if let Some(font_key) = self.face_cache.get(&base_char) {
             return *font_key;
         }
@@ -147,6 +174,26 @@ impl Family {
         font_key
     }
 
+    /// ytm-rs: the first face that draws `c` as a color emoji, else the normal fallback.
+    #[cold]
+    fn resolve_emoji_slow(
+        &mut self,
+        faces: &mut FaceStore,
+        providers: &mut FontProviders,
+        cluster: &str,
+        c: char,
+    ) -> FontFaceKey {
+        let color = self.chain.iter().copied().find(|&key| {
+            faces
+                .get_mut(key)
+                .is_some_and(|face| face.has_color_emoji_char(c))
+        });
+        let font_key =
+            color.unwrap_or_else(|| self.resolve_text(faces, providers, cluster, c));
+        self.emoji_cache.insert(c, font_key);
+        font_key
+    }
+
     /// The face whose `.notdef` glyph ("tofu") we render for chars no face has.
     #[inline]
     fn notdef_face(&self) -> FontFaceKey {
@@ -175,6 +222,9 @@ impl Family {
 
     /// The first of `chain` whose charmap supports `c`.
     ///
+    /// ytm-rs: and that can draw it, so a bitmap-only emoji font that maps `c`
+    /// but has no bitmap for it does not hide the fonts after it.
+    ///
     /// Does not touch [`Self::face_cache`].
     fn find_face_for_char_in(
         chain: &[FontFaceKey],
@@ -184,7 +234,7 @@ impl Family {
         chain.iter().copied().find(|&key| {
             faces
                 .get_mut(key)
-                .is_some_and(|face| face.glyph_id_resolution(c).is_some())
+                .is_some_and(|face| face.can_draw_char(c))
         })
     }
 
@@ -214,5 +264,89 @@ impl Family {
             }
             characters
         })
+    }
+}
+
+/// ytm-rs: which face draws emoji and text symbols. The fonts are made by `test_fonts/make.py`.
+#[cfg(all(test, feature = "color_fonts"))]
+mod emoji_tests {
+    use alloc::sync::Arc;
+
+    use super::*;
+    use crate::text::{FontData, TextOptions};
+
+    struct Setup {
+        faces: FaceStore,
+        providers: FontProviders,
+    }
+
+    impl Setup {
+        fn new() -> Self {
+            Self {
+                faces: FaceStore::new(TextOptions::default()),
+                providers: FontProviders::new(Vec::new()),
+            }
+        }
+
+        fn install(&mut self, name: &str, bytes: &'static [u8]) -> FontFaceKey {
+            self.faces
+                .install(name, &FontData::from_static(bytes))
+                .unwrap()
+        }
+
+        fn family(&self, chain: &[FontFaceKey]) -> Family {
+            Family {
+                name: FontFamily::Proportional,
+                chain: chain.to_vec(),
+                face_cache: Default::default(),
+                emoji_cache: Default::default(),
+                characters: None,
+            }
+        }
+
+        fn resolve(&mut self, family: &mut Family, cluster: &str) -> FontFaceKey {
+            family.resolve_cluster(&mut self.faces, &mut self.providers, cluster)
+        }
+    }
+
+    const TEXT: &[u8] = include_bytes!("test_fonts/text.ttf");
+    const COLOR: &[u8] = include_bytes!("test_fonts/color.ttf");
+    const MAPPED: &[u8] = include_bytes!("test_fonts/mapped.ttf");
+
+    #[test]
+    fn emoji_go_to_the_color_font_and_text_symbols_do_not() {
+        let mut s = Setup::new();
+        let text = s.install("text", TEXT);
+        let color = s.install("color", COLOR);
+        let mut family = s.family(&[text, color]);
+
+        // Asked for twice, so the answers from the caches are checked too.
+        for _ in 0..2 {
+            assert_eq!(s.resolve(&mut family, "😀"), color);
+            assert_eq!(s.resolve(&mut family, "♥\u{FE0F}"), color);
+            assert_eq!(s.resolve(&mut family, "1\u{FE0F}\u{20E3}"), color);
+            assert_eq!(s.resolve(&mut family, "♥"), text);
+            assert_eq!(s.resolve(&mut family, "1"), text);
+            assert_eq!(s.resolve(&mut family, "😀\u{FE0E}"), text);
+        }
+    }
+
+    #[test]
+    fn emoji_without_a_color_font_use_the_normal_order() {
+        let mut s = Setup::new();
+        let text = s.install("text", TEXT);
+        let mut family = s.family(&[text]);
+        assert_eq!(s.resolve(&mut family, "😀"), text);
+        assert_eq!(s.resolve(&mut family, "♥\u{FE0F}"), text);
+    }
+
+    #[test]
+    fn a_font_that_maps_a_char_it_cannot_draw_is_skipped() {
+        let mut s = Setup::new();
+        let mapped = s.install("mapped", MAPPED);
+        let text = s.install("text", TEXT);
+        let mut family = s.family(&[mapped, text]);
+        assert_eq!(s.resolve(&mut family, "♥"), text);
+        assert_eq!(s.resolve(&mut family, "😀"), text);
     }
 }

@@ -1491,8 +1491,9 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
 ];
 
-// Prefer native color emoji before the broad symbol fallbacks, which may have
-// outline versions of the same glyph. Keep the bundled fallback on minimal systems.
+// Native color emoji fonts, after the other fallbacks: these keep drawing the plain symbols
+// they share (♥ ▶ ✔), and epaint (vendor/epaint, family.rs) picks a color font only for
+// emoji (😀, ❤️, 1️⃣). egui's bundled monochrome emoji stay the last resort.
 #[cfg(windows)]
 const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
 #[cfg(target_os = "macos")]
@@ -1571,8 +1572,10 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
         #[cfg(not(windows))]
         let candidates = CANDIDATES;
         std::array::from_fn(|w| {
-            COLOR_EMOJI.iter().map(|&path| (path, 0))
-                .chain(candidates.iter().copied())
+            candidates
+                .iter()
+                .copied()
+                .chain(COLOR_EMOJI.iter().map(|&path| (path, 0)))
                 .filter_map(|(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));

@@ -187,6 +187,42 @@ impl FontCell {
                     .is_some())
     }
 
+    /// ytm-rs: is this glyph a color emoji: a `COLR` paint graph, or an `sbix`/`CBDT` color
+    /// bitmap at any size? Not `EBDT`, whose bitmaps are monochrome (old CJK fonts have them).
+    #[cfg(feature = "color_fonts")]
+    fn has_color_emoji_glyph(&self, glyph_id: GlyphId) -> bool {
+        use skrifa::bitmap::BitmapFormat;
+
+        let font_data = self.borrow_dependent();
+        if !font_data.has_color_glyphs {
+            return false;
+        }
+        if font_data.skrifa.color_glyphs().get(glyph_id).is_some() {
+            return true;
+        }
+        let strikes = font_data.skrifa.bitmap_strikes();
+        matches!(strikes.format(), Some(BitmapFormat::Sbix | BitmapFormat::Cbdt))
+            && strikes.iter().any(|strike| strike.get(glyph_id).is_some())
+    }
+
+    /// ytm-rs: can this face draw the glyph at all: an outline, or a bitmap or `COLR` glyph?
+    ///
+    /// A bitmap-only font (Noto Color Emoji, Apple Color Emoji) maps chars in its `cmap`
+    /// that it has no bitmap for; such a glyph would come out blank.
+    fn can_draw_glyph(&self, glyph_id: GlyphId) -> bool {
+        if self.borrow_dependent().outline_glyphs.get(glyph_id).is_some() {
+            return true;
+        }
+        core::cfg_select! {
+            feature = "color_fonts" => {
+                self.has_color_glyph(glyph_id, skrifa::instance::Size::unscaled())
+            }
+            _ => {
+                false
+            }
+        }
+    }
+
     /// Rasterize a bitmap (`sbix`, `CBDT`) or `COLR` glyph, e.g. a color emoji.
     ///
     /// Returns `None` if the glyph has neither.
@@ -643,6 +679,31 @@ impl FontFace {
     #[inline]
     pub(crate) fn subpixel_binning(&self) -> bool {
         self.subpixel_binning
+    }
+
+    /// ytm-rs: does this face have `c` and a way to draw it (see [`FontCell::can_draw_glyph`])?
+    pub(super) fn can_draw_char(&mut self, c: char) -> bool {
+        match self.glyph_id_resolution(c) {
+            None => false,
+            Some(GlyphIdResolution::Invisible) => true,
+            Some(GlyphIdResolution::Glyph(glyph_id)) => self.font.can_draw_glyph(glyph_id),
+        }
+    }
+
+    /// ytm-rs: does this face draw `c` as a color emoji (see [`FontCell::has_color_emoji_glyph`])?
+    pub(super) fn has_color_emoji_char(&mut self, c: char) -> bool {
+        core::cfg_select! {
+            feature = "color_fonts" => {
+                matches!(
+                    self.glyph_id_resolution(c),
+                    Some(GlyphIdResolution::Glyph(glyph_id)) if self.font.has_color_emoji_glyph(glyph_id)
+                )
+            }
+            _ => {
+                let _ = (self, c);
+                false
+            }
+        }
     }
 
     /// Will this glyph be rendered as a color bitmap or `COLR` glyph, e.g. a color emoji?

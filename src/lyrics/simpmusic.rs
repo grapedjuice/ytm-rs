@@ -58,6 +58,23 @@ pub(super) fn invalidates_cache(error: &anyhow::Error) -> bool {
     true
 }
 
+pub(super) fn prevents_empty_cache(error: &anyhow::Error) -> bool {
+    error.downcast_ref::<BackoffActive>().is_some()
+        || matches!(
+            unavailable_status(error),
+            Some(StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS)
+        )
+}
+
+pub(super) fn should_cache_result(
+    all_ok: bool,
+    duration: Option<u32>,
+    has_lyrics: bool,
+    blocked: bool,
+) -> bool {
+    crate::lyrics_cache::cacheable(all_ok, duration) && (!blocked || has_lyrics)
+}
+
 pub(super) fn retry_until(status: StatusCode, now: Instant) -> Option<Instant> {
     matches!(
         status,
@@ -767,12 +784,19 @@ mod tests {
             anyhow::Error::new(BackoffActive),
         ] {
             all_ok &= !invalidates_cache(&error);
+            assert!(prevents_empty_cache(&error));
         }
         assert!(crate::lyrics_cache::cacheable(all_ok, Some(180)));
         assert!(invalidates_cache(&anyhow::anyhow!("invalid JSON")));
         assert!(invalidates_cache(&anyhow::Error::new(StatusFailure(
             StatusCode::SERVICE_UNAVAILABLE
         ))));
+        assert!(!prevents_empty_cache(&anyhow::Error::new(StatusFailure(
+            StatusCode::SERVICE_UNAVAILABLE
+        ))));
+        assert!(should_cache_result(all_ok, Some(180), true, true));
+        assert!(!should_cache_result(all_ok, Some(180), false, true));
+        assert!(should_cache_result(all_ok, Some(180), false, false));
     }
 
     #[tokio::test]

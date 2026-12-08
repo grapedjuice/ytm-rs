@@ -503,6 +503,7 @@ impl Client {
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
         let mut all_ok = true;
+        let mut simpmusic_blocked = false;
         match stream {
             Ok((s, clean)) => {
                 all_ok &= clean;
@@ -538,6 +539,7 @@ impl Client {
             Ok(source) => sources.extend(source),
             Err(err) => {
                 all_ok &= simpmusic::invalidates_cache(&err);
+                simpmusic_blocked |= simpmusic::prevents_empty_cache(&err);
                 if err.downcast_ref::<simpmusic::BackoffActive>().is_none() {
                     log::info!("SimpMusic lyrics: {err:#}");
                 }
@@ -565,7 +567,12 @@ impl Client {
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let set = LyricsSet { sources };
-        if crate::lyrics_cache::cacheable(all_ok, q.duration) {
+        if simpmusic::should_cache_result(
+            all_ok,
+            q.duration,
+            !set.sources.is_empty(),
+            simpmusic_blocked,
+        ) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store_for(&id, netease_on, simpmusic_on, &keep, crate::unix_secs()));
         } else {

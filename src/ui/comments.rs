@@ -13,7 +13,7 @@ use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
 
 use super::App;
-use super::widgets::{self, icon_at, text_at};
+use super::widgets::{self, icon_at};
 use crate::backend::Req;
 use crate::theme;
 
@@ -356,16 +356,17 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
     let mut acts = Vec::new();
     match st.load {
         Load::Loading => {
-            ui.label(RichText::new(crate::tr!("comment-loading")).color(theme::text_dim()));
+            status(ui, crate::tr!("comment-loading"));
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
         }
         Load::Off => {
-            ui.label(RichText::new(crate::tr!("comment-disabled")).color(theme::text_dim()));
+            status(ui, crate::tr!("comment-disabled"));
         }
         Load::Failed => {
-            ui.label(RichText::new(crate::tr!("comment-load-failed")).color(theme::text_dim()));
+            status(ui, crate::tr!("comment-load-failed"));
             ui.add_space(4.0);
-            if link(ui, ui.cursor().min + vec2(6.0, 4.0), crate::tr!("ui-try-again"), None, "comments-retry") {
+            let at = pos2(lead(ui.max_rect(), ui.cursor().min.x + 6.0), ui.cursor().min.y + 4.0);
+            if link(ui, at, crate::tr!("ui-try-again"), None, "comments-retry") {
                 acts.push(Act::Retry);
             }
         }
@@ -446,10 +447,21 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
     let look = app.look();
     let row = look.app.row_look.clone();
     let accent = app.accent_color();
-    ui.horizontal(|ui| {
-        ui.label(RichText::new(&st.count).font(theme::semibold(15.0)).color(theme::text()));
+    // Mirrored (#789) the count is at the right and the sort chips at the left.
+    let m = widgets::mirrored();
+    let (start, end) = if m {
+        (egui::Layout::right_to_left(egui::Align::Center), egui::Layout::left_to_right(egui::Align::Center))
+    } else {
+        (egui::Layout::left_to_right(egui::Align::Center), egui::Layout::right_to_left(egui::Align::Center))
+    };
+    let header = |ui: &mut Ui| {
+        if m {
+            ui.label(widgets::ui_text(&st.count, theme::semibold(15.0), theme::text()));
+        } else {
+            ui.label(RichText::new(&st.count).font(theme::semibold(15.0)).color(theme::text()));
+        }
         if st.sort.iter().all(Option::is_some) {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(end, |ui| {
                 if widgets::default_chip(ui, crate::tr!("comment-newest"), st.newest).clicked() {
                     acts.push(Act::Sort(true));
                 }
@@ -458,17 +470,22 @@ fn list(app: &App, ui: &mut Ui, st: &mut State, acts: &mut Vec<Act>) {
                 }
             });
         }
-    });
+    };
+    if m {
+        ui.allocate_ui_with_layout(vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y), start, header);
+    } else {
+        ui.horizontal(header);
+    }
     ui.add_space(10.0);
     egui::ScrollArea::vertical().id_salt(("np-comments", st.video.clone(), st.newest)).auto_shrink(false).show(ui, |ui| {
         composer(ui, st, signed_in, app.account_avatar.as_deref(), &row, acts);
         if st.sorting.is_some() {
-            text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-loading"), theme::regular(13.0), theme::text_dim(), 240.0);
+            widgets::text_from(ui, lead(ui.max_rect(), ui.cursor().min.x + row.pad.max(8.0)), ui.cursor().min.y + 4.0, crate::tr!("comment-loading"), theme::regular(13.0), theme::text_dim(), 240.0);
             ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
             return;
         }
         if st.root.is_empty() {
-            text_at(ui, ui.cursor().min + vec2(row.pad.max(8.0), 4.0), crate::tr!("comment-empty"), theme::regular(13.0), theme::text_dim(), 240.0);
+            widgets::text_from(ui, lead(ui.max_rect(), ui.cursor().min.x + row.pad.max(8.0)), ui.cursor().min.y + 4.0, crate::tr!("comment-empty"), theme::regular(13.0), theme::text_dim(), 240.0);
         }
         let root = st.root.clone();
         for (i, n) in root.iter().enumerate() {
@@ -500,11 +517,11 @@ fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, salt: &str) -> 
         inner,
         egui::TextEdit::singleline(text)
             .id_salt(salt)
-            .hint_text(RichText::new(hint).color(theme::text_faint()))
+            .hint_text(RichText::new(if widgets::mirrored() { crate::bidi::visual(hint) } else { hint.into() }).color(theme::text_faint()))
             .font(theme::regular(14.0))
             .text_color(theme::text())
             .frame(egui::Frame::NONE)
-            .align(egui::Align2::LEFT_CENTER)
+            .align(if widgets::mirrored() { egui::Align2::RIGHT_CENTER } else { egui::Align2::LEFT_CENTER })
             .desired_width(inner.width()),
     );
     let k = theme::anim_bool(ui.ctx(), edit.id.with("f"), edit.has_focus(), 0.15);
@@ -513,9 +530,11 @@ fn field(ui: &mut Ui, rect: Rect, text: &mut String, hint: &str, salt: &str) -> 
     edit
 }
 
-/// Pills in a row, right-aligned in `rect`: (label, primary, enabled). Which were clicked.
+/// Pills in a row, right-aligned in `rect` (left-aligned and in mirror order when
+/// mirrored, #789): (label, primary, enabled). Which were clicked.
 fn pills(ui: &mut Ui, rect: Rect, list: &[(&str, bool, bool)]) -> Vec<bool> {
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    let end = if widgets::mirrored() { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(end));
     child.spacing_mut().item_spacing.x = 8.0;
     let mut clicked: Vec<bool> = list.iter().rev().map(|&(label, primary, on)| child.add_enabled_ui(on, |ui| widgets::pill(ui, label, None, primary)).inner.clicked()).collect();
     clicked.reverse();
@@ -525,28 +544,31 @@ fn pills(ui: &mut Ui, rect: Rect, list: &[(&str, bool, bool)]) -> Vec<bool> {
 /// The box at the top: signed in, a field to comment in; signed out, a prompt to sign in.
 fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
-    let left = ui.max_rect().left() + pad;
-    let right = ui.max_rect().right() - pad;
+    let frame = ui.max_rect();
+    let left = frame.left() + pad;
+    let right = frame.right() - pad;
     let top = ui.cursor().top();
-    let avatar = Rect::from_min_size(pos2(left, top + 4.0), vec2(32.0, 32.0));
+    // Laid out left to right and mirrored (#789): the avatar at the right, the box to its left.
+    let avatar = flip_rect(frame, Rect::from_min_size(pos2(left, top + 4.0), vec2(32.0, 32.0)));
     ui.painter().circle_filled(avatar.center(), 16.0, theme::glass(0.14));
     // Signed in: the account's own picture, as beside YouTube's box.
     if let Some(url) = photo.filter(|_| signed_in) {
         widgets::paint_remote(ui, url, avatar, 16.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
     }
-    let x = avatar.right() + 12.0;
+    let x = left + 32.0 + 12.0;
+    let lx = lead(frame, x);
     let mut h = 40.0;
     if !signed_in {
-        text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in"), theme::regular(14.0), theme::text(), right - x - 120.0);
-        let r = Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0));
+        widgets::text_from(ui, lx, top + 11.0, crate::tr!("comment-sign-in"), theme::regular(14.0), theme::text(), right - x - 120.0);
+        let r = flip_rect(frame, Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0)));
         if pills(ui, r, &[(crate::tr!("nav-sign-in"), true, true)])[0] {
             acts.push(Act::SignIn);
         }
     } else if st.create_params.is_some() {
-        let f = Rect::from_min_max(pos2(x, top), pos2(right, top + 40.0));
+        let f = flip_rect(frame, Rect::from_min_max(pos2(x, top), pos2(right, top + 40.0)));
         let edit = field(ui, f, &mut st.draft, crate::tr!("comment-new"), "comment-box");
         if edit.has_focus() || !st.draft.trim().is_empty() {
-            let r = Rect::from_min_max(pos2(x, f.bottom() + 8.0), pos2(right, f.bottom() + 46.0));
+            let r = Rect::from_min_max(pos2(f.left(), f.bottom() + 8.0), pos2(f.right(), f.bottom() + 46.0));
             let c = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("comment-post"), true, !st.draft.trim().is_empty() && !st.sending)]);
             if c[0] {
                 acts.push(Act::CancelComment);
@@ -557,10 +579,10 @@ fn composer(ui: &mut Ui, st: &mut State, signed_in: bool, photo: Option<&str>, r
             h += 46.0;
         }
     } else {
-        text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-compose-disabled"), theme::regular(14.0), theme::text_dim(), right - x);
+        widgets::text_from(ui, lx, top + 11.0, crate::tr!("comment-compose-disabled"), theme::regular(14.0), theme::text_dim(), right - x);
     }
     if let Some(note) = &st.note {
-        text_at(ui, pos2(x, top + h + 8.0), note, theme::regular(12.5), theme::text_dim(), right - x);
+        widgets::text_from(ui, lx, top + h + 8.0, note, theme::regular(12.5), theme::text_dim(), right - x);
         h += 26.0;
     }
     ui.allocate_rect(Rect::from_min_max(pos2(ui.max_rect().left(), top), pos2(ui.max_rect().right(), top + h + 14.0)), Sense::hover());
@@ -573,20 +595,39 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     let pad = row.pad.max(8.0);
     let indent = INDENT * f32::from(depth.min(2));
     let size = if depth == 0 { 32.0 } else { 24.0 };
-    let left = ui.max_rect().left() + indent;
-    let avatar = Rect::from_min_size(pos2(left + pad, top + pad), vec2(size, size));
-    let x = avatar.right() + 12.0;
-    let tw = (ui.max_rect().right() - pad - x).max(60.0);
+    let frame = ui.max_rect();
+    let left = frame.left() + indent;
+    // Laid out left to right, then mirrored (#789): the avatar at the right, indented from
+    // there, and the text right-aligned to its left. `x` is where the text starts.
+    let m = widgets::mirrored();
+    let avatar = flip_rect(frame, Rect::from_min_size(pos2(left + pad, top + pad), vec2(size, size)));
+    let ltr_x = left + pad + size + 12.0;
+    let tw = (frame.right() - pad - ltr_x).max(60.0);
+    let x = lead(frame, ltr_x);
+    // `d` on from the text's start, toward its end.
+    let on = |d: f32| if m { x - d } else { x + d };
     let fmt = |font| egui::TextFormat { font_id: font, color: theme::text(), line_height: Some(20.0), ..Default::default() };
     let mut job = egui::text::LayoutJob::default();
     job.append(&c.text[..c.mention], 0.0, fmt(theme::semibold(14.0)));
     job.append(&c.text[c.mention..], 0.0, fmt(theme::regular(14.0)));
     job.wrap.max_width = tw;
     job.wrap.max_rows = 6;
-    let body = ui.fonts_mut(|f| f.layout_job(job));
+    let body = if m && crate::bidi::has_rtl(&c.text) {
+        // Right-to-left words put in display order (the mention in the same weight).
+        let g = widgets::galley_wrapped(ui, &c.text, theme::regular(14.0), theme::text(), tw, 6);
+        let mut job = (*g.job).clone();
+        job.halign = egui::Align::RIGHT;
+        ui.fonts_mut(|f| f.layout_job(job))
+    } else {
+        if m {
+            // Every row from the right: they end at x = 0.
+            job.halign = egui::Align::RIGHT;
+        }
+        ui.fonts_mut(|f| f.layout_job(job))
+    };
     let toggle = depth == 0 && c.replies_token.is_some() && !c.replies.is_empty() && c.replies != "0";
     let h = pad + 18.0 + 4.0 + body.size().y + 8.0 + 18.0 + if toggle { 30.0 } else { 0.0 } + pad;
-    let rect = Rect::from_min_size(pos2(left, top), vec2(w - indent, h));
+    let rect = flip_rect(frame, Rect::from_min_size(pos2(left, top), vec2(w - indent, h)));
     let resp = ui.allocate_rect(rect, Sense::hover());
     let hk = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
     if hk > 0.0 {
@@ -604,15 +645,16 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     let name_font = theme::semibold(13.0);
     let name_r = if c.creator {
         let g = widgets::galley(ui, &c.author, name_font.clone(), theme::on_fill(theme::text_dim()), tw);
-        let pill = Rect::from_min_size(pos2(x, y - 1.0), vec2(g.size().x + 12.0, 20.0));
+        let pill = Rect::from_min_size(pos2(widgets::lead_start(x, g.size().x + 12.0), y - 1.0), vec2(g.size().x + 12.0, 20.0));
         ui.painter().rect_filled(pill, 10.0, theme::text_dim());
         ui.painter().galley(pill.min + vec2(6.0, (20.0 - g.size().y) / 2.0), g.clone(), Color32::BLACK);
         widgets::tip_if_elided(ui, pill, &g, &c.author);
         pill
     } else {
-        text_at(ui, pos2(x, y), &c.author, name_font, theme::text(), tw * 0.7)
+        widgets::text_from(ui, x, y, &c.author, name_font, theme::text(), tw * 0.7)
     };
-    text_at(ui, pos2(name_r.right() + 6.0, y + 1.0), &c.published, theme::regular(12.0), theme::text_dim(), tw * 0.3);
+    let after_name = if m { name_r.left() - 6.0 } else { name_r.right() + 6.0 };
+    widgets::text_from(ui, after_name, y + 1.0, &c.published, theme::regular(12.0), theme::text_dim(), tw * 0.3);
     ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
     // The like: the thumb and count are a button. Liked, the thumb is filled and white;
     // hover only brightens it.
@@ -620,7 +662,7 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     let liked = st.liked.get(&c.id).copied().unwrap_or(c.liked);
     let count = if liked && !c.likes_liked.is_empty() { &c.likes_liked } else { &c.likes };
     let cw = widgets::galley(ui, count, theme::regular(12.5), Color32::PLACEHOLDER, 80.0).size().x;
-    let hit = Rect::from_min_max(pos2(x - 4.0, ty - 4.0), pos2(x + 22.0 + cw + 8.0, ty + 22.0));
+    let hit = Rect::from_x_y_ranges(egui::Rangef::new(on(-4.0), on(22.0 + cw + 8.0)).as_positive(), ty - 4.0..=ty + 22.0);
     let like = widgets::named(ui.interact(hit, ui.scope_id().with(("like", &c.id)), Sense::click()), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") }).on_hover_cursor(egui::CursorIcon::PointingHand);
     let lk = theme::anim_bool(ui.ctx(), like.id.with("h"), like.hovered(), 0.15);
     let col = if liked { theme::text() } else { theme::lerp_color(theme::text_dim(), theme::text(), lk) };
@@ -628,14 +670,16 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
         acts.push(Act::Like(c.id.clone(), if liked { c.unlike_action.clone() } else { c.like_action.clone() }, !liked));
     }
     if liked {
-        thumb_fill(ui, pos2(x + 8.0, ty + 9.0), 15.0, col);
+        thumb_fill(ui, pos2(on(8.0), ty + 9.0), 15.0, col);
     }
-    icon_at(ui, pos2(x + 8.0, ty + 9.0), THUMBS_UP, 15.0, col);
-    let lr = text_at(ui, pos2(x + 22.0, ty + 1.0), count, theme::regular(12.5), col, 80.0);
-    let mut rx = lr.right() + 16.0;
+    icon_at(ui, pos2(on(8.0), ty + 9.0), THUMBS_UP, 15.0, col);
+    let lr = widgets::text_from(ui, on(22.0), ty + 1.0, count, theme::regular(12.5), col, 80.0);
+    // Past the count, toward the row's end.
+    let mut rx = if m { lr.left() - 16.0 } else { lr.right() + 16.0 };
+    let step = if m { -1.0 } else { 1.0 };
     if c.hearted {
-        icon_at(ui, pos2(rx + 7.0, ty + 9.0), theme::icon::HEART, 14.0, accent);
-        rx += 26.0;
+        icon_at(ui, pos2(rx + 7.0 * step, ty + 9.0), theme::icon::HEART, 14.0, accent);
+        rx += 26.0 * step;
     }
     if link(ui, pos2(rx, ty + 1.0), crate::tr!("comment-reply"), None, &format!("reply-{}", c.id)) {
         let prefill = if depth > 0 { format!("{} ", c.author) } else { String::new() };
@@ -659,6 +703,27 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     }
 }
 
+/// A line saying how the comments are coming along: from the right in a right-to-left
+/// language (#789).
+fn status(ui: &mut Ui, text: &str) {
+    if widgets::mirrored() {
+        widgets::note(ui, text, egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+    } else {
+        ui.label(RichText::new(text).color(theme::text_dim()));
+    }
+}
+
+/// `x` in `r` as seen in a mirror when mirrored (#789): where a start laid out from the
+/// left is from the right.
+fn lead(r: Rect, x: f32) -> f32 {
+    if widgets::mirrored() { r.left() + r.right() - x } else { x }
+}
+
+/// `inner` in `r` as seen in a mirror when mirrored (#789).
+fn flip_rect(r: Rect, inner: Rect) -> Rect {
+    if widgets::mirrored() { Rect::from_x_y_ranges(lead(r, inner.right())..=lead(r, inner.left()), inner.y_range()) } else { inner }
+}
+
 /// The inside of Lucide's thumbs-up, to fill under its outline glyph (the icon font has
 /// outlines only). Convex pieces of its 24-unit path: the cuff, the hand, the thumb.
 fn thumb_fill(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
@@ -680,9 +745,13 @@ fn thumb_fill(ui: &Ui, center: egui::Pos2, size: f32, color: Color32) {
 }
 
 /// A clickable bit of text, white and semibold, on a soft pill when hovered. `true`: clicked.
+/// `at` is its start: mirrored (#789), its right end, the glyph there and the text to its left.
 fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &str) -> bool {
     let gw = if glyph.is_some() { 20.0 } else { 0.0 };
     let g = widgets::galley(ui, label, theme::semibold(12.5), Color32::PLACEHOLDER, 240.0);
+    let m = widgets::mirrored();
+    // Its left end.
+    let at = if m { pos2(at.x - g.size().x - gw, at.y) } else { at };
     let r = Rect::from_min_size(at - vec2(6.0, 4.0), vec2(g.size().x + gw + 12.0, g.size().y + 8.0));
     let resp = widgets::named(ui.interact(r, ui.scope_id().with(salt), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let k = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -690,9 +759,10 @@ fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &st
         ui.painter().rect_filled(r, r.height() / 2.0, theme::glass(0.10 * k));
     }
     if let Some(gl) = glyph {
-        icon_at(ui, pos2(at.x + 7.0, at.y + g.size().y / 2.0), gl, 14.0, theme::text());
+        let gx = if m { at.x + g.size().x + gw - 7.0 } else { at.x + 7.0 };
+        icon_at(ui, pos2(gx, at.y + g.size().y / 2.0), gl, 14.0, theme::text());
     }
-    ui.painter().galley(pos2(at.x + gw, at.y), g, theme::text());
+    ui.painter().galley(pos2(if m { at.x } else { at.x + gw }, at.y), g, theme::text());
     resp.clicked()
 }
 
@@ -700,12 +770,17 @@ fn link(ui: &mut Ui, at: egui::Pos2, label: &str, glyph: Option<char>, salt: &st
 /// prompt to sign in.
 #[allow(clippy::too_many_arguments)]
 fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, signed_in: bool, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
-    let right = ui.max_rect().right() - row.pad.max(8.0);
+    // `x` is where the comment's text starts: mirrored (#789), its right, the box running
+    // from there to the left.
+    let frame = ui.max_rect();
+    let right = frame.right() - row.pad.max(8.0);
+    let lx = x;
+    let x = lead(frame, x);
     let top = ui.cursor().top();
     let h = if signed_in {
-        let f = Rect::from_min_max(pos2(x, top), pos2(right, top + 38.0));
+        let f = flip_rect(frame, Rect::from_min_max(pos2(x, top), pos2(right, top + 38.0)));
         field(ui, f, &mut st.reply_draft, crate::tr!("comment-new-reply"), &format!("reply-box-{}", c.id));
-        let r = Rect::from_min_max(pos2(x, f.bottom() + 8.0), pos2(right, f.bottom() + 46.0));
+        let r = Rect::from_min_max(pos2(f.left(), f.bottom() + 8.0), pos2(f.right(), f.bottom() + 46.0));
         let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("comment-reply"), true, !st.reply_draft.trim().is_empty() && !st.sending)]);
         if b[0] {
             acts.push(Act::CancelReply);
@@ -715,8 +790,8 @@ fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, sig
         }
         38.0 + 46.0
     } else {
-        text_at(ui, pos2(x, top + 11.0), crate::tr!("comment-sign-in-reply"), theme::regular(14.0), theme::text(), right - x - 200.0);
-        let r = Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0));
+        widgets::text_from(ui, lx, top + 11.0, crate::tr!("comment-sign-in-reply"), theme::regular(14.0), theme::text(), right - x - 200.0);
+        let r = flip_rect(frame, Rect::from_min_max(pos2(x, top + 1.0), pos2(right, top + 39.0)));
         let b = pills(ui, r, &[(crate::tr!("ui-cancel"), false, true), (crate::tr!("nav-sign-in"), true, true)]);
         if b[0] {
             acts.push(Act::CancelReply);
@@ -726,17 +801,19 @@ fn reply_box(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, x: f32, sig
         }
         40.0
     };
-    ui.allocate_rect(Rect::from_min_max(pos2(x, top), pos2(right, top + h + 12.0)), Sense::hover());
+    ui.allocate_rect(flip_rect(frame, Rect::from_min_max(pos2(x, top), pos2(right, top + h + 12.0))), Sense::hover());
 }
 
 /// "Show more replies", "Loading replies…", or a retry when it failed.
 fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &crate::preset::RowLook, acts: &mut Vec<Act>) {
     let pad = row.pad.max(8.0);
-    let x = ui.max_rect().left() + INDENT * f32::from(depth.min(2)) + pad;
+    let frame = ui.max_rect();
+    // Its start: mirrored (#789), as far in from the right.
+    let x = lead(frame, frame.left() + INDENT * f32::from(depth.min(2)) + pad);
     let top = ui.cursor().top();
     if st.pending.contains(token) {
         let what = if depth == 0 { crate::tr!("comment-loading") } else { crate::tr!("comment-loading-replies") };
-        text_at(ui, pos2(x, top + 8.0), what, theme::regular(12.5), theme::text_dim(), 240.0);
+        widgets::text_from(ui, x, top + 8.0, what, theme::regular(12.5), theme::text_dim(), 240.0);
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(100));
     } else if st.failed.contains(token) {
         if link(ui, pos2(x, top + 8.0), crate::tr!("comment-retry"), None, &format!("retry-{token}")) {
@@ -745,5 +822,5 @@ fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &
     } else if link(ui, pos2(x, top + 8.0), if label.is_empty() { crate::tr!("comment-more-replies") } else { label }, Some(theme::icon::CHEVRON_DOWN), &format!("more-{token}")) {
         acts.push(Act::Fetch(token.to_owned()));
     }
-    ui.allocate_rect(Rect::from_min_size(pos2(x, top), vec2(200.0, 34.0)), Sense::hover());
+    ui.allocate_rect(Rect::from_min_size(pos2(widgets::lead_start(x, 200.0), top), vec2(200.0, 34.0)), Sense::hover());
 }

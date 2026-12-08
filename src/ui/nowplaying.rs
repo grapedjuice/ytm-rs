@@ -192,7 +192,8 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
         // fades out toward the lyrics (reCover).
         if let Some(track) = app.current() {
             let side_by_side = behind.is_some_and(|p| p.beside);
-            let area = if side_by_side { Rect::from_min_size(rect.min, Vec2::splat(rect.height())) } else { rect };
+            // Mirrored (#789) it's on the right, the lyrics to its left.
+            let area = if side_by_side { flip_rect(rect, Rect::from_min_size(rect.min, Vec2::splat(rect.height()))) } else { rect };
             // Made even while it's hidden, so the buttons after it keep their ids (and focus).
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
             child.set_clip_rect(area.intersect(clip));
@@ -212,8 +213,14 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
                 if side_by_side && mask.is_none() {
                     let solid = look.solid();
                     let fade = Rect::from_min_max(pos2(area.left() + area.width() * b.fade[0], area.top()), pos2(area.left() + area.width() * b.fade[1], area.bottom()));
-                    super::shell::hgradient(&painter, fade, Color32::TRANSPARENT, solid);
-                    painter.rect_filled(Rect::from_min_max(pos2(fade.right(), area.top()), area.max), 0.0, solid);
+                    let rest = Rect::from_min_max(pos2(fade.right(), area.top()), area.max);
+                    if widgets::mirrored() {
+                        super::shell::hgradient(&painter, flip_rect(area, fade), solid, Color32::TRANSPARENT);
+                        painter.rect_filled(flip_rect(area, rest), 0.0, solid);
+                    } else {
+                        super::shell::hgradient(&painter, fade, Color32::TRANSPARENT, solid);
+                        painter.rect_filled(rest, 0.0, solid);
+                    }
                 }
             }
         }
@@ -287,6 +294,7 @@ fn shown_level(b: &crate::preset::Background, art: bool, fullbleed_level: f32, f
 
 /// A cover filling `area`. `mask`: it's whole up to the first fraction across and gone by
 /// the second (`mask-image`), for what's under it to show through; `area` is then square.
+/// Mirrored (#789) the fractions count from its right.
 fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Color32, mask: Option<[f32; 2]>) {
     let Some([from, to]) = mask else { return widgets::paint_cover_fill(ui, area, thumbs, tint) };
     let want = (area.width() * ui.ctx().pixels_per_point()) as u32;
@@ -298,6 +306,7 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
     let mut mesh = egui::Mesh::with_texture(texture.id);
     for (i, (f, a)) in [(0.0f32, 1.0f32), (from, 1.0), (to, 0.0), (1.0, 0.0)].into_iter().enumerate() {
         let color = tint.gamma_multiply(a);
+        let f = if widgets::mirrored() { 1.0 - f } else { f };
         let (x, u) = (area.left() + area.width() * f, uv.left() + uv.width() * f);
         mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, area.top()), uv: pos2(u, uv.top()), color });
         mesh.vertices.push(egui::epaint::Vertex { pos: pos2(x, area.bottom()), uv: pos2(u, uv.bottom()), color });
@@ -374,9 +383,12 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         return;
     }
     // Its own id: the covers and cards drawn before it come and go, which would shift its buttons' ids (and lose focus).
-    let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    // Mirrored (#789) it reads from the right: the close arrow there, the ⋯ menu and what
+    // slides out beside it at the left.
+    let m = widgets::mirrored();
+    let mut hui = ui.new_child(egui::UiBuilder::new().scope_id(egui::Id::unique("np-header")).max_rect(header).layout(lead_layout()));
     // macOS: past the traffic lights, which stay over now playing.
-    let gap = super::titlebar::left_gap(hui.ctx(), hui.max_rect(), 0.0);
+    let gap = if m { super::titlebar::right_gap(hui.ctx(), hui.max_rect(), 0.0) } else { super::titlebar::left_gap(hui.ctx(), hui.max_rect(), 0.0) };
     if gap > 0.0 {
         hui.add_space(gap);
     }
@@ -386,9 +398,10 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
             app.set_fullscreen(ui.ctx(), false);
         }
     }
-    hui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.add_space(super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0));
-        let menu_right = ui.cursor().right();
+    hui.with_layout(trail_layout(), |ui| {
+        ui.add_space(if m { super::titlebar::left_gap(ui.ctx(), ui.max_rect(), 0.0) } else { super::titlebar::right_gap(ui.ctx(), ui.max_rect(), 0.0) });
+        // The menu's outer edge, and the edge the others come out from.
+        let menu_out = if m { ui.cursor().left() } else { ui.cursor().right() };
         options_menu(app, ui, &heard, lyrics_menu, false);
         // Just the ⋯ menu until the pointer comes near it; then Lyrics, Up next and full
         // screen slide out to its left, and stay while one of them has keyboard focus.
@@ -396,7 +409,11 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
         let id = egui::Id::unique("np-header-extras-state");
         let (full_w, focused) = ui.ctx().data(|d| d.get_temp::<(f32, bool)>(id)).unwrap_or((220.0, false));
         // Around the ⋯ button and where they'll show, a little below the header too.
-        let near = Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_right + 24.0, header.bottom() + 24.0));
+        let near = if m {
+            Rect::from_min_max(pos2(menu_out - 24.0, header.top()), pos2(ui.cursor().left() + full_w + 48.0, header.bottom() + 24.0))
+        } else {
+            Rect::from_min_max(pos2(ui.cursor().right() - full_w - 48.0, header.top()), pos2(menu_out + 24.0, header.bottom() + 24.0))
+        };
         let hovered = ui.input(|i| i.pointer.hover_pos()).is_some_and(|p| near.contains(p));
         let t = theme::anim_bool(ui.ctx(), "np-header-extras", hovered || focused, 0.2);
         if t <= 0.0 {
@@ -419,7 +436,11 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     if ui.is_sizing_pass() {
         return;
     }
-    if let Some(mut n) = notch_ui(ui, Side::Start, NOTCH_BUTTON.x)
+    // Mirrored (#789) the close arrow is in the window buttons' notch, at the start of a
+    // row that reads from the right, and the ⋯ menu in its own at the top left.
+    let m = widgets::mirrored();
+    let (close_side, menu_side) = if m { (Side::End, Side::Start) } else { (Side::Start, Side::End) };
+    if let Some(mut n) = notch_ui(ui, close_side, NOTCH_BUTTON.x)
         && notch_button(&mut n, icon::CHEVRON_DOWN, 16.0, crate::tr!("ui-close-now-playing"), false).clicked()
     {
         app.np_open = false;
@@ -437,13 +458,17 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     // The ⋯ button, a gap, and as much room as the notch has made for them.
     const GAP: f32 = 6.0;
     let shown_w = if t > 0.0 { GAP + full_w * t } else { 0.0 };
-    let Some(mut n) = notch_ui(ui, Side::End, NOTCH_BUTTON.x + shown_w) else { return };
+    let Some(mut n) = notch_ui(ui, menu_side, NOTCH_BUTTON.x + shown_w) else { return };
     let slot = n.max_rect();
     // Its actions (like, download, share…) are for what's heard: a song version standing
     // in for the music video.
     let open = options_menu(app, &mut n, heard, lyrics_menu, true);
     // Around the ⋯ button and all of them, out or not, and a little below the notch.
-    let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
+    let near = if m {
+        Rect::from_min_max(pos2(slot.left() - 4.0, slot.top() - 3.0), pos2(slot.left() + NOTCH_BUTTON.x + GAP + full_w + 16.0, slot.bottom() + 24.0))
+    } else {
+        Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0))
+    };
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
         header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode)
@@ -460,11 +485,9 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
 fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool) -> (f32, bool) {
     let h = if compact { super::titlebar::NOTCH_BUTTON.y } else { ui.max_rect().height() };
     let (slot, _) = ui.allocate_exact_size(vec2(full_w * t, h), Sense::hover());
-    let mut eui = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(Rect::from_min_max(pos2(slot.right() - full_w, slot.top()), slot.max))
-            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-    );
+    // Mirrored (#789) they slide out to the menu's right, and read from the right.
+    let whole = if widgets::mirrored() { Rect::from_min_size(slot.min, vec2(full_w, slot.height())) } else { Rect::from_min_max(pos2(slot.right() - full_w, slot.top()), slot.max) };
+    let mut eui = ui.new_child(egui::UiBuilder::new().max_rect(whole).layout(trail_layout()));
     eui.set_clip_rect(slot.intersect(ui.clip_rect()));
     eui.multiply_opacity(alpha);
     let ui = &mut eui;
@@ -513,6 +536,36 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     (ui.min_rect().width(), focused)
+}
+
+/// A row laid out from its start: the left, or the right when mirrored (#789).
+fn lead_layout() -> egui::Layout {
+    if widgets::mirrored() { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) }
+}
+
+/// A row laid out from its end: the right, or the left when mirrored (#789).
+fn trail_layout() -> egui::Layout {
+    if widgets::mirrored() { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) }
+}
+
+/// A theme's alignment as seen in a mirror when mirrored (#789): its left is the right.
+fn mirror_align(a: crate::preset::Align) -> crate::preset::Align {
+    use crate::preset::Align;
+    match a {
+        Align::Left if widgets::mirrored() => Align::Right,
+        Align::Right if widgets::mirrored() => Align::Left,
+        a => a,
+    }
+}
+
+/// `x` in `r` as seen in a mirror when mirrored (#789).
+fn flip_x(r: Rect, x: f32) -> f32 {
+    if widgets::mirrored() { r.left() + r.right() - x } else { x }
+}
+
+/// `inner` in `r` as seen in a mirror when mirrored (#789).
+fn flip_rect(r: Rect, inner: Rect) -> Rect {
+    if widgets::mirrored() { Rect::from_x_y_ranges(flip_x(r, inner.right())..=flip_x(r, inner.left()), inner.y_range()) } else { inner }
 }
 
 /// Where now playing's side panel is in sliding in or out.
@@ -624,13 +677,24 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let cs = &look.cover;
     let layout = cs.layout_in(app.fullscreen);
     let cover_side = cs.fullscreen.filter(|_| app.fullscreen).and_then(|f| f.side).unwrap_or(cs.side);
+    // Mirrored (#789) the cover goes on the other side, and the panel that reads from the
+    // right on the left; layouts without a side swap theirs the same way.
+    let m = widgets::mirrored();
+    let cover_side = match cover_side {
+        Side::Left if m => Side::Right,
+        Side::Right if m => Side::Left,
+        s => s,
+    };
+    // Mirrored, what comes in from the left comes in from the right.
+    let lead = if m { -1.0 } else { 1.0 };
     if let Some(video) = video {
         // Lyrics beside the video, with the video keeping the rest of the view.
         if video_lyrics && app.np_tab == NpTab::Lyrics {
             let share = look.now_playing.video_panel_frac.map_or(0.63, |[win, full]| if app.fullscreen { full } else { win });
             let split = content.left() + content.width() * share;
-            video_stage(app, ui, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())), video);
-            let r = Rect::from_min_max(pos2(split, content.top()), content.max);
+            let stage = flip_rect(content, Rect::from_min_max(content.min, pos2(split - 24.0, content.bottom())));
+            video_stage(app, ui, stage, video);
+            let r = flip_rect(content, Rect::from_min_max(pos2(split, content.top()), content.max));
             let mut rui = ui.new_child(egui::UiBuilder::new().max_rect(r));
             rui.set_clip_rect(r.intersect(ui.clip_rect()));
             lyrics_panel(app, &mut rui, r, now, false);
@@ -663,7 +727,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     let col_art = Rect::from_center_size(content.center(), vec2(content.width().min(content.height() * 0.9), content.height()));
     let np = &look.now_playing;
     // On its own with the theme's corner card, it keeps below (or above) the card.
-    let col_alone = match np.shows_info_card(app.fullscreen).then(|| info_card_room(np, content)).filter(|c| c.right() > col_art.left()) {
+    let col_alone = match np.shows_info_card(app.fullscreen).then(|| info_card_room(np, content)).filter(|c| if m { c.left() < col_art.right() } else { c.right() > col_art.left() }) {
         Some(c) if np.info_card_top => Rect::from_min_max(pos2(col_art.left(), c.bottom() + 16.0), col_art.max),
         Some(c) => Rect::from_min_max(col_art.min, pos2(col_art.right(), c.top() - 16.0)),
         None => col_art,
@@ -681,14 +745,14 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             let px = (art_side(cs, col_alone, app.fullscreen, window_w) * ppp) as u32;
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * lead * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
         }
         if art_vis < 0.999 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(1.0 - art_vis);
-            corner_block(app, &mut cui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), pos2(split - 24.0, content.bottom())), track);
+            corner_block(app, &mut cui, flip_rect(content, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), pos2(split - 24.0, content.bottom()))), track);
         }
-        Rect::from_min_max(pos2(split, content.top()), content.max)
+        flip_rect(content, Rect::from_min_max(pos2(split, content.top()), content.max))
     } else if corner {
         // A small cover in the corner, the title beside it, the lyrics over them.
         corner_block(app, ui, Rect::from_min_max(pos2(content.left(), content.bottom() - corner_h), content.max), track);
@@ -699,7 +763,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if art_vis > 0.001 {
             let mut cui = ui.new_child(egui::UiBuilder::new().max_rect(content));
             cui.multiply_opacity(art_vis);
-            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
+            cover_column(app, &mut cui, col_alone.translate(vec2(-slide * lead * (1.0 - art_vis), 0.0)), track, no_lyrics, now, px, None);
         } else {
             // Hidden behind the lyrics: have it loaded for when they're turned off.
             widgets::preload_cover(ui.ctx(), &track.thumbs, px);
@@ -708,7 +772,11 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         if let Some(f) = full_panel {
             let side = content.width() * (1.0 - f);
             if cover_side == Side::Right { Rect::from_min_max(content.min, pos2(content.right() - side, content.bottom())) } else { Rect::from_min_max(pos2(content.left() + side, content.top()), content.max) }
-        } else if beside_cover { Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max) } else { content }
+        } else if beside_cover {
+            flip_rect(content, Rect::from_min_max(pos2(content.left() + content.width() * 0.46, content.top()), content.max))
+        } else {
+            content
+        }
     } else if stacked_portrait {
         let (col_panel, side_panel, card_panel) = portrait_panel(look, content, app.fullscreen);
         let side_alone = art_side(cs, col_alone, app.fullscreen, window_w);
@@ -757,7 +825,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
     if panel_vis <= 0.001 {
         return;
     }
-    let toward = if !lyrics_only && cover_side == Side::Right { -slide } else { slide };
+    let toward = if !lyrics_only && cover_side == Side::Right { -slide } else if lyrics_only { slide * lead } else { slide };
     let shift = if stacked_portrait { vec2(0.0, slide) } else { vec2(toward, 0.0) };
     let rect = right.translate(shift * (1.0 - panel_vis));
     let inset = look.now_playing.fullscreen_panel_inset.filter(|_| app.fullscreen);
@@ -955,7 +1023,8 @@ fn art_side(cs: &crate::preset::CoverStyle, col: Rect, fullscreen: bool, window_
 fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track) {
     let look = app.look();
     let side = r.height();
-    let art = Rect::from_min_size(r.min, Vec2::splat(side));
+    // Mirrored (#789) the cover is at the right, the title beside it to its left.
+    let art = flip_rect(r, Rect::from_min_size(r.min, Vec2::splat(side)));
     let radius = look.cover.radius_pct.map_or(look.cover.radius, |p| p * side);
     if look.cover.shadow > 0.0 {
         widgets::soft_shadow(ui, art, radius.min(255.0), look.cover.shadow_blur, look.cover.shadow.min(1.0));
@@ -968,19 +1037,20 @@ fn corner_block(app: &mut App, ui: &mut Ui, r: Rect, track: &crate::model::Track
     if cover.hovered() {
         app.volume_wheel.pointed(art, None);
     }
-    let x = art.right() + 20.0;
-    let w = (r.right() - x).max(40.0);
+    let x = flip_x(r, r.left() + side + 20.0);
+    let w = (r.width() - side - 20.0).max(40.0);
     let np = &look.now_playing;
-    text_at(ui, pos2(x, r.bottom() - np.title_px - np.artist_px - 18.0), &track.title, theme::bold(np.title_px), Color32::WHITE, w);
+    widgets::text_from(ui, x, r.bottom() - np.title_px - np.artist_px - 18.0, &track.title, theme::bold(np.title_px), Color32::WHITE, w);
     let line = track.artist_line();
-    widgets::linked_text(ui, pos2(x, r.bottom() - np.artist_px - 8.0), &line, &track.artists, theme::regular(np.artist_px), theme::text_dim(), w, &mut app.actions);
+    widgets::linked_from(ui, x, r.bottom() - np.artist_px - 8.0, &line, &track.artists, theme::regular(np.artist_px), theme::text_dim(), w, &mut app.actions);
 }
 
 /// The most room the theme's card takes in `content`: its text-only card is no wider or taller.
 fn info_card_room(np: &crate::preset::NowPlayingStyle, content: Rect) -> Rect {
     let size = vec2((content.width() * 0.34).clamp(220.0, 420.0), 76.0);
     let m = np.info_card_margin;
-    if np.info_card_top { Rect::from_min_size(content.min + vec2(m, m), size) } else { Rect::from_min_size(pos2(content.left() + m, content.bottom() - size.y - m), size) }
+    // Mirrored (#789), in the right-hand corner.
+    flip_rect(content, if np.info_card_top { Rect::from_min_size(content.min + vec2(m, m), size) } else { Rect::from_min_size(pos2(content.left() + m, content.bottom() - size.y - m), size) })
 }
 
 /// The corner card with the song, over a cover that fills the view.
@@ -994,32 +1064,36 @@ fn info_card(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::Tr
         let room = (content.width() * 0.34).clamp(220.0, 420.0) - 28.0;
         let title_w = widgets::galley(ui, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room).size().x;
         let artist_w = widgets::galley(ui, &line, theme::weighted(card_artist, artist_px), Color32::WHITE, room).size().x;
-        let r = Rect::from_min_size(r.min, vec2(title_w.max(artist_w).min(room) + 28.0, title_px * 1.3 + artist_px * 1.3 + 30.0));
+        // As wide as its text, from the corner: mirrored (#789), the right one.
+        let size = vec2(title_w.max(artist_w).min(room) + 28.0, title_px * 1.3 + artist_px * 1.3 + 30.0);
+        let r = if widgets::mirrored() { Rect::from_min_size(pos2(r.right() - size.x, r.top()), size) } else { Rect::from_min_size(r.min, size) };
         if let Some(g) = app.look().app.glass.title_card {
             crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: 1.0, fade: 0.0 });
         }
         ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
-        let at = r.min + vec2(14.0, 14.0);
+        let at = pos2(widgets::lead_x(r, 14.0), r.top() + 14.0);
         if let Some([y, a]) = np.title_shadow {
-            text_at(ui, at + vec2(0.0, y), &track.title, theme::weighted(card_title, title_px), theme::shade(a), room);
+            widgets::text_from(ui, at.x, at.y + y, &track.title, theme::weighted(card_title, title_px), theme::shade(a), room);
         }
-        text_at(ui, at, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room);
-        widgets::linked_text(ui, at + vec2(0.0, title_px * 1.3 + 2.0), &line, &track.artists, theme::weighted(card_artist, artist_px), theme::text_dim(), room, &mut app.actions);
+        widgets::text_from(ui, at.x, at.y, &track.title, theme::weighted(card_title, title_px), Color32::WHITE, room);
+        widgets::linked_from(ui, at.x, at.y + title_px * 1.3 + 2.0, &line, &track.artists, theme::weighted(card_artist, artist_px), theme::text_dim(), room, &mut app.actions);
         return;
     }
     if let Some(g) = app.look().app.glass.title_card {
         crate::shader::frost(ui.painter(), r, crate::shader::Frost { look: g, radius: np.info_card_look[1], opacity: 1.0, fade: 0.0 });
     }
     ui.painter().rect_filled(r, np.info_card_look[1], theme::shade(np.info_card_look[0]));
-    let art = Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0));
+    // Mirrored (#789) the cover is at the card's right, the text beside it to its left.
+    let art = flip_rect(r, Rect::from_min_size(r.min + vec2(10.0, 10.0), Vec2::splat(56.0)));
     widgets::paint_cover(ui, art, &track.thumbs, 8.0, 1.0);
-    let w = (r.right() - art.right() - 24.0).max(20.0);
+    let w = (r.width() - 56.0 - 34.0).max(20.0);
+    let x = widgets::lead_x(r, 10.0 + 56.0 + 12.0);
     if let Some([y, a]) = np.title_shadow {
-        text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0 + y), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
+        widgets::text_from(ui, x, r.top() + 14.0 + y, &track.title, theme::weighted(card_title, np.title_px.min(18.0)), theme::shade(a), w);
     }
-    text_at(ui, pos2(art.right() + 12.0, r.top() + 14.0), &track.title, theme::weighted(card_title, np.title_px.min(18.0)), Color32::WHITE, w);
+    widgets::text_from(ui, x, r.top() + 14.0, &track.title, theme::weighted(card_title, np.title_px.min(18.0)), Color32::WHITE, w);
     let line = track.artist_line();
-    widgets::linked_text(ui, pos2(art.right() + 12.0, r.top() + 40.0), &line, &track.artists, theme::weighted(card_artist, np.artist_px.min(14.0)), theme::text_dim(), w, &mut app.actions);
+    widgets::linked_from(ui, x, r.top() + 40.0, &line, &track.artists, theme::weighted(card_artist, np.artist_px.min(14.0)), theme::text_dim(), w, &mut app.actions);
 }
 
 /// Since when the pointer has been still over full screen's cover.
@@ -1052,6 +1126,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     let seek_hit = Rect::from_center_size(pos2(c.x, seek_y), vec2(seek_w * 2.0, 24.0));
     // The volume, mute under it, kept clear of the song's length over the seek bar's end.
     let (vol_x, vol_top, vol_h) = if round { (c.x + r * 0.76, c.y - r * 0.4, r * 0.6) } else { (art.right() - 32.0 * s, c.y - side * 0.26, side * 0.38) };
+    // Mirrored (#789) the volume is at the cover's left.
+    let vol_x = flip_x(art, vol_x);
     let mute_at = pos2(vol_x, (vol_top + vol_h + 22.0 * s).min(label_y - 32.0 * s));
     let bar = Rect::from_min_max(pos2(vol_x - 16.0 * s, vol_top), pos2(vol_x + 16.0 * s, mute_at.y - 22.0 * s));
     // A glyph's disc, `px` across: what `cover_glyph` answers on.
@@ -1165,8 +1241,13 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     vresp.widget_info(|| egui::WidgetInfo::slider(true, vol as f64, crate::tr!("ui-volume")));
     let lit = theme::anim_bool(&ctx, vol_id.with("h"), vresp.hovered() || vresp.dragged(), 0.15);
     let w = (6.0 + 5.0 * lit) * s;
-    let outer = vol_x + 3.0 * s;
-    let track_r = Rect::from_min_max(pos2(outer - w, bar.top()), pos2(outer, bar.bottom()));
+    let track_r = if widgets::mirrored() {
+        let outer = vol_x - 3.0 * s;
+        Rect::from_min_max(pos2(outer, bar.top()), pos2(outer + w, bar.bottom()))
+    } else {
+        let outer = vol_x + 3.0 * s;
+        Rect::from_min_max(pos2(outer - w, bar.top()), pos2(outer, bar.bottom()))
+    };
     ui.painter().rect_filled(track_r.expand(1.0), w / 2.0 + 1.0, theme::shade(0.2));
     ui.painter().rect_filled(track_r, w / 2.0, theme::with_alpha(Color32::WHITE, 0.28));
     let fill = Rect::from_min_max(pos2(track_r.left(), track_r.bottom() - track_r.height() * vol), track_r.max);
@@ -1174,7 +1255,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     if lit > 0.0 {
         let y = fill.top().clamp(track_r.top() + 8.0, track_r.bottom() - 8.0);
         let pct = format!("{}%", (vol * 100.0).round());
-        ui.painter().text(pos2(track_r.left() - 10.0 * s, y), egui::Align2::RIGHT_CENTER, pct, theme::semibold(12.0 * s), theme::with_alpha(Color32::WHITE, lit));
+        let (pct_at, pct_align) = if widgets::mirrored() { (track_r.right() + 10.0 * s, egui::Align2::LEFT_CENTER) } else { (track_r.left() - 10.0 * s, egui::Align2::RIGHT_CENTER) };
+        ui.painter().text(pos2(pct_at, y), pct_align, pct, theme::semibold(12.0 * s), theme::with_alpha(Color32::WHITE, lit));
     }
     if let Some(p) = vresp.interact_pointer_pos()
         && (vresp.dragged() || vresp.clicked())
@@ -1446,10 +1528,11 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
                 }
             }
         }
-        // Laid out in the block's alignment.
+        // Laid out in the block's alignment, mirrored when the frame is (#789).
+        let align = mirror_align(np.title_align);
         let at = |text: &str, font: egui::FontId, ui: &Ui| {
             let g = widgets::galley(ui, text, font, Color32::WHITE, w);
-            match np.title_align {
+            match align {
                 crate::preset::Align::Left => art.left() + pad,
                 crate::preset::Align::Center => col.center().x - g.size().x / 2.0,
                 crate::preset::Align::Right => art.right() - pad - g.size().x,
@@ -1462,6 +1545,9 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         }
         if np.title_edge_fade > 0.0 {
             widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade);
+        } else if widgets::mirrored() && align == crate::preset::Align::Right {
+            // Its explicit badge kept inside the edge too.
+            widgets::title_from(ui, art.right() - pad, title_y, &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w);
         } else {
             widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w);
         }
@@ -1485,7 +1571,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             };
             let size = (nl.rem * 10.0).max(12.0);
             let g = widgets::galley_wrapped(ui, message, theme::regular(size), c, col.width(), 3);
-            let x = if nl.rem > 2.0 { col.center().x - g.size().x / 2.0 } else { art.left() };
+            let x = if nl.rem > 2.0 { col.center().x - g.size().x / 2.0 } else if widgets::mirrored() { art.right() - g.size().x } else { art.left() };
             ui.painter().galley(pos2(x, y), g, c);
             // Frames only for the fade-out.
             let wait = (since + 3.0 - now).max(0.0);
@@ -1500,7 +1586,8 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
     // In the bottom corner, in some themes, rather than in the middle of the header.
-    let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
+    // Mirrored (#789), in the other corner.
+    let corner_x = if look.at_right != widgets::mirrored() { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
     let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
     let rect = Rect::from_center_size(header.center(), vec2(170.0, header.height()));
@@ -1557,7 +1644,8 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let side = app.np_tab == NpTab::UpNext || related || comments;
     let queue_w = if side && content.width() > 900.0 && !portrait_layout(ui.ctx(), content) { 360.0 } else { 0.0 };
     let queue_h = if side && queue_w == 0.0 { content.height() * 0.45 } else { 0.0 };
-    let stage = Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h));
+    // Mirrored (#789) the panel beside it is at its left.
+    let stage = flip_rect(content, Rect::from_min_max(content.min, pos2(content.right() - queue_w, content.bottom() - queue_h)));
     let (w, h) = frame.as_ref().map_or((16.0, 9.0), |t| (t.size()[0] as f32, t.size()[1] as f32));
     let room_w = match app.look().now_playing.video_max_frac.filter(|_| app.fullscreen) {
         Some(f) => stage.width() * f,
@@ -1591,14 +1679,14 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
         app.actions.push(Action::TogglePlay);
     }
     // Picture in picture at the video's top right while it's pointed at, full screen at
-    // its bottom right.
+    // its bottom right: its top and bottom left when mirrored (#789).
     if ui.rect_contains_pointer(picture) || hover > 0.0 {
         let over = if ui.rect_contains_pointer(picture) { 1.0 } else { hover };
-        let pip = pos2(picture.right() - 30.0, picture.top() + 30.0);
+        let pip = pos2(widgets::trail_x(picture, 30.0), picture.top() + 30.0);
         if corner_button(ui, pip, icon::PICTURE_IN_PICTURE, &crate::tr!("player-with-shortcut", action = crate::tr!("player-pip"), key = "Ctrl+M"), over).clicked() {
             app.actions.push(Action::Mini(true));
         }
-        let full = pos2(picture.right() - 30.0, picture.bottom() - 30.0);
+        let full = pos2(widgets::trail_x(picture, 30.0), picture.bottom() - 30.0);
         if corner_button(ui, full, icon::EXPAND, &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-screen"), key = "F"), over).clicked() {
             app.set_video_fullscreen(ui.ctx(), true);
         }
@@ -1608,21 +1696,26 @@ fn video_stage(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::
     let (title_px, artist_px) = (np.title_px.min(22.0), np.artist_px.min(15.0));
     let line = track.artist_line();
     if np.shows_title(app.fullscreen) {
-        let x_of = |text: &str, font: egui::FontId, ui: &Ui| match np.title_align {
+        let align = mirror_align(np.title_align);
+        let x_of = |text: &str, font: egui::FontId, ui: &Ui| match align {
             crate::preset::Align::Left => picture.left(),
             crate::preset::Align::Center => picture.center().x - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x / 2.0,
             crate::preset::Align::Right => picture.right() - widgets::galley(ui, text, font, Color32::WHITE, fit.x).size().x,
         };
         let tx = x_of(&track.title, theme::bold(title_px), ui);
         let ax = x_of(&line, theme::regular(artist_px), ui);
-        widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
+        if widgets::mirrored() && align == crate::preset::Align::Right {
+            widgets::title_from(ui, picture.right(), y, &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
+        } else {
+            widgets::title_at(ui, pos2(tx, y), &track.title, track.explicit, theme::bold(title_px), Color32::WHITE, fit.x);
+        }
         widgets::linked_text(ui, pos2(ax, y + title_px * 1.4), &line, &track.artists, theme::regular(artist_px), theme::text_dim(), fit.x, &mut app.actions);
     }
     if look.now_playing.video_pill {
         video_line_pill(app, ui, picture);
     }
     if side {
-        let r = if queue_w > 0.0 { Rect::from_min_max(pos2(stage.right() + 24.0, content.top()), content.max) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
+        let r = if queue_w > 0.0 { flip_rect(content, Rect::from_min_max(pos2(content.right() - queue_w + 24.0, content.top()), content.max)) } else { Rect::from_min_max(pos2(content.left(), stage.bottom() + 8.0), content.max) };
         let mut q = ui.new_child(egui::UiBuilder::new().max_rect(r));
         q.set_clip_rect(r.intersect(ui.clip_rect()));
         if comments {
@@ -1772,9 +1865,9 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     cui.multiply_opacity(shown);
     let ui = &mut cui;
     let text_w = rect.width() - 56.0;
-    widgets::title_at(ui, pos2(rect.left() + 28.0, rect.top() + 22.0), &track.title, track.explicit, theme::bold(20.0), Color32::WHITE, text_w);
+    widgets::title_from(ui, widgets::lead_x(rect, 28.0), rect.top() + 22.0, &track.title, track.explicit, theme::bold(20.0), Color32::WHITE, text_w);
     let line = track.artist_line();
-    widgets::linked_text(ui, pos2(rect.left() + 28.0, rect.top() + 50.0), &line, &track.artists, theme::regular(15.0), theme::text_dim(), text_w, &mut app.actions);
+    widgets::linked_from(ui, widgets::lead_x(rect, 28.0), rect.top() + 50.0, &line, &track.artists, theme::regular(15.0), theme::text_dim(), text_w, &mut app.actions);
 
     let (pos, total) = song_times(app, track);
     let line_y = rect.bottom() - 66.0;
@@ -2280,7 +2373,9 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         let r = match style.resume_fullscreen.filter(|_| fullscreen) {
             Some([left, down]) => {
                 let y = egui::lerp(rect.top() - 3.0 * em..=rect.top() + down * rect.height(), theme::ease_out(shown));
-                Rect::from_min_size(pos2((rect.left() + left).min(rect.right() - size.x), y), size)
+                // Mirrored (#789), as far in from the right.
+                let x = if widgets::mirrored() { (rect.right() - left - size.x).max(rect.left()) } else { (rect.left() + left).min(rect.right() - size.x) };
+                Rect::from_min_size(pos2(x, y), size)
             }
             None => Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, y), size),
         };
@@ -2319,21 +2414,30 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut copied = None;
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
-        ui.label(egui::RichText::new(crate::tr!("player-lyrics-unsynced")).font(theme::regular(13.0)).color(theme::text_faint()));
+        widgets::note(ui, crate::tr!("player-lyrics-unsynced"), theme::regular(13.0), theme::text_faint());
         ui.add_space(14.0);
         let style = app.lyric_prefs.style(app.look());
         let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
         for (i, l) in lyrics.lines.iter().enumerate() {
             let font = theme::lyric_font_for(&style.font, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
             let color = theme::with_alpha(Color32::WHITE, 0.85);
-            let resp = if crate::bidi::has_rtl(&l.text) {
+            let resp = if crate::bidi::has_rtl(&l.text) || widgets::mirrored() {
                 // Wrapped in reading order, each row in display order; RTL lines start on the right.
                 let width = ui.available_width();
                 let g = super::widgets::galley_wrapped(ui, &l.text, font, color, width, usize::MAX);
                 // Right-click only: no Tab stop, as there's nothing for a key to do.
                 let (r, resp) = ui.allocate_exact_size(vec2(width, g.size().y), Sense::CLICK);
-                let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
-                ui.painter().galley(pos2(x, r.top()), g, color);
+                if widgets::mirrored() {
+                    // Every row from the right in a right-to-left language (#789), whatever
+                    // the line's script: the rows end at x = 0.
+                    let mut job = (*g.job).clone();
+                    job.halign = egui::Align::RIGHT;
+                    let g = ui.fonts_mut(|f| f.layout_job(job));
+                    ui.painter().galley(pos2(r.right(), r.top()), g, color);
+                } else {
+                    let x = if crate::bidi::rtl_base(&l.text) { r.right() - g.size().x } else { r.left() };
+                    ui.painter().galley(pos2(x, r.top()), g, color);
+                }
                 resp
             } else {
                 ui.add(egui::Label::new(egui::RichText::new(&l.text).font(font).color(color)).sense(Sense::CLICK))
@@ -2362,15 +2466,24 @@ fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
 /// Unison" linked to the song there, and who submitted them linked to their page.
 fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
     let text = |t: String| egui::RichText::new(t).font(theme::regular(11.5)).color(theme::text_faint());
-    ui.horizontal_wrapped(|ui| {
+    let parts = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for (part, url) in karaoke::unison_parts(c) {
+            // Mirrored (#789), each in display order.
+            let shown: egui::WidgetText = if widgets::mirrored() { widgets::ui_text(&part, theme::regular(11.5), theme::text_faint()) } else { text(part).into() };
             match url {
-                Some(url) => ui.add(egui::Hyperlink::from_label_and_url(text(part), url)),
-                None => ui.label(text(part)),
+                Some(url) => ui.add(egui::Hyperlink::from_label_and_url(shown, url)),
+                None => ui.label(shown),
             };
         }
-    });
+    };
+    if widgets::mirrored() {
+        // From the right (#789).
+        let size = vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y);
+        ui.allocate_ui_with_layout(size, egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true), parts);
+    } else {
+        ui.horizontal_wrapped(parts);
+    }
 }
 
 /// Sync-type colours from the extension's dock (syllable, word, line, unsynced).
@@ -2502,17 +2615,30 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
     // This song's timing for the shown source: ‹ +0.0s ›
     let off = app.lyric_prefs.song_offset(&id, shown);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), ROW), Sense::hover());
-    ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, crate::tr!("player-timing"), theme::regular(14.0), theme::text());
-    let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+    row_label(ui, row, crate::tr!("player-timing"));
+    // Mirrored (#789) the label is at the right and the stepper at the left; a time, it
+    // still runs earlier to later from left to right.
+    let mut sub = ui.new_child(egui::UiBuilder::new().max_rect(row.shrink2(vec2(8.0, 0.0))).layout(trail_layout()));
     sub.spacing_mut().item_spacing.x = 2.0;
-    if mini_icon(&mut sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked() {
+    let label = format!("{off:+.1}s").replace("+0.0", "0.0");
+    let later = |sub: &mut Ui| mini_icon(sub, icon::CHEVRON_RIGHT, crate::tr!("player-lyrics-later"), true).clicked();
+    let earlier = |sub: &mut Ui| mini_icon(sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked();
+    let (later_click, reset, earlier_click) = if widgets::mirrored() {
+        let e = earlier(&mut sub);
+        let r = mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked();
+        (later(&mut sub), r, e)
+    } else {
+        let l = later(&mut sub);
+        let r = mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked();
+        (l, r, earlier(&mut sub))
+    };
+    if later_click {
         app.lyric_prefs.set_song_offset(&id, shown, off + 0.1);
     }
-    let label = format!("{off:+.1}s").replace("+0.0", "0.0");
-    if mini_text(&mut sub, &label, false, crate::tr!("player-timing-reset")).double_clicked() {
+    if reset {
         app.lyric_prefs.set_song_offset(&id, shown, 0.0);
     }
-    if mini_icon(&mut sub, icon::CHEVRON_LEFT, crate::tr!("player-lyrics-earlier"), true).clicked() {
+    if earlier_click {
         app.lyric_prefs.set_song_offset(&id, shown, off - 0.1);
     }
     if let Some(p) = pick.filter(|p| *p != shown) {
@@ -2539,13 +2665,16 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
     let value_x = row.right() - 12.0 - arrow - value_g.size().x;
     let label_end = value_x - if dot.is_some() { 15.0 } else { 0.0 } - 8.0;
     let label_g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), label_end - (row.left() + 12.0));
-    let label_pos = pos2(row.left() + 12.0, row.center().y - label_g.size().y / 2.0);
+    // Laid out left to right, then mirrored (#789): the label at the right, the value
+    // and the arrow at the left.
+    let at = |x: f32, w: f32| if widgets::mirrored() { row.left() + row.right() - x - w } else { x };
+    let label_pos = pos2(at(row.left() + 12.0, label_g.size().x), row.center().y - label_g.size().y / 2.0);
     match tip {
         // Over the label only, so the value keeps its own tip; laid out like the app's text,
         // so right-to-left languages read in order.
         Some(t) => {
             ui.painter().galley(label_pos, label_g, theme::text());
-            let area = Rect::from_x_y_ranges(row.left()..=label_end, row.y_range());
+            let area = flip_rect(row, Rect::from_x_y_ranges(row.left()..=label_end, row.y_range()));
             ui.interact(area, resp.id.with("tip"), Sense::hover()).on_hover_ui(|ui| {
                 ui.label(widgets::galley_based(ui, t, theme::regular(13.0), ui.visuals().text_color(), 600.0, widgets::ui_base()));
             });
@@ -2553,18 +2682,101 @@ fn submenu_row(ui: &mut Ui, label: &str, value: &str, dot: Option<Color32>, tip:
         None => widgets::galley_tipped(ui, label_pos, label_g, theme::text(), label),
     }
     if let Some(c) = dot {
-        ui.painter().circle_filled(pos2(value_x - 9.0, row.center().y), 3.0, c);
+        ui.painter().circle_filled(pos2(flip_x(row, value_x - 9.0), row.center().y), 3.0, c);
     }
-    let value_pos = pos2(value_x, row.center().y - value_g.size().y / 2.0);
+    let value_pos = pos2(at(value_x, value_g.size().x), row.center().y - value_g.size().y / 2.0);
     widgets::galley_tipped(ui, value_pos, value_g, theme::text_dim(), value);
     if opens {
-        widgets::icon_at(ui, pos2(row.right() - 18.0, row.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_dim());
-        egui::containers::menu::SubMenu::new().show(ui, &resp, contents);
+        let glyph = if widgets::mirrored() { icon::CHEVRON_LEFT } else { icon::CHEVRON_RIGHT };
+        widgets::icon_at(ui, pos2(flip_x(row, row.right() - 18.0), row.center().y), glyph, 14.0, theme::text_dim());
+        if widgets::mirrored() {
+            submenu_leftward(ui, &resp, contents);
+        } else {
+            egui::containers::menu::SubMenu::new().show(ui, &resp, contents);
+        }
+    }
+}
+
+/// egui's submenu, opening to the menu's left (#789): its `SubMenu` always opens to the
+/// right. Open on hover or click, closed by hovering another row of the menu, by a click
+/// outside both, or with the menu.
+fn submenu_leftward(ui: &Ui, button: &egui::Response, contents: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::{MenuConfig, MenuState, SubMenu};
+    let ctx = ui.ctx().clone();
+    let id = SubMenu::id_from_widget_id(button.id);
+    let (open_item, menu_id, parent_config) = MenuState::from_ui(ui, |state, stack| {
+        let config = stack.info.tags.get_downcast::<MenuConfig>(MenuConfig::MENU_CONFIG_TAG).cloned().unwrap_or_default();
+        (state.open_item, stack.unique_id, config)
+    });
+    MenuState::mark_shown(&ctx, menu_id);
+    let config = parent_config;
+    let Some(root) = ctx.read_response(menu_id) else { return };
+    let frame = egui::Frame::menu(ui.style());
+    let hover = ctx.pointer_hover_pos();
+    let menu_rect = root.rect - frame.total_margin();
+    let on_menu = hover.is_some_and(|p| ctx.layer_id_at(p) == Some(root.layer_id) && menu_rect.contains(p));
+    let mut open = open_item == Some(id);
+    let mut set_open = None;
+    let hovered = hover.is_some_and(|p| button.rect.expand2(ui.style().spacing.item_spacing / 2.0).contains(p));
+    if button.enabled() && ((!open && button.clicked()) || (hovered && open_item.is_none())) {
+        set_open = Some(true);
+        open = true;
+    }
+    // Half the margin brings the two frames edge to edge, as egui's own does.
+    let gap = frame.total_margin().sum().x * 0.5 + config.submenu_gap;
+    let mut anchor = button.clone();
+    anchor.interact_rect = anchor.interact_rect.expand2(vec2(0.0, frame.total_margin().sum().y * 0.5));
+    let shown = egui::Popup::from_response(&anchor)
+        .id(id)
+        .kind(egui::PopupKind::Menu)
+        .open(open)
+        .align(egui::RectAlign::LEFT_START)
+        .layout(egui::Layout::top_down_justified(egui::Align::Min))
+        .gap(gap)
+        .style(config.style.clone())
+        .close_behavior(egui::PopupCloseBehavior::IgnoreClicks)
+        .info(egui::UiStackInfo::new(egui::UiKind::Menu).with_tag_value(MenuConfig::MENU_CONFIG_TAG, config.clone()))
+        .show(|ui| {
+            if button.clicked() || button.is_pointer_button_down_on() {
+                ui.ctx().move_to_top(ui.layer_id());
+            }
+            contents(ui);
+        });
+    if let Some(p) = &shown {
+        MenuState::mark_shown(&ctx, id);
+        let any_click = ctx.input(|i| i.pointer.any_click());
+        let clicked_outside = p.response.clicked_elsewhere() && root.clicked_elsewhere();
+        let clicked_inside = !button.clicked() && any_click && hover.is_some_and(|h| p.response.interact_rect.contains(h));
+        let click_close = match config.close_behavior {
+            egui::PopupCloseBehavior::CloseOnClick => clicked_outside || clicked_inside,
+            egui::PopupCloseBehavior::CloseOnClickOutside => clicked_outside,
+            egui::PopupCloseBehavior::IgnoreClicks => false,
+        };
+        if click_close || p.response.should_close() {
+            set_open = Some(false);
+            ui.close();
+        }
+        let toward = ctx.input(|i| i.pointer.is_moving_towards_rect(&p.response.rect));
+        if toward {
+            ctx.request_repaint();
+        }
+        if open && !hovered && !p.response.contains_pointer() && !toward && on_menu {
+            set_open = Some(false);
+        }
+    }
+    if let Some(o) = set_open {
+        MenuState::from_id(&ctx, menu_id, |state| state.open_item = o.then_some(id));
     }
 }
 
 pub(super) fn menu_caption(ui: &mut Ui, text: &str) {
     let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    if widgets::mirrored() {
+        // From the right (#789), in display order.
+        let g = widgets::galley(ui, &text.to_uppercase(), theme::semibold(11.0), theme::text_faint(), r.width() - 24.0);
+        ui.painter().galley(pos2(r.right() - 12.0 - g.size().x, r.center().y + 2.0 - g.size().y / 2.0), g, theme::text_faint());
+        return;
+    }
     ui.painter().text(pos2(r.left() + 12.0, r.center().y + 2.0), egui::Align2::LEFT_CENTER, text.to_uppercase(), theme::semibold(11.0), theme::text_faint());
 }
 
@@ -2577,20 +2789,32 @@ fn source_row(ui: &mut Ui, name: &str, sync: SyncKind, current: bool) -> bool {
     if h > 0.0 || current {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.05 * current as u8 as f32 + 0.08 * h));
     }
-    ui.painter().circle_filled(pos2(rect.left() + 16.0, rect.center().y), 3.0, sync_color(sync));
+    // Mirrored (#789) the dot and name are at the right, the sync type and check at the left.
+    ui.painter().circle_filled(pos2(flip_x(rect, rect.left() + 16.0), rect.center().y), 3.0, sync_color(sync));
     let kind = widgets::galley(ui, sync_label(sync), theme::regular(12.0), theme::text_faint(), 90.0);
     let kind_x = rect.right() - 34.0 - kind.size().x;
-    ui.painter().galley(pos2(kind_x, rect.center().y - kind.size().y / 2.0), kind, theme::text_faint());
+    let kind_w = kind.size().x;
+    ui.painter().galley(pos2(if widgets::mirrored() { flip_x(rect, kind_x) - kind_w } else { kind_x }, rect.center().y - kind.size().y / 2.0), kind, theme::text_faint());
     let x = rect.left() + 30.0;
-    text_at(ui, pos2(x, rect.center().y - 9.0), name, theme::regular(13.5), theme::text(), kind_x - x - 8.0);
+    widgets::text_from(ui, flip_x(rect, x), rect.center().y - 9.0, name, theme::regular(13.5), theme::text(), kind_x - x - 8.0);
     if current {
-        widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHECK, 14.0, theme::text());
+        widgets::icon_at(ui, pos2(flip_x(rect, rect.right() - 16.0), rect.center().y), icon::CHECK, 14.0, theme::text());
     }
     resp.clicked()
 }
 
 /// The height of the menu's lyrics rows.
 const ROW: f32 = 32.0;
+
+/// A menu row's label, at its start: its left, or its right when mirrored (#789).
+fn row_label(ui: &Ui, row: Rect, label: &str) {
+    if widgets::mirrored() {
+        let g = widgets::galley(ui, label, theme::regular(14.0), theme::text(), row.width() - 24.0);
+        ui.painter().galley(pos2(row.right() - 12.0 - g.size().x, row.center().y - g.size().y / 2.0), g, theme::text());
+    } else {
+        ui.painter().text(pos2(row.left() + 12.0, row.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    }
+}
 
 /// A label with an on/off switch; the whole row toggles.
 fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
@@ -2603,12 +2827,14 @@ fn switch_row(ui: &mut Ui, label: &str, on: &mut bool) {
     if h > 0.0 {
         ui.painter().rect_filled(rect, theme::menu_item_radius(), theme::glass(0.08 * h));
     }
-    ui.painter().text(pos2(rect.left() + 12.0, rect.center().y), egui::Align2::LEFT_CENTER, label, theme::regular(14.0), theme::text());
+    row_label(ui, rect, label);
     let t = theme::anim_bool(ui.ctx(), resp.id.with("t"), *on, 0.16);
-    let track = Rect::from_center_size(pos2(rect.right() - 27.0, rect.center().y), vec2(32.0, 18.0));
+    // Mirrored (#789) the switch is at the row's left, and on at its own left.
+    let track = Rect::from_center_size(pos2(flip_x(rect, rect.right() - 27.0), rect.center().y), vec2(32.0, 18.0));
+
     let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
     ui.painter().rect_filled(track, 9.0, theme::lerp_color(theme::glass(0.16 + 0.06 * h), accent, t));
-    let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, t), track.center().y);
+    let knob = pos2(egui::lerp(track.left() + 9.0..=track.right() - 9.0, if widgets::mirrored() { 1.0 - t } else { t }), track.center().y);
     // On a pale accent a white knob would vanish into its track (as in Settings' toggles).
     let pale = accent.r() as u32 + accent.g() as u32 + accent.b() as u32 > 620;
     ui.painter().circle_filled(knob, 7.0, if pale && t >= 0.5 { Color32::from_gray(24) } else { Color32::WHITE });

@@ -548,11 +548,18 @@ fn logo_name(ui: &mut Ui, logo: &crate::preset::TopBarLook, accent: Color32) -> 
     ui.spacing_mut().item_spacing.x = 0.0;
     match logo.logo_text.rsplit_once(' ').filter(|_| !logo.logo_color2.is_empty()) {
         Some((first, last)) => {
-            let r1 = ui.label(egui::RichText::new(format!("{first} ")).font(theme::bold(17.0)).color(c)).rect;
+            let first = egui::RichText::new(format!("{first} ")).font(theme::bold(17.0)).color(c);
             // The second colour is for dark pages.
             let last_color = if theme::light() { theme::text() } else { crate::preset::paint(&logo.logo_color2, accent) };
-            let r2 = ui.label(egui::RichText::new(last).font(theme::bold(17.0)).color(last_color)).rect;
-            r1.union(r2)
+            let last = egui::RichText::new(last).font(theme::bold(17.0)).color(last_color);
+            // The name reads left to right in a row laid out from the right too (#789).
+            if ui.layout().main_dir() == egui::Direction::RightToLeft {
+                let r2 = ui.label(last).rect;
+                ui.label(first).rect.union(r2)
+            } else {
+                let r1 = ui.label(first).rect;
+                r1.union(ui.label(last).rect)
+            }
         }
         None => ui.label(egui::RichText::new(&logo.logo_text).font(theme::bold(17.0)).color(c)).rect,
     }
@@ -582,20 +589,22 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     // it's wider than the rail, and would widen every row under it past what's seen, their
     // highlights cut off at the rail's edge.
     let row_w = ui.available_width();
-    let head_rect = Rect::from_min_size(ui.cursor().min, vec2(row_w, ui.spacing().interact_size.y));
     let mirrored = widgets::mirrored();
+    // Mirrored, the sidebar is under the window buttons' corner (the app's own title bar),
+    // which leaves its top row too little room: the row goes just below them instead.
+    if mirrored
+        && let Some(b) = super::titlebar::buttons_rect(ui.ctx())
+        && b.left() < ui.max_rect().right()
+        && b.bottom() > ui.cursor().top()
+    {
+        ui.add_space(b.bottom() - ui.cursor().top() + 4.0);
+    }
+    let head_rect = Rect::from_min_size(ui.cursor().min, vec2(row_w, ui.spacing().interact_size.y));
     let row_dir = if mirrored { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
     let mut head = ui.new_child(egui::UiBuilder::new().max_rect(head_rect).layout(row_dir));
     {
         let ui = &mut head;
         ui.spacing_mut().item_spacing.x = 0.0;
-        // On the right, the row starts where the window buttons are, when they're over it.
-        if mirrored {
-            let gap = super::titlebar::right_gap(ui.ctx(), head_rect, 0.0);
-            if gap > 0.0 {
-                ui.add_space(gap);
-            }
-        }
         if cfg!(target_os = "macos") {
             ui.add_space(icon_x - 16.0);
         } else {

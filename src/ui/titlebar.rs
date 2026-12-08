@@ -124,8 +124,9 @@ const SIDEBAR_BUTTON_INSET: f32 = 14.0;
 
 /// Center the traffic lights over the collapsed rail. The toggle shares the top row
 /// with the content, so it doesn't need space down the full height of the sidebar.
+/// Mirrored (#789), the rail is at the right, away from the lights.
 pub fn rail_min() -> f32 {
-    if inset() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
+    if inset() && !super::widgets::mirrored() { LIGHTS_X + LIGHTS_SPAN + LIGHTS_X } else { 0.0 }
 }
 
 /// macOS: the system's window buttons over the app's top row, the system's title strip

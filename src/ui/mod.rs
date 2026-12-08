@@ -1974,6 +1974,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
@@ -2472,7 +2473,12 @@ impl eframe::App for App {
                 });
             #[cfg(target_os = "macos")]
             {
-                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+                // The open sidebar's edge by the page: its right, or mirrored (#789) its left.
+                let open_right = if widgets::mirrored() {
+                    side.response.rect.right() - full_side + f32::from(side_frame.outer_margin.left)
+                } else {
+                    side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right)
+                };
                 let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
                 shell::macos_sidebar_button(self, ui, r);
             }

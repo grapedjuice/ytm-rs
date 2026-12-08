@@ -97,6 +97,7 @@ impl App {
             lang: l.language.clone(),
             target,
             translate: self.show_trans,
+            romanize: self.show_roman,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {

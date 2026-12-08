@@ -177,6 +177,46 @@ impl Client {
         Some(e)
     }
 
+    /// Compute only romanization when SimpMusic already supplied every requested translation.
+    /// This avoids calling the fallback translation providers while keeping the usual
+    /// romanization service and its on-disk cache as the source of romanized lines.
+    pub async fn romanization_only(
+        &self,
+        cache_key: &str,
+        lines: &[String],
+        lang: Option<&str>,
+        target: &str,
+    ) -> Option<Extras> {
+        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+        let cached = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Extras>(&bytes).ok())
+            .filter(|extras| extras.roman.len() == lines.len());
+        let mut roman = cached.map_or_else(|| vec![None; lines.len()], |extras| extras.roman);
+        let need_roman: Vec<usize> = lines
+            .iter()
+            .enumerate()
+            .filter(|(index, line)| {
+                !line.trim().is_empty() && roman[*index].is_none() && non_latin(line)
+            })
+            .map(|(index, _)| index)
+            .collect();
+        if !need_roman.is_empty() {
+            let texts: Vec<&str> = need_roman.iter().map(|&index| lines[index].trim()).collect();
+            let language = romanization_language(lang, &texts);
+            if let Ok(output) = self.romanize(&texts, &language).await {
+                for (position, &index) in need_roman.iter().enumerate() {
+                    roman[index] = output
+                        .get(position)
+                        .cloned()
+                        .flatten()
+                        .filter(|value| !value.eq_ignore_ascii_case(lines[index].trim()));
+                }
+            }
+        }
+        Some(Extras { roman, trans: vec![None; lines.len()] })
+    }
+
     /// Unison answers translation and romanization for every line in one request.
     async fn unison(&self, lines: &[&str], lang: Option<&str>, target: &str) -> anyhow::Result<Vec<(Option<String>, Option<String>)>> {
         let mut body = serde_json::json!({ "lines": lines, "to": target });
@@ -268,6 +308,24 @@ pub(crate) fn merge_simpmusic_translation(
         }
     }
     Some(extras)
+}
+
+/// Whether the fallback translator is needed for any non-instrumental source line.
+pub(crate) fn simpmusic_translation_needs_fallback(
+    simpmusic: Option<&Extras>,
+    lines: &[String],
+) -> bool {
+    let Some(simpmusic) = simpmusic else {
+        return lines.iter().any(|line| !line.trim().is_empty());
+    };
+    lines.iter().enumerate().any(|(index, line)| {
+        !line.trim().is_empty()
+            && !simpmusic
+                .trans
+                .get(index)
+                .and_then(Option::as_deref)
+                .is_some_and(|text| !text.trim().is_empty())
+    })
 }
 
 const SIMPMUSIC_ALIGNMENT_TOLERANCE_MS: u32 = 500;
@@ -551,5 +609,23 @@ mod simpmusic_translation_tests {
         let merged = merge_simpmusic_translation(Some(fallback), Some(simpmusic), 2).unwrap();
         assert_eq!(merged.roman, [Some("romaji".into()), None]);
         assert_eq!(merged.trans, [Some("fallback".into()), Some("submitted".into())]);
+    }
+
+    #[test]
+    fn complete_simpmusic_translation_skips_fallback_but_missing_lines_use_it() {
+        let lines = vec!["first source".into(), String::new(), "last source".into()];
+        let complete = Extras {
+            roman: vec![None; 3],
+            trans: vec![Some("first translation".into()), None, Some("last translation".into())],
+        };
+        assert!(!simpmusic_translation_needs_fallback(Some(&complete), &lines));
+        assert!(simpmusic_translation_needs_fallback(None, &lines));
+
+        let partial = Extras {
+            roman: vec![None; 3],
+            trans: vec![Some("first translation".into()), None, None],
+        };
+        assert!(simpmusic_translation_needs_fallback(Some(&partial), &lines));
+        assert!(!simpmusic_translation_needs_fallback(None, &[String::new()]));
     }
 }

@@ -2388,6 +2388,99 @@ pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<
     Ok(())
 }
 
+/// A Listen again card's pin toggle, as its menu carries it: whether the item is pinned to
+/// Listen again, and the feedback tokens that pin it and unpin it.
+#[derive(Clone, Debug, PartialEq)]
+struct SpeedDial {
+    pinned: bool,
+    pin: String,
+    unpin: String,
+}
+
+/// The pin toggles of the cards listed so far, by target, for the account signed in now.
+/// Only a Listen again card carries one; another card of the item leaves what it said.
+static SPEED_DIAL: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, SpeedDial>>> = std::sync::LazyLock::new(Default::default);
+
+fn speed_dials() -> std::sync::RwLockWriteGuard<'static, std::collections::HashMap<String, SpeedDial>> {
+    SPEED_DIAL.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The key a card's pin toggle is kept under: its target, whose kind tells apart the ids
+/// that could repeat.
+fn speed_dial_key(target: &Target) -> String {
+    match target {
+        Target::Song(t) => format!("v:{}", t.id),
+        Target::Album(id) => format!("b:{id}"),
+        Target::Playlist(id) => format!("p:{id}"),
+        Target::Artist(id) => format!("a:{id}"),
+    }
+}
+
+/// Whether the item is pinned to the Speed dial, as the last Listen again card that showed
+/// it said; `None`: no card has carried a pin toggle for it, so its menu offers none.
+pub fn speed_dial(target: &Target) -> Option<bool> {
+    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&speed_dial_key(target)).map(|t| t.pinned)
+}
+
+/// [`speed_dial`] for a song's menu, which knows the song by its id.
+pub fn speed_dial_song(video_id: &str) -> Option<bool> {
+    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&format!("v:{video_id}")).map(|t| t.pinned)
+}
+
+/// Forget every pin: they're the account's, and another one (or none) is signed in.
+pub fn forget_speed_dial() {
+    speed_dials().clear();
+}
+
+/// Keep a card's pin toggle, if its menu carries one: only Listen again's do.
+fn note_speed_dial(target: &Target, menu: &Value) {
+    if let Some(t) = parse_speed_dial(menu) {
+        speed_dials().insert(speed_dial_key(target), t);
+    }
+}
+
+/// A card menu's Pin to Listen again toggle, which is the Speed dial's. YouTube Music marks
+/// it with `KEEP` (`KEEP_OFF` when the default action is Unpin), apart from the bookmark
+/// that saves a song or a list to the library.
+fn parse_speed_dial(menu: &Value) -> Option<SpeedDial> {
+    arr(&menu["menuRenderer"]["items"]).iter().find_map(|i| {
+        let t = &i["toggleMenuServiceItemRenderer"];
+        let token = |endpoint: &str| t[endpoint]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned);
+        let (default, toggled) = (token("defaultServiceEndpoint")?, token("toggledServiceEndpoint")?);
+        match t["defaultIcon"]["iconType"].as_str()? {
+            // The default action pins it; `isToggled` says it's pinned already.
+            "KEEP" => Some(SpeedDial { pinned: t["isToggled"] == true, pin: default, unpin: toggled }),
+            // The default action unpins it.
+            "KEEP_OFF" => Some(SpeedDial { pinned: true, pin: toggled, unpin: default }),
+            _ => None,
+        }
+    })
+}
+
+/// Pin a Listen again item to the Speed dial, or unpin it, by the toggle its card's menu
+/// carried. Already as asked: nothing to do.
+pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool) -> anyhow::Result<()> {
+    let key = speed_dial_key(target);
+    let (toggle, token) = {
+        let toggles = SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner());
+        let toggle = toggles.get(&key).ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Speed dial pin for this item"))?;
+        if toggle.pinned == pinned {
+            return Ok(());
+        }
+        (toggle.clone(), if pinned { toggle.pin.clone() } else { toggle.unpin.clone() })
+    };
+    let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
+    anyhow::ensure!(v["feedbackResponses"][0]["isProcessed"] == true, "YouTube Music didn't take the change");
+    // Only the very toggle that was sent: signing out or switching channel meanwhile cleared
+    // these, and another account's card of the same item may have taken its place since.
+    if let Some(t) = speed_dials().get_mut(&key)
+        && *t == toggle
+    {
+        t.pinned = pinned;
+    }
+    Ok(())
+}
+
 /// Each song in a `next` answer's panel, with its menu: the song itself and, on Premium,
 /// the other version paired with it.
 fn panel_menus(v: &Value) -> impl Iterator<Item = (&str, &Value)> {
@@ -2587,6 +2680,7 @@ fn two_row(r: &Value) -> Option<Card> {
     if let Target::Song(t) = &target {
         note_library_toggle(&t.id, &r["menu"]);
     }
+    note_speed_dial(&target, &r["menu"]);
     if let Target::Album(id) = &target {
         note_album_playlist(id, &r["menu"]);
     }
@@ -4497,6 +4591,56 @@ mod tests {
         list_item(&signed_out);
         assert_eq!(in_library("togglerow01"), Some(true));
         assert_eq!(in_library("nevershown01"), None);
+    }
+
+    /// A Listen again card's menu, trimmed to what the pin is read from: the bookmark that
+    /// saves it, and the `KEEP` toggle that pins it (its own answer, November 2026).
+    fn pin_menu(icon: &str, is_toggled: Value) -> Value {
+        json!({"menuRenderer": {"items": [
+            {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "BOOKMARK_BORDER"},
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "save"}},
+                "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "remove"}}}},
+            {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": icon}, "isToggled": is_toggled,
+                "defaultText": {"runs": [{"text": "Pin to Listen again"}]},
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "pin"}},
+                "toggledText": {"runs": [{"text": "Unpin from Listen again"}]},
+                "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "unpin"}}}},
+        ]}})
+    }
+
+    #[test]
+    fn a_listen_again_cards_pin_toggle_is_read_from_its_menu() {
+        let toggle = |pinned: bool| Some(SpeedDial { pinned, pin: "pin".into(), unpin: "unpin".into() });
+        // Not pinned: the pin is the default action, and the menu doesn't say `isToggled`.
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP", Value::Null)), toggle(false));
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP", json!(false))), toggle(false));
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP", json!(true))), toggle(true));
+        // Pinned already, with Unpin as the default action.
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP_OFF", Value::Null)), Some(SpeedDial { pinned: true, pin: "unpin".into(), unpin: "pin".into() }));
+        // The bookmark that saves it to the library isn't the pin.
+        let bookmark = json!({"menuRenderer": {"items": [{"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "BOOKMARK_BORDER"},
+            "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "save"}},
+            "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "remove"}}}}]}});
+        assert_eq!(parse_speed_dial(&bookmark), None);
+        assert_eq!(parse_speed_dial(&json!({"menuRenderer": {"items": []}})), None);
+    }
+
+    #[test]
+    fn only_a_card_whose_menu_carries_the_pin_toggle_offers_it() {
+        let card = |title: &str, nav: Value, menu: Value| json!({"title": {"runs": [{"text": title}]}, "navigationEndpoint": nav, "menu": menu});
+        let song = json!({"watchEndpoint": {"videoId": "speedpin001"}});
+        let artist = json!({"browseEndpoint": {"browseId": "UCspeedpin01",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}});
+        two_row(&card("Pinned song", song.clone(), pin_menu("KEEP", Value::Null))).unwrap();
+        two_row(&card("Pinned artist", artist.clone(), pin_menu("KEEP", json!(true)))).unwrap();
+        assert_eq!(speed_dial(&Target::Song(Track { id: "speedpin001".into(), ..Default::default() })), Some(false));
+        assert_eq!(speed_dial(&Target::Artist("UCspeedpin01".into())), Some(true));
+        assert_eq!(speed_dial_song("speedpin001"), Some(false));
+        // A card without the toggle, or a song that never had one, offers no pin.
+        two_row(&card("No pin", song, pin_menu("BOOKMARK_BORDER", json!(true)))).unwrap();
+        assert_eq!(speed_dial(&Target::Artist("UCspeedpin02".into())), None);
+        assert_eq!(speed_dial_song("speedpin002"), None);
+        assert_eq!(speed_dial(&Target::Album("MPREb_nopin".into())), None);
     }
 
     #[test]

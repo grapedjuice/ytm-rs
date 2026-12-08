@@ -1048,6 +1048,13 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             {
                 acts.push(Action::SaveToLibrary(t.clone(), !saved));
             }
+            // Only an item whose Listen again card, signed in, carried the pin toggle.
+            if pin.is_none()
+                && let Some(pinned) = crate::ytm::speed_dial(t)
+                && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
+            {
+                acts.push(Action::SpeedDial(t.clone(), !pinned));
+            }
             if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
             }
@@ -1302,6 +1309,13 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
         acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
+    }
+    // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: the
+    // entry follows the item wherever it is listed, as Save to library does.
+    if let Some(pinned) = crate::ytm::speed_dial_song(&t.id)
+        && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
+    {
+        acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
     }
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
         acts.push(Action::Share(Target::Song(t.clone())));

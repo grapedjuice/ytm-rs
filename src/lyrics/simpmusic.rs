@@ -307,23 +307,40 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
     // src/main/kotlin/org/simpmusic/lyrics/application/dto/response/LyricResponseDTO.kt
     // and src/main/kotlin/org/simpmusic/lyrics/presentation/controller/LyricController.kt.
     // Rich token format follows maxrave-dev/SimpMusic RichSyncParser.kt.
-    let mut lines = Vec::<Line>::new();
-    if value.len() > MAX_RESPONSE_BYTES || value.lines().count() > MAX_RICH_LINES {
+    if value.len() > MAX_RESPONSE_BYTES {
         return None;
     }
-    let mut words = 0usize;
+    if value
+        .lines()
+        .filter(|raw| !raw.trim().is_empty())
+        .take(MAX_RICH_LINES + 1)
+        .count()
+        > MAX_RICH_LINES
+    {
+        return None;
+    }
+    let raw_lines = value
+        .lines()
+        .filter(|raw| !raw.trim().is_empty())
+        .collect::<Vec<_>>();
+    let mut parsed_lines = Vec::with_capacity(raw_lines.len());
     let mut previous_line_start = None;
-    let mut previous_line_end = None;
-    for raw in value.lines() {
-        let (line_start, body) = raw.split_once(']')?;
-        let line_start = parse_stamp(line_start.trim_start_matches('['))?;
-        if previous_line_start.is_some_and(|previous| line_start < previous)
-            || previous_line_end.is_some_and(|previous| line_start < previous)
-        {
+    for raw in raw_lines {
+        let (stamp, body) = raw.split_once(']')?;
+        let line_start = parse_stamp(stamp.trim_start_matches('['))?;
+        if previous_line_start.is_some_and(|previous| line_start < previous) {
             return None;
         }
+        previous_line_start = Some(line_start);
+        parsed_lines.push((line_start, body));
+    }
+    let mut words = 0usize;
+    let mut lines = Vec::<Line>::new();
+    for (line_index, (line_start, body)) in parsed_lines.iter().enumerate() {
+        let line_start = *line_start;
+        let next_line_start = parsed_lines.get(line_index + 1).map(|(start, _)| *start);
         let mut entries = Vec::new();
-        let mut rest = body;
+        let mut rest = *body;
         while let Some(open) = rest.find('<') {
             let after = &rest[open + 1..];
             let close = after.find('>')?;
@@ -331,11 +348,15 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             let next = open + 1 + close + 1;
             let tail = &rest[next..];
             let next_open = tail.find('<').unwrap_or(tail.len());
-            let word = tail[..next_open].trim();
+            let word = &tail[..next_open];
             if !word.is_empty() {
-                words += 1;
+                words = words.checked_add(1)?;
                 if words > MAX_RICH_WORDS {
                     return None;
+                }
+                if word.trim().is_empty() {
+                    rest = &tail[next_open..];
+                    continue;
                 }
                 entries.push((stamp, word.to_owned()));
             }
@@ -356,25 +377,29 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             timed_roman: vec![],
         };
         for (i, (start, text)) in entries.iter().enumerate() {
-            if *start < line_start || entries.get(i + 1).is_some_and(|x| x.0 <= *start) {
+            if *start < line_start || entries.get(i + 1).is_some_and(|x| x.0 < *start) {
                 return None;
             }
-            let end = entries.get(i + 1).map_or(start.checked_add(500)?, |x| x.0);
-            if !line.text.is_empty() && !text.starts_with(char::is_whitespace) {
-                line.text.push(' ');
+            if next_line_start.is_some_and(|next| next < *start) {
+                return None;
             }
+            let end = if let Some(next) = entries.get(i + 1) {
+                next.0
+            } else {
+                start
+                    .checked_add(500)?
+                    .min(next_line_start.unwrap_or(i32::MAX))
+            };
             line.text.push_str(text);
             line.parts.push(Part {
                 start: start - line_start,
-                dur: end.saturating_sub(*start),
-                text: text.clone(),
+                dur: end.checked_sub(*start)?,
+                text: text.to_owned(),
                 bg: false,
             });
-            line.dur = line.dur.max(end - line_start);
+            line.dur = line.dur.max(end.checked_sub(line_start)?);
         }
-        previous_line_end = Some(line_start.checked_add(line.dur)?);
         lines.push(line);
-        previous_line_start = Some(line_start);
     }
     (!lines.is_empty()).then_some(lines)
 }
@@ -389,7 +414,11 @@ fn parse_stamp(s: &str) -> Option<i32> {
     };
     let minutes = m.parse::<i32>().ok()?;
     let seconds = sec.parse::<i32>().ok()?;
-    if minutes < 0 || !(0..60).contains(&seconds) || f >= 1_000 {
+    if minutes < 0
+        || !(0..60).contains(&seconds)
+        || !(0..1_000).contains(&f)
+        || !fraction.bytes().all(|b| b.is_ascii_digit())
+    {
         return None;
     }
     let timestamp = minutes
@@ -556,11 +585,12 @@ mod tests {
     fn rich_timing_rejects_bad_order_overlaps_and_out_of_range_values() {
         for value in [
             "[00:02.00]<00:02.00>later\n[00:01.00]<00:01.00>earlier",
-            "[00:01.00]<00:01.50>one <00:01.50>overlap",
-            "[00:01.00]<00:01.00>one\n[00:01.20]<00:01.20>overlap",
+            "[00:01.00]<00:01.50>one <00:01.40>out of order",
+            "[00:01.00]<00:01.50>one\n[00:01.20]<00:01.20>overlap",
             "[00:01.00]<99:99.00>invalid seconds",
             "[00:01.00]<999999999999999999999999:00.00>overflow",
             "[00:01.00]<00:01.9999>invalid fraction",
+            "[00:01.00]<00:01.-01>negative fraction",
         ] {
             assert!(rich_lines(value).is_none(), "accepted {value:?}");
         }
@@ -576,6 +606,25 @@ mod tests {
             ))
             .is_none()
         );
+    }
+
+    #[test]
+    fn rich_timing_skips_blank_lines_clamps_last_word_and_keeps_raw_tokens() {
+        let line =
+            rich_lines("\n[00:01.00]<00:01.80>last word \n\n[00:02.00]<00:02.00>next\n").unwrap();
+        assert_eq!(line[0].dur, 1_000);
+        assert_eq!(line[0].parts[0].dur, 200);
+        assert_eq!(line[0].parts[0].text, "last word ");
+        assert_eq!(line.len(), 2);
+        assert_eq!(line[1].parts[0].dur, 500);
+    }
+
+    #[test]
+    fn rich_timing_accepts_equal_consecutive_word_timestamps() {
+        let lines = rich_lines("[00:01.00]<00:01.00>one<00:01.00>two").unwrap();
+        assert_eq!(lines[0].parts.len(), 2);
+        assert_eq!(lines[0].parts[0].dur, 0);
+        assert_eq!(lines[0].text, "onetwo");
     }
 
     #[test]

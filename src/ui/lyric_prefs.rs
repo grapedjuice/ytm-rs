@@ -286,7 +286,8 @@ mod tests {
         let saved = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,legato-synced,lrclib-plain".to_owned());
         for p in [Prefs::load(&|_| None), Prefs::load(&saved)] {
             assert!(p.order.iter().filter(|(x, _)| x.is_netease()).count() == 3);
-            assert!(p.order.iter().all(|(x, on)| *on != x.is_netease()));
+            assert!(p.order.iter().filter(|(x, _)| x.is_netease()).all(|(_, on)| !on));
+            assert!(!p.order.iter().find(|(x, _)| *x == Provider::SimpMusic).unwrap().1);
         }
     }
 

@@ -50,7 +50,7 @@ fn take_shortcut(input: &mut egui::InputState, combo: &str) -> bool {
     let mut pressed = false;
     input.events.retain(|event| {
         let egui::Event::Key { key, physical_key, modifiers, pressed: true, repeat } = event else { return true };
-        let code = key_code(*key).or_else(|| physical_key.and_then(key_code));
+        let code = press_code(*key, *physical_key);
         let matches = code.is_some_and(|code| hotkey.matches(mods_of(*modifiers), code));
         pressed |= matches && !repeat;
         !matches
@@ -153,8 +153,7 @@ pub(super) fn capture_dialog(app: &mut App, ctx: &egui::Context) {
         if key == egui::Key::Backspace && modifiers.is_none() {
             return set(app, cmd, String::new());
         }
-        // With Shift, the key can read as what it types there (`!`, not 1).
-        let Some(code) = key_code(key).or(physical_key.and_then(key_code)) else { continue };
+        let Some(code) = press_code(key, physical_key) else { continue };
         let mods = mods_of(modifiers);
         let hotkey = HotKey::new(Some(mods), code);
         let error = if !safe_to_grab(mods) && !safe_alone(code) {
@@ -316,6 +315,40 @@ fn held_names(m: egui::Modifiers) -> String {
     names.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join(" + ")
 }
 
+/// The code a press is picked and matched as. On Windows a punctuation key goes by the
+/// layout in use (see `crate::hotkeys::layout`). Otherwise it's the key as typed, or
+/// where it is for one that reads as something else with Shift (`!`, not 1).
+fn press_code(key: egui::Key, physical: Option<egui::Key>) -> Option<Code> {
+    #[cfg(windows)]
+    {
+        use crate::hotkeys::layout;
+        if let Some(code) = physical.and_then(scan_code).and_then(|scan| layout::code_at(scan, layout::active())) {
+            return Some(code);
+        }
+    }
+    key_code(key).or_else(|| physical.and_then(key_code))
+}
+
+/// The set-1 scan code of a punctuation key, by where it sits on a US keyboard.
+#[cfg(windows)]
+fn scan_code(key: egui::Key) -> Option<u32> {
+    use egui::Key;
+    Some(match key {
+        Key::Minus => 0x0C,
+        Key::Equals => 0x0D,
+        Key::OpenBracket => 0x1A,
+        Key::CloseBracket => 0x1B,
+        Key::Semicolon => 0x27,
+        Key::Quote => 0x28,
+        Key::Backtick => 0x29,
+        Key::Backslash => 0x2B,
+        Key::Comma => 0x33,
+        Key::Period => 0x34,
+        Key::Slash => 0x35,
+        _ => return None,
+    })
+}
+
 /// The keys that can be picked for a shortcut.
 fn key_code(key: egui::Key) -> Option<Code> {
     use egui::Key;
@@ -404,6 +437,7 @@ fn key_code(key: egui::Key) -> Option<Code> {
         Key::OpenBracket => Code::BracketLeft,
         Key::CloseBracket => Code::BracketRight,
         Key::Backtick => Code::Backquote,
+        Key::Quote => Code::Quote,
         _ => return None,
     })
 }

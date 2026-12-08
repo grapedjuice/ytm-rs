@@ -6,6 +6,7 @@ use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 
 const API: &str = "https://api-lyrics.simpmusic.org";
 const MAX_RESPONSE_BYTES: usize = 1_000_000;
@@ -378,8 +379,11 @@ fn parse_stamp(s: &str) -> Option<i32> {
 }
 
 fn normalize(s: &str) -> String {
-    let s = s.to_lowercase();
-    s.chars().filter(char::is_ascii_alphanumeric).collect()
+    s.nfkd()
+        .filter(|c| !is_combining_mark(*c))
+        .flat_map(char::to_lowercase)
+        .filter(|c| c.is_alphanumeric())
+        .collect()
 }
 fn matches_query(r: &Response, q: &Query<'_>) -> bool {
     let (Some(title), Some(artist)) = (&r.title, &r.artist) else {
@@ -401,6 +405,13 @@ fn matches_query(r: &Response, q: &Query<'_>) -> bool {
     let query_key = normalize(q.bare_song);
     let artist_key = normalize(&artist);
     let query_artist_key = normalize(q.main_artist);
+    if title_key.is_empty()
+        || query_key.is_empty()
+        || artist_key.is_empty()
+        || query_artist_key.is_empty()
+    {
+        return false;
+    }
     let title_ok = title_key == query_key;
     let artist_ok = artist_key == query_artist_key;
     let duration_ok = r
@@ -587,6 +598,66 @@ mod tests {
             &query
         ));
         assert!(matches_query(&record("Song", "Artist", None), &query));
+    }
+
+    #[test]
+    fn search_normalization_preserves_unicode_identity_and_folds_vietnamese_marks() {
+        let record = |title: &str, artist: &str| Response {
+            title: Some(title.into()),
+            artist: Some(Value::String(artist.into())),
+            ..Default::default()
+        };
+        let vietnamese = Query {
+            video_id: "",
+            song: "Em Của Ngày Hôm Qua",
+            artist: "Sơn Tùng M-TP",
+            album: None,
+            duration: None,
+            bare_song: "Em Của Ngày Hôm Qua",
+            main_artist: "Sơn Tùng M-TP",
+        };
+        assert!(matches_query(
+            &record("Em Cua Ngay Hom Qua", "Son Tung MTP"),
+            &vietnamese
+        ));
+
+        let cjk = Query {
+            video_id: "",
+            song: "晴天",
+            artist: "周杰倫",
+            album: None,
+            duration: None,
+            bare_song: "晴天",
+            main_artist: "周杰倫",
+        };
+        assert!(matches_query(&record("晴天", "周杰倫"), &cjk));
+        assert!(!matches_query(&record("稻香", "周杰倫"), &cjk));
+    }
+
+    #[test]
+    fn search_rejects_empty_normalized_title_or_artist_keys() {
+        let record = |title: &str, artist: &str| Response {
+            title: Some(title.into()),
+            artist: Some(Value::String(artist.into())),
+            ..Default::default()
+        };
+        for (title, artist, bare_song, main_artist) in [
+            ("!!!", "Artist", "!!!", "Artist"),
+            ("Song", "!!!", "Song", "!!!"),
+            ("Song", "Artist", "!!!", "Artist"),
+            ("Song", "Artist", "Song", "!!!"),
+        ] {
+            let query = Query {
+                video_id: "",
+                song: bare_song,
+                artist: main_artist,
+                album: None,
+                duration: None,
+                bare_song,
+                main_artist,
+            };
+            assert!(!matches_query(&record(title, artist), &query));
+        }
     }
 
     #[test]

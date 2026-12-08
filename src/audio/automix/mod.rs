@@ -13,33 +13,29 @@ use std::time::Duration;
 
 use crate::stream::Shared;
 
-use analysis::{InferenceEngine, TrackAnalysis};
-use features::ANALYSIS_WINDOW_SECS;
+use analysis::{InferenceEngine, TrackAnalysis, WindowKind};
+use models::{MixMode, PipelineConfig};
 use planner::MixPlan;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum WindowKind {
-    Tail,
-    Head,
-}
 
 #[derive(Default)]
 struct AnalysisCache {
-    entries: VecDeque<(String, WindowKind, TrackAnalysis)>,
+    entries: VecDeque<(String, WindowKind, MixMode, TrackAnalysis)>,
 }
 
 impl AnalysisCache {
-    fn get(&self, id: &str, kind: WindowKind) -> Option<TrackAnalysis> {
+    fn get(&self, id: &str, kind: WindowKind, mix_mode: MixMode) -> Option<TrackAnalysis> {
         self.entries
             .iter()
-            .find(|(k_id, k_kind, _)| k_id == id && *k_kind == kind)
-            .map(|(_, _, a)| a.clone())
+            .find(|(k_id, k_kind, k_mode, _)| k_id == id && *k_kind == kind && *k_mode == mix_mode)
+            .map(|(_, _, _, a)| a.clone())
     }
 
-    fn insert(&mut self, id: String, kind: WindowKind, analysis: TrackAnalysis) {
-        self.entries.retain(|(k_id, k_kind, _)| !(k_id == &id && *k_kind == kind));
-        self.entries.push_back((id, kind, analysis));
-        while self.entries.len() > 6 {
+    fn insert(&mut self, id: String, kind: WindowKind, mix_mode: MixMode, analysis: TrackAnalysis) {
+        self.entries.retain(|(k_id, k_kind, k_mode, _)| {
+            !(k_id == &id && *k_kind == kind && *k_mode == mix_mode)
+        });
+        self.entries.push_back((id, kind, mix_mode, analysis));
+        while self.entries.len() > 8 {
             self.entries.pop_front();
         }
     }
@@ -62,27 +58,53 @@ impl AutomixEngine {
         self.cache.lock().unwrap().entries.clear();
     }
 
-    /// Analyze Track A's tail and Track B's intro locally and return an aligned DJ mix plan.
+    /// Analyze Track A and Track B locally under `cfg` and return a balanced DJ mix plan.
     #[allow(clippy::too_many_arguments)]
     pub fn plan_pair(
         &self,
         data_dir: &Path,
+        cfg: PipelineConfig,
         id_a: &str,
         shared_a: Arc<Shared>,
         dur_a: Duration,
         id_b: &str,
         shared_b: Arc<Shared>,
         dur_b: Duration,
+        cancel: &dyn Fn() -> bool,
     ) -> Option<MixPlan> {
-        if !models::ready(data_dir) {
+        if cancel() || !models::ready(data_dir) {
             return None;
         }
         let t0 = std::time::Instant::now();
-        let analysis_a = self.analyze_tail(data_dir, id_a, shared_a, dur_a)?;
-        let analysis_b = self.analyze_head(data_dir, id_b, shared_b, dur_b)?;
-        let plan = planner::plan_transition(&analysis_a, &analysis_b);
+        let (analysis_a, backend_a) = self.analyze_side(
+            data_dir,
+            cfg,
+            WindowKind::Tail,
+            id_a,
+            shared_a,
+            dur_a,
+            cancel,
+        )?;
+        let (analysis_b, backend_b) = self.analyze_side(
+            data_dir,
+            cfg,
+            WindowKind::Head,
+            id_b,
+            shared_b,
+            dur_b,
+            cancel,
+        )?;
+        let plan = planner::plan_transition(&analysis_a, &analysis_b, cfg.mix_mode);
+        let backend_tag = if backend_b != "cached" {
+            backend_b
+        } else {
+            backend_a
+        };
         log::debug!(
-            "automix: analyzed {id_a} (bpm={:?}, conf={:.2}) -> {id_b} (bpm={:?}, conf={:.2}) in {:?} -> {:?}",
+            "automix: [{:?}/{:?}, {}] analyzed {id_a} (bpm={:?}, conf={:.2}) -> {id_b} (bpm={:?}, conf={:.2}) in {:?} -> {:?}",
+            cfg.mix_mode,
+            cfg.pipeline_mode,
+            backend_tag,
             analysis_a.bpm,
             analysis_a.beat_confidence,
             analysis_b.bpm,
@@ -93,55 +115,56 @@ impl AutomixEngine {
         plan
     }
 
-    fn analyze_tail(
+    #[allow(clippy::too_many_arguments)]
+    fn analyze_side(
         &self,
         data_dir: &Path,
+        cfg: PipelineConfig,
+        kind: WindowKind,
         video_id: &str,
         shared: Arc<Shared>,
         dur: Duration,
-    ) -> Option<TrackAnalysis> {
-        if let Some(hit) = self.cache.lock().unwrap().get(video_id, WindowKind::Tail) {
-            return Some(hit);
+        cancel: &dyn Fn() -> bool,
+    ) -> Option<(TrackAnalysis, String)> {
+        if let Some(hit) = self
+            .cache
+            .lock()
+            .unwrap()
+            .get(video_id, kind, cfg.mix_mode)
+        {
+            return Some((hit, "cached".to_owned()));
         }
-        let audio = features::decode_tail(shared, dur, ANALYSIS_WINDOW_SECS)?;
-        let analysis = match self.inference.analyze(data_dir, &audio) {
-            Ok(a) => a,
+        let is_tail = matches!(kind, WindowKind::Tail);
+        let dur_sec = dur.as_secs_f64();
+        let window_secs = if is_tail {
+            cfg.mix_mode.tail_window_secs(dur_sec)
+        } else {
+            cfg.mix_mode.head_window_secs(dur_sec)
+        };
+        let beat_feat =
+            features::decode_beat_window(shared.clone(), dur, is_tail, window_secs, cancel)?;
+        let (analysis, backend_label) = match self.inference.analyze_window(
+            data_dir,
+            &shared,
+            kind,
+            beat_feat,
+            cfg,
+            cancel,
+        ) {
+            Ok(pair) => pair,
             Err(e) => {
-                log::warn!("automix: tail analysis failed for {video_id}: {e}");
+                if !cancel() {
+                    log::warn!("automix: {kind:?} analysis failed for {video_id}: {e}");
+                }
                 return None;
             }
         };
-        drop(audio);
-        self.cache
-            .lock()
-            .unwrap()
-            .insert(video_id.to_owned(), WindowKind::Tail, analysis.clone());
-        Some(analysis)
-    }
-
-    fn analyze_head(
-        &self,
-        data_dir: &Path,
-        video_id: &str,
-        shared: Arc<Shared>,
-        dur: Duration,
-    ) -> Option<TrackAnalysis> {
-        if let Some(hit) = self.cache.lock().unwrap().get(video_id, WindowKind::Head) {
-            return Some(hit);
-        }
-        let audio = features::decode_head(shared, dur, ANALYSIS_WINDOW_SECS)?;
-        let analysis = match self.inference.analyze(data_dir, &audio) {
-            Ok(a) => a,
-            Err(e) => {
-                log::warn!("automix: head analysis failed for {video_id}: {e}");
-                return None;
-            }
-        };
-        drop(audio);
-        self.cache
-            .lock()
-            .unwrap()
-            .insert(video_id.to_owned(), WindowKind::Head, analysis.clone());
-        Some(analysis)
+        self.cache.lock().unwrap().insert(
+            video_id.to_owned(),
+            kind,
+            cfg.mix_mode,
+            analysis.clone(),
+        );
+        Some((analysis, backend_label))
     }
 }

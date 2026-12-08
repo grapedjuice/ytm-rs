@@ -809,6 +809,23 @@ impl App {
         self.audio.set_gapless(self.gapless);
     }
 
+    pub(super) fn pipeline_config(&self) -> crate::audio::automix::models::PipelineConfig {
+        crate::audio::automix::models::PipelineConfig {
+            mix_mode: self.automix_mode,
+            pipeline_mode: self.automix_pipeline,
+            threads: self.automix_threads,
+            hw_accel: self.automix_hw_accel,
+        }
+    }
+
+    pub(crate) fn sync_automix_pipeline(&mut self, mode_changed: bool) {
+        self.backend.set_automix_config(self.pipeline_config(), mode_changed);
+        if mode_changed && self.automix_active() {
+            self.clear_automix();
+            self.sync_automix();
+        }
+    }
+
     pub(super) fn automix_active(&self) -> bool {
         self.automix && matches!(self.automix_model_state, crate::audio::automix::models::ModelState::Ready)
     }
@@ -929,14 +946,33 @@ impl App {
             }
             return;
         };
-        let key = (self.generation, cur.id.clone(), next.id.clone());
+        let key = (self.generation, cur.id.clone(), next.id.clone(), self.automix_mode);
         if self.automix_plan_requested.as_ref() != Some(&key) {
-            self.clear_automix();
+            if self.automix_plan_requested.is_some() || self.automix_staged.is_some() {
+                self.clear_automix();
+            }
+            let pos_ms = self.audio.status.position().as_millis() as u64;
+            let dur_a_ms = self.audio.status.duration().map_or_else(
+                || cur.duration.map_or(0, |d| d as u64 * 1000),
+                |d| d.as_millis() as u64,
+            );
+            if !automix_ready_to_plan(self.automix_mode, pos_ms, dur_a_ms) {
+                return;
+            }
             self.automix_plan_requested = Some(key);
-            let dur_a_ms = cur.duration.map_or(0, |d| d as u64 * 1000);
             let dur_b_ms = next.duration.map_or(0, |d| d as u64 * 1000);
             let song_of_a = self.song_of(&cur);
             let song_of_b = self.song_of(&next);
+            let pipeline = self.pipeline_config();
+            log::debug!(
+                "automix: requesting PlanAutomix for gen {} ({} -> {}) at pos={}ms/{}ms [{:?}]",
+                self.generation,
+                cur.id,
+                next.id,
+                pos_ms,
+                dur_a_ms,
+                pipeline.mix_mode
+            );
             self.backend.request(Req::PlanAutomix {
                 gen_a: self.generation,
                 id_a: cur.id,
@@ -945,6 +981,7 @@ impl App {
                 next_id: next.id,
                 song_of_b,
                 dur_b_ms,
+                pipeline,
             });
         }
     }
@@ -1340,9 +1377,31 @@ fn shifted(at: Duration, ms: i64) -> Duration {
     Duration::from_millis((at.as_millis() as i64).saturating_add(ms).max(0) as u64)
 }
 
+/// Defer Automix analysis past Track A's startup decoding/buffering so playback start has
+/// zero extra CPU spike, while starting plenty early before each `MixMode`'s search window.
+fn automix_ready_to_plan(
+    mode: crate::audio::automix::models::MixMode,
+    pos_ms: u64,
+    dur_a_ms: u64,
+) -> bool {
+    use crate::audio::automix::models::MixMode;
+    if dur_a_ms == 0 || dur_a_ms <= 30_000 {
+        return pos_ms >= 3_000;
+    }
+    let gate_ms = match mode {
+        MixMode::FullDj => (dur_a_ms * 8 / 100).clamp(8_000, 14_000),
+        MixMode::MidWay => (dur_a_ms * 30 / 100).clamp(10_000, 70_000),
+        MixMode::SongContext => dur_a_ms.saturating_sub(80_000).max(8_000),
+    };
+    pos_ms >= gate_ms
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_song_version, has_stand_in, shows_video_switch, video_on};
+    use super::{
+        as_song_version, automix_ready_to_plan, has_song_version, has_stand_in,
+        shows_video_switch, video_on,
+    };
 
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video
     /// behind.
@@ -1414,5 +1473,24 @@ mod tests {
         assert!(has_stand_in(true, false));
         // Already playing the listed upload: nothing to restart.
         assert!(!has_stand_in(false, false));
+    }
+
+    #[test]
+    fn automix_planning_defers_past_track_startup() {
+        use crate::audio::automix::models::MixMode;
+        let dur = 200_000;
+        // At t = 2s, no mode fires immediately on startup.
+        for mode in MixMode::ALL {
+            assert!(!automix_ready_to_plan(mode, 2_000, dur), "{mode:?} fired too early");
+        }
+        // Full DJ fires past startup settle (~14s on 200s track).
+        assert!(!automix_ready_to_plan(MixMode::FullDj, 8_000, dur));
+        assert!(automix_ready_to_plan(MixMode::FullDj, 15_000, dur));
+        // Mid way waits until ~30% (60s) before the final 33% zone.
+        assert!(!automix_ready_to_plan(MixMode::MidWay, 30_000, dur));
+        assert!(automix_ready_to_plan(MixMode::MidWay, 62_000, dur));
+        // Song context waits until ~80s before the end (120s on a 200s track).
+        assert!(!automix_ready_to_plan(MixMode::SongContext, 90_000, dur));
+        assert!(automix_ready_to_plan(MixMode::SongContext, 122_000, dur));
     }
 }

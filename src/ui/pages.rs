@@ -2692,7 +2692,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         if app.automix || !matches!(app.automix_model_state, crate::audio::automix::models::ModelState::Missing) {
-            use crate::audio::automix::models::{ModelState, TOTAL_BYTES};
+            use crate::audio::automix::models::{
+                HwRuntimeState, MixMode, ModelState, PipelineMode, TOTAL_BYTES,
+                hw_runtime_provider_name, hw_runtime_total_bytes, max_threads,
+            };
             divider(ui);
             let total_mb = (TOTAL_BYTES as f64 / (1024.0 * 1024.0)).round() as u64;
             let state = app.automix_model_state.clone();
@@ -2732,6 +2735,127 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                     }
                 }
             });
+
+            if app.automix {
+                divider(ui);
+                let mix_title = tr!("settings-automix-mix-mode");
+                setting_row(ui, mix_title, Some(tr!("settings-automix-mix-mode-desc")), |ui| {
+                    let label = mix_mode_label(app.automix_mode);
+                    let btn = dropdown_button(ui, label, 160.0, mix_title);
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 160.0);
+                        for mode in MixMode::ALL {
+                            if option_row(ui, mix_mode_label(mode), mode == app.automix_mode).clicked() {
+                                app.automix_mode = mode;
+                                app.sync_automix_pipeline(true);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+
+                divider(ui);
+                let pipe_title = tr!("settings-automix-pipeline");
+                setting_row(ui, pipe_title, Some(tr!("settings-automix-pipeline-desc")), |ui| {
+                    let label = pipeline_mode_label(app.automix_pipeline);
+                    let btn = dropdown_button(ui, label, 160.0, pipe_title);
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 160.0);
+                        for mode in PipelineMode::ALL {
+                            if option_row(ui, pipeline_mode_label(mode), mode == app.automix_pipeline).clicked() {
+                                app.automix_pipeline = mode;
+                                app.sync_automix_pipeline(false);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+
+                divider(ui);
+                let threads_title = tr!("settings-automix-threads");
+                let cap_threads = max_threads();
+                let auto_threads = app.automix_pipeline.default_threads(cap_threads);
+                let cur_threads_label = if app.automix_threads == 0 {
+                    tr!("settings-automix-threads-auto", count = auto_threads)
+                } else {
+                    tr!("settings-automix-threads-count", count = app.automix_threads)
+                };
+                setting_row(ui, threads_title, Some(tr!("settings-automix-threads-desc")), |ui| {
+                    let btn = dropdown_button(ui, &cur_threads_label, 160.0, threads_title);
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 160.0);
+                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                            let auto_text = tr!("settings-automix-threads-auto", count = auto_threads);
+                            if option_row(ui, &auto_text, app.automix_threads == 0).clicked() {
+                                app.automix_threads = 0;
+                                app.sync_automix_pipeline(false);
+                                ui.close();
+                            }
+                            for n in 1..=cap_threads {
+                                let label = tr!("settings-automix-threads-count", count = n);
+                                if option_row(ui, &label, app.automix_threads == n).clicked() {
+                                    app.automix_threads = n;
+                                    app.sync_automix_pipeline(false);
+                                    ui.close();
+                                }
+                            }
+                        });
+                    });
+                });
+
+                divider(ui);
+                setting_row(ui, tr!("settings-automix-hw"), Some(tr!("settings-automix-hw-desc")), |ui| {
+                    if toggle(ui, &mut app.automix_hw_accel, tr!("settings-automix-hw")).changed() {
+                        app.sync_automix_pipeline(false);
+                    }
+                });
+
+                if app.automix_hw_accel || !matches!(app.automix_hw_state, HwRuntimeState::Missing | HwRuntimeState::Unsupported) {
+                    divider(ui);
+                    let rt_total = hw_runtime_total_bytes();
+                    let rt_mb = (rt_total as f64 / (1024.0 * 1024.0)).round() as u64;
+                    let provider = hw_runtime_provider_name();
+                    let hw_state = app.automix_hw_state.clone();
+                    let rt_desc = match &hw_state {
+                        HwRuntimeState::Missing => tr!("settings-automix-runtime-missing", provider = provider, mb = rt_mb),
+                        HwRuntimeState::Downloading { downloaded, total } => {
+                            let done_mb = (*downloaded as f64 / (1024.0 * 1024.0)).round() as u64;
+                            let tot_mb = ((*total).max(rt_total) as f64 / (1024.0 * 1024.0)).round() as u64;
+                            tr!("settings-automix-runtime-downloading", done = done_mb, total = tot_mb)
+                        }
+                        HwRuntimeState::Ready => tr!("settings-automix-runtime-ready", provider = provider, mb = rt_mb),
+                        HwRuntimeState::Failed(err) => tr!("settings-automix-runtime-failed", error = err.as_str()),
+                        HwRuntimeState::Unsupported => tr!("settings-automix-runtime-unsupported").to_owned(),
+                    };
+                    setting_row(ui, tr!("settings-automix-runtime"), Some(&rt_desc), |ui| match &hw_state {
+                        HwRuntimeState::Missing => {
+                            if pill(ui, tr!("settings-automix-runtime-download"), Some(icon::DOWNLOAD), true).clicked() {
+                                app.backend.request(crate::backend::Req::AutomixRuntimeDownload);
+                            }
+                        }
+                        HwRuntimeState::Downloading { .. } => {
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 8.0;
+                                widgets::loader(ui);
+                                if pill(ui, tr!("settings-automix-cancel"), Some(icon::X), false).clicked() {
+                                    app.backend.request(crate::backend::Req::AutomixRuntimeCancel);
+                                }
+                            });
+                        }
+                        HwRuntimeState::Ready => {
+                            if pill(ui, tr!("settings-automix-runtime-remove"), Some(icon::TRASH_2), false).clicked() {
+                                app.backend.request(crate::backend::Req::AutomixRuntimeDelete);
+                            }
+                        }
+                        HwRuntimeState::Failed(_) => {
+                            if pill(ui, tr!("settings-automix-retry"), Some(icon::DOWNLOAD), true).clicked() {
+                                app.backend.request(crate::backend::Req::AutomixRuntimeDownload);
+                            }
+                        }
+                        HwRuntimeState::Unsupported => {}
+                    });
+                }
+            }
         }
         divider(ui);
         setting_row(ui, tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), |ui| {
@@ -5386,6 +5510,24 @@ mod eq_preset_tests {
         for key in [
             crate::tr!("settings-automix"),
             crate::tr!("settings-automix-desc"),
+            crate::tr!("settings-automix-mix-mode"),
+            crate::tr!("settings-automix-mix-mode-desc"),
+            crate::tr!("settings-automix-mode-full-dj"),
+            crate::tr!("settings-automix-mode-mid-way"),
+            crate::tr!("settings-automix-mode-song-context"),
+            crate::tr!("settings-automix-pipeline"),
+            crate::tr!("settings-automix-pipeline-desc"),
+            crate::tr!("settings-automix-pipeline-efficient"),
+            crate::tr!("settings-automix-pipeline-balanced"),
+            crate::tr!("settings-automix-pipeline-performance"),
+            crate::tr!("settings-automix-threads"),
+            crate::tr!("settings-automix-threads-desc"),
+            crate::tr!("settings-automix-hw"),
+            crate::tr!("settings-automix-hw-desc"),
+            crate::tr!("settings-automix-runtime"),
+            crate::tr!("settings-automix-runtime-unsupported"),
+            crate::tr!("settings-automix-runtime-download"),
+            crate::tr!("settings-automix-runtime-remove"),
             crate::tr!("settings-automix-models"),
             crate::tr!("settings-automix-download"),
             crate::tr!("settings-automix-cancel"),
@@ -5394,9 +5536,34 @@ mod eq_preset_tests {
         ] {
             assert!(!key.is_empty());
         }
+        assert!(!crate::tr!("settings-automix-threads-auto", count = 4u32).is_empty());
+        assert!(!crate::tr!("settings-automix-threads-count", count = 1u32).is_empty());
+        assert!(!crate::tr!("settings-automix-threads-count", count = 4u32).is_empty());
+        assert!(!crate::tr!("settings-automix-runtime-missing", provider = "DirectML (GPU)", mb = 12u64).is_empty());
+        assert!(!crate::tr!("settings-automix-runtime-ready", provider = "DirectML (GPU)", mb = 12u64).is_empty());
+        assert!(!crate::tr!("settings-automix-runtime-downloading", done = 4u64, total = 12u64).is_empty());
+        assert!(!crate::tr!("settings-automix-runtime-failed", error = "offline").is_empty());
         assert!(!crate::tr!("settings-automix-models-missing", mb = 44u64).is_empty());
         assert!(!crate::tr!("settings-automix-models-ready", mb = 44u64).is_empty());
         assert!(!crate::tr!("settings-automix-models-downloading", done = 12u64, total = 44u64).is_empty());
         assert!(!crate::tr!("settings-automix-models-failed", error = "offline").is_empty());
+    }
+}
+
+fn mix_mode_label(mode: crate::audio::automix::models::MixMode) -> &'static str {
+    use crate::audio::automix::models::MixMode;
+    match mode {
+        MixMode::FullDj => tr!("settings-automix-mode-full-dj"),
+        MixMode::MidWay => tr!("settings-automix-mode-mid-way"),
+        MixMode::SongContext => tr!("settings-automix-mode-song-context"),
+    }
+}
+
+fn pipeline_mode_label(mode: crate::audio::automix::models::PipelineMode) -> &'static str {
+    use crate::audio::automix::models::PipelineMode;
+    match mode {
+        PipelineMode::Efficient => tr!("settings-automix-pipeline-efficient"),
+        PipelineMode::Balanced => tr!("settings-automix-pipeline-balanced"),
+        PipelineMode::Performance => tr!("settings-automix-pipeline-performance"),
     }
 }

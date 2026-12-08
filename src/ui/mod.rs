@@ -671,8 +671,8 @@ pub struct App {
     staged: Option<StagedNext>,
     /// Next song pre-staged for an upcoming Automix transition.
     automix_staged: Option<StagedNext>,
-    /// `(generation, id_a, next_id)` already sent to `Req::PlanAutomix` to avoid re-asking every frame.
-    automix_plan_requested: Option<(u64, String, String)>,
+    /// `(generation, id_a, next_id, mix_mode)` already sent to `Req::PlanAutomix` to avoid re-asking every frame.
+    automix_plan_requested: Option<(u64, String, String, crate::audio::automix::models::MixMode)>,
     buffering: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
@@ -828,7 +828,12 @@ pub struct App {
     crossfade_skips: bool,
     /// Enable Automix DJ transitions (disabled by default; requires downloading local models).
     automix: bool,
+    automix_mode: crate::audio::automix::models::MixMode,
+    automix_pipeline: crate::audio::automix::models::PipelineMode,
+    automix_threads: u32,
+    automix_hw_accel: bool,
     automix_model_state: crate::audio::automix::models::ModelState,
+    automix_hw_state: crate::audio::automix::models::HwRuntimeState,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
     eq_on: bool,
     eq_gains: crate::audio::eq::Gains,
@@ -1380,7 +1385,21 @@ impl App {
             sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             automix: get("automix").is_some_and(|v| v == "1"),
+            automix_mode: get("automix_mode")
+                .as_deref()
+                .map(crate::audio::automix::models::MixMode::from_key)
+                .unwrap_or_default(),
+            automix_pipeline: get("automix_pipeline")
+                .as_deref()
+                .map(crate::audio::automix::models::PipelineMode::from_key)
+                .unwrap_or_default(),
+            automix_threads: get("automix_threads")
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(0)
+                .min(crate::audio::automix::models::max_threads()),
+            automix_hw_accel: get("automix_hw_accel").is_some_and(|v| v == "1"),
             automix_model_state: crate::audio::automix::models::ModelState::Missing,
+            automix_hw_state: crate::audio::automix::models::HwRuntimeState::Missing,
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             crossfade_style: get("crossfade_style").as_deref().map(crate::audio::CrossfadeStyle::from_key).unwrap_or_default(),
             eq_on: get("eq").is_some_and(|v| v == "1"),
@@ -1570,6 +1589,8 @@ impl App {
         if crate::audio::automix::models::ready(app.backend.data_dir()) {
             app.automix_model_state = crate::audio::automix::models::ModelState::Ready;
         }
+        app.automix_hw_state = crate::audio::automix::models::initial_hw_runtime_state(app.backend.data_dir());
+        app.sync_automix_pipeline(false);
         app.set_automix();
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
@@ -2728,6 +2749,10 @@ impl eframe::App for App {
         storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
         storage.set_string("automix", b(self.automix));
+        storage.set_string("automix_mode", self.automix_mode.key().to_owned());
+        storage.set_string("automix_pipeline", self.automix_pipeline.key().to_owned());
+        storage.set_string("automix_threads", self.automix_threads.to_string());
+        storage.set_string("automix_hw_accel", b(self.automix_hw_accel));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));

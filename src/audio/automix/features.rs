@@ -23,27 +23,12 @@ pub const UMX_HOP: usize = 1024;
 pub const UMX_N_BINS: usize = UMX_N_FFT / 2 + 1;
 pub const UMX_FPS: f64 = UMX_SAMPLE_RATE as f64 / UMX_HOP as f64;
 
-/// Maximum analysis window decoded from Track A's tail or Track B's intro.
-pub const ANALYSIS_WINDOW_SECS: f64 = 45.0;
-
 #[derive(Clone, Debug)]
-pub struct AnalysisAudio {
-    /// Song clock position (seconds) corresponding to sample 0 of `stereo`.
+pub struct WindowBeatFeatures {
     pub start_sec: f64,
+    pub window_dur_sec: f64,
     pub track_duration_sec: f64,
-    pub sample_rate: u32,
-    /// Interleaved stereo PCM `[L0, R0, L1, R1, ...]`.
-    pub stereo: Vec<f32>,
-}
-
-impl AnalysisAudio {
-    pub fn frames(&self) -> usize {
-        self.stereo.len() / 2
-    }
-
-    pub fn duration_sec(&self) -> f64 {
-        self.frames() as f64 / self.sample_rate.max(1) as f64
-    }
+    pub mel: MelFeatures,
 }
 
 #[derive(Clone, Debug)]
@@ -57,16 +42,21 @@ pub struct MelFeatures {
     pub bass_50hz: Vec<f32>,
 }
 
-/// Decode up to the last `window_secs` seconds of a completed stream.
-pub fn decode_tail(
+/// Stream-decode either Track A's ending `window_secs` (`is_tail = true`) or Track B's starting
+/// `window_secs` (`is_tail = false`) into 22.05 kHz log-mel + 50 Hz energy envelopes.
+pub fn decode_beat_window(
     shared: Arc<Shared>,
     duration_hint: Duration,
+    is_tail: bool,
     window_secs: f64,
-) -> Option<AnalysisAudio> {
-    if !shared.is_complete() {
+    abort: &dyn Fn() -> bool,
+) -> Option<WindowBeatFeatures> {
+    if abort() || (is_tail && !shared.is_complete()) {
         return None;
     }
-    let mut dec = stream::decoder(shared, true).ok()?;
+
+    let _hold = (!is_tail).then(|| shared.hold());
+    let mut dec = stream::decoder(shared, is_tail).ok()?;
     let sr = dec.sample_rate().get().max(1);
     let ch = dec.channels().get().max(1) as usize;
     let total_dur = dec
@@ -74,6 +64,47 @@ pub fn decode_tail(
         .filter(|d| !d.is_zero())
         .unwrap_or(duration_hint);
     let total_sec = total_dur.as_secs_f64();
+
+    let (start_sec, track_dur, mono_src) = if is_tail {
+        decode_tail_mono(&mut dec, sr, ch, total_sec, window_secs, abort)?
+    } else {
+        decode_head_mono(&mut dec, sr, ch, total_sec, window_secs, abort)?
+    };
+    drop(dec);
+
+    if abort() || mono_src.is_empty() {
+        return None;
+    }
+
+    let window_dur_sec = mono_src.len() as f64 / sr as f64;
+    let mono_22 = if sr == BEAT_SAMPLE_RATE {
+        mono_src
+    } else {
+        resample_mono_sinc(&mono_src, sr, BEAT_SAMPLE_RATE)
+    };
+    if abort() {
+        return None;
+    }
+    let mel = compute_beat_this_logmel(&mono_22);
+    if abort() {
+        return None;
+    }
+    Some(WindowBeatFeatures {
+        start_sec,
+        window_dur_sec,
+        track_duration_sec: track_dur,
+        mel,
+    })
+}
+
+fn decode_tail_mono<S: Source<Item = f32>>(
+    dec: &mut S,
+    sr: u32,
+    ch: usize,
+    total_sec: f64,
+    window_secs: f64,
+    abort: &dyn Fn() -> bool,
+) -> Option<(f64, f64, Vec<f32>)> {
     let max_frames = ((window_secs * sr as f64).ceil() as usize).max(1);
     let seek_sec = if total_sec > window_secs + 0.5 {
         total_sec - window_secs
@@ -81,33 +112,30 @@ pub fn decode_tail(
         0.0
     };
 
-    if seek_sec > 0.0 && dec.try_seek(Duration::from_secs_f64(seek_sec)).is_ok() {
-        let mut stereo = Vec::with_capacity(max_frames * 2);
-        read_stereo(&mut dec, ch, Some(max_frames + sr as usize * 5), &mut stereo);
-        if stereo.is_empty() {
+    if seek_sec == 0.0 || dec.try_seek(Duration::from_secs_f64(seek_sec)).is_ok() {
+        let mut mono = Vec::with_capacity(max_frames.min(sr as usize * 310));
+        read_mono(dec, ch, Some(max_frames + sr as usize * 5), abort, &mut mono);
+        if abort() || mono.is_empty() {
             return None;
         }
-        // Keep exact tail cap if decoder metadata under-reported duration.
-        if stereo.len() > max_frames * 2 {
-            let drop_samples = stereo.len() - max_frames * 2;
-            stereo.drain(..drop_samples);
+        if mono.len() > max_frames {
+            let drop_n = mono.len() - max_frames;
+            mono.drain(..drop_n);
         }
-        let actual_dur = stereo.len() / 2;
-        let inferred_total = (seek_sec + actual_dur as f64 / sr as f64).max(total_sec);
-        let start_sec = (inferred_total - actual_dur as f64 / sr as f64).max(0.0);
-        return Some(AnalysisAudio {
-            start_sec,
-            track_duration_sec: inferred_total,
-            sample_rate: sr,
-            stereo,
-        });
+        let actual_dur = mono.len() as f64 / sr as f64;
+        let inferred_total = (seek_sec + actual_dur).max(total_sec);
+        let start_sec = (inferred_total - actual_dur).max(0.0);
+        return Some((start_sec, inferred_total, mono));
     }
 
-    // Fallback when seek isn't supported: scan sequentially with a bounded ring buffer.
-    let mut ring: VecDeque<f32> = VecDeque::with_capacity(max_frames * 2 + 1024);
+    // Fallback when seek is unsupported: keep a bounded mono ring buffer.
+    let mut ring = VecDeque::with_capacity(max_frames + 1024);
     let mut total_frames_read: usize = 0;
     let mut frame = vec![0.0f32; ch];
     'outer: loop {
+        if total_frames_read.is_multiple_of(4096) && abort() {
+            return None;
+        }
         for slot in &mut frame {
             match dec.next() {
                 Some(s) => *slot = s,
@@ -115,67 +143,186 @@ pub fn decode_tail(
             }
         }
         let (l, r) = stereo_pair(&frame);
-        ring.push_back(l);
-        ring.push_back(r);
+        ring.push_back(0.5 * (l + r));
         total_frames_read += 1;
-        while ring.len() > max_frames * 2 {
-            ring.pop_front();
+        while ring.len() > max_frames {
             ring.pop_front();
         }
     }
     if ring.is_empty() {
         return None;
     }
-    let kept_frames = ring.len() / 2;
+    let kept = ring.len();
     let actual_total = total_frames_read as f64 / sr as f64;
-    let start_sec = ((total_frames_read.saturating_sub(kept_frames)) as f64) / sr as f64;
-    Some(AnalysisAudio {
-        start_sec,
-        track_duration_sec: actual_total.max(total_sec),
-        sample_rate: sr,
-        stereo: ring.into_iter().collect(),
-    })
+    let start_sec = (total_frames_read.saturating_sub(kept) as f64) / sr as f64;
+    Some((start_sec, actual_total.max(total_sec), ring.into_iter().collect()))
 }
 
-/// Decode up to the first `window_secs` seconds of a track (progressive stream safe).
-pub fn decode_head(
-    shared: Arc<Shared>,
-    duration_hint: Duration,
+fn decode_head_mono<S: Source<Item = f32>>(
+    dec: &mut S,
+    sr: u32,
+    ch: usize,
+    total_sec: f64,
     window_secs: f64,
-) -> Option<AnalysisAudio> {
-    let _hold = shared.hold();
-    let mut dec = stream::decoder(shared, false).ok()?;
-    let sr = dec.sample_rate().get().max(1);
-    let ch = dec.channels().get().max(1) as usize;
-    let total_sec = dec
-        .total_duration()
-        .filter(|d| !d.is_zero())
-        .unwrap_or(duration_hint)
-        .as_secs_f64();
+    abort: &dyn Fn() -> bool,
+) -> Option<(f64, f64, Vec<f32>)> {
     let max_frames = ((window_secs * sr as f64).ceil() as usize).max(1);
-    let mut stereo = Vec::with_capacity(max_frames.min(sr as usize * 50) * 2);
-    read_stereo(&mut dec, ch, Some(max_frames), &mut stereo);
-    if stereo.is_empty() {
+    let mut mono = Vec::with_capacity(max_frames.min(sr as usize * 250));
+    read_mono(dec, ch, Some(max_frames), abort, &mut mono);
+    if abort() || mono.is_empty() {
         return None;
     }
-    let dur_from_pcm = (stereo.len() / 2) as f64 / sr as f64;
-    Some(AnalysisAudio {
-        start_sec: 0.0,
-        track_duration_sec: total_sec.max(dur_from_pcm),
-        sample_rate: sr,
-        stereo,
-    })
+    let dur_from_pcm = mono.len() as f64 / sr as f64;
+    Some((0.0, total_sec.max(dur_from_pcm), mono))
+}
+
+/// Decode targeted `[start_sec .. end_sec]` stereo spans at 44.1 kHz for Stage-2 vocal analysis,
+/// skipping unrequested audio so long `FullDj` windows avoid multi-minute stereo buffering.
+pub fn decode_umx_spans(
+    shared: Arc<Shared>,
+    spans_sec: &[(f64, f64)],
+    abort: &dyn Fn() -> bool,
+) -> Vec<(f64, Vec<f32>)> {
+    if abort() || spans_sec.is_empty() {
+        return Vec::new();
+    }
+    let seekable = shared.is_complete();
+    let _hold = (!seekable).then(|| shared.hold());
+
+    // Prefer seeking each span individually when stream is complete.
+    if seekable && let Ok(mut dec) = stream::decoder(shared.clone(), true) {
+        let sr = dec.sample_rate().get().max(1);
+        let ch = dec.channels().get().max(1) as usize;
+        let mut results = Vec::with_capacity(spans_sec.len());
+        let mut seek_supported = true;
+
+        for &(s, e) in spans_sec {
+            if abort() || e <= s {
+                break;
+            }
+            let target_s = s.max(0.0);
+            if target_s > 0.25 && dec.try_seek(Duration::from_secs_f64(target_s)).is_err() {
+                seek_supported = false;
+                break;
+            }
+            let max_frames = (((e - target_s) * sr as f64).ceil() as usize).max(1);
+            let mut stereo = Vec::with_capacity(max_frames * 2);
+            read_stereo(&mut dec, ch, Some(max_frames), abort, &mut stereo);
+            if abort() {
+                return Vec::new();
+            }
+            if !stereo.is_empty() {
+                let stereo_44 = to_stereo_44100(&stereo, sr).into_owned();
+                results.push((target_s, stereo_44));
+            }
+        }
+        if seek_supported {
+            return results;
+        }
+    }
+
+    // Fallback (incomplete progressive stream or non-seekable container): single sequential scan
+    // retaining only stereo samples that land inside `spans_sec`.
+    let Ok(mut dec) = stream::decoder(shared, false) else {
+        return Vec::new();
+    };
+    let sr = dec.sample_rate().get().max(1);
+    let ch = dec.channels().get().max(1) as usize;
+
+    let frame_spans: Vec<(usize, usize, f64)> = spans_sec
+        .iter()
+        .filter(|&&(s, e)| e > s)
+        .map(|&(s, e)| {
+            let lo = (s.max(0.0) * sr as f64).floor() as usize;
+            let hi = (e.max(0.0) * sr as f64).ceil() as usize;
+            (lo, hi.max(lo), s.max(0.0))
+        })
+        .collect();
+    let Some(max_frame) = frame_spans.iter().map(|&(_, hi, _)| hi).max() else {
+        return Vec::new();
+    };
+
+    let mut buckets: Vec<Vec<f32>> = frame_spans
+        .iter()
+        .map(|&(lo, hi, _)| Vec::with_capacity((hi - lo).saturating_mul(2)))
+        .collect();
+    let mut span_idx = 0usize;
+    let mut frame_pos = 0usize;
+    let mut frame = vec![0.0f32; ch];
+
+    'scan: while frame_pos < max_frame {
+        if frame_pos.is_multiple_of(4096) && abort() {
+            return Vec::new();
+        }
+        for slot in &mut frame {
+            match dec.next() {
+                Some(s) => *slot = s,
+                None => break 'scan,
+            }
+        }
+        while span_idx < frame_spans.len() && frame_pos >= frame_spans[span_idx].1 {
+            span_idx += 1;
+        }
+        if span_idx >= frame_spans.len() {
+            break;
+        }
+        if frame_pos >= frame_spans[span_idx].0 {
+            let (l, r) = stereo_pair(&frame);
+            buckets[span_idx].push(l);
+            buckets[span_idx].push(r);
+        }
+        frame_pos += 1;
+    }
+
+    let mut out = Vec::with_capacity(buckets.len());
+    for ((_, _, start_sec), stereo) in frame_spans.into_iter().zip(buckets) {
+        if stereo.is_empty() || abort() {
+            continue;
+        }
+        let stereo_44 = to_stereo_44100(&stereo, sr).into_owned();
+        out.push((start_sec, stereo_44));
+    }
+    out
+}
+
+fn read_mono<S: Source<Item = f32>>(
+    dec: &mut S,
+    ch: usize,
+    max_frames: Option<usize>,
+    abort: &dyn Fn() -> bool,
+    out: &mut Vec<f32>,
+) {
+    let mut frame = vec![0.0f32; ch];
+    let mut read = 0usize;
+    while max_frames.is_none_or(|cap| read < cap) {
+        if read.is_multiple_of(4096) && abort() {
+            return;
+        }
+        for slot in &mut frame {
+            match dec.next() {
+                Some(s) => *slot = s,
+                None => return,
+            }
+        }
+        let (l, r) = stereo_pair(&frame);
+        out.push(0.5 * (l + r));
+        read += 1;
+    }
 }
 
 fn read_stereo<S: Source<Item = f32>>(
     dec: &mut S,
     ch: usize,
     max_frames: Option<usize>,
+    abort: &dyn Fn() -> bool,
     out: &mut Vec<f32>,
 ) {
     let mut frame = vec![0.0f32; ch];
     let mut read = 0usize;
     while max_frames.is_none_or(|cap| read < cap) {
+        if read.is_multiple_of(4096) && abort() {
+            return;
+        }
         for slot in &mut frame {
             match dec.next() {
                 Some(s) => *slot = s,
@@ -199,6 +346,7 @@ fn stereo_pair(frame: &[f32]) -> (f32, f32) {
 }
 
 /// Mix stereo interleaved PCM to mono and resample cleanly to 22,050 Hz.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn to_mono_22050(stereo: &[f32], src_rate: u32) -> Vec<f32> {
     let n_frames = stereo.len() / 2;
     if n_frames == 0 || src_rate == 0 {
@@ -369,7 +517,12 @@ fn mel_to_hz_slaney(mel: f32) -> f32 {
     }
 }
 
-fn build_beat_this_filterbank() -> Vec<f32> {
+struct SparseMelRow {
+    b_lo: usize,
+    weights: Vec<f32>,
+}
+
+fn build_beat_this_filterbank() -> Vec<SparseMelRow> {
     const N_BINS: usize = BEAT_N_FFT / 2 + 1;
     const F_MIN: f32 = 30.0;
     const F_MAX: f32 = 11_000.0;
@@ -381,16 +534,31 @@ fn build_beat_this_filterbank() -> Vec<f32> {
     let fft_freqs: Vec<f32> = (0..N_BINS)
         .map(|b| (b as f32) * (BEAT_SAMPLE_RATE as f32 / BEAT_N_FFT as f32))
         .collect();
-    let mut fb = vec![0.0f32; BEAT_N_MELS * N_BINS];
+    let mut fb = Vec::with_capacity(BEAT_N_MELS);
     for m in 0..BEAT_N_MELS {
         let f_l = pts[m];
         let f_c = pts[m + 1];
         let f_r = pts[m + 2];
+        let mut b_lo = N_BINS;
+        let mut b_hi = 0usize;
+        let mut dense = [0.0f32; N_BINS];
         for (b, &f) in fft_freqs.iter().enumerate() {
             let low = (f - f_l) / (f_c - f_l);
             let up = (f_r - f) / (f_r - f_c);
-            fb[m * N_BINS + b] = low.min(up).max(0.0);
+            let w = low.min(up).max(0.0);
+            if w > 0.0 {
+                b_lo = b_lo.min(b);
+                b_hi = b_hi.max(b + 1);
+                dense[b] = w;
+            }
         }
+        let weights = if b_lo < b_hi {
+            dense[b_lo..b_hi].to_vec()
+        } else {
+            b_lo = 0;
+            Vec::new()
+        };
+        fb.push(SparseMelRow { b_lo, weights });
     }
     fb
 }
@@ -478,10 +646,10 @@ pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
 
         let frame_out = &mut mel[t * BEAT_N_MELS..(t + 1) * BEAT_N_MELS];
         for (m, out_val) in frame_out.iter_mut().enumerate() {
-            let row = &fb[m * N_BINS..(m + 1) * N_BINS];
+            let row = &fb[m];
             let mut sum = 0.0f32;
-            for b in 0..N_BINS {
-                sum += row[b] * mags[b];
+            for (k, &w) in row.weights.iter().enumerate() {
+                sum += w * mags[row.b_lo + k];
             }
             *out_val = (1000.0 * sum).ln_1p();
         }

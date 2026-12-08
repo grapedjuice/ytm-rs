@@ -168,7 +168,11 @@ pub enum Req {
     AutomixModelsDownload,
     AutomixModelsCancel,
     AutomixModelsDelete,
-    /// Analyze Track A's tail and Track B's intro locally and plan their DJ transition.
+    /// Download optional hardware-accelerated ONNX Runtime into `data_dir/automix/runtime`.
+    AutomixRuntimeDownload,
+    AutomixRuntimeCancel,
+    AutomixRuntimeDelete,
+    /// Analyze Track A and Track B locally and plan their DJ transition.
     PlanAutomix {
         gen_a: u64,
         id_a: String,
@@ -177,6 +181,7 @@ pub enum Req {
         next_id: String,
         song_of_b: Option<Track>,
         dur_b_ms: u64,
+        pipeline: crate::audio::automix::models::PipelineConfig,
     },
     /// Open and pre-seek Track B to `plan.in_ms` with beat-matched tempo for Automix.
     StageAutomix {
@@ -252,6 +257,9 @@ impl Req {
             Req::AutomixModelsDownload
             | Req::AutomixModelsCancel
             | Req::AutomixModelsDelete
+            | Req::AutomixRuntimeDownload
+            | Req::AutomixRuntimeCancel
+            | Req::AutomixRuntimeDelete
             | Req::PlanAutomix { .. }
             | Req::StageAutomix { .. }
             | Req::AutomixStarted { .. } => crate::tr!("settings-automix"),
@@ -260,7 +268,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::PlanAutomix { .. } | Req::StageAutomix { .. } | Req::AutomixStarted { .. } | Req::AutomixModelsCancel | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::PlanAutomix { .. } | Req::StageAutomix { .. } | Req::AutomixStarted { .. } | Req::AutomixModelsCancel | Req::AutomixRuntimeCancel | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
     }
 }
 
@@ -650,6 +658,8 @@ pub enum Resp {
     StagedAutomixSong { generation: u64, listed: String, song: Track },
     /// Progress/state change for the optional local Automix models.
     AutomixModelState(crate::audio::automix::models::ModelState),
+    /// Progress/state change for the optional ONNX Runtime hardware acceleration library.
+    AutomixRuntimeState(crate::audio::automix::models::HwRuntimeState),
     /// Local beat/vocal transition plan computed for `gen_a -> next_id`.
     AutomixPlan { gen_a: u64, next_id: String, plan: Option<crate::audio::automix::planner::MixPlan> },
     /// The song `song`'s music video (`None`: it has none, or none was sure).
@@ -1217,6 +1227,9 @@ pub struct Backend {
     /// Local ONNX beat/vocal analyzer and tiny window analysis cache for Automix.
     automix: Arc<crate::audio::automix::AutomixEngine>,
     automix_dl_cancel: Arc<std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>>,
+    automix_hw_dl_cancel: Arc<std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>>,
+    automix_cfg: Arc<std::sync::Mutex<crate::audio::automix::models::PipelineConfig>>,
+    automix_mode_epoch: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Backend {
@@ -1244,7 +1257,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default(), automix: Default::default(), automix_dl_cancel: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default(), automix: Default::default(), automix_dl_cancel: Default::default(), automix_hw_dl_cancel: Default::default(), automix_cfg: Default::default(), automix_mode_epoch: Default::default() };
         backend.keep_signed_in();
         backend.keep_automix_idle_trim();
         Ok(backend)
@@ -1813,8 +1826,32 @@ impl Backend {
                     let _ = tokio::task::spawn_blocking(move || crate::audio::automix::models::delete_models(&dir)).await;
                     Resp::AutomixModelState(crate::audio::automix::models::ModelState::Missing)
                 }
-                Req::PlanAutomix { gen_a, id_a, song_of_a, dur_a_ms, next_id, song_of_b, dur_b_ms } => {
-                    match self.plan_automix(gen_a, &id_a, song_of_a.as_ref(), dur_a_ms, &next_id, song_of_b.as_ref(), dur_b_ms).await {
+                Req::AutomixRuntimeDownload => {
+                    self.download_automix_runtime().await;
+                    return Ok(None);
+                }
+                Req::AutomixRuntimeCancel => {
+                    if let Some(cancel) = self.automix_hw_dl_cancel.lock().unwrap().as_ref() {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    return Ok(None);
+                }
+                Req::AutomixRuntimeDelete => {
+                    self.automix.unload_now();
+                    if let Some(cancel) = self.automix_hw_dl_cancel.lock().unwrap().as_ref() {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    let dir = self.data_dir.clone();
+                    let res = tokio::task::spawn_blocking(move || crate::audio::automix::models::delete_hw_runtime(&dir)).await;
+                    let state = match res {
+                        Ok(Ok(())) => crate::audio::automix::models::initial_hw_runtime_state(&self.data_dir),
+                        Ok(Err(e)) => crate::audio::automix::models::HwRuntimeState::Failed(format!("{e}")),
+                        Err(e) => crate::audio::automix::models::HwRuntimeState::Failed(format!("{e}")),
+                    };
+                    Resp::AutomixRuntimeState(state)
+                }
+                Req::PlanAutomix { gen_a, id_a, song_of_a, dur_a_ms, next_id, song_of_b, dur_b_ms, pipeline } => {
+                    match self.plan_automix(gen_a, &id_a, song_of_a.as_ref(), dur_a_ms, &next_id, song_of_b.as_ref(), dur_b_ms, pipeline).await {
                         Some(r) => r,
                         None => return Ok(None),
                     }
@@ -2616,6 +2653,17 @@ impl Backend {
         });
     }
 
+    pub fn set_automix_config(
+        &self,
+        cfg: crate::audio::automix::models::PipelineConfig,
+        mode_changed: bool,
+    ) {
+        *self.automix_cfg.lock().unwrap() = cfg;
+        if mode_changed {
+            self.automix_mode_epoch.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
     async fn download_automix_models(&self) {
         use crate::audio::automix::models::{self, ModelState, TOTAL_BYTES};
         let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -2661,6 +2709,46 @@ impl Backend {
         self.wake();
     }
 
+    async fn download_automix_runtime(&self) {
+        use crate::audio::automix::models::{self, HwRuntimeState};
+        let total_bytes = models::hw_runtime_total_bytes();
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let mut slot = self.automix_hw_dl_cancel.lock().unwrap();
+            if slot.as_ref().is_some_and(|c| !c.load(Ordering::Acquire)) {
+                return;
+            }
+            *slot = Some(cancel.clone());
+        }
+        let _ = self.tx.send(Resp::AutomixRuntimeState(HwRuntimeState::Downloading {
+            downloaded: 0,
+            total: total_bytes,
+        }));
+        self.wake();
+
+        let http = self.http();
+        let dir = self.data_dir.clone();
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let res = models::download_hw_runtime(&http, &dir, &cancel, |downloaded, total| {
+            let _ = tx.send(Resp::AutomixRuntimeState(HwRuntimeState::Downloading { downloaded, total }));
+            wake();
+        })
+        .await;
+
+        self.automix_hw_dl_cancel.lock().unwrap().take();
+        let state = match res {
+            Ok(()) => HwRuntimeState::Ready,
+            Err(e) if e == "canceled" => models::initial_hw_runtime_state(&self.data_dir),
+            Err(e) => {
+                log::warn!("automix runtime download failed: {e}");
+                HwRuntimeState::Failed(e)
+            }
+        };
+        let _ = self.tx.send(Resp::AutomixRuntimeState(state));
+        self.wake();
+    }
+
     #[allow(clippy::too_many_arguments)]
     async fn plan_automix(
         &self,
@@ -2671,14 +2759,17 @@ impl Backend {
         next_id: &str,
         song_of_b: Option<&Track>,
         dur_b_ms: u64,
+        pipeline: crate::audio::automix::models::PipelineConfig,
     ) -> Option<Resp> {
         use crate::audio::automix::models;
         if !models::ready(&self.data_dir) {
             return None;
         }
+        let start_epoch = self.automix_mode_epoch.load(Ordering::Acquire);
         let still_valid = || {
             self.audio.status.wanted_gen.load(Ordering::Relaxed) == gen_a
                 && self.audio.status.automix_enabled()
+                && self.automix_mode_epoch.load(Ordering::Acquire) == start_epoch
         };
         if !still_valid() {
             return None;
@@ -2793,8 +2884,21 @@ impl Backend {
         let dur_b = std::time::Duration::from_millis(if shared_b.duration_ms > 0 { shared_b.duration_ms } else { dur_b_ms });
         let va = vid_a.clone();
         let vb = vid_b.clone();
+        let status = self.audio.status.clone();
+        let mode_epoch = self.automix_mode_epoch.clone();
+        let cfg_slot = self.automix_cfg.clone();
         let plan = tokio::task::spawn_blocking(move || {
-            engine.plan_pair(&data_dir, &va, shared_a, dur_a, &vb, shared_b, dur_b)
+            let active_cfg = {
+                let mut cur = *cfg_slot.lock().unwrap();
+                cur.mix_mode = pipeline.mix_mode;
+                cur
+            };
+            let cancel = || {
+                status.wanted_gen.load(Ordering::Relaxed) != gen_a
+                    || !status.automix_enabled()
+                    || mode_epoch.load(Ordering::Acquire) != start_epoch
+            };
+            engine.plan_pair(&data_dir, active_cfg, &va, shared_a, dur_a, &vb, shared_b, dur_b, &cancel)
         })
         .await
         .ok()

@@ -1,12 +1,15 @@
-//! Transition planning: selects beat-aligned, vocal-clash-free mix windows and curves.
+//! Transition planning: selects beat-aligned, vocal-clash-free mix windows and curves
+//! tailored to `MixMode` (`FullDj`, `MidWay`, or `SongContext`).
 
 use super::analysis::TrackAnalysis;
+use super::models::MixMode;
 
 /// Maximum tempo ratio warp allowed during beat-matched handoff (±12%).
 const MAX_TEMPO_WARP: f64 = 0.12;
 const MIN_MIX_SECS: f64 = 3.0;
-const MAX_MIX_SECS: f64 = 16.0;
-const MAX_INTRO_SKIP_SECS: f64 = 16.0;
+const MAX_MIX_SECS_OUTRO: f64 = 16.0;
+const MAX_MIX_SECS_DJ: f64 = 20.0;
+const MAX_INTRO_SKIP_OUTRO_SECS: f64 = 16.0;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct MixPlan {
@@ -39,8 +42,12 @@ struct TempoMatch {
     bpm_a: Option<f64>,
 }
 
-/// Plan a DJ-style transition between Track A's analyzed tail and Track B's analyzed intro.
-pub fn plan_transition(a: &TrackAnalysis, b: &TrackAnalysis) -> Option<MixPlan> {
+/// Plan a DJ-style transition between Track A and Track B according to `mix_mode`.
+pub fn plan_transition(
+    a: &TrackAnalysis,
+    b: &TrackAnalysis,
+    mix_mode: MixMode,
+) -> Option<MixPlan> {
     let audible_end_a = a.audible_end().clamp(a.window_start_sec, a.track_duration_sec);
     let audible_start_b = b.audible_start().clamp(0.0, b.track_duration_sec.min(b.window_end_sec));
 
@@ -49,20 +56,24 @@ pub fn plan_transition(a: &TrackAnalysis, b: &TrackAnalysis) -> Option<MixPlan> 
     }
 
     let tempo = select_tempo_match(a, b);
+    let mode_cap = match mix_mode {
+        MixMode::FullDj | MixMode::MidWay => MAX_MIX_SECS_DJ,
+        MixMode::SongContext => MAX_MIX_SECS_OUTRO,
+    };
     let max_dur_from_lengths = (a.track_duration_sec * 0.30)
         .min(b.track_duration_sec * 0.30)
-        .min(MAX_MIX_SECS);
+        .min(mode_cap);
     if max_dur_from_lengths < MIN_MIX_SECS {
         return None;
     }
 
-    let durations = candidate_durations(tempo, a.beats_per_bar, max_dur_from_lengths);
-    let in_candidates = collect_in_candidates(b, audible_start_b);
+    let durations = candidate_durations(tempo, a.beats_per_bar, mix_mode, max_dur_from_lengths);
+    let in_candidates = collect_in_candidates(b, audible_start_b, mix_mode);
 
     let mut best: Option<(f64, MixPlan)> = None;
 
     for &dur in &durations {
-        let out_candidates = collect_out_candidates(a, audible_end_a, dur);
+        let out_candidates = collect_out_candidates(a, audible_end_a, dur, mix_mode);
         for &out_a in &out_candidates {
             if out_a + dur > audible_end_a + 0.15 {
                 continue;
@@ -73,7 +84,12 @@ pub fn plan_transition(a: &TrackAnalysis, b: &TrackAnalysis) -> Option<MixPlan> 
             }
             for &in_b in &in_candidates {
                 let span_b = dur * tempo.b_start_speed as f64;
-                if in_b + span_b > b.window_end_sec.min(b.track_duration_sec) {
+                let max_b_end = match mix_mode {
+                    MixMode::FullDj => (b.track_duration_sec * 0.75 + span_b * 0.5).min(b.window_end_sec),
+                    MixMode::MidWay => (b.track_duration_sec * 0.33 + span_b * 0.5).min(b.window_end_sec),
+                    MixMode::SongContext => b.window_end_sec.min(b.track_duration_sec),
+                };
+                if in_b + span_b > max_b_end.min(b.track_duration_sec) {
                     continue;
                 }
                 let score = score_pair(
@@ -85,12 +101,10 @@ pub fn plan_transition(a: &TrackAnalysis, b: &TrackAnalysis) -> Option<MixPlan> 
                     audible_end_a,
                     audible_start_b,
                     tempo,
+                    mix_mode,
                 );
                 if best.as_ref().is_none_or(|(best_s, _)| score > *best_s) {
-                    best = Some((
-                        score,
-                        build_plan(a, b, out_a, in_b, dur, tempo),
-                    ));
+                    best = Some((score, build_plan(a, b, out_a, in_b, dur, tempo)));
                 }
             }
         }
@@ -143,14 +157,24 @@ fn select_tempo_match(a: &TrackAnalysis, b: &TrackAnalysis) -> TempoMatch {
     }
 }
 
-fn candidate_durations(tempo: TempoMatch, beats_per_bar: u32, max_dur: f64) -> Vec<f64> {
+fn candidate_durations(
+    tempo: TempoMatch,
+    beats_per_bar: u32,
+    mix_mode: MixMode,
+    max_dur: f64,
+) -> Vec<f64> {
     let mut durs = Vec::new();
     if tempo.beat_matched
         && let Some(bpm_a) = tempo.bpm_a
     {
         let beat_sec = 60.0 / bpm_a;
         let bar_beats = beats_per_bar.clamp(3, 4) as f64;
-        for bars in [4.0, 2.0, 3.0] {
+        let bars_list: &[f64] = match mix_mode {
+            MixMode::FullDj => &[8.0, 4.0, 6.0, 2.0],
+            MixMode::MidWay => &[6.0, 4.0, 8.0, 2.0],
+            MixMode::SongContext => &[4.0, 2.0, 3.0],
+        };
+        for &bars in bars_list {
             let d = bars * bar_beats * beat_sec;
             if d >= MIN_MIX_SECS && d <= max_dur {
                 durs.push(d);
@@ -166,7 +190,12 @@ fn candidate_durations(tempo: TempoMatch, beats_per_bar: u32, max_dur: f64) -> V
         }
     }
     if durs.is_empty() {
-        for d in [6.0, 4.5, 8.0, 3.5] {
+        let fallbacks: &[f64] = match mix_mode {
+            MixMode::FullDj => &[10.0, 8.0, 14.0, 6.0, 4.5],
+            MixMode::MidWay => &[8.0, 6.0, 10.0, 4.5],
+            MixMode::SongContext => &[6.0, 4.5, 8.0, 3.5],
+        };
+        for &d in fallbacks {
             if d <= max_dur && d >= MIN_MIX_SECS {
                 durs.push(d);
             }
@@ -178,33 +207,49 @@ fn candidate_durations(tempo: TempoMatch, beats_per_bar: u32, max_dur: f64) -> V
     durs
 }
 
-fn collect_out_candidates(a: &TrackAnalysis, audible_end_a: f64, dur: f64) -> Vec<f64> {
-    let earliest = (audible_end_a - dur - 24.0).max(a.window_start_sec);
-    let latest = (audible_end_a - dur).max(earliest);
+fn collect_out_candidates(
+    a: &TrackAnalysis,
+    audible_end_a: f64,
+    dur: f64,
+    mix_mode: MixMode,
+) -> Vec<f64> {
+    let min_allowed = match mix_mode {
+        MixMode::FullDj => (a.track_duration_sec * 0.25).max(a.window_start_sec),
+        MixMode::MidWay => (a.track_duration_sec * 0.67).max(a.window_start_sec),
+        MixMode::SongContext => (audible_end_a - dur - 28.0).max(a.window_start_sec),
+    };
+    let latest = (audible_end_a - dur).max(min_allowed);
     let mut out = Vec::new();
 
     for &db in &a.downbeats {
-        if db >= earliest && db <= latest {
+        if db >= min_allowed && db <= latest {
             out.push(db);
         }
     }
-    if out.len() < 3 {
+    if out.len() < 4 {
         for &b in &a.beats {
-            if b >= earliest && b <= latest && !out.iter().any(|&x| (x - b).abs() < 0.25) {
+            if b >= min_allowed && b <= latest && !out.iter().any(|&x| (x - b).abs() < 0.25) {
                 out.push(b);
             }
         }
     }
-    // Always include a clean anchor aligned directly against audible_end_a.
-    let tail_anchor = (audible_end_a - dur).max(a.window_start_sec);
+
+    // Thin dense downbeat grids while preserving candidate diversity across the search window.
+    if out.len() > 64 {
+        let step = (out.len() / 56).max(1);
+        out = out.into_iter().step_by(step).collect();
+    }
+
+    // Always include a clean outro anchor aligned directly against `audible_end_a`.
+    let tail_anchor = (audible_end_a - dur).max(min_allowed);
     if !out.iter().any(|&x| (x - tail_anchor).abs() < 0.25) {
         out.push(tail_anchor);
     }
     if out.len() < 4 {
         let steps = 5;
-        let span = (latest - earliest).max(0.0);
+        let span = (latest - min_allowed).max(0.0);
         for i in 0..=steps {
-            let t = earliest + span * (i as f64 / steps as f64);
+            let t = min_allowed + span * (i as f64 / steps as f64);
             if !out.iter().any(|&x| (x - t).abs() < 0.35) {
                 out.push(t);
             }
@@ -214,15 +259,27 @@ fn collect_out_candidates(a: &TrackAnalysis, audible_end_a: f64, dur: f64) -> Ve
     out
 }
 
-fn collect_in_candidates(b: &TrackAnalysis, audible_start_b: f64) -> Vec<f64> {
-    let max_in = (audible_start_b + MAX_INTRO_SKIP_SECS).min(b.track_duration_sec * 0.35);
+fn collect_in_candidates(
+    b: &TrackAnalysis,
+    audible_start_b: f64,
+    mix_mode: MixMode,
+) -> Vec<f64> {
+    let max_in = match mix_mode {
+        MixMode::FullDj => (b.track_duration_sec * 0.75).min(b.window_end_sec),
+        MixMode::MidWay => (b.track_duration_sec * 0.33).min(b.window_end_sec),
+        MixMode::SongContext => {
+            (audible_start_b + MAX_INTRO_SKIP_OUTRO_SECS)
+                .min(b.track_duration_sec * 0.35)
+                .min(b.window_end_sec)
+        }
+    };
     let mut ins = Vec::new();
     for &db in &b.downbeats {
         if db >= (audible_start_b - 0.15).max(0.0) && db <= max_in {
             ins.push(db);
         }
     }
-    if ins.len() < 2 {
+    if ins.len() < 3 {
         for &beat in &b.beats {
             if beat >= (audible_start_b - 0.10).max(0.0)
                 && beat <= max_in
@@ -231,6 +288,10 @@ fn collect_in_candidates(b: &TrackAnalysis, audible_start_b: f64) -> Vec<f64> {
                 ins.push(beat);
             }
         }
+    }
+    if ins.len() > 48 {
+        let step = (ins.len() / 42).max(1);
+        ins = ins.into_iter().step_by(step).collect();
     }
     if !ins.iter().any(|&x| (x - audible_start_b).abs() < 0.25) {
         ins.push(audible_start_b);
@@ -249,12 +310,14 @@ fn score_pair(
     audible_end_a: f64,
     audible_start_b: f64,
     tempo: TempoMatch,
+    mix_mode: MixMode,
 ) -> f64 {
     const SAMPLES: usize = 16;
     let speed_b = tempo.b_start_speed as f64;
     let mut clash_sum = 0.0f64;
     let mut clash_max = 0.0f64;
     let mut early_voc_b = 0.0f64;
+    let mut total_voc_a = 0.0f64;
 
     for i in 0..SAMPLES {
         let u = (i as f64 + 0.5) / SAMPLES as f64;
@@ -265,42 +328,97 @@ fn score_pair(
         let clash = va * vb;
         clash_sum += clash;
         clash_max = clash_max.max(clash);
+        total_voc_a += va;
         if u < 0.45 {
             early_voc_b += vb;
         }
     }
     let mean_clash = clash_sum / SAMPLES as f64;
+    let mean_voc_a = total_voc_a / SAMPLES as f64;
     let mean_early_voc_b = early_voc_b / (SAMPLES as f64 * 0.45);
     let end_voc_a = a.mean_vocal_in((out_a + dur - 1.5).max(out_a), out_a + dur) as f64;
 
     let mut score = 0.0f64;
 
-    // 1. Strongly penalize simultaneous singing and abruptly cutting a vocal phrase.
+    // 1. Strongly penalize simultaneous singing and abruptly cutting an active vocal phrase.
     score -= 4.5 * mean_clash;
-    score -= 3.0 * clash_max;
-    score -= 1.2 * end_voc_a;
-    score -= 0.7 * mean_early_voc_b;
+    score -= 3.2 * clash_max;
+    score -= 1.4 * end_voc_a;
+    score -= 0.8 * mean_early_voc_b;
+
+    // Reward entering an instrumental or calm breakdown phrase cleanly.
+    let rms_p90_a = a.rms_p90().max(1e-5) as f64;
+    let rms_before_a = a.mean_rms_in((out_a - 6.0).max(a.window_start_sec), out_a) as f64;
+    let rms_after_a = a.mean_rms_in(out_a, out_a + dur.min(6.0)) as f64;
+    let breakdown_drop = ((rms_before_a - rms_after_a) / rms_p90_a).clamp(0.0, 0.5);
+    score += breakdown_drop * 1.1 + (1.0 - mean_voc_a).max(0.0) * 0.7;
 
     // 2. Reward snapping both transition ends to Beat This! downbeats / beats.
     score += grid_alignment_bonus(a, out_a);
     score += grid_alignment_bonus(b, in_b);
     if tempo.beat_matched {
-        score += 1.0 - ((tempo.b_start_speed - 1.0).abs() as f64) * 3.0;
+        score += 1.1 - ((tempo.b_start_speed - 1.0).abs() as f64) * 3.0;
     }
 
-    // 3. Preserve song tail / intro: prefer mixing close to `audible_end_a` and early in Track B
-    //    unless vocal clash makes an earlier instrumental bar much cleaner.
-    let unused_a = (audible_end_a - (out_a + dur)).max(0.0);
-    score -= (unused_a / 14.0).powi(2) * 1.3;
+    // 3. Mode-specific placement balance so Full DJ targets >=50% A -> <=25% B while
+    //    allowing Mid Way and Song Context to serve their respective zones cleanly.
+    let dur_a = a.track_duration_sec.max(1.0);
+    let dur_b = b.track_duration_sec.max(1.0);
+    let out_frac = (out_a / dur_a).clamp(0.0, 1.0);
+    let in_frac = (in_b / dur_b).clamp(0.0, 1.0);
     let skip_b = (in_b - audible_start_b).max(0.0);
-    score -= skip_b * 0.07;
 
-    // 4. Prefer fuller 4-bar / 6-second mixes over cramped 3-second cuts when clean.
-    score += (dur / 10.0).min(1.0) * 0.6;
+    match mix_mode {
+        MixMode::FullDj => {
+            if out_frac < 0.50 {
+                // Discourage cutting Track A before its halfway point unless heavily warranted.
+                let under = (0.50 - out_frac) / 0.25;
+                score -= under * under * 2.8;
+            } else if out_frac <= 0.88 {
+                // Balanced sweet spot past 50% playback (`[0.50 .. 0.88]`, gentle peak around ~0.68).
+                let center_dist = (out_frac - 0.68) / 0.18;
+                score += 1.25 - center_dist * center_dist * 0.35;
+            } else {
+                // Squeeze toward the final seconds only when no earlier clean break exists.
+                let over = (out_frac - 0.88) / 0.12;
+                score -= over * over * 1.9;
+            }
+
+            if in_frac <= 0.25 {
+                // Track B's first ~25% intro target: gentle bias toward clean early downbeats.
+                score += 0.9 - (in_frac / 0.25) * 0.45;
+            } else {
+                // Progressive cue-skip cost between 25% and 75%.
+                let extra = (in_frac - 0.25) / 0.50;
+                score -= extra * extra * 1.8;
+            }
+        }
+        MixMode::MidWay => {
+            if out_frac <= 0.88 {
+                let center_dist = (out_frac - 0.77) / 0.12;
+                score += 1.0 - center_dist * center_dist * 0.35;
+            } else {
+                let over = (out_frac - 0.88) / 0.12;
+                score -= over * over * 1.4;
+            }
+            if in_frac <= 0.25 {
+                score -= skip_b * 0.025;
+            } else {
+                score -= 0.4 + ((in_frac - 0.25) / 0.10).max(0.0) * 0.8;
+            }
+        }
+        MixMode::SongContext => {
+            let unused_a = (audible_end_a - (out_a + dur)).max(0.0);
+            score -= (unused_a / 14.0).powi(2) * 1.3;
+            score -= skip_b * 0.07;
+        }
+    }
+
+    // 4. Prefer fuller multi-bar transitions over cramped short fades when equally clean.
+    score += (dur / 12.0).min(1.0) * 0.7;
 
     // 5. Penalize letting Track A finish out into silence too early mid-fade.
-    let trailing_ratio = (a.mean_rms_in(out_a + dur * 0.5, out_a + dur)
-        / a.rms_p90().max(1e-5)) as f64;
+    let trailing_ratio = a.mean_rms_in(out_a + dur * 0.5, out_a + dur) as f64 / rms_p90_a;
     if trailing_ratio < 0.12 {
         score -= (0.12 - trailing_ratio) * 6.0;
     }
@@ -334,14 +452,13 @@ fn build_plan(
     tempo: TempoMatch,
 ) -> MixPlan {
     let speed_b = tempo.b_start_speed as f64;
-    let dur_ms = (dur * 1000.0).round().clamp(3000.0, 16_000.0) as u32;
+    let dur_ms = (dur * 1000.0).round().clamp(3000.0, 20_000.0) as u32;
 
     // Shift bass crossover earlier if Track B enters with stronger bass early on.
     let a_bass = a.mean_bass_in(out_a, out_a + dur).max(1e-5);
     let b_bass_early = b.mean_bass_in(in_b, in_b + dur * 0.5 * speed_b);
     let b_bass_late = b.mean_bass_in(in_b + dur * 0.5 * speed_b, in_b + dur * speed_b);
-    let bass_ratio = (b_bass_early / (b_bass_early + b_bass_late + 1e-5))
-        .clamp(0.25, 0.75);
+    let bass_ratio = (b_bass_early / (b_bass_early + b_bass_late + 1e-5)).clamp(0.25, 0.75);
     let a_hold_bias = (a.mean_bass_in(out_a + dur * 0.5, out_a + dur) / a_bass).clamp(0.2, 0.8);
     let bass_handoff_pos = (0.50 + 0.12 * a_hold_bias - 0.12 * bass_ratio).clamp(0.35, 0.65);
 
@@ -370,17 +487,18 @@ mod tests {
     use super::*;
 
     fn synthetic_track(
-        start: f64,
-        dur: f64,
+        window_start: f64,
+        window_dur: f64,
+        track_dur: f64,
         bpm: f64,
         vocal_ranges: &[(f64, f64)],
     ) -> TrackAnalysis {
         let mut beats = Vec::new();
         let mut downbeats = Vec::new();
         let step = 60.0 / bpm;
-        let mut t = start + 0.5;
+        let mut t = window_start + 0.5;
         let mut i = 0usize;
-        while t < start + dur - 0.2 {
+        while t < window_start + window_dur - 0.2 {
             beats.push(t);
             if i.is_multiple_of(4) {
                 downbeats.push(t);
@@ -388,19 +506,19 @@ mod tests {
             t += step;
             i += 1;
         }
-        let n_50 = (dur * 50.0) as usize;
-        let n_umx = (dur * 43.066) as usize;
+        let n_50 = (window_dur * 50.0) as usize;
+        let n_umx = (window_dur * 43.066) as usize;
         let mut vocal_activity = vec![0.0f32; n_umx];
         for (idx, v) in vocal_activity.iter_mut().enumerate() {
-            let s = start + idx as f64 / 43.066;
+            let s = window_start + idx as f64 / 43.066;
             if vocal_ranges.iter().any(|&(lo, hi)| s >= lo && s <= hi) {
                 *v = 0.95;
             }
         }
         TrackAnalysis {
-            window_start_sec: start,
-            window_end_sec: start + dur,
-            track_duration_sec: start + dur,
+            window_start_sec: window_start,
+            window_end_sec: window_start + window_dur,
+            track_duration_sec: track_dur,
             beats,
             downbeats,
             bpm: Some(bpm),
@@ -414,16 +532,12 @@ mod tests {
 
     #[test]
     fn plans_beat_matched_and_avoids_vocal_clash() {
-        // Track A 180s..220s (124 BPM), singing ends at 204s followed by instrumental outro.
-        let a = synthetic_track(180.0, 40.0, 124.0, &[(180.0, 204.0)]);
-        // Track B 0s..40s (120 BPM), 12s instrumental intro then chorus vocals.
-        let b = synthetic_track(0.0, 40.0, 120.0, &[(12.0, 40.0)]);
+        let a = synthetic_track(180.0, 40.0, 220.0, 124.0, &[(180.0, 204.0)]);
+        let b = synthetic_track(0.0, 40.0, 200.0, 120.0, &[(12.0, 40.0)]);
 
-        let plan = plan_transition(&a, &b).expect("expected valid mix plan");
+        let plan = plan_transition(&a, &b, MixMode::SongContext).expect("expected valid mix plan");
         assert!(plan.beat_matched);
-        // Track B should start sped up ~124/120 = 1.0333x
         assert!((plan.b_start_speed - (124.0 / 120.0)).abs() < 0.01);
-        // Should avoid starting mix right in the heavy singing zone of A + singing zone of B
         let out_sec = plan.out_ms as f64 / 1000.0;
         let in_sec = plan.in_ms as f64 / 1000.0;
         assert!(out_sec >= 200.0, "expected outro mix, got {out_sec}");
@@ -431,28 +545,65 @@ mod tests {
     }
 
     #[test]
+    fn full_dj_mode_mixes_after_halfway_into_early_intro() {
+        // 200 s tracks -> ending 75% of A (50..200 s), starting 75% of B (0..150 s).
+        // Track A has vocals except clean breakdown at 112..138 s (56%..69%).
+        // Track B has an 18 s instrumental intro (0..18 s, 0%..9%), then vocals everywhere after.
+        let a = synthetic_track(50.0, 150.0, 200.0, 120.0, &[(50.0, 112.0), (138.0, 200.0)]);
+        let b = synthetic_track(0.0, 150.0, 200.0, 120.0, &[(18.0, 150.0)]);
+
+        let plan = plan_transition(&a, &b, MixMode::FullDj).expect("expected Full DJ plan");
+        let out_sec = plan.out_ms as f64 / 1000.0;
+        let in_sec = plan.in_ms as f64 / 1000.0;
+        assert!(
+            (100.0..=140.0).contains(&out_sec),
+            "Full DJ should transition in the post-50% breakdown (got {out_sec}s)"
+        );
+        assert!(
+            in_sec <= 50.0,
+            "Full DJ should mix into Track B's first ~25% (got {in_sec}s)"
+        );
+    }
+
+    #[test]
+    fn mid_way_and_song_context_respect_search_bounds() {
+        // 200 s tracks -> Mid Way searches >= 67% (134..200 s) on A, <= 33% (0..66 s) on B.
+        let a_mid = synthetic_track(134.0, 66.0, 200.0, 120.0, &[(134.0, 152.0), (170.0, 200.0)]);
+        let b_mid = synthetic_track(0.0, 66.0, 200.0, 120.0, &[(22.0, 66.0)]);
+        let p_mid = plan_transition(&a_mid, &b_mid, MixMode::MidWay).unwrap();
+        let out_mid = p_mid.out_ms as f64 / 1000.0;
+        assert!((134.0..=170.0).contains(&out_mid), "MidWay out={out_mid}");
+        assert!((p_mid.in_ms as f64 / 1000.0) <= 66.0);
+
+        let a_song = synthetic_track(155.0, 45.0, 200.0, 120.0, &[(155.0, 178.0)]);
+        let b_song = synthetic_track(0.0, 30.0, 200.0, 120.0, &[(16.0, 30.0)]);
+        let p_song = plan_transition(&a_song, &b_song, MixMode::SongContext).unwrap();
+        let out_song = p_song.out_ms as f64 / 1000.0;
+        assert!(out_song >= 175.0, "SongContext out={out_song}");
+    }
+
+    #[test]
     fn handles_half_time_octave_equivalence_and_extreme_mismatch() {
-        let a = synthetic_track(100.0, 40.0, 140.0, &[]);
-        let b_half = synthetic_track(0.0, 40.0, 70.0, &[]);
-        let p_half = plan_transition(&a, &b_half).unwrap();
+        let a = synthetic_track(100.0, 40.0, 140.0, 140.0, &[]);
+        let b_half = synthetic_track(0.0, 40.0, 140.0, 70.0, &[]);
+        let p_half = plan_transition(&a, &b_half, MixMode::SongContext).unwrap();
         assert!(p_half.beat_matched);
         assert!((p_half.b_start_speed - 1.0).abs() < 0.01);
 
-        let b_far = synthetic_track(0.0, 40.0, 95.0, &[]);
-        let p_far = plan_transition(&a, &b_far).unwrap();
+        let b_far = synthetic_track(0.0, 40.0, 140.0, 95.0, &[]);
+        let p_far = plan_transition(&a, &b_far, MixMode::SongContext).unwrap();
         assert!(!p_far.beat_matched);
         assert!((p_far.b_start_speed - 1.0).abs() < 1e-4);
     }
 
     #[test]
     fn skips_leading_digital_silence_on_track_b() {
-        let a = synthetic_track(100.0, 40.0, 120.0, &[]);
-        let mut b = synthetic_track(0.0, 40.0, 120.0, &[]);
-        // First 3.0 seconds of B are silent.
+        let a = synthetic_track(100.0, 40.0, 140.0, 120.0, &[]);
+        let mut b = synthetic_track(0.0, 40.0, 140.0, 120.0, &[]);
         for v in &mut b.rms_50hz[..150] {
             *v = 0.0;
         }
-        let plan = plan_transition(&a, &b).unwrap();
+        let plan = plan_transition(&a, &b, MixMode::SongContext).unwrap();
         assert!(plan.in_ms >= 2800, "expected silent intro skipped, got {}ms", plan.in_ms);
     }
 }

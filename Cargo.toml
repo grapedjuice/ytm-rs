@@ -90,8 +90,10 @@ realfft = "3.5"
 crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
 
-# Automix (audio/automix/): pure-Rust ONNX inference for local beat and vocal tracking.
+# Automix (audio/automix/): pure-Rust ONNX inference for local beat and vocal tracking,
+# plus optional dynamically loaded ONNX Runtime for hardware acceleration.
 rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "mmap"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "load-dynamic", "directml", "coreml", "cuda", "webgpu"] }
 
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.

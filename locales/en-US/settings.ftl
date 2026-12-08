@@ -83,6 +83,33 @@ settings-crossfade-when-skipping = Crossfade when skipping
 settings-crossfade-when-skipping-desc = Also fade into the next song when you skip ahead. Going back or picking a song still switches right away.
 settings-automix = Automix
 settings-automix-desc = Match tempo, beats, phrases and vocals between consecutive songs for seamless transitions, using local models on your computer.
+settings-automix-mix-mode = Mix mode
+settings-automix-mix-mode-desc = Full DJ searches 75% of both tracks, favoring transitions after 50% playback into Track B's first 25%. Mid way searches 33%, and Song context mixes only near the end.
+settings-automix-mode-full-dj = Full DJ
+settings-automix-mode-mid-way = Mid way
+settings-automix-mode-song-context = Song context
+settings-automix-pipeline = Pipeline performance
+settings-automix-pipeline-desc = Controls thread concurrency and pauses between inference chunks to balance speed against CPU usage.
+settings-automix-pipeline-efficient = Efficient
+settings-automix-pipeline-balanced = Balanced
+settings-automix-pipeline-performance = Performance
+settings-automix-threads = CPU threads
+settings-automix-threads-desc = Maximum CPU cores used by local Automix inference. Auto picks a thread count based on Pipeline performance.
+settings-automix-threads-auto = Auto ({ $count })
+settings-automix-threads-count = { $count ->
+    [one] 1 thread
+   *[other] { $count } threads
+}
+settings-automix-hw = Hardware acceleration
+settings-automix-hw-desc = Use GPU or neural hardware (DirectML on Windows, CoreML on macOS) via ONNX Runtime when the runtime library is installed.
+settings-automix-runtime = Acceleration runtime
+settings-automix-runtime-missing = Optional { $provider } runtime (~{ $mb } MB). Falls back to CPU until downloaded.
+settings-automix-runtime-ready = { $provider } runtime ready ({ $mb } MB).
+settings-automix-runtime-downloading = Downloading runtime… { $done } / { $total } MB
+settings-automix-runtime-failed = Couldn't set up runtime: { $error }
+settings-automix-runtime-unsupported = Hardware acceleration is not packaged for this system (uses CPU).
+settings-automix-runtime-download = Download runtime
+settings-automix-runtime-remove = Remove runtime
 settings-automix-models = Local models
 settings-automix-models-missing = Needs Beat This! and Open-Unmix local models (~{ $mb } MB, MIT license). Nothing is downloaded until you choose to.
 settings-automix-models-ready = Ready on this computer ({ $mb } MB).

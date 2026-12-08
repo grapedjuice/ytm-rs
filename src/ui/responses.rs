@@ -815,6 +815,9 @@ impl App {
                 self.automix_model_state = state;
                 self.set_automix();
             }
+            Resp::AutomixRuntimeState(state) => {
+                self.automix_hw_state = state;
+            }
             Resp::AutomixPlan { gen_a, next_id, plan } => {
                 self.on_automix_plan(gen_a, next_id, plan);
             }

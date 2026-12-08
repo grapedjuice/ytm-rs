@@ -1,25 +1,42 @@
-//! Local Beat This! and Open-Unmix inference + peak picking / vocal envelope extraction.
+//! Local Beat This! and Open-Unmix inference (pure-Rust `rten` with bounded thread pools,
+//! plus optional dynamic ONNX Runtime hardware acceleration) and vocal/beat envelope extraction.
 
-use std::path::Path;
-use std::sync::Mutex;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use rten::{Model, ModelOptions, NodeId, ValueView};
+use ort::environment::Environment;
+use ort::ep;
+use ort::session::builder::SessionBuilder;
+use ort::session::Session as OrtSession;
+use ort::value::TensorRef;
+use rten::{Model, ModelOptions, NodeId, RunOptions, ThreadPool as RtenPool, ValueView};
 
-use super::features::{
-    self, AnalysisAudio, BEAT_FPS, BEAT_N_MELS, UMX_FPS, UMX_N_BINS,
-};
-use super::models;
+use super::features::{self, BEAT_FPS, BEAT_N_MELS, UMX_FPS, UMX_N_BINS, WindowBeatFeatures};
+use super::models::{self, MixMode, PipelineConfig};
 
 const BT_CHUNK: usize = 1500;
 const BT_BORDER: usize = 6;
 const BT_STRIDE: usize = BT_CHUNK - 2 * BT_BORDER;
 
-const UMX_CHUNK: usize = 430;
+const UMX_RTEN_CHUNK: usize = 430;
+const UMX_ORT_CHUNK: usize = 340;
 const UMX_HALO: usize = 86;
+/// Fixed UMX temporal chunk width on GPU EPs (`86 + 340 + 86 = 512`) to prevent per-shape shader recompilation.
+const UMX_ORT_PAD_FRAMES: usize = UMX_ORT_CHUNK + 2 * UMX_HALO;
 
-/// Unload mmap-backed ONNX sessions once idle for this long to keep playback memory light.
+/// Neutral vocal score assigned to unanalyzed middle gaps in wide `FullDj` / `MidWay` windows
+/// so verified instrumental spots win cleanly without scanning multi-minute non-candidate middles.
+const UNSCANNED_VOCAL_PRIOR: f32 = 0.25;
+
+/// Unload mmap-backed / GPU ONNX sessions once idle for this long to keep playback memory light.
 pub const IDLE_UNLOAD: Duration = Duration::from_secs(30);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WindowKind {
+    Tail,
+    Head,
+}
 
 #[derive(Clone, Debug)]
 pub struct TrackAnalysis {
@@ -79,13 +96,13 @@ impl TrackAnalysis {
     }
 }
 
-struct Session {
+struct RtenSession {
     model: Model,
     input_id: NodeId,
     output_ids: Vec<NodeId>,
 }
 
-impl Session {
+impl RtenSession {
     fn load(path: &Path, input_name: &str, output_names: &[&str]) -> anyhow::Result<Self> {
         let opts = ModelOptions::with_all_ops();
         let model = match unsafe { opts.load_mmap(path) } {
@@ -130,22 +147,66 @@ impl Session {
     }
 }
 
+struct LoadedRten {
+    beat: RtenSession,
+    vocal: RtenSession,
+    threads: usize,
+    pool: Arc<RtenPool>,
+}
+
+struct LoadedOrt {
+    beat: OrtSession,
+    vocal: OrtSession,
+    threads: usize,
+    provider: &'static str,
+}
+
+enum EngineBackend {
+    Rten(Box<LoadedRten>),
+    Ort(LoadedOrt),
+}
+
+impl EngineBackend {
+    fn is_ort(&self) -> bool {
+        matches!(self, Self::Ort(_))
+    }
+
+    fn matches(&self, use_ort: bool, threads: usize) -> bool {
+        match self {
+            Self::Rten(r) => !use_ort && r.threads == threads,
+            Self::Ort(o) => use_ort && o.threads == threads,
+        }
+    }
+
+    fn label(&self) -> String {
+        match self {
+            Self::Rten(r) => format!("rten CPU ({}t)", r.threads),
+            Self::Ort(o) => format!("{} ({}t)", o.provider, o.threads),
+        }
+    }
+}
+
 struct LoadedModels {
-    beat: Session,
-    vocal: Session,
+    backend: EngineBackend,
     last_used: Instant,
 }
 
-/// Manages mmap-backed ONNX models on demand and releases them after inactivity.
+struct OrtEnvHolder {
+    lib_path: PathBuf,
+    env: Environment,
+}
+
+/// Manages local `rten` and optional `ort` sessions, bounded thread pools, and idle unloading.
 #[derive(Default)]
 pub struct InferenceEngine {
+    ort_env: Mutex<Option<OrtEnvHolder>>,
     inner: Mutex<Option<LoadedModels>>,
 }
 
 impl InferenceEngine {
     pub fn unload_if_idle(&self) {
-        let mut guard = self.inner.lock().unwrap();
-        if let Some(m) = guard.as_ref()
+        if let Ok(mut guard) = self.inner.try_lock()
+            && let Some(m) = guard.as_ref()
             && m.last_used.elapsed() >= IDLE_UNLOAD
         {
             *guard = None;
@@ -157,55 +218,242 @@ impl InferenceEngine {
         *self.inner.lock().unwrap() = None;
     }
 
-    pub fn analyze(&self, data_dir: &Path, audio: &AnalysisAudio) -> anyhow::Result<TrackAnalysis> {
-        let window_dur = audio.duration_sec();
-        let mono_22 = features::to_mono_22050(&audio.stereo, audio.sample_rate);
-        let mel = features::compute_beat_this_logmel(&mono_22);
-        drop(mono_22);
+    #[allow(clippy::too_many_arguments)]
+    pub fn analyze_window(
+        &self,
+        data_dir: &Path,
+        shared: &std::sync::Arc<crate::stream::Shared>,
+        kind: WindowKind,
+        beat_feat: WindowBeatFeatures,
+        cfg: PipelineConfig,
+        cancel: &dyn Fn() -> bool,
+    ) -> anyhow::Result<(TrackAnalysis, String)> {
+        if cancel() {
+            anyhow::bail!("canceled");
+        }
 
-        let stereo_44 = features::to_stereo_44100(&audio.stereo, audio.sample_rate);
-
+        let threads = cfg.effective_threads();
+        let pause = cfg.chunk_pause();
         let mut guard = self.inner.lock().unwrap();
-        if guard.is_none() {
-            let beat_path = models::beat_model_path(data_dir);
-            let vocal_path = models::vocal_model_path(data_dir);
-            let beat = Session::load(&beat_path, "mel", &["beat_logits", "downbeat_logits"])?;
-            let vocal = Session::load(&vocal_path, "magnitude", &["vocals_magnitude"])?;
+        let ort_lib = if cfg.hw_accel {
+            models::hw_runtime_lib_path(data_dir)
+        } else {
+            None
+        };
+        let want_ort = ort_lib.is_some();
+
+        let needs_reload = guard
+            .as_ref()
+            .is_none_or(|m| !m.backend.matches(want_ort, threads));
+        if needs_reload {
+            *guard = None;
+            let backend = self.load_backend(data_dir, ort_lib.as_deref(), threads)?;
             *guard = Some(LoadedModels {
-                beat,
-                vocal,
+                backend,
                 last_used: Instant::now(),
             });
         }
+
         let loaded = guard.as_mut().unwrap();
         loaded.last_used = Instant::now();
+        let backend_label = loaded.backend.label();
 
-        let (beats, downbeats) = run_beat_this(&loaded.beat, &mel, audio.start_sec)?;
-        let (bpm, beat_confidence) = estimate_bpm_and_confidence(&beats);
-        let beats_per_bar = infer_beats_per_bar(&beats, &downbeats);
-        let vocal_activity = run_vocal_tracking(&loaded.vocal, &stereo_44)?;
+        let (beats, downbeats) = run_beat_this(
+            &mut loaded.backend,
+            &beat_feat.mel,
+            beat_feat.start_sec,
+            pause,
+            cancel,
+        )?;
         loaded.last_used = Instant::now();
 
-        Ok(TrackAnalysis {
-            window_start_sec: audio.start_sec,
-            window_end_sec: audio.start_sec + window_dur,
-            track_duration_sec: audio.track_duration_sec.max(audio.start_sec + window_dur),
-            beats,
-            downbeats,
-            bpm,
-            beat_confidence,
-            beats_per_bar,
-            rms_50hz: mel.rms_50hz,
-            bass_50hz: mel.bass_50hz,
-            vocal_activity,
+        if cancel() {
+            anyhow::bail!("canceled");
+        }
+
+        let (bpm, beat_confidence) = estimate_bpm_and_confidence(&beats);
+        let beats_per_bar = infer_beats_per_bar(&beats, &downbeats);
+
+        let window_start = beat_feat.start_sec;
+        let window_end = beat_feat.start_sec + beat_feat.window_dur_sec;
+        let track_dur = beat_feat.track_duration_sec.max(window_end);
+
+        let spans = select_vocal_spans(
+            kind,
+            window_start,
+            window_end,
+            track_dur,
+            &beat_feat.mel,
+            &downbeats,
+            cfg.mix_mode,
+        );
+        // Release heavy Stage-1 mel tensor before allocating Stage-2 stereo segments.
+        let WindowBeatFeatures { mel, .. } = beat_feat;
+        let features::MelFeatures {
+            rms_50hz,
+            bass_50hz,
+            ..
+        } = mel;
+
+        let vocal_activity = run_vocal_spans(
+            &mut loaded.backend,
+            shared,
+            window_start,
+            window_end,
+            &spans,
+            pause,
+            cancel,
+        )?;
+        loaded.last_used = Instant::now();
+
+        Ok((
+            TrackAnalysis {
+                window_start_sec: window_start,
+                window_end_sec: window_end,
+                track_duration_sec: track_dur,
+                beats,
+                downbeats,
+                bpm,
+                beat_confidence,
+                beats_per_bar,
+                rms_50hz,
+                bass_50hz,
+                vocal_activity,
+            },
+            backend_label,
+        ))
+    }
+
+    fn load_backend(
+        &self,
+        data_dir: &Path,
+        ort_lib: Option<&Path>,
+        threads: usize,
+    ) -> anyhow::Result<EngineBackend> {
+        let beat_path = models::beat_model_path(data_dir);
+        let vocal_path = models::vocal_model_path(data_dir);
+
+        if let Some(dll_path) = ort_lib {
+            match self.try_load_ort(dll_path, &beat_path, &vocal_path, threads) {
+                Ok(ort_backend) => return Ok(EngineBackend::Ort(ort_backend)),
+                Err(e) => {
+                    log::warn!("automix: ORT load failed ({e}), falling back to rten CPU");
+                }
+            }
+        }
+
+        let beat = RtenSession::load(&beat_path, "mel", &["beat_logits", "downbeat_logits"])?;
+        let vocal = RtenSession::load(&vocal_path, "magnitude", &["vocals_magnitude"])?;
+        let pool = Arc::new(RtenPool::with_num_threads(threads));
+        Ok(EngineBackend::Rten(Box::new(LoadedRten {
+            beat,
+            vocal,
+            threads,
+            pool,
+        })))
+    }
+
+    fn try_load_ort(
+        &self,
+        dll_path: &Path,
+        beat_path: &Path,
+        vocal_path: &Path,
+        threads: usize,
+    ) -> anyhow::Result<LoadedOrt> {
+        let mut env_guard = self.ort_env.lock().unwrap();
+        let need_init = env_guard
+            .as_ref()
+            .is_none_or(|h| h.lib_path != dll_path);
+        if need_init {
+            let env = ort::init_from(dll_path)
+                .map_err(|e| anyhow::anyhow!("init ONNX Runtime {dll_path:?}: {e}"))?
+                .build()
+                .map_err(|e| anyhow::anyhow!("build ONNX Runtime env: {e}"))?;
+            *env_guard = Some(OrtEnvHolder {
+                lib_path: dll_path.to_path_buf(),
+                env,
+            });
+        }
+        let env = &env_guard.as_ref().unwrap().env;
+        let (beat, provider_b) = build_ort_session(env, beat_path, threads)?;
+        let (vocal, provider_v) = build_ort_session(env, vocal_path, threads)?;
+        let provider = if provider_b == provider_v {
+            provider_b
+        } else {
+            "ONNX Runtime"
+        };
+        Ok(LoadedOrt {
+            beat,
+            vocal,
+            threads,
+            provider,
         })
     }
 }
 
+fn make_ort_builder(env: &Environment, threads: usize) -> anyhow::Result<SessionBuilder> {
+    let b = OrtSession::builder(env)
+        .map_err(|e| anyhow::anyhow!("ort builder: {e}"))?
+        .with_intra_threads(threads)
+        .map_err(|e| anyhow::anyhow!("ort threads: {e}"))?
+        .with_inter_threads(1)
+        .map_err(|e| anyhow::anyhow!("ort inter-threads: {e}"))?;
+    Ok(b)
+}
+
+fn build_ort_session(
+    env: &Environment,
+    model_path: &Path,
+    threads: usize,
+) -> anyhow::Result<(OrtSession, &'static str)> {
+    #[cfg(target_os = "windows")]
+    if let Ok(b) = make_ort_builder(env, threads) {
+        let dml = (|| -> ort::Result<OrtSession> {
+            b.with_parallel_execution(false)?
+                .with_memory_pattern(false)?
+                .with_execution_providers([ep::DirectML::default().build()])?
+                .commit_from_file(model_path)
+        })();
+        if let Ok(sess) = dml {
+            return Ok((sess, "DirectML (GPU)"));
+        }
+    }
+    #[cfg(target_os = "macos")]
+    if let Ok(b) = make_ort_builder(env, threads) {
+        let coreml = (|| -> ort::Result<OrtSession> {
+            b.with_execution_providers([ep::CoreML::default().build()])?
+                .commit_from_file(model_path)
+        })();
+        if let Ok(sess) = coreml {
+            return Ok((sess, "CoreML"));
+        }
+    }
+    #[cfg(target_os = "linux")]
+    if let Ok(b) = make_ort_builder(env, threads) {
+        let gpu = (|| -> ort::Result<OrtSession> {
+            b.with_execution_providers([
+                ep::CUDA::default().build(),
+                ep::WebGPU::default().build(),
+            ])?
+            .commit_from_file(model_path)
+        })();
+        if let Ok(sess) = gpu {
+            return Ok((sess, "GPU (ORT)"));
+        }
+    }
+
+    let sess = make_ort_builder(env, threads)?
+        .commit_from_file(model_path)
+        .map_err(|e| anyhow::anyhow!("ort load {model_path:?}: {e}"))?;
+    Ok((sess, "ORT CPU"))
+}
+
 fn run_beat_this(
-    session: &Session,
+    backend: &mut EngineBackend,
     mel: &features::MelFeatures,
     offset_sec: f64,
+    pause: Duration,
+    cancel: &dyn Fn() -> bool,
 ) -> anyhow::Result<(Vec<f64>, Vec<f64>)> {
     if mel.frames == 0 {
         return Ok((Vec::new(), Vec::new()));
@@ -214,28 +462,76 @@ fn run_beat_this(
     let starts = generate_bt_starts(full_time);
     let mut beat_logits = vec![-1000.0f32; full_time];
     let mut downbeat_logits = vec![-1000.0f32; full_time];
+    let fixed_ort_shape = backend.is_ort();
 
     // Iterate backwards so earlier overlapping segments take priority ("keep_first" merge).
-    for &start in starts.iter().rev() {
-        let (chunk_time, chunk_data) = extract_bt_chunk(mel, start);
-        let view = ValueView::from_shape(&[1, chunk_time, BEAT_N_MELS], &chunk_data)
-            .map_err(|e| anyhow::anyhow!("beat_this tensor view failed: {e}"))?;
-        let outputs = session
-            .model
-            .run(vec![(session.input_id, view.into())], &session.output_ids, None)?;
-        let beat_tensor = outputs[0]
-            .as_tensor_view::<f32>()
-            .ok_or_else(|| anyhow::anyhow!("beat output is not f32"))?;
-        let downbeat_tensor = outputs[1]
-            .as_tensor_view::<f32>()
-            .ok_or_else(|| anyhow::anyhow!("downbeat output is not f32"))?;
-        let beat_slice = beat_tensor.data().unwrap_or(&[]);
-        let downbeat_slice = downbeat_tensor.data().unwrap_or(&[]);
-        if chunk_time <= 2 * BT_BORDER || beat_slice.len() < chunk_time || downbeat_slice.len() < chunk_time {
+    for (step_idx, &start) in starts.iter().rev().enumerate() {
+        if cancel() {
+            anyhow::bail!("canceled");
+        }
+        if step_idx > 0 && !pause.is_zero() {
+            std::thread::sleep(pause);
+            if cancel() {
+                anyhow::bail!("canceled");
+            }
+        }
+
+        let (chunk_time, mut chunk_data) = extract_bt_chunk(mel, start);
+        if chunk_time <= 2 * BT_BORDER {
             continue;
         }
-        let valid_beat = &beat_slice[BT_BORDER..chunk_time - BT_BORDER];
-        let valid_down = &downbeat_slice[BT_BORDER..chunk_time - BT_BORDER];
+        let infer_time = if fixed_ort_shape && chunk_time < BT_CHUNK {
+            chunk_data.resize(BT_CHUNK * BEAT_N_MELS, 0.0);
+            BT_CHUNK
+        } else {
+            chunk_time
+        };
+
+        let (beat_vec, down_vec) = match backend {
+            EngineBackend::Rten(rten) => {
+                let view = ValueView::from_shape(&[1, infer_time, BEAT_N_MELS], &chunk_data)
+                    .map_err(|e| anyhow::anyhow!("beat_this tensor view failed: {e}"))?;
+                let opts = RunOptions::default().with_thread_pool(Some(Arc::clone(&rten.pool)));
+                let outputs = rten.beat.model.run(
+                    vec![(rten.beat.input_id, view.into())],
+                    &rten.beat.output_ids,
+                    Some(opts),
+                )?;
+                let b = outputs[0]
+                    .as_tensor_view::<f32>()
+                    .and_then(|t| t.data().map(|d| d.to_vec()))
+                    .ok_or_else(|| anyhow::anyhow!("beat output is not f32"))?;
+                let d = outputs[1]
+                    .as_tensor_view::<f32>()
+                    .and_then(|t| t.data().map(|d| d.to_vec()))
+                    .ok_or_else(|| anyhow::anyhow!("downbeat output is not f32"))?;
+                (b, d)
+            }
+            EngineBackend::Ort(ort_b) => {
+                let tensor = TensorRef::from_array_view((
+                    [1usize, infer_time, BEAT_N_MELS],
+                    chunk_data.as_slice(),
+                ))
+                .map_err(|e| anyhow::anyhow!("ort beat tensor: {e}"))?;
+                let outputs = ort_b
+                    .beat
+                    .run(ort::inputs!["mel" => tensor])
+                    .map_err(|e| anyhow::anyhow!("ort beat run: {e}"))?;
+                let (_, b) = outputs["beat_logits"]
+                    .try_extract_tensor::<f32>()
+                    .map_err(|e| anyhow::anyhow!("ort beat extract: {e}"))?;
+                let (_, d) = outputs["downbeat_logits"]
+                    .try_extract_tensor::<f32>()
+                    .map_err(|e| anyhow::anyhow!("ort downbeat extract: {e}"))?;
+                (b.to_vec(), d.to_vec())
+            }
+        };
+
+        if beat_vec.len() < chunk_time || down_vec.len() < chunk_time {
+            continue;
+        }
+        let valid_beat = &beat_vec[BT_BORDER..chunk_time - BT_BORDER];
+        let valid_down = &down_vec[BT_BORDER..chunk_time - BT_BORDER];
         let write_start = (start + BT_BORDER as i32) as usize;
         for (i, (&b, &d)) in valid_beat.iter().zip(valid_down.iter()).enumerate() {
             let dst = write_start + i;
@@ -292,6 +588,410 @@ fn extract_bt_chunk(mel: &features::MelFeatures, start: i32) -> (usize, Vec<f32>
         data[dst..dst + BEAT_N_MELS].copy_from_slice(&mel.mel[src..src + BEAT_N_MELS]);
     }
     (chunk_time, data)
+}
+
+/// Choose coalesced Stage-2 vocal analysis time spans `[start_sec .. end_sec]` for `kind`.
+/// For compact windows (`<= 50 s`) the full window is evaluated; for wide `FullDj` / `MidWay`
+/// windows we evaluate Track B's continuous intro plus diverse phrase-boundary candidates so
+/// multi-minute middle bodies do not run full Open-Unmix unproductively.
+fn select_vocal_spans(
+    kind: WindowKind,
+    window_start: f64,
+    window_end: f64,
+    track_dur: f64,
+    mel: &features::MelFeatures,
+    downbeats: &[f64],
+    mix_mode: MixMode,
+) -> Vec<(f64, f64)> {
+    let win_dur = (window_end - window_start).max(0.0);
+    if win_dur <= 1.0 {
+        return Vec::new();
+    }
+    if matches!(mix_mode, MixMode::SongContext) || win_dur <= 52.0 {
+        return vec![(window_start, window_end)];
+    }
+
+    let rms_p90 = percentile(&mel.rms_50hz, 0.90).max(1e-5);
+    let audible_thresh = (rms_p90 * 0.04).max(1e-4);
+    let audible_start = mel
+        .rms_50hz
+        .iter()
+        .position(|&v| v >= audible_thresh)
+        .map_or(window_start, |idx| window_start + idx as f64 / BEAT_FPS);
+    let audible_end = mel
+        .rms_50hz
+        .iter()
+        .rposition(|&v| v >= rms_p90 * 0.03)
+        .map_or(window_end, |idx| {
+            (window_start + (idx + 1) as f64 / BEAT_FPS).min(window_end)
+        });
+
+    let mut raw: Vec<(f64, f64)> = Vec::new();
+    match (kind, mix_mode) {
+        (WindowKind::Tail, MixMode::FullDj) => {
+            // Always analyze the ending tail outro.
+            raw.push(((audible_end - 18.0).max(window_start), audible_end));
+
+            // Prioritize Track A >= 50% playback (`[0.50 .. 0.88]` of track duration).
+            let post50_lo = (track_dur * 0.48).max(window_start);
+            let post50_hi = (track_dur * 0.88).min(audible_end - 4.0);
+            pick_interesting_spans(
+                &mut raw,
+                mel,
+                window_start,
+                downbeats,
+                post50_lo,
+                post50_hi,
+                3,
+                16.0,
+                (-2.0, 14.0),
+                window_start,
+                window_end,
+            );
+
+            // Also include 1 standout earlier drop in `[0.25 .. 0.48]`.
+            let early_lo = (track_dur * 0.25).max(window_start);
+            let early_hi = (track_dur * 0.48).min(audible_end);
+            pick_interesting_spans(
+                &mut raw,
+                mel,
+                window_start,
+                downbeats,
+                early_lo,
+                early_hi,
+                1,
+                14.0,
+                (-2.0, 13.0),
+                window_start,
+                window_end,
+            );
+        }
+        (WindowKind::Head, MixMode::FullDj) => {
+            // Continuously analyze Track B's first ~25% intro target (capped cleanly at 34s).
+            let intro_end = (track_dur * 0.27)
+                .clamp((audible_start + 18.0).min(window_end), (audible_start + 34.0).min(window_end))
+                .min(window_end);
+            raw.push((audible_start, intro_end));
+
+            // Sample up to 2 standout entry points across `[0.27 .. 0.75]` in case intro is heavy vocal.
+            let mid_lo = intro_end;
+            let mid_hi = (track_dur * 0.75).min(window_end);
+            pick_interesting_spans(
+                &mut raw,
+                mel,
+                window_start,
+                downbeats,
+                mid_lo,
+                mid_hi,
+                2,
+                16.0,
+                (-1.5, 11.5),
+                window_start,
+                window_end,
+            );
+        }
+        (WindowKind::Tail, MixMode::MidWay) => {
+            raw.push(((audible_end - 22.0).max(window_start), audible_end));
+            pick_interesting_spans(
+                &mut raw,
+                mel,
+                window_start,
+                downbeats,
+                window_start,
+                (audible_end - 12.0).max(window_start),
+                2,
+                16.0,
+                (-2.0, 14.0),
+                window_start,
+                window_end,
+            );
+        }
+        (WindowKind::Head, MixMode::MidWay) => {
+            let intro_end = (audible_start + 26.0).min(window_end);
+            raw.push((audible_start, intro_end));
+            pick_interesting_spans(
+                &mut raw,
+                mel,
+                window_start,
+                downbeats,
+                intro_end,
+                window_end,
+                2,
+                14.0,
+                (-1.5, 11.5),
+                window_start,
+                window_end,
+            );
+        }
+        (_, MixMode::SongContext) => raw.push((window_start, window_end)),
+    }
+
+    coalesce_spans(raw, window_start, window_end, 3.0)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn pick_interesting_spans(
+    out: &mut Vec<(f64, f64)>,
+    mel: &features::MelFeatures,
+    win_start: f64,
+    downbeats: &[f64],
+    zone_lo: f64,
+    zone_hi: f64,
+    count: usize,
+    min_spacing: f64,
+    (pad_before, pad_after): (f64, f64),
+    clamp_lo: f64,
+    clamp_hi: f64,
+) {
+    if count == 0 || zone_hi <= zone_lo + 4.0 {
+        return;
+    }
+    let rms_p90 = percentile(&mel.rms_50hz, 0.90).max(1e-5);
+    let mut anchors: Vec<f64> = downbeats
+        .iter()
+        .copied()
+        .filter(|&d| d >= zone_lo && d <= zone_hi)
+        .collect();
+    if anchors.len() < count {
+        let steps = count * 2 + 1;
+        for i in 0..steps {
+            let t = zone_lo + (zone_hi - zone_lo) * (i as f64 / steps as f64);
+            if !anchors.iter().any(|&a| (a - t).abs() < 2.0) {
+                anchors.push(t);
+            }
+        }
+    }
+
+    // Score each candidate downbeat for structural contrast (phrase drops / calmer passages).
+    let mut scored: Vec<(f64, f64)> = anchors
+        .into_iter()
+        .filter_map(|t| {
+            let prev = mean_in(&mel.rms_50hz, win_start, BEAT_FPS, t - 6.0, t) as f64;
+            let next = mean_in(&mel.rms_50hz, win_start, BEAT_FPS, t, t + 8.0) as f64;
+            if next < rms_p90 as f64 * 0.05 {
+                return None;
+            }
+            let drop = (prev - next).abs() / rms_p90 as f64;
+            let calm = 1.0 - (next / rms_p90 as f64).min(1.0);
+            Some((drop * 0.9 + calm * 0.5, t))
+        })
+        .collect();
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0));
+
+    let mut chosen: Vec<f64> = Vec::with_capacity(count);
+    for (_, t) in scored {
+        if chosen.iter().all(|&c| (c - t).abs() >= min_spacing) {
+            chosen.push(t);
+            out.push(((t + pad_before).max(clamp_lo), (t + pad_after).min(clamp_hi)));
+            if chosen.len() >= count {
+                break;
+            }
+        }
+    }
+}
+
+fn coalesce_spans(
+    mut spans: Vec<(f64, f64)>,
+    clamp_lo: f64,
+    clamp_hi: f64,
+    merge_gap: f64,
+) -> Vec<(f64, f64)> {
+    spans.retain(|&(s, e)| e > s);
+    for (s, e) in &mut spans {
+        *s = s.clamp(clamp_lo, clamp_hi);
+        *e = e.clamp(clamp_lo, clamp_hi);
+    }
+    spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+
+    let mut merged: Vec<(f64, f64)> = Vec::new();
+    for (s, e) in spans {
+        if let Some(last) = merged.last_mut()
+            && s <= last.1 + merge_gap
+        {
+            last.1 = last.1.max(e);
+        } else {
+            merged.push((s, e));
+        }
+    }
+    merged
+}
+
+fn run_vocal_spans(
+    backend: &mut EngineBackend,
+    shared: &std::sync::Arc<crate::stream::Shared>,
+    window_start: f64,
+    window_end: f64,
+    spans: &[(f64, f64)],
+    pause: Duration,
+    cancel: &dyn Fn() -> bool,
+) -> anyhow::Result<Vec<f32>> {
+    let win_dur = (window_end - window_start).max(0.0);
+    let total_umx_frames = ((win_dur * UMX_FPS).round() as usize).max(1);
+    if spans.is_empty() {
+        return Ok(vec![UNSCANNED_VOCAL_PRIOR; total_umx_frames]);
+    }
+
+    let segments = features::decode_umx_spans(shared.clone(), spans, cancel);
+    if cancel() {
+        anyhow::bail!("canceled");
+    }
+    if segments.is_empty() {
+        return Ok(vec![UNSCANNED_VOCAL_PRIOR; total_umx_frames]);
+    }
+
+    let mut seg_curves: Vec<(f64, Vec<f32>, Vec<f32>)> = Vec::with_capacity(segments.len());
+    let mut all_mix: Vec<f32> = Vec::new();
+
+    for (seg_start, stereo_44) in segments {
+        if cancel() {
+            anyhow::bail!("canceled");
+        }
+        let (voc_e, mix_e) = run_umx_segment(backend, &stereo_44, pause, cancel)?;
+        all_mix.extend_from_slice(&mix_e);
+        seg_curves.push((seg_start, voc_e, mix_e));
+    }
+
+    let global_p90_mix = percentile(&all_mix, 0.90).max(1e-6);
+    let mut out = vec![UNSCANNED_VOCAL_PRIOR; total_umx_frames];
+
+    for (seg_start, voc_e, mix_e) in seg_curves {
+        let curve = summarize_vocal_curve_with_p90(&voc_e, &mix_e, global_p90_mix);
+        for (i, &val) in curve.iter().enumerate() {
+            let t = seg_start + i as f64 / UMX_FPS;
+            if t < window_start || t > window_end {
+                continue;
+            }
+            let dst = ((t - window_start) * UMX_FPS).round() as usize;
+            if let Some(slot) = out.get_mut(dst) {
+                *slot = val;
+            }
+        }
+    }
+
+    Ok(out)
+}
+
+fn run_umx_segment(
+    backend: &mut EngineBackend,
+    stereo_44100: &[f32],
+    pause: Duration,
+    cancel: &dyn Fn() -> bool,
+) -> anyhow::Result<(Vec<f32>, Vec<f32>)> {
+    let total_frames = features::umx_frame_count(stereo_44100);
+    if total_frames == 0 {
+        return Ok((Vec::new(), Vec::new()));
+    }
+    let mut voc_energy = vec![0.0f32; total_frames];
+    let mut mix_energy = vec![0.0f32; total_frames];
+
+    const VOCAL_BIN_LO: usize = 14;
+    const VOCAL_BIN_HI: usize = 744;
+
+    let is_ort = backend.is_ort();
+    let owned_step = if is_ort { UMX_ORT_CHUNK } else { UMX_RTEN_CHUNK };
+    let mut frame_pos = 0usize;
+    let mut step_idx = 0usize;
+
+    while frame_pos < total_frames {
+        if cancel() {
+            anyhow::bail!("canceled");
+        }
+        if step_idx > 0 && !pause.is_zero() {
+            std::thread::sleep(pause);
+            if cancel() {
+                anyhow::bail!("canceled");
+            }
+        }
+        step_idx += 1;
+
+        let win_start = frame_pos.saturating_sub(UMX_HALO);
+        let owned_end = (frame_pos + owned_step).min(total_frames);
+        let win_end = (owned_end + UMX_HALO).min(total_frames);
+        let chunk_frames = win_end - win_start;
+        let mag = features::compute_umx_chunk(stereo_44100, win_start, win_end);
+
+        let (voc_buf, infer_frames) = if is_ort && chunk_frames != UMX_ORT_PAD_FRAMES {
+            let mut padded = vec![0.0f32; 2 * UMX_N_BINS * UMX_ORT_PAD_FRAMES];
+            for ch in 0..2 {
+                for b in 0..UMX_N_BINS {
+                    let src_off = (ch * UMX_N_BINS + b) * chunk_frames;
+                    let dst_off = (ch * UMX_N_BINS + b) * UMX_ORT_PAD_FRAMES;
+                    padded[dst_off..dst_off + chunk_frames]
+                        .copy_from_slice(&mag[src_off..src_off + chunk_frames]);
+                }
+            }
+            let v = run_umx_inference(backend, &padded, UMX_ORT_PAD_FRAMES)?;
+            (v, UMX_ORT_PAD_FRAMES)
+        } else {
+            let v = run_umx_inference(backend, &mag, chunk_frames)?;
+            (v, chunk_frames)
+        };
+
+        let expected_len = 2 * UMX_N_BINS * infer_frames;
+        if voc_buf.len() == expected_len {
+            let voc_ch_stride = UMX_N_BINS * infer_frames;
+            let mag_ch_stride = UMX_N_BINS * chunk_frames;
+            let keep_start = frame_pos - win_start;
+            let keep_end = owned_end - win_start;
+            for local_t in keep_start..keep_end {
+                let global_t = win_start + local_t;
+                let mut v_sum = 0.0f32;
+                let mut m_sum = 0.0f32;
+                for ch in 0..2 {
+                    let v_ch = ch * voc_ch_stride;
+                    let m_ch = ch * mag_ch_stride;
+                    for b in VOCAL_BIN_LO..VOCAL_BIN_HI {
+                        let vv = voc_buf[v_ch + b * infer_frames + local_t];
+                        let mm = mag[m_ch + b * chunk_frames + local_t];
+                        v_sum += vv * vv;
+                        m_sum += mm * mm;
+                    }
+                }
+                voc_energy[global_t] = v_sum.sqrt();
+                mix_energy[global_t] = m_sum.sqrt();
+            }
+        }
+        frame_pos = owned_end;
+    }
+
+    Ok((voc_energy, mix_energy))
+}
+
+fn run_umx_inference(
+    backend: &mut EngineBackend,
+    input: &[f32],
+    chunk_frames: usize,
+) -> anyhow::Result<Vec<f32>> {
+    match backend {
+        EngineBackend::Rten(rten) => {
+            let view = ValueView::from_shape(&[1, 2, UMX_N_BINS, chunk_frames], input)
+                .map_err(|e| anyhow::anyhow!("open-unmix tensor view failed: {e}"))?;
+            let opts = RunOptions::default().with_thread_pool(Some(Arc::clone(&rten.pool)));
+            let outputs = rten.vocal.model.run(
+                vec![(rten.vocal.input_id, view.into())],
+                &rten.vocal.output_ids,
+                Some(opts),
+            )?;
+            let data = outputs[0]
+                .as_tensor_view::<f32>()
+                .and_then(|t| t.data().map(|d| d.to_vec()))
+                .ok_or_else(|| anyhow::anyhow!("open-unmix output is not f32"))?;
+            Ok(data)
+        }
+        EngineBackend::Ort(ort_b) => {
+            let tensor =
+                TensorRef::from_array_view(([1usize, 2, UMX_N_BINS, chunk_frames], input))
+                    .map_err(|e| anyhow::anyhow!("ort umx tensor: {e}"))?;
+            let outputs = ort_b
+                .vocal
+                .run(ort::inputs!["magnitude" => tensor])
+                .map_err(|e| anyhow::anyhow!("ort umx run: {e}"))?;
+            let (_, data) = outputs["vocals_magnitude"]
+                .try_extract_tensor::<f32>()
+                .map_err(|e| anyhow::anyhow!("ort umx extract: {e}"))?;
+            Ok(data.to_vec())
+        }
+    }
 }
 
 /// 7-frame centered max-pool peak picking matching Beat This! `"minimal"` post-processing.
@@ -417,69 +1117,22 @@ pub(super) fn infer_beats_per_bar(beats: &[f64], downbeats: &[f64]) -> u32 {
     counts[counts.len() / 2]
 }
 
-fn run_vocal_tracking(session: &Session, stereo_44100: &[f32]) -> anyhow::Result<Vec<f32>> {
-    let total_frames = features::umx_frame_count(stereo_44100);
-    if total_frames == 0 {
-        return Ok(Vec::new());
-    }
-    let mut voc_energy = vec![0.0f32; total_frames];
-    let mut mix_energy = vec![0.0f32; total_frames];
-
-    // Vocal frequency range in 4096-pt 44.1 kHz FFT (~150 Hz to ~8000 Hz -> bins 14..744).
-    const VOCAL_BIN_LO: usize = 14;
-    const VOCAL_BIN_HI: usize = 744;
-
-    let mut frame_pos = 0usize;
-    while frame_pos < total_frames {
-        let win_start = frame_pos.saturating_sub(UMX_HALO);
-        let owned_end = (frame_pos + UMX_CHUNK).min(total_frames);
-        let win_end = (owned_end + UMX_HALO).min(total_frames);
-        let chunk_frames = win_end - win_start;
-        let mag = features::compute_umx_chunk(stereo_44100, win_start, win_end);
-        let view = ValueView::from_shape(&[1, 2, UMX_N_BINS, chunk_frames], &mag)
-            .map_err(|e| anyhow::anyhow!("open-unmix tensor view failed: {e}"))?;
-        let outputs = session
-            .model
-            .run(vec![(session.input_id, view.into())], &session.output_ids, None)?;
-        let voc_tensor = outputs[0]
-            .as_tensor_view::<f32>()
-            .ok_or_else(|| anyhow::anyhow!("open-unmix output is not f32"))?;
-        let voc = voc_tensor.data().unwrap_or(&[]);
-        if voc.len() == mag.len() {
-            let ch_stride = UMX_N_BINS * chunk_frames;
-            let keep_start = frame_pos - win_start;
-            let keep_end = owned_end - win_start;
-            for local_t in keep_start..keep_end {
-                let global_t = win_start + local_t;
-                let mut v_sum = 0.0f32;
-                let mut m_sum = 0.0f32;
-                for ch in 0..2 {
-                    let ch_off = ch * ch_stride;
-                    for b in VOCAL_BIN_LO..VOCAL_BIN_HI {
-                        let idx = ch_off + b * chunk_frames + local_t;
-                        let vv = voc[idx];
-                        let mm = mag[idx];
-                        v_sum += vv * vv;
-                        m_sum += mm * mm;
-                    }
-                }
-                voc_energy[global_t] = v_sum.sqrt();
-                mix_energy[global_t] = m_sum.sqrt();
-            }
-        }
-        frame_pos = owned_end;
-    }
-
-    Ok(summarize_vocal_curve(&voc_energy, &mix_energy))
+/// Convert raw frame vocal/mix RMS energies into a smooth `[0.0, 1.0]` vocal activity score.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn summarize_vocal_curve(voc_energy: &[f32], mix_energy: &[f32]) -> Vec<f32> {
+    let p90_mix = percentile(mix_energy, 0.90).max(1e-6);
+    summarize_vocal_curve_with_p90(voc_energy, mix_energy, p90_mix)
 }
 
-/// Convert raw frame vocal/mix RMS energies into a smooth `[0.0, 1.0]` vocal activity score.
-pub(super) fn summarize_vocal_curve(voc_energy: &[f32], mix_energy: &[f32]) -> Vec<f32> {
+fn summarize_vocal_curve_with_p90(
+    voc_energy: &[f32],
+    mix_energy: &[f32],
+    p90_mix: f32,
+) -> Vec<f32> {
     let n = voc_energy.len().min(mix_energy.len());
     if n == 0 {
         return Vec::new();
     }
-    let p90_mix = percentile(mix_energy, 0.90).max(1e-6);
     let silence_floor = p90_mix * 0.04;
     let mut raw = vec![0.0f32; n];
     for i in 0..n {
@@ -488,12 +1141,10 @@ pub(super) fn summarize_vocal_curve(voc_energy: &[f32], mix_energy: &[f32]) -> V
             continue;
         }
         let ratio = (voc_energy[i] / (mix + 1e-6)).clamp(0.0, 1.0);
-        // Smoothstep from 0.16 (background leakage) to 0.48 (clear foreground vocal).
         let t = ((ratio - 0.16) / 0.32).clamp(0.0, 1.0);
         raw[i] = t * t * (3.0 - 2.0 * t);
     }
 
-    // 7-frame (~160 ms half-width) box smooth + slight hangover dilation prevents chopping phrases.
     const HALF: usize = 7;
     let mut smoothed = vec![0.0f32; n];
     for (i, slot) in smoothed.iter_mut().enumerate() {
@@ -566,7 +1217,6 @@ mod tests {
 
     #[test]
     fn bpm_and_meter_estimation() {
-        // 120 BPM = 0.5 s interval, 4/4 downbeats every 2.0 s.
         let beats: Vec<f64> = (0..16).map(|i| 0.5 + i as f64 * 0.5).collect();
         let downbeats: Vec<f64> = (0..4).map(|i| 0.5 + i as f64 * 2.0).collect();
         let (bpm, conf) = estimate_bpm_and_confidence(&beats);
@@ -579,11 +1229,9 @@ mod tests {
     fn vocal_curve_suppresses_quiet_tails_and_highlights_vocals() {
         let mut mix = vec![1.0f32; 100];
         let mut voc = vec![0.05f32; 100];
-        // Active vocal chorus in frames 20..50
         for v in &mut voc[20..50] {
             *v = 0.70;
         }
-        // Very quiet end tail should not register as vocal even with high relative ratio
         for i in 80..100 {
             mix[i] = 0.01;
             voc[i] = 0.01;
@@ -592,5 +1240,16 @@ mod tests {
         assert!(curve[5] < 0.1);
         assert!(curve[35] > 0.8);
         assert!(curve[92] < 0.1);
+    }
+
+    #[test]
+    fn coalesce_merges_overlapping_spans() {
+        let merged = coalesce_spans(
+            vec![(10.0, 20.0), (22.0, 35.0), (80.0, 95.0)],
+            0.0,
+            100.0,
+            3.0,
+        );
+        assert_eq!(merged, vec![(10.0, 35.0), (80.0, 95.0)]);
     }
 }

@@ -315,38 +315,32 @@ fn held_names(m: egui::Modifiers) -> String {
     names.iter().filter(|(on, _)| *on).map(|(_, name)| *name).collect::<Vec<_>>().join(" + ")
 }
 
-/// The code a press is picked and matched as. On Windows a punctuation key goes by the
-/// layout in use (see `crate::hotkeys::layout`). Otherwise it's the key as typed, or
-/// where it is for one that reads as something else with Shift (`!`, not 1).
+/// The code a press is picked and matched as. On Windows a key of the typing block goes by
+/// its virtual key in the layout in use (see `crate::hotkeys::layout`), and is refused when
+/// no code stands for it. Otherwise it's the key as typed, or where it is for one that reads
+/// as something else with Shift (`!`, not 1).
 fn press_code(key: egui::Key, physical: Option<egui::Key>) -> Option<Code> {
     #[cfg(windows)]
-    {
+    if let Some(scan) = physical.and_then(scan_code) {
         use crate::hotkeys::layout;
-        if let Some(code) = physical.and_then(scan_code).and_then(|scan| layout::code_at(scan, layout::active())) {
-            return Some(code);
-        }
+        return layout::code_at(scan, layout::active());
     }
     key_code(key).or_else(|| physical.and_then(key_code))
 }
 
-/// The set-1 scan code of a punctuation key, by where it sits on a US keyboard.
+/// The set-1 scan code of a key of the typing block, by where it sits on a US keyboard.
 #[cfg(windows)]
 fn scan_code(key: egui::Key) -> Option<u32> {
-    use egui::Key;
-    Some(match key {
-        Key::Minus => 0x0C,
-        Key::Equals => 0x0D,
-        Key::OpenBracket => 0x1A,
-        Key::CloseBracket => 0x1B,
-        Key::Semicolon => 0x27,
-        Key::Quote => 0x28,
-        Key::Backtick => 0x29,
-        Key::Backslash => 0x2B,
-        Key::Comma => 0x33,
-        Key::Period => 0x34,
-        Key::Slash => 0x35,
-        _ => return None,
-    })
+    use egui::Key::*;
+    const ROWS: [&[egui::Key]; 4] = [
+        &[Num1, Num2, Num3, Num4, Num5, Num6, Num7, Num8, Num9, Num0, Minus, Equals],
+        &[Q, W, E, R, T, Y, U, I, O, P, OpenBracket, CloseBracket],
+        &[A, S, D, F, G, H, J, K, L, Semicolon, Quote, Backtick],
+        &[Backslash, Z, X, C, V, B, N, M, Comma, Period, Slash],
+    ];
+    // Each row's scan codes run on from its first key's.
+    let first = [0x02, 0x10, 0x1E, 0x2B];
+    ROWS.iter().zip(first).find_map(|(row, first)| row.iter().position(|k| *k == key).map(|i| first + i as u32))
 }
 
 /// The keys that can be picked for a shortcut.
@@ -437,7 +431,6 @@ fn key_code(key: egui::Key) -> Option<Code> {
         Key::OpenBracket => Code::BracketLeft,
         Key::CloseBracket => Code::BracketRight,
         Key::Backtick => Code::Backquote,
-        Key::Quote => Code::Quote,
         _ => return None,
     })
 }
@@ -455,7 +448,8 @@ mod tests {
         for (focused, modifiers, opens) in [(true, ctrl, true), (false, ctrl, false), (true, command, false), (true, ctrl | command, false)] {
             let input = RawInput {
                 focused,
-                events: vec![Event::Key { key: Key::Comma, physical_key: Some(Key::Comma), pressed: true, repeat: false, modifiers }],
+                // No physical key, so it reads the same on any Windows layout.
+                events: vec![Event::Key { key: Key::Comma, physical_key: None, pressed: true, repeat: false, modifiers }],
                 ..Default::default()
             };
             let mut state = egui::InputState::default().begin_pass(input.clone(), false, 1.0, Default::default());

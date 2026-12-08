@@ -92,7 +92,7 @@ fn response(value: Value) -> Vec<Response> {
             .filter_map(|v| serde_json::from_value(v).ok())
             .collect(),
         Value::Object(mut o) if o.get("data").is_some_and(Value::is_array) => {
-            serde_json::from_value::<Vec<Response>>(o.remove("data").unwrap()).unwrap_or_default()
+            response(o.remove("data").unwrap())
         }
         Value::Object(mut o) if o.get("data").is_some_and(Value::is_object) => {
             response(o.remove("data").unwrap())
@@ -539,6 +539,21 @@ mod tests {
         assert_eq!(r[0].title.as_deref(), Some("Fixture Song"));
         assert_eq!(r[0].duration_seconds, Some(180.0));
         assert_eq!(map(&r[0]).unwrap().lines.len(), 2);
+    }
+
+    #[test]
+    fn one_bad_record_does_not_drop_other_array_records() {
+        let value = serde_json::json!({
+            "data": [
+                {"songTitle": "first", "plainLyric": "first lyric"},
+                {"songTitle": [], "plainLyric": "bad record"},
+                {"songTitle": "last", "plainLyric": "last lyric"}
+            ]
+        });
+        let records = response(value);
+        assert_eq!(records.len(), 2);
+        assert_eq!(map(&records[0]).unwrap().lines[0].text, "first lyric");
+        assert_eq!(map(&records[1]).unwrap().lines[0].text, "last lyric");
     }
     #[test]
     fn synchronized_lrc_maps() {

@@ -35,9 +35,14 @@ const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 const NETEASE: &str = "https://music.163.com";
 static NETEASE_ENABLED: AtomicBool = AtomicBool::new(false);
+static SIMPMUSIC_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_netease_enabled(enabled: bool) {
     NETEASE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub fn set_simpmusic_enabled(enabled: bool) {
+    SIMPMUSIC_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
 /// One source of lyrics, in the extension's default priority order (its
@@ -410,7 +415,7 @@ pub struct Client {
     /// retrying every track for a short period after either response.
     simpmusic_unavailable_until: std::sync::Mutex<Option<std::time::Instant>>,
     /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, bool, LyricsSet)>>,
     /// What's kept between runs, behind `recent`.
     disk: std::sync::Arc<crate::lyrics_cache::DiskCache>,
 }
@@ -461,12 +466,13 @@ impl Client {
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
+        let simpmusic_on = SIMPMUSIC_ENABLED.load(Ordering::Relaxed);
+        if let Some((_, _, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, simpmusic, _)| id == q.video_id && *on == netease_on && *simpmusic == simpmusic_on) {
             return Ok(l.clone());
         }
         let kept = tokio::task::spawn_blocking({
             let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
-            move || disk.load(&id, netease_on, crate::unix_secs())
+            move || disk.load_for(&id, netease_on, simpmusic_on, crate::unix_secs())
         })
         .await
         .ok()
@@ -474,7 +480,7 @@ impl Client {
         if let Some(set) = kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
             if !set.sources.is_empty() {
-                self.remember(q.video_id, netease_on, &set);
+                self.remember(q.video_id, netease_on, simpmusic_on, &set);
             }
             return Ok(set);
         }
@@ -482,7 +488,8 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let simpmusic = simpmusic::fetch_with_backoff(
+        let simpmusic = simpmusic::fetch_if_enabled(
+            simpmusic_on,
             &self.http,
             q,
             &self.simpmusic_unavailable_until,
@@ -557,22 +564,22 @@ impl Client {
         let set = LyricsSet { sources };
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
-            tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
+            tokio::task::spawn_blocking(move || disk.store_for(&id, netease_on, simpmusic_on, &keep, crate::unix_secs()));
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
         if !set.sources.is_empty() {
-            self.remember(q.video_id, netease_on, &set);
+            self.remember(q.video_id, netease_on, simpmusic_on, &set);
         }
         Ok(set)
     }
 
-    fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
+    fn remember(&self, video_id: &str, netease_on: bool, simpmusic_on: bool, set: &LyricsSet) {
         let mut recent = self.recent.lock().unwrap();
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((video_id.to_owned(), netease_on, set.clone()));
+        recent.push_back((video_id.to_owned(), netease_on, simpmusic_on, set.clone()));
     }
 
     /// The stream's lyrics, and whether it was a clean answer (see `stream_clean`): from the

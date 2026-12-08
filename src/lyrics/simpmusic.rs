@@ -120,6 +120,20 @@ pub(super) async fn fetch_with_backoff(
     .await
 }
 
+pub(super) async fn fetch_if_enabled(
+    enabled: bool,
+    http: &Client,
+    q: &Query<'_>,
+    unavailable_until: &std::sync::Mutex<Option<Instant>>,
+    now: Instant,
+) -> anyhow::Result<Vec<Lyrics>> {
+    if enabled {
+        fetch_with_backoff(http, q, unavailable_until, now).await
+    } else {
+        Ok(vec![])
+    }
+}
+
 async fn fetch_backoff_at(
     http: &Client,
     q: &Query<'_>,
@@ -753,6 +767,20 @@ mod tests {
         .unwrap_err();
         assert!(second.downcast_ref::<BackoffActive>().is_some());
         assert_eq!(server.await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn disabled_provider_returns_without_network_access() {
+        let result = fetch_if_enabled(
+            false,
+            &Client::new(),
+            &test_query("video"),
+            &std::sync::Mutex::new(None),
+            Instant::now(),
+        )
+        .await
+        .unwrap();
+        assert!(result.is_empty());
     }
 
     #[tokio::test]

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::lyrics::LyricsSet;
 
 /// Bumped when what an entry holds changes, so old entries read as misses.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 
 /// The folder's size, past which the least recently used entries go.
 const CAP: u64 = 50 * 1024 * 1024;
@@ -27,6 +27,8 @@ struct Entry {
     saved: u64,
     video_id: String,
     netease: bool,
+    #[serde(default)]
+    simpmusic: bool,
     /// No sources: Better Lyrics answered and nobody had lyrics.
     set: LyricsSet,
 }
@@ -58,19 +60,29 @@ impl DiskCache {
         std::thread::spawn(move || this.sweep(crate::unix_secs()));
     }
 
+    #[cfg(test)]
     fn file(&self, video_id: &str, netease: bool) -> Option<PathBuf> {
+        self.file_for(video_id, netease, false)
+    }
+
+    fn file_for(&self, video_id: &str, netease: bool, simpmusic: bool) -> Option<PathBuf> {
         // A video id is letters, digits, `-` and `_`: anything else never names a file.
         let safe = !video_id.is_empty() && video_id.len() <= 32 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_');
-        safe.then(|| self.dir.join(format!("{video_id}-{}.json.gz", u8::from(netease))))
+        safe.then(|| self.dir.join(format!("{video_id}-{}-{}.json.gz", u8::from(netease), u8::from(simpmusic))))
     }
 
     /// The kept lyrics (`Some(empty)` for a kept "no lyrics"), unless there are none, they've
     /// expired or the file can't be read. Blocking IO: call from `spawn_blocking`.
+    #[cfg(test)]
     pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<LyricsSet> {
-        let path = self.file(video_id, netease)?;
+        self.load_for(video_id, netease, false, now)
+    }
+
+    pub fn load_for(&self, video_id: &str, netease: bool, simpmusic: bool, now: u64) -> Option<LyricsSet> {
+        let path = self.file_for(video_id, netease, simpmusic)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode(&bytes) {
-            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease => e,
+            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease && e.simpmusic == simpmusic => e,
             // A file of another version or that doesn't read is no use to anyone.
             _ => {
                 log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
@@ -92,9 +104,14 @@ impl DiskCache {
     }
 
     /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
+    #[cfg(test)]
     pub fn store(&self, video_id: &str, netease: bool, set: &LyricsSet, now: u64) {
-        let Some(path) = self.file(video_id, netease) else { return };
-        let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, set: set.clone() };
+        self.store_for(video_id, netease, false, set, now)
+    }
+
+    pub fn store_for(&self, video_id: &str, netease: bool, simpmusic: bool, set: &LyricsSet, now: u64) {
+        let Some(path) = self.file_for(video_id, netease, simpmusic) else { return };
+        let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, simpmusic, set: set.clone() };
         let Some(bytes) = encode(&entry) else { return };
         let result = std::fs::create_dir_all(&self.dir).and_then(|_| {
             // Written whole beside it and moved in, so a crash leaves no half an entry.
@@ -216,6 +233,18 @@ mod tests {
     }
 
     #[test]
+    fn simpmusic_enabled_and_disabled_cache_scopes_are_separate() {
+        let c = cache("simpmusic-scope");
+        c.store_for("v", false, false, &set("disabled snapshot"), 10);
+        assert_eq!(text(&c.load_for("v", false, false, 20).unwrap()), "disabled snapshot");
+        assert!(c.load_for("v", false, true, 20).is_none());
+        c.store_for("v", false, true, &set("enabled snapshot"), 30);
+        assert_eq!(text(&c.load_for("v", false, true, 40).unwrap()), "enabled snapshot");
+        assert_eq!(text(&c.load_for("v", false, false, 40).unwrap()), "disabled snapshot");
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
     fn expired_entries_are_misses() {
         let c = cache("expired");
         c.store("found", false, &set("x"), 0);
@@ -263,7 +292,7 @@ mod tests {
     fn another_version_is_a_miss() {
         let c = cache("version");
         std::fs::create_dir_all(&c.dir).unwrap();
-        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, set: set("x") };
+        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, simpmusic: false, set: set("x") };
         std::fs::write(c.file("v", false).unwrap(), encode(&old).unwrap()).unwrap();
         assert!(c.load("v", false, 1).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);

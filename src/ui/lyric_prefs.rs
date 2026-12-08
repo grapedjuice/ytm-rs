@@ -63,7 +63,7 @@ impl Prefs {
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
             };
-            order.insert(at, (*p, !p.is_netease()));
+            order.insert(at, (*p, !p.is_netease() && *p != Provider::SimpMusic));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         Self {
@@ -136,6 +136,7 @@ impl Prefs {
     /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
     pub fn share(&self) {
         crate::lyrics::set_netease_enabled(self.order.iter().any(|(p, on)| p.is_netease() && *on));
+        crate::lyrics::set_simpmusic_enabled(self.order.iter().any(|(p, on)| *p == Provider::SimpMusic && *on));
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
 
@@ -253,7 +254,7 @@ mod tests {
         let get = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,d_bLyrics-richsynced".to_owned());
         let p = Prefs::load(&get);
         assert_eq!(p.order.len(), Provider::ALL.len());
-        assert_eq!(p.order.last(), Some(&(Provider::SimpMusic, true)));
+        assert_eq!(p.order.last(), Some(&(Provider::SimpMusic, false)));
         let i = |q: Provider| p.order.iter().position(|(x, _)| *x == q).unwrap();
         assert!(i(Provider::LrclibSynced) < i(Provider::BLyricsRich));
         assert!(!p.order[i(Provider::BLyricsRich)].1);

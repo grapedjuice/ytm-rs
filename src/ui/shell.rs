@@ -1129,7 +1129,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             let back = Rect::from_min_size(band.min, vec2(band.width(), r.top() + search_h + 6.0 - screen.top()));
             ui.interact(back, ui.scope_id().with("band-back"), Sense::click_and_drag());
             // It runs up over the window's top, so it moves the window as the title bar would.
-            super::titlebar::drag_area(ui, back, "band-back");
+            super::titlebar::drag_area_over_search(ui, back, "band-back");
             // Down to where the page starts, so nothing at rest sits in the blur.
             let frosted = band.with_max_y(r.top() + search_h.max(42.0) + 6.0);
             // It's there once the page has moved under it, and fades out down its lower edge
@@ -1163,7 +1163,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let fill = if let Some(c) = flat { c } else if theme::light() { theme::with_alpha(Color32::WHITE, tb.capsule[0]) } else { theme::shade(tb.capsule[0]) };
         if let Some(g) = glass {
             ui.interact(pill, ui.scope_id().with("capsule-back"), Sense::click_and_drag());
-            super::titlebar::drag_area(ui, pill, "capsule-back");
+            super::titlebar::drag_area_over_search(ui, pill, "capsule-back");
             crate::shader::frost_contained(ui.painter(), pill, crate::shader::Frost { look: g, radius: tb.capsule[1].min(127.0), opacity: 1.0, fade: 0.0 }, 0.0);
         }
         ui.painter().rect_filled(pill, tb.capsule[1].min(127.0), fill);
@@ -1225,6 +1225,9 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         }
         // Anywhere on the pill focuses the box, not just on the text area inside it.
         let (rect, field) = ui.allocate_exact_size(vec2(width, sl.height.max(30.0)), Sense::click());
+        // Where the box is, for the drag areas drawn behind it next pass: a drag that starts
+        // in it selects text, and never moves the window.
+        super::titlebar::set_search_box(ui.ctx(), rect);
         ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("search-box-right"), rect.right()));
         let box_look = &app.look().app;
         // At most a pill, whatever the box's height.
@@ -2610,7 +2613,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         // Scrolling over the icon still sets the volume.
         let scroll = if mresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
     if mresp.clicked() {
@@ -2667,7 +2670,7 @@ pub(super) fn volume_slider(app: &mut App, ui: &mut Ui, slider: Rect, salt: &str
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll * super::volume_wheel::PER_PX).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
     if vh > 0.0 {
@@ -2811,7 +2814,7 @@ fn playing_from(app: &mut App, ui: &mut Ui) {
 /// The whole queue, scrolled to the current song when it changes: the songs already
 /// played are above it. Shared by the drawer and now playing.
 pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
-    let rows = super::pages::Rows::new(app, ui.input(|i| i.time));
+    let rows = super::pages::Rows::new(app, ui.input(|i| i.time)).without_replay();
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
     if app.queue.entries.is_empty() {

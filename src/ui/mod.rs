@@ -508,6 +508,8 @@ pub struct App {
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
+    /// The list the queue was started from (see `QueueList`), kept across launches.
+    queue_list: Option<queue::QueueList>,
     /// The name of a source played straight from its card, which isn't kept (see `playing_from`).
     played_title: Option<(Target, String)>,
     /// Asked to play (shuffled?) before its songs are here: a playlist's first page, or
@@ -653,6 +655,8 @@ pub struct App {
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
     resume: resume::Points,
+    /// The song each playlist was played up to, for its Resume.
+    left_lists: resume::Lists,
     /// The track playing, once it has started, for where it's left to be noted when another starts.
     left_from: Option<String>,
     /// The track about to start was picked (clicked, a list played, one jumped to in the
@@ -675,6 +679,8 @@ pub struct App {
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
+    /// How far a notch of the wheel, or Volume up / down, moves the volume, in percent.
+    volume_step: u32,
     /// Pausing and playing again fade, rather than cut off and start at once.
     pause_fade: bool,
     /// Songs end where they go silent for good.
@@ -752,6 +758,7 @@ pub struct App {
     /// Smart shuffle (Settings › Playback): songs from a radio mixed in while shuffled; and
     /// the song whose radio is on its way for it.
     smart_shuffle: bool,
+    shuffle_unplayed_albums: bool,
     smart_seed: Option<String>,
     /// The last song ended with nothing after it: radio carries on from there.
     ended: bool,
@@ -815,6 +822,7 @@ pub struct App {
     /// Crossfade between songs, and over how many seconds.
     crossfade: bool,
     crossfade_secs: u32,
+    crossfade_style: crate::audio::CrossfadeStyle,
     /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
@@ -928,6 +936,8 @@ pub struct App {
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
+    cookie_import_open: bool,
+    cookie_input: String,
     toast: Option<(String, f64)>,
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
@@ -1018,6 +1028,9 @@ pub struct App {
     actions: Vec<Action>,
     dialog: Option<Dialog>,
     download_confirmations: dialogs::DownloadConfirmations,
+    /// Settings › General › Sharing: copy and share links as youtube.com rather than
+    /// music.youtube.com.
+    youtube_links: bool,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
@@ -1135,6 +1148,7 @@ impl App {
             resume_on_open_pending: false,
             was_focused: false,
             queue_source: None,
+            queue_list: None,
             played_title: None,
             play_pending: None,
             queue_pending: Vec::new(),
@@ -1210,6 +1224,7 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
             picked: false,
             queue: Queue::new(match get("repeat").as_deref() {
@@ -1226,6 +1241,7 @@ impl App {
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
+            volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
             pause_fade: get("pause_fade").is_none_or(|v| v == "1"),
             skip_silence: get("skip_silence").is_some_and(|v| v == "1"),
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
@@ -1319,6 +1335,7 @@ impl App {
             radio_asks: 0,
             radio_top_up: None,
             smart_shuffle: get("smart_shuffle").is_some_and(|v| v == "1"),
+            shuffle_unplayed_albums: get("shuffle_unplayed_albums").is_some_and(|v| v == "1"),
             smart_seed: None,
             ended: false,
             seek_drag: None,
@@ -1361,6 +1378,7 @@ impl App {
             sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
+            crossfade_style: get("crossfade_style").as_deref().map(crate::audio::CrossfadeStyle::from_key).unwrap_or_default(),
             eq_on: get("eq").is_some_and(|v| v == "1"),
             eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
             eq_no_clip: get("eq_no_clip").is_none_or(|v| v == "1"),
@@ -1428,6 +1446,8 @@ impl App {
             vinyl: VinylPrefs::load(&get),
             logged_in,
             signing_in: Default::default(),
+            cookie_import_open: false,
+            cookie_input: String::new(),
             transfer: transfer_handle,
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
@@ -1439,6 +1459,7 @@ impl App {
             actions: Vec::new(),
             dialog: None,
             download_confirmations: Default::default(),
+            youtube_links: get("youtube_links").is_some_and(|v| v == "1"),
             share_pending: None,
             smoke: None,
             zoom: 1.0,
@@ -1543,6 +1564,7 @@ impl App {
         app.set_gapless();
         app.audio.set_spectrum(app.visualizer);
         app.set_crossfade();
+        app.audio.set_crossfade_style(app.crossfade_style);
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
@@ -2082,6 +2104,8 @@ impl eframe::App for App {
         }
         self.mini.tick(ctx, now, self.fullscreen);
         self.tray_window(ctx, frame);
+        #[cfg(target_os = "macos")]
+        self.mac_window(ctx);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
@@ -2160,6 +2184,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Linux: links asked for this frame are opened with the session's own environment (see `open`).
+        let _links = crate::open::DrainLinks(ctx.clone());
         self.shortcuts(&ctx);
         // Full screen is now playing's: whatever closes it (L, a link to a page, the queue
         // emptied under it) leaves full screen too, or the window would stay full screen
@@ -2295,7 +2321,7 @@ impl eframe::App for App {
         }
         if !self.fullscreen && !covered {
             // The top of the window, down to the search box's row: what's on it comes after.
-            titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
+            titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main");
         }
         let mut floating_slot = None;
         // While now playing is up or on its way, it's one sheet over the whole window, the
@@ -2460,7 +2486,7 @@ impl eframe::App for App {
                     pages::page(self, &mut page_ui, now);
                     if under_top {
                         // Dragging the window still works over what's scrolled up there.
-                        titlebar::drag_area(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
+                        titlebar::drag_area_over_search(ui, egui::Rect::from_min_size(screen.min, egui::vec2(screen.width(), titlebar::HEIGHT)), "main-over");
                     }
                     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(panel));
                     row.set_clip_rect(egui::Rect::from_min_max(screen.min, panel.max));
@@ -2594,6 +2620,7 @@ impl eframe::App for App {
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
+        storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
         let cache = self.logged_in.then(|| AccountCache {
             name: self.account_name.clone(),
@@ -2603,6 +2630,7 @@ impl eframe::App for App {
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
         storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
+        storage.set_string("volume_step", self.volume_step.to_string());
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
@@ -2664,6 +2692,7 @@ impl eframe::App for App {
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
+        storage.set_string("youtube_links", b(self.youtube_links));
         // Pretend versions (dev hook) mustn't decide the real "what's new".
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());
@@ -2711,6 +2740,7 @@ impl eframe::App for App {
         storage.set_string("gapless", b(self.gapless));
         storage.set_string("crossfade", b(self.crossfade));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
+        storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
@@ -2739,6 +2769,7 @@ impl eframe::App for App {
         if !test_run {
             self.note_where_left();
             storage.set_string("resume_points", serde_json::to_string(&self.resume).unwrap_or_default());
+            storage.set_string("playlist_left_at", serde_json::to_string(&self.left_lists).unwrap_or_default());
         }
     }
 
@@ -2877,6 +2908,9 @@ struct Session {
     /// Shuffled: the songs Smart shuffle mixed in, which shuffle going off takes out.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     mixed: Vec<String>,
+    /// The list the queue was started from.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    list: Option<queue::QueueList>,
 }
 
 /// When the sleep timer pauses: at a moment (the audio thread pauses then, see

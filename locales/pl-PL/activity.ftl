@@ -4,6 +4,8 @@ status-link-copied = Skopiowano link
 status-starting-playback = Uruchamianie odtwarzania…
 status-playing-next = Odtworzy się jako następne
 status-added-queue = Dodano do kolejki
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Odtwarzanie muzyki
 status-removed-queue = Usunięto z kolejki
 status-cleared-queue = Wyczyszczono kolejkę
 status-removed-playlist = Usunięto z playlisty
@@ -28,6 +30,7 @@ status-uploading = Przesyłanie utworów: { $count }…
 status-liking = Dodawanie polubień: { $count }…
 status-downloading = Pobieranie „{ $title }”
 status-downloaded = Pobrano „{ $title }”
+status-deleted = Usunięto „{ $title }”
 status-playlist-loading = Playlista wciąż się wczytuje. Spróbuj ponownie za chwilę.
 status-playlist-reload = YouTube Music nie przekazał pozycji utworów. Wczytaj playlistę ponownie i spróbuj jeszcze raz.
 status-queue-changed = Kolejka się zmieniła. Tej czynności nie można cofnąć.

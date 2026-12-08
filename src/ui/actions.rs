@@ -8,7 +8,7 @@ use crate::link::Link;
 use crate::model::{Target, Track};
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
-use super::queue::QueueFill;
+use super::queue::{QueueFill, QueueList};
 use super::undo::Undo;
 use super::{Action, App, Dialog, LibTab, NpTab, Page, SongCredits, Unlike, jam, palette, transfer};
 
@@ -81,25 +81,30 @@ impl App {
             a
         };
         match a {
-            // Clicking the song that's already playing pauses/resumes it, not restart it.
-            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() => {
+            // Clicking the song that's already playing pauses/resumes it, not restart it —
+            // unless it's clicked in another list than the queue's, which plays it again from there.
+            Action::Play(tracks, i) | Action::PlayFound(tracks, i) if tracks.get(i).is_some_and(|t| self.playing_song().is(&t.id)) && self.resume_at.is_none() && !self.click_replays() => {
                 self.toggle()
             }
             Action::PlayFound(tracks, i) => {
                 self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
                 self.play_list(tracks, i);
             }
             Action::PlayOffline(tracks, i) => {
                 self.queue_source = None;
+                self.queue_list = self.page_queue_list();
                 self.play_offline_list(tracks, i);
             }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(&tracks);
                 self.play_list_filling(self.listed(tracks), i, fill);
             }
             Action::Shuffle(tracks) => {
                 self.queue_source = self.page_source();
+                self.queue_list = self.page_queue_list();
                 let fill = self.page_fill(&tracks);
                 self.play_shuffled(self.listed(tracks), fill);
             }
@@ -148,6 +153,7 @@ impl App {
                     return;
                 }
                 self.queue_source = None;
+                self.queue_list = None;
                 // A radio still on its way was for the queue this replaces, even if its
                 // song comes back.
                 self.radio_pending = None;
@@ -318,7 +324,7 @@ impl App {
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
             Action::Share(target) => {
-                self.share_pending = Some(share_url(&target));
+                self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));
             }
             Action::Pin(id, on) => {
@@ -515,6 +521,26 @@ impl App {
         }
     }
 
+    /// The song list this page shows, for a click on the song playing to pause it or play it
+    /// again from here (see `queue::pauses_in`). `None`: not a list.
+    pub(super) fn page_queue_list(&self) -> Option<QueueList> {
+        match &self.page {
+            Page::Library(LibTab::History) => Some(QueueList::History),
+            Page::Library(LibTab::Uploads) => Some(QueueList::Uploads),
+            Page::Library(LibTab::Downloads) => Some(match &self.offline_playlist {
+                Some(id) => QueueList::Offline(id.clone()),
+                None => QueueList::Downloads,
+            }),
+            _ => self.page_source().as_ref().and_then(QueueList::of),
+        }
+    }
+
+    /// A click on the song playing, in this page's list, plays it again from here and the
+    /// queue becomes this list, rather than pausing it: the queue plays from somewhere else.
+    pub(super) fn click_replays(&self) -> bool {
+        !super::queue::pauses_in(self.page_queue_list().as_ref(), self.queue_list.as_ref(), self.queue.plays_elsewhere())
+    }
+
     /// `tracks` are all of the playlist on screen that's still coming in: the rest follows.
     fn page_fill(&self, tracks: &[Track]) -> Option<QueueFill> {
         let id = self.page_list().filter(|id| self.receiving(id))?;
@@ -624,13 +650,23 @@ impl App {
         if self.hotkeys.capturing() {
             return;
         }
+        let dialog_open = self.dialog.is_some() || !self.download_confirmations.is_empty();
+        let backup_prompt_open = self.backup_prompt == super::BackupPrompt::Open && !dialog_open;
+        let modal_open = dialog_open || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+        if !modal_open && !backup_prompt_open && !self.palette.is_open() && self.hotkeys.take_open_settings(ctx) {
+            if self.mini.target() {
+                self.mini.request(false);
+            }
+            if !self.settings_open || self.np_open {
+                self.go(Page::Settings);
+            }
+            return;
+        }
         palette::shortcut(self, ctx);
         let typing = ctx.egui_wants_keyboard_input();
         // In a text box, Ctrl+arrows move the cursor by words (and lines) instead; on a
         // focused button or slider they still skip and change the volume.
         let editing = ctx.text_edit_focused();
-        let dialog_open = self.dialog.is_some() || !self.download_confirmations.is_empty();
-        let backup_prompt_open = self.backup_prompt == super::BackupPrompt::Open && !dialog_open;
         let i = ctx.input(|i| {
             // Once per press, and not with Ctrl+F and the like, which mean something else.
             let k = |key: egui::Key| {
@@ -648,6 +684,7 @@ impl App {
                 ctrl(egui::Key::ArrowLeft),
                 k(egui::Key::L),
                 k(egui::Key::Q),
+                k(egui::Key::Plus),
                 k(egui::Key::F) || k(egui::Key::F11),
                 i.key_pressed(egui::Key::Escape),
                 ctrl(egui::Key::ArrowUp),
@@ -665,11 +702,11 @@ impl App {
                 !editing && i.modifiers.command && !i.modifiers.shift && i.key_pressed(egui::Key::Z),
             )
         });
-        let (space, back, fwd, next, prev, lyr, queue, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
+        let (space, back, fwd, next, prev, lyr, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
         // palette is in front of the player.
-        let covered = self.palette.is_open() || dialog_open || egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+        let covered = self.palette.is_open() || modal_open;
         if !typing && !covered {
             let seeks: Vec<(bool, bool)> = ctx.input(|i| {
                 i.events
@@ -722,6 +759,10 @@ impl App {
         }
         if queue {
             self.toggle_queue();
+        }
+        // A key is pressed on purpose, as the palette's Like is: no hold to unlike.
+        if like && let Some(action) = self.heard_like_action(!self.heard_liked()) {
+            self.actions.push(action);
         }
         if full && self.np_open {
             self.toggle_fullscreen(ctx);
@@ -788,7 +829,8 @@ impl App {
     }
 
     pub(super) fn nudge_volume(&self, up: bool) {
-        let v = (self.audio.volume() + if up { 0.05 } else { -0.05 }).clamp(0.0, 1.0);
+        let step = self.volume_step as f32 / 100.0;
+        let v = (self.audio.volume() + if up { step } else { -step }).clamp(0.0, 1.0);
         self.audio.set_volume(v);
     }
 
@@ -838,12 +880,21 @@ pub(super) fn shareable(target: &Target) -> bool {
     !matches!(target, Target::Album(id) | Target::Artist(id) if crate::ytm::uploaded(id))
 }
 
-fn share_url(target: &Target) -> String {
+fn share_url(target: &Target, plain: bool) -> String {
+    let host = if plain { "www.youtube.com" } else { "music.youtube.com" };
     match target {
-        Target::Song(t) => format!("https://music.youtube.com/watch?v={}", t.id),
-        Target::Playlist(id) => format!("https://music.youtube.com/playlist?list={}", crate::ytm::list_id(id)),
-        Target::Album(id) => format!("https://music.youtube.com/browse/{id}"),
-        Target::Artist(id) => format!("https://music.youtube.com/channel/{id}"),
+        Target::Song(t) => format!("https://{host}/watch?v={}", t.id),
+        Target::Playlist(id) => format!("https://{host}/playlist?list={}", crate::ytm::list_id(id)),
+        Target::Album(id) => {
+            // An album's own page only exists on YouTube Music, but its playlist is the same
+            // on youtube.com: a plain link uses it when a card or page has named it.
+            let list = if plain { crate::ytm::album_playlist_id(id) } else { None };
+            match list {
+                Some(list) => format!("https://www.youtube.com/playlist?list={list}"),
+                None => format!("https://music.youtube.com/browse/{id}"),
+            }
+        }
+        Target::Artist(id) => format!("https://{host}/channel/{id}"),
     }
 }
 
@@ -937,12 +988,32 @@ mod share_tests {
     #[test]
     fn shares_youtube_music_urls() {
         let song = Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
-        assert_eq!(share_url(&Target::Song(song)), "https://music.youtube.com/watch?v=abc123");
-        assert_eq!(share_url(&Target::Playlist("PL123".into())), "https://music.youtube.com/playlist?list=PL123");
+        assert_eq!(share_url(&Target::Song(song), false), "https://music.youtube.com/watch?v=abc123");
+        assert_eq!(share_url(&Target::Playlist("PL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
         // A podcast show is shared as its playlist.
-        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into())), "https://music.youtube.com/playlist?list=PL123");
-        assert_eq!(share_url(&Target::Album("MPRE123".into())), "https://music.youtube.com/browse/MPRE123");
-        assert_eq!(share_url(&Target::Artist("UC123".into())), "https://music.youtube.com/channel/UC123");
+        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), false), "https://music.youtube.com/playlist?list=PL123");
+        assert_eq!(share_url(&Target::Album("MPRE123".into()), false), "https://music.youtube.com/browse/MPRE123");
+        assert_eq!(share_url(&Target::Artist("UC123".into()), false), "https://music.youtube.com/channel/UC123");
+    }
+
+    #[test]
+    fn shares_plain_youtube_urls() {
+        let song = Track { id: "abc123".into(), title: String::new(), artists: vec![], ..Default::default() };
+        assert_eq!(share_url(&Target::Song(song), true), "https://www.youtube.com/watch?v=abc123");
+        assert_eq!(share_url(&Target::Playlist("PL123".into()), true), "https://www.youtube.com/playlist?list=PL123");
+        // A podcast show is shared as its playlist.
+        assert_eq!(share_url(&Target::Playlist("MPSPPL123".into()), true), "https://www.youtube.com/playlist?list=PL123");
+        assert_eq!(share_url(&Target::Artist("UC123".into()), true), "https://www.youtube.com/channel/UC123");
+        // An album whose playlist no card or page has named stays on YouTube Music.
+        assert_eq!(share_url(&Target::Album("MPREbNOTCACHED".into()), true), "https://music.youtube.com/browse/MPREbNOTCACHED");
+    }
+
+    #[test]
+    fn plain_album_links_use_the_albums_youtube_playlist() {
+        crate::ytm::remember_album_playlist("MPREbPLAINTEST", "OLAK5uy_test");
+        assert_eq!(share_url(&Target::Album("MPREbPLAINTEST".into()), true), "https://www.youtube.com/playlist?list=OLAK5uy_test");
+        // With the setting off, the album keeps its own YouTube Music page.
+        assert_eq!(share_url(&Target::Album("MPREbPLAINTEST".into()), false), "https://music.youtube.com/browse/MPREbPLAINTEST");
     }
 
     #[test]

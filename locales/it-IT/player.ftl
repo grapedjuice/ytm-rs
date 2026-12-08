@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. Mostra il tempo rimanente
 player-time-show-length = { $time }. Mostra la durata del brano
+# For screen readers, a song marked E: { $title } is its title.
+player-song-explicit = { $title }, Esplicito
 
 # From the interface-wide catalog (#228).
 player-full-screen = Schermo intero
@@ -13,11 +15,20 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Adatta allo schermo
 player-fill-video = Riempi lo schermo
 player-comments = Commenti
+player-related = Correlati
+player-loading-related = Caricamento correlati…
+player-no-related = Nessun contenuto correlato per questo brano
+player-related-load-failed = Impossibile caricare la musica correlata
 player-no-lyrics = Testo non disponibile
 player-video-lyrics = I testi sono sincronizzati con l’audio. Passa a Brano.
 player-loading-lyrics = Caricamento del testo…
 player-resume-autoscroll = Riprendi scorrimento automatico
 player-lyrics-unsynced = Questo testo non è sincronizzato
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Copia riga
+player-copy-lyrics = Copia testo
+player-lyric-line-copied = Riga copiata
+player-lyrics-copied = Testo copiato
 player-sync-syllable = Sincronizzato per sillaba
 player-sync-word = Sincronizzato per parola
 player-sync-line = Sincronizzato per riga
@@ -25,8 +36,13 @@ player-sync-none = Non sincronizzato
 player-lyrics-source = Fonte del testo
 player-only-lyrics-source = Fonte del testo · una sola trovata
 player-lyrics-source-name = Fonte del testo: { $name }
+player-lyrics-original-retimed = Sincronizzato dall’originale
 player-lyrics-from-unison = Testi da Unison
 player-lyrics-submitted-by = inviati da { $name }
+# Under the lyrics, who wrote the song.
+player-lyrics-written-by = Scritto da { $name }
+# { $names } is all but the last of them, between commas.
+player-lyrics-written-by-several = Scritto da { $names } e { $last }
 player-timing = Sincronizzazione
 player-lyrics-later = Ritarda il testo (+0,1 s)
 player-lyrics-earlier = Anticipa il testo (−0,1 s)
@@ -37,6 +53,12 @@ player-full-window = Finestra completa
 player-more = Altro
 player-less = Meno
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } semitono
+   *[other] { $pitch } semitoni
+}
+player-reverb-amount = Riverbero { $percent }%
 player-playing-playlist = Riproduzione dalla playlist
 player-playing-album = Riproduzione dall’album
 player-playing-artist = Riproduzione dalla pagina artista

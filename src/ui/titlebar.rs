@@ -452,10 +452,21 @@ pub fn sync(ctx: &egui::Context, full: Option<bool>) {
 /// itself (egui forgets a press on something click-only once it moves too far for a
 /// click), and then dragged. Not focusable: Tab skips it.
 pub fn drag_area(ui: &Ui, rect: Rect, id: &str) {
+    drag_area_with(ui, rect, id, false);
+}
+
+/// [`drag_area`] for a strip the search box is drawn over: a press that began in the box
+/// stays the field's. Other strips over the window (Settings' scrim, the floating queue,
+/// now playing) keep moving the window even where the still-laid-out box is under them.
+pub fn drag_area_over_search(ui: &Ui, rect: Rect, id: &str) {
+    drag_area_with(ui, rect, id, true);
+}
+
+fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) {
     if !shown(ui.ctx()) {
         return;
     }
-    if toggles(ui, &drag_strip(ui, rect, id)) {
+    if toggles(ui, &drag_strip_with(ui, rect, id, avoid_search)) {
         let max = maximized(ui.ctx());
         // macOS: what System Settings › Desktop & Dock says a double-click on a title bar does.
         #[cfg(target_os = "macos")]
@@ -500,27 +511,62 @@ fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
 /// [`drag_area`] without the double-click, with or without the system's frame (the mini
 /// player moves by its background everywhere): the response, for the caller's double-click.
 pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
+    drag_strip_with(ui, rect, id, false)
+}
+
+fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::Response {
     // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
     // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
     // top still win clicks without starting a window move.
     ui.interact(rect, Id::unique(("titlebar-drag-block", id)), Sense::DRAG);
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
-    let (pressed, down, dragging) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging()));
+    let (pressed, down, dragging, press) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging(), i.pointer.press_origin()));
     if pressed {
         let here = resp.is_pointer_button_down_on();
         ui.ctx().data_mut(|d| d.insert_temp(pressed_here, here));
     } else if !down {
         ui.ctx().data_mut(|d| d.remove::<bool>(pressed_here));
     }
-    if !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+    // A press that began in the search box is the field's, whatever the platform's hit test
+    // says is on top of it: starting a move there would take the drag text selection needs.
+    let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
+    if !in_box && !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
         // Once: the system moves the window until the button is let go.
-        let from = ui.input(|i| i.pointer.press_origin().map(|p| p * i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
+        let from = press.map(|p| p * ui.input(|i| i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
         if !from.is_some_and(crate::fullscreen::start_drag) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
     }
     resp
+}
+
+/// Where the search box was drawn, and on which pass: the top bar keeps it here.
+///
+/// The bar draws its drag areas before the box, so judging a press there can only go by
+/// where the box was last pass. The pass guards against a box nothing draws anymore.
+const SEARCH_BOX: &str = "search-box-rect";
+/// How many passes back that may be, so a pass that skips drawing the box doesn't hand its
+/// drags back to the window.
+const SEARCH_BOX_STALE: u64 = 2;
+
+/// Note where the search box was drawn this pass: a drag that starts in it is the field's,
+/// never the window's.
+pub fn set_search_box(ctx: &egui::Context, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::unique(SEARCH_BOX), (rect, pass)));
+}
+
+/// Whether a press at `pos` began in the search box, as last pass drew it.
+fn in_search_box(ctx: &egui::Context, pos: Pos2) -> bool {
+    let seen = ctx.data(|d| d.get_temp::<(Rect, u64)>(Id::unique(SEARCH_BOX)));
+    press_in_search_box(pos, seen, ctx.cumulative_pass_nr())
+}
+
+/// [`in_search_box`]'s decision apart from egui: the box only counts while it's fresh, so
+/// one left by a pass that no longer draws it doesn't hold the window still.
+fn press_in_search_box(pos: Pos2, seen: Option<(Rect, u64)>, now: u64) -> bool {
+    seen.is_some_and(|(rect, pass)| now <= pass.saturating_add(SEARCH_BOX_STALE) && rect.contains(pos))
 }
 
 /// How far in from the window's right edge a scroll bar there sits, clear of the edge
@@ -1546,6 +1592,21 @@ mod tap_tests {
         assert!(second_is_double(false, 0.15, 0.0));
         assert!(!second_is_double(false, 0.15, 8.0));
         assert!(!second_is_double(false, 0.35, 0.0));
+    }
+
+    /// A press that began in the search box never moves the window, while the box is the
+    /// one last drawn: its drags are the field's (selecting text).
+    #[test]
+    fn a_press_in_the_search_box_is_not_the_title_bars() {
+        let box_rect = Rect::from_min_size(pos2(100.0, 10.0), vec2(200.0, 40.0));
+        let inside = pos2(200.0, 30.0);
+        assert!(super::press_in_search_box(inside, Some((box_rect, 7)), 7));
+        // The top bar draws its drag areas before the box, and can skip a pass.
+        assert!(super::press_in_search_box(inside, Some((box_rect, 7)), 9));
+        assert!(!super::press_in_search_box(inside, Some((box_rect, 7)), 10));
+        // Outside it, and before the box was ever drawn, the bar still moves the window.
+        assert!(!super::press_in_search_box(pos2(50.0, 30.0), Some((box_rect, 7)), 7));
+        assert!(!super::press_in_search_box(inside, None, 7));
     }
 
     #[test]

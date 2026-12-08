@@ -418,7 +418,7 @@ pub fn open_dir(dir: &Path) {
     #[cfg(target_os = "macos")]
     let _ = std::process::Command::new("open").arg(dir).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+    let _ = crate::open::url(dir);
 }
 
 /// Open the song's folder in Explorer with the file selected.
@@ -444,7 +444,7 @@ pub fn show_file(path: &Path) {
             .output()
             .is_ok_and(|o| o.status.success());
         if !shown && let Some(dir) = path.parent() {
-            let _ = std::process::Command::new("xdg-open").arg(dir).spawn();
+            let _ = crate::open::url(dir);
         }
     }
 }

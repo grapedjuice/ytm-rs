@@ -45,6 +45,13 @@ settings-not-signed-in = Not signed in
 settings-not-signed-in-desc = Sign in to get your home feed, library and likes.
 settings-sign-in-with-google = Sign in with Google
 settings-sign-in-finish = Finish signing in in the window that opened.
+settings-sign-in-with-cookies = Sign in with cookies
+settings-sign-in-with-cookies-desc = Paste the Cookie header from music.youtube.com in your browser.
+settings-paste-cookies = Paste cookies
+settings-open-in-browser = Open in browser
+settings-cookie-instructions = Sign in at music.youtube.com in a private browser window and open the developer tools (F12, or ⌥⌘I on a Mac). Under Network, reload the page, click any request and copy its Cookie header. Then close the private window without signing out, so the browser stops using that sign-in.
+settings-cookie-hint = Cookie header (SAPISID=…; SID=…)
+settings-sign-in = Sign in
 settings-no-channel = { $name } (No channel)
 settings-another-channel = Another channel
 settings-channel-not-during-transfer = Not while a transfer runs
@@ -58,6 +65,8 @@ settings-pick-up-queue = Pick up the queue from other devices
 settings-pick-up-queue-desc = When nothing is playing here, bring in the queue you last played on your phone or elsewhere, paused. Needs Premium.
 settings-resume-on-open = Resume playback when the app opens
 settings-resume-on-open-desc = Play the last song on from where you left it, also when the app starts in the tray at sign-in.
+settings-shuffle-unplayed-albums = Shuffle only unplayed album tracks
+settings-shuffle-unplayed-albums-desc = When you turn on shuffle during an album, only tracks that haven't started playing in this queue are shuffled next.
 settings-smart-shuffle = Smart shuffle
 settings-smart-shuffle-desc = While shuffling, songs like the one playing are mixed in, one after every three. They go again when shuffle is switched off.
 settings-gapless-playback = Gapless playback
@@ -65,6 +74,11 @@ settings-gapless-playback-desc = Play consecutive songs without a pause between 
 settings-crossfade-songs = Crossfade songs
 settings-crossfade-songs-desc = Blend the end of each song into the start of the next.
 settings-crossfade-length = Crossfade length
+settings-crossfade-style = Crossfade style
+settings-crossfade-style-desc = Blend at a steady rate, ease into and out of the fade, or switch the bass near the middle.
+settings-crossfade-linear = Linear
+settings-crossfade-smooth = Smooth
+settings-crossfade-bass-swap = Bass swap
 settings-crossfade-when-skipping = Crossfade when skipping
 settings-crossfade-when-skipping-desc = Also fade into the next song when you skip ahead. Going back or picking a song still switches right away.
 settings-skip-silence = Skip silence at the end
@@ -105,6 +119,8 @@ settings-sound = Sound
 settings-volume-normalization = Volume normalization
 settings-logarithmic-volume = Logarithmic volume
 settings-logarithmic-volume-desc = Space the volume slider out the way ears hear loudness, so quiet levels aren't squeezed into its first few pixels.
+settings-volume-step = Volume step
+settings-volume-step-desc = How far a notch of the mouse wheel, or Volume up / down, moves the volume.
 settings-fade-when-pausing = Fade when pausing
 settings-fade-when-pausing-desc = Turn the music down when you pause, and back up when you play again, over a fifth of a second. Off, it stops and starts right away.
 settings-high-quality-audio = High quality audio
@@ -340,6 +356,8 @@ settings-mini-cover-bg = Cover art background
 settings-mini-cover-bg-desc = The song's cover art fills the mini player card, dimmed behind the lyrics and controls.
 settings-mini-cover-blur = Cover blur index
 settings-mini-cover-opacity = Cover opacity
+settings-mini-pill-opacity = Pill opacity
+settings-mini-pill-opacity-desc = How solid the pill's background is, and the card's without cover art. The text, cover and buttons stay solid.
 settings-keep-on-top = Keep on top
 settings-keep-on-top-desc = The mini player stays above other windows.
 settings-pill-mini-player-restart-desc = The mini player changes style from the next start.
@@ -412,6 +430,12 @@ settings-song-info-language = Song info language
 settings-song-info-language-desc = The language song titles, artist and album names and YouTube Music's shelves come in, where YouTube Music has them in it.
 settings-song-info-country = Song info country
 settings-song-info-country-desc = The country charts and recommendations are for.
+
+## Sharing: what Copy link and Share hand out.
+
+settings-sharing = Sharing
+settings-youtube-links = Copy as YouTube links
+settings-youtube-links-desc = Copied and shared links point at youtube.com instead of music.youtube.com.
 
 ## Window
 
@@ -546,7 +570,10 @@ settings-next-previous-song = Next / previous song
 settings-ctrl = Ctrl
 settings-volume-up-down = Volume up / down
 settings-shortcut-seek = Back / forward 5 seconds in the song
+settings-shortcut-like = Like the song playing, or remove its like
 settings-shortcut-command-palette = Command palette: pages, settings, playlists and actions
+settings-shortcut-open-settings = Open Settings
+settings-other-keyboard-shortcuts = Other in-app keyboard shortcuts
 settings-search = Search
 settings-shortcut-find-in-list = Find in a song list
 settings-shift = Shift

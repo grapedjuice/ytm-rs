@@ -2,7 +2,6 @@
 
 transfer-current-pick = Pilihan saat ini
 
-
 transfer-title = Transfer dari Spotify
 transfer-back-settings = Kembali ke Pengaturan
 transfer-intro = Salin Lagu yang Disukai atau playlist apa pun ke YouTube Music. Proses ini berjalan di latar belakang, sehingga Anda tetap dapat mendengarkan musik.

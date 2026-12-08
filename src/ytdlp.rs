@@ -213,15 +213,15 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
     let mut s = tokio::task::spawn_blocking(move || {
-        let version = version_of(&bin).unwrap_or_else(|| "unknown version".to_owned());
+        let version = version_of(&bin);
         let with = match runtime.as_deref() {
             None if has_runtime() => "node or deno (PATH)",
             None => "no runtime",
             Some(r) if r.starts_with("node:") => "node (app)",
             Some(_) => "quickjs",
         };
-        log::info!("yt-dlp: {version} with {with}");
-        run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)
+        log::info!("yt-dlp: {} with {with}", version.as_deref().unwrap_or("unknown version"));
+        run(&bin, version.as_deref(), runtime.as_deref(), &data_dir, &video_id, &cookie, format)
     })
     .await??;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
@@ -254,19 +254,25 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// The one `--extractor-args` value: yt-dlp's own default player script can't be solved
-/// by older builds, while the `tv` one can. Kept in a single value, as that's what
-/// yt-dlp merges.
-fn extractor_args(format: Format) -> String {
+/// The one `--extractor-args` value: builds older than 2026.11.23 default to a player
+/// script they can't solve, so they're asked for the `tv` one. Newer builds choose a
+/// solvable one themselves (2026.12.06 picks `tv` or `tcl` by the player), and forcing
+/// `tv` fails a signed-in song there (`KeyError('tv')`); they get an empty variant, which
+/// means their default, even if a yt-dlp config file asks for another. Kept in a single
+/// value, as that's what yt-dlp merges.
+fn extractor_args(format: Format, version: Option<&str>) -> String {
+    // Versions are dates (`2026.11.23`, nightlies add a time), so they sort as text.
+    let variant = if version.is_some_and(|v| v < "2026.11.23") { "tv" } else { "" };
     match format {
-        Format::File => "youtube:player_js_variant=tv".to_owned(),
-        Format::SafariHls => "youtube:player_client=web_safari;player_js_variant=tv".to_owned(),
+        Format::File => format!("youtube:player_js_variant={variant}"),
+        Format::SafariHls => format!("youtube:player_client=web_safari;player_js_variant={variant}"),
     }
 }
 
-/// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
-/// when there's no Node or Deno on the `PATH` for it to find.
-fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
+/// `version`: the binary's own (`version_of`). `runtime`: a JavaScript runtime yt-dlp is
+/// told about (`node:<path>`, `quickjs:<path>`) when there's no Node or Deno on the `PATH`
+/// for it to find.
+fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
@@ -310,8 +316,8 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
             format!("{hls}[language_preference>=10]/{hls}[language_preference>0]/{hls}")
         }
     };
+    cmd.args(["--extractor-args", &extractor_args(format, version)]);
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
-    cmd.args(["--extractor-args", &extractor_args(format)]);
     cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
@@ -467,9 +473,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tv_player_script_is_always_asked_for() {
-        assert_eq!(extractor_args(Format::File), "youtube:player_js_variant=tv");
-        assert_eq!(extractor_args(Format::SafariHls), "youtube:player_client=web_safari;player_js_variant=tv");
+    fn only_older_builds_are_asked_for_the_tv_player_script() {
+        for old in [Some("2026.11.22"), Some("2025.10.22.234019")] {
+            assert_eq!(extractor_args(Format::File, old), "youtube:player_js_variant=tv");
+            assert_eq!(extractor_args(Format::SafariHls, old), "youtube:player_client=web_safari;player_js_variant=tv");
+        }
+        for new in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), None] {
+            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=");
+            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=");
+        }
     }
 
     #[test]
@@ -492,7 +504,7 @@ WARNING: [youtube] n challenge solving failed
         let bin = dir.join("fake-ytdlp");
         std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1,\"available_at\":1796321737.5}'\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
+        let stream = run(&bin, None, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
         assert_eq!(stream.size, 123);
         assert_eq!(stream.available_at, Some(1796321737.5));
         std::fs::remove_dir_all(dir).unwrap();
@@ -635,7 +647,7 @@ mod cookie_file_tests {
             };
             std::fs::write(&bin, script).unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let result = run(&bin, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
+            let result = run(&bin, None, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
             assert_eq!(result.is_ok(), success);
             assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("cookies-")));
         }

@@ -6,7 +6,7 @@
 use egui::{Id, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
 
 use super::queue::Entry;
-use super::widgets::{paint_cover, row_height, text_at};
+use super::widgets::{lead_start, lead_x, mirrored, paint_cover, row_height, text_at, text_from};
 use crate::model::Track;
 use crate::theme;
 
@@ -188,7 +188,9 @@ fn line(ui: &Ui, y: f32, width: egui::Rangef, accent: egui::Color32) {
         // Over the song following the pointer, which is often right there.
         let line = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Debug, Id::unique("row-drag-line")));
         line.hline(width, y, egui::Stroke::new(2.0, accent));
-        line.circle_filled(pos2(width.min + 3.0, y), 4.0, accent);
+        // Its dot at the start: the right when mirrored (#789).
+        let x = if mirrored() { width.max - 3.0 } else { width.min + 3.0 };
+        line.circle_filled(pos2(x, y), 4.0, accent);
     }
 }
 
@@ -275,14 +277,24 @@ fn follow(ui: &Ui, drag: &Option<RowDrag>, pos: Option<Pos2>, width: f32) {
 
 /// The song following the pointer.
 fn ghost(ui: &Ui, d: &RowDrag, pointer: Pos2, width: f32) {
-    egui::Area::new(Id::unique("row-drag-ghost")).order(egui::Order::Tooltip).interactable(false).fixed_pos(pointer + vec2(-28.0, -28.0)).show(ui.ctx(), |ui| {
+    // Its cover under the pointer: at its start, the right when mirrored (#789).
+    let mirrored = mirrored();
+    let at = if mirrored { pointer + vec2(28.0 - width, -28.0) } else { pointer + vec2(-28.0, -28.0) };
+    egui::Area::new(Id::unique("row-drag-ghost")).order(egui::Order::Tooltip).interactable(false).fixed_pos(at).show(ui.ctx(), |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
         ui.painter().rect_filled(rect, theme::corner(8.0), theme::panel(0.92));
-        let img = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(40.0));
+        let img = Rect::from_min_size(pos2(lead_start(lead_x(rect, 8.0), 40.0), rect.top() + 8.0), Vec2::splat(40.0));
         paint_cover(ui, img, &d.track.thumbs, theme::thumb_radius(), 1.0);
-        let (x, w) = (img.right() + 10.0, rect.right() - img.right() - 18.0);
-        text_at(ui, pos2(x, rect.top() + 10.0), &d.track.title, theme::semibold(14.0), theme::text(), w);
-        text_at(ui, pos2(x, rect.top() + 30.0), &d.track.artist_line(), theme::regular(12.5), theme::text_dim(), w);
+        let w = rect.width() - img.width() - 26.0;
+        if mirrored {
+            let x = img.left() - 10.0;
+            text_from(ui, x, rect.top() + 10.0, &d.track.title, theme::semibold(14.0), theme::text(), w);
+            text_from(ui, x, rect.top() + 30.0, &d.track.artist_line(), theme::regular(12.5), theme::text_dim(), w);
+        } else {
+            let x = img.right() + 10.0;
+            text_at(ui, pos2(x, rect.top() + 10.0), &d.track.title, theme::semibold(14.0), theme::text(), w);
+            text_at(ui, pos2(x, rect.top() + 30.0), &d.track.artist_line(), theme::regular(12.5), theme::text_dim(), w);
+        }
     });
 }
 

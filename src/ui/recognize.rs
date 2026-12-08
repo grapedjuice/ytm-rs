@@ -303,7 +303,12 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     ui.painter().rect(r, radius, theme::panel(0.18), Stroke::new(1.0, theme::glass(0.14)), egui::StrokeKind::Inside);
 
     let pad = 12.0;
+    // Mirrored (#789), laid out from the right: the picture there, the text ending
+    // beside it, Close at the top left.
+    let mirrored = widgets::mirrored();
+    let fx = |x: f32| if mirrored { r.left() + r.right() - x } else { x };
     let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
+    let art = if mirrored { Rect::from_x_y_ranges(fx(art.right())..=fx(art.left()), art.y_range()) } else { art };
     let corner = theme::thumb_radius() + 1.0;
     match &v.track {
         Some(t) => paint_cover(ui, art, &t.thumbs, corner, 1.0),
@@ -326,24 +331,35 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     }
 
     // Title and artists, or what it's doing.
-    let (x0, x1) = (art.right() + 12.0, r.right() - 10.0);
+    let (x0, x1) = if mirrored { (r.left() + 10.0, art.left() - 12.0) } else { (art.right() + 12.0, r.right() - 10.0) };
     let w = x1 - x0;
+    // Where the text starts: its left, or its right when mirrored.
+    let lead = if mirrored { x1 } else { x0 };
     let explicit = v.track.as_ref().is_some_and(|t| t.explicit);
-    widgets::title_at(ui, pos2(x0, art.top() + 1.0), &v.title, explicit, theme::semibold(14.5), theme::text(), w);
+    widgets::title_from(ui, lead, art.top() + 1.0, &v.title, explicit, theme::semibold(14.5), theme::text(), w);
     let buttons = v.track.is_some() && !v.played;
-    let line = widgets::galley_wrapped(ui, &v.line, theme::regular(12.5), theme::text_dim(), w, if buttons { 1 } else { 2 });
-    ui.painter().galley(pos2(x0, art.top() + 22.0), line, theme::text_dim());
+    if mirrored {
+        let g = widgets::galley_wrapped_based(ui, &v.line, theme::regular(12.5), theme::text_dim(), w, if buttons { 1 } else { 2 }, widgets::ui_base());
+        let mut job = (*g.job).clone();
+        job.halign = egui::Align::RIGHT;
+        let line = ui.fonts_mut(|f| f.layout_job(job));
+        ui.painter().galley(pos2(x1, art.top() + 22.0), line, theme::text_dim());
+    } else {
+        let line = widgets::galley_wrapped(ui, &v.line, theme::regular(12.5), theme::text_dim(), w, if buttons { 1 } else { 2 });
+        ui.painter().galley(pos2(x0, art.top() + 22.0), line, theme::text_dim());
+    }
 
     // Where the strip has its controls.
     let cy = art.bottom() - 17.0;
     if buttons {
         let row = Rect::from_min_max(pos2(x0, cy - 18.0), pos2(x1, cy + 18.0));
-        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        let lead_layout = if mirrored { egui::Layout::right_to_left(egui::Align::Center) } else { egui::Layout::left_to_right(egui::Align::Center) };
+        let mut row = ui.new_child(egui::UiBuilder::new().max_rect(row).layout(lead_layout));
         row.spacing_mut().item_spacing.x = 8.0;
         out.play = v.playable && widgets::pill(&mut row, tr!("recognize-play"), Some(icon::PLAY), true).clicked();
         out.playlist = widgets::pill(&mut row, tr!("recognize-playlist"), Some(icon::LIST_PLUS), false).clicked();
     } else if v.played {
-        widgets::text_at(ui, pos2(x0, cy - 7.0), tr!("recognize-playing"), theme::semibold(11.5), accent, w);
+        widgets::text_from(ui, lead, cy - 7.0, tr!("recognize-playing"), theme::semibold(11.5), accent, w);
     } else {
         meter(ui, Rect::from_min_max(pos2(x0, cy - 12.0), pos2(x1, cy + 12.0)), &v.bars, if v.failed { None } else { Some(accent) });
         if v.busy {
@@ -352,7 +368,7 @@ fn card(app: &App, ui: &mut Ui, r: Rect, v: &View, radius: f32) -> Out {
     }
 
     // Close, as the strip's: on hover, over a backdrop so the title goes under it.
-    let b = Rect::from_min_size(pos2(r.right() - 34.0, r.top() + 6.0), Vec2::splat(28.0));
+    let b = Rect::from_min_size(pos2(if mirrored { r.left() + 6.0 } else { r.right() - 34.0 }, r.top() + 6.0), Vec2::splat(28.0));
     let name = if v.busy { tr!("recognize-cancel") } else { tr!("recognize-dismiss") };
     let resp = named(ui.interact(b, egui::Id::unique("recognize-close"), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
     let over = ctx.pointer_hover_pos().is_some_and(|p| r.contains(p));

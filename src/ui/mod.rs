@@ -1974,6 +1974,7 @@ impl eframe::App for App {
 
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         pace::frame(ctx);
+
         // Before anything is timed this frame: toasts and the recognize window expire here.
         theme::set_anim_speed(ctx, self.anim_speed);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
@@ -2356,6 +2357,8 @@ impl eframe::App for App {
         }
         if !self.fullscreen && !covered {
             use crate::preset::SidebarStyle;
+            // In a right-to-left language the sidebar is on the right and Up next on the left (#789).
+            let mirrored = widgets::mirrored();
             let side_alpha = app_style.sidebar_alpha.clamp(0.0, 1.0);
             // Clear over the top of a page, filling in as it scrolls.
             let side_alpha = if app_style.nav_item.scroll_fill { side_alpha * (self.page_scrolled / 40.0).clamp(0.0, 1.0) } else { side_alpha };
@@ -2372,14 +2375,14 @@ impl eframe::App for App {
                     .fill(theme::panel(side_alpha.max(0.3)))
                     .stroke(egui::Stroke::new(1.0, theme::glass_panel(0.08)))
                     .corner_radius(egui::CornerRadius::same(theme::panel_radius().max(12)))
-                    .outer_margin(egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 })
+                    .outer_margin(if mirrored { egui::Margin { left: 4, right: 10, top: 10 + below, bottom: 10 } } else { egui::Margin { left: 10, right: 4, top: 10 + below, bottom: 10 } })
                     .inner_margin(egui::Margin::symmetric(12, 14)),
             };
             // As wide as it's drawn: the rail's width once collapsed.
             let full_side = shell::sidebar_w(self, &ctx);
             let collapse = shell::sidebar_collapse(self, &ctx);
             let side_w = full_side - (full_side - shell::rail_w(self)) * collapse;
-            let side = egui::Panel::left("nav").resizable(false)
+            let side = if mirrored { egui::Panel::right("nav") } else { egui::Panel::left("nav") }.resizable(false)
                 .exact_size(side_w)
                 .frame(side_frame)
                 .show_separator_line(false)
@@ -2392,7 +2395,9 @@ impl eframe::App for App {
                         bg.paint(&ui.painter().with_clip_rect(band), screen, crate::shader::Params { time: 0.0, blend: 1.0, intensity: 0.0, saturation: b.saturation, dim: a, scale: b.scale, contrast: 1.0, dither: b.dither, rotate: 0.0, alpha: 1.0 });
                         shell::vgradient(ui.painter(), band, Color32::TRANSPARENT, shell::base_color(self));
                     }
-                    shell::sidebar(self, ui)
+                    // Its rows' own leading edge: what doesn't fill a row sits on the right.
+                    let align = if mirrored { egui::Align::Max } else { egui::Align::Min };
+                    ui.with_layout(egui::Layout::top_down(align), |ui| shell::sidebar(self, ui));
                 });
             // Once it's all the way open, and Now Playing isn't over it: its edge drags.
             if collapse < 0.01 && !shell::is_rail(self) && (np == 0.0 || shell::sidebar_resizing(&ctx)) {
@@ -2405,7 +2410,8 @@ impl eframe::App for App {
                 // No room to give it without crushing the page: it floats over that instead,
                 // no wider than its default, since it has no edge to drag narrower here.
                 let w = shell::queue_w(self, (screen.width() - 40.0).min(shell::QUEUE_W.1));
-                let r = egui::Rect::from_min_size(egui::pos2(screen.right() - w * q, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
+                let x = if mirrored { screen.left() - w * (1.0 - q) } else { screen.right() - w * q };
+                let r = egui::Rect::from_min_size(egui::pos2(x, screen.top()), egui::vec2(w, screen.height() - self.bar_height()));
                 self.queue_float = Some(r);
                 egui::Area::new(queue_float_layer().id).order(egui::Order::Middle).fixed_pos(r.min).show(&ctx, |ui| {
                     ui.allocate_rect(r, egui::Sense::click_and_drag());
@@ -2420,19 +2426,19 @@ impl eframe::App for App {
                 // As wide as it was dragged, leaving the page room beside it.
                 let room = screen.width() - side_w - shell::QUEUE_PAGE_MIN;
                 let w = shell::queue_w(self, room);
-                let panel = egui::Panel::right("queue").resizable(false)
+                let panel = if mirrored { egui::Panel::left("queue") } else { egui::Panel::right("queue") }.resizable(false)
                     .exact_size(w * q)
                     .frame(egui::Frame::new().fill(theme::panel(0.42)).inner_margin(egui::Margin::symmetric(14, 16)))
                     .show_separator_line(false)
                     .show(ui, |ui| shell::queue_drawer(self, ui));
-                // Once it's all the way out: the left edge drags.
+                // Once it's all the way out: the edge by the page drags.
                 if q >= 1.0 {
                     shell::queue_resize_handle(self, &ctx, panel.response.rect, room);
                 }
             }
             let sheet = app_style.sheet.map_or((Color32::TRANSPARENT, 0), |[a, r]| (theme::glass(a), r as u8));
             let _content = egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(sheet.0).corner_radius(egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 }).inner_margin(egui::Margin { left: 28, right: 0, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
+                .frame(egui::Frame::new().fill(sheet.0).corner_radius(if mirrored { egui::CornerRadius { nw: 0, ne: sheet.1, sw: 0, se: 0 } } else { egui::CornerRadius { nw: sheet.1, ne: 0, sw: 0, se: 0 } }).inner_margin(egui::Margin { left: 28, right: if mirrored { 28 } else { 0 }, top: titlebar::top_margin(14, 42.0), bottom: 0 }))
                 .show(ui, |ui| {
                     let glass = crate::shader::glass_ready() && !light;
                     let under_top = glass && app_style.glass.top_bar.is_some();
@@ -2467,7 +2473,12 @@ impl eframe::App for App {
                 });
             #[cfg(target_os = "macos")]
             {
-                let open_right = side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right);
+                // The open sidebar's edge by the page: its right, or mirrored (#789) its left.
+                let open_right = if widgets::mirrored() {
+                    side.response.rect.right() - full_side + f32::from(side_frame.outer_margin.left)
+                } else {
+                    side.response.rect.left() + full_side - f32::from(side_frame.outer_margin.right)
+                };
                 let r = titlebar::sidebar_button_rect(&ctx, open_right, _content.inner, collapse);
                 shell::macos_sidebar_button(self, ui, r);
             }

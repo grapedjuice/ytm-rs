@@ -613,7 +613,7 @@ fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>)
 
 /// Host, above the queue: how it's kept in order, and Shuffle once.
 pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
-    ui.horizontal(|ui| {
+    let row = |ui: &mut Ui| {
         ui.add_space(pad);
         let modes = [
             (Order::Added, crate::tr!("jam-order-added"), crate::tr!("jam-order-added-desc")),
@@ -627,7 +627,13 @@ pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
         if super::widgets::icon_button(ui, icon::SHUFFLE, 14.0, crate::tr!("jam-shuffle-once"), false).clicked() {
             shuffle_once(app);
         }
-    });
+    };
+    if mirrored() {
+        // From the right (#789), as `horizontal` lays out a row in a right-to-left column.
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), ui.spacing().interact_size.y), egui::Layout::right_to_left(egui::Align::Center), row);
+    } else {
+        ui.horizontal(row);
+    }
 }
 
 /// Where a guest's jump goes in the host's queue: `index` counts from the first song the
@@ -818,22 +824,56 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
 pub fn page(app: &mut App, ui: &mut Ui) {
     let avail = ui.available_width();
     let w = avail.min(720.0);
-    ui.horizontal(|ui| {
-        ui.add_space(((avail - w) / 2.0).max(0.0));
-        ui.vertical(|ui| {
-            ui.set_width(w);
-            page_title(ui, crate::tr!("nav-listen-together"));
-            if app.jam.active() {
-                room(app, ui);
-            } else {
-                lobby(app, ui);
-            }
+    let mut body = |ui: &mut Ui| {
+        ui.horizontal(|ui| {
+            ui.add_space(((avail - w) / 2.0).max(0.0));
+            column(ui, |ui| {
+                ui.set_width(w);
+                page_title(ui, crate::tr!("nav-listen-together"));
+                if app.jam.active() {
+                    room(app, ui);
+                } else {
+                    lobby(app, ui);
+                }
+            });
         });
-    });
+    };
+    // Mirrored, the page's column runs from the right (#789): its rows start there.
+    if mirrored() {
+        column(ui, body);
+    } else {
+        body(ui);
+    }
+}
+
+fn mirrored() -> bool {
+    super::widgets::mirrored()
+}
+
+/// A column whose rows start on the leading side; [`Ui::vertical`] when not mirrored.
+fn column<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> egui::InnerResponse<R> {
+    if mirrored() { ui.scope_builder(egui::UiBuilder::new().layout(egui::Layout::top_down(egui::Align::Max)), add) } else { ui.vertical(add) }
+}
+
+/// `ui.label`; mirrored, its words in reading order whatever it starts with (egui's own
+/// label would lay a sentence's words out left to right).
+fn ui_label(ui: &mut Ui, text: &str, font: egui::FontId, color: egui::Color32) -> egui::Response {
+    if !mirrored() || !crate::bidi::has_rtl(text) {
+        return ui.label(RichText::new(text).font(font).color(color));
+    }
+    let g = super::widgets::galley_based(ui, text, font, color, ui.available_width(), super::widgets::ui_base());
+    let (rect, resp) = ui.allocate_exact_size(g.size(), Sense::hover());
+    ui.painter().galley(rect.min, g, color);
+    resp
 }
 
 fn dim(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).font(theme::regular(13.5)).color(theme::text_dim()));
+    if mirrored() {
+        // From the right, each wrapped line ending there.
+        super::widgets::note(ui, text, theme::regular(13.5), theme::text_dim());
+    } else {
+        ui_label(ui, text, theme::regular(13.5), theme::text_dim());
+    }
 }
 
 fn lobby(app: &mut App, ui: &mut Ui) {
@@ -852,7 +892,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
                     .font(theme::regular(14.0))
                     .char_limit(32)
                     .frame(egui::Frame::NONE)
-                    .align(egui::Align2::LEFT_CENTER)
+                    .align(if mirrored() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER })
                     .desired_width(inner.width()),
             );
         });
@@ -869,8 +909,10 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         dim(ui, crate::tr!("jam-join-desc"));
         ui.add_space(10.0);
         let mut join_now = false;
-        // Button on the right edge, the field filling the rest, both one height.
-        ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), egui::Layout::right_to_left(egui::Align::Center), |ui| {
+        // Button on the right edge (the left when mirrored), the field filling the rest,
+        // both one height. The code is read left to right in any language.
+        let far = if mirrored() { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), 42.0), far, |ui| {
             join_now |= pill(ui, crate::tr!("jam-join-button"), None, true).clicked();
             ui.add_space(10.0);
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::hover());
@@ -896,7 +938,7 @@ fn lobby(app: &mut App, ui: &mut Ui) {
         }
         if let Some(e) = &app.jam.error {
             ui.add_space(8.0);
-            ui.label(RichText::new(e).font(theme::regular(13.0)).color(theme::RED));
+            ui_label(ui, e, theme::regular(13.0), theme::RED);
         }
         ui.add_space(14.0);
     });
@@ -917,7 +959,7 @@ fn room(app: &mut App, ui: &mut Ui) {
         dim(ui, if host { crate::tr!("jam-share-code") } else { crate::tr!("jam-you-joined") });
         ui.add_space(6.0);
         let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
-        ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));
+        ui_label(ui, &spaced, theme::bold(40.0), theme::text());
         if let Some(s) = status {
             ui.horizontal(|ui| {
                 super::widgets::loader(ui);
@@ -983,11 +1025,23 @@ fn room(app: &mut App, ui: &mut Ui) {
         for m in &app.jam.members {
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
             let is_host = m.id == app.jam.host;
-            icon_at(ui, pos2(rect.left() + 12.0, rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
-            let you = if m.id == app.jam.you { " (you)" } else { "" };
-            ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
-            if is_host {
-                ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
+            // From the leading side: the right when mirrored.
+            let lead = super::widgets::lead_x;
+            icon_at(ui, pos2(lead(rect, 12.0), rect.center().y), if is_host { icon::CROWN } else { icon::HEADPHONES }, 17.0, if is_host { app.accent } else { theme::text_dim() });
+            let name = if m.id == app.jam.you { crate::tr!("jam-member-you", name = m.name.as_str()) } else { m.name.clone() };
+            if mirrored() {
+                let font = theme::semibold(14.5);
+                let y = rect.center().y - ui.fonts_mut(|f| f.row_height(&font)) / 2.0;
+                super::widgets::text_from(ui, lead(rect, 34.0), y, &name, font, theme::text(), rect.width() - 120.0);
+                if is_host {
+                    let g = super::widgets::galley(ui, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim(), f32::INFINITY);
+                    ui.painter().galley(pos2(rect.left() + 4.0, rect.center().y - g.size().y / 2.0), g, theme::text_dim());
+                }
+            } else {
+                ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, name, theme::semibold(14.5), theme::text());
+                if is_host {
+                    ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
+                }
             }
         }
         ui.add_space(6.0);

@@ -909,13 +909,17 @@ fn unison_credit(fonts: &mut FontsView<'_>, c: &UnisonCredit, font: &FontId, wra
     let parts: Vec<_> = unison_parts(c).into_iter().map(|(t, url)| (deco_galley(fonts, t, font.clone(), wrap, align), url)).collect();
     let rows = if parts.iter().map(|(g, _)| g.size().x).sum::<f32>() <= wrap { vec![parts] } else { parts.into_iter().filter(|(_, url)| url.is_some()).map(|p| vec![p]).collect() };
     let (mut out, mut y) = (Vec::new(), 0.0);
-    for row in rows {
+    for mut row in rows {
         let w: f32 = row.iter().map(|(g, _)| g.size().x).sum();
         let mut x = match align {
             Align::Left => 0.0,
             Align::Center => (wrap - w).max(0.0) * 0.5,
             Align::Right => (wrap - w).max(0.0),
         };
+        // A right-to-left interface reads the parts from the right (#789).
+        if super::widgets::mirrored() {
+            row.reverse();
+        }
         let h = row.iter().map(|(g, _)| g.size().y).fold(0.0, f32::max);
         for (g, url) in row {
             let gw = g.size().x;
@@ -977,10 +981,13 @@ fn build_block(fonts: &mut FontsView<'_>, cfg: &Cfg, l: &Line, index: usize, wid
         (AgentAlign::OnlyV1Left, Some(_)) => Align::Right,
         _ => own,
     };
-    // Right-to-left lines start on the right (and the second singer's on the left).
+    // Right-to-left lines start on the right (and the second singer's on the left). In a
+    // right-to-left language every line does (#789): one in a left-to-right script keeps
+    // its own word order, and only its place follows the interface's side.
+    let from_right = rtl || super::widgets::mirrored();
     let align = match align {
-        Align::Left if rtl => Align::Right,
-        Align::Right if rtl => Align::Left,
+        Align::Left if from_right => Align::Right,
+        Align::Right if from_right => Align::Left,
         a => a,
     };
     // Wrapped to fit at the line's largest scale (sung, or a theme's hover), which grows
@@ -1710,7 +1717,12 @@ impl View {
                 let mut y = cfg.padding + cfg.credits_margin;
                 if !text.is_empty() && theme_a >= 0.0 {
                     let g = ctx.fonts_mut(|fv| deco_galley(fv, text.clone(), font.clone(), wrap, b.align));
-                    let at_x = if b.align == Align::Center { (wrap - g.size().x).max(0.0) * 0.5 } else { 0.0 };
+                    let at_x = match b.align {
+                        Align::Center => (wrap - g.size().x).max(0.0) * 0.5,
+                        // Only mirrored (#789): ending at the right edge.
+                        Align::Right => (wrap - g.size().x).max(0.0),
+                        Align::Left => 0.0,
+                    };
                     paint_galley(&painter, &g, pos2(at_x, y), &xf, color, atlas);
                     y += g.size().y + credit_gap(text, font);
                 }
@@ -2137,7 +2149,14 @@ impl View {
                 start: 0.0,
                 dur: 0.0,
                 instrumental: false,
-                align: if cfg.centered || cfg.credits_center { Align::Center } else { Align::Left },
+                // From the right in a right-to-left language (#789).
+                align: if cfg.centered || cfg.credits_center {
+                    Align::Center
+                } else if super::widgets::mirrored() {
+                    Align::Right
+                } else {
+                    Align::Left
+                },
                 colors: (cfg.active, Color32::WHITE),
                 top: 0.0,
                 height: h + cfg.padding * 2.0,

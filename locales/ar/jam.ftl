@@ -35,6 +35,7 @@ jam-end-button = إنهاء الجلسة
 jam-leave-button = مغادرة
 jam-people = الأشخاص
 jam-host = المضيف
+jam-member-you = { $name } (أنت)
 jam-listening-count = المستمعون: { $count }
 jam-leave-before-joining = غادر هذه الجلسة للانضمام إلى الجلسة الموجودة في الرابط
 jam-started = بدأت الجلسة: شارك الرمز أو الرابط

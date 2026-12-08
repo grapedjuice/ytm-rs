@@ -72,16 +72,21 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
     }
     match app.related.load {
         Load::Loading => {
-            ui.label(RichText::new(crate::tr!("player-loading-related")).color(theme::text_dim()));
+            status(ui, crate::tr!("player-loading-related"));
             ui.ctx().request_repaint_after(Duration::from_millis(100));
         }
         Load::Empty => {
-            ui.label(RichText::new(crate::tr!("player-no-related")).color(theme::text_dim()));
+            status(ui, crate::tr!("player-no-related"));
         }
         Load::Failed => {
-            ui.label(RichText::new(crate::tr!("player-related-load-failed")).color(theme::text_dim()));
+            status(ui, crate::tr!("player-related-load-failed"));
             ui.add_space(6.0);
-            if widgets::default_chip(ui, crate::tr!("ui-try-again"), false).clicked() {
+            let retry = if widgets::mirrored() {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Min), |ui| widgets::default_chip(ui, crate::tr!("ui-try-again"), false)).inner
+            } else {
+                widgets::default_chip(ui, crate::tr!("ui-try-again"), false)
+            };
+            if retry.clicked() {
                 app.backend.request(app.related.request(video));
             }
         }
@@ -112,16 +117,28 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 continue;
                             }
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
-                            egui::ScrollArea::horizontal().id_salt(("np-related-cards", &video, i, &s.title)).auto_shrink([false, true]).show(ui, |ui| {
-                                ui.horizontal(|ui| {
-                                    ui.spacing_mut().item_spacing.x = 14.0;
-                                    for c in cards {
-                                        let is_liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
-                                        widgets::card(ui, c, CARD, is_liked, None, &mut app.actions);
-                                    }
+                            let row = |ui: &mut Ui| {
+                                ui.spacing_mut().item_spacing.x = 14.0;
+                                for c in &cards {
+                                    let is_liked = matches!(&c.target, Target::Song(t) if app.liked.contains(&t.id));
+                                    widgets::card(ui, c, CARD, is_liked, None, &mut app.actions);
+                                }
+                            };
+                            let area = egui::ScrollArea::horizontal().id_salt(("np-related-cards", &video, i, &s.title)).auto_shrink([false, true]);
+                            if widgets::mirrored() {
+                                // From the right, scrolled to there at first (#789).
+                                let content_w = cards.len() as f32 * (CARD + 14.0) - 14.0;
+                                area.stick_to_right(true).show(ui, |ui| {
+                                    let at = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(content_w.max(ui.available_width()), ui.spacing().interact_size.y));
+                                    ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::right_to_left(egui::Align::Min)), row);
+                                    ui.add_space(4.0);
                                 });
-                                ui.add_space(4.0);
-                            });
+                            } else {
+                                area.show(ui, |ui| {
+                                    ui.horizontal(row);
+                                    ui.add_space(4.0);
+                                });
+                            }
                             ui.add_space(16.0);
                         }
                     }
@@ -132,6 +149,15 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                 app.actions.push(Action::Open(Target::Song(t)));
             }
         }
+    }
+}
+
+/// How the panel is coming along: from the right in a right-to-left language (#789).
+fn status(ui: &mut Ui, text: &str) {
+    if widgets::mirrored() {
+        widgets::note(ui, text, egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+    } else {
+        ui.label(RichText::new(text).color(theme::text_dim()));
     }
 }
 

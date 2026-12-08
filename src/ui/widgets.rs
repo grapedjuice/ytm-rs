@@ -24,7 +24,8 @@ pub fn named(resp: Response, name: &str) -> Response {
 /// an item covers the next one.
 pub fn side_tip(resp: Response, text: &str) -> Response {
     let mut tip = egui::containers::Tooltip::for_enabled(&resp);
-    tip.popup = tip.popup.align(egui::RectAlign::RIGHT);
+    // Away from the window's edge: the sidebar is on the right when mirrored.
+    tip.popup = tip.popup.align(if mirrored() { egui::RectAlign::LEFT } else { egui::RectAlign::RIGHT });
     tip.show(|ui| {
         ui.set_max_width(ui.spacing().tooltip_width);
         ui.label(text);
@@ -43,31 +44,172 @@ pub fn ui_base() -> Option<bool> {
     crate::i18n::rtl().then_some(true)
 }
 
-/// [`galley`], read right to left or not as `base` says (`None`: by its first letter
-/// with a direction; see [`crate::bidi::job_based`]).
-pub fn galley_based(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, base: Option<bool>) -> std::sync::Arc<egui::Galley> {
-    let width = width.max(10.0);
-    let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
-    let mut job = if !crate::bidi::has_rtl(text) {
-        egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color)
-    } else if rtl {
-        crate::bidi::job_based(&rtl_fit(ui, text, &font, width), font, color, Some(true))
-    } else {
-        crate::bidi::job_based(text, font, color, Some(false))
-    };
-    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+/// Whether the frame is laid out from the right: the interface is in a right-to-left
+/// language (#789).
+pub fn mirrored() -> bool {
+    crate::i18n::rtl()
+}
+
+/// `d` in from `r`'s leading edge: its left, or its right when [`mirrored`].
+pub fn lead_x(r: Rect, d: f32) -> f32 {
+    if mirrored() { r.right() - d } else { r.left() + d }
+}
+
+/// `d` in from `r`'s trailing edge: its right, or its left when [`mirrored`].
+pub fn trail_x(r: Rect, d: f32) -> f32 {
+    if mirrored() { r.left() + d } else { r.right() - d }
+}
+
+/// Where something `w` wide starts whose leading edge is at `x`.
+pub fn lead_start(x: f32, w: f32) -> f32 {
+    if mirrored() { x - w } else { x }
+}
+
+/// [`text_at`] whose leading edge is at `x`: it runs right from there, or left when
+/// [`mirrored`].
+pub fn text_from(ui: &Ui, x: f32, y: f32, text: &str, font: egui::FontId, color: Color32, width: f32) -> Rect {
+    let g = galley(ui, text, font, color, width);
+    let rect = Rect::from_min_size(pos2(lead_start(x, g.size().x), y), g.size());
+    let elided = is_elided(&g, text);
+    ui.painter().galley(rect.min, g, color);
+    if elided && color.a() >= 16 {
+        tip_full_text(ui, rect, text);
+    }
+    rect
+}
+
+/// `x` in `r` as seen in a mirror when [`mirrored`]: as far from `r`'s right as it is from
+/// its left. Laid out for left to right, a widget passes its places through this.
+fn flip(r: Rect, x: f32) -> f32 {
+    if mirrored() { r.left() + r.right() - x } else { x }
+}
+
+/// `inner` in `r` as seen in a mirror when [`mirrored`] (see [`flip`]).
+fn flip_rect(r: Rect, inner: Rect) -> Rect {
+    if mirrored() { Rect::from_x_y_ranges(flip(r, inner.right())..=flip(r, inner.left()), inner.y_range()) } else { inner }
+}
+
+/// The room the explicit badge takes after a title in `font`: its side and the gap before
+/// it, in points.
+fn badge_room(ui: &Ui, font: &egui::FontId) -> (f32, f32) {
+    let ppp = ui.ctx().pixels_per_point();
+    let side = (font.size * 0.8 * ppp).round().max(9.0);
+    (side / ppp, (side * 0.4).round() / ppp)
+}
+
+/// [`title_at`] whose leading edge is at `x`: it runs right from there, or left when
+/// [`mirrored`].
+#[allow(clippy::too_many_arguments)]
+pub fn title_from(ui: &Ui, x: f32, y: f32, title: &str, explicit: bool, font: egui::FontId, color: Color32, width: f32) -> Rect {
+    if !mirrored() {
+        return title_at(ui, pos2(x, y), title, explicit, font, color, width);
+    }
+    let (side, gap) = if explicit { badge_room(ui, &font) } else { (0.0, 0.0) };
+    let w = galley(ui, title, font.clone(), color, width - side - gap).size().x + if explicit { side + gap } else { 0.0 };
+    title_at(ui, pos2(x - w, y), title, explicit, font, color, width)
+}
+
+/// [`linked_text`] whose leading edge is at `x`: it runs right from there, or left when
+/// [`mirrored`].
+#[allow(clippy::too_many_arguments)]
+pub fn linked_from(ui: &Ui, x: f32, y: f32, text: &str, links: &[Link], font: egui::FontId, color: Color32, width: f32, acts: &mut Vec<Action>) -> Rect {
+    let x = if mirrored() { x - galley_laid(ui, text, font.clone(), color, width, linked_lay()).0.size().x } else { x };
+    linked_text(ui, pos2(x, y), text, links, font, color, width, acts)
+}
+
+/// How a line is laid out by [`galley_laid`].
+#[derive(Clone, Copy)]
+enum Lay {
+    /// Read right to left (`Some(true)`) or not, or by its first letter with a direction.
+    Based(Option<bool>),
+    /// Put together by the interface from parts ([`crate::bidi::joined_job`]), in a
+    /// right-to-left interface.
+    Joined,
+}
+
+/// How a line of [`linked_text`] is laid out. Such a line is put together by the
+/// interface ("artists • 73M plays", "Album • 2023 • artist"), so when [`mirrored`] its
+/// parts go from the right, even when it starts with a Latin name: the name at the right,
+/// the plays left of it (#789). Otherwise by its first letter with a direction.
+fn linked_lay() -> Lay {
+    if mirrored() { Lay::Joined } else { Lay::Based(None) }
+}
+
+/// The x, from a single-line galley's left, at which byte `at` of its (display-order)
+/// text starts: the width of what's before it, laid out as it is there. (Glyphs don't
+/// count letters in Arabic, where لا is one, so a cursor can't be used.)
+fn shown_x(ui: &Ui, g: &egui::Galley, at: usize) -> f32 {
+    if at == 0 {
+        return 0.0;
+    }
+    let mut job = (*g.job).clone();
+    job.text.truncate(at);
+    job.sections.retain_mut(|s| {
+        s.byte_range.end = egui::epaint::text::ByteIndex(s.byte_range.end.0.min(at));
+        s.byte_range.start.0 < at
+    });
+    job.wrap = egui::text::TextWrapping::default();
+    job.halign = egui::Align::LEFT;
+    ui.fonts_mut(|f| f.layout_job(job)).size().x.min(g.size().x)
+}
+
+/// [`galley_wrapped`] for the interface's own side: when [`mirrored`] every row ends at
+/// x = 0, to be painted at its right edge. Otherwise the same as [`galley_wrapped`].
+fn galley_wrapped_lead(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, rows: usize) -> std::sync::Arc<egui::Galley> {
+    if !mirrored() {
+        return galley_wrapped(ui, text, font, color, width, rows);
+    }
+    let mut job = wrapped_job(ui, text, font, color, width, rows, None);
+    job.halign = egui::Align::RIGHT;
     ui.fonts_mut(|f| f.layout_job(job))
 }
 
-/// Right-to-left `text`, shortened at its logical end with "…" until it fits `width`
-/// (egui would cut the right side, the start of the line).
-fn rtl_fit(ui: &Ui, text: &str, font: &egui::FontId, width: f32) -> String {
-    let fits = |s: &str| ui.fonts_mut(|f| f.layout_job(crate::bidi::job(s, font.clone(), Color32::WHITE)).size().x) <= width;
+/// [`galley`], read right to left or not as `base` says (`None`: by its first letter
+/// with a direction; see [`crate::bidi::job_based`]).
+pub fn galley_based(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, base: Option<bool>) -> std::sync::Arc<egui::Galley> {
+    galley_laid(ui, text, font, color, width, Lay::Based(base)).0
+}
+
+/// [`galley_based`] (or a line put together from parts), and what it lays out: `text`, or
+/// when it's reordered and too long, its start and "…"; and how (a line read its own
+/// way, with its way in `Some`).
+fn galley_laid(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, lay: Lay) -> (std::sync::Arc<egui::Galley>, String, Lay) {
+    let width = width.max(10.0);
+    let joined = matches!(lay, Lay::Joined) && text.contains(" \u{2022} ");
+    let rtl = match lay {
+        Lay::Based(base) => base.unwrap_or_else(|| crate::bidi::rtl_base(text)),
+        Lay::Joined => true,
+    };
+    let layout = |s: &str, font: egui::FontId, color: Color32| {
+        if joined { crate::bidi::joined_job(s, font, color) } else { crate::bidi::job_based(s, font, color, Some(rtl)) }
+    };
+    let (mut job, laid) = if !crate::bidi::has_rtl(text) && !joined {
+        (egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color), text.to_owned())
+    } else if rtl || joined || mirrored() {
+        // Cut at its logical end: egui would cut the right side, the start of a line read
+        // right to left, or (#789) the start of an RTL word ending one that isn't.
+        let laid = fit_end(ui, text, width, |s| layout(s, font.clone(), Color32::WHITE));
+        (layout(&laid, font, color), laid)
+    } else {
+        (crate::bidi::job_based(text, font, color, Some(false)), text.to_owned())
+    };
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+    (ui.fonts_mut(|f| f.layout_job(job)), laid, if joined { Lay::Joined } else { Lay::Based(Some(rtl)) })
+}
+
+/// `text`, shortened at its logical end with "…" until it fits `width` as `layout` lays it
+/// out. egui would cut the right side: the start of a line read right to left, or the
+/// start of an RTL word ending one that isn't.
+fn fit_end(ui: &Ui, text: &str, width: f32, layout: impl Fn(&str) -> egui::text::LayoutJob) -> String {
+    let fits = |s: &str| ui.fonts_mut(|f| f.layout_job(layout(s)).size().x) <= width;
     if fits(text) {
         return text.to_owned();
     }
     let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let cut = |n: usize| format!("{}…", text[..chars.get(n).map_or(text.len(), |c| c.0)].trim_end());
+    // Mirrored, not after a part's "•" or a list's comma either: the "…" is apart from it there.
+    let mirrored = mirrored();
+    let trim = |c: char| c.is_whitespace() || (mirrored && matches!(c, '\u{2022}' | ',' | '،'));
+    let cut = |n: usize| format!("{}…", text[..chars.get(n).map_or(text.len(), |c| c.0)].trim_end_matches(trim));
     // The most characters that fit with the ellipsis.
     let (mut lo, mut hi) = (0, chars.len());
     while lo < hi {
@@ -140,13 +282,19 @@ pub fn galley_wrapped_based(
     rows: usize,
     base: Option<bool>,
 ) -> std::sync::Arc<egui::Galley> {
+    let job = wrapped_job(ui, text, font, color, width, rows, base);
+    ui.fonts_mut(|f| f.layout_job(job))
+}
+
+/// The layout of [`galley_wrapped_based`], before it's laid out.
+fn wrapped_job(ui: &Ui, text: &str, font: egui::FontId, color: Color32, width: f32, rows: usize, base: Option<bool>) -> egui::text::LayoutJob {
     let width = width.max(10.0);
     if !crate::bidi::has_rtl(text) {
         let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, color, width);
         job.wrap.max_rows = rows;
         job.wrap.break_anywhere = false;
         job.wrap.overflow_character = Some('…');
-        return ui.fonts_mut(|f| f.layout_job(job));
+        return job;
     }
     // Wrapped in reading order, then each row put in display order on its own (ordering
     // the whole text first would start the first row with the end of the sentence). The
@@ -155,7 +303,7 @@ pub fn galley_wrapped_based(
     let measure = |s: &str| ui.fonts_mut(|f| f.layout_no_wrap(s.to_owned(), font.clone(), Color32::WHITE).size().x);
     let rows_text = wrap_rows(text, width, rows, measure);
     let rtl = base.unwrap_or_else(|| crate::bidi::rtl_base(text));
-    ui.fonts_mut(|f| f.layout_job(crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))))
+    crate::bidi::job_based(&rows_text.join("\n"), font, color, Some(rtl))
 }
 
 /// `text` in rows no wider than `width` by `measure`, broken between words, at most
@@ -202,9 +350,15 @@ pub fn note(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Resp
         return ui.label(egui::RichText::new(text).font(font).color(color));
     }
     let w = ui.available_width();
-    let g = galley_wrapped_based(ui, text, font, color, w, usize::MAX, ui_base());
+    let mut job = wrapped_job(ui, text, font, color, w, usize::MAX, ui_base());
+    // Every row from the right, not just the longest (#789): the rows then end at x = 0.
+    let rtl = crate::i18n::rtl();
+    if rtl {
+        job.halign = egui::Align::RIGHT;
+    }
+    let g = ui.fonts_mut(|f| f.layout_job(job));
     let (rect, resp) = ui.allocate_exact_size(vec2(w, g.size().y), Sense::hover());
-    let x = if crate::i18n::rtl() { rect.right() - g.size().x } else { rect.left() };
+    let x = if rtl { rect.right() } else { rect.left() };
     ui.painter().galley(pos2(x, rect.top()), g, color);
     resp
 }
@@ -282,11 +436,14 @@ pub fn title_at_elided(ui: &Ui, pos: Pos2, title: &str, explicit: bool, font: eg
         return text_at_elided(ui, pos, title, font, color, width);
     }
     let ppp = ui.ctx().pixels_per_point();
-    let side = (font.size * 0.8 * ppp).round().max(9.0); // in physical pixels
-    let gap = (side * 0.4).round() / ppp;
-    let (r, elided) = text_at_elided(ui, pos, title, font, color, width - side / ppp - gap);
+    let (side_pt, gap) = badge_room(ui, &font);
+    let side = (side_pt * ppp).round(); // in physical pixels
     let snap = |v: f32| (v * ppp).round() / ppp;
-    let b = Rect::from_min_size(pos2(snap(r.right() + gap), snap(r.center().y - side / ppp / 2.0)), Vec2::splat(side / ppp));
+    // Mirrored, the badge is at the title's end on the left, and the title starts after it.
+    let lead = if mirrored() { side_pt + gap } else { 0.0 };
+    let (r, elided) = text_at_elided(ui, pos + vec2(lead, 0.0), title, font, color, width - side_pt - gap);
+    let bx = if mirrored() { pos.x } else { r.right() + gap };
+    let b = Rect::from_min_size(pos2(snap(bx), snap(r.center().y - side_pt / 2.0)), Vec2::splat(side_pt));
     // Drawn from a mask made once per size: one texel a screen pixel, so it stays sharp.
     // Only the current scale's masks are kept; a new scale drops the old ones.
     type Masks = (f32, std::collections::HashMap<usize, egui::TextureHandle>);
@@ -371,26 +528,35 @@ pub fn linked_text(
     width: f32,
     acts: &mut Vec<Action>,
 ) -> Rect {
-    let g = galley(ui, text, font, color, width);
+    let (g, laid, lay) = galley_laid(ui, text, font, color, width, linked_lay());
     let rect = Rect::from_min_size(pos, g.size());
-    // Names are found in the text as shown: right-to-left text is reordered, its names
-    // with it, and they no longer come in reading order.
-    let shown = g.job.text.clone();
-    let rtl = crate::bidi::has_rtl(text);
+    let reordered = g.job.text != laid;
+    // What's left of the text when it was cut short at its end: the names past it aren't shown.
+    let kept = if laid != text { laid.strip_suffix('…').map_or(text.len(), str::len) } else { text.len() };
     let mut search_from = 0;
     for (i, l) in links.iter().enumerate() {
-        let name = crate::bidi::visual(&l.name);
-        let from = if rtl { 0 } else { search_from };
-        let Some(off) = shown[from..].find(name.as_ref()) else { continue };
-        let start = from + off;
-        let end = start + name.len();
-        // A shorter linked name can also occur inside a preceding unlinked name.
+        // Found in reading order; a shorter linked name can also occur inside a preceding
+        // unlinked name.
+        let Some(off) = text[search_from..].find(l.name.as_str()) else { continue };
+        let (start, end) = (search_from + off, search_from + off + l.name.len());
         search_from = end;
         let Some(id) = &l.id else { continue };
-        let c0 = shown[..start].chars().count();
-        let c1 = shown[..end].chars().count();
-        let x0 = g.pos_from_cursor(egui::text::CCursor::new(c0)).min.x;
-        let x1 = g.pos_from_cursor(egui::text::CCursor::new(c1)).min.x;
+        let end = end.min(kept);
+        if start >= end {
+            continue; // cut off
+        }
+        // Where it is as shown: right-to-left text is reordered, its names with it.
+        let (x0, x1) = if reordered {
+            let spans = match lay {
+                Lay::Joined => crate::bidi::joined_spans(&laid, start..end),
+                Lay::Based(rtl) => crate::bidi::visual_spans(&laid, rtl.unwrap_or(false), start..end),
+            };
+            let (Some(first), Some(last)) = (spans.first(), spans.last()) else { continue };
+            (shown_x(ui, &g, first.start), shown_x(ui, &g, last.end))
+        } else {
+            let x = |b: usize| g.pos_from_cursor(egui::text::CCursor::new(text[..b].chars().count())).min.x;
+            (x(start), x(end))
+        };
         if x1 - x0 < 2.0 {
             continue; // truncated away
         }
@@ -605,19 +771,21 @@ fn pill_button(ui: &mut Ui, label: &str, glyph: Option<char>, primary: bool, lab
         ui.painter().rect_stroke(r, 19.0, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
     }
     focus_ring(ui, &resp, r, 19.0);
+    // Mirrored, the icon is on the right and the label to its left.
     let mut x = r.left() + 18.0;
     if let Some(gesture) = &gesture {
-        let center = if labelled { pos2(x + 8.0, r.center().y) } else { r.center() };
+        let center = if labelled { pos2(flip(r, x + 8.0), r.center().y) } else { r.center() };
         super::ratings::unlike_heart(ui, center, 17.0, 1.0, fg, fg, gesture.progress);
         if gesture.hint {
             super::ratings::unlike_hint(ui, &resp);
         }
         x += icon_w;
     } else if let Some(g) = glyph {
-        icon_at(ui, pos2(x + 8.0, r.center().y), g, 17.0, fg);
+        icon_at(ui, pos2(flip(r, x + 8.0), r.center().y), g, 17.0, fg);
         x += icon_w;
     }
     if labelled {
+        let x = lead_start(flip(r, x), text.size().x);
         ui.painter().galley(pos2(x, r.center().y - text.size().y / 2.0), text, fg);
     }
     let activated = gesture.map_or_else(|| resp.clicked(), |gesture| gesture.activate);
@@ -907,7 +1075,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
     if h > 0.01 {
-        let center = if cl.play_center { img.center() } else { img.right_bottom() + vec2(-30.0, -30.0 + 8.0 * (1.0 - h)) };
+        let corner = img.right_bottom() + vec2(-30.0, -30.0 + 8.0 * (1.0 - h));
+        let center = if cl.play_center { img.center() } else { pos2(flip(img, corner.x), corner.y) };
         let prect = Rect::from_center_size(center, Vec2::splat(cl.play_px.max(32.0)));
         let p = ui.interact(prect, resp.id.with("play"), Sense::click());
         let playing = active == Some(true);
@@ -933,19 +1102,25 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, a
         play_hit = p.clicked();
     }
     let tcolor = theme::text();
-    let title = galley_wrapped(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
+    // Mirrored, the text is right-aligned, every row of the title too, and ⋮ is on the left.
+    let title = galley_wrapped_lead(ui, &c.title, theme::weighted(cl.title_weight, cl.title_px), tcolor, width, 2);
     let title_h = title.size().y;
-    let title_pos = pos2(rect.left(), img.bottom() + 10.0);
-    galley_tipped(ui, title_pos, title, tcolor, &c.title);
+    let title_pos = pos2(lead_x(rect, 0.0), img.bottom() + 10.0);
+    if mirrored() {
+        ui.painter().galley(title_pos, title.clone(), tcolor);
+        tip_if_elided(ui, Rect::from_min_size(title_pos - vec2(title.size().x, 0.0), title.size()), &title, &c.title);
+    } else {
+        galley_tipped(ui, title_pos, title, tcolor, &c.title);
+    }
     let sub_y = img.bottom() + 14.0 + title_h;
     // A playlist kept downloaded is marked at the start of its subtitle.
     let mark_w = if kept_downloaded(ui, &c.target) { DOWNLOAD_MARK_W } else { 0.0 };
     if mark_w > 0.0 {
-        download_mark(ui, rect.left(), sub_y + 8.0, 1.0);
+        download_mark(ui, lead_start(lead_x(rect, 0.0), 13.0), sub_y + 8.0, 1.0);
     }
-    linked_text(ui, pos2(rect.left() + mark_w, sub_y), &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
+    linked_from(ui, lead_x(rect, mark_w), sub_y, &c.subtitle, &c.links, theme::regular(13.0), theme::with_alpha(theme::text_dim(), cl.subtitle_alpha), width - 36.0 - mark_w, acts);
     // On the subtitle line, whose width leaves room for it, so a two-line title never sits under it.
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, sub_y + 8.0), Vec2::splat(30.0));
+    let more_rect = Rect::from_center_size(pos2(trail_x(rect, 16.0), sub_y + 8.0), Vec2::splat(30.0));
     let more = more_button(ui, more_rect, resp.id.with("more"), crate::tr!("ui-options"));
     let behavior = if matches!(c.target, Target::Song(_)) { egui::PopupCloseBehavior::CloseOnClickOutside } else { egui::PopupCloseBehavior::CloseOnClick };
     menu_popup(&more).close_behavior(behavior).show(|ui| card_menu_contents(ui, c, liked, pin, acts));
@@ -1153,7 +1328,13 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
 /// A button's menu, in the theme's look.
 pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
-    egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+    from_lead(egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
+}
+
+/// A menu opening from its button's (or the pointer's) leading side: mirrored, it hangs
+/// from the right, its right edge there, and opens leftward.
+fn from_lead(popup: egui::Popup<'_>) -> egui::Popup<'_> {
+    if mirrored() { popup.align(egui::RectAlign::BOTTOM_END) } else { popup }
 }
 
 /// A menu that a right-click anywhere on `resp` opens at the pointer, even over the
@@ -1174,7 +1355,7 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
 /// A right-click menu, in the theme's look.
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
     popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
-    egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
+    from_lead(egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style())))
 }
 
 /// Sets up a menu or dropdown: `width` wide, or as wide as its widest [`menu_action`] or
@@ -1244,6 +1425,9 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     };
     let slide = slide + if m.row_slide > 0.0 { m.row_slide * theme::anim_bool(ui.ctx(), response.id.with("slide"), response.hovered(), 0.12) } else { 0.0 };
     let (icon_x, text_x) = if m.icon_right { (rect.right() - 19.0 + slide, rect.left() + 12.0 + slide) } else { (rect.left() + 19.0 + slide, rect.left() + 40.0 + slide) };
+    // Mirrored, the row reads from the right: the icon there (or on the left, for a theme
+    // that puts it at the end), the label right-aligned, and the slides go left.
+    let (icon_x, text_x) = (flip(rect, icon_x), lead_start(flip(rect, text_x), text.size().x));
     let gesture = unlike.map(|track| super::ratings::like_gesture(ui, &response, super::ratings::rating_id(track), true, None));
     if let Some(gesture) = &gesture {
         super::ratings::unlike_heart(ui, pos2(icon_x, rect.center().y), 16.0, 1.0, color, color, gesture.progress);
@@ -1253,7 +1437,15 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     } else if let Some(glyph) = glyph {
         icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
     } else if arrow {
-        ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
+        if mirrored() {
+            // Pointing up and to the left, the way the row reads: the arrow turned a quarter back.
+            let g = ui.painter().layout_no_wrap("↗".to_owned(), theme::semibold(17.0), color);
+            let angle = -std::f32::consts::FRAC_PI_2;
+            let pos = pos2(icon_x, rect.center().y) - egui::emath::Rot2::from_angle(angle) * (g.size() / 2.0);
+            ui.painter().add(egui::epaint::TextShape::new(pos, g, color).with_angle(angle));
+        } else {
+            ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
+        }
     }
     ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
@@ -1332,7 +1524,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
 pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Action>) {
     let gap = 2.0;
     let w = ((ui.available_width() - 4.0 * gap) / 5.0).floor();
-    ui.horizontal(|ui| {
+    let row = |ui: &mut Ui| {
         ui.spacing_mut().item_spacing.x = gap;
         let cell = |ui: &mut Ui, label: &str| {
             let (r, resp) = ui.allocate_exact_size(vec2(w, 36.0), Sense::click());
@@ -1391,7 +1583,13 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
                 }
             }
         }
-    });
+    };
+    // Mirrored, the first of them is on the right.
+    if mirrored() {
+        ui.allocate_ui_with_layout(vec2(ui.available_width(), ui.spacing().interact_size.y), egui::Layout::right_to_left(egui::Align::Center), row);
+    } else {
+        ui.horizontal(row);
+    }
 }
 
 /// The album Go to album opens for `t`: its own, or the one `card` (a song card's) names.
@@ -1687,7 +1885,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
-    let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
+    // Laid out left to right, and mirrored when the interface is (`flip`): the cover or
+    // index then on the right, the duration, heart and ⋮ on the left.
+    let hit_rect = flip_rect(rect, Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom())));
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
@@ -1709,7 +1909,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             ui.painter().rect_stroke(rect, rl.radius, egui::Stroke::new(1.0, theme::glass(outline * h)), egui::StrokeKind::Inside);
         }
         if o.current && rl.current_bar > 0.0 {
-            ui.painter().rect_filled(Rect::from_min_size(rect.min, vec2(rl.current_bar, rect.height())), rl.current_bar / 2.0, o.accent);
+            ui.painter().rect_filled(flip_rect(rect, Rect::from_min_size(rect.min, vec2(rl.current_bar, rect.height()))), rl.current_bar / 2.0, o.accent);
         }
     }
     if rl.separator > 0.0 {
@@ -1730,11 +1930,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let mut x = rect.left() + rl.pad;
     let cy = rect.center().y;
     if let Some(on) = o.selected {
-        checkbox(ui, base.id.with("pick"), pos2(x + 10.0, cy), on, resp.hovered(), resp.is_pointer_button_down_on());
+        checkbox(ui, base.id.with("pick"), pos2(flip(rect, x + 10.0), cy), on, resp.hovered(), resp.is_pointer_button_down_on());
         x += 30.0;
     }
     if let Some(n) = o.number {
-        let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
+        let slot = Rect::from_center_size(pos2(flip(rect, x + 12.0), cy), vec2(24.0, 24.0));
         if bars {
             equalizer(ui, slot.shrink(4.0), o.time, o.playing, theme::with_alpha(o.accent, opacity));
         } else if h > 0.5 {
@@ -1744,7 +1944,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         x += 36.0;
     } else {
-        let img = Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px));
+        let img = flip_rect(rect, Rect::from_min_size(pos2(x, cy - rl.thumb_px / 2.0), Vec2::splat(rl.thumb_px)));
         let tr = rl.thumb_radius.unwrap_or_else(theme::thumb_radius);
         // A downloaded song whose cover can't be fetched, as offline, shows the one in its file.
         if !cover_shown(ui, img, &t.thumbs, tr, 1.0 + rl.image_zoom * h) && crate::downloads::is_listed(t) {
@@ -1807,22 +2007,22 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     let mark_w = if marked { DOWNLOAD_MARK_W } else { 0.0 };
     let (title_x, title_room) = if sub.is_none() { (x + mark_w, title_w - mark_w) } else { (x, title_w) };
     if marked {
-        download_mark(ui, x, if sub.is_some() { cy + 10.0 } else { cy }, opacity);
+        download_mark(ui, lead_start(flip(rect, x), 13.0), if sub.is_some() { cy + 10.0 } else { cy }, opacity);
     }
-    title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
+    title_from(ui, flip(rect, title_x), title_y, &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, theme::regular(13.0), dim, title_w - mark_w, acts);
+        linked_from(ui, flip(rect, x + mark_w), cy + 2.0, sub, links, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
-        ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
+        ui.painter().text(pos2(flip(rect, px), cy), if mirrored() { Align2::RIGHT_CENTER } else { Align2::LEFT_CENTER }, p, theme::regular(13.5), dim);
     }
     if let (Some(ax), Some(album)) = (album_x, &t.album) {
         let w = plays_x.unwrap_or(text_right) - ax - 10.0;
         let album_color = theme::with_alpha(theme::text_dim(), opacity);
         let g = galley(ui, &album.name, theme::regular(13.5), album_color, w);
-        let ar = Rect::from_min_size(pos2(ax, cy - 9.0), g.size());
+        let ar = Rect::from_min_size(pos2(lead_start(flip(rect, ax), g.size().x), cy - 9.0), g.size());
         ui.painter().galley(ar.min, g.clone(), album_color);
         // Album name opens the album, like the artist names.
         if let Some(id) = &album.id {
@@ -1843,7 +2043,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
             SongRating::Dislike => crate::tr!("ui-remove-dislike"),
             SongRating::Indifferent => crate::tr!("ui-like-song"),
         };
-        let slot = Rect::from_center_size(pos2(text_right + rating_w / 2.0, cy), Vec2::splat(26.0));
+        let slot = Rect::from_center_size(pos2(flip(rect, text_right + rating_w / 2.0), cy), Vec2::splat(26.0));
         let button = named(ui.interact(slot, base.id.with(("rating", label)), Sense::click()), label)
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         let gesture = super::ratings::like_gesture(ui, &button, super::ratings::rating_id(t), rating == SongRating::Like, None);
@@ -1882,7 +2082,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     // the × before the click lands. The queue leaves it out once a drag has really started.
     match o.queue_remove.filter(|_| pointer_on(&base)) {
         Some(i) => {
-            let x = Rect::from_center_size(pos2(right - 14.0, cy), Vec2::splat(28.0));
+            let x = Rect::from_center_size(pos2(flip(rect, right - 14.0), cy), Vec2::splat(28.0));
             let xr = named(ui.interact(x, base.id.with("rm"), Sense::click()), crate::tr!("ui-remove-queue")).on_hover_cursor(egui::CursorIcon::PointingHand);
             if xr.hovered() {
                 ui.painter().circle_filled(x.center(), 14.0, theme::glass(0.16));
@@ -1894,11 +2094,11 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         }
         None => {
             if let Some(d) = t.duration {
-                digits_at(ui, pos2(right, cy), &super::fmt_time(d), theme::regular(13.0), dim);
+                digits_end(ui, pos2(flip(rect, right), cy), &super::fmt_time(d), theme::regular(13.0), dim);
             }
         }
     }
-    let more_rect = Rect::from_center_size(pos2(rect.right() - 20.0, cy), Vec2::splat(30.0));
+    let more_rect = Rect::from_center_size(pos2(flip(rect, rect.right() - 20.0), cy), Vec2::splat(30.0));
     // Hidden at rest in some themes, not gone: it's there on hover, and right click opens the same menu.
     let more_id = base.id.with("more");
     let open_id = more_id.with("open");
@@ -1913,6 +2113,17 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     // Right-click anywhere on the row opens the same menu.
     context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
     resp
+}
+
+/// [`digits_at`] ending at `end`: its right, or its left when [`mirrored`].
+fn digits_end(ui: &Ui, end: Pos2, s: &str, font: egui::FontId, color: Color32) -> Rect {
+    if !mirrored() {
+        return digits_at(ui, end, s, font, color);
+    }
+    if !crate::preset::active().app.tabular_digits {
+        return ui.painter().text(end, Align2::LEFT_CENTER, s, font, color);
+    }
+    time_at(ui, end, Align2::LEFT_CENTER, s, font, color)
 }
 
 /// A time ending at `right`, in even-width digits when the theme has them.
@@ -2031,7 +2242,16 @@ fn checkbox(ui: &Ui, id: egui::Id, c: Pos2, on: bool, hover: bool, press: bool) 
 pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let gap = 10.0;
     let font = egui::TextStyle::Body.resolve(ui.style());
-    let galley = ui.painter().layout(text.to_owned(), font, Color32::PLACEHOLDER, (ui.available_width() - 20.0 - gap).max(40.0));
+    let wrap = (ui.available_width() - 20.0 - gap).max(40.0);
+    // Mirrored, the box is on the right and every row of the label ends by it (#789).
+    let mirrored = mirrored();
+    let galley = if mirrored {
+        let mut job = egui::text::LayoutJob::simple(text.to_owned(), font, Color32::PLACEHOLDER, wrap);
+        job.halign = egui::Align::RIGHT;
+        ui.fonts_mut(|f| f.layout_job(job))
+    } else {
+        ui.painter().layout(text.to_owned(), font, Color32::PLACEHOLDER, wrap)
+    };
     let (rect, mut resp) = ui.allocate_exact_size(vec2(20.0 + gap + galley.size().x, galley.size().y.max(22.0)), Sense::click());
     if resp.clicked() {
         *on = !*on;
@@ -2042,46 +2262,64 @@ pub fn check(ui: &mut Ui, on: &mut bool, text: &str) -> Response {
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     let first = galley.rows.first().map_or(galley.size().y, |r| r.rect().height());
     let top = rect.top() + ((rect.height() - galley.size().y) / 2.0).max(0.0);
-    checkbox(ui, resp.id, pos2(rect.left() + 10.0, top + first / 2.0), value, resp.hovered(), resp.is_pointer_button_down_on());
+    checkbox(ui, resp.id, pos2(lead_x(rect, 10.0), top + first / 2.0), value, resp.hovered(), resp.is_pointer_button_down_on());
     let h = theme::anim_bool(ui.ctx(), resp.id.with("label"), resp.hovered(), 0.12);
-    ui.painter().galley(pos2(rect.left() + 20.0 + gap, top), galley, theme::lerp_color(theme::text_dim(), theme::text(), h));
+    // Right-aligned, the galley's rows end at x = 0: it's placed by its right edge.
+    let x = if mirrored { rect.right() - 20.0 - gap } else { rect.left() + 20.0 + gap };
+    ui.painter().galley(pos2(x, top), galley, theme::lerp_color(theme::text_dim(), theme::text(), h));
     resp
 }
 
 /// Section header with optional strapline/avatar and ‹ › scroll arrows, which of them have
 /// somewhere to go ([`shelf_arrows`]). One that doesn't is dimmed, so the other keeps its
 /// place under the pointer; with neither, both are hidden.
-/// Returns (scroll left, scroll right) clicks.
+/// Returns (scroll left, scroll right) clicks: back to the start and onward, which are
+/// the other way round on screen when [`mirrored`].
 pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>) -> (bool, bool) {
     let mut res = (false, false);
     let look = &crate::preset::active().app;
     ui.add_space(26.0);
-    ui.horizontal(|ui| {
+    // Mirrored, it reads from the right: the avatar, then the title, right-aligned, and the
+    // arrows at the left end, swapped, so the one back to the start points right.
+    let m = mirrored();
+    let row = |ui: &mut Ui| {
         if let Some(url) = strap_thumb {
             let (r, _) = ui.allocate_exact_size(Vec2::splat(40.0), Sense::hover());
             ui.painter().circle_filled(r.center(), 20.0, theme::glass(0.1));
             paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             ui.add_space(4.0);
         }
-        ui.vertical(|ui| {
+        let labels = |ui: &mut Ui| {
             if let Some(s) = strap {
                 ui.label(egui::RichText::new(s.to_uppercase()).font(theme::semibold(12.0)).color(theme::with_alpha(theme::text_dim(), look.strap_alpha)));
             }
             ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
-        });
-        if let Some((left, right)) = arrows {
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if !left && !right {
+        };
+        if m {
+            ui.with_layout(egui::Layout::top_down(egui::Align::Max), labels);
+        } else {
+            ui.vertical(labels);
+        }
+        if let Some((back, forward)) = arrows {
+            let end = if m { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) };
+            ui.with_layout(end, |ui| {
+                if !back && !forward {
                     // They keep their room, or the page would shift as they come and go.
                     ui.set_invisible();
                 }
                 let turn = crate::preset::active().app.controls.arrow_hover;
                 let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
-                res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
-                res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
+                // The outer one first: onward.
+                res.1 = if m { arrow(forward, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title)) } else { arrow(forward, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title)) };
+                res.0 = if m { arrow(back, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title)) } else { arrow(back, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title)) };
             });
         }
-    });
+    };
+    if m {
+        ui.allocate_ui_with_layout(vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y), egui::Layout::right_to_left(egui::Align::Center), row);
+    } else {
+        ui.horizontal(row);
+    }
     ui.add_space(12.0);
     res
 }
@@ -2117,6 +2355,7 @@ fn shelf_arrows_id(id: &str) -> egui::Id {
 
 /// Which arrows (left, right) have somewhere to go on the [`h_scroll`] of this `id`, as last
 /// laid out. At its end there can be `more` to bring in, which the right one asks for.
+/// Mirrored, they're back to the start and onward, as [`shelf_header`] takes them.
 pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     let (left, right) = ui.ctx().data(|d| d.get_temp(shelf_arrows_id(id))).unwrap_or_default();
     (left, right || (more && left))
@@ -2129,6 +2368,10 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // ScrollArea hashes its id_salt once more. Read that same ID, or left clicks
     // always appear to start from zero.
     let state_id = ui.make_persistent_id(egui::IdSalt::new(sid));
+    // Mirrored, the shelf starts at the right and goes on leftward. Where it's scrolled to is
+    // then kept from its start, the right: the scroll area's own offset is from the left.
+    let m = mirrored();
+    let from_start_id = sid.with("from-start");
     let current = egui::scroll_area::State::load(ui.ctx(), state_id).map_or(0.0, |s| s.clamped_offset().x);
     let target_id = sid.with("target");
     let coast_id = sid.with("coast");
@@ -2149,6 +2392,11 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // Give the last page enough trailing room to land exactly on its first item.
     let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
     let max_scroll = (content_width - viewport).max(0.0);
+    let current = if m { ui.ctx().data(|d| d.get_temp::<f32>(from_start_id)).unwrap_or(0.0).clamp(0.0, max_scroll) } else { current };
+    // From the start to the scroll area's offset and back.
+    let area_x = |x: f32| if m { max_scroll - x } else { x };
+    // A drag right goes back toward the start, which is on the right when mirrored.
+    let back = |dx: f32| if m { -dx } else { dx };
     let mut reached_end = false;
     // Where the arrows send it, and apart from that where a flick coasts to: the arrows
     // page on from where it is now, not from where a flick would have stopped.
@@ -2176,7 +2424,8 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
     let size_id = sid.with("size");
     let mut held = None;
-    let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
+    let full_rect = ui.available_rect_before_wrap();
+    let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| if m { Rect::from_min_size(pos2(full_rect.left() + full - size.x, ui.cursor().top()), size) } else { Rect::from_min_size(ui.cursor().min, size) });
     // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
     // or the glide would put it back.
     if cards.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
@@ -2190,10 +2439,10 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
                 // A drag takes over from any glide.
                 (target, coast) = (None, None);
                 stop_glide(ui.ctx());
-                held = Some((current - dx).clamp(0.0, max_scroll));
+                held = Some((current - back(dx)).clamp(0.0, max_scroll));
             }
             ShelfDrag::Coast(dx) => {
-                let c = (current - dx).clamp(0.0, max_scroll);
+                let c = (current - back(dx)).clamp(0.0, max_scroll);
                 ui.ctx().animate_value_with_time(anim_id, current, 0.0);
                 coast = Some(c);
                 ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
@@ -2202,24 +2451,44 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         }
     }
     if let Some(x) = held {
-        area = area.horizontal_scroll_offset(x);
+        area = area.horizontal_scroll_offset(area_x(x));
     } else if let Some(t) = target.or(coast) {
         let v = ui.ctx().animate_value_with_time(anim_id, t, 0.35 * theme::speed());
-        area = area.horizontal_scroll_offset(v);
+        area = area.horizontal_scroll_offset(area_x(v));
         if (v - t).abs() < 0.5 {
             stop_glide(ui.ctx());
         }
+    } else if m {
+        // Held where it was from the start, as the width it scrolls over can change.
+        area = area.horizontal_scroll_offset(area_x(current));
     }
-    let out = area.show(ui, |ui| ui.horizontal_top(|ui| {
-        ui.set_min_width(content_width);
-        add(ui)
-    }).inner);
+    let out = if m {
+        // The cards from the right end of a row as wide as all of them, in a scroll area
+        // at the right of the page.
+        let at = Rect::from_min_size(pos2(full_rect.left() + full - viewport, full_rect.top()), vec2(viewport, full_rect.height()));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(at), |ui| {
+            area.show(ui, |ui| {
+                let row = Rect::from_min_size(ui.cursor().min, vec2(content_width, ui.spacing().interact_size.y));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(row).layout(egui::Layout::right_to_left(egui::Align::Min)), add).inner
+            })
+        })
+        .inner
+    } else {
+        area.show(ui, |ui| ui.horizontal_top(|ui| {
+            ui.set_min_width(content_width);
+            add(ui)
+        }).inner)
+    };
+    if m {
+        let from_start = area_x(out.state.clamped_offset().x).clamp(0.0, max_scroll);
+        ui.ctx().data_mut(|d| d.insert_temp(from_start_id, from_start));
+    }
     ui.ctx().data_mut(|d| {
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
         d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
     });
     // For the header's next frame: it's drawn before the shelf.
-    let at = target.unwrap_or(out.state.clamped_offset().x);
+    let at = target.unwrap_or(area_x(out.state.clamped_offset().x));
     let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
@@ -2297,6 +2566,8 @@ pub(super) fn shelf_drag(ui: &Ui, resp: &Response, state_id: egui::Id) -> ShelfD
 pub fn shimmer_band(ui: &Ui, r: Rect, radius: f32, time: f64) {
     let phase = ((time * 0.8) % 1.6) as f32 - 0.3;
     let x = r.left() + (r.width() + 400.0) * phase - 200.0;
+    // Mirrored, it sweeps from the right.
+    let x = flip(r, x);
     let band = Rect::from_min_max(pos2((x - 120.0).max(r.left()), r.top()), pos2((x + 120.0).min(r.right()), r.bottom()));
     if band.width() > 0.0 {
         ui.painter().rect_filled(band, radius, theme::glass_panel(0.04));
@@ -2388,6 +2659,8 @@ pub fn skeleton_rows(ui: &mut Ui, time: f64, rows: usize) {
             (Rect::from_min_size(pos2(r.left() + 64.0, cy - 13.0), vec2((r.width() * 0.3).min(260.0), 11.0)), 4.0),
             (Rect::from_min_size(pos2(r.left() + 64.0, cy + 4.0), vec2((r.width() * 0.18).min(160.0), 9.0)), 4.0),
         ] {
+            // Mirrored, from the right, as the rows they stand for.
+            let b = flip_rect(r, b);
             ui.painter().rect_filled(b, radius, theme::glass_panel(0.06));
             shimmer_band(ui, b, radius, time);
         }
@@ -2402,19 +2675,30 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
         shimmer_band(ui, r, radius, time);
     };
     let top = ui.cursor().top();
+    // Mirrored, the headings and shelves start from the right.
+    let m = mirrored();
+    let flow = if m { egui::Layout::right_to_left(egui::Align::Min) } else { egui::Layout::left_to_right(egui::Align::Min) };
     for _ in 0..rows {
         ui.add_space(26.0);
         let (t, _) = ui.allocate_exact_size(vec2(220.0, 26.0), Sense::hover());
+        let t = if m { Rect::from_min_size(pos2(ui.max_rect().right() - t.width(), t.top()), t.size()) } else { t };
         shimmer(ui, t, 6.0);
         ui.add_space(14.0);
-        ui.horizontal(|ui| {
+        let shelf = |ui: &mut Ui| {
             for _ in 0..8 {
                 let (r, _) = ui.allocate_exact_size(vec2(card, card + 50.0), Sense::hover());
                 shimmer(ui, Rect::from_min_size(r.min, Vec2::splat(card)), 8.0);
-                shimmer(ui, Rect::from_min_size(r.min + vec2(0.0, card + 12.0), vec2(card * 0.8, 12.0)), 4.0);
-                shimmer(ui, Rect::from_min_size(r.min + vec2(0.0, card + 32.0), vec2(card * 0.5, 10.0)), 4.0);
+                for (y, w, h) in [(12.0, 0.8, 12.0), (32.0, 0.5, 10.0)] {
+                    let line = Rect::from_min_size(r.min + vec2(0.0, card + y), vec2(card * w, h));
+                    shimmer(ui, flip_rect(r, line), 4.0);
+                }
             }
-        });
+        };
+        if m {
+            ui.allocate_ui_with_layout(vec2(ui.available_size_before_wrap().x, ui.spacing().interact_size.y), flow, shelf);
+        } else {
+            ui.horizontal(shelf);
+        }
     }
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {
@@ -2869,6 +3153,34 @@ mod time_tests {
         out.textures_delta.clear();
     }
 
+    /// A name's place in a reordered line is measured: it starts where the text before it
+    /// ends, spaces included, and the "M" of a "73M" is found as the line shows it.
+    #[test]
+    fn a_place_in_a_line_is_the_width_before_it() {
+        let ctx = egui::Context::default();
+        ctx.run_ui(egui::RawInput::default(), |_| {}).textures_delta.clear();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let font = egui::FontId::proportional(13.0);
+            let g = super::galley(ui, "Adele • Hello", font.clone(), egui::Color32::WHITE, 500.0);
+            for at in [1, 5, 6, "Adele •".len(), "Adele • ".len()] {
+                let chars = "Adele • Hello"[..at].chars().count();
+                let want = g.pos_from_cursor(egui::text::CCursor::new(chars)).min.x;
+                assert!((super::shown_x(ui, &g, at) - want).abs() < 0.5, "{at}: {} vs {want}", super::shown_x(ui, &g, at));
+            }
+            let line = "Dalvin La Melodia • 73M استماع";
+            let g = ui.fonts_mut(|f| f.layout_job(crate::bidi::joined_job(line, font.clone(), egui::Color32::WHITE)));
+            let name = crate::bidi::joined_spans(line, 0.."Dalvin La Melodia".len());
+            // The name ends the line, at its right.
+            assert!((super::shown_x(ui, &g, name[0].end) - g.size().x).abs() < 0.5);
+            assert!(super::shown_x(ui, &g, name[0].start) > g.size().x / 3.0);
+            // Cut short, the start is kept and the "…" is at the left.
+            let cut = super::fit_end(ui, line, g.size().x * 0.8, |s| crate::bidi::joined_job(s, font.clone(), egui::Color32::WHITE));
+            assert!(cut.starts_with("Dalvin La Melodia • 7") && cut.ends_with('…'), "{cut}");
+            assert!(crate::bidi::joined_job(&cut, font.clone(), egui::Color32::WHITE).text.starts_with('…'));
+        });
+        out.textures_delta.clear();
+    }
+
     /// Up next in Arabic, too long for its room beside the window buttons, keeps its start.
     #[test]
     fn right_to_left_text_is_cut_at_its_end() {
@@ -2878,7 +3190,7 @@ mod time_tests {
             let font = egui::FontId::proportional(20.0);
             let text = "التالي في الانتظار";
             let full = ui.fonts_mut(|f| f.layout_job(crate::bidi::job(text, font.clone(), egui::Color32::WHITE)).size().x);
-            let cut = super::rtl_fit(ui, text, &font, full / 2.0);
+            let cut = super::fit_end(ui, text, full / 2.0, |s| crate::bidi::job_based(s, font.clone(), egui::Color32::WHITE, Some(true)));
             assert!(cut.starts_with("التالي") && cut.ends_with('…'), "{cut}");
         });
         out.textures_delta.clear();

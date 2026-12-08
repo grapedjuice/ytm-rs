@@ -186,7 +186,8 @@ impl App {
             ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
             egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
                 ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-                ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
+                from_lead(ui, |ui| {
+                ui_label(ui, &heading, theme::bold(22.0), theme::text());
                 ui.add_space(18.0);
                 match &mut dialog {
                     Dialog::PickPlaylist { tracks, query, ticks } => {
@@ -245,7 +246,7 @@ impl App {
                         ticks.held &= down;
                         if cards.is_empty() && !query.trim().is_empty() {
                             ui.add_space(10.0);
-                            ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
+                            ui_label(ui, crate::tr!("nav-no-results"), theme::regular(14.0), theme::text_dim());
                         }
                         // Each tick applies right away, so there's nothing to cancel.
                         ui.add_space(18.0);
@@ -255,7 +256,7 @@ impl App {
                         let name = text_field(ui, crate::tr!("dialog-name"), title, false, crate::tr!("dialog-my-playlist"));
                         if ui.memory(|m| m.focused().is_none()) { name.request_focus(); }
                         ui.add_space(8.0);
-                        ui.label(egui::RichText::new(crate::tr!("dialog-private-desc")).font(theme::regular(12.5)).color(theme::text_faint()));
+                        paragraph(ui, crate::tr!("dialog-private-desc"), theme::regular(12.5), theme::text_faint());
                         ui.add_space(24.0);
                         let enter = name.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
                         let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-create"), None, !title.trim().is_empty(), accent);
@@ -309,7 +310,7 @@ impl App {
                     }
                     Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
                         let body = duplicates_body(playlist_title, duplicates);
-                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+                        paragraph(ui, &body, theme::regular(14.0), theme::text_dim());
                         ui.add_space(22.0);
                         // Of several songs, adding just the new ones is the likely answer.
                         let (add, skip, cancel) = if tracks.len() > 1 {
@@ -329,6 +330,7 @@ impl App {
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
                 }
+                });
             });
         });
         let dismissed = modal.should_close() || ctx.input(|i| i.key_pressed(egui::Key::Escape));
@@ -360,20 +362,20 @@ impl App {
         widgets::modal_extras(ctx, id);
         let modal = egui::Modal::new(id).frame(notes::surface()).backdrop_color(theme::shade(0.55)).show(ctx, |ui| {
             ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
-            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
-                ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
+            egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| from_lead(ui, |ui| {
+                ui_label(ui, tr!("settings-backup-stream-prompt-title"), theme::bold(22.0), theme::text());
                 ui.add_space(10.0);
                 let body = tr!("settings-backup-stream-prompt-body");
-                ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+                paragraph(ui, body, theme::regular(14.0), theme::text_dim());
                 ui.add_space(22.0);
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.with_layout(buttons_layout(), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
                     let enable = widgets::pill(ui, tr!("settings-backup-stream-prompt-enable"), None, true).clicked();
                     let open = widgets::pill(ui, tr!("settings-backup-stream-prompt-settings"), None, false).clicked();
                     let dismiss = widgets::pill(ui, tr!("settings-backup-stream-prompt-dismiss"), None, false).clicked();
                     (enable, open, dismiss)
                 }).inner
-            }).inner
+            })).inner
         });
         let (enable, open, dismiss) = modal.inner;
         let pressed_outside = modal.is_top_modal && ctx.input(|input| {
@@ -406,15 +408,15 @@ impl App {
     fn collaborate_dialog(&mut self, ui: &mut Ui, info: &mut Option<crate::ytm::Collaboration>, busy: &mut bool, confirm_off: &mut bool, accent: Color32) -> bool {
         use crate::ytm::CollabChange;
         let Some(c) = info.clone() else {
-            ui.label(egui::RichText::new(crate::tr!("ui-loading")).font(theme::regular(14.0)).color(theme::text_dim()));
+            ui_label(ui, crate::tr!("ui-loading"), theme::regular(14.0), theme::text_dim());
             ui.add_space(24.0);
             return done_button(ui);
         };
         let mut change = None;
         if *confirm_off {
-            ui.label(egui::RichText::new(crate::tr!("dialog-stop-collaboration")).font(theme::semibold(15.0)).color(theme::text()));
+            ui_label(ui, crate::tr!("dialog-stop-collaboration"), theme::semibold(15.0), theme::text());
             ui.add_space(6.0);
-            ui.label(egui::RichText::new(crate::tr!("dialog-stop-collaboration-desc")).font(theme::regular(13.0)).color(theme::text_dim()));
+            paragraph(ui, crate::tr!("dialog-stop-collaboration-desc"), theme::regular(13.0), theme::text_dim());
             ui.add_space(24.0);
             let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-turn-off"), None, !*busy, accent);
             if ok {
@@ -449,14 +451,14 @@ impl App {
                         self.toast(crate::tr!("dialog-invite-copied"));
                     }
                     ui.add_space(8.0);
-                    ui.label(egui::RichText::new(crate::tr!("dialog-invite-instructions")).font(theme::regular(12.5)).color(theme::text_faint()));
+                    paragraph(ui, crate::tr!("dialog-invite-instructions"), theme::regular(12.5), theme::text_faint());
                 } else {
-                    ui.label(egui::RichText::new(crate::tr!("dialog-invites-off")).font(theme::regular(12.5)).color(theme::text_faint()));
+                    paragraph(ui, crate::tr!("dialog-invites-off"), theme::regular(12.5), theme::text_faint());
                 }
                 ui.add_space(16.0);
                 field_label(ui, crate::tr!("dialog-collaborators"));
                 if c.collaborators.is_empty() {
-                    ui.label(egui::RichText::new(crate::tr!("dialog-no-collaborators")).font(theme::regular(13.5)).color(theme::text_dim()));
+                    ui_label(ui, crate::tr!("dialog-no-collaborators"), theme::regular(13.5), theme::text_dim());
                 }
                 for name in &c.collaborators {
                     ui.add(egui::Label::new(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text())).selectable(true));
@@ -478,8 +480,41 @@ impl App {
 }
 
 fn field_label(ui: &mut Ui, label: &str) {
-    ui.label(egui::RichText::new(label).font(theme::semibold(13.0)).color(theme::text_dim()));
+    ui_label(ui, label, theme::semibold(13.0), theme::text_dim());
     ui.add_space(8.0);
+}
+
+/// `ui.label`; mirrored, its words in reading order whatever it starts with (egui's own
+/// label would lay a sentence's words out left to right).
+fn ui_label(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> egui::Response {
+    if !widgets::mirrored() || !crate::bidi::has_rtl(text) {
+        return ui.label(egui::RichText::new(text).font(font).color(color));
+    }
+    let g = widgets::galley_based(ui, text, font, color, ui.available_width(), widgets::ui_base());
+    let (rect, resp) = ui.allocate_exact_size(g.size(), egui::Sense::hover());
+    ui.painter().galley(rect.min, g, color);
+    resp
+}
+
+/// A dialog's body, laid out from the side text starts on: the right in a right-to-left
+/// language (#789), its headings and rows ending there.
+fn from_lead<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    if widgets::mirrored() { ui.with_layout(egui::Layout::top_down(egui::Align::Max), add).inner } else { add(ui) }
+}
+
+/// A dialog's buttons, from its far end: the right, or the left when mirrored, so the
+/// first one added (the answer) is at that end.
+fn buttons_layout() -> egui::Layout {
+    if widgets::mirrored() { egui::Layout::left_to_right(egui::Align::Center) } else { egui::Layout::right_to_left(egui::Align::Center) }
+}
+
+/// A paragraph that wraps, selectable; mirrored, each line from the right in reading order.
+fn paragraph(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) {
+    if widgets::mirrored() {
+        widgets::note(ui, text, font, color);
+    } else {
+        ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap().selectable(true));
+    }
 }
 
 /// Pictures picked for Edit playlist so far: each gets an image URI of its own, so the
@@ -498,7 +533,8 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
     use egui::{Sense, pos2, vec2};
     field_label(ui, crate::tr!("dialog-picture"));
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), 88.0), Sense::hover());
-    let art = egui::Rect::from_min_size(row.min, vec2(88.0, 88.0));
+    // The picture on the leading side (the right when mirrored), its buttons beside it.
+    let art = egui::Rect::from_min_size(pos2(widgets::lead_start(widgets::lead_x(row, 0.0), 88.0), row.top()), vec2(88.0, 88.0));
     match change {
         Some(NewCover::Picked(uri, jpeg)) => {
             egui::Image::from_bytes(uri.clone(), egui::load::Bytes::Shared(jpeg.clone())).corner_radius(theme::corner(8.0)).paint_at(ui, art);
@@ -507,8 +543,12 @@ fn cover_picker(ui: &mut Ui, thumbs: &[crate::model::Thumb], change: Option<&New
         Some(NewCover::Removed) => widgets::paint_cover(ui, art, &[], 8.0, 1.0),
         None => widgets::paint_cover(ui, art, thumbs, 8.0, 1.0),
     }
-    let buttons = egui::Rect::from_min_max(pos2(art.right() + 18.0, row.top()), row.max);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(egui::Layout::left_to_right(egui::Align::Center)));
+    let (buttons, layout) = if widgets::mirrored() {
+        (egui::Rect::from_min_max(row.min, pos2(art.left() - 18.0, row.bottom())), egui::Layout::right_to_left(egui::Align::Center))
+    } else {
+        (egui::Rect::from_min_max(pos2(art.right() + 18.0, row.top()), row.max), egui::Layout::left_to_right(egui::Align::Center))
+    };
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(buttons).layout(layout));
     child.spacing_mut().item_spacing.x = 8.0;
     let mut pick = None;
     if widgets::pill(&mut child, crate::tr!("dialog-change-picture"), Some(theme::icon::UPLOAD), false).clicked() {
@@ -526,15 +566,21 @@ pub(super) fn search_field(ui: &mut Ui, query: &mut String, height: f32) -> bool
     use egui::{Sense, pos2, vec2};
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     ui.painter().rect_filled(rect, height / 2.0, theme::glass(0.08));
-    widgets::icon_at(ui, pos2(rect.left() + 18.0, rect.center().y), theme::icon::SEARCH, 15.0, theme::text_dim());
-    let inner = egui::Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0));
+    // The glass on the leading side: the right when mirrored.
+    let mirrored = widgets::mirrored();
+    widgets::icon_at(ui, pos2(widgets::lead_x(rect, 18.0), rect.center().y), theme::icon::SEARCH, 15.0, theme::text_dim());
+    let inner = if mirrored {
+        egui::Rect::from_min_max(pos2(rect.left() + 12.0, rect.top() + 3.0), pos2(rect.right() - 34.0, rect.bottom() - 3.0))
+    } else {
+        egui::Rect::from_min_max(pos2(rect.left() + 34.0, rect.top() + 3.0), pos2(rect.right() - 12.0, rect.bottom() - 3.0))
+    };
     let edit = ui.put(
         inner,
         egui::TextEdit::singleline(query)
             .hint_text(egui::RichText::new(crate::tr!("dialog-search-playlists")).color(theme::text_faint()))
             .font(theme::regular(14.0))
             .frame(egui::Frame::NONE)
-            .align(egui::Align2::LEFT_CENTER)
+            .align(if mirrored { egui::Align2::RIGHT_CENTER } else { egui::Align2::LEFT_CENTER })
             .desired_width(inner.width()),
     );
     if ui.memory(|m| m.focused().is_none()) {
@@ -551,7 +597,9 @@ pub(super) fn text_field(ui: &mut Ui, label: &str, text: &mut String, multiline:
     // Painted first, so the text box draws over it.
     let bg = ui.painter().add(egui::Shape::Noop);
     let inner = rect.shrink2(vec2(14.0, if multiline { 10.0 } else { 4.0 }));
-    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER) };
+    let lead = if widgets::mirrored() { egui::Align::RIGHT } else { egui::Align::LEFT };
+    let edit = if multiline { egui::TextEdit::multiline(text).desired_rows(4) } else { egui::TextEdit::singleline(text).align(egui::Align2([lead, egui::Align::Center])) };
+    let edit = if multiline && widgets::mirrored() { edit.align(egui::Align2::RIGHT_TOP) } else { edit };
     let resp = ui.put(
         inner,
         edit.hint_text(egui::RichText::new(hint).color(theme::text_faint())).font(theme::regular(14.0)).frame(egui::Frame::NONE).desired_width(inner.width()),
@@ -570,9 +618,12 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
     let (track, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
     ui.painter().rect_filled(track, theme::corner(10.0), theme::glass(0.08));
     let options = [("PRIVATE", crate::tr!("dialog-private")), ("UNLISTED", crate::tr!("dialog-unlisted")), ("PUBLIC", crate::tr!("dialog-public"))];
-    let w = (track.width() - 6.0) / options.len() as f32;
+    let options_n = options.len();
+    let w = (track.width() - 6.0) / options_n as f32;
     for (i, (value, label)) in options.into_iter().enumerate() {
-        let r = egui::Rect::from_min_size(track.min + vec2(3.0 + w * i as f32, 3.0), vec2(w, track.height() - 6.0));
+        // From the right when mirrored: Private first there.
+        let at = if widgets::mirrored() { options_n - 1 - i } else { i };
+        let r = egui::Rect::from_min_size(track.min + vec2(3.0 + w * at as f32, 3.0), vec2(w, track.height() - 6.0));
         let resp = widgets::named(ui.interact(r, ui.scope_id().with(("privacy", value)), Sense::click()), label).on_hover_cursor(egui::CursorIcon::PointingHand);
         let on = privacy.as_deref() == Some(value);
         let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), on, 0.15);
@@ -580,14 +631,15 @@ fn privacy_picker(ui: &mut Ui, privacy: &mut Option<String>) {
         let fill = theme::lerp_color(theme::glass(0.06 * h), theme::text(), s);
         if fill.a() > 0 { ui.painter().rect_filled(r, theme::corner(8.0), fill); }
         let color = theme::lerp_color(theme::with_alpha(theme::text(), 0.7 + 0.3 * h), theme::on_text(), s);
-        ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, label, theme::semibold(13.0), color);
+        let g = widgets::galley(ui, label, theme::semibold(13.0), color, r.width());
+        ui.painter().galley(r.center() - g.size() / 2.0, g, color);
         if resp.clicked() {
             *privacy = if on { None } else { Some(value.to_owned()) };
         }
     }
     if privacy.is_none() {
         ui.add_space(8.0);
-        ui.label(egui::RichText::new(crate::tr!("dialog-visibility-prompt")).font(theme::regular(12.5)).color(theme::text_faint()));
+        paragraph(ui, crate::tr!("dialog-visibility-prompt"), theme::regular(12.5), theme::text_faint());
     }
 }
 
@@ -607,10 +659,11 @@ pub(super) fn duplicates_body(playlist: &str, duplicates: &[String]) -> String {
 fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: bool, accent: Color32) -> (bool, bool, bool) {
     use egui::{Sense, vec2};
     let (mut ok, mut middle_clicked, mut cancel) = (false, false, false);
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+    ui.with_layout(buttons_layout(), |ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
         let fg = theme::on_fill(accent);
-        let g = ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg);
+        // In reading order when mirrored.
+        let g = if widgets::mirrored() { widgets::galley(ui, primary, theme::semibold(14.0), fg, f32::INFINITY) } else { ui.painter().layout_no_wrap(primary.to_owned(), theme::semibold(14.0), fg) };
         let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 40.0, 38.0), if enabled { Sense::click() } else { Sense::hover() });
         let resp = widgets::named(resp, primary);
         let resp = if enabled { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp };
@@ -632,7 +685,11 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
     // All of it is read-only, so it can be selected and copied: names are hard to type.
     ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
-        ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
+        if widgets::mirrored() {
+            widgets::note(ui, text, font, color);
+        } else {
+            ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
+        }
     };
     line(ui, &track.title, theme::semibold(15.0), theme::text());
     ui.add_space(2.0);
@@ -671,7 +728,7 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
 fn description_dialog(ui: &mut Ui, text: &str) -> bool {
     let tall = (ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0);
     egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+        paragraph(ui, text, theme::regular(14.0), theme::text_dim());
     });
     ui.add_space(22.0);
     done_button(ui)
@@ -679,7 +736,7 @@ fn description_dialog(ui: &mut Ui, text: &str) -> bool {
 
 /// A lone right-aligned Done for a dialog whose changes apply as they're made.
 fn done_button(ui: &mut Ui) -> bool {
-    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
+    ui.with_layout(buttons_layout(), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
 /// Which playlists the Add to playlist dialog ticks: the ones the songs were added to
@@ -759,7 +816,8 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     let resp = widgets::named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     if h > 0.0 { ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.08 * h)); }
-    let art = egui::Rect::from_center_size(pos2(rect.left() + 28.0, rect.center().y), vec2(40.0, 40.0));
+    // Laid out from the leading side: mirrored, the picture is on the right and the box on the left.
+    let art = egui::Rect::from_center_size(pos2(widgets::lead_x(rect, 28.0), rect.center().y), vec2(40.0, 40.0));
     match (thumbs, glyph) {
         (Some(t), _) => widgets::paint_cover(ui, art, t, theme::corner(6.0), 1.0),
         (None, Some(g)) => {
@@ -768,11 +826,11 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
         }
         _ => {}
     }
-    let x = art.right() + 14.0;
-    let right = match tick {
+    let x = widgets::trail_x(art, -14.0);
+    let end = match tick {
         Some(tick) => {
             let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), matches!(tick, Tick::On | Tick::Stays), 0.15);
-            let b = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
+            let b = egui::Rect::from_center_size(pos2(widgets::trail_x(rect, 22.0), rect.center().y), vec2(20.0, 20.0));
             // Faint while YouTube Music is asked which have the song.
             let a = if tick == Tick::Unknown { 0.4 } else { 1.0 };
             let edge = theme::with_alpha(theme::text_dim(), a * (1.0 - on));
@@ -781,11 +839,11 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
                 ui.painter().rect_filled(b, 6.0, theme::with_alpha(theme::text(), on));
                 widgets::icon_at(ui, b.center(), theme::icon::CHECK, 14.0, theme::with_alpha(theme::on_text(), on));
             }
-            b.left() - 12.0
+            widgets::lead_x(b, -12.0)
         }
-        None => rect.right() - 10.0,
+        None => widgets::trail_x(rect, 10.0),
     };
-    widgets::text_at(ui, pos2(x, rect.center().y - 9.0), label, theme::semibold(14.0), theme::text(), right - x);
+    widgets::text_from(ui, x, rect.center().y - 9.0, label, theme::semibold(14.0), theme::text(), (end - x).abs());
     resp.clicked()
 }
 
@@ -802,12 +860,14 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
         ui.set_width(440.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(crate::tr!("settings-download")).font(theme::bold(22.0)).color(theme::text()));
-            ui.add_space(18.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
-            ui.add_space(22.0);
-            let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
-            (ok, cancel)
+            from_lead(ui, |ui| {
+                ui_label(ui, crate::tr!("settings-download"), theme::bold(22.0), theme::text());
+                ui.add_space(18.0);
+                paragraph(ui, &body, theme::regular(14.0), theme::text_dim());
+                ui.add_space(22.0);
+                let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
+                (ok, cancel)
+            })
         }).inner
     });
     let (ok, cancel) = modal.inner;
@@ -829,14 +889,15 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
         ui.set_width(400.0_f32.min(ctx.content_rect().width() - 48.0));
         egui::Frame::new().inner_margin(egui::Margin { left: 26, right: 26, top: 24, bottom: 22 }).show(ui, |ui| {
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-            ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
+            from_lead(ui, |ui| {
+            ui_label(ui, heading, theme::bold(22.0), theme::text());
             ui.add_space(10.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+            paragraph(ui, body, theme::regular(14.0), theme::text_dim());
             ui.add_space(22.0);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.with_layout(buttons_layout(), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
                 // Destructive action in red, white text.
-                let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::WHITE);
+                let g = if widgets::mirrored() { widgets::galley(ui, label, theme::semibold(14.0), Color32::WHITE, f32::INFINITY) } else { ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), Color32::WHITE) };
                 let (rect, resp) = ui.allocate_exact_size(egui::vec2(g.size().x + 40.0, 38.0), egui::Sense::click());
                 let resp = widgets::named(resp, name).on_hover_cursor(egui::CursorIcon::PointingHand);
                 let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -848,6 +909,7 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
                 if widgets::pill(ui, crate::tr!("ui-cancel"), None, false).clicked() {
                     answer = Some(false);
                 }
+            });
             });
         });
     });

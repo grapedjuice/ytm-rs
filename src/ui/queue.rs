@@ -2,6 +2,7 @@
 //! playlist still coming in. Only the state: the app starts the songs these pick, prefetches,
 //! and asks for radio.
 
+use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::jam::QueueEntry as JamEntry;
@@ -134,6 +135,9 @@ pub struct Queue {
     pub hide_explicit: bool,
     /// Smart shuffle's songs mixed in since shuffle went on (see `mix_in`).
     mixed: std::collections::HashSet<String>,
+    /// Playback can start on the audio thread just before the UI skips to another song.
+    pending_plays: BTreeMap<u64, String>,
+    played: HashSet<String>,
 }
 
 /// Smart shuffle mixes one song in after every this many.
@@ -164,7 +168,7 @@ const SAVED_AFTER: usize = 150;
 
 impl Queue {
     pub fn new(repeat: Repeat) -> Self {
-        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default() }
+        Self { entries: Vec::new(), elsewhere: Default::default(), index: None, repeat, unshuffled: None, fill: None, hide_explicit: false, mixed: Default::default(), pending_plays: Default::default(), played: Default::default() }
     }
 
     pub fn shuffled(&self) -> bool {
@@ -217,6 +221,7 @@ impl Queue {
         self.fill = fill;
         self.index = Some(start.min(entries.len() - 1));
         self.entries = entries;
+        self.reset_play_history();
         self.elsewhere.clear();
         self.unshuffled = None;
         self.mixed.clear();
@@ -240,6 +245,7 @@ impl Queue {
         let cur = self.current_entry()?.clone();
         let track = cur.track.clone();
         self.entries = vec![cur];
+        self.reset_play_history();
         self.index = Some(0);
         self.elsewhere.clear();
         self.unshuffled = None;
@@ -266,6 +272,7 @@ impl Queue {
     /// `unshuffled`: shuffled, the order to go back to (see `saved_order`).
     pub fn adopt(&mut self, tracks: Vec<Track>, index: usize, unshuffled: Option<Vec<String>>) {
         self.entries = tracks.into_iter().map(Entry::from).collect();
+        self.reset_play_history();
         self.elsewhere.clear();
         self.index = Some(index);
         self.fill = None;
@@ -342,10 +349,33 @@ impl Queue {
         }
     }
 
-    /// Shuffle on: the song playing first, then all the others shuffled, those already
-    /// played too (and what of a playlist is still coming in, as it comes). Off: the songs
-    /// back in the order they had, going on from the song playing (see `unshuffle`).
+    fn reset_play_history(&mut self) {
+        self.pending_plays.clear();
+        self.played.clear();
+    }
+
+    pub fn expect_playback(&mut self, generation: u64) {
+        if let Some(track) = self.current() {
+            self.pending_plays.insert(generation, track.id.clone());
+        }
+    }
+
+    pub fn confirm_playback(&mut self, generation: u64) {
+        if let Some(id) = self.pending_plays.remove(&generation) {
+            self.played.insert(id);
+        }
+        // The engine cannot start an older request after this confirmation.
+        self.pending_plays.retain(|&g, _| g > generation);
+    }
+
+    /// The original mode starts a new shuffled run with the current song.
     pub fn toggle_shuffle(&mut self) {
+        self.toggle_shuffle_with_history(false);
+    }
+
+    /// On, optionally keep previously started songs behind the playback cursor.
+    /// Off, go on from the current song in the original order (see `unshuffle`).
+    pub fn toggle_shuffle_with_history(&mut self, unplayed_only: bool) {
         if let Some(order) = self.unshuffled.take() {
             self.drop_mixed();
             return self.unshuffle(&order);
@@ -361,7 +391,17 @@ impl Queue {
             self.entries[..=c].rotate_right(1);
             self.index = Some(0);
         }
-        let (done, rest) = self.entries.split_at_mut(usize::from(cur.is_some()));
+        let mut next = usize::from(cur.is_some());
+        if unplayed_only && cur.is_some() {
+            let (mut history, mut upcoming): (Vec<_>, Vec<_>) = self.entries.drain(1..)
+                .partition(|entry| self.played.contains(&entry.track.id));
+            self.index = Some(history.len());
+            next += history.len();
+            history.append(&mut self.entries);
+            history.append(&mut upcoming);
+            self.entries = history;
+        }
+        let (done, rest) = self.entries.split_at_mut(next);
         super::shuffle(rest, done, |e| &e.track);
     }
 
@@ -1247,6 +1287,53 @@ mod tests {
 
     fn numbered(n: usize) -> Vec<String> {
         (0..n).map(|i| i.to_string()).collect()
+    }
+
+    #[test]
+    fn album_shuffle_keeps_started_tracks_out_of_the_upcoming_queue() {
+        let songs = numbered(20);
+        let tracks: Vec<&str> = songs.iter().map(String::as_str).collect();
+        let mut q = queue(&tracks, 2, Repeat::Off);
+        q.expect_playback(1);
+        assert!(q.advance());
+        q.expect_playback(2);
+        // The confirmation for a quickly skipped song can arrive after Next.
+        q.confirm_playback(1);
+        q.confirm_playback(2);
+        assert!(q.advance());
+        q.expect_playback(3);
+        q.confirm_playback(3);
+
+        q.toggle_shuffle_with_history(true);
+
+        assert_eq!(q.current().unwrap().id, "4");
+        assert_eq!(&ids(&q)[..=2], ["2", "3", "4"]);
+        let mut upcoming = ids(&q).split_off(3);
+        upcoming.sort_unstable_by_key(|id| id.parse::<usize>().unwrap());
+        assert_eq!(upcoming, [&tracks[..2], &tracks[5..]].concat());
+        assert_eq!(upcoming.len(), 17);
+
+        q.toggle_shuffle_with_history(true);
+        assert_eq!(ids(&q), tracks);
+        assert_eq!(q.current().unwrap().id, "4");
+    }
+
+    #[test]
+    fn album_shuffle_does_not_count_loading_or_a_previous_queue() {
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        q.expect_playback(1);
+        q.confirm_playback(1);
+        assert!(q.replace(vec![track("a"), track("b"), track("c")], 0, None));
+        q.expect_playback(2);
+        assert!(q.advance());
+        q.expect_playback(3);
+        q.confirm_playback(3);
+
+        q.toggle_shuffle_with_history(true);
+
+        assert_eq!(q.index, Some(0));
+        assert_eq!(q.current().unwrap().id, "b");
+        assert!(ids(&q)[1..].contains(&"a"));
     }
 
     #[test]

@@ -82,6 +82,7 @@ pub enum RemoteState {
 }
 
 pub enum AudioEvent {
+    Started { generation: u64 },
     Finished { generation: u64 },
     /// Close enough to the end that the next song should start, to crossfade into it.
     Ending { generation: u64 },
@@ -2056,6 +2057,8 @@ fn run(
                 status.stream_ms.store(s.duration_ms, Ordering::Relaxed);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
+                let _ = events.send(AudioEvent::Started { generation });
+                wake();
             }
             Ok(AudioCmd::QueueNext { after, generation, tempo: next_tempo, song_ms: next_song_ms, shared: s, fallback_duration_ms }) => {
                 let prev_failed = (after == current

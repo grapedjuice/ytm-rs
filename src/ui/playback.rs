@@ -668,6 +668,7 @@ impl App {
         self.ended = false;
         let before = self.generation;
         self.generation = self.alloc_generation();
+        self.queue.expect_playback(self.generation);
         // The same play going on (a download that broke off, a video swapped for its song):
         // Last.fm and ListenBrainz have heard of it, and it may have been scrobbled.
         if !report
@@ -902,6 +903,8 @@ impl App {
             return;
         }
         self.queue.started();
+        self.queue.expect_playback(generation);
+        self.queue.confirm_playback(generation);
         self.left_at_end();
         self.left_from = self.current().map(|t| t.id.clone());
         self.generation = generation;
@@ -1164,7 +1167,8 @@ impl App {
         }
         // An order of the host's own, which By listener would undo.
         self.jam.order = super::jam::Order::Added;
-        self.queue.toggle_shuffle();
+        let unplayed_only = self.shuffle_unplayed_albums && matches!(&self.queue_source, Some(crate::model::Target::Album(_)));
+        self.queue.toggle_shuffle_with_history(unplayed_only);
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.
         if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {

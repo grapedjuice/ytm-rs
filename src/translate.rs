@@ -5,7 +5,7 @@
 //! Results are cached on disk per song, source and target language.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -30,32 +30,46 @@ pub struct Extras {
 pub struct Client {
     http: reqwest::Client,
     dir: PathBuf,
+    simpmusic_unavailable_until: std::sync::Mutex<Option<Instant>>,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        Self { http, dir: data_dir.join("translations"), simpmusic_unavailable_until: Default::default() }
     }
 
     /// Prefer SimpMusic's submitted translation when this source is displayed. The API
     /// is alpha and may refuse non-SimpMusic clients; that simply falls through below.
     pub async fn simpmusic_translation(&self, video_id: &str, target: &str, lines: &[String]) -> Option<Extras> {
         let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| "https://api-lyrics.simpmusic.org".into());
-        self.simpmusic_translation_at(&base, video_id, target, lines).await
+        self.simpmusic_translation_at(&base, video_id, target, lines, Instant::now()).await
     }
 
-    async fn simpmusic_translation_at(&self, base: &str, video_id: &str, target: &str, lines: &[String]) -> Option<Extras> {
+    async fn simpmusic_translation_at(&self, base: &str, video_id: &str, target: &str, lines: &[String], now: Instant) -> Option<Extras> {
+        if translation_backoff_active(*self.simpmusic_unavailable_until.lock().unwrap(), now) {
+            return None;
+        }
         let base = base.trim_end_matches('/');
         let get = |url: String| self.http.get(url)
             .header(reqwest::header::USER_AGENT, concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)"))
             .header(reqwest::header::ACCEPT, "application/json")
             .timeout(Duration::from_secs(8));
         let id = url::form_urlencoded::byte_serialize(video_id.as_bytes()).collect::<String>();
-        let languages: Value = get(format!("{base}/v1/translated/{id}")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        let languages_response = get(format!("{base}/v1/translated/{id}")).send().await.ok()?;
+        if let Some(until) = translation_retry_until(languages_response.status(), now) {
+            *self.simpmusic_unavailable_until.lock().unwrap() = Some(until);
+            return None;
+        }
+        let languages: Value = languages_response.error_for_status().ok()?.json().await.ok()?;
         let language = primary_language(target);
         if !simpmusic_languages(&languages).iter().any(|l| primary_language(l) == language) { return None; }
         let language = url::form_urlencoded::byte_serialize(language.as_bytes()).collect::<String>();
-        let translated: Value = get(format!("{base}/v1/translated/{id}/{language}")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
+        let translated_response = get(format!("{base}/v1/translated/{id}/{language}")).send().await.ok()?;
+        if let Some(until) = translation_retry_until(translated_response.status(), now) {
+            *self.simpmusic_unavailable_until.lock().unwrap() = Some(until);
+            return None;
+        }
+        let translated: Value = translated_response.error_for_status().ok()?.json().await.ok()?;
         let text = simpmusic_translation_text(&translated, target)?;
         let mapped = crate::lyrics::parse_lrc(text, 0);
         let trans = lines.iter().enumerate().map(|(i, _)| mapped.get(i).map(|l| l.text.clone())).collect();
@@ -243,6 +257,15 @@ fn primary_language(language: &str) -> String {
     language.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase()
 }
 
+fn translation_retry_until(status: reqwest::StatusCode, now: Instant) -> Option<Instant> {
+    matches!(status, reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS)
+        .then(|| now + Duration::from_secs(2 * 60))
+}
+
+fn translation_backoff_active(until: Option<Instant>, now: Instant) -> bool {
+    until.is_some_and(|until| until > now)
+}
+
 fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect()
 }
@@ -360,7 +383,7 @@ mod simpmusic_translation_tests {
             (200, r#"{"success":true,"data":{"language":"vi-VN","translatedLyric":"[00:01.00]xin chao"}}"#.into()),
         ]).await;
         let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
-        let extras = client.simpmusic_translation_at(&base, "video", "VI_vn", &["hello".into()]).await.unwrap();
+        let extras = client.simpmusic_translation_at(&base, "video", "VI_vn", &["hello".into()], Instant::now()).await.unwrap();
         assert_eq!(extras.trans, vec![Some("xin chao".into())]);
         let requests = server.await.unwrap();
         assert!(requests[0].starts_with("get /v1/translated/video "));
@@ -371,7 +394,7 @@ mod simpmusic_translation_tests {
     async fn missing_translation_and_endpoint_errors_fall_through() {
         let (base, server) = mock_server(vec![(200, r#"{"data":[]}"#.into())]).await;
         let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
-        assert!(client.simpmusic_translation_at(&base, "video", "fr", &["hello".into()]).await.is_none());
+        assert!(client.simpmusic_translation_at(&base, "video", "fr", &["hello".into()], Instant::now()).await.is_none());
         assert_eq!(server.await.unwrap().len(), 1);
 
         for response in [
@@ -380,8 +403,22 @@ mod simpmusic_translation_tests {
             (200, "invalid-json".into()),
         ] {
             let (base, server) = mock_server(vec![response]).await;
-            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()]).await.is_none());
+            let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], Instant::now()).await.is_none());
             let _ = server.await.unwrap();
+        }
+    }
+
+    #[tokio::test]
+    async fn translation_backoff_prevents_repeated_403_and_429_requests() {
+        for status in [403, 429] {
+            let (base, server) = mock_server(vec![(status, String::new())]).await;
+            let client = Client::new(reqwest::Client::new(), Path::new("unused-simpmusic-test-dir"));
+            let now = Instant::now();
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now).await.is_none());
+            assert!(client.simpmusic_translation_at(&base, "video", "vi", &["hello".into()], now + Duration::from_secs(1)).await.is_none());
+            assert_eq!(server.await.unwrap().len(), 1);
+            assert!(translation_backoff_active(*client.simpmusic_unavailable_until.lock().unwrap(), now));
         }
     }
 }

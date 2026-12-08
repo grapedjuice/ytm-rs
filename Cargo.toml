@@ -90,6 +90,9 @@ realfft = "3.5"
 crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
 
+# Automix (audio/automix/): pure-Rust ONNX inference for local beat and vocal tracking.
+rten = { version = "0.28.0", default-features = false, features = ["onnx_format", "mmap"] }
+
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
 keyring = { version = "3.6.3", features = ["windows-native"] }

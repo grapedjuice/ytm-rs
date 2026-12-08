@@ -164,6 +164,31 @@ pub enum Req {
     Logout,
     /// Whether YouTube Music can be reached now, asked while a page says it can't (#366).
     Reachable,
+    /// Download local ONNX models for Automix into `data_dir/automix`.
+    AutomixModelsDownload,
+    AutomixModelsCancel,
+    AutomixModelsDelete,
+    /// Analyze Track A's tail and Track B's intro locally and plan their DJ transition.
+    PlanAutomix {
+        gen_a: u64,
+        id_a: String,
+        song_of_a: Option<Track>,
+        dur_a_ms: u64,
+        next_id: String,
+        song_of_b: Option<Track>,
+        dur_b_ms: u64,
+    },
+    /// Open and pre-seek Track B to `plan.in_ms` with beat-matched tempo for Automix.
+    StageAutomix {
+        video_id: String,
+        after: u64,
+        generation: u64,
+        song_of: Option<Track>,
+        fallback_duration_ms: u64,
+        plan: crate::audio::automix::planner::MixPlan,
+    },
+    /// The pre-staged Automix track `generation` promoted to active playback.
+    AutomixStarted { video_id: String, generation: u64 },
 }
 
 impl Req {
@@ -224,12 +249,18 @@ impl Req {
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
             Req::Reachable => crate::tr!("settings-network"),
+            Req::AutomixModelsDownload
+            | Req::AutomixModelsCancel
+            | Req::AutomixModelsDelete
+            | Req::PlanAutomix { .. }
+            | Req::StageAutomix { .. }
+            | Req::AutomixStarted { .. } => crate::tr!("settings-automix"),
         }
     }
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::PlanAutomix { .. } | Req::StageAutomix { .. } | Req::AutomixStarted { .. } | Req::AutomixModelsCancel | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
     }
 }
 
@@ -615,6 +646,12 @@ pub enum Resp {
     PlayingAs { generation: u64, listed: String, song: Option<Track> },
     /// A staged gapless track resolved to its song version before transitioning.
     StagedSong { generation: u64, listed: String, song: Track },
+    /// A pre-staged Automix track resolved to its song version before transitioning.
+    StagedAutomixSong { generation: u64, listed: String, song: Track },
+    /// Progress/state change for the optional local Automix models.
+    AutomixModelState(crate::audio::automix::models::ModelState),
+    /// Local beat/vocal transition plan computed for `gen_a -> next_id`.
+    AutomixPlan { gen_a: u64, next_id: String, plan: Option<crate::audio::automix::planner::MixPlan> },
     /// The song `song`'s music video (`None`: it has none, or none was sure).
     MusicVideo { song: String, video: Option<ytm::MusicVideo> },
     LoggedIn(bool),
@@ -1177,6 +1214,9 @@ pub struct Backend {
     /// Albums and playlists being downloaded.
     batch: Arc<std::sync::Mutex<DownloadQueue>>,
     new_playlists: Arc<NewPlaylists>,
+    /// Local ONNX beat/vocal analyzer and tiny window analysis cache for Automix.
+    automix: Arc<crate::audio::automix::AutomixEngine>,
+    automix_dl_cancel: Arc<std::sync::Mutex<Option<Arc<std::sync::atomic::AtomicBool>>>>,
 }
 
 impl Backend {
@@ -1204,8 +1244,9 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default(), automix: Default::default(), automix_dl_cancel: Default::default() };
         backend.keep_signed_in();
+        backend.keep_automix_idle_trim();
         Ok(backend)
     }
 
@@ -1750,6 +1791,39 @@ impl Backend {
                     return Ok(None);
                 }
                 Req::GaplessStarted { video_id, generation } => {
+                    self.gapless_started(video_id, generation);
+                    return Ok(None);
+                }
+                Req::AutomixModelsDownload => {
+                    self.download_automix_models().await;
+                    return Ok(None);
+                }
+                Req::AutomixModelsCancel => {
+                    if let Some(cancel) = self.automix_dl_cancel.lock().unwrap().as_ref() {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    return Ok(None);
+                }
+                Req::AutomixModelsDelete => {
+                    self.automix.unload_now();
+                    if let Some(cancel) = self.automix_dl_cancel.lock().unwrap().as_ref() {
+                        cancel.store(true, Ordering::Release);
+                    }
+                    let dir = self.data_dir.clone();
+                    let _ = tokio::task::spawn_blocking(move || crate::audio::automix::models::delete_models(&dir)).await;
+                    Resp::AutomixModelState(crate::audio::automix::models::ModelState::Missing)
+                }
+                Req::PlanAutomix { gen_a, id_a, song_of_a, dur_a_ms, next_id, song_of_b, dur_b_ms } => {
+                    match self.plan_automix(gen_a, &id_a, song_of_a.as_ref(), dur_a_ms, &next_id, song_of_b.as_ref(), dur_b_ms).await {
+                        Some(r) => r,
+                        None => return Ok(None),
+                    }
+                }
+                Req::StageAutomix { video_id, after, generation, song_of, fallback_duration_ms, plan } => {
+                    self.stage_automix(&video_id, after, generation, song_of.as_ref(), fallback_duration_ms, plan).await?;
+                    return Ok(None);
+                }
+                Req::AutomixStarted { video_id, generation } => {
                     self.gapless_started(video_id, generation);
                     return Ok(None);
                 }
@@ -2528,6 +2602,351 @@ impl Backend {
         if self.is_logged_in() && reports_plays() {
             self.spawn_report_play(video_id, generation);
         }
+    }
+
+    fn keep_automix_idle_trim(&self) {
+        let engine = self.automix.clone();
+        self.rt.spawn(async move {
+            let mut interval = tokio::time::interval(std::time::Duration::from_secs(15));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+            loop {
+                interval.tick().await;
+                engine.unload_if_idle();
+            }
+        });
+    }
+
+    async fn download_automix_models(&self) {
+        use crate::audio::automix::models::{self, ModelState, TOTAL_BYTES};
+        let cancel = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        {
+            let mut slot = self.automix_dl_cancel.lock().unwrap();
+            if slot.as_ref().is_some_and(|c| !c.load(Ordering::Acquire)) {
+                return;
+            }
+            *slot = Some(cancel.clone());
+        }
+        let _ = self.tx.send(Resp::AutomixModelState(ModelState::Downloading {
+            downloaded: 0,
+            total: TOTAL_BYTES,
+        }));
+        self.wake();
+
+        let http = self.http();
+        let dir = self.data_dir.clone();
+        let tx = self.tx.clone();
+        let wake = self.wake.clone();
+        let res = models::download_models(&http, &dir, &cancel, |downloaded, total| {
+            let _ = tx.send(Resp::AutomixModelState(ModelState::Downloading { downloaded, total }));
+            wake();
+        })
+        .await;
+
+        self.automix_dl_cancel.lock().unwrap().take();
+        let state = match res {
+            Ok(()) => ModelState::Ready,
+            Err(e) if e == "canceled" => {
+                if models::ready(&self.data_dir) {
+                    ModelState::Ready
+                } else {
+                    ModelState::Missing
+                }
+            }
+            Err(e) => {
+                log::warn!("automix model download failed: {e}");
+                ModelState::Failed(e)
+            }
+        };
+        let _ = self.tx.send(Resp::AutomixModelState(state));
+        self.wake();
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    async fn plan_automix(
+        &self,
+        gen_a: u64,
+        id_a: &str,
+        song_of_a: Option<&Track>,
+        dur_a_ms: u64,
+        next_id: &str,
+        song_of_b: Option<&Track>,
+        dur_b_ms: u64,
+    ) -> Option<Resp> {
+        use crate::audio::automix::models;
+        if !models::ready(&self.data_dir) {
+            return None;
+        }
+        let still_valid = || {
+            self.audio.status.wanted_gen.load(Ordering::Relaxed) == gen_a
+                && self.audio.status.automix_enabled()
+        };
+        if !still_valid() {
+            return None;
+        }
+
+        let vid_a = self
+            .song_version(id_a, song_of_a, PREFETCH_SONG_WAIT)
+            .await
+            .map_or_else(|| id_a.to_owned(), |s| s.id);
+        let mut shared_a = None;
+        for _ in 0..30 {
+            if !still_valid() {
+                return None;
+            }
+            if let Some(s) = self
+                .current
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(id, s)| *id == vid_a && self.stream_usable(s))
+                .map(|(_, s)| s.clone())
+            {
+                shared_a = Some(s);
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        let shared_a = shared_a?;
+        if shared_a.feed || shared_a.segments.is_some() {
+            return Some(Resp::AutomixPlan { gen_a, next_id: next_id.to_owned(), plan: None });
+        }
+
+        // Wait until Track A finishes downloading cleanly (bounded so slow streams don't linger).
+        let wait_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(90);
+        while !shared_a.is_complete() {
+            if !still_valid() || shared_a.error().is_some() || tokio::time::Instant::now() >= wait_deadline {
+                return Some(Resp::AutomixPlan { gen_a, next_id: next_id.to_owned(), plan: None });
+            }
+            tokio::select! {
+                _ = shared_a.finished() => {}
+                _ = tokio::time::sleep(std::time::Duration::from_millis(250)) => {}
+            }
+        }
+        if !still_valid() || shared_a.error().is_some() {
+            return None;
+        }
+
+        let vid_b = self
+            .song_version(next_id, song_of_b, PREFETCH_SONG_WAIT)
+            .await
+            .map_or_else(|| next_id.to_owned(), |s| s.id);
+        let mut shared_b = if vid_b == vid_a {
+            Some(shared_a.clone())
+        } else {
+            self.prefetched
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(id, s)| *id == vid_b && self.stream_usable(s))
+                .map(|(_, s)| s.clone())
+        };
+        if shared_b.is_none() {
+            // Brief wait in case concurrent `Req::Prefetch` is just finishing opening Track B.
+            for _ in 0..15 {
+                if !still_valid() {
+                    return None;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                if let Some(s) = self
+                    .prefetched
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .filter(|(id, s)| *id == vid_b && self.stream_usable(s))
+                    .map(|(_, s)| s.clone())
+                {
+                    shared_b = Some(s);
+                    break;
+                }
+            }
+        }
+        if shared_b.is_none()
+            && still_valid()
+            && let Ok(s) = self.open_stream(&vid_b, true).await
+        {
+            if still_valid() {
+                let mut slot = self.prefetched.lock().unwrap();
+                if slot.is_none() {
+                    *slot = Some((vid_b.clone(), s.clone()));
+                    shared_b = Some(s);
+                } else if let Some((id, existing)) = slot.as_ref()
+                    && id == &vid_b
+                    && self.stream_usable(existing)
+                {
+                    s.cancel();
+                    shared_b = Some(existing.clone());
+                } else {
+                    s.cancel();
+                }
+            } else {
+                s.cancel();
+            }
+        }
+        let shared_b = match shared_b {
+            Some(s) if !s.feed && s.segments.is_none() && self.stream_usable(&s) => s,
+            _ => return Some(Resp::AutomixPlan { gen_a, next_id: next_id.to_owned(), plan: None }),
+        };
+
+        let engine = self.automix.clone();
+        let data_dir = self.data_dir.clone();
+        let dur_a = std::time::Duration::from_millis(if shared_a.duration_ms > 0 { shared_a.duration_ms } else { dur_a_ms });
+        let dur_b = std::time::Duration::from_millis(if shared_b.duration_ms > 0 { shared_b.duration_ms } else { dur_b_ms });
+        let va = vid_a.clone();
+        let vb = vid_b.clone();
+        let plan = tokio::task::spawn_blocking(move || {
+            engine.plan_pair(&data_dir, &va, shared_a, dur_a, &vb, shared_b, dur_b)
+        })
+        .await
+        .ok()
+        .flatten();
+        if !still_valid() {
+            return None;
+        }
+        Some(Resp::AutomixPlan {
+            gen_a,
+            next_id: next_id.to_owned(),
+            plan,
+        })
+    }
+
+    async fn stage_automix(
+        &self,
+        listed: &str,
+        after: u64,
+        generation: u64,
+        song_of: Option<&Track>,
+        fallback_duration_ms: u64,
+        mut plan: crate::audio::automix::planner::MixPlan,
+    ) -> anyhow::Result<()> {
+        let still_staged = || {
+            self.audio.status.wanted_gen.load(Ordering::Relaxed) == after
+                && self.audio.status.automix_staged_gen.load(Ordering::Acquire) == generation
+        };
+        if !still_staged() {
+            return Ok(());
+        }
+        let mut song = self.song_version(listed, song_of, PREFETCH_SONG_WAIT).await;
+        if !still_staged() {
+            return Ok(());
+        }
+        let mut video_id = song.as_ref().map_or(listed, |s| s.id.as_str()).to_owned();
+        let buffered = {
+            let mut slot = self.prefetched.lock().unwrap();
+            slot.as_ref()
+                .is_some_and(|(id, s)| *id == video_id && self.stream_usable(s))
+                .then(|| slot.take().unwrap().1)
+        }
+        .or_else(|| {
+            self.current
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(id, s)| *id == video_id && s.is_complete())
+                .map(|(_, s)| s.clone())
+        })
+        .or_else(|| {
+            self.staged
+                .lock()
+                .unwrap()
+                .as_ref()
+                .filter(|(_, id, s)| *id == video_id && self.stream_usable(s))
+                .map(|(_, _, s)| s.clone())
+        });
+        let shared = match buffered {
+            Some(s) => s,
+            None => match self.open_stream(&video_id, false).await {
+                Ok(s) => s,
+                Err(e) if song.is_some() => {
+                    log::warn!("stage automix: {listed}'s song {video_id} failed ({e:#}); falling back to music video");
+                    (song, video_id) = (None, listed.to_owned());
+                    self.open_stream(listed, false).await?
+                }
+                Err(e) => return Err(e),
+            },
+        };
+        if !still_staged() {
+            self.cancel_if_not_current(&shared);
+            return Ok(());
+        }
+        if let Some(song) = song {
+            let _ = self.tx.send(Resp::StagedAutomixSong {
+                generation,
+                listed: listed.to_owned(),
+                song,
+            });
+            (self.wake)();
+        }
+        if let Some((_, _, old)) = self.staged.lock().unwrap().replace((generation, video_id, shared.clone()))
+            && !Arc::ptr_eq(&old, &shared)
+        {
+            self.cancel_if_not_current(&old);
+        }
+        let (this, shared2) = (self.clone(), shared.clone());
+        tokio::task::spawn_blocking(move || {
+            let valid = || {
+                this.audio.status.wanted_gen.load(Ordering::Relaxed) == after
+                    && this.audio.status.automix_staged_gen.load(Ordering::Acquire) == generation
+            };
+            let drop_if_stale = || {
+                let mut slot = this.staged.lock().unwrap();
+                if slot.as_ref().is_some_and(|(g, _, _)| *g == generation) {
+                    slot.take();
+                }
+                drop(slot);
+                this.cancel_if_not_current(&shared2);
+            };
+            let mut seek_at = if plan.in_ms >= 250 {
+                std::time::Duration::from_millis(plan.in_ms)
+            } else {
+                std::time::Duration::ZERO
+            };
+            let seekable = !seek_at.is_zero();
+            match stream::decoder(shared, seekable) {
+                Ok(mut decoder) => {
+                    if !valid() {
+                        drop_if_stale();
+                        return;
+                    }
+                    if seekable && rodio::Source::try_seek(&mut decoder, seek_at).is_err() {
+                        log::debug!("stage automix gen {generation}: seek to {seek_at:?} failed; starting at 0");
+                        seek_at = std::time::Duration::ZERO;
+                        plan.in_ms = 0;
+                    }
+                    let song_ms = Arc::new(std::sync::atomic::AtomicU64::new(0));
+                    let trim = Arc::new(std::sync::atomic::AtomicU32::new(plan.b_start_speed.to_bits()));
+                    let tempo = Box::new(crate::audio::tempo::Tempo::with_trim(
+                        decoder,
+                        this.audio.status.speed_arc(),
+                        trim.clone(),
+                        seek_at,
+                        song_ms.clone(),
+                    ));
+                    if seek_at.is_zero() {
+                        shared2.warm_head(std::time::Duration::from_secs(1));
+                    }
+                    if valid() {
+                        this.audio.send(AudioCmd::StageAutomix {
+                            after,
+                            generation,
+                            tempo,
+                            trim,
+                            song_ms,
+                            shared: shared2,
+                            at: seek_at,
+                            fallback_duration_ms,
+                            plan,
+                        });
+                    } else {
+                        drop_if_stale();
+                    }
+                }
+                Err(e) => {
+                    log::debug!("stage automix gen {generation}: decoder failed ({e:#})");
+                    drop_if_stale();
+                }
+            }
+        });
+        Ok(())
     }
 
     fn clear_staged(&self) {

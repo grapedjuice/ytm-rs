@@ -2639,10 +2639,11 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        // Off (and shown off) while crossfade is on: songs overlap rather than chaining end to end.
-        ui.add_enabled_ui(!app.crossfade, |ui| {
+        // Off (and shown off) while crossfade or Automix is active.
+        let automix_on = app.automix_active();
+        ui.add_enabled_ui(!app.crossfade && !automix_on, |ui| {
             setting_row(ui, tr!("settings-gapless-playback"), Some(tr!("settings-gapless-playback-desc")), |ui| {
-                let mut on = !app.crossfade && app.gapless;
+                let mut on = !app.crossfade && !automix_on && app.gapless;
                 if toggle(ui, &mut on, tr!("settings-gapless-playback")).changed() {
                     app.gapless = on;
                     app.set_gapless();
@@ -2650,36 +2651,86 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        setting_row(ui, tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), |ui| {
-            if toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed() {
-                app.set_crossfade();
-            }
-        });
-        if app.crossfade {
-            divider(ui);
-            setting_row_wide(ui, tr!("settings-crossfade-length"), None, SLIDER_W, |ui| {
-                if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
+        ui.add_enabled_ui(!automix_on, |ui| {
+            setting_row(ui, tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), |ui| {
+                if toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed() {
                     app.set_crossfade();
                 }
             });
-            divider(ui);
-            let title = tr!("settings-crossfade-style");
-            setting_row(ui, title, Some(tr!("settings-crossfade-style-desc")), |ui| {
-                let btn = dropdown_button(ui, app.crossfade_style.label(), 160.0, title);
-                widgets::menu_popup(&btn).show(|ui| {
-                    widgets::menu_body(ui, 160.0);
-                    for style in crate::audio::CrossfadeStyle::ALL {
-                        if option_row(ui, style.label(), style == app.crossfade_style).clicked() {
-                            app.crossfade_style = style;
-                            app.audio.set_crossfade_style(style);
-                            ui.close();
-                        }
+            if app.crossfade {
+                divider(ui);
+                setting_row_wide(ui, tr!("settings-crossfade-length"), None, SLIDER_W, |ui| {
+                    if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
+                        app.set_crossfade();
                     }
                 });
-            });
+                divider(ui);
+                let title = tr!("settings-crossfade-style");
+                setting_row(ui, title, Some(tr!("settings-crossfade-style-desc")), |ui| {
+                    let btn = dropdown_button(ui, app.crossfade_style.label(), 160.0, title);
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 160.0);
+                        for style in crate::audio::CrossfadeStyle::ALL {
+                            if option_row(ui, style.label(), style == app.crossfade_style).clicked() {
+                                app.crossfade_style = style;
+                                app.audio.set_crossfade_style(style);
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                divider(ui);
+                setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
+                    toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
+                });
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-automix"), Some(tr!("settings-automix-desc")), |ui| {
+            if toggle(ui, &mut app.automix, tr!("settings-automix")).changed() {
+                app.set_automix();
+            }
+        });
+        if app.automix || !matches!(app.automix_model_state, crate::audio::automix::models::ModelState::Missing) {
+            use crate::audio::automix::models::{ModelState, TOTAL_BYTES};
             divider(ui);
-            setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
-                toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
+            let total_mb = (TOTAL_BYTES as f64 / (1024.0 * 1024.0)).round() as u64;
+            let state = app.automix_model_state.clone();
+            let desc = match &state {
+                ModelState::Missing => tr!("settings-automix-models-missing", mb = total_mb),
+                ModelState::Downloading { downloaded, total } => {
+                    let done_mb = (*downloaded as f64 / (1024.0 * 1024.0)).round() as u64;
+                    let tot_mb = ((*total).max(TOTAL_BYTES) as f64 / (1024.0 * 1024.0)).round() as u64;
+                    tr!("settings-automix-models-downloading", done = done_mb, total = tot_mb)
+                }
+                ModelState::Ready => tr!("settings-automix-models-ready", mb = total_mb),
+                ModelState::Failed(err) => tr!("settings-automix-models-failed", error = err.as_str()),
+            };
+            setting_row(ui, tr!("settings-automix-models"), Some(&desc), |ui| match &state {
+                ModelState::Missing => {
+                    if pill(ui, tr!("settings-automix-download"), Some(icon::DOWNLOAD), true).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixModelsDownload);
+                    }
+                }
+                ModelState::Downloading { .. } => {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        widgets::loader(ui);
+                        if pill(ui, tr!("settings-automix-cancel"), Some(icon::X), false).clicked() {
+                            app.backend.request(crate::backend::Req::AutomixModelsCancel);
+                        }
+                    });
+                }
+                ModelState::Ready => {
+                    if pill(ui, tr!("settings-automix-remove"), Some(icon::TRASH_2), false).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixModelsDelete);
+                    }
+                }
+                ModelState::Failed(_) => {
+                    if pill(ui, tr!("settings-automix-retry"), Some(icon::DOWNLOAD), true).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixModelsDownload);
+                    }
+                }
             });
         }
         divider(ui);
@@ -5328,5 +5379,24 @@ mod eq_preset_tests {
         for (name, _) in &crate::audio::eq::PRESETS {
             assert!(super::eq_preset_message(name).is_some(), "{name}");
         }
+    }
+
+    #[test]
+    fn automix_settings_messages_resolve() {
+        for key in [
+            crate::tr!("settings-automix"),
+            crate::tr!("settings-automix-desc"),
+            crate::tr!("settings-automix-models"),
+            crate::tr!("settings-automix-download"),
+            crate::tr!("settings-automix-cancel"),
+            crate::tr!("settings-automix-remove"),
+            crate::tr!("settings-automix-retry"),
+        ] {
+            assert!(!key.is_empty());
+        }
+        assert!(!crate::tr!("settings-automix-models-missing", mb = 44u64).is_empty());
+        assert!(!crate::tr!("settings-automix-models-ready", mb = 44u64).is_empty());
+        assert!(!crate::tr!("settings-automix-models-downloading", done = 12u64, total = 44u64).is_empty());
+        assert!(!crate::tr!("settings-automix-models-failed", error = "offline").is_empty());
     }
 }

@@ -17,6 +17,7 @@ use crate::stream::{self, Shared};
 
 pub use crate::stream::TrackDecoder;
 
+pub mod automix;
 pub mod eq;
 pub mod limiter;
 pub mod reverb;
@@ -32,6 +33,22 @@ pub enum AudioCmd {
     QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<TrackDecoder>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
     /// Drop any queued gapless next track that hasn't started yet (queue/settings changed).
     ClearNext,
+    /// Arm an analyzed Automix transition on `generation` at `plan.out_ms`.
+    ScheduleAutomix { generation: u64, plan: automix::planner::MixPlan },
+    /// Stage the next track pre-sought to `at` (`plan.in_ms`) with beat-matched tempo for Automix.
+    StageAutomix {
+        after: u64,
+        generation: u64,
+        tempo: Box<tempo::Tempo<TrackDecoder>>,
+        trim: Arc<AtomicU32>,
+        song_ms: Arc<AtomicU64>,
+        shared: Arc<Shared>,
+        at: Duration,
+        fallback_duration_ms: u64,
+        plan: automix::planner::MixPlan,
+    },
+    /// Clear any pending Automix schedule or pre-staged Automix player.
+    ClearAutomix,
     /// Internal: the queued gapless track `generation` just started pulling samples.
     GaplessStarted(u64),
     /// A decoder positioned at `at`, replacing the current one; only the latest seek's lands.
@@ -90,6 +107,10 @@ pub enum AudioEvent {
     PrepareNext { generation: u64 },
     /// The staged gapless track `generation` is now playing seamlessly after the previous one.
     GaplessAdvanced { generation: u64 },
+    /// Approaching an Automix transition point: stage the next track at `plan.in_ms`.
+    PrepareAutomix { generation: u64, plan: Box<automix::planner::MixPlan> },
+    /// The pre-staged Automix track `generation` started beat-matched playback seamlessly.
+    AutomixAdvanced { generation: u64, in_ms: u64 },
     /// The song's download failed, so playback stopped at `at` (or a seek to `at`
     /// couldn't be served). Reopening the song there resolves a fresh stream.
     Interrupted { generation: u64, at: Duration, failure: stream::DownloadFailure },
@@ -113,6 +134,8 @@ pub struct AudioStatus {
     pub wanted_gen: AtomicU64,
     /// Generation of the gapless next track currently staged by the UI (0 = none).
     pub staged_gen: AtomicU64,
+    /// Generation of the Automix next track currently being staged (0 = none).
+    pub automix_staged_gen: AtomicU64,
     /// Generation the engine last started, set once its length is in.
     started_gen: AtomicU64,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
@@ -154,6 +177,8 @@ pub struct AudioStatus {
     pub stop_at_end: AtomicBool,
     /// Chain consecutive songs sample-accurately without a gap (Settings â€º Playback).
     gapless: AtomicBool,
+    /// Local beat/vocal analyzed DJ transitions enabled (user opt-in + local models ready).
+    automix: AtomicBool,
     /// Paused, or on the way there: songs fade to silence, and back up when it's cleared
     /// (see `Meter`).
     hushed: AtomicBool,
@@ -194,6 +219,10 @@ impl AudioStatus {
 
     pub fn speed_arc(&self) -> Arc<tempo::Speed> {
         self.speed.clone()
+    }
+
+    pub fn automix_enabled(&self) -> bool {
+        self.automix.load(Ordering::Relaxed)
     }
 
     pub fn position(&self) -> Duration {
@@ -380,6 +409,8 @@ const STYLE_MASK: u32 = CrossfadeStyle::Smooth as u32 | CrossfadeStyle::BassSwap
 /// In a fade-out's length: keep full volume and fade only over its last
 /// `QUICK_FADE_MS`, for a song that's already fading out by itself.
 const HOLD: u32 = 1 << 31;
+/// In `fade_out`: trigger the outgoing track's scheduled Automix DJ transition FX.
+const AUTOMIX_OUT: u32 = 1 << 28;
 
 /// How long pausing fades out, and resuming fades back in, like foobar2000 and Spotify:
 /// short enough not to hold anything up, long enough not to sound cut off.
@@ -432,6 +463,8 @@ struct Meter<S> {
     fade_out: Arc<AtomicU32>,
     seen_out: u32,
     ramp: Option<Ramp>,
+    out_plan: Option<Arc<std::sync::Mutex<Option<automix::planner::MixPlan>>>>,
+    automix_fx: Option<Box<automix::dsp::AutomixFx>>,
     bass: Vec<f32>,
     bass_alpha: f32,
     gate: Option<GaplessGate>,
@@ -462,7 +495,7 @@ impl<S: rodio::Source> Meter<S> {
         let bass_alpha = 1.0 - (-std::f32::consts::TAU * BASS_CUTOFF_HZ / inner.sample_rate().get() as f32).exp();
         let mut m = Self {
             inner, status, norm: Arc::new(AtomicU32::new(1f32.to_bits())), cur_norm: 1.0, norm_alpha: 1.0,
-            fade_out, seen_out: 0, ramp: None, bass, bass_alpha, gate: None, aborted: false,
+            fade_out, seen_out: 0, ramp: None, out_plan: None, automix_fx: None, bass, bass_alpha, gate: None, aborted: false,
             pause, pause_step: 0.0, instant_step: 0.0, seen_silenced, acc: 0.0, n: 0, smooth: 0.0, spectrum: None, tail: None, phase: 0,
         };
         m.pause_step = 1.0 / m.samples(PAUSE_FADE_MS) as f32;
@@ -486,6 +519,22 @@ impl<S: rodio::Source> Meter<S> {
 
     fn with_gate(mut self, gate: GaplessGate) -> Self {
         self.gate = Some(gate);
+        self
+    }
+
+    fn with_out_plan(mut self, plan: Arc<std::sync::Mutex<Option<automix::planner::MixPlan>>>) -> Self {
+        self.out_plan = Some(plan);
+        self
+    }
+
+    fn with_automix_in(mut self, trim: Arc<AtomicU32>, plan: &automix::planner::MixPlan) -> Self {
+        self.ramp = None;
+        self.automix_fx = Some(Box::new(automix::dsp::AutomixFx::incoming(
+            plan,
+            Some(trim),
+            self.inner.sample_rate().get(),
+            self.inner.channels().get(),
+        )));
         self
     }
 
@@ -534,13 +583,25 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         if self.aborted {
             return None;
         }
-        let out = self.fade_out.load(Ordering::Relaxed);
+        let out = self.fade_out.load(Ordering::Acquire);
         if out != self.seen_out {
             self.seen_out = out;
-            let from = self.ramp.map_or(FadeGains { full: 1.0, bass: 1.0 }, Ramp::gains);
-            let len = self.samples(out & !(HOLD | STYLE_MASK));
-            let hold = if out & HOLD != 0 { len.saturating_sub(self.samples(QUICK_FADE_MS)) } else { 0 };
-            self.ramp = Some(Ramp::Out { from, at: 0, len, hold, style: CrossfadeStyle::from_bits(out) });
+            if out & AUTOMIX_OUT != 0
+                && let Some(plan) = self.out_plan.as_ref().and_then(|p| p.lock().unwrap().take())
+            {
+                self.ramp = None;
+                self.automix_fx = Some(Box::new(automix::dsp::AutomixFx::outgoing(
+                    &plan,
+                    self.inner.sample_rate().get(),
+                    self.inner.channels().get(),
+                )));
+            } else {
+                self.automix_fx = None;
+                let from = self.ramp.map_or(FadeGains { full: 1.0, bass: 1.0 }, Ramp::gains);
+                let len = self.samples(out & !(HOLD | STYLE_MASK | AUTOMIX_OUT));
+                let hold = if out & HOLD != 0 { len.saturating_sub(self.samples(QUICK_FADE_MS)) } else { 0 };
+                self.ramp = Some(Ramp::Out { from, at: 0, len, hold, style: CrossfadeStyle::from_bits(out) });
+            }
         }
         if let Some(Ramp::Out { at, len, .. }) = self.ramp
             && at >= len
@@ -556,7 +617,17 @@ impl<S: rodio::Source> Iterator for Meter<S> {
             self.status.active_norm.store(self.cur_norm.to_bits(), Ordering::Relaxed);
         }
         let mut s = self.raw()? * self.cur_norm;
-        if let Some(ramp) = &mut self.ramp {
+        if let Some(fx) = &mut self.automix_fx {
+            let Some(processed) = fx.process(s, self.phase) else {
+                self.aborted = true;
+                self.automix_fx = None;
+                return None;
+            };
+            s = processed;
+            if fx.can_bypass() {
+                self.automix_fx = None;
+            }
+        } else if let Some(ramp) = &mut self.ramp {
             let gain = ramp.gains();
             let mut bass = 0.0;
             let swapping_bass = matches!(ramp, Ramp::In { style: CrossfadeStyle::BassSwap, .. } | Ramp::Out { style: CrossfadeStyle::BassSwap, .. });
@@ -714,6 +785,15 @@ impl AudioHandle {
         }
     }
 
+    /// Enable or disable Automix transition scheduling on the audio thread.
+    pub fn set_automix(&self, on: bool) {
+        self.status.automix.store(on, Ordering::Relaxed);
+        if !on {
+            self.status.automix_staged_gen.store(0, Ordering::Release);
+            self.send(AudioCmd::ClearAutomix);
+        }
+    }
+
     /// Whether the visualizer's bars are measured (Settings â€º Appearance â€º Visualizer).
     pub fn set_spectrum(&self, on: bool) {
         self.status.spectrum_on.store(on, Ordering::Relaxed);
@@ -830,11 +910,26 @@ struct Fading {
     shared: Option<Arc<Shared>>,
     norm: Arc<AtomicU32>,
     out: Arc<AtomicU32>,
+    out_plan: Option<Arc<std::sync::Mutex<Option<automix::planner::MixPlan>>>>,
     /// Still at full volume, waiting for the next song to start (as Morphe does): when
     /// that was asked for, and how much of this song was left then.
     waiting: Option<(Instant, Option<Duration>)>,
     /// It was already fading out by itself (its outro) when the next song was asked for.
     outro: bool,
+}
+
+/// Pre-decoded next song cued to its planned in-point for an upcoming Automix transition.
+struct StagedAutomix {
+    generation: u64,
+    shared: Arc<Shared>,
+    fallback_duration_ms: u64,
+    player: Player,
+    fade_out: Arc<AtomicU32>,
+    fade_plan: Arc<std::sync::Mutex<Option<automix::planner::MixPlan>>>,
+    song_ms: Arc<AtomicU64>,
+    position_start: Duration,
+    norm: Arc<AtomicU32>,
+    plan: automix::planner::MixPlan,
 }
 
 /// A song queued right behind the playing one in `player` for gapless handoff.
@@ -862,6 +957,14 @@ impl Fading {
         let len = crossfade.min(left).max(QUICK_FADE_MS);
         self.out.store(if self.outro && left <= crossfade { len | HOLD } else { len | style as u32 }, Ordering::Relaxed);
         len
+    }
+
+    fn start_automix(&mut self, plan: &automix::planner::MixPlan) {
+        self.waiting = None;
+        if let Some(slot) = &self.out_plan {
+            *slot.lock().unwrap() = Some(plan.clone());
+        }
+        self.out.store(plan.duration_ms.max(QUICK_FADE_MS) | AUTOMIX_OUT, Ordering::Release);
     }
 }
 
@@ -1455,7 +1558,17 @@ fn clear(player: &mut Player, output: &Output) {
 /// Puts `song`, the playing song at another spot (a seek's new decoder), in place of what
 /// `player` has. `heard`: the old spot is still going out, so it crossfades into the new one.
 #[allow(clippy::too_many_arguments)]
-fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, heard: bool) {
+fn put_in<S: rodio::Source + Send + 'static>(
+    player: &mut Player,
+    mixer: &Mixer,
+    fading: &mut Vec<Fading>,
+    fade_out: &mut Arc<AtomicU32>,
+    fade_plan: &mut Arc<std::sync::Mutex<Option<automix::planner::MixPlan>>>,
+    norm: &Arc<AtomicU32>,
+    status: &Arc<AudioStatus>,
+    song: S,
+    heard: bool,
+) {
     let paused = player.is_paused();
     let fade = heard && !paused;
     // The song in before the mixer gets it: the mixer takes the format it starts with.
@@ -1465,7 +1578,12 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
         fresh.pause();
     }
     let old_out = std::mem::replace(fade_out, Arc::new(AtomicU32::new(0)));
-    fresh.append(Meter::new(song, status.clone(), if fade { SEEK_FADE_MS } else { 0 }, fade_out.clone()).with_norm(norm.clone()));
+    let old_plan = std::mem::replace(fade_plan, Arc::new(std::sync::Mutex::new(None)));
+    fresh.append(
+        Meter::new(song, status.clone(), if fade { SEEK_FADE_MS } else { 0 }, fade_out.clone())
+            .with_norm(norm.clone())
+            .with_out_plan(fade_plan.clone()),
+    );
     let old = std::mem::replace(player, fresh);
     mixer.add(out);
     if fade {
@@ -1473,7 +1591,7 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
         // Its own `norm`: a volume change sets a fading song's from its `shared`, none here,
         // which would turn the playing one's normalization off.
         let norm = Arc::new(AtomicU32::new(norm.load(Ordering::Relaxed)));
-        fading.push(Fading { player: old, shared: None, norm, out: old_out, waiting: None, outro: false });
+        fading.push(Fading { player: old, shared: None, norm, out: old_out, out_plan: Some(old_plan), waiting: None, outro: false });
     }
 }
 
@@ -1873,13 +1991,18 @@ fn run(
     }
     let mut player = Player::connect_new(&output.mixer);
     player.set_volume(slider_gain(&status, volume));
-    // The playing source's fade-out and normalization controls (see `Meter`).
+    // The playing source's fade-out, Automix outgoing plan, and normalization controls (see `Meter`).
     let mut fade_out = Arc::new(AtomicU32::new(0));
+    let mut fade_plan = Arc::new(std::sync::Mutex::new(None));
     let mut norm = Arc::new(AtomicU32::new(1f32.to_bits()));
     // Songs fading out under the current one (more than one only for a moment).
     let mut fading: Vec<Fading> = Vec::new();
     // Next song queued right behind the current one in `player` for gapless playback.
     let mut queued: Option<Queued> = None;
+    // Pending Automix schedule for the playing track and pre-staged next player.
+    let mut automix_schedule: Option<(u64, automix::planner::MixPlan)> = None;
+    let mut staged_automix: Option<StagedAutomix> = None;
+    let mut automix_prepare_sent = false;
     // Whether `Ending` (crossfade) or `PrepareNext` (gapless) went out for this generation.
     let mut ending_sent = false;
     let mut prepare_sent = false;
@@ -1915,6 +2038,18 @@ fn run(
         q.cancelled.store(true, Ordering::Release);
         queued.take();
         true
+    };
+    let clear_automix = |schedule: &mut Option<(u64, automix::planner::MixPlan)>, staged: &mut Option<StagedAutomix>, prepare: &mut bool, current_shared: Option<&Arc<Shared>>, drop_schedule: bool| {
+        status.automix_staged_gen.store(0, Ordering::Release);
+        *prepare = false;
+        if drop_schedule {
+            *schedule = None;
+        }
+        if let Some(st) = staged.take()
+            && current_shared.is_none_or(|c| !Arc::ptr_eq(c, &st.shared))
+        {
+            st.shared.cancel();
+        }
     };
     let start_prepared_seek = |s: &Arc<Shared>, is_seekable: bool| -> Prepared {
         let prepared = Prepared::default();
@@ -1968,6 +2103,21 @@ fn run(
             Some(_) => Duration::from_secs(3600),
         };
         let timeout = [pause_at, sleep.map(|t| t.at)].into_iter().flatten().fold(timeout, |t, at| t.min(at.saturating_duration_since(Instant::now())));
+        let timeout = if let Some((sched_gen, plan)) = &automix_schedule
+            && *sched_gen == current
+            && current != 0
+            && !player.is_paused()
+            && staged_automix.is_some()
+        {
+            let pos_ms = status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64;
+            if pos_ms.saturating_add(450) >= plan.out_ms {
+                timeout.min(Duration::from_millis(4))
+            } else {
+                timeout
+            }
+        } else {
+            timeout
+        };
         match rx.recv_timeout(timeout) {
             Ok(AudioCmd::Start { generation, mut decoder, shared: s, at }) => {
                 if generation != status.wanted_gen.load(Ordering::Relaxed) {
@@ -1985,6 +2135,7 @@ fn run(
                     wake();
                 }
                 clear_queued(&mut queued, &mut prepare_sent, true);
+                clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, Some(&s), true);
                 clear(&mut player, &output);
                 // A song asked for while paused plays. What was fading out under the paused
                 // one goes, rather than come back up.
@@ -2029,10 +2180,11 @@ fn run(
                     log::debug!("audio: {style:?} crossfade into generation {generation} over {fade_in} ms, {lead:?} of silence skipped");
                 }
                 fade_out = Arc::new(AtomicU32::new(0));
+                fade_plan = Arc::new(std::sync::Mutex::new(None));
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at + lead;
-                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()).with_out_plan(fade_plan.clone()));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
@@ -2088,6 +2240,67 @@ fn run(
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
                     log::debug!("audio: cleared queued gapless track");
                 }
+            }
+            Ok(AudioCmd::ScheduleAutomix { generation, plan }) => {
+                if generation == current
+                    && current != 0
+                    && status.automix.load(Ordering::Relaxed)
+                    && !status.stop_at_end.load(Ordering::Relaxed)
+                {
+                    clear_queued(&mut queued, &mut prepare_sent, false);
+                    clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, shared.as_ref(), true);
+                    log::debug!(
+                        "audio: scheduled automix for gen {generation} (out {}ms -> in {}ms, dur {}ms, speed {:.3}x)",
+                        plan.out_ms, plan.in_ms, plan.duration_ms, plan.b_start_speed
+                    );
+                    automix_schedule = Some((generation, plan));
+                }
+            }
+            Ok(AudioCmd::StageAutomix { after, generation, tempo: next_tempo, trim, song_ms: next_song_ms, shared: s, at, fallback_duration_ms, plan }) => {
+                let valid = after == current
+                    && current != 0
+                    && status.automix.load(Ordering::Relaxed)
+                    && status.automix_staged_gen.load(Ordering::Acquire) == generation
+                    && !status.stop_at_end.load(Ordering::Relaxed);
+                if !valid {
+                    if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &s)) {
+                        s.cancel();
+                    }
+                    continue;
+                }
+                let gain = norm_gain(&status, Some(&s));
+                let next_fade_out = Arc::new(AtomicU32::new(0));
+                let next_fade_plan = Arc::new(std::sync::Mutex::new(None));
+                let next_norm = Arc::new(AtomicU32::new(gain.to_bits()));
+                let (next_player, out) = Player::new();
+                next_player.pause();
+                let v = bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))) * sleep_vol;
+                next_player.set_volume(v);
+                next_player.append(
+                    Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone())
+                        .with_norm(next_norm.clone())
+                        .with_out_plan(next_fade_plan.clone())
+                        .with_automix_in(trim, &plan),
+                );
+                output.mixer.add(out);
+                clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, shared.as_ref(), false);
+                automix_prepare_sent = true;
+                log::debug!("audio: pre-staged automix generation {generation} behind {after} at {at:?}");
+                staged_automix = Some(StagedAutomix {
+                    generation,
+                    shared: s,
+                    fallback_duration_ms,
+                    player: next_player,
+                    fade_out: next_fade_out,
+                    fade_plan: next_fade_plan,
+                    song_ms: next_song_ms,
+                    position_start: at,
+                    norm: next_norm,
+                    plan,
+                });
+            }
+            Ok(AudioCmd::ClearAutomix) => {
+                clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, shared.as_ref(), true);
             }
             Ok(AudioCmd::GaplessStarted(generation)) => {
                 if !queued.as_ref().is_some_and(|q| q.generation == generation) {
@@ -2157,7 +2370,7 @@ fn run(
                     output.flush();
                 }
                 let heard = output.pulled();
-                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
+                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &mut fade_plan, &norm, &status, song, heard);
                 // Paused, nothing else tells the UI (and the system media controls) where it is now.
                 status.set_position(at.as_millis() as u64);
                 wake();
@@ -2238,8 +2451,9 @@ fn run(
                     && !player.empty()
                     && fading.iter().all(|f| f.player.empty()) =>
             {
-                // Cancel any staged gapless track before handing the old player over to fade out.
+                // Cancel any staged gapless or Automix track before handing the old player over to fade out.
                 clear_queued(&mut queued, &mut prepare_sent, true);
+                clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, shared.as_ref(), true);
                 // Keeps playing at full volume until the next song starts (see `Start`).
                 // Left: of its music, in real time, at the speed it's playing.
                 let (pos, known) = (song_pos(&song_ms), tail_known(&tail));
@@ -2248,7 +2462,8 @@ fn run(
                 let outro = known.zip(end).is_some_and(|(t, e)| t.outro(e.saturating_sub(pos)));
                 log::debug!("audio: handing off from generation {current}, {left:?} left (ends {known:?}, in its outro: {outro})");
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
-                fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro });
+                fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), out_plan: Some(fade_plan.clone()), waiting: Some((Instant::now(), left)), outro });
+                fade_plan = Arc::new(std::sync::Mutex::new(None));
                 current = 0;
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
@@ -2256,6 +2471,7 @@ fn run(
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
                 clear_queued(&mut queued, &mut prepare_sent, true);
+                clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, shared.as_ref(), true);
                 let cast = match &output.remote {
                     Some(destination::Stream::Chromecast(cast)) => Some(cast),
                     _ => None,
@@ -2284,7 +2500,7 @@ fn run(
                     if current != 0 && !player.is_paused() && !player.empty() {
                         fade_out.store(QUICK_FADE_MS, Ordering::Relaxed);
                         let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
-                        fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: None, outro: false });
+                        fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), out_plan: None, waiting: None, outro: false });
                     } else {
                         clear(&mut player, &output);
                     }
@@ -2314,6 +2530,9 @@ fn run(
                 // Silence before the seek isn't silence after it (a hidden track's start).
                 quiet_from = None;
                 clear_queued(&mut queued, &mut prepare_sent, false);
+                if automix_schedule.as_ref().is_some_and(|(_, p)| pos.as_millis() as u64 + 1500 >= p.out_ms) {
+                    clear_automix(&mut automix_schedule, &mut staged_automix, &mut automix_prepare_sent, shared.as_ref(), true);
+                }
                 // Back from the end (an A-B loop going round, say): the crossfade into the
                 // next song is due again when it gets there.
                 ending_sent = false;
@@ -2602,6 +2821,101 @@ fn run(
                 pos
             };
             status.set_position(published.as_millis() as u64);
+
+            // Automix pre-staging and sample-timed DJ handoff.
+            let mut automix_blocks_fallback = false;
+            if let Some((sched_gen, plan)) = automix_schedule.clone()
+                && sched_gen == current
+                && status.automix.load(Ordering::Relaxed)
+                && !status.hushed.load(Ordering::Relaxed)
+                && !status.stop_at_end.load(Ordering::Relaxed)
+                && !seek_busy.load(Ordering::Acquire)
+            {
+                let cur_ms = published.as_millis() as u64;
+                if !automix_prepare_sent
+                    && staged_automix.is_none()
+                    && cur_ms.saturating_add(12_000) >= plan.out_ms
+                {
+                    automix_prepare_sent = true;
+                    let _ = events.send(AudioEvent::PrepareAutomix {
+                        generation: current,
+                        plan: Box::new(plan.clone()),
+                    });
+                    wake();
+                }
+                if cur_ms >= plan.out_ms && staged_automix.is_some() {
+                    let st = staged_automix.take().unwrap();
+                    automix_schedule = None;
+                    automix_prepare_sent = false;
+                    let _ = status.automix_staged_gen.compare_exchange(
+                        st.generation,
+                        0,
+                        Ordering::AcqRel,
+                        Ordering::Relaxed,
+                    );
+                    if status
+                        .wanted_gen
+                        .compare_exchange(current, st.generation, Ordering::AcqRel, Ordering::Relaxed)
+                        .is_ok()
+                    {
+                        log::debug!("audio: automix switching {current} -> {} at {cur_ms}ms", st.generation);
+                        let old_player = std::mem::replace(&mut player, st.player);
+                        let mut old_fading = Fading {
+                            player: old_player,
+                            shared: shared.replace(st.shared.clone()),
+                            norm: norm.clone(),
+                            out: fade_out.clone(),
+                            out_plan: Some(fade_plan.clone()),
+                            waiting: None,
+                            outro: false,
+                        };
+                        old_fading.start_automix(&st.plan);
+                        fading.push(old_fading);
+                        let v = bar_gain(&status, &output, f32::from_bits(status.volume.load(Ordering::Relaxed))) * sleep_vol;
+                        player.set_volume(v);
+                        player.play();
+
+                        current = st.generation;
+                        fade_out = st.fade_out;
+                        fade_plan = st.fade_plan;
+                        norm = st.norm;
+                        song_ms = st.song_ms;
+                        position_start = st.position_start;
+                        seekable = !st.position_start.is_zero();
+                        prepared_seek = start_prepared_seek(&st.shared, seekable);
+                        quiet_from = None;
+                        tail = None;
+                        ending_sent = false;
+                        prepare_sent = false;
+                        let dur_ms = if st.shared.duration_ms > 0 {
+                            st.shared.duration_ms
+                        } else {
+                            st.fallback_duration_ms
+                        };
+                        status.duration_ms.store(dur_ms, Ordering::Relaxed);
+                        length = status.duration();
+                        show_norm(&status, Some(&st.shared));
+                        status.stream_ms.store(st.shared.duration_ms, Ordering::Relaxed);
+                        status.started_gen.store(st.generation, Ordering::Release);
+                        status.set_position(
+                            status
+                                .playback_position(song_pos(&song_ms), position_start)
+                                .as_millis() as u64,
+                        );
+                        status.playing.store(true, Ordering::Relaxed);
+                        let _ = events.send(AudioEvent::AutomixAdvanced {
+                            generation: st.generation,
+                            in_ms: st.position_start.as_millis() as u64,
+                        });
+                        wake();
+                        continue;
+                    } else if shared.as_ref().is_none_or(|c| !Arc::ptr_eq(c, &st.shared)) {
+                        st.shared.cancel();
+                    }
+                } else if cur_ms < plan.out_ms.saturating_add(1500) || staged_automix.is_some() {
+                    automix_blocks_fallback = true;
+                }
+            }
             // Start the next song early, to crossfade into it, ending where its music
             // does. Not for songs barely longer than the fade, nor while a pause fades out
             // (it'd start the next one playing; and the end can come closer then, once
@@ -2630,6 +2944,7 @@ fn run(
                 });
             }
             if !ending_sent
+                && !automix_blocks_fallback
                 && fades
                 && !status.hushed.load(Ordering::Relaxed)
                 && !status.stop_at_end.load(Ordering::Relaxed)
@@ -2646,6 +2961,7 @@ fn run(
             // Stage the next song's decoder ahead of the end so it chains sample-accurately.
             let stage_before = GAPLESS_STAGE_BEFORE.mul_f32(status.speed());
             if !prepare_sent
+                && !automix_blocks_fallback
                 && queued.is_none()
                 && crossfade.is_zero()
                 && status.gapless.load(Ordering::Relaxed)
@@ -3222,6 +3538,7 @@ mod tests {
             shared: None,
             norm: Arc::new(AtomicU32::new(1f32.to_bits())),
             out: Arc::new(AtomicU32::new(0)),
+            out_plan: None,
             waiting: Some((Instant::now(), Some(Duration::from_secs(left)))),
             outro,
         };
@@ -3583,15 +3900,64 @@ mod tests {
         let mut fade_out = Arc::new(AtomicU32::new(0));
         let mut fading = Vec::new();
         let mut player = Player::connect_new(&mixer);
-        player.append(Meter::new(sine(), status.clone(), 0, fade_out.clone()).with_norm(norm.clone()));
+        let mut fade_plan = Arc::new(std::sync::Mutex::new(None));
+        player.append(Meter::new(sine(), status.clone(), 0, fade_out.clone()).with_norm(norm.clone()).with_out_plan(fade_plan.clone()));
         player.play();
         let mut out: Vec<f32> = source.by_ref().take(48_000).collect();
         let mut later = sine();
         rodio::Source::try_seek(&mut later, Duration::from_millis(213)).unwrap();
-        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &norm, &status, later, true);
+        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &mut fade_plan, &norm, &status, later, true);
         out.extend(source.by_ref().take(9_600));
         assert!(largest_step(&out) < 0.03, "{}", largest_step(&out));
         // The old spot has faded out and is done.
         assert!(fading.iter().all(|f| f.player.empty()));
+    }
+
+    #[test]
+    fn automix_trigger_on_meter_runs_outgoing_and_incoming_dj_mix() {
+        use std::num::NonZero;
+        let status = Arc::new(AudioStatus::default());
+        let plan = automix::planner::MixPlan {
+            out_ms: 10_000,
+            in_ms: 0,
+            duration_ms: 1_000,
+            b_start_speed: 1.04,
+            tempo_ramp_delay_ms: 800,
+            tempo_ramp_ms: 400,
+            bass_handoff_pos: 0.5,
+            a_hpf_hz_end: 360.0,
+            b_lpf_hz_start: 3200.0,
+            beat_matched: true,
+        };
+        let trim = Arc::new(AtomicU32::new(plan.b_start_speed.to_bits()));
+        let out_a = Arc::new(AtomicU32::new(0));
+        let out_plan_a = Arc::new(std::sync::Mutex::new(Some(plan.clone())));
+        let mut outgoing = Meter::new(
+            rodio::buffer::SamplesBuffer::new(NonZero::new(1).unwrap(), NonZero::new(8_000).unwrap(), vec![1.0; 16_000]),
+            status.clone(),
+            0,
+            out_a.clone(),
+        )
+        .with_out_plan(out_plan_a);
+        let mut incoming = Meter::new(
+            rodio::buffer::SamplesBuffer::new(NonZero::new(1).unwrap(), NonZero::new(8_000).unwrap(), vec![1.0; 16_000]),
+            status,
+            0,
+            Arc::new(AtomicU32::new(0)),
+        )
+        .with_automix_in(trim.clone(), &plan);
+
+        assert!((outgoing.next().unwrap() - 1.0).abs() < 1e-4);
+        assert!(incoming.next().unwrap().abs() < 0.05);
+        out_a.store(plan.duration_ms | AUTOMIX_OUT, Ordering::Release);
+        for _ in 0..8_000 {
+            let _ = outgoing.next();
+            let _ = incoming.next();
+        }
+        assert!(outgoing.next().is_none());
+        for _ in 0..4_000 {
+            let _ = incoming.next();
+        }
+        assert!((f32::from_bits(trim.load(Ordering::Relaxed)) - 1.0).abs() < 1e-3);
     }
 }

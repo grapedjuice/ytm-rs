@@ -669,6 +669,10 @@ pub struct App {
     gen_counter: u64,
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
+    /// Next song pre-staged for an upcoming Automix transition.
+    automix_staged: Option<StagedNext>,
+    /// `(generation, id_a, next_id)` already sent to `Req::PlanAutomix` to avoid re-asking every frame.
+    automix_plan_requested: Option<(u64, String, String)>,
     buffering: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
@@ -822,6 +826,9 @@ pub struct App {
     crossfade_style: crate::audio::CrossfadeStyle,
     /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
+    /// Enable Automix DJ transitions (disabled by default; requires downloading local models).
+    automix: bool,
+    automix_model_state: crate::audio::automix::models::ModelState,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
     eq_on: bool,
     eq_gains: crate::audio::eq::Gains,
@@ -1230,6 +1237,8 @@ impl App {
             generation: 0,
             gen_counter: 0,
             staged: None,
+            automix_staged: None,
+            automix_plan_requested: None,
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
@@ -1370,6 +1379,8 @@ impl App {
             handoff: false,
             sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
+            automix: get("automix").is_some_and(|v| v == "1"),
+            automix_model_state: crate::audio::automix::models::ModelState::Missing,
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             crossfade_style: get("crossfade_style").as_deref().map(crate::audio::CrossfadeStyle::from_key).unwrap_or_default(),
             eq_on: get("eq").is_some_and(|v| v == "1"),
@@ -1556,6 +1567,10 @@ impl App {
         app.audio.set_spectrum(app.visualizer);
         app.set_crossfade();
         app.audio.set_crossfade_style(app.crossfade_style);
+        if crate::audio::automix::models::ready(app.backend.data_dir()) {
+            app.automix_model_state = crate::audio::automix::models::ModelState::Ready;
+        }
+        app.set_automix();
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
@@ -1988,6 +2003,7 @@ impl eframe::App for App {
         self.pump(ctx, now);
         self.sync_sleep();
         self.sync_staged();
+        self.sync_automix();
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
@@ -2711,6 +2727,7 @@ impl eframe::App for App {
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
+        storage.set_string("automix", b(self.automix));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));

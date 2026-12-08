@@ -78,6 +78,8 @@ impl App {
                 AudioEvent::Ending { .. } => {}
                 AudioEvent::PrepareNext { generation } => self.stage_next(generation),
                 AudioEvent::GaplessAdvanced { generation } => self.on_gapless_advanced(generation),
+                AudioEvent::PrepareAutomix { generation, plan } => self.stage_automix(generation, *plan),
+                AudioEvent::AutomixAdvanced { generation, in_ms } => self.on_automix_advanced(generation, in_ms),
                 AudioEvent::Interrupted { generation, at, failure } if generation == self.generation => self.recover(at, failure),
                 AudioEvent::Interrupted { .. } => {}
                 AudioEvent::Error(e) => self.toast(e),
@@ -800,6 +802,21 @@ impl App {
                 {
                     staged.song = Some(song);
                 }
+            }
+            Resp::StagedAutomixSong { generation, listed, song } => {
+                if let Some(staged) = &mut self.automix_staged
+                    && staged.generation == generation
+                    && staged.track.id == listed
+                {
+                    staged.song = Some(song);
+                }
+            }
+            Resp::AutomixModelState(state) => {
+                self.automix_model_state = state;
+                self.set_automix();
+            }
+            Resp::AutomixPlan { gen_a, next_id, plan } => {
+                self.on_automix_plan(gen_a, next_id, plan);
             }
             Resp::MusicVideo { song, video } => {
                 self.music_videos.insert(song, video);

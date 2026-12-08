@@ -673,6 +673,7 @@ impl App {
         let from = linked.unwrap_or(at);
         self.queue.started();
         self.clear_staged();
+        self.clear_automix();
         self.resume_at = None;
         self.resume_counts = false;
         self.ended = false;
@@ -808,6 +809,23 @@ impl App {
         self.audio.set_gapless(self.gapless);
     }
 
+    pub(super) fn automix_active(&self) -> bool {
+        self.automix && matches!(self.automix_model_state, crate::audio::automix::models::ModelState::Ready)
+    }
+
+    pub(crate) fn set_automix(&mut self) {
+        let active = self.automix_active();
+        if active {
+            self.clear_staged();
+        } else {
+            self.clear_automix();
+        }
+        self.audio.set_automix(active);
+        if active {
+            self.sync_automix();
+        }
+    }
+
     fn alloc_generation(&mut self) -> u64 {
         self.gen_counter += 1;
         self.gen_counter
@@ -829,7 +847,7 @@ impl App {
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
     pub(super) fn stage_next(&mut self, after: u64) {
-        if after != self.generation || !self.gapless || self.crossfade || self.jam.guest() || !self.audio.status.started(after) {
+        if after != self.generation || !self.gapless || self.crossfade || self.automix_active() || self.jam.guest() || !self.audio.status.started(after) {
             return;
         }
         // A-B repeat goes back before the end: no next song to fetch on every pass.
@@ -854,14 +872,14 @@ impl App {
         }
     }
 
-    /// Every frame: if what plays next no longer matches the staged gapless track, drop it so
-    /// the audio engine won't play the wrong one.
+    /// Every frame: keep gapless staging aligned with what plays next.
     pub(super) fn sync_staged(&mut self) {
         let Some(staged) = &self.staged else { return };
         let repeat_one = self.repeats_one();
         let expected = self.gapless_next(repeat_one);
         let matches = self.gapless
             && !self.crossfade
+            && !self.automix_active()
             && !self.jam.guest()
             && staged.after == self.generation
             && staged.repeat_one == repeat_one
@@ -869,6 +887,118 @@ impl App {
         if !matches {
             self.clear_staged();
         }
+    }
+
+    /// Clear any pending Automix plan, schedule, or pre-staged track.
+    pub(super) fn clear_automix(&mut self) {
+        self.automix_plan_requested = None;
+        if self.automix_staged.take().is_some() {
+            self.audio.status.automix_staged_gen.store(0, Ordering::Release);
+        }
+        self.audio.send(AudioCmd::ClearAutomix);
+    }
+
+    /// Keep local Automix planning and staging synchronized with queue/playback state.
+    pub(super) fn sync_automix(&mut self) {
+        let can_automix = self.automix_active()
+            && !self.jam.guest()
+            && self.sleep != Some(super::Sleep::SongEnd)
+            && self.ab_stretch().is_none();
+        if !can_automix {
+            if self.automix_plan_requested.is_some() || self.automix_staged.is_some() {
+                self.clear_automix();
+            }
+            return;
+        }
+        if let Some(st) = &self.automix_staged {
+            let expected = self.gapless_next(st.repeat_one);
+            let matches = st.after == self.generation
+                && st.repeat_one == self.repeats_one()
+                && expected.is_some_and(|t| t.id == st.track.id && self.wants_song_version(t) == st.want_song);
+            if !matches {
+                self.clear_automix();
+            }
+        }
+        if self.generation == 0 || !self.audio.status.started(self.generation) {
+            return;
+        }
+        let repeat_one = self.repeats_one();
+        let (Some(cur), Some(next)) = (self.current().cloned(), self.gapless_next(repeat_one).cloned()) else {
+            if self.automix_plan_requested.is_some() || self.automix_staged.is_some() {
+                self.clear_automix();
+            }
+            return;
+        };
+        let key = (self.generation, cur.id.clone(), next.id.clone());
+        if self.automix_plan_requested.as_ref() != Some(&key) {
+            self.clear_automix();
+            self.automix_plan_requested = Some(key);
+            let dur_a_ms = cur.duration.map_or(0, |d| d as u64 * 1000);
+            let dur_b_ms = next.duration.map_or(0, |d| d as u64 * 1000);
+            let song_of_a = self.song_of(&cur);
+            let song_of_b = self.song_of(&next);
+            self.backend.request(Req::PlanAutomix {
+                gen_a: self.generation,
+                id_a: cur.id,
+                song_of_a,
+                dur_a_ms,
+                next_id: next.id,
+                song_of_b,
+                dur_b_ms,
+            });
+        }
+    }
+
+    pub(super) fn on_automix_plan(&mut self, gen_a: u64, next_id: String, plan: Option<crate::audio::automix::planner::MixPlan>) {
+        if gen_a != self.generation
+            || !self.automix_active()
+            || self.jam.guest()
+            || self.sleep == Some(super::Sleep::SongEnd)
+            || self.ab_stretch().is_some()
+        {
+            return;
+        }
+        let Some(expected) = self.gapless_next(self.repeats_one()) else { return };
+        if expected.id != next_id {
+            return;
+        }
+        if let Some(plan) = plan {
+            self.audio.send(AudioCmd::ScheduleAutomix { generation: gen_a, plan });
+        }
+    }
+
+    pub(super) fn stage_automix(&mut self, after: u64, plan: crate::audio::automix::planner::MixPlan) {
+        if after != self.generation
+            || !self.automix_active()
+            || self.jam.guest()
+            || self.sleep == Some(super::Sleep::SongEnd)
+            || self.ab_stretch().is_some()
+            || !self.audio.status.started(after)
+        {
+            return;
+        }
+        let repeat_one = self.repeats_one();
+        let Some(track) = self.gapless_next(repeat_one).cloned() else { return };
+        let song_of = self.song_of(&track);
+        let generation = self.alloc_generation();
+        let fallback_duration_ms = track.duration.map_or(0, |d| d as u64 * 1000);
+        self.audio.status.automix_staged_gen.store(generation, Ordering::Release);
+        self.automix_staged = Some(StagedNext {
+            after,
+            generation,
+            repeat_one,
+            want_song: song_of.is_some(),
+            track: track.clone(),
+            song: None,
+        });
+        self.backend.request(Req::StageAutomix {
+            video_id: track.id,
+            after,
+            generation,
+            song_of,
+            fallback_duration_ms,
+            plan,
+        });
     }
 
     /// Stop an already-started gapless track that has no queue slot to advance into.
@@ -888,10 +1018,21 @@ impl App {
     /// advance the queue and refresh UI/media/lyrics without touching the audio player.
     pub(super) fn on_gapless_advanced(&mut self, generation: u64) {
         self.sync_staged();
-        let Some(staged) = self.staged.take().filter(|s| s.generation == generation) else {
-            // `clear_staged` raced with the audio thread's gate: the engine already switched
-            // to `generation` by itself (`wanted_gen == generation`). Catch up as if the
-            // previous song had finished so UI and engine stay on the same generation.
+        let staged = self.staged.take().filter(|s| s.generation == generation);
+        self.finish_staged_advance(staged, generation, 0, false);
+    }
+
+    /// The pre-staged Automix track `generation` transitioned seamlessly at `in_ms`.
+    pub(super) fn on_automix_advanced(&mut self, generation: u64, in_ms: u64) {
+        self.automix_plan_requested = None;
+        let staged = self.automix_staged.take().filter(|s| s.generation == generation);
+        self.finish_staged_advance(staged, generation, in_ms, true);
+    }
+
+    fn finish_staged_advance(&mut self, staged: Option<StagedNext>, generation: u64, in_ms: u64, is_automix: bool) {
+        let Some(staged) = staged else {
+            // `clear_staged` / `clear_automix` raced with the audio thread's switch: catch up
+            // if the engine already advanced to `generation`.
             if self.audio.status.wanted_gen.load(Ordering::Relaxed) == generation {
                 self.left_at_end();
                 let before = self.generation;
@@ -918,7 +1059,6 @@ impl App {
         self.left_at_end();
         self.left_from = self.current().map(|t| t.id.clone());
         self.generation = generation;
-        // The next song starts from the setting, not the switch's choice of the one before.
         self.video_choice = None;
         self.recoveries = 0;
         self.skip_streak = 0;
@@ -928,7 +1068,6 @@ impl App {
         self.buffering = false;
         self.seek_drag = None;
         let track = self.current().cloned().unwrap_or(staged.track);
-        // Gapless is on by default: most songs of a playlist played through start here.
         self.note_list_place(&track.id);
         let shown = match staged.song {
             Some(song) => {
@@ -941,15 +1080,20 @@ impl App {
                 track
             }
         };
-        self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
+        if is_automix {
+            self.backend.request(Req::AutomixStarted { video_id: shown.id.clone(), generation });
+        } else {
+            self.backend.request(Req::GaplessStarted { video_id: shown.id.clone(), generation });
+        }
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
-            m.start(Duration::ZERO);
+            m.start(Duration::from_millis(in_ms));
         }
         self.request_art();
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();
+        self.sync_automix();
     }
 
     /// `t` is explicit while those are hidden: it won't play, and the toast says why.
@@ -1114,6 +1258,7 @@ impl App {
             self.note_where_left();
             self.left_from = None;
             self.clear_staged();
+            self.clear_automix();
             self.generation = self.alloc_generation();
             self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
             self.audio.send(AudioCmd::Stop);

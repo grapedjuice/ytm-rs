@@ -214,6 +214,8 @@ const BLOCK: usize = 1024;
 pub struct Tempo<S> {
     inner: S,
     speed: Arc<Speed>,
+    /// Optional per-track pitch-preserving speed multiplier (f32 bits), e.g. Automix beat match.
+    trim: Option<Arc<AtomicU32>>,
     /// The song's format when it started: one for its whole length.
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
@@ -255,6 +257,7 @@ impl<S: rodio::Source> Tempo<S> {
         let mut t = Self {
             inner,
             speed,
+            trim: None,
             channels,
             rate,
             pos,
@@ -277,6 +280,34 @@ impl<S: rodio::Source> Tempo<S> {
         };
         t.reset(at);
         t
+    }
+
+    /// Build a track speed processor with an additional per-track pitch-preserving trim multiplier.
+    pub fn with_trim(
+        inner: S,
+        speed: Arc<Speed>,
+        trim: Arc<AtomicU32>,
+        at: Duration,
+        pos: Arc<AtomicU64>,
+    ) -> Self {
+        let mut t = Self::new(inner, speed, at, pos);
+        t.trim = Some(trim);
+        t
+    }
+
+    fn effective_stretch(&self) -> f32 {
+        let (stretch, _) = self.speed.stages();
+        match &self.trim {
+            Some(bits) => {
+                let trim = f32::from_bits(bits.load(Ordering::Relaxed));
+                if (trim - 1.0).abs() > 1e-4 {
+                    (stretch * trim.clamp(0.5, 2.0)).clamp(0.5, MAX_SPEED)
+                } else {
+                    stretch
+                }
+            }
+            None => stretch,
+        }
     }
 
     fn ch(&self) -> usize {
@@ -330,7 +361,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The song's next frames, stretched as far as the resampler needs, onto `mid`.
     /// False once the song's over.
     fn stretched(&mut self) -> bool {
-        let (stretch, _) = self.speed.stages();
+        let stretch = self.effective_stretch();
         if stretch != 1.0 {
             return self.stretch_hop(stretch);
         }
@@ -738,6 +769,22 @@ mod tests {
         speed.set_pitch(semitones);
         let pos = Arc::new(AtomicU64::new(0));
         (Tempo::new(src, speed.clone(), Duration::ZERO, pos.clone()), speed, pos)
+    }
+
+    #[test]
+    fn per_track_trim_scales_tempo_preserving_pitch() {
+        let speed = Arc::new(Speed::default());
+        let trim = Arc::new(AtomicU32::new(1.08f32.to_bits()));
+        let n = 48_000 * 3;
+        let mono: Vec<f32> = (0..n).map(|i| (std::f32::consts::TAU * 220.0 * i as f32 / 48_000.0).sin() * 0.5).collect();
+        let src = rodio::buffer::SamplesBuffer::new(std::num::NonZero::new(1).unwrap(), std::num::NonZero::new(48_000).unwrap(), mono);
+        let pos = Arc::new(AtomicU64::new(0));
+        let t = Tempo::with_trim(src, speed, trim.clone(), Duration::ZERO, pos.clone());
+        let out: Vec<f32> = t.collect();
+        // Playing 1.08x faster produces roughly n / 1.08 output samples while song clock still covers ~3s.
+        assert!(out.len() < n - 6_000, "expected faster playback, got {} samples", out.len());
+        let f = hz(&out[4_000..44_000]);
+        assert!((f - 220.0).abs() < 8.0, "expected preserved 220 Hz pitch, got {f}");
     }
 
     #[test]

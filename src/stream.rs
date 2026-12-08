@@ -90,6 +90,8 @@ struct Inner {
     refused: bool,
     after_bot_check: bool,
     readers: usize,
+    /// Temporary analysis leases preventing `StreamReader::drop` from cancelling a prefetched stream.
+    pins: usize,
     /// Set once a reader existed and all were dropped.
     cancelled: bool,
     /// Blocks the workers may fetch; lifted to all of them when a reader opens.
@@ -187,6 +189,7 @@ impl Shared {
                 refused: false,
                 after_bot_check: false,
                 readers: 0,
+                pins: 0,
                 cancelled: false,
                 limit,
                 wants: Vec::new(),
@@ -784,11 +787,28 @@ impl Drop for StreamReader {
         let mut inner = self.shared.inner.lock().unwrap();
         inner.readers -= 1;
         inner.wants.retain(|&(id, _)| id != self.id);
-        if inner.readers == 0 {
+        if inner.readers == 0 && inner.pins == 0 {
             // Stops the workers once their current request finishes.
             inner.cancelled = true;
         }
         self.shared.changed.notify_waiters();
+    }
+}
+
+/// Keeps a stream alive across a temporary reader open/close (such as Automix head analysis).
+pub struct StreamHold(Arc<Shared>);
+
+impl Drop for StreamHold {
+    fn drop(&mut self) {
+        let mut inner = self.0.inner.lock().unwrap();
+        inner.pins = inner.pins.saturating_sub(1);
+    }
+}
+
+impl Shared {
+    pub fn hold(self: &Arc<Self>) -> StreamHold {
+        self.inner.lock().unwrap().pins += 1;
+        StreamHold(self.clone())
     }
 }
 

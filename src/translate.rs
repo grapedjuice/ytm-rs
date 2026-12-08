@@ -48,9 +48,9 @@ impl Client {
             .timeout(Duration::from_secs(8));
         let id = url::form_urlencoded::byte_serialize(video_id.as_bytes()).collect::<String>();
         let languages: Value = get(format!("{base}/v1/translated/{id}")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
-        let items = languages.get("data")?.as_array()?;
-        if !items.iter().any(|x| x.get("language").and_then(Value::as_str).is_some_and(|l| l.eq_ignore_ascii_case(target))) { return None; }
-        let language = url::form_urlencoded::byte_serialize(target.as_bytes()).collect::<String>();
+        let language = primary_language(target);
+        if !simpmusic_languages(&languages).iter().any(|l| primary_language(l) == language) { return None; }
+        let language = url::form_urlencoded::byte_serialize(language.as_bytes()).collect::<String>();
         let translated: Value = get(format!("{base}/v1/translated/{id}/{language}")).send().await.ok()?.error_for_status().ok()?.json().await.ok()?;
         let text = simpmusic_translation_text(&translated, target)?;
         let mapped = crate::lyrics::parse_lrc(text, 0);
@@ -214,7 +214,29 @@ impl Client {
 }
 
 fn simpmusic_translation_text<'a>(value: &'a Value, target: &str) -> Option<&'a str> {
-    value.get("data")?.as_array()?.iter().find(|x| x.get("language").and_then(Value::as_str).is_some_and(|l| l.eq_ignore_ascii_case(target)))?.get("translatedLyric")?.as_str()
+    let data = value.get("data").unwrap_or(value);
+    let target = primary_language(target);
+    let row = match data {
+        Value::Object(_) => Some(data),
+        Value::Array(items) => items.iter().find(|x| x.get("language").and_then(Value::as_str).is_some_and(|l| primary_language(l) == target)),
+        _ => None,
+    }?;
+    if row.get("language").and_then(Value::as_str).is_some_and(|l| primary_language(l) != target) { return None; }
+    row.get("translatedLyric")?.as_str().filter(|text| !text.trim().is_empty())
+}
+
+fn simpmusic_languages(value: &Value) -> Vec<String> {
+    let data = value.get("data").unwrap_or(value);
+    let items: Vec<&Value> = match data {
+        Value::Array(items) => items.iter().collect(),
+        Value::Object(_) => vec![data],
+        _ => vec![],
+    };
+    items.into_iter().filter_map(|item| item.as_str().or_else(|| item.get("language").and_then(Value::as_str)).map(str::to_owned)).collect()
+}
+
+fn primary_language(language: &str) -> String {
+    language.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase()
 }
 
 fn safe_name(s: &str) -> String {
@@ -291,5 +313,15 @@ mod simpmusic_translation_tests {
         assert_eq!(simpmusic_translation_text(&value, "VI"), Some("[00:01.00]xin chào"));
         assert_eq!(simpmusic_translation_text(&value, "fr"), None);
         assert_eq!(simpmusic_translation_text(&serde_json::json!({"data":{}}), "vi"), None);
+        let envelope = serde_json::json!({"success": true, "data": {"language":"vi-VN", "translatedLyric":"translated"}});
+        assert_eq!(simpmusic_translation_text(&envelope, "VI_vn"), Some("translated"));
+        assert_eq!(simpmusic_translation_text(&envelope, "fr"), None);
+    }
+
+    #[test]
+    fn discovers_language_codes_from_wrappers_and_arrays() {
+        assert_eq!(simpmusic_languages(&serde_json::json!({"data":[{"language":"vi-VN"}]})), vec!["vi-VN"]);
+        assert!(simpmusic_languages(&serde_json::json!({"data":null})).is_empty());
+        assert_eq!(primary_language("PT_br"), "pt");
     }
 }

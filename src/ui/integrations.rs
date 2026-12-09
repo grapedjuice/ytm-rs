@@ -182,6 +182,7 @@ impl App {
             cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
+            disliked: track.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
             repeat: match self.queue.repeat {
                 super::Repeat::Off => crate::remote::RepeatMode::Off,
                 super::Repeat::All => crate::remote::RepeatMode::All,

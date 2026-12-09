@@ -125,18 +125,42 @@ impl Api {
         let mut slot = self.account.write().unwrap();
         let saved = self.file.parent().is_some_and(|dir| s.save(dir));
         *slot = Some(Arc::new(s));
+        self.reset_session_state();
         self.epoch.fetch_add(1, Relaxed);
         saved
     }
 
     /// Sign out: forget the session, saved copy included, under its lock.
     pub fn sign_out(&self) {
-        let mut slot = self.account.write().unwrap();
+        self.forget(self.account.write().unwrap());
+    }
+
+    /// Sign out only while `login` is still the signed-in account, checked under the
+    /// session's lock: a check that found it signed out mustn't sign out a new sign-in.
+    pub fn sign_out_of(&self, login: &Session) -> bool {
+        let slot = self.account.write().unwrap();
+        let same = slot.as_ref().is_some_and(|a| a.same_login(login));
+        if same {
+            self.forget(slot);
+        }
+        same
+    }
+
+    fn forget(&self, mut slot: std::sync::RwLockWriteGuard<'_, Option<Arc<Session>>>) {
         if let Some(dir) = self.file.parent() {
             Session::remove(dir);
         }
         *slot = None;
+        self.reset_session_state();
         self.epoch.fetch_add(1, Relaxed);
+    }
+
+    /// Clear transient auth/throttle flags that belonged to the previous session.
+    fn reset_session_state(&self) {
+        self.signed_out.store(false, Relaxed);
+        self.rotated_at.store(0, Relaxed);
+        self.refusals.store(0, Relaxed);
+        self.paused_until.store(0, Relaxed);
     }
 
     /// Whether a signed-in request came back signed out since the last call: Google
@@ -157,8 +181,8 @@ impl Api {
         }
         self.take_in_replaced();
         let account = self.account().unwrap_or(account);
-        let set = account.rotate(&crate::proxy::http()).await?;
         self.rotated_at.store(now, Relaxed);
+        let set = account.rotate(&crate::proxy::http()).await?;
         self.keep(&account, set.iter().map(String::as_str));
         Ok(())
     }
@@ -479,7 +503,10 @@ impl Api {
             anyhow::bail!(e);
         }
         let v: Value = serde_json::from_str(&text)?;
-        if account.is_some() && logged_out(&v) {
+        if let Some(a) = account
+            && logged_out(&v)
+            && self.account().is_some_and(|cur| cur.same_login(a))
+        {
             log::warn!("{endpoint}: signed-in request answered as signed out");
             self.signed_out.store(true, Relaxed);
         }
@@ -543,9 +570,10 @@ impl Api {
             .timeout(Duration::from_secs(15))
             .send()
             .await?;
+        let set_cookies: Vec<String> = resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok().map(str::to_owned)).collect();
         // Checking the current session: keep what Google replaced while answering.
         if let Some(a) = self.account().filter(|a| a.cookie == cookie) {
-            self.keep(&a, resp.headers().get_all("set-cookie").iter().filter_map(|c| c.to_str().ok()));
+            self.keep(&a, set_cookies.iter().map(String::as_str));
         }
         let html = resp.error_for_status()?.text().await?;
         anyhow::ensure!(html.contains("\"USER_SESSION_ID\":\""), NotSignedIn);
@@ -557,6 +585,11 @@ impl Api {
         });
         let session_index = between(&html, "\"SESSION_INDEX\":\"", "\"").and_then(|s| s.parse().ok()).unwrap_or(0);
         let mut session = Session::new(cookie.to_owned(), session_index, page_id);
+        // Keep any cookies Google rotated in this response on a brand-new sign-in too.
+        if let Some(updated) = session.updated(set_cookies.iter().map(String::as_str)) {
+            session = updated;
+        }
+        anyhow::ensure!(session.has_auth_cookie(), crate::tr!("backend-cookie-no-sapisid"));
         session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
         Ok(session)
     }
@@ -614,9 +647,10 @@ fn is_retryable(e: &anyhow::Error) -> bool {
 }
 
 /// Whether music.youtube.com answers at all through `http`, whatever it says: what
-/// `Req::Reachable` asks. Quick, so a check while offline doesn't hang about.
+/// `Req::Reachable` asks. Offline, the connect fails at once; a slow line gets as long
+/// as any request has to reach it, or the page would never come back by itself (#777).
 pub async fn reachable(http: &reqwest::Client) -> bool {
-    http.head(ORIGIN).timeout(Duration::from_secs(5)).send().await.is_ok()
+    http.head(ORIGIN).timeout(crate::proxy::CONNECT + Duration::from_secs(5)).send().await.is_ok()
 }
 
 /// Whether music.youtube.com is offered through `http`: its "not available in your
@@ -778,5 +812,29 @@ mod tests {
         assert_eq!(between(html, "\"INNERTUBE_CLIENT_VERSION\":\"", "\""), Some("1.20261006.10.00"));
         assert_eq!(between(html, "\"VISITOR_DATA\":\"", "\""), Some("Cgt4eXo%3D"));
         assert_eq!(between(html, "\"MISSING\":\"", "\""), None);
+    }
+
+    #[test]
+    fn sign_in_and_out_reset_session_state() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-reset-session-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let api = Api::new(&dir);
+        api.signed_out.store(true, Relaxed);
+        api.rotated_at.store(123_456, Relaxed);
+        api.refusals.store(7, Relaxed);
+        api.paused_until.store(u64::MAX, Relaxed);
+        api.sign_out();
+        assert!(!api.take_signed_out());
+        assert_eq!(api.rotated_at.load(Relaxed), 0);
+        assert_eq!(api.refusals.load(Relaxed), 0);
+        assert!(!api.limited());
+
+        api.signed_out.store(true, Relaxed);
+        api.rotated_at.store(999_999, Relaxed);
+        api.sign_in(Session::new("SAPISID=abc".into(), 0, None));
+        assert!(!api.take_signed_out());
+        assert_eq!(api.rotated_at.load(Relaxed), 0);
+        api.sign_out();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -203,6 +203,11 @@ pub struct Shelf {
     /// title, which comes in the language asked for.
     #[serde(default)]
     pub own: bool,
+    /// The speed dial shelf (Listen again): told by its More button or its title opening
+    /// `FEmusic_listen_again`, not the title, which comes translated. Drawn in two rows
+    /// when it arrives as cards.
+    #[serde(default)]
+    pub speed_dial: bool,
     pub kind: ShelfKind,
 }
 
@@ -222,7 +227,7 @@ mod quick_picks_tests {
 
     fn shelf(title: &str, songs: bool) -> Shelf {
         let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4 } } else { ShelfKind::Cards(vec![]) };
-        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, kind }
+        Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind }
     }
 
     #[test]

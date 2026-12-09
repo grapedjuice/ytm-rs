@@ -53,6 +53,7 @@ pub const LANGUAGES: &[Language] = &[
     language("uk-UA", "uk"),
     language("tr-TR", "tr"),
     language("ar", "ar"),
+    language("he-IL", "he"),
     language("hi-IN", "hi"),
     language("id-ID", "id"),
     language("vi-VN", "vi"),

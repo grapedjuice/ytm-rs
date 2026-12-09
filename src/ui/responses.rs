@@ -31,6 +31,7 @@ impl App {
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
+                AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();
@@ -198,6 +199,16 @@ impl App {
                     self.apply(action);
                 }
             }
+            Cmd::Dislike(v) => {
+                let Some(track) = self.playing_track().cloned() else { return };
+                let disliked = self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike);
+                let want = v.unwrap_or(!disliked);
+                if want && !disliked {
+                    self.apply(Action::Dislike(track));
+                } else if !want && disliked {
+                    self.apply(Action::RemoveDislike(track.id));
+                }
+            }
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => {
                 self.queue.repeat = match mode {
@@ -279,6 +290,14 @@ impl App {
                 self.forgets_pending = self.forgets_pending.saturating_sub(1);
                 if self.forgets_pending == 0 {
                     self.suggest_due = Some(now);
+                }
+            }
+            Resp::SpeedDialChanged { pinned } => {
+                self.toast(if pinned { crate::tr!("status-speed-dial-pinned") } else { crate::tr!("status-speed-dial-unpinned") });
+                // The shelf is YouTube Music's to fill: ask for it again so a pinned item
+                // shows where it now belongs, and one unpinned that isn't played anymore goes.
+                if self.page == Page::Home && !self.home_mood {
+                    self.request_home(None);
                 }
             }
             Resp::Suggest { query, round, terms, mut hits } => {

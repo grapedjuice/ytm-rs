@@ -4,6 +4,8 @@ status-link-copied = 링크가 복사되었습니다
 status-starting-playback = 재생을 시작합니다…
 status-playing-next = 다음 재생
 status-added-queue = 대기열에 추가되었습니다
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = 음악 재생 중
 status-removed-queue = 대기열에서 제거되었습니다.
 status-cleared-queue = 대기열이 삭제되었습니다.
 status-removed-playlist = 재생목록에서 삭제되었습니다.
@@ -25,6 +27,7 @@ status-uploading = 트랙 업로드 중: { $count }…
 status-liking = 좋아하는 트랙: { $count }...
 status-downloading = “{ $title }” 다운로드 중
 status-downloaded = “{ $title }”를 다운로드했습니다.
+status-deleted = “{ $title }” 삭제됨
 status-playlist-loading = 이 재생목록은 아직 로드 중입니다. 잠시 후에 다시 시도해 보세요.
 status-playlist-reload = YouTube Music는 이 노래가 재생 목록에 어디에 있는지 말하지 않았습니다. 새로고침하고 다시 시도해 보세요.
 status-queue-changed = 이후 대기열이 변경되었으므로 취소할 수 없습니다.

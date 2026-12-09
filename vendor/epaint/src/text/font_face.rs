@@ -229,7 +229,7 @@ impl FontCell {
         if let Some(outline) = font_data.outline_glyphs.get(glyph_id) {
             core::cfg_select! {
                 feature = "color_fonts" => {
-                    if !font_data.has_color_glyphs || outline_has_ink(&outline) {
+                    if !self.is_color_emoji_font() || outline_has_ink(&outline) {
                         return true;
                     }
                 }

@@ -127,7 +127,9 @@ impl Family {
             return self.notdef_face();
         };
         // A keycap without its emoji selector (1⃣) is drawn as an emoji too, as browsers do.
-        let bare_keycap = cluster.contains('\u{20E3}') && !cluster.contains('\u{FE0E}');
+        let bare_keycap = matches!(base_char, '0'..='9' | '#' | '*')
+            && cluster.contains('\u{20E3}')
+            && !cluster.contains('\u{FE0E}');
         if crate::text::has_emoji_presentation(cluster) || bare_keycap {
             if let Some(font_key) = self.emoji_cache.get(cluster) {
                 return *font_key;

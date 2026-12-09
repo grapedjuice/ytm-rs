@@ -148,6 +148,10 @@ pub struct AudioStatus {
     /// `mixing`, from when the two songs are actually heard together (a mix by the lyrics
     /// holds the next song back first): for the seek bar and the cover screen.
     mix_shown: AtomicBool,
+    /// In a mix by the lyrics, the song mixed out is still the one shown till the swap: what's
+    /// published as the position is its, and this its length (ms).
+    holding: AtomicBool,
+    held_len_ms: AtomicU64,
     /// What normalization does to the playing song, in dB (f32 bits); NaN when it does
     /// nothing (off, or YouTube gave no loudness for it).
     norm_db: AtomicU32,
@@ -249,8 +253,14 @@ impl AudioStatus {
         Duration::from_millis(pos + (age as f32 * self.speed()) as u64)
     }
 
+    /// A mix by the lyrics is on and hasn't reached its swap: the song mixed out is still the
+    /// one shown, its position and length the ones published.
+    pub fn holding(&self) -> bool {
+        self.holding.load(Ordering::Relaxed)
+    }
+
     pub fn duration(&self) -> Option<Duration> {
-        let d = self.duration_ms.load(Ordering::Relaxed);
+        let d = if self.holding() { self.held_len_ms.load(Ordering::Relaxed) } else { self.duration_ms.load(Ordering::Relaxed) };
         (d > 0).then(|| Duration::from_millis(d))
     }
 
@@ -2361,6 +2371,10 @@ fn run(
     let mut mix: Option<(u64, String, mixplan::Mix)> = None;
     // The song that last handed off to the next (`current` is 0 from then till the next starts).
     let mut handed_from: u64 = 0;
+    // The last `Ending` was for a mix by the lyrics; and, from its handoff till its swap, the
+    // song mixed out's clock, kept shown, and when the swap is (once the mix has started).
+    let mut ending_by_lyrics = false;
+    let mut hold: Option<(Arc<AtomicU64>, Option<Instant>, Instant)> = None;
     // The playing song's pace, and the two songs' glide while Automix has them gliding.
     let mut pace = Arc::new(AtomicU32::new(1f32.to_bits()));
     let mut glide: Option<Glide> = None;
@@ -2548,6 +2562,11 @@ fn run(
                 if let Some(g) = &glide {
                     g.next.store(g.next_from.to_bits(), Ordering::Relaxed);
                 }
+                // The song mixed out stays the one shown till the swap.
+                hold = match (&lyric, hold.take()) {
+                    (Some(l), Some((ms, _, since))) => Some((ms, Some(Instant::now() + Duration::from_millis(u64::from(l.swap_ms))), since)),
+                    _ => None,
+                };
                 pace = song.pace();
                 if wait.is_zero() && entry.is_zero() {
                     player.append(Meter::new(song, status.clone(), rise, fade_out.clone()).with_norm(norm.clone()).with_bass_from(swap));
@@ -2781,11 +2800,18 @@ fn run(
                 handed_from = current;
                 current = 0;
                 status.mix_at_ms.store(0, Ordering::Relaxed);
+                if std::mem::take(&mut ending_by_lyrics) {
+                    hold = Some((song_ms.clone(), None, Instant::now()));
+                    status.held_len_ms.store(length.map_or(0, |d| d.as_millis() as u64), Ordering::Relaxed);
+                }
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
+                if matches!(cmd, AudioCmd::Stop) {
+                    hold = None;
+                }
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 let cast = match &output.remote {
                     Some(destination::Stream::Chromecast(cast)) => Some(cast),
@@ -2833,6 +2859,7 @@ fn run(
                 status.set_position(0);
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
+                hold = None;
                 let (pos, live) = match cmd {
                     AudioCmd::SeekLive { pos, at } => (pos + at.elapsed(), Some((pos, at))),
                     AudioCmd::Seek(pos) => (pos, None),
@@ -3132,9 +3159,16 @@ fn run(
         }
         let heard = glide.as_ref().is_none_or(|g| Instant::now() >= g.start);
         status.mix_shown.store(status.mixing.load(Ordering::Relaxed) && heard, Ordering::Relaxed);
+        // The swap reached (or no mix by the lyrics started after all): the next song is shown.
+        if hold.as_ref().is_some_and(|(_, until, since)| until.map_or(since.elapsed() > Duration::from_secs(5), |u| Instant::now() >= u)) {
+            hold = None;
+        }
+        status.holding.store(hold.is_some(), Ordering::Relaxed);
         if current != 0 {
             let pos = song_pos(&song_ms);
-            let published = if status.cast_clock.load(Ordering::Relaxed) {
+            let published = if let Some((held, ..)) = &hold {
+                song_pos(held)
+            } else if status.cast_clock.load(Ordering::Relaxed) {
                 rewind.unwrap_or_else(|| status.heard_position(pos, position_start))
             } else {
                 pos
@@ -3225,6 +3259,7 @@ fn run(
             if !ending_sent && fades && !status.hushed.load(Ordering::Relaxed) && !status.stop_at_end.load(Ordering::Relaxed) && due {
                 ending_sent = true;
                 let next = by_lyrics.map(|(id, m)| (id.clone(), Duration::from_secs_f64(m.b_at)));
+                ending_by_lyrics = next.is_some();
                 log::debug!("audio: ending {current}{}", next.as_ref().map_or(String::new(), |(id, at)| format!(" by the lyrics, into {id} at {at:?}")));
                 let _ = events.send(AudioEvent::Ending { generation: current, next });
                 wake();

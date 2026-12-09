@@ -1823,7 +1823,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     let status = app.audio.status.clone();
-    let track = app.current().cloned();
+    let track = app.shown_track().cloned();
     let playing = app.playing();
     let total = status
         .duration()
@@ -1918,14 +1918,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
     let line = Rect::from_min_size(pos2(track_rect.left(), line_y), vec2(track_rect.width(), thick));
-    // Automix: the whole line glows in its color while a mix is on.
-    let glow = theme::anim_bool(ui.ctx(), "automix-glow", status.mixing(), 0.4);
-    if glow > 0.0 {
-        ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: 14, spread: 1, color: theme::with_alpha(progress_color, 0.7 * glow) }.as_shape(line, egui::CornerRadius::same(progress_r as u8)));
-    }
-    ui.painter().rect_filled(line, progress_r, theme::lerp_color(theme::glass(chrome.progress_track), theme::with_alpha(progress_color, 0.45), glow));
+    ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, thick));
+    // Automix: the played part glows in its color while a mix is on.
+    let glow = theme::anim_bool(ui.ctx(), "automix-glow", status.mixing(), 0.4);
+    if glow > 0.0 && filled.width() > 0.0 {
+        let shadow = |blur: u8, a: f32| egui::epaint::Shadow { offset: [0, 0], blur, spread: 0, color: theme::with_alpha(progress_color, a * glow) }.as_shape(filled, egui::CornerRadius::same(progress_r as u8));
+        // A wide soft halo and a tighter bright one, as light around a lit line.
+        ui.painter().add(shadow(18, 0.55));
+        ui.painter().add(shadow(6, 0.9));
+    }
     if chrome.progress_gradient.len() >= 2 {
         // Stops along the whole bar, cut off at the position: four vertices a stop.
         let stops = chrome.progress_gradient.len();

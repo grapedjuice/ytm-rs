@@ -26,6 +26,12 @@ impl App {
         self.queue.current()
     }
 
+    /// The song shown in the bar and on the cover screen: the current one, or mid-mix by the
+    /// lyrics the one being mixed out of, till the swap.
+    pub(super) fn shown_track(&self) -> Option<&Track> {
+        self.mix_hold.as_ref().map(|h| &h.track).or(self.current())
+    }
+
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
@@ -551,6 +557,10 @@ impl App {
         // In a mix by the lyrics the song starts at its bar, handed off to like any other.
         let mixed = self.mix_at.take();
         let at = mixed.unwrap_or(at);
+        // Anything else played ends what a mix was still showing.
+        if mixed.is_none() {
+            self.mix_hold = None;
+        }
         let kept = matches!(start, Start::Kept);
         let swap = (std::mem::take(&mut self.resume_as_song) && !kept) || matches!(start, Start::Swap);
         let picked = std::mem::take(&mut self.picked) && std::env::var_os("YTM_SMOKE").is_none();
@@ -603,8 +613,11 @@ impl App {
         if let Some(m) = &mut self.media {
             m.start(from);
         }
-        // Background art follows the track; lyrics and segments, what plays.
-        self.request_art();
+        // Background art follows the track; lyrics and segments, what plays. (Mixed into by
+        // the lyrics, the art waits for the swap.)
+        if mixed.is_none() {
+            self.request_art();
+        }
         self.refresh_lyrics(shown);
         self.top_up();
         if let Some(at) = resumed {

@@ -445,6 +445,15 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
+/// The song an Automix mix by the lyrics is mixing out of, still shown (title, cover, lyrics,
+/// position) till the mix reaches its swap: the next song's lyrics wait meanwhile.
+pub(super) struct MixHold {
+    track: Track,
+    lyrics: Option<(String, LyricsSet)>,
+    next_lyrics: Option<(String, LyricsSet)>,
+    since: std::time::Instant,
+}
+
 pub struct App {
     backend: Backend,
     audio: AudioHandle,
@@ -890,6 +899,8 @@ pub struct App {
     next_lyrics_asked: std::cell::RefCell<Option<String>>,
     /// The next song is to start here, in a mix by the lyrics: set only while it's being started.
     mix_at: Option<Duration>,
+    /// In a mix by the lyrics, the song mixed out stays the one shown till the swap.
+    mix_hold: Option<MixHold>,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
@@ -1404,6 +1415,7 @@ impl App {
             lyrics: None,
             next_lyrics_asked: Default::default(),
             mix_at: None,
+            mix_hold: None,
             lyrics_extras: None,
             extras_asked: None,
             show_roman: get("show_roman").is_none_or(|v| v == "1"),

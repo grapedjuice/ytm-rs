@@ -311,7 +311,7 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
 }
 
 fn body(app: &mut App, ui: &mut Ui, now: f64) {
-    let Some(track) = app.current().cloned() else { return };
+    let Some(track) = app.shown_track().cloned() else { return };
     let look = app.look();
     let area = ui.max_rect();
     let video = app.shown_video().cloned();

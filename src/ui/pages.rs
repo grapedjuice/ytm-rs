@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
-use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pill, shelf_arrows, shelf_header, track_row};
+use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
@@ -635,7 +635,11 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                     continue;
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
-                cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                if s.speed_dial {
+                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                } else {
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                }
             }
             ShelfKind::Songs { tracks, rows: n } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
@@ -686,6 +690,40 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
         }
     });
+}
+
+/// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
+/// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
+/// hides the section like any other Home shelf.
+#[allow(clippy::too_many_arguments)]
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], hide: Option<&mut bool>) {
+    let g = arrive::group(ui, id);
+    let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
+        shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
+    });
+    if history {
+        acts.push(Action::Go(Page::Library(LibTab::History)));
+    }
+    let nudge = r as i32 - l as i32;
+    h_scroll(ui, id, nudge, speed_dial_columns(cards.len()), CARD, 18.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (col, pair) in cards.chunks(2).enumerate() {
+            ui.vertical(|ui| {
+                ui.set_width(CARD);
+                ui.spacing_mut().item_spacing.y = 18.0;
+                for (row, c) in pair.iter().enumerate() {
+                    let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
+                    arrive::item(ui, g, 1 + col * 2 + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                }
+            });
+        }
+    });
+}
+
+/// The speed dial's columns: two cards each, the last alone when the cards are odd. The
+/// sideways scroll pages whole columns, so a page shows two full rows.
+fn speed_dial_columns(cards: usize) -> usize {
+    cards.div_ceil(2)
 }
 
 // ------------------------------------------------------------------ explore
@@ -1259,8 +1297,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     // Your own playlist's cover opens Edit playlist, where its picture changes too.
     let editable = app.logged_in && !is_album && c.owned && !matches!(id, "LM" | "SE");
+    let preview = is_album && !c.thumbs.is_empty();
     ui.horizontal_top(|ui| {
-        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable { Sense::click() } else { Sense::hover() });
+        let (img, img_resp) = ui.allocate_exact_size(Vec2::splat(232.0), if editable || preview { Sense::click() } else { Sense::hover() });
         let img = if look.app.header_art_hover != 1.0 { Rect::from_center_size(img.center(), img.size() * (1.0 + (look.app.header_art_hover - 1.0) * theme::anim_bool(ui.ctx(), "header-art-h", img_resp.hovered(), 0.2))) } else { img };
         let [sy, sb, sa] = look.app.header_art_shadow.unwrap_or([0.0, 40.0, 0.5]);
         widgets::soft_shadow(ui, img.translate(vec2(0.0, sy)), 10.0, sb, sa);
@@ -1276,6 +1315,13 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             }
             if resp.clicked() {
                 acts.push(Action::EditPlaylist);
+            }
+        } else if preview {
+            let label = tr!("ui-preview-album-cover");
+            let resp = widgets::named(img_resp, label).on_hover_cursor(egui::CursorIcon::ZoomIn);
+            widgets::focus_ring(ui, &resp, img, theme::card_radius() + 2.0);
+            if resp.on_hover_text(label).clicked() {
+                acts.push(Action::PreviewAlbumCover(c.thumbs.clone()));
             }
         }
         ui.add_space(26.0);
@@ -2154,12 +2200,15 @@ pub(super) fn settings_sheet(app: &mut App, ctx: &egui::Context, region: Rect) {
     };
     let sheet = sheet.translate(vec2(0.0, (1.0 - theme::ease_out(e)) * 14.0));
     // Over the queue, when it floats over the page too.
-    ctx.move_to_top(egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet")));
+    let layer = egui::LayerId::new(egui::Order::Middle, egui::Id::unique("settings-sheet"));
+    ctx.move_to_top(layer);
+    // The sheet stops above the player bar so the bar stays usable, but its scrim covers the
+    // whole window so the bar does not remain visually bright under Settings.
+    ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, theme::shade(0.45 * e));
     egui::Area::new(egui::Id::unique("settings-sheet")).order(egui::Order::Middle).fixed_pos(region.min).constrain(false).show(ctx, |ui| {
         ui.set_clip_rect(region);
         // The app shows through, dimmed, and a click on it closes Settings.
         let scrim = ui.allocate_rect(region, Sense::click());
-        ui.painter().rect_filled(region, 0.0, theme::shade(0.45 * e));
         super::titlebar::drag_area(ui, Rect::from_min_size(region.min, vec2(region.width(), top)), "settings-scrim");
         ui.multiply_opacity(e);
         let frame = super::notes::surface();
@@ -2560,7 +2609,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                     &mut app.cookie_input,
                     tr!("settings-cookie-instructions"),
                     tr!("settings-cookie-hint"),
-                    "https://music.youtube.com/",
+                    "https://www.youtube.com/",
                     busy,
                 ) {
                     let cookie = super::account::normalize_cookie_header(&app.cookie_input);
@@ -3399,6 +3448,12 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-smooth-scrolling"), Some(tr!("settings-smooth-scrolling-desc")), |ui| {
             toggle(ui, &mut app.smooth_scroll, tr!("settings-smooth-scrolling"));
         });
+        if cfg!(target_os = "macos") {
+            divider(ui);
+            setting_row(ui, tr!("settings-rubber-band-scrolling"), Some(tr!("settings-rubber-band-scrolling-desc")), |ui| {
+                toggle(ui, &mut app.rubber_band, tr!("settings-rubber-band-scrolling"));
+            });
+        }
     });
 }
 
@@ -5391,5 +5446,20 @@ mod eq_preset_tests {
         for (name, _) in &crate::audio::eq::PRESETS {
             assert!(super::eq_preset_message(name).is_some(), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod speed_dial_tests {
+    use super::speed_dial_columns;
+
+    /// Cards go two to a column, so the shelf pages by as many cards as two rows show.
+    #[test]
+    fn two_rows_page_by_whole_columns() {
+        // The account's shelf has 17 cards: nine columns, the last holding one.
+        assert_eq!(speed_dial_columns(17), 9);
+        assert_eq!(speed_dial_columns(16), 8);
+        assert_eq!(speed_dial_columns(1), 1);
+        assert_eq!(speed_dial_columns(0), 0);
     }
 }

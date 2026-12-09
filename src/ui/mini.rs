@@ -8,8 +8,8 @@
 //! monitors with different scaling. Launching always opens the full window: closed in
 //! the mini player, the app saves the full window's place for next time.
 //!
-//! On Windows the app draws the strip's window buttons itself (see `titlebar`). Elsewhere
-//! the system's frame stays, with its own close button, so the strip leaves its out.
+//! The strip has its own close button on macOS and wherever the app draws the title bar.
+//! With a system frame, the strip uses the system's close button.
 //! Keeping on top is up to the window manager (Wayland has no way to ask).
 //!
 //! The card's top row has a lyrics button: its body then shows only the line being sung,
@@ -445,6 +445,15 @@ fn clamp_size(p: Place) -> Place {
     // The video's is any height in its limits; the others have one.
     let h = if video_active() { p.h.clamp(VIDEO_MIN.y, VIDEO_MAX.y) } else { mini_size().y };
     Place { w: p.w.clamp(min, max), h, ..p }
+}
+
+/// The inner size (points) for a window going to `target` at the app's zoom now. The full
+/// window keeps its size in pixels; the mini player keeps its size in points, in its limits,
+/// as its height is set in points. Kept in pixels, a strip saved at 100% came out short at
+/// 125%, with the controls on the artists: Windows doesn't hold a window asked for a size
+/// to its limits.
+fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
+    if mini { clamp_size(target).size() } else { target.size_at(zoom) }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -908,6 +917,10 @@ impl Mini {
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
             self.limits(ctx, self.on);
+            // Nor through a zoom: the strip is asked for its own size again.
+            if self.on && !video_active() && !pill_active() && !self.tall && let Some(p) = self.place {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(clamp_size(p).size()));
+            }
         }
         if self.restored_max.is_some() && self.switch.is_none() && ctx.input(|i| i.viewport().maximized == Some(false)) {
             self.restored_max = None;
@@ -956,7 +969,7 @@ impl Mini {
             Step::Resize => Some(self.resize(ctx, to_mini)),
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
-                let size = target.size_at(ctx.zoom_factor());
+                let size = go_size(target, ctx.zoom_factor(), to_mini);
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                 Step::Settle(Some(size))
             }),
@@ -1079,8 +1092,12 @@ impl Mini {
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
         let now_place = Place::current(ctx);
         let full_frame = frame(ctx);
-        // The pill has no frame of its own, on any system.
-        let frame = if to_mini && pill_now() { Vec2::ZERO } else { full_frame };
+        let hide_frame = cfg!(target_os = "macos") || pill_now();
+        let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
+        #[cfg(target_os = "macos")]
+        if !pill_now() {
+            titlebar::set_mini(to_mini);
+        }
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
             // Hidden first: the frame comes back at once, the size a frame or two later.
@@ -1155,7 +1172,7 @@ impl Mini {
             // Points mean another size there: wait for the move to land.
             return Step::Rescale(target);
         }
-        let size = target.size_at(ctx.zoom_factor());
+        let size = go_size(target, ctx.zoom_factor(), mini);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
@@ -1206,48 +1223,56 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     // The wheel over the cover sets the volume.
     app.volume_wheel.cover(ui, art, false);
 
-    // Title and artists.
-    let x0 = art.right() + 12.0;
-    let x1 = r.right() - 10.0;
-    let text_w = (x1 - x0).max(20.0);
-    let (title, artists) = match &track {
-        Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
-        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
-    };
-    let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), text_w);
-    if let Some(t) = &track {
-        named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
-    }
-    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
-
-    // Top right: pin, full window, close. They show while the pointer is on the strip (or
-    // one of them has the keyboard), over a backdrop, so the title has the whole width.
+    // Leave the title the full row until the window controls appear.
     let scope = ui.scope_id();
     // By a key, not the label: the pin's changes, and its focus has to stay.
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if titlebar::custom() { 3.0 } else { 2.0 };
-    let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
-    // Opaque, so the title under it fades out instead of showing through.
-    let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
-    ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    let count = if own_close_button() { 3.0 } else { 2.0 };
+
+    // Title and artists.
+    let x0 = art.right() + 12.0;
+    let x1 = r.right() - 10.0;
+    let text_w = (x1 - x0).max(20.0);
+    let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
+    let (title, artists) = match &track {
+        Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
+        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
+    };
+    let explicit = track.as_ref().is_some_and(|t| t.explicit);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    if let Some(t) = &track {
+        named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
+    }
+    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
+
+    if !cfg!(target_os = "macos") {
+        let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
+        // Opaque, so the title under it fades out instead of showing through.
+        let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
+        ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    }
     let mut bx = r.right() - 6.0;
     let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, on: bool| -> bool {
         let b = Rect::from_min_size(pos2(bx - 28.0, r.top() + 6.0), Vec2::splat(28.0));
         bx -= 30.0;
         let resp = ui.interact(b, btn_id(key), Sense::click());
         let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
         let down = resp.is_pointer_button_down_on();
-        if h > 0.0 {
-            let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
-            ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
-        }
-        let idle = if on { theme::text() } else { theme::text_dim() };
-        let fg = theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h);
+        let fg = if cfg!(target_os = "macos") {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
+            theme::text().gamma_multiply(0.84 + 0.16 * h)
+        } else {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            if h > 0.0 {
+                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
+                ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
+            }
+            let idle = if on { theme::text() } else { theme::text_dim() };
+            theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h)
+        };
         icon_at(ui, b.center(), glyph, if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
         if resp.has_focus() {
             ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
@@ -1256,7 +1281,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         resp.clicked() && (reveal > 0.5 || resp.has_focus())
     };
     // The system's frame has its own close button.
-    if titlebar::custom() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
+    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
         close_window(app, &ctx);
     }
     if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, false) {
@@ -1736,6 +1761,9 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
+    // The pill has room for one row: with romanization on, it is sung in place of the
+    // line (#769).
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1743,6 +1771,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         lyrics.provider.key().hash(&mut h);
         "lucid".hash(&mut h);
         13.0_f32.to_bits().hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
     if app.mini.pill_lyric_key != key || app.mini.pill_lyric_lines.is_none() {
@@ -1751,7 +1780,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_h = 0.0;
         // Keep the songwriters and Unison credit: the renderer appends them after the
         // last line, and the lyrics must carry their attribution here too.
-        app.mini.pill_lyric_lines = Some(lyrics.clone());
+        app.mini.pill_lyric_lines = Some(romanized(lyrics, &roman));
     }
     let full = app.mini.pill_lyric_lines.as_ref().expect("the pill's lyrics were cached above");
     let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
@@ -1802,6 +1831,51 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     app.mini.pill_lyric_live = true;
 }
 
+/// The lyrics with each line's romanization sung in its place: its own timing when it
+/// has one, else its words spread over the line's time (a line sung word by word) or
+/// swept across the line.
+fn romanized(lyrics: &crate::lyrics::Lyrics, roman: &[Option<super::karaoke::Roman<'_>>]) -> crate::lyrics::Lyrics {
+    let mut out = lyrics.clone();
+    for (line, r) in out.lines.iter_mut().zip(roman) {
+        match r {
+            Some(super::karaoke::Roman::Timed(parts, text)) => (line.text, line.parts) = ((*text).to_owned(), parts.to_vec()),
+            // A blank romanization keeps the lyric it would replace.
+            Some(super::karaoke::Roman::Text(text)) if !text.trim().is_empty() => {
+                // Word by word, a romanization that wraps rolls the pill on to its next
+                // row only once the first is sung.
+                let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
+                (line.text, line.parts) = ((*text).to_owned(), parts);
+            }
+            Some(super::karaoke::Roman::Text(_)) | None => {}
+        }
+    }
+    out
+}
+
+/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
+/// time: they go with the word before them (or, at the start, the first word).
+fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
+    let mut words: Vec<String> = Vec::new();
+    for w in text.split_inclusive(char::is_whitespace) {
+        match words.last_mut() {
+            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
+            _ => words.push(w.to_owned()),
+        }
+    }
+    let weight = |w: &str| w.trim().chars().count() as i64;
+    let total: i64 = words.iter().map(|w| weight(w)).sum();
+    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
+    let mut done = 0;
+    words
+        .into_iter()
+        .map(|w| {
+            let from = at(done);
+            done += weight(&w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
+        })
+        .collect()
+}
+
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
 /// it), drawn by the same renderer Now playing uses so its word-by-word sweep is kept.
 fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
@@ -1821,6 +1895,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
+    // The card shows romanization under the line, as Now playing does (#769).
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1830,6 +1906,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
     if app.mini.lyric_key != key || app.mini.lyric_lines.is_none() {
@@ -1861,7 +1938,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
-        roman: Vec::new(),
+        roman,
         trans: Vec::new(),
         t,
         playing,
@@ -2475,7 +2552,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         x -= 36.0;
         live(&resp)
     };
-    if titlebar::custom() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
+    if own_close_button() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
         close_window(app, &ctx);
     }
     if corner(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M")) {
@@ -2489,6 +2566,10 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(r));
     faded.multiply_opacity(reveal);
     seek_line(app, &mut faded, r, track.as_ref());
+}
+
+fn own_close_button() -> bool {
+    cfg!(target_os = "macos") || titlebar::custom()
 }
 
 /// What the mini player's × does.
@@ -2551,6 +2632,40 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pill_sings_the_romanization_in_place_of_the_line() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let part = |start, text: &str| Part { start, dur: 400, text: text.to_owned(), bg: false };
+        let lines = vec![
+            // Shipped with its own timing.
+            Line { start: 0, dur: 800, text: "君に".into(), parts: vec![part(0, "君"), part(400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(0, "kimi "), part(400, "ni")], ..Default::default() },
+            // Only the translation service's, untimed.
+            Line { start: 1000, dur: 800, text: "会いたい".into(), parts: vec![part(1000, "会い"), part(1400, "たい")], ..Default::default() },
+            Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![] };
+        let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
+        let out = romanized(&lyrics, &roman);
+        assert_eq!(out.lines[0].text, "kimi ni");
+        assert_eq!(out.lines[0].parts, lyrics.lines[0].timed_roman);
+        assert_eq!(out.lines[1].text, "ai tai");
+        // An untimed romanization's words share the line's time by their length.
+        let spread = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(out.lines[1].parts, vec![spread(1000, 320, "ai "), spread(1320, 480, "tai")]);
+        assert_eq!(out.lines[2], lyrics.lines[2]);
+        // Switched off, the pill sings the lyrics as they are.
+        let (roman, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
+        assert_eq!(romanized(&lyrics, &roman).lines, lyrics.lines);
+    }
+
+    #[test]
+    fn spread_romanization_spaces_take_no_singing_time() {
+        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
+    }
 
     #[test]
     fn picture_in_picture_takes_the_videos_shape_within_its_limits() {
@@ -2655,6 +2770,19 @@ mod tests {
         let p = Place { x: 5.0, y: 6.0, w: 2000.0, h: 300.0, scale: 1.25, zoom: 1.0 };
         assert_eq!(clamp_size(p), Place { w: MAX_W, h: SIZE.y, ..p });
         assert_eq!(clamp_size(Place { w: 10.0, ..p }).w, MIN_W);
+    }
+
+    #[test]
+    fn a_strip_saved_at_another_zoom_keeps_its_height() {
+        // Saved at 100% (with a short height, as one could be), opened at 125%: the same
+        // size in points, so it doesn't creep over zoom round trips, and its own height.
+        let p = Place { x: 0.0, y: 0.0, w: 500.0, h: 89.6, scale: 1.0, zoom: 1.0 };
+        assert_eq!(go_size(p, 1.25, true), vec2(500.0, SIZE.y));
+        assert_eq!(go_size(Place { zoom: 1.25, ..p }, 1.0, true), vec2(500.0, SIZE.y));
+        // And in its width limits.
+        assert_eq!(go_size(Place { w: 10.0, ..p }, 1.25, true), vec2(MIN_W, SIZE.y));
+        // The full window keeps its size in pixels.
+        assert_eq!(go_size(Place { w: 1250.0, h: 1000.0, ..p }, 1.25, false), vec2(1000.0, 800.0));
     }
 
     #[test]

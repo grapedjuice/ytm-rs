@@ -744,6 +744,88 @@ pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32
     cover_shown(ui, rect, thumbs, radius, zoom);
 }
 
+/// The album cover tilted toward `tilt`, with `radius` corners. The flat cover is cut into
+/// rings, so the perspective doesn't kink the picture across a few long triangles, and its
+/// edge fades out over about a pixel, so the tilted outline stays smooth.
+pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, radius: f32, tilt: Vec2) {
+    use std::f32::consts::FRAC_PI_2;
+    let ppp = ui.ctx().pixels_per_point();
+    let px = fetch_px((side * ppp) as u32);
+    let Some(thumb) = pick_thumb(thumbs, px.min(544)) else { return };
+    let url = steady_url(ui.ctx(), &thumb.url, px);
+    let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url.as_str()).load_for_size(ui.ctx(), rect.size()) else {
+        paint_cover_px(ui, rect, thumbs, radius, 1.0, px);
+        return;
+    };
+    let uv = thumb.square_uv();
+    let half = rect.width() * 0.5;
+    let (sin_x, cos_x) = tilt.y.sin_cos();
+    let (sin_y, cos_y) = tilt.x.sin_cos();
+    // From the flat cover (centered on zero, `half` to a side) to the screen.
+    let project = |p: Vec2| {
+        let (x, y) = (p.x / half, p.y / half);
+        let depth = x * sin_y + y * sin_x * cos_y;
+        rect.center() + vec2(x * cos_y - y * sin_x * sin_y, y * cos_x) * (half / (1.0 - depth * 0.36))
+    };
+    // Kept inside the picture: past it, a letterboxed thumbnail has its bars.
+    let tex = |p: Vec2| {
+        let t = (p / (2.0 * half) + Vec2::splat(0.5)).clamp(Vec2::ZERO, Vec2::splat(1.0));
+        pos2(egui::lerp(uv.x_range(), t.x), egui::lerp(uv.y_range(), t.y))
+    };
+
+    // The outline, as points with their outward normals: each corner's arc, then the
+    // straight side to the next corner in a few steps.
+    let radius = radius.clamp(1.0, half);
+    let arc = ((radius * ppp).sqrt() * 2.0).clamp(4.0, 24.0) as usize;
+    const SIDE_STEPS: usize = 8;
+    let corners = [vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, -1.0)];
+    let mut outline: Vec<(Vec2, Vec2)> = Vec::new();
+    for (i, corner) in corners.iter().enumerate() {
+        let center = *corner * (half - radius);
+        let start = i as f32 * FRAC_PI_2;
+        for step in 0..=arc {
+            let normal = Vec2::angled(start + FRAC_PI_2 * step as f32 / arc as f32);
+            outline.push((center + normal * radius, normal));
+        }
+        let normal = Vec2::angled(start + FRAC_PI_2);
+        let (from, to) = (center + normal * radius, corners[(i + 1) % 4] * (half - radius) + normal * radius);
+        for step in 1..SIDE_STEPS {
+            outline.push((from + (to - from) * (step as f32 / SIDE_STEPS as f32), normal));
+        }
+    }
+
+    // Ring 0 is the faded edge just outside the outline, ring 1 the opaque edge just inside,
+    // and the rest smaller copies of it down to the middle. Premultiplied, so the fade has no
+    // dark fringe.
+    const RINGS: u32 = 8;
+    let feather = 1.25 / ppp;
+    let mut mesh = egui::Mesh::with_texture(texture.id);
+    let mut vertex = |p: Vec2, color| mesh.vertices.push(egui::epaint::Vertex { pos: project(p), uv: tex(p), color });
+    for &(p, normal) in &outline {
+        vertex(p + normal * feather * 0.5, Color32::TRANSPARENT);
+    }
+    for ring in 0..RINGS {
+        let scale = 1.0 - ring as f32 / RINGS as f32;
+        for &(p, normal) in &outline {
+            vertex((p - normal * feather * 0.5) * scale, Color32::WHITE);
+        }
+    }
+    vertex(Vec2::ZERO, Color32::WHITE);
+    let n = outline.len() as u32;
+    let middle = n * (RINGS + 1);
+    for ring in 0..=RINGS {
+        for k in 0..n {
+            let (a, b) = (ring * n + k, ring * n + (k + 1) % n);
+            if ring < RINGS {
+                mesh.indices.extend([a, b, a + n, a + n, b, b + n]);
+            } else {
+                mesh.indices.extend([a, b, middle]);
+            }
+        }
+    }
+    ui.painter().add(egui::Shape::mesh(mesh));
+}
+
 /// [`paint_cover`], false when there's none to show: no thumbnail, or it couldn't be had.
 fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) -> bool {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
@@ -1048,6 +1130,13 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             {
                 acts.push(Action::SaveToLibrary(t.clone(), !saved));
             }
+            // Only an item whose Listen again card, signed in, carried the pin toggle.
+            if pin.is_none()
+                && let Some(pinned) = crate::ytm::speed_dial(t)
+                && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
+            {
+                acts.push(Action::SpeedDial(t.clone(), !pinned));
+            }
             if matches!(t, Target::Album(_) | Target::Playlist(_)) && menu_action(ui, Some(icon::DOWNLOAD), crate::tr!("settings-download")) {
                 acts.push(Action::DownloadMany(Some(t.clone()), c.title.clone(), None));
             }
@@ -1302,6 +1391,13 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
         acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
+    }
+    // Only a song seen on Listen again, signed in, carried YouTube Music's pin toggle: the
+    // entry follows the item wherever it is listed, as Save to library does.
+    if let Some(pinned) = crate::ytm::speed_dial_song(&t.id)
+        && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-speed-dial") } else { crate::tr!("widget-pin-speed-dial") })
+    {
+        acts.push(Action::SpeedDial(Target::Song(t.clone()), !pinned));
     }
     if menu_action(ui, None, crate::tr!("ui-copy-link")) {
         acts.push(Action::Share(Target::Song(t.clone())));
@@ -2066,7 +2162,15 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
 /// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section
 /// (sets `hide`).
 pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<&mut bool>) -> (bool, bool) {
+    shelf_header_action(ui, title, strap, strap_thumb, arrows, None, hide).0
+}
+
+/// [`shelf_header`] with a labelled action at its end, such as History on the Listen again
+/// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
+/// was clicked.
+pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
     let mut res = (false, false);
+    let mut clicked = false;
     let look = &crate::preset::active().app;
     ui.add_space(26.0);
     ui.horizontal(|ui| {
@@ -2076,9 +2180,13 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
             paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             ui.add_space(4.0);
         }
-        // The buttons' room (each 34 wide) is kept free, so a long title wraps before it.
+        // The buttons' room is kept free, so a long title wraps before it: 34 per icon
+        // button, plus the action pill's own width where there is one.
         let buttons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
-        let room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        let mut room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        if let Some(label) = action {
+            room += pill_width(ui, label, None) + ui.spacing().item_spacing.x;
+        }
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap {
@@ -2086,7 +2194,7 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
             }
             ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
         });
-        if arrows.is_some() || hide.is_some() {
+        if arrows.is_some() || action.is_some() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
                     // Keyed by the title, so a menu left open closes when a refreshed Home puts
@@ -2102,22 +2210,27 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
                         });
                     });
                 }
-                let Some((left, right)) = arrows else { return };
-                ui.scope(|ui| {
-                    if !left && !right {
-                        // They keep their room, or the page would shift as they come and go.
-                        ui.set_invisible();
-                    }
-                    let turn = crate::preset::active().app.controls.arrow_hover;
-                    let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
-                    res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
-                    res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
-                });
+                if let Some((left, right)) = arrows {
+                    ui.scope(|ui| {
+                        if !left && !right {
+                            // They keep their room, or the page would shift as they come and go.
+                            ui.set_invisible();
+                        }
+                        let turn = crate::preset::active().app.controls.arrow_hover;
+                        let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
+                        res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
+                        res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
+                    });
+                }
+                // Left of the arrows, so they and the menu line up with every other shelf's.
+                if let Some(label) = action {
+                    clicked = pill(ui, label, None, false).clicked();
+                }
             });
         }
     });
     ui.add_space(12.0);
-    res
+    (res, clicked)
 }
 
 /// Aligned starts for complete viewport pages, with a full final page.

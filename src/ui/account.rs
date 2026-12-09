@@ -129,15 +129,36 @@ pub(super) fn cookie_paste_box(
     submit || (enter && can_submit)
 }
 
-/// Strip an optional `Cookie:` header prefix copied from browser DevTools.
+/// The Cookie header as pasted from browser DevTools, without an optional `Cookie:` prefix
+/// or outer quotes. Cookies hold no spaces, and the one-line paste box turns line breaks
+/// into spaces, so a header copied over several lines is put back together at each space:
+/// with `; ` where a new cookie (`name=…`) starts, and as is where it broke inside one.
 pub(super) fn normalize_cookie_header(raw: &str) -> String {
-    let trimmed = raw.trim();
-    if let Some((name, rest)) = trimmed.split_once(':')
+    let mut header = unquote(raw.trim());
+    if let Some((name, rest)) = header.split_once(':')
         && name.trim().eq_ignore_ascii_case("cookie")
     {
-        return rest.trim().to_owned();
+        header = unquote(rest.trim());
     }
-    trimmed.to_owned()
+    let mut out = String::new();
+    for part in header.split(char::is_whitespace).filter(|p| !p.is_empty()) {
+        let new_cookie = part.split_once('=').is_some_and(|(name, _)| {
+            !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b"_-.".contains(&b))
+        });
+        if new_cookie && !out.is_empty() && !out.ends_with(';') {
+            out.push(';');
+        }
+        if out.ends_with(';') {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
+}
+
+/// `s` without a pair of outer quotes (a lone quote stays).
+fn unquote(s: &str) -> &str {
+    s.strip_prefix('"').and_then(|s| s.strip_suffix('"')).map_or(s, str::trim)
 }
 
 /// Accept either a raw `sp_dc` value or a `sp_dc=...` / full `Cookie:` header snippet.
@@ -161,6 +182,27 @@ mod tests {
         assert_eq!(normalize_cookie_header("  SAPISID=abc; SID=xyz  "), "SAPISID=abc; SID=xyz");
         assert_eq!(normalize_cookie_header("Cookie: SAPISID=abc; SID=xyz"), "SAPISID=abc; SID=xyz");
         assert_eq!(normalize_cookie_header("cookie:  SAPISID=abc "), "SAPISID=abc");
+    }
+
+    #[test]
+    fn cookie_header_pasted_over_several_lines_is_joined() {
+        assert_eq!(normalize_cookie_header("SAPISID=abc\nSID=def"), "SAPISID=abc; SID=def");
+        // As the one-line paste box hands it over: line breaks turned into spaces.
+        assert_eq!(normalize_cookie_header("SAPISID=abc SID=def"), "SAPISID=abc; SID=def");
+        assert_eq!(normalize_cookie_header("SAPISID=ab cd;  SID=def ; X=1"), "SAPISID=abcd; SID=def; X=1");
+        assert_eq!(normalize_cookie_header("SAPISID=abc;\r\nSID=def;\n__Secure-1PAPISID=ghi"), "SAPISID=abc; SID=def; __Secure-1PAPISID=ghi");
+        assert_eq!(normalize_cookie_header("Cookie:\n  SAPISID=abc\n\n  SID=def\n"), "SAPISID=abc; SID=def");
+        // A line break inside a value or before a `;` joins as is.
+        assert_eq!(normalize_cookie_header("SAPISID=ab\ncd; SID=def"), "SAPISID=abcd; SID=def");
+        assert_eq!(normalize_cookie_header("SAPISID=abc\n; SID=def"), "SAPISID=abc; SID=def");
+    }
+
+    #[test]
+    fn cookie_header_drops_only_a_pair_of_outer_quotes() {
+        assert_eq!(normalize_cookie_header("\"SAPISID=abc; SID=def\""), "SAPISID=abc; SID=def");
+        assert_eq!(normalize_cookie_header("Cookie: \"SAPISID=abc\""), "SAPISID=abc");
+        assert_eq!(normalize_cookie_header("SAPISID=abc; X=\"q\""), "SAPISID=abc; X=\"q\"");
+        assert_eq!(normalize_cookie_header("X=\"q"), "X=\"q");
     }
 
     #[test]

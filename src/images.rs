@@ -210,21 +210,40 @@ const TEXTURE_BUDGET: usize = 64 * 1024 * 1024;
 /// until it. It comes back from the disk cache when it's next shown.
 const BIG: usize = 1024 * 1024;
 const BIG_UNUSED: Duration = Duration::from_secs(30);
+/// Small covers also become stale after a few minutes without being drawn.
+const UNUSED: Duration = Duration::from_secs(4 * 60);
 
 struct Texture {
     handle: TextureHandle,
     options: TextureOptions,
     size: Vec2,
+    bytes: usize,
     last_used: u64,
     /// When it was last drawn.
     drawn: Instant,
 }
 
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+struct TextureKey {
+    uri: String,
+    size_hint: Option<SizeHint>,
+}
+
+impl TextureKey {
+    fn new(uri: &str, size_hint: SizeHint) -> Self {
+        Self { uri: uri.to_owned(), size_hint: uri.starts_with(FILE_COVER).then_some(size_hint) }
+    }
+}
+
 #[derive(Default)]
 struct TextureState {
     pass: u64,
-    cache: HashMap<String, Texture>,
+    total_bytes: usize,
+    cache: HashMap<TextureKey, Texture>,
 }
+
+/// Run age-based cleanup once a second; ordinary passes only check the cached byte total.
+const TEXTURE_SWEEP_PASSES: u64 = 60;
 
 /// Texture loader for `https://` images (and bundled previews). Unlike egui's default one it drops the
 /// downloaded and decoded copies once the texture exists (only the GPU copy is
@@ -250,7 +269,8 @@ impl TextureLoader for Textures {
         {
             let mut state = self.state.lock().unwrap();
             let pass = state.pass;
-            if let Some(t) = state.cache.get_mut(uri).filter(|t| t.options == options) {
+            let key = TextureKey::new(uri, size_hint);
+            if let Some(t) = state.cache.get_mut(&key).filter(|t| t.options == options) {
                 t.last_used = pass;
                 t.drawn = Instant::now();
                 return Ok(TexturePoll::Ready { texture: SizedTexture::new(t.handle.id(), t.size) });
@@ -259,9 +279,18 @@ impl TextureLoader for Textures {
         match ctx.try_load_image(uri, size_hint)? {
             ImagePoll::Pending { size } => Ok(TexturePoll::Pending { size }),
             ImagePoll::Ready { image } => {
+                let image = if uri.starts_with(FILE_COVER) {
+                    match downscaled_size(image.size, size_hint) {
+                        Some(size) => Arc::new(downscale_cover(&image, size)),
+                        None => image,
+                    }
+                } else {
+                    image
+                };
                 let size = image.source_size;
                 let handle = ctx.load_texture(uri, image, options);
                 let texture = SizedTexture::new(handle.id(), size);
+                let bytes = handle.byte_size();
                 let loaders = ctx.loaders();
                 for l in loaders.bytes.lock().iter() {
                     l.forget(uri);
@@ -271,42 +300,255 @@ impl TextureLoader for Textures {
                 }
                 let mut state = self.state.lock().unwrap();
                 let last_used = state.pass;
-                state.cache.insert(uri.to_owned(), Texture { handle, options, size, last_used, drawn: Instant::now() });
+                if let Some(previous) = state.cache.insert(TextureKey::new(uri, size_hint), Texture { handle, options, size, bytes, last_used, drawn: Instant::now() }) {
+                    state.total_bytes -= previous.bytes;
+                }
+                state.total_bytes += bytes;
                 Ok(TexturePoll::Ready { texture })
             }
         }
     }
 
     fn forget(&self, uri: &str) {
-        self.state.lock().unwrap().cache.remove(uri);
+        let mut state = self.state.lock().unwrap();
+        let mut removed = 0;
+        state.cache.retain(|key, t| {
+            let keep = key.uri != uri;
+            if !keep {
+                removed += t.bytes;
+            }
+            keep
+        });
+        state.total_bytes -= removed;
     }
 
     fn forget_all(&self) {
-        self.state.lock().unwrap().cache.clear();
+        let mut state = self.state.lock().unwrap();
+        state.cache.clear();
+        state.total_bytes = 0;
     }
 
     fn end_pass(&self, pass_index: u64) {
         let mut state = self.state.lock().unwrap();
         state.pass = pass_index;
-        state.cache.retain(|_, t| t.handle.byte_size() < BIG || t.drawn.elapsed() < BIG_UNUSED);
-        let mut total = state.cache.values().map(|t| t.handle.byte_size()).sum::<usize>();
-        if total <= TEXTURE_BUDGET {
+        if pass_index.is_multiple_of(TEXTURE_SWEEP_PASSES) {
+            let mut removed = 0usize;
+            state.cache.retain(|_, t| {
+                let unused_for = t.drawn.elapsed();
+                let keep = if t.bytes >= BIG { unused_for < BIG_UNUSED } else { unused_for < UNUSED };
+                if !keep { removed += t.bytes; }
+                keep
+            });
+            state.total_bytes -= removed;
+        }
+        if state.total_bytes <= TEXTURE_BUDGET {
             return;
         }
         // Oldest first; anything drawn in the last couple of frames stays.
-        let mut old: Vec<(u64, String)> = state.cache.iter().filter(|(_, t)| t.last_used + 2 < pass_index).map(|(k, t)| (t.last_used, k.clone())).collect();
+        let mut old: Vec<(u64, TextureKey)> = state.cache.iter().filter(|(_, t)| t.last_used + 2 < pass_index).map(|(k, t)| (t.last_used, k.clone())).collect();
         old.sort_unstable();
-        for (_, uri) in old {
-            if total <= TEXTURE_BUDGET * 3 / 4 {
+        for (_, key) in old {
+            if state.total_bytes <= TEXTURE_BUDGET * 3 / 4 {
                 break;
             }
-            if let Some(t) = state.cache.remove(&uri) {
-                total -= t.handle.byte_size();
+            if let Some(t) = state.cache.remove(&key) {
+                state.total_bytes -= t.bytes;
             }
         }
     }
 
     fn byte_size(&self) -> usize {
-        self.state.lock().unwrap().cache.values().map(|t| t.handle.byte_size()).sum()
+        self.state.lock().unwrap().total_bytes
+    }
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::{BIG, TEXTURE_BUDGET, Texture, TextureKey, TextureLoader, Textures};
+    use egui::load::SizeHint;
+    use egui::{Color32, ColorImage, TextureOptions};
+    use std::time::Instant;
+
+    fn key(name: &str) -> TextureKey {
+        TextureKey::new(name, SizeHint::default())
+    }
+
+    fn insert(textures: &Textures, ctx: &egui::Context, name: &str, bytes: usize, last_used: u64) {
+        let handle = ctx.load_texture(name, ColorImage::filled([1, 1], Color32::WHITE), TextureOptions::LINEAR);
+        let size = egui::Vec2::splat(1.0);
+        let mut state = textures.state.lock().unwrap();
+        state.total_bytes += bytes;
+        state.cache.insert(key(name), Texture { handle, options: TextureOptions::LINEAR, size, bytes, last_used, drawn: Instant::now() - super::BIG_UNUSED - std::time::Duration::from_secs(1) });
+    }
+
+    #[test]
+    fn byte_total_tracks_forget_and_eviction() {
+        let ctx = egui::Context::default();
+        let textures = Textures::default();
+        insert(&textures, &ctx, "first", BIG, 0);
+        insert(&textures, &ctx, "second", BIG, 0);
+        assert_eq!(TextureLoader::byte_size(&textures), BIG * 2);
+        TextureLoader::forget(&textures, "first");
+        assert_eq!(TextureLoader::byte_size(&textures), BIG);
+        TextureLoader::forget_all(&textures);
+        assert_eq!(TextureLoader::byte_size(&textures), 0);
+
+        insert(&textures, &ctx, "old-a", TEXTURE_BUDGET / 2, 0);
+        insert(&textures, &ctx, "old-b", TEXTURE_BUDGET / 2, 1);
+        insert(&textures, &ctx, "current", TEXTURE_BUDGET / 4, 99);
+        TextureLoader::end_pass(&textures, 100);
+        assert!(TextureLoader::byte_size(&textures) <= TEXTURE_BUDGET * 3 / 4);
+        assert!(textures.state.lock().unwrap().cache.contains_key(&key("current")));
+    }
+
+    #[test]
+    fn periodic_sweep_evicts_stale_small_textures_and_tracks_bytes() {
+        let ctx = egui::Context::default();
+        let textures = Textures::default();
+        insert(&textures, &ctx, "stale-small", 32 * 32 * 4, 0);
+        insert(&textures, &ctx, "recent-small", 32 * 32 * 4, 59);
+        textures.state.lock().unwrap().cache.get_mut(&key("stale-small")).unwrap().drawn =
+            Instant::now() - super::UNUSED - std::time::Duration::from_secs(1);
+        let expected = 2 * 32 * 32 * 4;
+        assert_eq!(TextureLoader::byte_size(&textures), expected);
+
+        TextureLoader::end_pass(&textures, super::TEXTURE_SWEEP_PASSES);
+
+        assert!(!textures.state.lock().unwrap().cache.contains_key(&key("stale-small")));
+        assert!(textures.state.lock().unwrap().cache.contains_key(&key("recent-small")));
+        assert_eq!(TextureLoader::byte_size(&textures), 32 * 32 * 4);
+    }
+
+    #[test]
+    #[ignore = "manual release-mode performance baseline"]
+    fn end_pass_large_cache_baseline() {
+        use std::hint::black_box;
+        use std::time::Instant;
+
+        let ctx = egui::Context::default();
+        let textures = Textures::default();
+        for i in 0..10_000 {
+            insert(&textures, &ctx, &format!("texture-{i}"), 4, 0);
+        }
+        let start = Instant::now();
+        for pass in 1..=1_000 {
+            // Avoid periodic sweeps and budget eviction to isolate the within-budget path.
+            TextureLoader::end_pass(&textures, pass * 60 + 1);
+            black_box(TextureLoader::byte_size(&textures));
+        }
+        let cached = start.elapsed();
+        let start = Instant::now();
+        for _ in 0..1_000 {
+            let state = textures.state.lock().unwrap();
+            let total = state.cache.values().map(|t| {
+                black_box(t.drawn.elapsed() < super::BIG_UNUSED);
+                black_box(t.handle.byte_size())
+            }).sum::<usize>();
+            black_box(total);
+        }
+        eprintln!("images::end_pass cache=10k passes=1k: cached={cached:?}, legacy full scan={:?}", start.elapsed());
+    }
+}
+
+/// Return a smaller pixel size only when the hint actually shrinks the source image.
+fn downscaled_size([width, height]: [usize; 2], hint: SizeHint) -> Option<[usize; 2]> {
+    if width == 0 || height == 0 {
+        return None;
+    }
+    let scale = match hint {
+        SizeHint::Scale(scale) => scale.0.min(1.0),
+        SizeHint::Width(w) => (w as f32 / width as f32).min(1.0),
+        SizeHint::Height(h) => (h as f32 / height as f32).min(1.0),
+        SizeHint::Size { width: w, height: h, .. } => (w as f32 / width as f32).min(h as f32 / height as f32).min(1.0),
+    };
+    if scale >= 1.0 {
+        return None;
+    }
+    let size = [((width as f32 * scale).round() as usize).max(1), ((height as f32 * scale).round() as usize).max(1)];
+    (size[0] < width || size[1] < height).then_some(size)
+}
+
+/// Raster decoders don't necessarily honor `SizeHint`; keep song files' embedded covers
+/// small when a row only asks to display a thumbnail.
+fn downscale_cover(image: &egui::ColorImage, [new_width, new_height]: [usize; 2]) -> egui::ColorImage {
+    let [width, height] = image.size;
+    let rgba = image::RgbaImage::from_fn(width as u32, height as u32, |x, y| {
+        image::Rgba(image.pixels[y as usize * width + x as usize].to_srgba_unmultiplied())
+    });
+    let resized = image::imageops::resize(&rgba, new_width as u32, new_height as u32, image::imageops::FilterType::Lanczos3);
+    egui::ColorImage::new(
+        [new_width, new_height],
+        resized.pixels().map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3])).collect(),
+    )
+}
+
+#[cfg(test)]
+mod downscale_tests {
+    use super::{downscale_cover, downscaled_size, Texture, TextureKey, TextureLoader, Textures, FILE_COVER};
+    use egui::load::{ImageLoadResult, ImageLoader, ImagePoll, SizeHint, TexturePoll};
+    use egui::{Color32, ColorImage, TextureOptions, Vec2};
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    struct Covers(ColorImage);
+
+    impl ImageLoader for Covers {
+        fn id(&self) -> &str { "images::downscale_tests::Covers" }
+        fn load(&self, _ctx: &egui::Context, uri: &str, _hint: SizeHint) -> ImageLoadResult {
+            if uri.starts_with(FILE_COVER) { Ok(ImagePoll::Ready { image: Arc::new(self.0.clone()) }) } else { Err(egui::load::LoadError::NotSupported) }
+        }
+        fn forget(&self, _uri: &str) {}
+        fn forget_all(&self) {}
+        fn byte_size(&self) -> usize { 0 }
+    }
+
+    fn load_size(loader: &Textures, ctx: &egui::Context, uri: &str, hint: SizeHint) -> Vec2 {
+        match TextureLoader::load(loader, ctx, uri, TextureOptions::LINEAR, hint).unwrap() {
+            TexturePoll::Ready { texture } => texture.size,
+            TexturePoll::Pending { .. } => panic!("test image should be ready"),
+        }
+    }
+
+    #[test]
+    fn small_song_cover_texture_does_not_shadow_larger_view() {
+        let ctx = egui::Context::default();
+        ctx.add_image_loader(Arc::new(Covers(ColorImage::filled([128, 128], Color32::WHITE))));
+        let loader = Textures::default();
+        let uri = format!("{FILE_COVER}track-id");
+
+        assert_eq!(load_size(&loader, &ctx, &uri, SizeHint::Width(32)), Vec2::splat(32.0));
+        assert_eq!(load_size(&loader, &ctx, &uri, SizeHint::Width(96)), Vec2::splat(96.0));
+        assert_eq!(loader.state.lock().unwrap().cache.len(), 2);
+    }
+
+    #[test]
+    fn downscaling_never_upscales_or_resizes_when_target_is_large_enough() {
+        assert_eq!(downscaled_size([128, 64], SizeHint::Width(32)), Some([32, 16]));
+        assert_eq!(downscaled_size([128, 64], SizeHint::Width(128)), None);
+        assert_eq!(downscaled_size([128, 64], SizeHint::Width(256)), None);
+        let image = ColorImage::filled([128, 64], Color32::WHITE);
+        assert_eq!(downscale_cover(&image, [32, 16]).size, [32, 16]);
+        assert_eq!(image.size, [128, 64]);
+    }
+
+    #[test]
+    fn forget_removes_every_size_variant_for_only_that_uri() {
+        let loader = Textures::default();
+        let ctx = egui::Context::default();
+        let mut state = loader.state.lock().unwrap();
+        for (uri, hint) in [("song-cover://one", SizeHint::Width(32)), ("song-cover://one", SizeHint::Width(96)), ("song-cover://two", SizeHint::Width(32))] {
+            let key = TextureKey::new(uri, hint);
+            let handle = ctx.load_texture(uri, ColorImage::filled([1, 1], Color32::WHITE), TextureOptions::LINEAR);
+            state.total_bytes += 4;
+            state.cache.insert(key, Texture { handle, options: TextureOptions::LINEAR, size: Vec2::splat(1.0), bytes: 4, last_used: 0, drawn: Instant::now() });
+        }
+        drop(state);
+
+        TextureLoader::forget(&loader, "song-cover://one");
+
+        let state = loader.state.lock().unwrap();
+        assert_eq!(state.cache.len(), 1);
+        assert!(state.cache.keys().all(|key| key.uri == "song-cover://two"));
+        assert_eq!(state.total_bytes, 4);
     }
 }

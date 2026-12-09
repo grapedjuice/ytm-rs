@@ -1,0 +1,303 @@
+//! Automix by lyrics: where in the ending song A the next song B comes in, so the two never
+//! sing at once. Bars are 4 beats, counted from a downbeat (bar 1). Pure functions; nothing
+//! here touches audio.
+
+use std::collections::BTreeSet;
+
+use crate::lyrics;
+
+/// A sung line, in seconds.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sung {
+    pub begin: f64,
+    pub end: f64,
+    pub text: String,
+}
+
+/// The lines people sing in `lines`, shifted by `shift_ms`: no gaps marked instrumental, no
+/// empty lines, no background vocals.
+pub fn sung(lines: &[lyrics::Line], shift_ms: i32) -> Vec<Sung> {
+    let mut out: Vec<Sung> = lines
+        .iter()
+        .filter(|l| !l.instrumental)
+        .filter_map(|l| {
+            let text = if l.parts.is_empty() {
+                l.text.clone()
+            } else {
+                l.parts.iter().filter(|p| !p.bg).map(|p| p.text.as_str()).collect()
+            };
+            let text = text.trim().to_owned();
+            let begin = f64::from(l.start + shift_ms) / 1000.0;
+            let end = f64::from(l.start + l.dur + shift_ms) / 1000.0;
+            (!text.is_empty() && begin >= 0.0 && end > begin).then_some(Sung { begin, end, text })
+        })
+        .collect();
+    out.sort_by(|a, b| a.begin.total_cmp(&b.begin));
+    out
+}
+
+/// A song as the planner sees it: a steady 4/4 grid (`offset` = its first downbeat).
+#[derive(Clone, Debug)]
+pub struct Song {
+    pub bpm: f64,
+    pub offset: f64,
+    pub duration: f64,
+    pub lines: Vec<Sung>,
+}
+
+impl Song {
+    fn bar_len(&self) -> f64 {
+        240.0 / self.bpm
+    }
+
+    pub fn full_bars(&self) -> i64 {
+        ((self.duration - self.offset) / self.bar_len() + 1e-6).floor() as i64
+    }
+
+    /// The bar a line starting at `t` belongs to: a pickup counts as the next bar.
+    fn bar_of_start(&self, t: f64) -> i64 {
+        ((t + 60.0 / self.bpm - self.offset) / self.bar_len()).floor() as i64 + 1
+    }
+}
+
+/// Bars with singing in them. A line claims the bars from one beat after it starts to one beat
+/// before it ends, so a pickup or a held last note doesn't claim a whole bar.
+fn vocal_bars(song: &Song, lines: &[Sung]) -> BTreeSet<i64> {
+    let beat = 60.0 / song.bpm;
+    let bar = |t: f64| ((t - song.offset) / (4.0 * beat)).floor() as i64 + 1;
+    let mut out = BTreeSet::new();
+    for l in lines {
+        let mid = (l.begin + l.end) / 2.0;
+        out.extend(bar((l.begin + beat).min(mid))..=bar((l.end - beat).max(mid)));
+    }
+    out
+}
+
+fn words(s: &str) -> BTreeSet<String> {
+    let mut plain = String::new();
+    let mut depth = 0;
+    for c in s.to_lowercase().chars() {
+        match c {
+            '(' => depth += 1,
+            ')' if depth > 0 => depth -= 1,
+            _ if depth > 0 => {}
+            c if c.is_alphanumeric() || c == '\'' => plain.push(c),
+            _ => plain.push(' '),
+        }
+    }
+    plain.split_whitespace().map(str::to_owned).collect()
+}
+
+/// The same line give or take an ad-lib: at least 60% of the words shared.
+fn similar(a: &BTreeSet<String>, b: &BTreeSet<String>) -> bool {
+    let common = a.intersection(b).count();
+    common > 0 && common as f64 / (a.len() + b.len() - common) as f64 >= 0.6
+}
+
+/// How many times a line says it is repeated: "Super shy (x4)" is 4.
+fn times(text: &str) -> usize {
+    let t = text.trim_end().trim_end_matches(')').trim_end();
+    let digits = t.len() - t.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+    let Ok(n) = t[t.len() - digits..].parse::<usize>() else { return 1 };
+    let head = t[..t.len() - digits].trim_end_matches(' ');
+    let Some(head) = head.strip_suffix(['x', 'X', '×']) else { return 1 };
+    let ok = head.chars().next_back().is_none_or(|c| c.is_whitespace() || c == '(');
+    if ok { n.clamp(1, 64) } else { 1 }
+}
+
+/// Where a song ends on a vamp ("super shy, super shy…").
+#[derive(Debug, PartialEq)]
+pub struct Tail {
+    /// Where it starts, in seconds.
+    pub start: f64,
+    /// Where its second time through starts.
+    pub again: f64,
+}
+
+/// The longest run of lines at the very end that repeats every 1 to 8 lines (one odd line
+/// allowed), sung at least twice. Lyrics only: a looping instrumental outro isn't found.
+pub fn repeated_tail(lines: &[Sung]) -> Option<Tail> {
+    let ls: Vec<(f64, BTreeSet<String>)> = lines
+        .iter()
+        .flat_map(|l| {
+            let n = times(&l.text);
+            (0..n).map(move |k| (l.begin + k as f64 * (l.end - l.begin) / n as f64, words(&l.text)))
+        })
+        .collect();
+    let n = ls.len();
+    let mut best: Option<(usize, Tail)> = None;
+    for p in 1..=8usize {
+        let (mut first, mut misses) = (n, 0);
+        let mut i = n;
+        while i > p {
+            i -= 1;
+            if similar(&ls[i].1, &ls[i - p].1) {
+                first = i;
+            } else {
+                misses += 1;
+                if misses > 1 {
+                    break;
+                }
+            }
+        }
+        let len = n - first + p;
+        if first >= p && n - first >= p && len > best.as_ref().map_or(0, |b| b.0) {
+            best = Some((len, Tail { start: ls[first - p].0, again: ls[first].0 }));
+        }
+    }
+    best.map(|b| b.1)
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Volume {
+    Fade,
+    Cut,
+}
+
+/// A's bar `a_bar` and B's bar `b_bar` play together at the start of a transition `bars` long;
+/// B's singing comes in `swap` bars into it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Pick {
+    pub a_bar: i64,
+    pub b_bar: i64,
+    pub bars: i64,
+    pub swap: i64,
+    pub volume: Volume,
+}
+
+/// Picks the transition so B's first line comes in one empty bar after A's last (right after
+/// it where there's no room). A vamp at A's end counts as done after one time through, so its
+/// repeats may play under B. Tries 16, 8, then 4 bars, centered on the swap; else a cut at
+/// A's end. A song without lyrics counts as instrumental.
+pub fn auto_pick(a: &Song, b: &Song) -> Pick {
+    let tail = repeated_tail(&a.lines);
+    let done = tail.as_ref().map(|t| {
+        let start = a.bar_of_start(t.start);
+        start + 4 * (((a.bar_of_start(t.again) - start) as f64 / 4.0).ceil() as i64).max(1)
+    });
+    let singing: Vec<Sung> = a.lines.iter().filter(|l| done.is_none_or(|d| a.bar_of_start(l.begin) < d)).cloned().collect();
+    let va = vocal_bars(a, &singing);
+    let vb = vocal_bars(b, &b.lines);
+    let e = va.last().map(|m| m + 1);
+    let v = vb.first().copied();
+    let (fa, fb) = (a.full_bars(), b.full_bars());
+    for gap in [1i64, 0] {
+        for n in [16i64, 8, 4] {
+            let mut ks: Vec<i64> = (0..n).collect();
+            ks.sort_by_key(|k| (2 * k - n).abs());
+            for k in ks {
+                let a_bar = e.map_or(fa - n + 1, |e| e + gap - k);
+                let b_bar = v.map_or(1, |v| v - k);
+                if a_bar < 1 || b_bar < 1 || a_bar + n - 1 > fa || b_bar + n - 1 > fb {
+                    continue;
+                }
+                // B never sings within `gap` bars of A singing; A is heard before the window too.
+                let near_a = |j: i64| (j - gap..=j + gap).any(|i| i < n && va.contains(&(a_bar + i)));
+                if (0..n).any(|j| vb.contains(&(b_bar + j)) && near_a(j)) {
+                    continue;
+                }
+                return Pick { a_bar, b_bar, bars: n, swap: k, volume: Volume::Fade };
+            }
+        }
+    }
+    Pick { a_bar: (fa - 3).max(1), b_bar: (v.unwrap_or(1) - 2).max(1), bars: 4, swap: 2, volume: Volume::Cut }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One line per bar, starting half a beat early like a pickup. `text(bar)` is its words.
+    fn song(bpm: f64, offset: f64, bars: i64, sing: &[(i64, i64)], text: impl Fn(i64) -> String) -> Song {
+        let (bl, beat) = (240.0 / bpm, 60.0 / bpm);
+        let lines = sing
+            .iter()
+            .flat_map(|&(from, to)| from..=to)
+            .map(|k| {
+                let begin = offset + (k - 1) as f64 * bl - beat / 2.0;
+                Sung { begin, end: begin + bl, text: text(k) }
+            })
+            .collect();
+        Song { bpm, offset, duration: offset + bars as f64 * bl + 1.0, lines }
+    }
+
+    fn unique(k: i64) -> String {
+        format!("line number{k}word{k}")
+    }
+
+    fn a(sing: &[(i64, i64)]) -> Song {
+        song(120.0, 0.3, 100, sing, unique)
+    }
+
+    fn b(sing: &[(i64, i64)]) -> Song {
+        song(128.0, 0.5, 90, sing, unique)
+    }
+
+    fn pick(a: &Song, b: &Song) -> (i64, i64, i64, i64, Volume) {
+        let p = auto_pick(a, b);
+        (p.a_bar, p.b_bar, p.bars, p.swap, p.volume)
+    }
+
+    #[test]
+    fn b_sings_from_bar_17() {
+        assert_eq!(pick(&a(&[(1, 87)]), &b(&[(17, 80)])), (81, 9, 16, 8, Volume::Fade));
+    }
+
+    #[test]
+    fn b_sings_from_bar_1() {
+        assert_eq!(pick(&a(&[(1, 87)]), &b(&[(1, 80)])), (89, 1, 8, 0, Volume::Fade));
+    }
+
+    #[test]
+    fn a_sings_late() {
+        assert_eq!(pick(&a(&[(90, 98)]), &b(&[(17, 80)])), (85, 2, 16, 15, Volume::Fade));
+    }
+
+    #[test]
+    fn no_room_for_the_empty_bar() {
+        assert_eq!(pick(&a(&[(1, 96)]), &b(&[(1, 80)])), (97, 1, 4, 0, Volume::Fade));
+    }
+
+    #[test]
+    fn a_sings_to_the_end_so_it_cuts() {
+        assert_eq!(pick(&a(&[(1, 100)]), &b(&[(1, 80)])), (97, 1, 4, 2, Volume::Cut));
+    }
+
+    #[test]
+    fn no_lyrics_either_side() {
+        assert_eq!(pick(&a(&[]), &b(&[])), (85, 1, 16, 8, Volume::Fade));
+    }
+
+    #[test]
+    fn a_sings_to_95() {
+        assert_eq!(pick(&a(&[(1, 95)]), &b(&[(17, 80)])), (85, 5, 16, 12, Volume::Fade));
+    }
+
+    #[test]
+    fn a_vamp_counts_as_done_after_one_time_through() {
+        let vamp = song(120.0, 0.3, 100, &[(1, 95)], |k| if k >= 80 { "Super shy, super shy".into() } else { unique(k) });
+        assert_eq!(pick(&vamp, &b(&[(17, 80)])), (77, 9, 16, 8, Volume::Fade));
+    }
+
+    #[test]
+    fn finds_a_vamp_with_an_ad_lib_and_a_repeat_marker() {
+        let line = |i: f64, t: &str| Sung { begin: i * 2.0, end: i * 2.0 + 2.0, text: t.into() };
+        let ls = [line(0.0, "one verse"), line(1.0, "Super shy"), line(2.0, "Ooh, super shy (yeah)"), line(3.0, "super shy")];
+        assert_eq!(repeated_tail(&ls), Some(Tail { start: 2.0, again: 4.0 }));
+        assert_eq!(repeated_tail(&ls[..1]), None);
+        let x4 = [line(0.0, "la la"), line(1.0, "Super shy (x4)")];
+        assert_eq!(repeated_tail(&x4), Some(Tail { start: 2.0, again: 2.5 }));
+    }
+
+    #[test]
+    fn sung_skips_gaps_empty_and_background() {
+        let mut l = lyrics::Line { start: 1000, dur: 2000, text: "hi".into(), ..Default::default() };
+        let gap = lyrics::Line { instrumental: true, ..l.clone() };
+        let empty = lyrics::Line { text: " ".into(), ..l.clone() };
+        l.parts = vec![
+            lyrics::Part { start: 1000, dur: 500, text: "hi ".into(), bg: false },
+            lyrics::Part { start: 1500, dur: 500, text: "(oh)".into(), bg: true },
+        ];
+        assert_eq!(sung(&[gap, empty, l], 500), vec![Sung { begin: 1.5, end: 3.5, text: "hi".into() }]);
+    }
+}

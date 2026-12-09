@@ -20,6 +20,9 @@ pub use crate::stream::TrackDecoder;
 pub mod beat;
 pub mod eq;
 pub mod limiter;
+// Not played yet: the mixer will take its picks in a following change.
+#[allow(dead_code)]
+pub mod mixplan;
 pub mod reverb;
 pub mod spectrum;
 pub mod stereo;

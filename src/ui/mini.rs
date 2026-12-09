@@ -12,8 +12,8 @@
 //! the system's frame stays, with its own close button, so the strip leaves its out.
 //! Keeping on top is up to the window manager (Wayland has no way to ask).
 //!
-//! The card's top row has a lyrics button: its body then shows only the line being sung,
-//! with the same word-by-word look as Now playing. The cover is the card's play/pause.
+//! The strip and the card have a lyrics button: they show the line being sung with the
+//! same word-by-word look as Now playing. The cover is the card's play/pause.
 
 use std::time::Duration;
 
@@ -26,11 +26,13 @@ use crate::theme::{self, icon};
 
 // Decisions that are easy to change.
 
-/// The strip when first opened. It's as tall as its contents; the width goes from
-/// `MIN_W` to `MAX_W` by its sides.
-pub const SIZE: Vec2 = vec2(400.0, 112.0);
+/// The strip when first opened. It leaves a little room under the artists before the
+/// controls; its sides resize it, and its bottom too while lyrics are on.
+pub const SIZE: Vec2 = vec2(400.0, 128.0);
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
+const MAX_H: f32 = 320.0;
+const COVER: f32 = 84.0;
 /// Kept above other windows until unpinned.
 const PINNED_BY_DEFAULT: bool = true;
 /// What the strip's × does.
@@ -333,6 +335,18 @@ fn width_limits() -> (f32, f32) {
     }
 }
 
+fn height_limits(lyrics: bool) -> (f32, f32) {
+    if video_active() {
+        (VIDEO_MIN.y, VIDEO_MAX.y)
+    } else if pill_active() {
+        (PILL_WINDOW.y, PILL_WINDOW.y)
+    } else if lyrics {
+        (SIZE.y, MAX_H)
+    } else {
+        (SIZE.y, SIZE.y)
+    }
+}
+
 #[allow(dead_code)]
 #[derive(Clone, Copy, PartialEq)]
 enum CloseButton {
@@ -440,11 +454,9 @@ struct Screens {
 const SYSTEM: Screens = Screens { on_a_monitor: crate::fullscreen::on_a_monitor, work_area: crate::fullscreen::work_area };
 
 /// A remembered strip size, within the limits (they may have changed since).
-fn clamp_size(p: Place) -> Place {
-    let (min, max) = width_limits();
-    // The video's is any height in its limits; the others have one.
-    let h = if video_active() { p.h.clamp(VIDEO_MIN.y, VIDEO_MAX.y) } else { mini_size().y };
-    Place { w: p.w.clamp(min, max), h, ..p }
+fn clamp_size(p: Place, lyrics: bool) -> Place {
+    let ((min, max), (min_h, max_h)) = (width_limits(), height_limits(lyrics));
+    Place { w: p.w.clamp(min, max), h: p.h.clamp(min_h, max_h), ..p }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -482,8 +494,8 @@ pub struct Mini {
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
-    /// The card's lyrics button is on: its body is the lyrics.
-    lyrics: bool,
+    /// The mini player's lyrics button is on: it shows the line being sung.
+    pub lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
     /// The card shows the song's cover art, dimmed, as its background.
@@ -499,6 +511,12 @@ pub struct Mini {
     pub pill_opacity: f32,
     /// The blurred cover texture currently made for the card's background.
     cover_tex: Option<(String, egui::TextureHandle)>,
+    /// The strip's lyric view: Lucid's look, at the strip's small size.
+    strip_lyric_view: super::karaoke::View,
+    /// The frame key that strip view was laid out for.
+    strip_lyric_key: u64,
+    /// The full lyrics the strip shows for that song and source.
+    strip_lyric_lines: Option<crate::lyrics::Lyrics>,
     /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
     pill_lyric_view: super::karaoke::View,
     /// The frame key that pill view was laid out for.
@@ -581,10 +599,11 @@ pub struct Mini {
 
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
+        let lyrics = get("mini_lyrics").is_some_and(|v| v == "1");
         Mini {
             on: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
-            lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
+            lyrics,
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
@@ -592,6 +611,9 @@ impl Mini {
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
             cover_tex: None,
+            strip_lyric_view: Default::default(),
+            strip_lyric_key: 0,
+            strip_lyric_lines: None,
             pill_lyric_view: Default::default(),
             pill_lyric_key: 0,
             pill_lyric_lines: None,
@@ -607,7 +629,7 @@ impl Mini {
                 // A pill saved narrower (before it had the card's button) keeps its right
                 // edge, so one in the corner doesn't reopen partly off the screen.
                 let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                clamp_size(Place { x, ..p })
+                clamp_size(Place { x, ..p }, lyrics)
             }),
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
@@ -761,7 +783,7 @@ impl Mini {
     /// Where the pill is, for its window at `p`: lower down while the card has lifted it.
     fn pill_place(&self, p: Place, ppp: f32) -> Place {
         let y = if self.lifted { p.y + travel(ppp) } else { p.y };
-        clamp_size(Place { y, ..p })
+        clamp_size(Place { y, ..p }, self.lyrics)
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
@@ -828,9 +850,9 @@ impl Mini {
 
     fn set_place(&mut self, p: Place) {
         if video_active() {
-            self.video_place = Some(clamp_size(p));
+            self.video_place = Some(clamp_size(p, self.lyrics));
         } else {
-            self.place = Some(p);
+            self.place = Some(clamp_size(p, self.lyrics));
         }
     }
 
@@ -898,6 +920,24 @@ impl Mini {
         self.pinned = on;
         if self.active() {
             set_level(ctx, on);
+        }
+    }
+
+    pub fn set_lyrics(&mut self, ctx: &egui::Context, on: bool) {
+        if self.lyrics == on {
+            return;
+        }
+        self.lyrics = on;
+        if let Some(p) = self.place {
+            self.place = Some(clamp_size(p, on));
+        }
+        if !self.on || self.switch.is_some() || self.tall {
+            return;
+        }
+        self.limits(ctx, true);
+        if !on {
+            let width = ctx.content_rect().width();
+            ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(width, SIZE.y)));
         }
     }
 
@@ -1097,7 +1137,7 @@ impl Mini {
                 // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
                 (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
                     let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
-                    clamp_size(Place { w, h: mini_size().y, ..here })
+                    clamp_size(Place { w, h: mini_size().y, ..here }, self.lyrics)
                 }
                 (Some(p), _) if self.visible(p, frame) => p,
                 (_, here) => {
@@ -1171,9 +1211,10 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
-            let ((min, max), h) = (width_limits(), if self.tall { CARD_WINDOW.y } else { mini_size().y });
-            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
-            ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
+            let (min, max) = width_limits();
+            let (min_h, max_h) = if self.tall { (CARD_WINDOW.y, CARD_WINDOW.y) } else { height_limits(self.lyrics) };
+            ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, min_h)));
+            ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, max_h)));
         } else {
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(Vec2::INFINITY));
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(Vec2::from(crate::MIN_SIZE)));
@@ -1182,8 +1223,45 @@ impl Mini {
     }
 }
 
-/// The strip: cover, title and artists, rating and playback controls, a seek
-/// line along the bottom, and pin / full window / close at the top right.
+struct StripMetrics {
+    pad: f32,
+    gap: f32,
+    cover: f32,
+    title_size: f32,
+    artist_size: f32,
+    title_gap: f32,
+    line_gap: f32,
+}
+
+fn strip_metrics(r: Rect) -> StripMetrics {
+    let scale = (r.width() / SIZE.x + r.height() / SIZE.y) * 0.5;
+    let pad = (12.0 * scale).clamp(8.0, 18.0);
+    let gap = (12.0 * scale + (r.width() - SIZE.x).max(0.0) * 0.04).clamp(8.0, 34.0);
+    let cover = (COVER * scale)
+        .min(r.width() * 0.3)
+        .min((r.height() - 2.0 * pad - 4.0 * scale).max(0.0))
+        .max(32.0);
+    StripMetrics {
+        pad,
+        gap,
+        cover,
+        title_size: (14.5 * scale).clamp(12.5, 22.0),
+        artist_size: (12.5 * scale).clamp(10.5, 18.0),
+        title_gap: (4.5 * scale).clamp(2.0, 7.0),
+        line_gap: (3.0 * scale).clamp(2.0, 6.0),
+    }
+}
+
+fn strip_cover_rect(r: Rect, m: &StripMetrics) -> Rect {
+    let top = r.top() + m.pad;
+    let bottom = r.bottom() - m.pad;
+    let y = ((top + bottom - m.cover) * 0.5).max(top);
+    Rect::from_min_size(pos2(r.left() + m.pad, y), Vec2::splat(m.cover))
+}
+
+/// The strip: cover, title and artists, the line being sung when lyrics are on, rating and
+/// playback controls, a seek line along the bottom, and pin / full window / lyrics / close
+/// at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
@@ -1194,42 +1272,52 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     ui.painter().rect_filled(r, 0.0, theme::panel(0.18));
 
     let track = app.current().cloned();
-    let pad = 12.0;
-    let art = Rect::from_min_size(r.min + Vec2::splat(pad), Vec2::splat(r.height() - 2.0 * pad - 4.0));
+    let m = strip_metrics(r);
+    let lyrics_on = app.mini.lyrics;
+    let cy = r.bottom() - 26.0;
+    let art = strip_cover_rect(r, &m);
     match &track {
         Some(t) => paint_cover(ui, art, &t.thumbs, theme::thumb_radius() + 1.0, 1.0),
         None => {
             ui.painter().rect_filled(art, theme::thumb_radius() + 1.0, theme::glass_panel(0.08));
-            icon_at(ui, art.center(), icon::MUSIC, 28.0, theme::text_faint());
+            icon_at(ui, art.center(), icon::MUSIC, (28.0 * m.cover / COVER).clamp(20.0, 40.0), theme::text_faint());
         }
     }
     // The wheel over the cover sets the volume.
     app.volume_wheel.cover(ui, art, false);
 
     // Title and artists.
-    let x0 = art.right() + 12.0;
-    let x1 = r.right() - 10.0;
+    let x0 = art.right() + m.gap;
+    let x1 = r.right() - m.pad;
     let text_w = (x1 - x0).max(20.0);
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
         None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
     };
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), text_w);
+    // Lyrics get their own band under the artists: the controls stay at the bottom as the
+    // window grows.
+    let title_y = art.top();
+    let tr = super::widgets::title_at(ui, pos2(x0, title_y), &title, explicit, theme::semibold(m.title_size), theme::text(), text_w);
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
-    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
+    let artist_y = title_y + m.title_size + m.title_gap;
+    text_at(ui, pos2(x0, artist_y), &artists, theme::regular(m.artist_size), theme::text_dim(), text_w);
+    if lyrics_on {
+        let area = Rect::from_min_max(pos2(x0, artist_y + m.artist_size + m.line_gap), pos2(x1, cy - 18.0));
+        strip_lyrics(app, ui, area, now);
+    }
 
-    // Top right: pin, full window, close. They show while the pointer is on the strip (or
+    // Top right: pin, full window, lyrics, close. They show while the pointer is on the strip (or
     // one of them has the keyboard), over a backdrop, so the title has the whole width.
     let scope = ui.scope_id();
     // By a key, not the label: the pin's changes, and its focus has to stay.
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "lyrics"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if titlebar::custom() { 3.0 } else { 2.0 };
+    let count = if titlebar::custom() { 4.0 } else { 3.0 };
     let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
     // Opaque, so the title under it fades out instead of showing through.
     let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
@@ -1266,9 +1354,11 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned) {
         app.mini.set_pinned(&ctx, !pinned);
     }
+    if top_btn(ui, icon::MIC_VOCAL, "lyrics", crate::tr!("settings-lyrics"), false, lyrics_on) {
+        app.mini.set_lyrics(&ctx, !lyrics_on);
+    }
 
     // One group, centred under the text: like, dislike, previous, play, next, volume.
-    let cy = art.bottom() - 17.0;
     let show_dislike = app.rating_settings.player_button;
     let gap = if show_dislike { 36.0 } else { 44.0 };
     let cx = (x0 + x1) / 2.0 + if show_dislike { gap / 2.0 } else { 0.0 };
@@ -1646,7 +1736,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
             match key {
                 "prev" if enabled => app.prev(),
                 "next" if enabled => app.next(),
-                "lyrics" => app.mini.lyrics = !app.mini.lyrics,
+                "lyrics" => app.mini.set_lyrics(&ctx, !app.mini.lyrics),
                 "card" => app.mini.set_card(&ctx, !in_card),
                 "close" => close_window(app, &ctx),
                 _ => {}
@@ -1709,6 +1799,104 @@ fn credit_link(ui: &Ui, pos: Pos2, text: &str, url: &str, font: egui::FontId, co
     ui.painter().galley(pos, g.clone(), color);
     // The buttons squeeze it while the pointer is on the pill: the whole credit as a tip.
     widgets::tip_if_elided(ui, r, &g, text);
+}
+
+/// The strip's lyrics: one Lucid line, or the surrounding lines when dragged taller.
+fn strip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, now: f64) {
+    let Some((id, set)) = app.lyrics.as_ref() else { return };
+    let Some(lyrics) = app.lyric_prefs.choose(id, set).and_then(|p| set.get(p)) else { return };
+    if lyrics.sync == crate::lyrics::Sync::None {
+        return;
+    }
+    let playing = app.playing();
+    let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
+    let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
+    let off = app.lyric_prefs.offset(id, lyrics.provider, lyrics.sync == crate::lyrics::Sync::Word);
+    let t = pos - off;
+    let t = credit_due(app, lyrics, t, off).map_or(t, |end| t.max(end + 0.05));
+    let t_ms = (t * 1000.0) as i32;
+    if !lyrics.lines.iter().any(|l| !l.instrumental && !l.text.trim().is_empty() && l.start <= t_ms) {
+        return;
+    }
+    let key = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        id.hash(&mut h);
+        lyrics.provider.key().hash(&mut h);
+        "lucid".hash(&mut h);
+        12.5_f32.to_bits().hash(&mut h);
+        h.finish()
+    };
+    if app.mini.strip_lyric_key != key || app.mini.strip_lyric_lines.is_none() {
+        app.mini.strip_lyric_key = key;
+        app.mini.strip_lyric_view.reset();
+        // Keep the songwriters and Unison credit: the renderer appends them after the
+        // last line, and the lyrics must carry their attribution here too.
+        app.mini.strip_lyric_lines = Some(lyrics.clone());
+    }
+    let full = app.mini.strip_lyric_lines.as_ref().expect("the strip's lyrics were cached above");
+    let browsing = app.mini.strip_lyric_view.user_scrolling(now);
+    let shown = theme::anim_bool(ui.ctx(), "mini-lyr-resume", browsing, 0.2);
+    let lyric_area = if browsing {
+        Rect::from_min_max(area.min, pos2(area.max.x - 26.0, area.max.y))
+    } else {
+        area
+    };
+    let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(lyric_area));
+    line_ui.set_clip_rect(lyric_area);
+    let lucid = crate::preset::get("lucid");
+    let tall = lyric_area.height() > 40.0;
+    let frame = super::karaoke::Frame {
+        lyrics: full,
+        key,
+        roman: Vec::new(),
+        trans: Vec::new(),
+        t,
+        playing,
+        now,
+        rect: lyric_area,
+        style: &lucid.lyrics,
+        accent: crate::preset::hex(&lucid.accent).unwrap_or(Color32::WHITE),
+        centered: tall,
+        own: super::karaoke::Own {
+            scale: 1.0,
+            weight: None,
+            deco_scale: 1.0,
+            size: Some(12.5),
+            anchor: Some(0.5),
+            padding: Some(0.0),
+            ink: theme::light().then_some(Color32::BLACK),
+            follow: !tall,
+            active_row: !tall,
+        },
+        fullscreen: false,
+        glass_chip: None,
+        quick_scroll: false,
+        soft: tall,
+    };
+    let mut view = std::mem::take(&mut app.mini.strip_lyric_view);
+    let out = view.show(&mut line_ui, frame);
+    app.mini.strip_lyric_view = view;
+    if let Some(s) = out.seek {
+        let at = s + app.lyric_prefs.offset(id, full.provider, full.sync == crate::lyrics::Sync::Word) + app.audio.status.lyric_latency().as_secs_f64();
+        app.mini.strip_lyric_view.resume();
+        app.actions.push(Action::Seek(at.max(0.0) as f32));
+    }
+    if out.animating || (shown > 0.0 && shown < 1.0) {
+        super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
+    }
+    if shown > 0.0 {
+        let btn = Rect::from_center_size(pos2(area.right() - 13.0, area.center().y), vec2(22.0, 22.0));
+        let resp = ui.interact(btn, ui.scope_id().with("mini-lyr-resume"), if browsing { Sense::click() } else { Sense::hover() });
+        let resp = named(resp, crate::tr!("player-resume-autoscroll")).on_hover_cursor(egui::CursorIcon::PointingHand);
+        let p = ui.painter().with_clip_rect(area);
+        p.rect_filled(btn, theme::thumb_radius(), theme::with_alpha(theme::panel(0.92), shown));
+        p.rect_stroke(btn, theme::thumb_radius(), egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, 0.18 * shown)), egui::StrokeKind::Inside);
+        icon_at(ui, btn.center(), icon::CHEVRON_DOWN, 14.0, theme::with_alpha(theme::text(), shown));
+        if resp.clicked() {
+            app.mini.strip_lyric_view.resume();
+        }
+    }
 }
 
 /// The pill's lyric line: Lucid's look and word sweep, always, whatever theme the rest of
@@ -1971,7 +2159,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let lyrics = app.mini.lyrics;
         let mic = pos2(rt - 110.0, head);
         if button(ui, mic, icon::MIC_VOCAL, 14.0, crate::tr!("settings-lyrics"), lyrics) && enabled {
-            app.mini.lyrics = !lyrics;
+            app.mini.set_lyrics(&ctx, !lyrics);
         }
         match &track {
             Some(t) => card_menu(app, ui, pos2(rt - 144.0, head), t, hovered || menu_open),
@@ -2579,21 +2767,21 @@ mod tests {
     fn first_place_is_the_work_areas_corner() {
         let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(2560.0, 1400.0));
         let p = corner_place(area, Vec2::ZERO, 1.0, 1.0);
-        assert_eq!((p.x, p.y, p.w, p.h), (2560.0 - 400.0 - 16.0, 1400.0 - 112.0 - 16.0, SIZE.x, SIZE.y));
+        assert_eq!((p.x, p.y, p.w, p.h), (2560.0 - 400.0 - 16.0, 1400.0 - SIZE.y - 16.0, SIZE.x, SIZE.y));
         // Scaled: pixels grow with the scale, points don't.
         let p = corner_place(area, vec2(0.0, 0.0), 1.5, 1.0);
-        assert_eq!((p.x, p.y, p.w), (2560.0 - 600.0 - 24.0, 1400.0 - 168.0 - 24.0, SIZE.x));
+        assert_eq!((p.x, p.y, p.w), (2560.0 - 600.0 - 24.0, 1400.0 - SIZE.y * 1.5 - 24.0, SIZE.x));
         // A second monitor left of the main one has negative coordinates.
         let left = Rect::from_min_max(pos2(-1920.0, 100.0), pos2(0.0, 1140.0));
         let p = corner_place(left, vec2(2.0, 2.0), 1.0, 1.0);
-        assert_eq!((p.x, p.y), (-402.0 - 16.0, 1140.0 - 114.0 - 16.0));
+        assert_eq!((p.x, p.y), (-402.0 - 16.0, 1140.0 - SIZE.y - 2.0 - 16.0));
         // Never past the area's top left, however small it is.
         let tiny = Rect::from_min_max(pos2(10.0, 20.0), pos2(200.0, 50.0));
         let p = corner_place(tiny, Vec2::ZERO, 1.0, 1.0);
         assert_eq!((p.x, p.y), (10.0, 20.0));
         // Zoomed in, a point is bigger: the strip still ends at the margin.
         let p = corner_place(area, Vec2::ZERO, 1.0, 2.0);
-        assert_eq!((p.x, p.y, p.zoom), (2560.0 - 800.0 - 16.0, 1400.0 - 224.0 - 16.0, 2.0));
+        assert_eq!((p.x, p.y, p.zoom), (2560.0 - 800.0 - 16.0, 1400.0 - SIZE.y * 2.0 - 16.0, 2.0));
     }
 
     #[test]
@@ -2652,9 +2840,43 @@ mod tests {
 
     #[test]
     fn remembered_sizes_stay_in_limits() {
-        let p = Place { x: 5.0, y: 6.0, w: 2000.0, h: 300.0, scale: 1.25, zoom: 1.0 };
-        assert_eq!(clamp_size(p), Place { w: MAX_W, h: SIZE.y, ..p });
-        assert_eq!(clamp_size(Place { w: 10.0, ..p }).w, MIN_W);
+        let p = Place { x: 5.0, y: 6.0, w: 2000.0, h: 1000.0, scale: 1.25, zoom: 1.0 };
+        assert_eq!(clamp_size(p, true), Place { w: MAX_W, h: MAX_H, ..p });
+        assert_eq!(clamp_size(Place { h: 20.0, ..p }, true).h, SIZE.y);
+        assert_eq!(clamp_size(p, false).h, SIZE.y);
+        assert_eq!(clamp_size(Place { w: 10.0, ..p }, true).w, MIN_W);
+        assert_eq!(height_limits(false), (SIZE.y, SIZE.y));
+        assert_eq!(height_limits(true), (SIZE.y, MAX_H));
+    }
+
+    #[test]
+    fn strip_text_and_cover_grow_with_the_window() {
+        let at = |size| strip_metrics(Rect::from_min_size(Pos2::ZERO, size));
+        let base = at(SIZE);
+        let tall = at(vec2(SIZE.x, MAX_H));
+        let wide = at(vec2(MAX_W, SIZE.y));
+        let narrow = at(vec2(MIN_W, SIZE.y));
+        assert!(tall.cover > base.cover && wide.cover > base.cover);
+        assert!(tall.title_size > base.title_size && wide.title_size > base.title_size);
+        assert!(tall.artist_size > base.artist_size && wide.artist_size > base.artist_size);
+        assert!(narrow.cover < base.cover && narrow.title_size < base.title_size);
+        assert!(wide.gap > base.gap);
+    }
+
+    #[test]
+    fn strip_cover_is_centered_and_the_header_sticks_above_the_lyrics() {
+        for size in [SIZE, vec2(SIZE.x, MAX_H), vec2(MAX_W, SIZE.y), vec2(MAX_W, MAX_H)] {
+            let r = Rect::from_min_size(Pos2::ZERO, size);
+            let m = strip_metrics(r);
+            let art = strip_cover_rect(r, &m);
+            assert!((art.center().y - r.center().y).abs() < 0.01);
+            let lyric_y = art.top() + m.title_size + m.title_gap + m.artist_size + m.line_gap;
+            let bottom = r.bottom() - 26.0 - 18.0;
+            assert!(lyric_y <= bottom);
+            if size.y > SIZE.y {
+                assert!(bottom - lyric_y >= 40.0);
+            }
+        }
     }
 
     #[test]

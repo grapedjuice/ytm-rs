@@ -1992,13 +1992,26 @@ struct WindowAvailability {
 
 const FOCUS_MINI_RESTORE_DELAY: f64 = 0.05;
 
+/// System file pickers open: they take focus from the window like another app would,
+/// but the window should stay as it is behind them.
+static PICKERS_OPEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Runs a system file picker, which blocks until it's closed (call it off the UI thread).
+pub(crate) fn picking<T>(pick: impl FnOnce() -> T) -> T {
+    PICKERS_OPEN.fetch_add(1, Ordering::Relaxed);
+    let picked = pick();
+    PICKERS_OPEN.fetch_sub(1, Ordering::Relaxed);
+    picked
+}
+
 fn auto_mini_allowed(
     enabled: bool,
     google_sign_in: bool,
     spotify_sign_in: bool,
     tray_interacting: bool,
+    picker_open: bool,
 ) -> bool {
-    enabled && !google_sign_in && !spotify_sign_in && !tray_interacting
+    enabled && !google_sign_in && !spotify_sign_in && !tray_interacting && !picker_open
 }
 
 fn focus_mini_request(
@@ -2063,6 +2076,7 @@ impl eframe::App for App {
             self.signing_in.load(Ordering::Relaxed),
             self.transfer.signing_in.load(Ordering::Relaxed),
             tray_interacting,
+            PICKERS_OPEN.load(Ordering::Relaxed) > 0,
         );
         if let Some(on) = focus_mini_request(
             auto_mini,
@@ -3424,7 +3438,7 @@ mod focus_mini_tests {
             let mut restore_at = None;
             assert_eq!(
                 focus_mini_request(
-                    auto_mini_allowed(enabled, google, spotify, false),
+                    auto_mini_allowed(enabled, google, spotify, false, false),
                     &mut active,
                     &mut interacted,
                     &mut restore_at,
@@ -3513,8 +3527,16 @@ mod focus_mini_tests {
 
     #[test]
     fn tray_interaction_suppresses_auto_mini() {
-        assert!(!auto_mini_allowed(true, false, false, true));
-        assert!(auto_mini_allowed(true, false, false, false));
+        assert!(!auto_mini_allowed(true, false, false, true, false));
+        assert!(auto_mini_allowed(true, false, false, false, false));
+    }
+
+    #[test]
+    fn an_open_file_picker_suppresses_auto_mini() {
+        assert!(!auto_mini_allowed(true, false, false, false, true));
+        let open = || super::PICKERS_OPEN.load(std::sync::atomic::Ordering::Relaxed) > 0;
+        assert!(super::picking(open));
+        assert!(!open());
     }
 
     #[test]

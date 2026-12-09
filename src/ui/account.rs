@@ -11,7 +11,7 @@ impl App {
     pub(super) fn pick_uploads(&self, ctx: &egui::Context) {
         let (slot, ctx) = (self.picked_uploads.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let files = rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files();
+            let files = super::picking(|| rfd::FileDialog::new().set_title(crate::tr!("nav-upload-music")).add_filter("Audio", UPLOAD_EXTS).pick_files());
             if let Some(files) = files {
                 *slot.lock().unwrap() = Some(files);
                 ctx.request_repaint();
@@ -25,7 +25,7 @@ impl App {
     pub(super) fn pick_cover(&self, ctx: &egui::Context, playlist: String) {
         let (slot, ctx) = (self.picked_cover.clone(), ctx.clone());
         std::thread::spawn(move || {
-            let file = rfd::FileDialog::new().set_title(crate::tr!("dialog-change-picture")).add_filter("Images", &["jpg", "jpeg", "png", "webp"]).pick_file();
+            let file = super::picking(|| rfd::FileDialog::new().set_title(crate::tr!("dialog-change-picture")).add_filter("Images", &["jpg", "jpeg", "png", "webp"]).pick_file());
             if let Some(file) = file {
                 *slot.lock().unwrap() = Some((playlist, std::fs::read(file).map_err(Into::into).and_then(|b| crate::art::playlist_cover(&b))));
                 ctx.request_repaint();

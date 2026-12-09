@@ -64,13 +64,17 @@ impl App {
                 // Looping a stretch, `keep_looping` goes back at its end: a song whose music
                 // ends before its length asks for the next one before that end (and asks
                 // again after the seek back). Missed, `Finished` goes back.
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
+                AudioEvent::Ending { generation, .. } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
+                AudioEvent::Ending { generation, next } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
                     self.handoff = true;
                     if self.repeats_one() {
                         self.play_current();
                     } else {
+                        // Automix by the lyrics: the next song comes in at its own bar, if it's the one
+                        // the mix was placed for.
+                        self.mix_at = next.filter(|(id, _)| self.queue.upcoming().is_some_and(|t| t.id == *id)).map(|(_, at)| at);
                         self.next();
+                        self.mix_at = None;
                     }
                     self.handoff = false;
                 }

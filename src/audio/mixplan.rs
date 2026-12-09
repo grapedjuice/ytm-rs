@@ -209,6 +209,16 @@ pub fn ramp_seconds(n: i64, bpm_a: f64, bpm_b: f64) -> f64 {
     480.0 * n as f64 / (bpm_a + bpm_b)
 }
 
+/// Real seconds into a glide of `n` bars (taking `secs`) when its first `k` are done. The tempo
+/// moves linearly in time, so the bars done after a share `u` of the time are
+/// (2au + (b - a)u^2) / (a + b) of them.
+pub fn bars_secs(k: i64, n: i64, bpm_a: f64, bpm_b: f64, secs: f64) -> f64 {
+    let p = k as f64 / n as f64;
+    let d = bpm_b - bpm_a;
+    let u = if d.abs() < 1e-9 { p * (bpm_a + bpm_b) / (2.0 * bpm_a) } else { (-bpm_a + (bpm_a * bpm_a + d * p * (bpm_a + bpm_b)).sqrt()) / d };
+    u * secs
+}
+
 /// A mix placed on the songs' own clocks: A at `a_at` and B at `b_at` (seconds into each) play
 /// together at the start of a transition that takes `secs` of real time, glided.
 #[derive(Clone, Debug, PartialEq)]
@@ -217,6 +227,8 @@ pub struct Mix {
     pub a_at: f64,
     pub b_at: f64,
     pub secs: f64,
+    /// The songs' tempos, A's and B's.
+    pub bpms: (f64, f64),
 }
 
 impl Song {
@@ -244,7 +256,7 @@ pub fn plan(a: &Song, b: &Song, max_apart: f64) -> Result<Mix, String> {
         let lines = |s: &Song| s.lines.first().zip(s.lines.last()).map_or("no lines".to_owned(), |(f, l)| format!("{} lines, {:.0}-{:.0} s of {:.0}", s.lines.len(), f.begin, l.end, s.duration));
         return Err(format!("no room to hand over (A: {}; B: {}; {} and {} bars)", lines(a), lines(b), a.full_bars(), b.full_bars()));
     }
-    Ok(Mix { a_at: a.bar_start(pick.a_bar), b_at: b.bar_start(pick.b_bar), secs: ramp_seconds(pick.bars, a.bpm, b.bpm), pick })
+    Ok(Mix { a_at: a.bar_start(pick.a_bar), b_at: b.bar_start(pick.b_bar), secs: ramp_seconds(pick.bars, a.bpm, b.bpm), bpms: (a.bpm, b.bpm), pick })
 }
 
 #[cfg(test)]
@@ -371,5 +383,18 @@ mod tests {
         assert!(plan(&a, &near, 0.08).unwrap_err().contains("apart"));
         assert!(plan(&a, &near, 0.15).is_ok());
         assert!(plan(&a, &far, 0.25).unwrap_err().contains("apart"));
+    }
+
+    #[test]
+    fn bars_done_along_a_glide_add_up() {
+        let (a, b, n) = (120.0, 128.0, 16);
+        let secs = ramp_seconds(n, a, b);
+        assert!((bars_secs(n, n, a, b, secs) - secs).abs() < 1e-9);
+        assert_eq!(bars_secs(0, n, a, b, secs), 0.0);
+        // Slower first, so half the bars take a bit more than half the time.
+        let half = bars_secs(8, n, a, b, secs);
+        assert!(half > secs / 2.0 && half < secs * 0.52, "{half} of {secs}");
+        // No change of tempo: even.
+        assert!((bars_secs(4, 16, 100.0, 100.0, 10.0) - 2.5).abs() < 1e-9);
     }
 }

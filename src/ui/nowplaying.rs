@@ -2172,7 +2172,7 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
 
 /// Romanization and translation for each line, the way the extension picks them: what
 /// the lyrics ship (Apple-style TTML) first, then Unison/Google.
-fn decorations<'a>(
+pub(super) fn decorations<'a>(
     show_roman: bool,
     show_trans: bool,
     target: &'a str,
@@ -2212,6 +2212,18 @@ fn decorations<'a>(
     (roman, trans)
 }
 
+/// Feeds the romanization into a lyrics view's key, so the view is laid out again when
+/// it arrives or is switched off.
+pub(super) fn hash_roman(roman: &[Option<karaoke::Roman<'_>>], h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    for r in roman {
+        match r {
+            Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(h),
+            None => 0u8.hash(h),
+        }
+    }
+}
+
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool) {
     let style = app.lyric_prefs.style(app.look());
     let accent = app.accent_color();
@@ -2230,12 +2242,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
-                for r in &roman {
-            match r {
-                Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(&mut h),
-                None => 0u8.hash(&mut h),
-            }
-        }
+        hash_roman(&roman, &mut h);
         trans.hash(&mut h);
         h.finish()
     };

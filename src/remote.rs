@@ -1,10 +1,11 @@
-//! Opt-in remote control for a Stream Deck plugin: a WebSocket on `127.0.0.1` only.
+//! Opt-in remote control for a Stream Deck plugin or another controller on this
+//! computer: a WebSocket on `127.0.0.1` only.
 //!
 //! Browser pages send an `Origin` header and are refused, so a site the user has open
 //! can't drive the player. Any other program on this machine can. There is no auth.
 //!
 //! Position is whole seconds. Finer than that isn't shown on a key, and the UI would
-//! push an update every frame while a song plays.
+//! push an update every frame while a song plays. A seek may be any part of a second.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -49,6 +50,23 @@ pub struct Snapshot {
     pub volume: f32,
     pub position: u64,
     pub duration: u64,
+    /// The songs after the current one (from the queue's start when none is), up to
+    /// [`UP_NEXT_SENT`], for a client's Up next list.
+    pub up_next: Vec<QueueItem>,
+}
+
+/// How many upcoming songs a snapshot carries.
+pub const UP_NEXT_SENT: usize = 50;
+
+/// An upcoming song. `index` is its place in the queue when sent, which moves when the
+/// queue changes: `{"cmd":"jump","value":index,"id":id}` plays it only while it's still there.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct QueueItem {
+    pub index: usize,
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub cover_url: Option<String>,
 }
 
 impl Default for Snapshot {
@@ -66,6 +84,7 @@ impl Default for Snapshot {
             volume: 1.0,
             position: 0,
             duration: 0,
+            up_next: Vec::new(),
         }
     }
 }
@@ -86,6 +105,10 @@ pub enum Cmd {
     Shuffle,
     /// `None` cycles off, then all, then one.
     Repeat(Option<RepeatMode>),
+    /// Play the queue's song at `index`; with `id`, only if that song is still there.
+    Jump { index: usize, id: Option<String> },
+    /// Seek the playing song to this far in.
+    Seek(Duration),
 }
 
 pub struct Remote {
@@ -342,6 +365,15 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
                 _ => return None,
             }),
         }),
+        "jump" => Cmd::Jump {
+            index: usize::try_from(value?.as_u64()?).ok()?,
+            id: match v.get("id") {
+                None => None,
+                Some(id) => Some(id.as_str()?.to_owned()),
+            },
+        },
+        // Not `from_secs_f64`: it panics on a negative, endless or too large number.
+        "seek" => Cmd::Seek(Duration::try_from_secs_f64(value?.as_f64()?).ok()?),
         _ => return None,
     })
 }
@@ -355,6 +387,12 @@ mod tests {
         assert_eq!(parse_cmd(r#"{"cmd":"toggle"}"#), Some(Cmd::Toggle));
         assert_eq!(parse_cmd(r#"{"cmd":"next"}"#), Some(Cmd::Next));
         assert_eq!(parse_cmd(r#"{"cmd":"prev"}"#), Some(Cmd::Prev));
+        assert_eq!(parse_cmd(r#"{"cmd":"jump","value":7}"#), Some(Cmd::Jump { index: 7, id: None }));
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"jump","value":7,"id":"abc"}"#),
+            Some(Cmd::Jump { index: 7, id: Some("abc".into()) })
+        );
+        assert_eq!(parse_cmd(r#"{"cmd":"seek","value":42.5}"#), Some(Cmd::Seek(Duration::from_millis(42_500))));
         assert_eq!(parse_cmd(r#"{"cmd":"volume_up"}"#), Some(Cmd::VolumeUp));
         assert_eq!(parse_cmd(r#"{"cmd":"volume_down"}"#), Some(Cmd::VolumeDown));
         assert_eq!(
@@ -390,6 +428,10 @@ mod tests {
             r#"{"cmd":"dislike","value":"no"}"#,
             r#"{"cmd":"set_volume"}"#,
             r#"{"cmd":"repeat","value":"two"}"#,
+            r#"{"cmd":"jump","value":-1}"#,
+            r#"{"cmd":"jump","value":1,"id":5}"#,
+            r#"{"cmd":"seek","value":-3}"#,
+            r#"{"cmd":"seek","value":1e300}"#,
         ] {
             assert_eq!(parse_cmd(bad), None, "{bad}");
         }
@@ -415,9 +457,14 @@ mod tests {
             title: "Song".into(),
             artist: "Artist".into(),
             playing: true,
+            up_next: vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None }],
             ..Snapshot::default()
         };
         let v: Value = serde_json::from_str(&snapshot_json(&snap)).unwrap();
+        assert_eq!(v["up_next"][0]["index"], 3);
+        assert_eq!(v["up_next"][0]["id"], "abc");
+        assert_eq!(v["up_next"][0]["title"], "Next");
+        assert!(v["up_next"][0]["cover_url"].is_null());
         assert_eq!(v["title"], "Song");
         assert_eq!(v["playing"], true);
         assert_eq!(v["liked"], false);

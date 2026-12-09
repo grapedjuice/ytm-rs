@@ -218,6 +218,18 @@ impl App {
                     None => self.queue.repeat.next(),
                 };
             }
+            Cmd::Jump { index, id } => {
+                // The client's list may be from before the queue changed: a different song
+                // there now is left alone.
+                if id.is_none_or(|id| self.queue.entries.get(index).is_some_and(|e| e.track.id == id)) {
+                    self.apply(Action::QueueJump(index));
+                }
+            }
+            Cmd::Seek(at) => {
+                // Within the song, and as the seek bar does, so a jam guest's goes to the host.
+                let Some(end) = self.audio.status.duration() else { return };
+                self.apply(Action::Seek(at.min(end).as_secs_f32()));
+            }
         }
     }
 

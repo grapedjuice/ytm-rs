@@ -162,7 +162,7 @@ impl App {
     }
 
     /// Mirror playback to a Stream Deck plugin, and keep the socket open only while the
-    /// setting is on. Cheap every frame: clients are told only when the snapshot changes.
+    /// setting is on. Runs every frame; clients are told only when the snapshot changes.
     pub(super) fn sync_remote(&mut self, ctx: &egui::Context) {
         if !self.remote_enabled {
             if self.remote.is_running() {
@@ -175,6 +175,10 @@ impl App {
             self.remote.start(move || wake.request_repaint());
         }
         let track = self.playing_track();
+        let after = self.queue.index.map_or(0, |i| i + 1);
+        let up_next = self.queue.entries.iter().enumerate().skip(after).take(crate::remote::UP_NEXT_SENT)
+            .map(|(index, e)| crate::remote::QueueItem { index, id: e.track.id.clone(), title: e.track.title.clone(), artist: e.track.artist_line(), cover_url: backend::art_url(&e.track) })
+            .collect();
         self.remote.publish(crate::remote::Snapshot {
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
@@ -192,6 +196,7 @@ impl App {
             volume: (self.audio.volume() * 100.0).round() / 100.0,
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
+            up_next,
         });
         // The window may be hidden, and nothing else would move the position along.
         if self.playing() {

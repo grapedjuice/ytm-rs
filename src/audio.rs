@@ -947,13 +947,14 @@ struct Upcoming {
 
 /// Where Automix would mix the playing song into the next, by their lyrics, once both songs'
 /// bars and lines are known; None until then, or where it's no clean hand-over.
-fn lyric_mix(length: Option<Duration>, scan: Option<&Scan>, lines: Option<&(u64, Vec<mixplan::Sung>)>, up: &Upcoming) -> Option<mixplan::Mix> {
-    let a_bars = (*scan?.bars.get()?)?;
-    let (id, shared) = up.shared.as_ref()?;
-    let b_bars = (*shared.bars.get()?)?;
-    let (_, b_lines) = up.lines.as_ref().filter(|(i, _)| i == id)?;
-    let (_, a_lines) = lines?;
-    let a = mixplan::Song::new(a_bars.bpm, a_bars.offset, length?.as_secs_f64(), a_lines.clone());
+fn lyric_mix(length: Option<Duration>, scan: Option<&Scan>, lines: Option<&(u64, Vec<mixplan::Sung>)>, up: &Upcoming) -> Result<mixplan::Mix, String> {
+    let a_bars = scan.and_then(|s| *s.bars.get()?).ok_or("no bars for the playing song")?;
+    let (id, shared) = up.shared.as_ref().ok_or("the next song isn't known")?;
+    let b_bars = shared.bars.get().copied().flatten().ok_or("no bars for the next song")?;
+    let (_, b_lines) = up.lines.as_ref().filter(|(i, _)| i == id).ok_or("no lyrics for the next song")?;
+    let (_, a_lines) = lines.ok_or("no lyrics for the playing song")?;
+    let length = length.ok_or("the playing song's length isn't known")?;
+    let a = mixplan::Song::new(a_bars.bpm, a_bars.offset, length.as_secs_f64(), a_lines.clone());
     let b = mixplan::Song::new(b_bars.bpm, b_bars.offset, shared.duration_ms as f64 / 1000.0, b_lines.clone());
     mixplan::plan(&a, &b)
 }
@@ -3041,8 +3042,8 @@ fn run(
             {
                 placed = Some((current, id.clone()));
                 match lyric_mix(length, Some(scan), current_lines.as_ref(), &upcoming) {
-                    Some(m) => log::debug!("audio: automix by lyrics: {m:?}"),
-                    None => log::debug!("audio: automix by lyrics: no clean hand-over (no bars, tempos too far apart, or no room)"),
+                    Ok(m) => log::debug!("audio: automix by lyrics: {m:?}"),
+                    Err(why) => log::debug!("audio: automix by lyrics: no clean hand-over: {why}"),
                 }
             }
             if !ending_sent
@@ -3758,16 +3759,16 @@ mod tests {
         let mut up = Upcoming { shared: Some(("b".into(), shared.clone())), lines: Some(("b".into(), b_lines)) };
         let lines = (1u64, a_lines);
         let length = Some(Duration::from_secs(203));
-        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_none(), "no bars yet");
+        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_err(), "no bars yet");
         // (A's grid found 90 s in: another downbeat of the same grid.)
         let _ = scan.bars.set(Some(downbeat::Bars { bpm: 120.0, offset: 120.3 }));
-        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_none(), "B has none yet");
+        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_err(), "B has none yet");
         let _ = shared.bars.set(Some(downbeat::Bars { bpm: 128.0, offset: 0.5 }));
         let m = lyric_mix(length, Some(&scan), Some(&lines), &up).unwrap();
         assert_eq!((m.pick.a_bar, m.pick.b_bar, m.pick.bars), (81, 9, 16));
         // Lines that are another song's (a mismatched id) aren't used.
         up.lines = Some(("c".into(), vec![]));
-        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_none());
+        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_err());
     }
 
     #[test]

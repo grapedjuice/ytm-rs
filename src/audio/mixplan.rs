@@ -231,15 +231,20 @@ impl Song {
     }
 }
 
-/// Where to mix `a` into `b` by their lyrics, or None where that isn't one clean hand-over:
-/// their tempos too far apart to glide between (half or double time included), or no room
-/// (the pick is a cut).
-pub fn plan(a: &Song, b: &Song) -> Option<Mix> {
-    if (b.bpm / a.bpm - 1.0).abs() > super::beat::MAX_NUDGE {
-        return None;
+/// Where to mix `a` into `b` by their lyrics, or why it isn't one clean hand-over: their
+/// tempos too far apart to glide between (half or double time included), or no room (the
+/// pick is a cut).
+pub fn plan(a: &Song, b: &Song) -> Result<Mix, String> {
+    let apart = (b.bpm / a.bpm - 1.0).abs();
+    if apart > super::beat::MAX_NUDGE {
+        return Err(format!("tempos {:.1}% apart ({:.1} and {:.1} BPM)", apart * 100.0, a.bpm, b.bpm));
     }
     let pick = auto_pick(a, b);
-    (pick.volume == Volume::Fade).then(|| Mix { a_at: a.bar_start(pick.a_bar), b_at: b.bar_start(pick.b_bar), secs: ramp_seconds(pick.bars, a.bpm, b.bpm), pick })
+    if pick.volume != Volume::Fade {
+        let lines = |s: &Song| s.lines.first().zip(s.lines.last()).map_or("no lines".to_owned(), |(f, l)| format!("{} lines, {:.0}-{:.0} s of {:.0}", s.lines.len(), f.begin, l.end, s.duration));
+        return Err(format!("no room to hand over (A: {}; B: {}; {} and {} bars)", lines(a), lines(b), a.full_bars(), b.full_bars()));
+    }
+    Ok(Mix { a_at: a.bar_start(pick.a_bar), b_at: b.bar_start(pick.b_bar), secs: ramp_seconds(pick.bars, a.bpm, b.bpm), pick })
 }
 
 #[cfg(test)]
@@ -348,8 +353,8 @@ mod tests {
         assert!((m.a_at - (0.3 + 80.0 * 2.0)).abs() < 1e-9 && (m.b_at - (0.5 + 8.0 * 1.875)).abs() < 1e-9);
         assert!((m.secs - 480.0 * 16.0 / 248.0).abs() < 1e-9);
         // Too far apart in tempo to glide, or a cut: no mix.
-        assert_eq!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique)), None);
-        assert_eq!(plan(&super::tests::a(&[(1, 100)]), &b), None);
+        assert!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique)).unwrap_err().contains("apart"));
+        assert!(plan(&super::tests::a(&[(1, 100)]), &b).unwrap_err().contains("no room"));
     }
 
     #[test]

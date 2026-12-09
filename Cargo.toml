@@ -149,7 +149,8 @@ winresource = "0.1.31"
 # in vendor/epaint/src/text/text_layout.rs. Emoji (😀, ❤️, 1️⃣) are drawn by a color emoji
 # font wherever it is in the fallback order, and plain symbols (♥ ▶ ✔) keep their text
 # font; a font that maps a char it has no outline or bitmap for is skipped: see the
-# ytm-rs notes in vendor/epaint/src/text/family.rs and font_face.rs.
+# ytm-rs notes in vendor/epaint/src/text/family.rs and font_face.rs. Its font atlas is at
+# most 4096 px wide: see the ytm-rs note in vendor/epaint/src/text/glyph_atlas.rs.
 # souvlaki with its Linux media controls sending changes as they happen, not one a
 # second (#144), and advancing MPRIS Position while playing (#735): see the ytm-rs notes
 # in vendor/souvlaki/src/platform/mpris/dbus/controls.rs and interfaces.rs.

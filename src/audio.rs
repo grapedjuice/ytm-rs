@@ -1093,15 +1093,16 @@ const AUTOMIX_PLAIN_MS: u32 = 6000;
 /// A song's beats, from `window` of it starting at `from`: decoded by a second decoder over
 /// the same buffer, so only as much as is in memory should be asked for.
 fn beats(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<beat::Grid> {
-    let (mono, rate) = mono_of(shared, from, window)?;
+    let (mono, rate) = mono_of(shared, from, window, false)?;
     let mut grid = beat::measure(&mono, rate)?;
     grid.anchor += from.as_secs_f64();
     Some(grid)
 }
 
-/// `window` of a song from `from`, as mono and its rate.
-fn mono_of(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<(Vec<f32>, u32)> {
-    let mut d = stream::decoder(shared, true).ok()?;
+/// `window` of a song from `from`, as mono and its rate. `peek`: from what's downloaded, not as
+/// a listener (a prefetched song's start: closing a listener would stop its download).
+fn mono_of(shared: Arc<Shared>, from: Duration, window: Duration, peek: bool) -> Option<(Vec<f32>, u32)> {
+    let mut d = if peek { stream::peek_decoder(shared) } else { stream::decoder(shared, true) }.ok()?;
     if !from.is_zero() {
         rodio::Source::try_seek(&mut d, from).ok()?;
     }
@@ -1127,16 +1128,16 @@ pub fn bars_of_head_later(shared: Arc<Shared>) {
             }
             std::thread::sleep(Duration::from_millis(250));
         }
-        let _ = shared.bars.set(bars(shared.clone(), Duration::ZERO, BARS_HEAD));
+        let _ = shared.bars.set(bars(shared.clone(), Duration::ZERO, BARS_HEAD, true));
     });
 }
 
 /// A song's bars from `window` of it at `from` (seconds in the song, not the window), if
 /// their beats are the ones `beats` finds there: a downbeat model that's half a beat off,
 /// on a busy hi-hat, is worse than none. Takes seconds: on a thread of its own.
-pub fn bars(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<downbeat::Bars> {
+pub fn bars(shared: Arc<Shared>, from: Duration, window: Duration, peek: bool) -> Option<downbeat::Bars> {
     let started = Instant::now();
-    let (mono, rate) = mono_of(shared, from, window)?;
+    let (mono, rate) = mono_of(shared, from, window, peek)?;
     let found = downbeat::measure(&mono, rate)?;
     let grid = beat::measure(&mono, rate);
     let off = grid.as_ref().and_then(|g| found.beats_off(g));
@@ -3208,7 +3209,7 @@ fn run(
                         let grid = beats(s.clone(), d.saturating_sub(BEAT_TAIL), BEAT_TAIL);
                         log::debug!("audio: song's beats at its end {grid:?}");
                         let _ = slot.beats.set(grid);
-                        let _ = slot.bars.set(bars(s.clone(), d.saturating_sub(BARS_TAIL), BARS_TAIL));
+                        let _ = slot.bars.set(bars(s.clone(), d.saturating_sub(BARS_TAIL), BARS_TAIL, false));
                     }
                 });
             }

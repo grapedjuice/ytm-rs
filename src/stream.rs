@@ -784,6 +784,9 @@ pub struct StreamReader {
     id: u64,
     /// The block this reader last read.
     block: usize,
+    /// Reads only what the download fetches anyway (`peek`): no listener, so it neither
+    /// lifts a prefetch's limit nor, closed, stops the download.
+    peek: bool,
 }
 
 impl StreamReader {
@@ -797,12 +800,22 @@ impl StreamReader {
             inner.wants.push((id, 0));
         }
         shared.changed.notify_waiters();
-        Self { shared, pos: 0, id, block: 0 }
+        Self { shared, pos: 0, id, block: 0, peek: false }
+    }
+
+    /// A reader that looks at what's downloaded without being a listener: closing it
+    /// doesn't stop the download, as the last listener's closing does (Automix reads a
+    /// prefetched song's start this way before it plays).
+    pub fn peek(shared: Arc<Shared>) -> Self {
+        Self { shared, pos: 0, id: u64::MAX, block: 0, peek: true }
     }
 }
 
 impl Drop for StreamReader {
     fn drop(&mut self) {
+        if self.peek {
+            return;
+        }
         let mut inner = self.shared.inner.lock().unwrap();
         inner.readers -= 1;
         inner.wants.retain(|&(id, _)| id != self.id);
@@ -818,6 +831,19 @@ impl StreamReader {
     /// Block `idx`, once it's here; an error if the download failed or stopped first.
     pub fn block_at(&mut self, idx: usize) -> io::Result<Bytes> {
         let mut inner = self.shared.inner.lock().unwrap();
+        if self.peek {
+            // Only what the download fetches anyway, and not waited on for long.
+            let waited = std::time::Instant::now();
+            loop {
+                if let Some(b) = &inner.blocks[idx] {
+                    return Ok(b.clone());
+                }
+                if inner.error.is_some() || inner.cancelled || idx >= inner.limit || waited.elapsed() > std::time::Duration::from_secs(10) {
+                    return Err(io::Error::other("not downloaded"));
+                }
+                inner = self.shared.ready.wait_timeout(inner, std::time::Duration::from_millis(500)).unwrap().0;
+            }
+        }
         inner.want = idx;
         if idx != self.block {
             self.block = idx;
@@ -878,21 +904,31 @@ impl Seek for StreamReader {
 /// fragment; seekable ones index every fragment first (i.e. effectively wait for the
 /// download). Opus ones are always seekable: WebM's index is at the start.
 pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecoder> {
+    decoder_from(StreamReader::new(shared), seekable)
+}
+
+/// A decoder over what's downloaded of `shared`'s song, not a listener (`StreamReader::peek`).
+pub fn peek_decoder(shared: Arc<Shared>) -> anyhow::Result<TrackDecoder> {
+    decoder_from(StreamReader::peek(shared), false)
+}
+
+fn decoder_from(reader: StreamReader, seekable: bool) -> anyhow::Result<TrackDecoder> {
+    let shared = reader.shared.clone();
     if let Some(starts) = shared.segments.clone() {
         let duration_ms = shared.duration_ms;
-        return Ok(TrackDecoder::Hls(Box::new(crate::hls::HlsSource::new(StreamReader::new(shared), starts, duration_ms)?)));
+        return Ok(TrackDecoder::Hls(Box::new(crate::hls::HlsSource::new(reader, starts, duration_ms)?)));
     }
     let size = shared.total;
     if shared.opus {
         let duration_ms = shared.duration_ms;
-        return Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(StreamReader::new(shared), size, duration_ms)?)));
+        return Ok(TrackDecoder::Opus(Box::new(crate::opus::OpusSource::new(reader, size, duration_ms)?)));
     }
     let feed = shared.feed;
     // A feed's file is probed for what it is: MP3, or AAC in an MP4 whose index may
     // follow the audio (only a seekable reader gets to it). Without a VBR header, an
     // MP3's length is guessed from its first frames, and gapless trimming would cut
     // whatever runs past the guess.
-    let mut reader = StreamReader::new(shared);
+    let mut reader = reader;
     // Symphonia's ISO-MP4 demuxer ignores the `elst` edit list, leaving ~36 ms of leading
     // AAC priming silence and ~5-20 ms of trailing padding on YouTube's fragmented MP4s
     // (itag 140/141, including uploads and downloads). Read `elst` from `moov` so `Mp4Trim`
@@ -1311,6 +1347,26 @@ mod tests {
         server.abort();
         assert_eq!(shared.error(), None);
         assert_eq!(shared.bytes().as_deref(), Some(&b"x"[..]));
+    }
+
+    /// Automix reads a prefetched song's start before it plays: that mustn't stop its download,
+    /// as the last listener leaving does, nor lift a prefetch's limit.
+    #[test]
+    fn a_peek_at_a_prefetch_neither_stops_nor_widens_its_download() {
+        let shared = super::Shared::new(super::FIRST + 8 * super::BLOCK, 0, None, false, true);
+        let limit = |s: &super::Shared| s.inner.lock().unwrap().limit;
+        shared.put(0, bytes::Bytes::from(vec![7; super::FIRST as usize]));
+        let before = limit(&shared);
+        let mut peek = super::StreamReader::peek(shared.clone());
+        assert_eq!(peek.block_at(0).unwrap()[0], 7);
+        // Past the prefetch's limit: not waited for, not fetched.
+        assert!(peek.block_at(before).is_err());
+        drop(peek);
+        assert_eq!(limit(&shared), before);
+        assert!(!shared.inner.lock().unwrap().cancelled, "a peek stopped the download");
+        // A listener's leaving still does.
+        drop(super::StreamReader::new(shared.clone()));
+        assert!(shared.inner.lock().unwrap().cancelled);
     }
 
     /// Skipping a song must release its buffer even if the server stops mid-block.

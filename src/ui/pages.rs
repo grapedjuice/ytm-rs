@@ -2571,7 +2571,7 @@ fn settings_account(app: &mut App, ui: &mut Ui) {
                     &mut app.cookie_input,
                     tr!("settings-cookie-instructions"),
                     tr!("settings-cookie-hint"),
-                    "https://music.youtube.com/",
+                    "https://www.youtube.com/",
                     busy,
                 ) {
                     let cookie = super::account::normalize_cookie_header(&app.cookie_input);

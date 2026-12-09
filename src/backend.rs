@@ -1236,19 +1236,22 @@ impl Backend {
         // Several requests answered at once ask together; one check is enough.
         static CHECKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let Ok(_one) = CHECKING.try_lock() else { return };
-        if self.api.account().is_none() {
+        let Some(first) = self.api.account() else {
             return;
-        }
+        };
         // Signing out deletes the session, so only once youtube.com shows it signed out
         // twice, a minute apart (each after a rotation, which can bring it back). One
         // signed-out answer can be a hiccup (throttling, a consent or "unusual traffic"
         // page), and a refused rotation alone isn't proof either: the clients whose
         // sessions last never sign out on their own.
         for attempt in 0..2 {
+            if !self.api.account().is_some_and(|a| a.same_login(&first)) {
+                return;
+            }
             if let Err(e) = self.api.rotate().await {
                 log::info!("rotating cookies while checking the session: {e:#}");
             }
-            let Some(account) = self.api.account() else { return };
+            let Some(account) = self.api.account().filter(|a| a.same_login(&first)) else { return };
             match self.api.session_from_cookie(&account.cookie).await {
                 Ok(_) => return,
                 Err(e) if e.is::<ytmapi::NotSignedIn>() => {
@@ -1264,11 +1267,17 @@ impl Backend {
                 }
             }
         }
+        // The user may have signed out and pasted new cookies while this check was sleeping:
+        // only this sign-in is signed out, checked under the session's lock.
+        if !self.api.sign_out_of(&first) {
+            return;
+        }
         log::warn!("signed-in session no longer valid");
-        self.forget_session().await;
+        // Said at once: the cleanup can take seconds, and a sign-in may land meanwhile.
         let _ = self.tx.send(Resp::LoggedIn(false));
         let _ = self.tx.send(Resp::Error(crate::tr!("backend-session-expired").to_owned()));
         self.wake();
+        self.forget_signed_in().await;
     }
 
     /// Act as another of the account's channels. Not while likes of a selection or a
@@ -1287,6 +1296,11 @@ impl Backend {
 
     async fn forget_session(&self) {
         self.api.sign_out();
+        self.forget_signed_in().await;
+    }
+
+    /// After a sign-out: the Premium check, and the sign-in window's copy of the session.
+    async fn forget_signed_in(&self) {
         *self.premium.lock().await = Err(None);
         let profile = self.login_profile();
         let _ = tokio::task::spawn_blocking(move || crate::login::forget(&profile)).await;

@@ -2753,7 +2753,7 @@ fn list_item(r: &Value) -> Option<Track> {
                     "•" => in_artists = false,
                     _ if joins_names(column, i) => {}
                     "Song" | "Video" | "Episode" if i == 0 => {}
-                    n if kind.is_none_or(|k| k == "MUSIC_PAGE_TYPE_ARTIST" || k == "MUSIC_PAGE_TYPE_USER_CHANNEL") && !looks_like_duration(n) && !n.ends_with(" plays") => {
+                    n if kind.is_none_or(|k| k == "MUSIC_PAGE_TYPE_ARTIST" || k == "MUSIC_PAGE_TYPE_USER_CHANNEL") && !looks_like_duration(n) && !ends_with_plays(n) => {
                         artists.push(Link { name: n.to_owned(), id: id.clone() })
                     }
                     _ => {}
@@ -2773,7 +2773,7 @@ fn list_item(r: &Value) -> Option<Track> {
                 Some("MUSIC_PAGE_TYPE_ALBUM") => album = Some(Link { name: name.to_owned(), id }),
                 // Search rows put the length in the text ("Artist • Album • 3:22").
                 _ if duration.is_none() && looks_like_duration(name) => duration = parse_duration(name),
-                _ if name.ends_with(" plays") => plays = count(name),
+                _ if ends_with_plays(name) => plays = count(name),
                 // In another language ("再生回数 966万 回"): an unlinked count in a column
                 // of its own, or after the artists on a song's row (a video's is its views).
                 // Not a date ("Dec 28, 2025", "2025/12/28"), which holds more than one number.
@@ -2861,6 +2861,14 @@ fn joins_names(all: &[Value], i: usize) -> bool {
     !linked(i) && (!text.chars().any(char::is_alphanumeric) || i > 0 && linked(i - 1) && linked(i + 1))
 }
 
+fn ends_with_plays(s: &str) -> bool {
+    s.strip_suffix("plays").is_some_and(|head| head.ends_with(char::is_whitespace))
+}
+
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
 fn looks_like_duration(s: &str) -> bool {
     s.contains(':') && s.split(':').all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()))
 }
@@ -2883,39 +2891,65 @@ fn lone_count(s: &str) -> Option<u64> {
 }
 
 /// [`count`], and the text after its number.
-fn count_and_rest(s: &str) -> Option<(u64, &str)> {
-    let s = &s[s.find(|c: char| c.is_ascii_digit())?..];
-    let b = s.as_bytes();
+fn count_and_rest(orig: &str) -> Option<(u64, &str)> {
+    let start = orig.find(|c: char| c.is_ascii_digit())?;
+    let (prefix, s) = orig.split_at(start);
     let (mut num, mut fraction, mut i) = (String::new(), false, 0);
-    while let Some(&c) = b.get(i) {
-        let digits_after = b[i + 1..].iter().take_while(|d| d.is_ascii_digit()).count();
+    while let Some(c) = s[i..].chars().next() {
+        let next = i + c.len_utf8();
+        let digits_after = s[next..].bytes().take_while(|d| d.is_ascii_digit()).count();
         match c {
-            b'0'..=b'9' => num.push(c as char),
-            b',' | b'.' if !fraction && digits_after == 3 => {}
-            b',' | b'.' if !fraction && digits_after > 0 => {
+            '0'..='9' => num.push(c),
+            ',' | '.' | '\u{a0}' | '\u{202f}' if !fraction && digits_after == 3 => {}
+            ',' | '.' if !fraction && digits_after > 0 => {
                 fraction = true;
                 num.push('.');
             }
             _ => break,
         }
-        i += 1;
+        i = next;
     }
-    let unit = s[i..].trim_start_matches([' ', '\u{a0}', '\u{202f}']);
-    let mut words = unit.split(|c: char| c.is_whitespace() || c == '.').filter(|w| !w.is_empty());
-    let word = words.next().unwrap_or_default();
+    let unit = s[i..].trim_start_matches(|c: char| c.is_whitespace() || is_bidi(c));
+    // Split on whitespace and bidi marks only so "mil." (1e6) stays distinct from "mil" (1e3).
+    let mut words = unit.split(|c: char| c.is_whitespace() || is_bidi(c)).filter(|w| !w.is_empty());
+    let raw_word = words.next().unwrap_or_default();
+    let next_word = words.next();
+    let word = raw_word.trim_end_matches(['.', '॰']);
     let mult = match unit.chars().next() {
         Some('万' | '萬' | '만') => 1e4,
         Some('億' | '亿' | '억') => 1e8,
+        _ if raw_word == "mil." => 1e6,
+        _ if raw_word == "t." => 1e3,
         _ => match word {
             // Spanish billions: "3,4 mil M".
-            "mil" if words.next() == Some("M") => 1e9,
+            "mil" if next_word == Some("M") => 1e9,
+            // Assamese billions: "3.7 শঃ কোঃ".
+            "শঃ" if next_word == Some("কোঃ") => 1e9,
             // Indonesian billions: "1,2 M pemutaran" / "1,2 M x ditonton" (M = miliar).
-            "M" if matches!(words.next(), Some("pemutaran" | "ditonton" | "kali" | "x" | "pendengar" | "subscriber")) => 1e9,
-            "K" | "k" | "Tsd" | "mil" | "mila" | "tys" | "тыс" | "rb" | "Rb" => 1e3,
-            "M" | "Mio" | "mi" | "Mln" | "mln" | "млн" | "jt" | "Jt" => 1e6,
-            "B" | "Mrd" | "Md" | "bi" | "Mld" | "mld" | "млрд" | "mlr" | "Mlr" => 1e9,
-            _ if fraction => return None,
-            _ => 1.0,
+            "M" if matches!(next_word, Some("pemutaran" | "ditonton" | "kali" | "x" | "pendengar" | "subscriber" | "audiens")) => 1e9,
+            // Turkish thousands: "221 B dinlenme", "3,89 B", "Aylık kitle: 254 B" (B = bin).
+            "B" if matches!(next_word, Some("dinlenme" | "görüntüleme" | "abone" | "izleyici")) || prefix.contains("kitle") || s[..i].contains(',') => 1e3,
+            "K" | "k" | "Tsd" | "mil" | "mila" | "tys" | "тыс" | "тис" | "rb" | "Rb" | "tis" | "hilj" | "хил" | "хиљ" | "илј" | "tuh" | "χιλ" | "E" | "հզր" | "þ" | "ათ" | "м" | "миң" | "tūkst" | "мян" | "mijë" | "ming" | "N" | "ሺ" | "ألف" | "هزار" | "ہزار" | "हज़ार" | "हजार" | "ह" | "হাজাৰ" | "হা" | "હજાર" | "ਹਜ਼ਾਰ" | "ពាន់" | "ພັນ" | "พัน" | "ହ" => 1e3,
+            "หมื่น" | "သောင်း" => 1e4,
+            "lakh" | "लाख" | "লাখ" | "লা" | "લાખ" | "ಲಕ್ಷ" | "ലക്ഷം" | "ਲੱਖ" | "லட்சம்" | "లక్షలు" | "لاکھ" | "แสน" | "သိန်း" => 1e5,
+            "M" | "m" | "Mio" | "mio" | "mi" | "Mln" | "mln" | "млн" | "jt" | "Jt" | "milj" | "mill" | "mn" | "Mn" | "мил" | "εκ" | "մլն" | "მლნ" | "сая" | "J" | "Tr" | "ሚ" | "مليون" | "میلیون" | "নিযুত" | "លាន" | "ລ້ານ" | "ล้าน" | "ନି" => 1e6,
+            "crore" | "क" | "करोड" | "कोटी" | "কো" | "કરોડ" | "ಕೋಟಿ" | "കോടി" | "ਕਰੋੜ" | "கோடி" | "కోట్లు" | "کروڑ" | "ကုဋေ" | "ဋေ" => 1e7,
+            "B" | "bn" | "Mrd" | "mrd" | "Md" | "md" | "bi" | "Mld" | "mld" | "млрд" | "mlr" | "Mlr" | "mjd" | "mlrd" | "mia" | "δισ" | "G" | "մլրդ" | "ma" | "მლრდ" | "млд" | "mljrd" | "милј" | "тэрбум" | "mM" | "Mr" | "T" | "ቢ" | "مليار" | "میلیارد" | "अ" | "અબજ" | "अब्ज" | "अरब" | "ਅਰਬ" | "ارب" | "ប៊ីលាន" | "ຕື້" | "พันล้าน" | "ବି" => 1e9,
+            _ => {
+                // Prefix units (Swahili "elfu 221", Sinhala "ද221ක්" / "මි55ක්" / "බි3.7ක්").
+                let pre = prefix.trim_end_matches(|c: char| c.is_whitespace() || is_bidi(c));
+                if pre.ends_with("elfu") || pre.ends_with('ද') {
+                    1e3
+                } else if pre.ends_with("මි") {
+                    1e6
+                } else if pre.ends_with("බි") {
+                    1e9
+                } else if fraction {
+                    return None;
+                } else {
+                    1.0
+                }
+            }
         },
     };
     Some(((num.parse::<f64>().ok()? * mult).round() as u64, &s[i..]))
@@ -4197,6 +4231,131 @@ mod tests {
         assert_eq!(count("1,2\u{a0}M pemutaran"), Some(1_200_000_000));
         assert_eq!(count("1,8\u{a0}M x ditonton"), Some(1_800_000_000));
         assert_eq!(count("2,5 mlr kali ditonton"), Some(2_500_000_000));
+        // English (UK) and English (India)
+        assert_eq!(count("1.7k\u{a0}plays"), Some(1_700));
+        assert_eq!(count("10m\u{a0}plays"), Some(10_000_000));
+        assert_eq!(count("3.7m\u{a0}plays"), Some(3_700_000));
+        assert_eq!(count("1m"), Some(1_000_000));
+        assert_eq!(count("40.4m"), Some(40_400_000));
+        assert_eq!(count("254m monthly audience"), Some(254_000_000));
+        assert_eq!(count("1bn\u{a0}plays"), Some(1_000_000_000));
+        assert_eq!(count("3.7bn\u{a0}plays"), Some(3_700_000_000));
+        assert_eq!(count("10K\u{a0}plays"), Some(10_000));
+        assert_eq!(count("2.2\u{a0}lakh\u{a0}plays"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}crore\u{a0}plays"), Some(55_000_000));
+        assert_eq!(count("373\u{a0}crore\u{a0}plays"), Some(3_730_000_000));
+        // Disambiguations: mil vs mil., Turkish B vs English B, Kazakh Cyrillic м vs Latin m.
+        assert_eq!(count("55\u{a0}mil.\u{a0}přehrání"), Some(55_000_000));
+        assert_eq!(count("221\u{a0}mil reproduções"), Some(221_000));
+        assert_eq!(count("221\u{a0}B dinlenme"), Some(221_000));
+        assert_eq!(count("3,89\u{a0}B"), Some(3_890));
+        assert_eq!(count("Aylık kitle: 254\u{a0}B"), Some(254_000));
+        assert_eq!(count("55\u{a0}Mn dinlenme"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}Mr dinlenme"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}м. рет ойнатылды."), Some(221_000));
+        assert_eq!(count("55\u{a0}m. spilanir"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}mjd. kere gespeel"), Some(3_700_000_000));
+        assert_eq!(count("3,7\u{a0}ma. spilanir"), Some(3_700_000_000));
+        // Bidi marks (Hebrew, Urdu) and space-grouped thousands (Swedish, Galician).
+        assert_eq!(count("\u{202b}221K\u{200f}\u{202c} הפעלות"), Some(221_000));
+        assert_eq!(count("\u{202b}55M\u{200f}\u{202c} הפעלות"), Some(55_000_000));
+        assert_eq!(count("\u{202b}3.7B\u{200f}\u{202c} הפעלות"), Some(3_700_000_000));
+        assert_eq!(count("\u{202b}2.2\u{a0}لاکھ بار چلائے گئے"), Some(220_000));
+        assert_eq!(count("\u{202b}5.5\u{a0}کروڑ بار چلائے گئے"), Some(55_000_000));
+        assert_eq!(count("\u{202b}3.7\u{a0}ارب بار چلائے گئے"), Some(3_700_000_000));
+        assert_eq!(lone_count("221\u{a0}259 uppspelningar"), Some(221_259));
+        assert_eq!(lone_count("221\u{a0}259\u{a0}reproducións"), Some(221_259));
+        // Prefix units (Swahili, Sinhala) and multi-word / Devanagari abbreviation sign.
+        assert_eq!(count("Umechezwa mara elfu\u{a0}221"), Some(221_000));
+        assert_eq!(count("වාදන ද221ක්"), Some(221_000));
+        assert_eq!(count("වාදන මි55ක්"), Some(55_000_000));
+        assert_eq!(count("වාදන බි3.7ක්"), Some(3_700_000_000));
+        assert_eq!(count("3.7\u{a0}শঃ\u{a0}কোঃ বাৰ প্লে’ কৰা হৈছে"), Some(3_700_000_000));
+        assert_eq!(count("5.5\u{a0}क॰ बार चलाया गया"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}अ॰ बार चलाया गया"), Some(3_700_000_000));
+        // Additional locales across YouTube's content languages.
+        assert_eq!(count("3,7\u{a0}G\u{a0}écoutes"), Some(3_700_000_000));
+        assert_eq!(count("3,7\u{a0}mM reproduções"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}тис. відтворень"), Some(221_000));
+        assert_eq!(count("221\u{a0}ألف عملية تشغيل"), Some(221_000));
+        assert_eq!(count("55\u{a0}مليون عملية تشغيل"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}مليار عملية تشغيل"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}N lượt phát"), Some(221_000));
+        assert_eq!(count("55\u{a0}Tr lượt phát"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}T lượt phát"), Some(3_700_000_000));
+        assert_eq!(count("3.89 พัน"), Some(3_890));
+        assert_eq!(count("เล่น 1 หมื่น ครั้ง"), Some(10_000));
+        assert_eq!(count("เล่น 2.2 แสน ครั้ง"), Some(220_000));
+        assert_eq!(count("เล่น 55 ล้าน ครั้ง"), Some(55_000_000));
+        assert_eq!(count("เล่น 3.7 พันล้าน ครั้ง"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}t. toistoa"), Some(221_000));
+        assert_eq!(count("55\u{a0}milj. toistoa"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}mrd. toistoa"), Some(3_700_000_000));
+        assert_eq!(count("55\u{a0}mn uppspelningar"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}md uppspelningar"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}χιλ. αναπαραγωγές"), Some(221_000));
+        assert_eq!(count("55\u{a0}εκ. αναπαραγωγές"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}δισ. αναπαραγωγές"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}E lejátszás"), Some(221_000));
+        assert_eq!(count("Dimainkan 55J kali"), Some(55_000_000));
+        assert_eq!(count("55\u{a0}mio. afspilninger"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}mia. afspilninger"), Some(3_700_000_000));
+        assert_eq!(count("55\u{a0}mill. avspillinger"), Some(55_000_000));
+        assert_eq!(count("221\u{a0}хил. възпроизвеждания"), Some(221_000));
+        assert_eq!(count("221\u{a0}хиљ. пуштања"), Some(221_000));
+        assert_eq!(count("3,7\u{a0}милј. пуштања"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}هزار بار پخش"), Some(221_000));
+        assert_eq!(count("55\u{a0}میلیون بار پخش"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}میلیارد بار پخش"), Some(3_700_000_000));
+        assert_eq!(count("ការចាក់ 221\u{a0}ពាន់ ដង"), Some(221_000));
+        assert_eq!(count("ការចាក់ 55\u{a0}លាន ដង"), Some(55_000_000));
+        assert_eq!(count("ការចាក់ 3.7\u{a0}ប៊ីលាន ដង"), Some(3_700_000_000));
+        assert_eq!(count("ຫຼິ້ນ 221\u{a0}ພັນ ຄັ້ງ"), Some(221_000));
+        assert_eq!(count("ຫຼິ້ນ 55\u{a0}ລ້ານ ຄັ້ງ"), Some(55_000_000));
+        assert_eq!(count("ຫຼິ້ນ 3,7\u{a0}ຕື້ ຄັ້ງ"), Some(3_700_000_000));
+        assert_eq!(count("2.1\u{a0}သောင်း ကြိမ်ဖွင့်သည်"), Some(21_000));
+        assert_eq!(count("2.2\u{a0}သိန်း ကြိမ်ဖွင့်သည်"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}ကုဋေ ကြိမ်ဖွင့်သည်"), Some(55_000_000));
+        assert_eq!(count("373\u{a0}ဋေ ကြိမ်ဖွင့်သည်"), Some(3_730_000_000));
+        assert_eq!(count("221ହ ଥର ପ୍ଲେ କରାଯାଇଛି"), Some(221_000));
+        assert_eq!(count("55ନି ଥର ପ୍ଲେ କରାଯାଇଛି"), Some(55_000_000));
+        assert_eq!(count("3.7ବି ଥର ପ୍ଲେ କରାଯାଇଛି"), Some(3_700_000_000));
+        assert_eq!(count("2.2\u{a0}ലക്ഷം പ്ലേ ചെയ്യലുകൾ"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}കോടി പ്ലേ ചെയ്യലുകൾ"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}লা বার চালানো হয়েছে"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}কো বার চালানো হয়েছে"), Some(55_000_000));
+        assert_eq!(count("221\u{a0}հզր նվագարկում"), Some(221_000));
+        assert_eq!(count("55\u{a0}մլն նվագարկում"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}մլրդ նվագարկում"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}ათ. დაკვრა"), Some(221_000));
+        assert_eq!(count("55\u{a0}მლნ. დაკვრა"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}მლრდ. დაკვრა"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}мян тоглуулсан"), Some(221_000));
+        assert_eq!(count("55\u{a0}сая тоглуулсан"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}тэрбум тоглуулсан"), Some(3_700_000_000));
+        assert_eq!(count("Paleista 221\u{a0}tūkst. kartų"), Some(221_000));
+        assert_eq!(count("3,7\u{a0}mljrd.\u{a0}atskaņošanas reizes"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}mijë luajtje"), Some(221_000));
+        assert_eq!(count("221\u{a0}ming marta"), Some(221_000));
+        assert_eq!(count("221\u{a0}миң жолу коюлду"), Some(221_000));
+        assert_eq!(count("3,7\u{a0}млд жолу коюлду"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}tuh esituskorda"), Some(221_000));
+        assert_eq!(count("221\u{a0}ሺ ማጫወቶች"), Some(221_000));
+        assert_eq!(count("55\u{a0}ሚ ማጫወቶች"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}ቢ ማጫወቶች"), Some(3_700_000_000));
+        assert_eq!(count("55\u{a0}নিযুত বাৰ প্লে’ কৰা হৈছে"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}ಲಕ್ಷ ಪ್ಲೇಗಳು"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}ಕೋಟಿ ಪ್ಲೇಗಳು"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}લાખ વખત ચલાવ્યાં"), Some(220_000));
+        assert_eq!(count("3.7\u{a0}અબજ વખત ચલાવ્યાં"), Some(3_700_000_000));
+        assert_eq!(count("2.2\u{a0}ਲੱਖ ਵਾਰ ਚਲਾਇਆ ਗਿਆ"), Some(220_000));
+        assert_eq!(count("3.7\u{a0}ਅਰਬ ਵਾਰ ਚਲਾਇਆ ਗਿਆ"), Some(3_700_000_000));
+        assert_eq!(count("2.2\u{a0}லட்சம் முறை பிளே செய்யப்பட்டது"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}கோடி முறை பிளே செய்யப்பட்டது"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}లక్షలు సార్లు ప్లే అయింది"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}కోట్లు సార్లు ప్లే అయింది"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}अब्ज वेळा प्ले केले आहे"), Some(3_700_000_000));
+        assert_eq!(count("3.7\u{a0}अरब पटक प्ले गरिएको"), Some(3_700_000_000));
         // A fraction with no unit is no count.
         assert_eq!(count("1.5"), None);
     }
@@ -4240,6 +4399,14 @@ mod tests {
         assert!(!podcasts_chip(&chip("")));
         // In English, by its title too.
         assert!(podcasts_chip(&json!({"text": {"runs": [{"text": "Podcasts"}]}})));
+    }
+
+    #[test]
+    fn british_song_row_has_its_plays() {
+        for (raw, expected) in [("10m\u{a0}plays", 10_000_000), ("3.7bn\u{a0}plays", 3_700_000_000)] {
+            let r = row(&ALBUM_ROW.replace("54M plays", raw));
+            assert_eq!(list_item(&r).unwrap().plays, Some(expected), "{raw}");
+        }
     }
 
     #[test]

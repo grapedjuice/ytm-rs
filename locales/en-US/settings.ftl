@@ -153,6 +153,12 @@ settings-mono-audio-desc = Play both channels in each ear: for one earbud, or he
 settings-balance = Balance
 settings-balance-desc = Move the sound toward the left or right ear. It stays as loud overall: the side it moves toward gets louder as the other gets quieter.
 settings-centre = Center
+settings-surround-51 = 5.1 surround sound
+settings-surround-51-desc = Open 5.1 output devices in 6-channel mode, auto-detect and play true 5.1 streams natively, upmix stereo songs, and add a quick 5.1 control to the player bar.
+settings-surround-upmix-mode = Stereo upmix mode
+settings-surround-upmix-mode-desc = Used when a song is stereo (true 5.1 streams always play natively). All-channel stereo mirrors the front pair to the surrounds; Surround matrix extracts center vocals, subwoofer bass, and ambient surrounds.
+settings-surround-mode-matrix = Surround matrix
+settings-surround-mode-all-channel = All-channel stereo
 
 ## Equalizer
 

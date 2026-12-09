@@ -832,6 +832,13 @@ pub struct App {
     eq_no_clip: bool,
     /// Crossfeed, mono and balance.
     stereo: crate::audio::stereo::Settings,
+    /// Optional 5.1 surround output and stereo upmix mode (off by default).
+    surround_51: bool,
+    surround_mode: crate::audio::surround::UpmixMode,
+    /// Don't show the "5.1 speakers detected" notification popup again once dismissed or enabled.
+    surround_prompt_dismissed: bool,
+    /// When the 5.1 detection notification first appeared, for its slide-in animation.
+    surround_prompt_at: Option<f64>,
     /// Playback speed: whether it's on (saved, and it puts a button in the player bar),
     /// and the speed (not saved: 1× each launch).
     tempo_on: bool,
@@ -1088,6 +1095,7 @@ impl App {
         saved::reset(logged_in);
         // Before any request: a song started at launch (dev hooks) must see this setting.
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
+        backend.set_surround(get("surround_51").is_some_and(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
@@ -1387,6 +1395,10 @@ impl App {
                 mono: get("mono").is_some_and(|v| v == "1"),
                 balance: get("balance").and_then(|v| v.parse::<i8>().ok()).unwrap_or(0).clamp(-100, 100),
             },
+            surround_51: get("surround_51").is_some_and(|v| v == "1"),
+            surround_mode: get("surround_upmix_mode").map(|v| crate::audio::surround::UpmixMode::from_key(&v)).unwrap_or_default(),
+            surround_prompt_dismissed: get("surround_prompt_dismissed").is_some_and(|v| v == "1"),
+            surround_prompt_at: None,
             tempo_on: get("tempo").is_some_and(|v| v == "1"),
             speed: 1.0,
             keep_pitch: get("keep_pitch").is_none_or(|v| v == "1"),
@@ -1568,6 +1580,7 @@ impl App {
         app.audio.set_skip_silence(app.skip_silence);
         app.set_eq();
         app.audio.set_stereo(app.stereo);
+        app.audio.set_surround(app.surround_51, app.surround_mode);
         // The entry starts the copy that wrote it: point it at this one, in case it moved.
         if app.autostart != crate::autostart::Start::Off
             && crate::autostart::supported()
@@ -1702,7 +1715,14 @@ impl App {
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
-            Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
+            Page::Search(q) => {
+                if let Some(s) = self.search.as_ref().filter(|s| &s.query == q) {
+                    self.probe_search_surround(s);
+                    None
+                } else {
+                    Some(self.search_req(q))
+                }
+            }
             Page::Album(id) | Page::Playlist(id) => {
                 self.visit_list(id, matches!(self.page, Page::Album(_)));
                 None
@@ -1804,11 +1824,42 @@ impl App {
             (Page::Search(q), Some(section)) => {
                 // Like going to a page: what was ahead of it isn't any more.
                 self.forward.clear();
-                Some((q.clone(), self.scope_for(q), section))
+                let scope = self.scope_for(q);
+                if self.surround_51 {
+                    let found = match scope {
+                        Scope::Everywhere => self.search.as_ref().filter(|r| &r.query == q),
+                        _ => self.scoped.iter().find(|r| &r.query == q && r.scope == scope),
+                    };
+                    if let Some(r) = found {
+                        let list = match section {
+                            crate::backend::SearchSection::Songs => &r.tracks,
+                            crate::backend::SearchSection::Videos => &r.videos,
+                        };
+                        self.backend.probe_surround(list.iter().map(|t| t.id.clone()).collect());
+                    }
+                }
+                Some((q.clone(), scope, section))
             }
             _ => None,
         };
         self.page_changed = -1.0;
+    }
+
+    /// Probe uncached search rows for true 5.1 badges, checking the visible rows first.
+    pub(super) fn probe_search_surround(&self, r: &SearchResults) {
+        if !self.surround_51 {
+            return;
+        }
+        let ids: Vec<String> = r
+            .videos
+            .iter()
+            .take(10)
+            .chain(r.tracks.iter().take(4))
+            .chain(r.videos.iter().skip(10))
+            .chain(r.tracks.iter().skip(4))
+            .map(|t| t.id.clone())
+            .collect();
+        self.backend.probe_surround(ids);
     }
 
     /// The request for a search of everything: the Spotify import's own query goes signed out.
@@ -2523,6 +2574,7 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx, now);
+        shell::surround_prompt(self, &ctx, now);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
@@ -2728,6 +2780,9 @@ impl eframe::App for App {
         storage.set_string("crossfeed", self.stereo.crossfeed.key().to_owned());
         storage.set_string("mono", b(self.stereo.mono));
         storage.set_string("balance", self.stereo.balance.to_string());
+        storage.set_string("surround_51", b(self.surround_51));
+        storage.set_string("surround_upmix_mode", self.surround_mode.key().to_owned());
+        storage.set_string("surround_prompt_dismissed", b(self.surround_prompt_dismissed));
         storage.set_string("tempo", b(self.tempo_on));
         storage.set_string("keep_pitch", b(self.keep_pitch));
         storage.set_string("reverb_room", self.reverb_room.key().to_owned());

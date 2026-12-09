@@ -270,6 +270,7 @@ impl App {
                         self.play_list(r.tracks.clone(), 0);
                     }
                 }
+                self.probe_search_surround(&r);
                 self.search = Some(r);
                 self.loading = false;
             }
@@ -278,11 +279,16 @@ impl App {
                 if self.scope_for(&r.query) == r.scope {
                     self.loading = false;
                 }
+                self.probe_search_surround(&r);
                 self.scoped.retain(|s| s.scope != r.scope);
                 self.scoped.push(r);
             }
             Resp::SearchIn(_) => {}
             Resp::SearchMore { query, scope, section, token, tracks, continuation } => {
+                if self.surround_51 {
+                    let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                    self.backend.probe_surround(ids);
+                }
                 self.more_search(query, scope, section, token, tracks, continuation);
             }
             Resp::SearchForgotten => {

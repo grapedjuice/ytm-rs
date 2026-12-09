@@ -14,12 +14,15 @@ use crate::locale::ENGLISH;
 
 pub const UA: &str = "Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 pub const IOS_PRODUCER_UA: &str = "com.google.ios.youtubeproducer/0.147.945 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
+pub const ANDROID_UA: &str = "com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip";
 
 /// The audio format a stream is picked in.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Want {
     /// To play: whichever sounds best, Opus or AAC.
     Play,
+    /// To play with 5.1 surround enabled: prefer discrete 5.1 AAC (itag 258) when available.
+    PlaySurround,
     /// A download saved as .m4a: AAC only.
     Aac,
     /// A download saved as .opus: Opus first, AAC where the song has none.
@@ -34,6 +37,8 @@ pub struct Stream {
     pub loudness_db: Option<f32>,
     /// Opus in WebM; otherwise AAC in MP4.
     pub opus: bool,
+    /// Whether this video offered a discrete 6-channel 5.1 AAC stream (itag 258).
+    pub has_51: bool,
 }
 
 /// A format's loudness relative to YouTube's target, falling back to the track-level
@@ -113,10 +118,60 @@ pub async fn ios_producer_audio_stream(http: &reqwest::Client, video_id: &str, v
     pick_audio(&resp, video_id, Want::Aac, "iOS Producer")
 }
 
-fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
-    // Opus in WebM (251) when it's wanted; AAC-LC in MP4 (140), HE-AAC (139) as fallbacks.
+/// Result of probing/fetching a discrete 6-channel 5.1 AAC stream (itag 258) via Android.
+pub enum Android51 {
+    /// Direct playable 6-channel AAC stream.
+    Stream(Stream),
+    /// The video has itag 258, but without a direct playable URL/size on Android.
+    Unavailable,
+    /// Android returned adaptive formats with no itag 258 (confirmed stereo-only).
+    StereoOnly,
+}
+
+/// Whether YouTube offers a discrete 6-channel 5.1 AAC stream (itag 258) for `video_id`.
+/// Uses the Android client because visionOS omits multi-channel formats from its response.
+pub async fn has_51_audio(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<bool> {
+    let resp = player_with(http, video_id, visitor_data, &ANDROID).await?;
     let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let itags: &[u64] = if want == Want::Aac { &[140, 139] } else { &[251, 140, 139] };
+    anyhow::ensure!(!formats.is_empty(), "no adaptive formats in Android player response");
+    Ok(audio_format(formats, 258).is_some())
+}
+
+/// Fetch a discrete 6-channel 5.1 AAC stream (itag 258) via the Android client when offered.
+pub async fn android_51_stream(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Android51> {
+    let resp = player_with(http, video_id, visitor_data, &ANDROID).await?;
+    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    anyhow::ensure!(!formats.is_empty(), "no adaptive formats in Android player response");
+    let Some(f) = audio_format(formats, 258) else {
+        return Ok(Android51::StereoOnly);
+    };
+    let Some(url) = f["url"].as_str() else {
+        return Ok(Android51::Unavailable);
+    };
+    let Some(size) = f["contentLength"].as_str().and_then(|s| s.parse().ok()) else {
+        return Ok(Android51::Unavailable);
+    };
+    log::info!("Android: {video_id} itag 258 ({} kbps, 5.1)", f["averageBitrate"].as_u64().or(f["bitrate"].as_u64()).unwrap_or(0) / 1000);
+    Ok(Android51::Stream(Stream {
+        url: url.to_owned(),
+        size,
+        duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
+        loudness_db: loudness(&resp, f),
+        opus: false,
+        has_51: true,
+    }))
+}
+
+fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> anyhow::Result<Stream> {
+    // Discrete 5.1 AAC-LC (258) when surround is enabled; Opus in WebM (251) when wanted;
+    // stereo AAC-LC in MP4 (140) and HE-AAC (139) as fallbacks.
+    let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
+    let has_51 = audio_format(formats, 258).is_some();
+    let itags: &[u64] = match want {
+        Want::PlaySurround => &[258, 251, 140, 139],
+        Want::Play | Want::Opus => &[251, 140, 139],
+        Want::Aac => &[140, 139],
+    };
     itags
         .iter()
         .find_map(|itag| {
@@ -128,6 +183,7 @@ fn pick_audio(resp: &Value, video_id: &str, want: Want, client_label: &str) -> a
                 duration_ms: f["approxDurationMs"].as_str().and_then(|d| d.parse().ok()).unwrap_or(0),
                 loudness_db: loudness(resp, f),
                 opus: *itag == 251,
+                has_51,
             })
         })
         .ok_or_else(|| anyhow::anyhow!("no audio stream in {client_label} player response"))
@@ -233,36 +289,46 @@ struct Client {
     id: &'static str,
     version: &'static str,
     ua: &'static str,
+    make: &'static str,
     model: &'static str,
     os: &'static str,
     os_version: &'static str,
+    android_sdk: Option<u32>,
 }
 
-const VISIONOS: Client = Client { name: "VISIONOS", id: "101", version: "1.02", ua: UA, model: "RealityDevice17,1", os: "visionOS", os_version: "26.5.23O471" };
+const VISIONOS: Client = Client { name: "VISIONOS", id: "101", version: "1.02", ua: UA, make: "Apple", model: "RealityDevice17,1", os: "visionOS", os_version: "26.5.23O471", android_sdk: None };
 
 /// What plays Made for Kids songs, which visionOS says aren't available (#497): direct
 /// AAC files, with no PO token or cipher.
-const IOS_PRODUCER: Client = Client { name: "IOS_PRODUCER", id: "92", version: "0.147.945", ua: IOS_PRODUCER_UA, model: "iPhone16,2", os: "iPhone", os_version: "18.3.2.22D82" };
+const IOS_PRODUCER: Client = Client { name: "IOS_PRODUCER", id: "92", version: "0.147.945", ua: IOS_PRODUCER_UA, make: "Apple", model: "iPhone16,2", os: "iPhone", os_version: "18.3.2.22D82", android_sdk: None };
+
+/// Android client, used to detect and resolve discrete 6-channel 5.1 AAC streams (itag 258)
+/// which visionOS omits.
+const ANDROID: Client = Client { name: "ANDROID", id: "3", version: "20.10.38", ua: ANDROID_UA, make: "Google", model: "Pixel 9", os: "Android", os_version: "14", android_sdk: Some(34) };
 
 async fn player(http: &reqwest::Client, video_id: &str, visitor_data: &str) -> anyhow::Result<Value> {
     player_with(http, video_id, visitor_data, &VISIONOS).await
 }
 
 async fn player_with(http: &reqwest::Client, video_id: &str, visitor_data: &str, client: &Client) -> anyhow::Result<Value> {
+    let mut client_json = json!({
+        "clientName": client.name,
+        "clientVersion": client.version,
+        "deviceMake": client.make,
+        "deviceModel": client.model,
+        "userAgent": client.ua,
+        "osName": client.os,
+        "osVersion": client.os_version,
+        // English: why a song can't play is matched as English text (`ui::responses`).
+        "hl": ENGLISH.hl,
+        "gl": ENGLISH.gl,
+        "visitorData": visitor_data,
+    });
+    if let Some(sdk) = client.android_sdk {
+        client_json["androidSdkVersion"] = json!(sdk);
+    }
     let body = json!({
-        "context": {"client": {
-            "clientName": client.name,
-            "clientVersion": client.version,
-            "deviceMake": "Apple",
-            "deviceModel": client.model,
-            "userAgent": client.ua,
-            "osName": client.os,
-            "osVersion": client.os_version,
-            // English: why a song can't play is matched as English text (`ui::responses`).
-            "hl": ENGLISH.hl,
-            "gl": ENGLISH.gl,
-            "visitorData": visitor_data,
-        }},
+        "context": {"client": client_json},
         "videoId": video_id,
         "contentCheckOk": true,
         "racyCheckOk": true,
@@ -402,5 +468,34 @@ mod tests {
         assert_eq!((opus.url.as_str(), opus.size, opus.opus), ("https://a/251", 2_200_000, true));
         let aac = pick_audio(&resp, "seTbuUPzwFw", Want::Aac, "iOS Producer").unwrap();
         assert_eq!((aac.url.as_str(), aac.size, aac.opus), ("https://a/139", 1_126_625, false));
+    }
+
+    #[test]
+    fn pick_audio_prefers_discrete_51_when_surround_enabled() {
+        let resp = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    {"itag": 140, "url": "https://a/140", "contentLength": "2000000", "approxDurationMs": "182000"},
+                    {"itag": 251, "url": "https://a/251", "contentLength": "2200000", "approxDurationMs": "182000"},
+                    {"itag": 258, "url": "https://a/258", "contentLength": "6000000", "approxDurationMs": "182000"}
+                ]
+            }
+        });
+        let s51 = pick_audio(&resp, "seTbuUPzwFw", Want::PlaySurround, "visionOS").unwrap();
+        assert_eq!((s51.url.as_str(), s51.size, s51.opus, s51.has_51), ("https://a/258", 6_000_000, false, true));
+        // When surround is off, stereo Opus 251 still wins over 258, and `has_51` is still detected.
+        let stereo = pick_audio(&resp, "seTbuUPzwFw", Want::Play, "visionOS").unwrap();
+        assert_eq!((stereo.url.as_str(), stereo.opus, stereo.has_51), ("https://a/251", true, true));
+        // Without 258 available, PlaySurround falls back to Opus 251.
+        let stereo_only = json!({
+            "streamingData": {
+                "adaptiveFormats": [
+                    {"itag": 140, "url": "https://a/140", "contentLength": "2000000", "approxDurationMs": "182000"},
+                    {"itag": 251, "url": "https://a/251", "contentLength": "2200000", "approxDurationMs": "182000"}
+                ]
+            }
+        });
+        let fallback = pick_audio(&stereo_only, "seTbuUPzwFw", Want::PlaySurround, "visionOS").unwrap();
+        assert_eq!((fallback.url.as_str(), fallback.opus), ("https://a/251", true));
     }
 }

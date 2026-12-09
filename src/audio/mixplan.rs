@@ -243,10 +243,25 @@ impl Song {
     }
 }
 
+/// `a` and `b` on one count: one twice as fast as the other (or found so: a hi-hat counted) is
+/// taken at half its tempo, its bars two of its own long. So every bar line still falls on a
+/// downbeat of both (its own downbeat stays one), and the glide is between like tempos.
+fn fold(a: &Song, b: &Song) -> (Song, Song) {
+    let (mut a, mut b) = (a.clone(), b.clone());
+    while b.bpm > a.bpm * std::f64::consts::SQRT_2 {
+        b.bpm /= 2.0;
+    }
+    while a.bpm > b.bpm * std::f64::consts::SQRT_2 {
+        a.bpm /= 2.0;
+    }
+    (a, b)
+}
+
 /// Where to mix `a` into `b` by their lyrics, or why it isn't one clean hand-over: their
 /// tempos too far apart to glide between (half or double time included), or no room (the
 /// pick is a cut).
 pub fn plan(a: &Song, b: &Song, max_apart: f64) -> Result<Mix, String> {
+    let (a, b) = &fold(a, b);
     let apart = (b.bpm / a.bpm - 1.0).abs();
     if apart > max_apart {
         return Err(format!("tempos {:.1}% apart ({:.1} and {:.1} BPM)", apart * 100.0, a.bpm, b.bpm));
@@ -396,5 +411,22 @@ mod tests {
         assert!(half > secs / 2.0 && half < secs * 0.52, "{half} of {secs}");
         // No change of tempo: even.
         assert!((bars_secs(4, 16, 100.0, 100.0, 10.0) - 2.5).abs() < 1e-9);
+    }
+
+    #[test]
+    fn songs_at_half_and_double_time_mix_on_the_slower_count() {
+        // A at 180 BPM, B at 90: A is counted at 90, its bars two of its own (2.67 s), so every
+        // bar line is one of its downbeats; no glide is needed.
+        let a = song(180.0, 0.3, 200, &[(1, 170)], unique);
+        let b = song(90.0, 0.5, 90, &[(9, 80)], unique);
+        let m = plan(&a, &b, 0.08).unwrap();
+        assert_eq!(m.bpms, (90.0, 90.0));
+        let own_bar = 240.0 / 180.0;
+        let off = ((m.a_at - 0.3) / own_bar).rem_euclid(1.0);
+        assert!(off.min(1.0 - off) < 1e-6, "A comes in off its downbeat: {}", m.a_at);
+        // The other way round too.
+        assert_eq!(plan(&b, &a, 0.08).unwrap().bpms, (90.0, 90.0));
+        // And folding doesn't make a third of a tempo apart fit.
+        assert!(plan(&a, &song(120.0, 0.5, 90, &[(9, 80)], unique), 0.08).unwrap_err().contains("apart"));
     }
 }

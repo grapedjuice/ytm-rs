@@ -862,6 +862,22 @@ pub fn set_anim_speed(ctx: &egui::Context, factor: f32) {
     }
 }
 
+/// Settings › Appearance › Rubber band scrolling (macOS).
+static RUBBER_BAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether a page pulls past its ends and springs back: only on macOS, and only while the
+/// listener leaves it on.
+fn rubber_band() -> bool {
+    cfg!(target_os = "macos") && RUBBER_BAND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set whether pages pull past their ends on macOS.
+pub fn set_rubber_band(ctx: &egui::Context, on: bool) {
+    if RUBBER_BAND.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        ctx.global_style_mut(|s| s.spacing.scroll.kinetic.rubber_band = rubber_band());
+    }
+}
+
 /// A transition timed by hand from when it started rather than through [`anim`] (a toast,
 /// a menu's items, a crossfade): its written length, shortened by the listener's animation
 /// speed. These already run at their own pace, so [`SPEED`] isn't applied on top.
@@ -1733,11 +1749,10 @@ pub fn install_style(ctx: &egui::Context) {
         // egui fades a scrolled list's edges in its own panel colour, square: over the app's
         // own backgrounds that's a dark band, showing at the corners of a rounded row.
         s.spacing.scroll.fade.strength = 0.0;
-        // A page stops at its ends under a finger, as it does under the wheel and the
-        // touchpad, instead of pulling past them and springing back (#190). Not on macOS:
-        // there the trackpad's scrolling reaches egui untouched, and egui stretches it
-        // past the ends as macOS itself does. Macs have no touch screens.
-        s.spacing.scroll.kinetic.rubber_band = cfg!(target_os = "macos");
+        // Outside macOS a page stops at its ends instead of pulling past them and springing
+        // back (#190). On macOS it springs back, as the system's scrolling does, while the
+        // listener's setting is on (#831).
+        s.spacing.scroll.kinetic.rubber_band = rubber_band();
         if crate::preset::active().app.hide_scrollbars {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
@@ -1898,6 +1913,22 @@ mod tests {
         assert_eq!(pulled_past_top(true), 0.0);
         // egui's own default does, which is what the app turns off.
         assert!(pulled_past_top(false) > 10.0);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rubber_band_scrolling_follows_its_setting() {
+        let ctx = egui::Context::default();
+        let stretches = |ctx: &egui::Context| ctx.global_style().spacing.scroll.kinetic.rubber_band;
+        install_style(&ctx);
+        assert!(stretches(&ctx));
+        set_rubber_band(&ctx, false);
+        assert!(!stretches(&ctx));
+        // A theme change installs the style again, and the setting holds through it.
+        install_style(&ctx);
+        assert!(!stretches(&ctx));
+        set_rubber_band(&ctx, true);
+        assert!(stretches(&ctx));
     }
 
     #[cfg(target_os = "linux")]

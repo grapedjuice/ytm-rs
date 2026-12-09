@@ -219,8 +219,8 @@ const BLOCK: usize = 1024;
 pub struct Tempo<S> {
     inner: S,
     speed: Arc<Speed>,
-    /// A ratio on the speed for this song alone (f32 bits), moved by Automix; none: 1.
-    nudge: Option<Arc<AtomicU32>>,
+    /// A ratio on the speed for this song alone (f32 bits), moved by Automix: 1 leaves it.
+    nudge: Arc<AtomicU32>,
     /// The song's format when it started: one for its whole length.
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
@@ -262,7 +262,7 @@ impl<S: rodio::Source> Tempo<S> {
         let mut t = Self {
             inner,
             speed,
-            nudge: None,
+            nudge: Arc::new(AtomicU32::new(1f32.to_bits())),
             channels,
             rate,
             pos,
@@ -288,13 +288,19 @@ impl<S: rodio::Source> Tempo<S> {
     }
 
     /// Plays the song at `nudge` times the speed (read as it goes), to match another's beat.
+    #[cfg(test)]
     pub fn with_nudge(mut self, nudge: Arc<AtomicU32>) -> Self {
-        self.nudge = Some(nudge);
+        self.nudge = nudge;
         self
     }
 
+    /// The ratio on this song's speed, for Automix to move while it plays.
+    pub fn pace(&self) -> Arc<AtomicU32> {
+        self.nudge.clone()
+    }
+
     fn stages(&self) -> (f32, f32) {
-        self.speed.stages_by(self.nudge.as_ref().map_or(1.0, |n| f32::from_bits(n.load(Ordering::Relaxed))))
+        self.speed.stages_by(f32::from_bits(self.nudge.load(Ordering::Relaxed)))
     }
 
     fn ch(&self) -> usize {

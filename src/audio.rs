@@ -981,9 +981,6 @@ const BEAT_HEAD: Duration = Duration::from_secs(20);
 pub const AUTOMIX_HEAD: Duration = Duration::from_secs(BEAT_HEAD.as_secs() + LEAD_MARGIN.as_secs());
 /// The crossfade, in ms, of two songs Automix can't line up.
 const AUTOMIX_PLAIN_MS: u32 = 6000;
-/// How long after a crossfade a song's tempo takes to come back to the listener's.
-const NUDGE_RELEASE: Duration = Duration::from_secs(6);
-
 /// A song's beats, from `window` of it starting at `from`: decoded by a second decoder over
 /// the same buffer, so only as much as is in memory should be asked for.
 fn beats(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<beat::Grid> {
@@ -1001,7 +998,8 @@ fn beats(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<beat::
 
 /// Automix's plan for bringing in the song `s` (`lead` of its start already dropped) under the
 /// one handing off, or None: then the song crossfades, and the log says why not.
-fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Duration, lead: Duration) -> Option<beat::Plan> {
+/// `out_ratio` is how fast the playing song is going on top of the listener's speed.
+fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Duration, lead: Duration, out_ratio: f32) -> Option<beat::Plan> {
     if !status.automix.load(Ordering::Relaxed) {
         return None;
     }
@@ -1052,7 +1050,7 @@ fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Du
     }
     // The playing song's place is read now, after the analysis, which took a moment.
     let out_pos = Duration::from_millis(out.song_ms.load(Ordering::Relaxed));
-    let plan = beat::plan(&out_grid, out_pos.as_secs_f64(), status.speed(), &next_grid, lead.as_secs_f64());
+    let plan = beat::plan(&out_grid, out_pos.as_secs_f64(), status.speed() * out_ratio, &next_grid, lead.as_secs_f64());
     // Half or double time counts as in step (see `beat::fold`).
     let ratio = next_grid.period / out_grid.period;
     let apart = (beat::fold(ratio) - 1.0).abs() * 100.0;
@@ -1132,24 +1130,46 @@ impl<S: rodio::Source> rodio::Source for Hold<S> {
     }
 }
 
-/// A song's tempo nudged to the playing song's (Automix): held while they overlap, then
-/// eased back to the listener's.
-struct Nudge {
-    ratio: Arc<AtomicU32>,
-    from: f32,
-    since: Instant,
-    hold: Duration,
+/// Two songs' tempos gliding together (Automix): the playing one's from where it is to the
+/// next one's own, the next one's from the playing one's to its own. Both follow the same
+/// tempo, so their beats stay locked the whole way.
+struct Glide {
+    out: Arc<AtomicU32>,
+    next: Arc<AtomicU32>,
+    /// The ratios the playing song and the next one start at.
+    out_from: f32,
+    next_from: f32,
+    /// Where the playing song ends up (it's the next one's tempo then).
+    out_to: f32,
+    start: Instant,
+    len: Duration,
 }
 
-impl Nudge {
-    /// Sets the ratio for now; false once it's back to 1.
+impl Glide {
+    /// `next_from` is what the next song's plan nudged it by, relative to the playing song,
+    /// which is at `out_from`.
+    fn new(out: Arc<AtomicU32>, next: Arc<AtomicU32>, nudge: f32, start: Instant, len: Duration) -> Self {
+        let out_from = f32::from_bits(out.load(Ordering::Relaxed));
+        Self { out, next, out_from, next_from: out_from * nudge, out_to: out_from / nudge, start, len: len.max(MIN_GLIDE) }
+    }
+
+    /// Both ratios for `now`: the same fraction of the way, so the tempo is the same.
+    fn ratios(&self, now: Instant) -> (f32, f32, bool) {
+        let x = (now.saturating_duration_since(self.start).as_secs_f32() / self.len.as_secs_f32()).min(1.0);
+        (self.out_from + (self.out_to - self.out_from) * x, self.next_from + (1.0 - self.next_from) * x, x < 1.0)
+    }
+
+    /// Sets the ratios for now; false once the glide is over.
     fn tick(&self) -> bool {
-        let past = self.since.elapsed().saturating_sub(self.hold);
-        let x = (past.as_secs_f32() / NUDGE_RELEASE.as_secs_f32()).min(1.0);
-        self.ratio.store((self.from + (1.0 - self.from) * x).to_bits(), Ordering::Relaxed);
-        x < 1.0
+        let (out, next, on) = self.ratios(Instant::now());
+        self.out.store(out.to_bits(), Ordering::Relaxed);
+        self.next.store(next.to_bits(), Ordering::Relaxed);
+        on
     }
 }
+
+/// The shortest a glide is, so a tiny one doesn't jump.
+const MIN_GLIDE: Duration = Duration::from_millis(500);
 
 /// How much of a song's end is looked at for where its music ends.
 const TAIL: Duration = Duration::from_secs(30);
@@ -2145,8 +2165,9 @@ fn run(
     // How the playing song ends, once its tail is scanned (None: not asked for yet).
     let mut tail: Option<Arc<Scan>> = None;
     let tail_known = |t: &Option<Arc<Scan>>| t.as_ref().and_then(|t| t.tail.get().copied());
-    // The playing song's tempo, while Automix has it nudged.
-    let mut nudge: Option<Nudge> = None;
+    // The playing song's pace, and the two songs' glide while Automix has them gliding.
+    let mut pace = Arc::new(AtomicU32::new(1f32.to_bits()));
+    let mut glide: Option<Glide> = None;
 
     // Generation of the source currently in the player (0 = nothing loaded).
     let mut current: u64 = 0;
@@ -2282,7 +2303,7 @@ fn run(
                 // Automix: this song's beat, brought in on one of the playing song's, and its
                 // tempo nudged to match. Only when both keep time clearly; else a plain crossfade.
                 // The playing song's place is read after the analysis, which took a moment.
-                let plan = automix_plan(&status, &fading, &s, at, lead);
+                let plan = automix_plan(&status, &fading, &s, at, lead, f32::from_bits(pace.load(Ordering::Relaxed)));
                 // Held back, not cut, so the beat lands: none of the song's start is lost.
                 let wait = plan.map_or(Duration::ZERO, |p| Duration::from_secs_f64(p.delay));
                 // Automix overlaps songs over several bars only where their beats line up;
@@ -2307,12 +2328,16 @@ fn run(
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at + lead;
-                let ratio = plan.map(|p| Arc::new(AtomicU32::new(p.nudge.to_bits())));
-                let mut song = tempo(decoder, position_start, &song_ms);
-                if let Some(r) = &ratio {
-                    song = song.with_nudge(r.clone());
-                }
-                nudge = plan.zip(ratio).map(|(p, ratio)| Nudge { ratio, from: p.nudge, since: Instant::now(), hold: Duration::from_millis(fade_in as u64) });
+                let song = tempo(decoder, position_start, &song_ms);
+                // Mixed under the playing song, it glides with it from its tempo to its own,
+                // from their first shared beat to the end of the fade.
+                glide = plan.map(|p| {
+                    let len = (f64::from(fade_in) / 1000.0 - p.until).max(0.0);
+                    let g = Glide::new(pace.clone(), song.pace(), p.nudge, Instant::now() + Duration::from_secs_f64(p.until), Duration::from_secs_f64(len));
+                    g.next.store(g.next_from.to_bits(), Ordering::Relaxed);
+                    g
+                });
+                pace = song.pace();
                 if wait.is_zero() && entry.is_zero() {
                     player.append(Meter::new(song, status.clone(), rise, fade_out.clone()).with_norm(norm.clone()).with_bass_from(swap));
                 } else {
@@ -2436,6 +2461,8 @@ fn run(
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
                 let song = tempo(decoder, at, &song_ms);
+                // A seek rebuilds the song: it's at the listener's pace, and no glide is on.
+                (pace, glide) = (song.pace(), None);
                 if casting {
                     output.flush();
                 }
@@ -2878,9 +2905,9 @@ fn run(
                 status.mixing.store(false, Ordering::Relaxed);
             }
         }
-        // Automix: the tempo eases back to the listener's once the fade is over.
-        if nudge.as_ref().is_some_and(|n| !n.tick()) {
-            nudge = None;
+        // Automix: the two songs' tempos glide together.
+        if glide.as_ref().is_some_and(|g| !g.tick()) {
+            glide = None;
         }
         if current != 0 {
             let pos = song_pos(&song_ms);
@@ -3603,16 +3630,22 @@ mod tests {
     }
 
     #[test]
-    fn a_nudge_holds_through_the_fade_then_eases_back_to_one() {
-        let ratio = Arc::new(AtomicU32::new(1.05f32.to_bits()));
-        let now = || f32::from_bits(ratio.load(Ordering::Relaxed));
-        let nudge = |ago: Duration, hold: Duration| Nudge { ratio: ratio.clone(), from: 1.05, since: Instant::now() - ago, hold };
-        assert!(nudge(Duration::from_secs(2), Duration::from_secs(5)).tick());
-        assert_eq!(now(), 1.05);
-        assert!(nudge(NUDGE_RELEASE / 2, Duration::ZERO).tick());
-        assert!((now() - 1.025).abs() < 0.002, "{}", now());
-        assert!(!nudge(NUDGE_RELEASE * 2, Duration::ZERO).tick());
-        assert_eq!(now(), 1.0);
+    fn a_glide_keeps_both_songs_on_one_tempo_from_one_to_the_other() {
+        let (out, next) = (Arc::new(AtomicU32::new(1f32.to_bits())), Arc::new(AtomicU32::new(0)));
+        // 120 into 128 BPM: the next song starts at 120/128 of its own tempo.
+        let nudge = 120.0 / 128.0;
+        let t0 = Instant::now();
+        let g = Glide::new(out, next, nudge, t0, Duration::from_secs(10));
+        for x in [0.0f32, 0.25, 0.5, 1.0, 1.5] {
+            let (a, b, on) = g.ratios(t0 + Duration::from_secs_f32(10.0 * x));
+            // Beats a second: 120 x ratio for the playing song, 128 x ratio for the next.
+            assert!((120.0 * a - 128.0 * b).abs() < 1e-3, "{x}: {a} {b}");
+            assert_eq!(on, x < 1.0);
+        }
+        let (a, b, _) = g.ratios(t0 + Duration::from_secs(10));
+        assert!((120.0 * a - 128.0).abs() < 1e-3 && b == 1.0, "{a} {b}");
+        // Before it starts, the playing song is as it was.
+        assert_eq!(g.ratios(t0 - Duration::from_secs(1)).0, 1.0);
     }
 
     #[test]

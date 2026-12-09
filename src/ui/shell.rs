@@ -2912,6 +2912,10 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
             acts.push(Action::QueueInsert { gap, track });
         }
+        // Room under the last song for the pick bar, so it scrolls clear of the bar.
+        if picking {
+            ui.add_space(64.0);
+        }
     });
     if let Some((i, range)) = picked_click {
         app.queue.sel.pick(i, range);

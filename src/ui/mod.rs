@@ -987,7 +987,7 @@ pub struct App {
     /// Linux, Wayland session: an X11 window from the next start, so the mini player can
     /// stay above other windows.
     mini_x11: bool,
-    /// Settings › Advanced: draw with wgpu (Vulkan) from the next start (renderer.rs).
+    /// Settings › Advanced: draw with wgpu from the next start (renderer.rs).
     pub(super) wgpu_renderer: bool,
     /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
     pub(super) disable_rtss: bool,

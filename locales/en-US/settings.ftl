@@ -313,7 +313,7 @@ settings-themes-note = Ported from the Better Lyrics community themes. Each one 
 settings-zoom = Zoom
 settings-zoom-desc = Makes everything bigger or smaller. Ctrl + plus and Ctrl + minus do the same, and Ctrl + 0 goes back to 100%.
 settings-window-material-desc = Windows 11's material behind the pages, in place of the theme's background.
-settings-window-material-desc-needs-opengl = Windows 11's material behind the pages. Needs OpenGL, not Vulkan.
+settings-window-material-desc-needs-opengl = Windows 11's material behind the pages. Needs OpenGL, not wgpu.
 settings-window-material = Window material
 settings-window-material-restart-desc = The window gets its new material from the next start.
 settings-themes-font = Theme's font
@@ -323,7 +323,7 @@ settings-looking-for-fonts = Looking for fonts…
 ## Mini player
 
 settings-pill-mini-player-desc = Experimental. A small pill that shows its controls when you point at it. Double-click it for the full window.
-settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not Vulkan.
+settings-pill-mini-player-desc-needs-opengl = Experimental. A small pill that shows its controls when you point at it. Needs OpenGL, not wgpu.
 settings-mini-player = Mini player
 settings-pill-mini-player = Pill mini player
 settings-mini-autohide = Auto-hide controls

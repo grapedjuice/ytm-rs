@@ -1,6 +1,6 @@
-//! Which GPU API draws the window. OpenGL unless the user picks wgpu (Vulkan; Metal on
-//! macOS) in Settings › Window. The UI is a few thousand 2D triangles that only redraw
-//! when something changes, so wgpu brings no visible speedup here, and it was measured
+//! Which GPU API draws the window. OpenGL unless the user picks wgpu (Vulkan or
+//! DirectX 12 on Windows; Metal on macOS) in Settings › Window. The UI is a few thousand
+//! 2D triangles that only redraw when something changes, so wgpu brings no visible speedup here, and it was measured
 //! at about three times the memory and five times the video memory (issue #42). It's
 //! there for drivers whose OpenGL misdraws, or for whoever prefers it.
 
@@ -60,14 +60,22 @@ pub fn save(data_dir: &Path, r: Renderer) -> std::io::Result<()> {
 
 /// The API wgpu draws through here.
 pub fn api_name() -> &'static str {
-    if cfg!(target_os = "macos") { "Metal" } else { "Vulkan" }
+    if cfg!(target_os = "macos") { "Metal" } else if cfg!(windows) { "Vulkan / DirectX 12" } else { "Vulkan" }
 }
 
 pub fn backends() -> wgpu::Backends {
-    if cfg!(target_os = "macos") { wgpu::Backends::METAL } else { wgpu::Backends::VULKAN }
+    if cfg!(target_os = "macos") {
+        wgpu::Backends::METAL
+    } else if cfg!(windows) {
+        // DX12 also exposes Windows' WARP software adapter in GPU-less VM/RDP sessions.
+        // wgpu prefers hardware adapters when available, without forcing software rendering.
+        wgpu::Backends::VULKAN | wgpu::Backends::DX12
+    } else {
+        wgpu::Backends::VULKAN
+    }
 }
 
-/// eframe's wgpu settings: only [`backends`], so "Vulkan" never quietly means DX12 or GL.
+/// eframe's wgpu settings: the same [`backends`] as the startup availability check.
 /// And memory over speed (#154): wgpu's default sets aside big blocks of video memory up
 /// front, and eframe's keeps three window-sized images in flight. At a Retina window's
 /// size that was over 1.2 GB of video memory, which a Mac counts as the app's own; the

@@ -883,6 +883,8 @@ pub struct App {
     mini: mini::Mini,
     /// Every source's lyrics for the current song (by video ID).
     lyrics: Option<(String, LyricsSet)>,
+    /// The song whose lyrics were asked for ahead, for Automix to place a mix by.
+    next_lyrics_asked: std::cell::RefCell<Option<String>>,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
@@ -1393,6 +1395,7 @@ impl App {
             video_full: false,
             mini: mini::Mini::load(get),
             lyrics: None,
+            next_lyrics_asked: Default::default(),
             lyrics_extras: None,
             extras_asked: None,
             show_roman: get("show_roman").is_none_or(|v| v == "1"),

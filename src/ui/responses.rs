@@ -392,6 +392,15 @@ impl App {
                 });
             }
             Resp::Lyrics { video_id, lyrics } => {
+                if self.automix
+                    && let Some(lines) = self.mix_lines(&video_id, &lyrics)
+                {
+                    if self.playing_id() == Some(video_id.as_str()) {
+                        self.audio.send(crate::audio::AudioCmd::CurrentLines { generation: self.generation, lines });
+                    } else if self.queue.upcoming().is_some_and(|t| t.id == video_id) {
+                        self.audio.send(crate::audio::AudioCmd::UpcomingLines { video_id: video_id.clone(), lines });
+                    }
+                }
                 if self.playing_id() == Some(video_id.as_str()) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);

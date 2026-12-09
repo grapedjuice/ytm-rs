@@ -37,6 +37,12 @@ pub enum AudioCmd {
     Start { generation: u64, decoder: TrackDecoder, shared: Arc<Shared>, at: Duration },
     /// Queue the next song's pre-warmed `Tempo` source directly behind `after` for gapless playback.
     QueueNext { after: u64, generation: u64, tempo: Box<tempo::Tempo<TrackDecoder>>, song_ms: Arc<AtomicU64>, shared: Arc<Shared>, fallback_duration_ms: u64 },
+    /// What's sung, and when, in the playing song (generation `generation`), for Automix.
+    CurrentLines { generation: u64, lines: Vec<mixplan::Sung> },
+    /// The song coming next (`video_id`): its stream, and (apart, whichever comes first) what's
+    /// sung in it, for Automix.
+    Upcoming { video_id: String, shared: Arc<Shared> },
+    UpcomingLines { video_id: String, lines: Vec<mixplan::Sung> },
     /// Drop any queued gapless next track that hasn't started yet (queue/settings changed).
     ClearNext,
     /// Internal: the queued gapless track `generation` just started pulling samples.
@@ -930,6 +936,26 @@ impl Fading {
 struct Tail {
     silence: Duration,
     fade: Duration,
+}
+
+/// The song after the playing one, as far as Automix has been told.
+#[derive(Default)]
+struct Upcoming {
+    shared: Option<(String, Arc<Shared>)>,
+    lines: Option<(String, Vec<mixplan::Sung>)>,
+}
+
+/// Where Automix would mix the playing song into the next, by their lyrics, once both songs'
+/// bars and lines are known; None until then, or where it's no clean hand-over.
+fn lyric_mix(length: Option<Duration>, scan: Option<&Scan>, lines: Option<&(u64, Vec<mixplan::Sung>)>, up: &Upcoming) -> Option<mixplan::Mix> {
+    let a_bars = (*scan?.bars.get()?)?;
+    let (id, shared) = up.shared.as_ref()?;
+    let b_bars = (*shared.bars.get()?)?;
+    let (_, b_lines) = up.lines.as_ref().filter(|(i, _)| i == id)?;
+    let (_, a_lines) = lines?;
+    let a = mixplan::Song::new(a_bars.bpm, a_bars.offset, length?.as_secs_f64(), a_lines.clone());
+    let b = mixplan::Song::new(b_bars.bpm, b_bars.offset, shared.duration_ms as f64 / 1000.0, b_lines.clone());
+    mixplan::plan(&a, &b)
 }
 
 /// What's found out about the playing song's end, on a thread of its own: where its music
@@ -2207,6 +2233,11 @@ fn run(
     // How the playing song ends, once its tail is scanned (None: not asked for yet).
     let mut tail: Option<Arc<Scan>> = None;
     let tail_known = |t: &Option<Arc<Scan>>| t.as_ref().and_then(|t| t.tail.get().copied());
+    // What Automix knows of the lyrics: the playing song's, and the next one's with its stream.
+    let mut current_lines: Option<(u64, Vec<mixplan::Sung>)> = None;
+    let mut upcoming = Upcoming::default();
+    // The pair (playing generation, next song) a mix was last placed for.
+    let mut placed: Option<(u64, String)> = None;
     // The playing song's pace, and the two songs' glide while Automix has them gliding.
     let mut pace = Arc::new(AtomicU32::new(1f32.to_bits()));
     let mut glide: Option<Glide> = None;
@@ -2434,6 +2465,9 @@ fn run(
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
                 queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started });
             }
+            Ok(AudioCmd::CurrentLines { generation, lines }) => current_lines = Some((generation, lines)),
+            Ok(AudioCmd::Upcoming { video_id, shared }) => upcoming.shared = Some((video_id, shared)),
+            Ok(AudioCmd::UpcomingLines { video_id, lines }) => upcoming.lines = Some((video_id, lines)),
             Ok(AudioCmd::ClearNext) => {
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
                     log::debug!("audio: cleared queued gapless track");
@@ -2973,7 +3007,8 @@ fn run(
             if fades
                 && tail.is_none()
                 && let (Some(d), Some(s)) = (length, &shared)
-                && pos + TAIL * 2 >= d
+                // (Automix looks further back: a mix by the lyrics may start well before the end.)
+                && pos + if status.automix.load(Ordering::Relaxed) { BARS_TAIL + TAIL } else { TAIL * 2 } >= d
                 && s.is_complete()
             {
                 let automix = status.automix.load(Ordering::Relaxed);
@@ -2992,6 +3027,23 @@ fn run(
                         let _ = slot.bars.set(bars(s.clone(), d.saturating_sub(BARS_TAIL), BARS_TAIL));
                     }
                 });
+            }
+            // Automix by lyrics: placed once both songs' bars and lyrics are known. (Only said, for
+            // now: the mix still starts where it did.)
+            if status.automix.load(Ordering::Relaxed)
+                && let Some((id, _)) = &upcoming.shared
+                && placed.as_ref() != Some(&(current, id.clone()))
+                && upcoming.lines.as_ref().is_some_and(|(i, _)| i == id)
+                && current_lines.as_ref().is_some_and(|(g, _)| *g == current)
+                && let Some(scan) = tail.as_deref()
+                && scan.bars.get().is_some()
+                && upcoming.shared.as_ref().is_some_and(|(_, s)| s.bars.get().is_some())
+            {
+                placed = Some((current, id.clone()));
+                match lyric_mix(length, Some(scan), current_lines.as_ref(), &upcoming) {
+                    Some(m) => log::debug!("audio: automix by lyrics: {m:?}"),
+                    None => log::debug!("audio: automix by lyrics: no clean hand-over (no bars, tempos too far apart, or no room)"),
+                }
             }
             if !ending_sent
                 && fades
@@ -3689,6 +3741,33 @@ mod tests {
         assert!((120.0 * a - 128.0).abs() < 1e-3 && b == 1.0, "{a} {b}");
         // Before it starts, the playing song is as it was.
         assert_eq!(g.ratios(t0 - Duration::from_secs(1)).0, 1.0);
+    }
+
+    #[test]
+    fn a_mix_by_lyrics_waits_for_both_songs_bars_and_lines() {
+        // Two songs of 100 bars: A at 120 BPM singing to bar 87, B at 128 singing from bar 17.
+        let line = |bpm: f64, offset: f64, bar: i64| {
+            let (bl, beat) = (240.0 / bpm, 60.0 / bpm);
+            let begin = offset + (bar - 1) as f64 * bl - beat / 2.0;
+            mixplan::Sung { begin, end: begin + bl, text: format!("line number{bar}word{bar}") }
+        };
+        let a_lines: Vec<_> = (1..=87).map(|k| line(120.0, 0.3, k)).collect();
+        let b_lines: Vec<_> = (17..=80).map(|k| line(128.0, 0.5, k)).collect();
+        let scan = Scan::default();
+        let shared = Shared::new(1000, 200_000, None, true, false);
+        let mut up = Upcoming { shared: Some(("b".into(), shared.clone())), lines: Some(("b".into(), b_lines)) };
+        let lines = (1u64, a_lines);
+        let length = Some(Duration::from_secs(203));
+        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_none(), "no bars yet");
+        // (A's grid found 90 s in: another downbeat of the same grid.)
+        let _ = scan.bars.set(Some(downbeat::Bars { bpm: 120.0, offset: 120.3 }));
+        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_none(), "B has none yet");
+        let _ = shared.bars.set(Some(downbeat::Bars { bpm: 128.0, offset: 0.5 }));
+        let m = lyric_mix(length, Some(&scan), Some(&lines), &up).unwrap();
+        assert_eq!((m.pick.a_bar, m.pick.b_bar, m.pick.bars), (81, 9, 16));
+        // Lines that are another song's (a mismatched id) aren't used.
+        up.lines = Some(("c".into(), vec![]));
+        assert!(lyric_mix(length, Some(&scan), Some(&lines), &up).is_none());
     }
 
     #[test]

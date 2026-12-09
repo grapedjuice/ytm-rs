@@ -203,6 +203,45 @@ pub fn auto_pick(a: &Song, b: &Song) -> Pick {
     Pick { a_bar: (fa - 3).max(1), b_bar: (v.unwrap_or(1) - 2).max(1), bars: 4, swap: 2, volume: Volume::Cut }
 }
 
+/// Real seconds `n` bars take while the tempo glides linearly from `bpm_a` to `bpm_b`: at
+/// their average.
+pub fn ramp_seconds(n: i64, bpm_a: f64, bpm_b: f64) -> f64 {
+    480.0 * n as f64 / (bpm_a + bpm_b)
+}
+
+/// A mix placed on the songs' own clocks: A at `a_at` and B at `b_at` (seconds into each) play
+/// together at the start of a transition that takes `secs` of real time, glided.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mix {
+    pub pick: Pick,
+    pub a_at: f64,
+    pub b_at: f64,
+    pub secs: f64,
+}
+
+impl Song {
+    /// A song from a grid whose `downbeat` is any one of its downbeats: bar 1 is the first
+    /// one at or after the start (a steady tempo carries the grid back).
+    pub fn new(bpm: f64, downbeat: f64, duration: f64, lines: Vec<Sung>) -> Self {
+        Self { bpm, offset: downbeat.rem_euclid(240.0 / bpm), duration, lines }
+    }
+
+    fn bar_start(&self, bar: i64) -> f64 {
+        self.offset + (bar - 1) as f64 * self.bar_len()
+    }
+}
+
+/// Where to mix `a` into `b` by their lyrics, or None where that isn't one clean hand-over:
+/// their tempos too far apart to glide between (half or double time included), or no room
+/// (the pick is a cut).
+pub fn plan(a: &Song, b: &Song) -> Option<Mix> {
+    if (b.bpm / a.bpm - 1.0).abs() > super::beat::MAX_NUDGE {
+        return None;
+    }
+    let pick = auto_pick(a, b);
+    (pick.volume == Volume::Fade).then(|| Mix { a_at: a.bar_start(pick.a_bar), b_at: b.bar_start(pick.b_bar), secs: ramp_seconds(pick.bars, a.bpm, b.bpm), pick })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -299,5 +338,23 @@ mod tests {
             lyrics::Part { start: 1500, dur: 500, text: "(oh)".into(), bg: true },
         ];
         assert_eq!(sung(&[gap, empty, l], 500), vec![Sung { begin: 1.5, end: 3.5, text: "hi".into() }]);
+    }
+
+    #[test]
+    fn a_mix_is_placed_on_each_songs_clock() {
+        let (a, b) = (a(&[(1, 87)]), b(&[(17, 80)]));
+        let m = plan(&a, &b).unwrap();
+        // The pick is A's bar 81 over B's bar 9, 16 bars: 120 BPM bars are 2 s, 128's 1.875 s.
+        assert!((m.a_at - (0.3 + 80.0 * 2.0)).abs() < 1e-9 && (m.b_at - (0.5 + 8.0 * 1.875)).abs() < 1e-9);
+        assert!((m.secs - 480.0 * 16.0 / 248.0).abs() < 1e-9);
+        // Too far apart in tempo to glide, or a cut: no mix.
+        assert_eq!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique)), None);
+        assert_eq!(plan(&super::tests::a(&[(1, 100)]), &b), None);
+    }
+
+    #[test]
+    fn a_grid_found_part_way_in_counts_bars_from_the_start() {
+        let s = Song::new(120.0, 300.3, 400.0, vec![]);
+        assert!((s.offset - 0.3).abs() < 1e-6, "{}", s.offset);
     }
 }

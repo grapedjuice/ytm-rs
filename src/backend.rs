@@ -2095,6 +2095,7 @@ impl Backend {
         if self.audio.status.automix() {
             shared.fetch_head(crate::audio::AUTOMIX_HEAD);
             crate::audio::bars_of_head_later(shared.clone());
+            self.audio.send(crate::audio::AudioCmd::Upcoming { video_id: video_id.clone(), shared: shared.clone() });
         }
         if let Some((_, old)) = prefetched.replace((video_id, shared)) {
             old.cancel();

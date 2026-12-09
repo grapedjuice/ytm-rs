@@ -983,6 +983,23 @@ impl App {
         {
             self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
         }
+        // Automix places a mix by the lyrics of both songs: the next one's are asked for now.
+        if self.automix
+            && self.crossfade
+            && let Some(t) = self.queue.upcoming()
+            && self.next_lyrics_asked.borrow().as_deref() != Some(t.id.as_str())
+        {
+            *self.next_lyrics_asked.borrow_mut() = Some(t.id.clone());
+            self.backend.request(Req::Lyrics(t.clone()));
+        }
+    }
+
+    /// What's sung in a song, by the lyrics the listener sees for it: line timed or better.
+    pub(super) fn mix_lines(&self, video_id: &str, lyrics: &crate::lyrics::LyricsSet) -> Option<Vec<crate::audio::mixplan::Sung>> {
+        let source = self.lyric_prefs.choose(video_id, lyrics)?;
+        let l = lyrics.get(source).filter(|l| l.sync != crate::lyrics::Sync::None)?;
+        let shift = (self.lyric_prefs.song_offset(video_id, source) * 1000.0).round() as i32;
+        Some(crate::audio::mixplan::sung(&l.lines, shift))
     }
 
     pub(super) fn next(&mut self) {

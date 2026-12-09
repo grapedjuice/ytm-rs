@@ -923,7 +923,7 @@ impl AlbumCover {
             // A frame or two; past a tenth of a second the preview opens over the live page.
             None if !self.taken.load(Ordering::Relaxed) && now - asked_at < 0.1 => {
                 ctx.request_repaint();
-                return false;
+                return ctx.input(|i| i.key_pressed(egui::Key::Escape));
             }
             None => {
                 if !self.taken.load(Ordering::Relaxed) {

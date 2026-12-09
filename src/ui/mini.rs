@@ -1192,6 +1192,8 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         app.actions.push(Action::Mini(false));
     }
     ui.painter().rect_filled(r, 0.0, theme::panel(0.18));
+    let spectrum = Rect::from_min_max(pos2(r.left() + 8.0, r.bottom() - 23.0), pos2(r.right() - 8.0, r.bottom() - 5.0));
+    super::visualizer::paint(app, ui.painter(), spectrum, true);
 
     let track = app.current().cloned();
     let pad = 12.0;
@@ -1501,6 +1503,11 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let px = 1.0 / ctx.pixels_per_point();
     ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
+
+    let inset = egui::lerp(22.0..=10.0, grow);
+    let height = egui::lerp(10.0..=28.0, grow);
+    let spectrum = Rect::from_min_max(pos2(rect.left() + inset, rect.bottom() - 7.0 - height), pos2(rect.right() - inset, rect.bottom() - 7.0));
+    super::visualizer::paint(app, ui.painter(), spectrum, true);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));

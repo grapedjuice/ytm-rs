@@ -1930,9 +1930,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let corners = egui::CornerRadius::same(progress_r as u8);
         let shadow = |blur: u8, spread: u8, a: f32| egui::epaint::Shadow { offset: [0, 0], blur, spread, color: theme::with_alpha(progress_color, a * glow) }.as_shape(filled, corners);
         // A wide haze, a soft halo and a tight bright one, as light around a lit line.
-        over.add(shadow(60, 6, 0.45));
-        over.add(shadow(28, 3, 0.65));
-        over.add(shadow(10, 1, 0.95));
+        over.add(shadow(150, 16, 0.3));
+        over.add(shadow(70, 8, 0.4));
+        over.add(shadow(20, 2, 0.55));
         over.rect_filled(filled, progress_r, theme::lerp_color(progress_color, Color32::WHITE, 0.25 * glow));
     }
     if chrome.progress_gradient.len() >= 2 {

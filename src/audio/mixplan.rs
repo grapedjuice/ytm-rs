@@ -188,28 +188,45 @@ pub fn auto_pick(a: &Song, b: &Song) -> Pick {
     let vb = vocal_bars(b, &b.lines);
     let e = va.last().map(|m| m + 1);
     let v = vb.first().copied();
+    // Where B's singing may come in: where it first does, and where it comes back after a
+    // stretch nobody sings in its first `LATE_ENTRY_BARS` (it then starts in that stretch,
+    // under A's last lines, the bars before cut). The first is tried first: B from its start.
+    let entries: Vec<Option<i64>> = match v {
+        None => vec![None],
+        Some(v) => std::iter::once(v).chain(vb.iter().copied().filter(|&x| x > v && x - 1 <= LATE_ENTRY_BARS && !vb.contains(&(x - 1)))).map(Some).collect(),
+    };
     let (fa, fb) = (a.full_bars(), b.full_bars());
     for gap in [1i64, 0] {
-        for n in [16i64, 8, 4] {
-            let mut ks: Vec<i64> = (0..n).collect();
-            ks.sort_by_key(|k| (2 * k - n).abs());
-            for k in ks {
-                let a_bar = e.map_or(fa - n + 1, |e| e + gap - k);
-                let b_bar = v.map_or(1, |v| v - k);
-                if a_bar < 1 || b_bar < 1 || a_bar + n - 1 > fa || b_bar + n - 1 > fb {
-                    continue;
+        for &v in &entries {
+            for n in [16i64, 8, 4] {
+                let mut ks: Vec<i64> = (0..n).collect();
+                ks.sort_by_key(|k| (2 * k - n).abs());
+                for k in ks {
+                    let a_bar = e.map_or(fa - n + 1, |e| e + gap - k);
+                    let b_bar = v.map_or(1, |v| v - k);
+                    if a_bar < 1 || b_bar < 1 || a_bar + n - 1 > fa || b_bar + n - 1 > fb {
+                        continue;
+                    }
+                    // B's part before its singing comes in is one nobody sings in.
+                    if v.is_some_and(|v| (b_bar..v).any(|x| vb.contains(&x))) {
+                        continue;
+                    }
+                    // B never sings within `gap` bars of A singing; A is heard before the window too.
+                    let near_a = |j: i64| (j - gap..=j + gap).any(|i| i < n && va.contains(&(a_bar + i)));
+                    if (0..n).any(|j| vb.contains(&(b_bar + j)) && near_a(j)) {
+                        continue;
+                    }
+                    return Pick { a_bar, b_bar, bars: n, swap: k, volume: Volume::Fade };
                 }
-                // B never sings within `gap` bars of A singing; A is heard before the window too.
-                let near_a = |j: i64| (j - gap..=j + gap).any(|i| i < n && va.contains(&(a_bar + i)));
-                if (0..n).any(|j| vb.contains(&(b_bar + j)) && near_a(j)) {
-                    continue;
-                }
-                return Pick { a_bar, b_bar, bars: n, swap: k, volume: Volume::Fade };
             }
         }
     }
     Pick { a_bar: (fa - 3).max(1), b_bar: (v.unwrap_or(1) - 2).max(1), bars: 4, swap: 2, volume: Volume::Cut }
 }
+
+/// How far into B a stretch nobody sings in may be, in bars, for B to start there instead of
+/// at its beginning (when that leaves no room to hand over).
+pub const LATE_ENTRY_BARS: i64 = 32;
 
 /// Real seconds `n` bars take while the tempo glides linearly from `bpm_a` to `bpm_b`: at
 /// their average.
@@ -459,5 +476,19 @@ mod tests {
         let raw: Vec<lyrics::Line> = a.lines.iter().map(|l| lyrics::Line { start: (l.begin * 1000.0) as i32, dur: ((l.end - l.begin) * 1000.0) as i32, text: l.text.clone(), ..Default::default() }).collect();
         a.lines = sung(&raw, 0);
         assert_eq!(auto_pick(&a, &b(&[(1, 80)])).volume, Volume::Fade);
+    }
+
+    #[test]
+    fn b_starts_in_a_stretch_nobody_sings_when_its_start_leaves_no_room() {
+        // A sings to bar 97 of 100; B from bar 1 to 16, then not till 25. From its start B
+        // would have to come in after A's last line, with three bars left: no room.
+        let a = a(&[(1, 97)]);
+        let b = b(&[(1, 16), (25, 80)]);
+        // So B starts in its empty bars (19 to 24), under A's last lines, singing again at 25.
+        assert_eq!(pick(&a, &b), (93, 19, 8, 6, Volume::Fade));
+        // Not past its first 32 bars: B empty only from bar 33 on is no help.
+        assert_eq!(pick(&a, &super::tests::b(&[(1, 34), (41, 80)])).4, Volume::Cut);
+        // And B's start is still the first choice when it fits.
+        assert_eq!(pick(&super::tests::a(&[(1, 87)]), &b), (89, 1, 8, 0, Volume::Fade));
     }
 }

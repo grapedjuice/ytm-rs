@@ -1087,7 +1087,8 @@ const BEAT_TAIL: Duration = Duration::from_secs(24);
 const BEAT_HEAD: Duration = Duration::from_secs(20);
 /// How much of the next song Automix wants in memory when it comes in: its beats' stretch
 /// and the margin kept off the download's edge. More than a prefetch holds by itself.
-pub const AUTOMIX_HEAD: Duration = Duration::from_secs(BARS_HEAD.as_secs() + LEAD_MARGIN.as_secs());
+/// Room too for a mix by the lyrics to start it up to `mixplan::LATE_ENTRY_BARS` in.
+pub const AUTOMIX_HEAD: Duration = Duration::from_secs(120);
 /// The crossfade, in ms, of two songs Automix can't line up.
 const AUTOMIX_PLAIN_MS: u32 = 6000;
 /// A song's beats, from `window` of it starting at `from`: decoded by a second decoder over

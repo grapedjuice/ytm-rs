@@ -14,6 +14,10 @@ pub struct Sung {
     pub text: String,
 }
 
+/// How long a line is sung at most: this, and `SECS_A_LETTER` for each of its letters.
+const SUNG_SECS: f64 = 1.5;
+const SECS_A_LETTER: f64 = 0.13;
+
 /// The lines people sing in `lines`, shifted by `shift_ms`: no gaps marked instrumental, no
 /// empty lines, no background vocals.
 pub fn sung(lines: &[lyrics::Line], shift_ms: i32) -> Vec<Sung> {
@@ -28,7 +32,11 @@ pub fn sung(lines: &[lyrics::Line], shift_ms: i32) -> Vec<Sung> {
             };
             let text = text.trim().to_owned();
             let begin = f64::from(l.start + shift_ms) / 1000.0;
-            let end = f64::from(l.start + l.dur + shift_ms) / 1000.0;
+            // Line-timed lyrics say when a line starts, not when it ends: it's taken to run to
+            // the next one, the last to the song's end. Sung, a line is about as long as its
+            // letters take (a held note may run a little over: the empty bar is for that).
+            let letters = text.chars().filter(|c| !c.is_whitespace()).count() as f64;
+            let end = (f64::from(l.start + l.dur + shift_ms) / 1000.0).min(begin + SUNG_SECS + SECS_A_LETTER * letters);
             (!text.is_empty() && begin >= 0.0 && end > begin).then_some(Sung { begin, end, text })
         })
         .collect();
@@ -369,7 +377,8 @@ mod tests {
             lyrics::Part { start: 1000, dur: 500, text: "hi ".into(), bg: false },
             lyrics::Part { start: 1500, dur: 500, text: "(oh)".into(), bg: true },
         ];
-        assert_eq!(sung(&[gap, empty, l], 500), vec![Sung { begin: 1.5, end: 3.5, text: "hi".into() }]);
+        // (Its two seconds are more than "hi" takes to sing: cut to that.)
+        assert_eq!(sung(&[gap, empty, l], 500), vec![Sung { begin: 1.5, end: 1.5 + SUNG_SECS + SECS_A_LETTER * 2.0, text: "hi".into() }]);
     }
 
     #[test]
@@ -428,5 +437,27 @@ mod tests {
         assert_eq!(plan(&b, &a, 0.08).unwrap().bpms, (90.0, 90.0));
         // And folding doesn't make a third of a tempo apart fit.
         assert!(plan(&a, &song(120.0, 0.5, 90, &[(9, 80)], unique), 0.08).unwrap_err().contains("apart"));
+    }
+
+    #[test]
+    fn a_line_runs_only_as_long_as_its_words_take() {
+        // Line timed: the first line runs to the next (30 s on), the last to the song's end.
+        let line = |start: i32, dur: i32, text: &str| lyrics::Line { start, dur, text: text.into(), ..Default::default() };
+        let got = sung(&[line(10_000, 30_000, "Feeling so high"), line(40_000, 123_000, "Super shy, super shy"), line(60_000, 2_000, "a long line that is really sung for only two seconds")], 0);
+        // 13 letters: 1.5 + 1.69 s. 17: 3.71 s. A real length shorter than that stays.
+        assert!((got[0].end - (10.0 + 1.5 + 0.13 * 13.0)).abs() < 1e-9, "{}", got[0].end);
+        assert!((got[1].end - (40.0 + 1.5 + 0.13 * 17.0)).abs() < 1e-9, "{}", got[1].end);
+        assert_eq!(got[2].end, 62.0);
+    }
+
+    #[test]
+    fn a_song_whose_last_line_was_run_to_its_end_has_room_to_hand_over() {
+        // A sings to bar 87, its last line stretched to the end of the song (bar 100); B from 1.
+        let mut a = a(&[(1, 87)]);
+        a.lines.last_mut().unwrap().end = a.duration;
+        assert_eq!(auto_pick(&a, &b(&[(1, 80)])).volume, Volume::Cut);
+        let raw: Vec<lyrics::Line> = a.lines.iter().map(|l| lyrics::Line { start: (l.begin * 1000.0) as i32, dur: ((l.end - l.begin) * 1000.0) as i32, text: l.text.clone(), ..Default::default() }).collect();
+        a.lines = sung(&raw, 0);
+        assert_eq!(auto_pick(&a, &b(&[(1, 80)])).volume, Volume::Fade);
     }
 }

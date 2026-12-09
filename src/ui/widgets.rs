@@ -2100,9 +2100,6 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
         });
         if arrows.is_some() || action.is_some() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(label) = action {
-                    clicked = pill(ui, label, None, false).clicked();
-                }
                 if let Some(hide) = hide {
                     // Keyed by the title, so a menu left open closes when a refreshed Home puts
                     // another section here, rather than hiding that one.
@@ -2117,17 +2114,22 @@ pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_
                         });
                     });
                 }
-                let Some((left, right)) = arrows else { return };
-                ui.scope(|ui| {
-                    if !left && !right {
-                        // They keep their room, or the page would shift as they come and go.
-                        ui.set_invisible();
-                    }
-                    let turn = crate::preset::active().app.controls.arrow_hover;
-                    let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
-                    res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
-                    res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
-                });
+                if let Some((left, right)) = arrows {
+                    ui.scope(|ui| {
+                        if !left && !right {
+                            // They keep their room, or the page would shift as they come and go.
+                            ui.set_invisible();
+                        }
+                        let turn = crate::preset::active().app.controls.arrow_hover;
+                        let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
+                        res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
+                        res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
+                    });
+                }
+                // Left of the arrows, so they and the menu line up with every other shelf's.
+                if let Some(label) = action {
+                    clicked = pill(ui, label, None, false).clicked();
+                }
             });
         }
     });

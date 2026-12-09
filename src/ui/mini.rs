@@ -447,6 +447,15 @@ fn clamp_size(p: Place) -> Place {
     Place { w: p.w.clamp(min, max), h, ..p }
 }
 
+/// The inner size (points) for a window going to `target` at the app's zoom now. The full
+/// window keeps its size in pixels; the mini player keeps its size in points, in its limits,
+/// as its height is set in points. Kept in pixels, a strip saved at 100% came out short at
+/// 125%, with the controls on the artists: Windows doesn't hold a window asked for a size
+/// to its limits.
+fn go_size(target: Place, zoom: f32, mini: bool) -> Vec2 {
+    if mini { clamp_size(target).size() } else { target.size_at(zoom) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
     /// Waiting for a maximized full window to come down, so its normal place is known.
@@ -908,6 +917,10 @@ impl Mini {
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
             self.limits(ctx, self.on);
+            // Nor through a zoom: the strip is asked for its own size again.
+            if self.on && !video_active() && !pill_active() && !self.tall && let Some(p) = self.place {
+                ctx.send_viewport_cmd(ViewportCommand::InnerSize(clamp_size(p).size()));
+            }
         }
         if self.restored_max.is_some() && self.switch.is_none() && ctx.input(|i| i.viewport().maximized == Some(false)) {
             self.restored_max = None;
@@ -956,7 +969,7 @@ impl Mini {
             Step::Resize => Some(self.resize(ctx, to_mini)),
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
-                let size = target.size_at(ctx.zoom_factor());
+                let size = go_size(target, ctx.zoom_factor(), to_mini);
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                 Step::Settle(Some(size))
             }),
@@ -1155,7 +1168,7 @@ impl Mini {
             // Points mean another size there: wait for the move to land.
             return Step::Rescale(target);
         }
-        let size = target.size_at(ctx.zoom_factor());
+        let size = go_size(target, ctx.zoom_factor(), mini);
         ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
         if maximize {
             ctx.send_viewport_cmd(ViewportCommand::Maximized(true));
@@ -2741,6 +2754,19 @@ mod tests {
         let p = Place { x: 5.0, y: 6.0, w: 2000.0, h: 300.0, scale: 1.25, zoom: 1.0 };
         assert_eq!(clamp_size(p), Place { w: MAX_W, h: SIZE.y, ..p });
         assert_eq!(clamp_size(Place { w: 10.0, ..p }).w, MIN_W);
+    }
+
+    #[test]
+    fn a_strip_saved_at_another_zoom_keeps_its_height() {
+        // Saved at 100% (with a short height, as one could be), opened at 125%: the same
+        // size in points, so it doesn't creep over zoom round trips, and its own height.
+        let p = Place { x: 0.0, y: 0.0, w: 500.0, h: 89.6, scale: 1.0, zoom: 1.0 };
+        assert_eq!(go_size(p, 1.25, true), vec2(500.0, SIZE.y));
+        assert_eq!(go_size(Place { zoom: 1.25, ..p }, 1.0, true), vec2(500.0, SIZE.y));
+        // And in its width limits.
+        assert_eq!(go_size(Place { w: 10.0, ..p }, 1.25, true), vec2(MIN_W, SIZE.y));
+        // The full window keeps its size in pixels.
+        assert_eq!(go_size(Place { w: 1250.0, h: 1000.0, ..p }, 1.25, false), vec2(1000.0, 800.0));
     }
 
     #[test]

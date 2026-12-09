@@ -3119,7 +3119,7 @@ impl Backend {
             {
                 return Ok((Source::Feed, s));
             }
-            match self.resolve_from(source, video_id, if source == Source::WebMusic { want } else { Want::Aac }).await {
+            match self.resolve_from(source, video_id, want).await {
                 Ok(s) => return Ok((source, s)),
                 Err(e) => {
                     log::warn!("{source:?} failed for {video_id} ({e:#})");
@@ -3150,8 +3150,8 @@ impl Backend {
         }
     }
 
-    /// The stream `want` takes from `source`: Opus can come from visionOS (251) or the
-    /// web player (Premium's 774 too); yt-dlp and HLS are AAC.
+    /// The stream `want` takes from `source`: Opus can come from visionOS (251), the web
+    /// player (Premium's 774 too) or, for a download, yt-dlp (251); HLS is AAC.
     async fn resolve_from(&self, source: Source, video_id: &str, want: Want) -> anyhow::Result<ResolvedStream> {
         let plain = |s: innertube::Stream, ua: &str| ResolvedStream {
             media: stream::Media::File(s.url),
@@ -3187,7 +3187,11 @@ impl Backend {
             }
             Source::YtDlp | Source::YtDlpAfterBotCheck | Source::SafariHls => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                let format = if source == Source::SafariHls { ytdlp::Format::SafariHls } else { ytdlp::Format::File };
+                let format = match (source, want) {
+                    (Source::SafariHls, _) => ytdlp::Format::SafariHls,
+                    (_, Want::Opus) => ytdlp::Format::Opus,
+                    _ => ytdlp::Format::File,
+                };
                 let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id, format).await?;
                 // Cookies Google replaced while yt-dlp used the session.
                 self.api.keep(&session, s.replaced.iter().map(String::as_str));
@@ -3197,7 +3201,7 @@ impl Backend {
                     ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false }
                 } else {
                     // yt-dlp's JSON doesn't carry YouTube's loudness figure.
-                    ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false }
+                    ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus }
                 }
             }
         })

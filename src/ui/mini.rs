@@ -33,6 +33,11 @@ use crate::theme::{self, icon};
 pub const SIZE: Vec2 = vec2(400.0, 112.0);
 const MIN_W: f32 = 330.0;
 const MAX_W: f32 = 720.0;
+/// Rows of the strip's Up next list in sight; the rest scrolls.
+const UP_NEXT_ROWS: usize = 5;
+const UP_NEXT_ROW: f32 = 40.0;
+/// The list's height, with its 6 px margin above and below.
+const UP_NEXT_H: f32 = UP_NEXT_ROWS as f32 * UP_NEXT_ROW + 12.0;
 /// Kept above other windows until unpinned.
 const PINNED_BY_DEFAULT: bool = true;
 /// What the strip's × does.
@@ -566,6 +571,8 @@ pub struct Mini {
     up: bool,
     /// The window is the card's size (asked for, at least), from opening until it's shut.
     tall: bool,
+    /// The strip shows its Up next list below, the window grown for it.
+    up_next: bool,
     /// The window has moved up for a card opening upwards: the pill is at its bottom.
     lifted: bool,
     /// The window has reached the card's size since it was asked for (it may lose it).
@@ -643,6 +650,7 @@ impl Mini {
             card: false,
             up: true,
             tall: false,
+            up_next: false,
             lifted: false,
             grown: false,
             card_at: f64::NEG_INFINITY,
@@ -766,6 +774,14 @@ impl Mini {
         let ppp = ctx.pixels_per_point();
         let travel = travel(ppp) * if up { -1.0 } else { 1.0 };
         crate::fullscreen::move_window((outer.min.x * ppp).round() as i32, (outer.min.y * ppp + travel).round() as i32);
+    }
+
+    /// Show or hide the strip's Up next list, growing or shrinking the window for it.
+    fn set_up_next(&mut self, ctx: &egui::Context, on: bool) {
+        self.up_next = on;
+        self.limits(ctx, true);
+        let h = SIZE.y + if on { UP_NEXT_H } else { 0.0 };
+        ctx.send_viewport_cmd(ViewportCommand::InnerSize(vec2(ctx.content_rect().width(), h)));
     }
 
     /// Back to the pill's size, once the card has shrunk away.
@@ -940,6 +956,8 @@ impl Mini {
         // The window's title follows (`App::sync_title`).
         let mut step = Step::Resize;
         self.card = false;
+        // The strip opens without its Up next list, at its usual height.
+        self.up_next = false;
         if to_mini {
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
@@ -1236,7 +1254,8 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
-            let ((min, max), h) = (width_limits(), if self.tall { CARD_WINDOW.y } else { mini_size().y });
+            let list = if self.up_next && !pill_active() { UP_NEXT_H } else { 0.0 };
+            let ((min, max), h) = (width_limits(), if self.tall { CARD_WINDOW.y } else { mini_size().y + list });
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
         } else {
@@ -1248,15 +1267,17 @@ impl Mini {
 }
 
 /// The strip: cover, title and artists, rating and playback controls, a seek
-/// line along the bottom, and pin / full window / close at the top right.
+/// line along the bottom, and Up next / pin / full window / close at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
-    let r = ctx.content_rect();
+    let full = ctx.content_rect();
+    // The strip keeps its height; an open Up next list sits below it.
+    let r = Rect::from_min_size(full.min, vec2(full.width(), full.height().min(SIZE.y)));
     // Its background moves the window; a double-click goes back to the full window.
     if titlebar::drag_strip(ui, r, "mini").double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(r, 0.0, theme::panel(0.18));
+    ui.painter().rect_filled(full, 0.0, theme::panel(0.18));
 
     let track = app.current().cloned();
     let pad = 12.0;
@@ -1275,10 +1296,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let scope = ui.scope_id();
     // By a key, not the label: the pin's changes, and its focus has to stay.
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin", "up-next"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if own_close_button() { 3.0 } else { 2.0 };
+    let count = if own_close_button() { 4.0 } else { 3.0 };
 
     // Title and artists.
     let x0 = art.right() + 12.0;
@@ -1338,6 +1359,10 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let pinned = app.mini.pinned;
     if top_btn(ui, if pinned { icon::PIN } else { icon::PIN_OFF }, "pin", if pinned { crate::tr!("ui-unpin-window") } else { crate::tr!("settings-keep-on-top") }, false, pinned) {
         app.mini.set_pinned(&ctx, !pinned);
+    }
+    let up_next = app.mini.up_next;
+    if top_btn(ui, icon::LIST_MUSIC, "up-next", crate::tr!("ui-up-next"), false, up_next) {
+        app.mini.set_up_next(&ctx, !up_next);
     }
 
     // One group, centred under the text: like, dislike, previous, play, next, volume.
@@ -1417,6 +1442,54 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     }
 
     seek_line(app, ui, r, track.as_ref());
+    if app.mini.up_next && full.height() > r.height() {
+        up_next_list(app, ui, Rect::from_min_max(pos2(full.left(), r.bottom()), full.max));
+    }
+}
+
+/// The strip's Up next: the songs after the current one, or the queue from its start when
+/// none is current. A click plays that song.
+fn up_next_list(app: &mut App, ui: &mut Ui, area: Rect) {
+    let start = app.queue.index.map_or(0, |i| i + 1);
+    let len = app.queue.entries.len();
+    if start >= len {
+        text_at(ui, area.min + vec2(14.0, 12.0), crate::tr!("ui-empty-queue"), theme::regular(12.5), theme::text_dim(), area.width() - 28.0);
+        return;
+    }
+    let mut list = ui.new_child(egui::UiBuilder::new().max_rect(area.shrink(6.0)));
+    list.spacing_mut().item_spacing.y = 0.0;
+    let mut jump = None;
+    // A new song shortens the list from the top, so back to the top: the next song shows.
+    let start_id = ui.scope_id().with("mini-up-next-start");
+    let moved = ui.ctx().data_mut(|d| d.get_temp(start_id).is_some_and(|was: usize| was != start));
+    ui.ctx().data_mut(|d| d.insert_temp(start_id, start));
+    let mut scroll = egui::ScrollArea::vertical().id_salt("mini-up-next").auto_shrink(false);
+    if moved {
+        scroll = scroll.vertical_scroll_offset(0.0);
+    }
+    // Only the rows in sight are drawn, however long the queue.
+    scroll.show_rows(&mut list, UP_NEXT_ROW, len - start, |ui, rows| {
+        for i in rows.map(|r| r + start) {
+            let t = &app.queue.entries[i].track;
+            let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), UP_NEXT_ROW), Sense::click());
+            let resp = named(resp, &super::widgets::song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+            if resp.hovered() {
+                ui.painter().rect_filled(rect, 6.0, theme::glass(0.08));
+            }
+            let art = Rect::from_min_size(rect.min + Vec2::splat(4.0), Vec2::splat(UP_NEXT_ROW - 8.0));
+            paint_cover(ui, art, &t.thumbs, theme::thumb_radius(), 1.0);
+            let (x, w) = (art.right() + 10.0, rect.right() - art.right() - 16.0);
+            let artists = t.artist_line();
+            text_at(ui, pos2(x, rect.top() + 4.0), &t.title, theme::semibold(12.5), theme::text(), w);
+            text_at(ui, pos2(x, rect.top() + 21.0), &artists, theme::regular(11.5), theme::text_dim(), w);
+            if resp.clicked() {
+                jump = Some(i);
+            }
+        }
+    });
+    if let Some(i) = jump {
+        app.actions.push(Action::QueueJump(i));
+    }
 }
 
 /// What's on the play button, `k` times the strip's size: play, pause or a spinner.
@@ -2825,6 +2898,31 @@ mod tests {
         let p = Place { x: 5.0, y: 6.0, w: 2000.0, h: 300.0, scale: 1.25, zoom: 1.0 };
         assert_eq!(clamp_size(p), Place { w: MAX_W, h: SIZE.y, ..p });
         assert_eq!(clamp_size(Place { w: 10.0, ..p }).w, MIN_W);
+    }
+
+    /// The Up next list grows the strip's window and its limits, and switching modes
+    /// closes it, so the strip opens at its usual height next time.
+    #[test]
+    fn up_next_grows_the_strip_and_switching_modes_closes_it() {
+        let ctx = egui::Context::default();
+        let mut mini = Mini::load(|_: &str| None);
+        let heights = |mini: &mut Mini, on: bool| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| mini.set_up_next(ui.ctx(), on));
+            out.textures_delta.clear();
+            out.viewport_output
+                .values()
+                .flat_map(|v| &v.commands)
+                .filter_map(|c| match c {
+                    ViewportCommand::MinInnerSize(s) | ViewportCommand::MaxInnerSize(s) | ViewportCommand::InnerSize(s) => Some(s.y),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(heights(&mut mini, true), [SIZE.y + UP_NEXT_H; 3]);
+        assert_eq!(heights(&mut mini, false), [SIZE.y; 3]);
+        mini.set_up_next(&ctx, true);
+        let _ = ctx.run_ui(egui::RawInput::default(), |ui| mini.toggle(ui.ctx(), 0.0, false));
+        assert!(!mini.up_next);
     }
 
     #[test]

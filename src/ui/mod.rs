@@ -513,6 +513,8 @@ pub struct App {
     focus_mini_active: bool,
     focus_mini_interacted: bool,
     focus_mini_restore_at: Option<f64>,
+    /// Focus went elsewhere: when to turn into the mini player if it hasn't come back.
+    focus_mini_switch_at: Option<f64>,
     was_focused: bool,
     /// Album / playlist / artist the queue was started from, so its card shows pause.
     queue_source: Option<Target>,
@@ -1155,6 +1157,7 @@ impl App {
             focus_mini_active: false,
             focus_mini_interacted: false,
             focus_mini_restore_at: None,
+            focus_mini_switch_at: None,
             was_focused: false,
             queue_source: None,
             queue_list: None,
@@ -1991,6 +1994,12 @@ struct WindowAvailability {
 }
 
 const FOCUS_MINI_RESTORE_DELAY: f64 = 0.05;
+/// How long focus stays away before the window turns into the mini player. A window
+/// restored from minimized still reports the focus it lost then, for a frame or two.
+const FOCUS_MINI_SWITCH_DELAY: f64 = 0.1;
+/// A switch whose frame comes this much later waited behind a minimized window, where no
+/// frames run, so the focus it saw is out of date: wait again.
+const FOCUS_MINI_STALE: f64 = 0.5;
 
 /// System file pickers open: they take focus from the window like another app would,
 /// but the window should stay as it is behind them.
@@ -2019,13 +2028,25 @@ fn focus_mini_request(
     active: &mut bool,
     interacted: &mut bool,
     restore_at: &mut Option<f64>,
+    switch_at: &mut Option<f64>,
     window: WindowAvailability,
     change: FocusChange,
 ) -> Option<bool> {
     if change.lost {
         *restore_at = None;
         *interacted = false;
-        if enabled && !*active && !window.busy && !window.hidden && !window.fullscreen {
+        *switch_at = Some(change.now + FOCUS_MINI_SWITCH_DELAY);
+    }
+    if change.regained {
+        *switch_at = None;
+    }
+    if let Some(at) = *switch_at {
+        if !enabled || *active || window.busy || window.hidden || window.fullscreen {
+            *switch_at = None;
+        } else if change.now >= at + FOCUS_MINI_STALE {
+            *switch_at = Some(change.now + FOCUS_MINI_SWITCH_DELAY);
+        } else if change.now >= at {
+            *switch_at = None;
             *active = true;
             return Some(true);
         }
@@ -2083,6 +2104,7 @@ impl eframe::App for App {
             &mut self.focus_mini_active,
             &mut self.focus_mini_interacted,
             &mut self.focus_mini_restore_at,
+            &mut self.focus_mini_switch_at,
             WindowAvailability {
                 busy: self.mini.busy(),
                 hidden,
@@ -2092,7 +2114,7 @@ impl eframe::App for App {
         ) {
             self.mini.request(on);
         }
-        if let Some(at) = self.focus_mini_restore_at {
+        for at in [self.focus_mini_restore_at, self.focus_mini_switch_at].into_iter().flatten() {
             ctx.request_repaint_after(Duration::from_secs_f64((at - now).max(0.0)));
         }
         if tray_interacting && self.focus_mini_active {
@@ -3424,6 +3446,32 @@ mod start_page_tests {
 mod focus_mini_tests {
     use super::{FocusChange, WindowAvailability, auto_mini_allowed, focus_mini_request};
 
+    const SHOWN: WindowAvailability = WindowAvailability { busy: false, hidden: false, fullscreen: false };
+    const MINI: WindowAvailability = WindowAvailability { busy: true, hidden: false, fullscreen: false };
+
+    /// The focus state, a frame at a time.
+    #[derive(Default)]
+    struct Focus {
+        active: bool,
+        interacted: bool,
+        restore_at: Option<f64>,
+        switch_at: Option<f64>,
+    }
+
+    impl Focus {
+        fn frame(&mut self, enabled: bool, window: WindowAvailability, lost: bool, regained: bool, now: f64) -> Option<bool> {
+            focus_mini_request(
+                enabled,
+                &mut self.active,
+                &mut self.interacted,
+                &mut self.restore_at,
+                &mut self.switch_at,
+                window,
+                FocusChange { lost, regained, now },
+            )
+        }
+    }
+
     #[test]
     fn sign_in_windows_suppress_auto_mini_until_all_are_closed() {
         for (enabled, google, spotify, allowed) in [
@@ -3433,96 +3481,70 @@ mod focus_mini_tests {
             (true, true, true, false),
             (false, false, false, false),
         ] {
-            let mut active = false;
-            let mut interacted = false;
-            let mut restore_at = None;
-            assert_eq!(
-                focus_mini_request(
-                    auto_mini_allowed(enabled, google, spotify, false, false),
-                    &mut active,
-                    &mut interacted,
-                    &mut restore_at,
-                    WindowAvailability { busy: false, hidden: false, fullscreen: false },
-                    FocusChange { lost: true, regained: false, now: 0.0 },
-                ),
-                allowed.then_some(true)
-            );
-            assert_eq!(active, allowed);
+            let enabled = auto_mini_allowed(enabled, google, spotify, false, false);
+            let mut f = Focus::default();
+            assert_eq!(f.frame(enabled, SHOWN, true, false, 0.0), None);
+            assert_eq!(f.frame(enabled, SHOWN, false, false, 0.1), allowed.then_some(true));
+            assert_eq!(f.active, allowed);
         }
     }
 
     #[test]
     fn switches_only_when_enabled_and_restores_on_activation() {
-        let mut active = false;
-        let mut interacted = false;
-        let mut restore_at = None;
-        assert_eq!(
-            focus_mini_request(
-                true,
-                &mut active,
-                &mut interacted,
-                &mut restore_at,
-                WindowAvailability { busy: false, hidden: false, fullscreen: false },
-                FocusChange { lost: true, regained: false, now: 0.0 },
-            ),
-            Some(true)
-        );
-        assert!(active);
-        assert_eq!(
-            focus_mini_request(
-                true,
-                &mut active,
-                &mut interacted,
-                &mut restore_at,
-                WindowAvailability { busy: true, hidden: false, fullscreen: false },
-                FocusChange { lost: false, regained: true, now: 1.0 },
-            ),
-            None
-        );
-        assert_eq!(
-            focus_mini_request(
-                true,
-                &mut active,
-                &mut interacted,
-                &mut restore_at,
-                WindowAvailability { busy: true, hidden: false, fullscreen: false },
-                FocusChange { lost: false, regained: false, now: 1.05 },
-            ),
-            Some(false)
-        );
-        assert!(!active);
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 0.05), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 0.1), Some(true));
+        assert!(f.active);
+        assert_eq!(f.frame(true, MINI, false, true, 1.0), None);
+        assert_eq!(f.frame(true, MINI, false, false, 1.05), Some(false));
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn restoring_a_minimized_window_does_not_flash_the_mini_player() {
+        // No frames run while minimized: the first one after restoring still sees the focus
+        // lost back then, and the next one sees it come back.
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 10.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, true, 10.02), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 10.5), None);
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn a_switch_that_waited_behind_a_minimized_window_waits_again() {
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        // Minimized right after; the next frame comes on restoring, with focus coming back.
+        assert_eq!(f.frame(true, SHOWN, false, false, 5.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, true, 5.02), None);
+        assert!(!f.active);
+        // Restored without focus: it still switches, a moment later.
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 5.0), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 5.1), Some(true));
+    }
+
+    #[test]
+    fn minimizing_cancels_a_pending_switch() {
+        let mut f = Focus::default();
+        assert_eq!(f.frame(true, SHOWN, true, false, 0.0), None);
+        let hidden = WindowAvailability { busy: false, hidden: true, fullscreen: false };
+        assert_eq!(f.frame(true, hidden, false, false, 0.05), None);
+        assert_eq!(f.frame(true, SHOWN, false, false, 0.2), None);
+        assert!(!f.active);
     }
 
     #[test]
     fn clicking_the_mini_player_keeps_it_open() {
-        let mut active = true;
-        let mut interacted = false;
-        let mut restore_at = None;
-        assert_eq!(
-            focus_mini_request(
-                true,
-                &mut active,
-                &mut interacted,
-                &mut restore_at,
-                WindowAvailability { busy: true, hidden: false, fullscreen: false },
-                FocusChange { lost: false, regained: true, now: 1.0 },
-            ),
-            None
-        );
-        interacted = true;
-        assert_eq!(
-            focus_mini_request(
-                true,
-                &mut active,
-                &mut interacted,
-                &mut restore_at,
-                WindowAvailability { busy: true, hidden: false, fullscreen: false },
-                FocusChange { lost: false, regained: false, now: 1.05 },
-            ),
-            None
-        );
-        assert!(active);
-        assert!(!interacted);
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame(true, MINI, false, true, 1.0), None);
+        f.interacted = true;
+        assert_eq!(f.frame(true, MINI, false, false, 1.05), None);
+        assert!(f.active);
+        assert!(!f.interacted);
     }
 
     #[test]
@@ -3542,36 +3564,15 @@ mod focus_mini_tests {
     #[test]
     fn unavailable_full_windows_do_not_switch() {
         for (busy, hidden, fullscreen) in [(true, false, false), (false, true, false), (false, false, true)] {
-            let mut active = false;
-            let mut interacted = false;
-            let mut restore_at = None;
-            assert_eq!(
-                focus_mini_request(
-                    true,
-                    &mut active,
-                    &mut interacted,
-                    &mut restore_at,
-                    WindowAvailability { busy, hidden, fullscreen },
-                    FocusChange { lost: true, regained: false, now: 0.0 },
-                ),
-                None
-            );
-            assert!(!active);
+            let window = WindowAvailability { busy, hidden, fullscreen };
+            let mut f = Focus::default();
+            assert_eq!(f.frame(true, window, true, false, 0.0), None);
+            assert_eq!(f.frame(true, window, false, false, 0.1), None);
+            assert!(!f.active);
         }
-        let mut active = false;
-        let mut interacted = false;
-        let mut restore_at = None;
-        assert_eq!(
-            focus_mini_request(
-                false,
-                &mut active,
-                &mut interacted,
-                &mut restore_at,
-                WindowAvailability { busy: false, hidden: false, fullscreen: false },
-                FocusChange { lost: true, regained: false, now: 0.0 },
-            ),
-            None
-        );
+        let mut f = Focus::default();
+        assert_eq!(f.frame(false, SHOWN, true, false, 0.0), None);
+        assert_eq!(f.frame(false, SHOWN, false, false, 0.1), None);
     }
 }
 

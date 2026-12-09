@@ -490,6 +490,7 @@ impl App {
             Action::Mini(on) => {
                 self.focus_mini_active = false;
                 self.focus_mini_interacted = false;
+                self.focus_mini_switch_at = None;
                 self.mini.request(on);
             }
         }

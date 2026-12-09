@@ -1814,22 +1814,30 @@ fn romanized(lyrics: &crate::lyrics::Lyrics, roman: &[Option<super::karaoke::Rom
     for (line, r) in out.lines.iter_mut().zip(roman) {
         match r {
             Some(super::karaoke::Roman::Timed(parts, text)) => (line.text, line.parts) = ((*text).to_owned(), parts.to_vec()),
-            Some(super::karaoke::Roman::Text(text)) => {
+            // A blank romanization keeps the lyric it would replace.
+            Some(super::karaoke::Roman::Text(text)) if !text.trim().is_empty() => {
                 // Word by word, a romanization that wraps rolls the pill on to its next
                 // row only once the first is sung.
                 let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
                 (line.text, line.parts) = ((*text).to_owned(), parts);
             }
-            None => {}
+            Some(super::karaoke::Roman::Text(_)) | None => {}
         }
     }
     out
 }
 
-/// `text`'s words as parts sharing `dur` from `start` by their length.
+/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
+/// time: they go with the word before them (or, at the start, the first word).
 fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
-    let words: Vec<&str> = text.split_inclusive(char::is_whitespace).collect();
-    let weight = |w: &str| w.trim().chars().count().max(1) as i64;
+    let mut words: Vec<String> = Vec::new();
+    for w in text.split_inclusive(char::is_whitespace) {
+        match words.last_mut() {
+            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
+            _ => words.push(w.to_owned()),
+        }
+    }
+    let weight = |w: &str| w.trim().chars().count() as i64;
     let total: i64 = words.iter().map(|w| weight(w)).sum();
     let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
     let mut done = 0;
@@ -1837,8 +1845,8 @@ fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
         .into_iter()
         .map(|w| {
             let from = at(done);
-            done += weight(w);
-            crate::lyrics::Part { start: from, dur: at(done) - from, text: w.to_owned(), bg: false }
+            done += weight(&w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
         })
         .collect()
 }
@@ -2622,6 +2630,12 @@ mod tests {
         // Switched off, the pill sings the lyrics as they are.
         let (roman, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
         assert_eq!(romanized(&lyrics, &roman).lines, lyrics.lines);
+    }
+
+    #[test]
+    fn spread_romanization_spaces_take_no_singing_time() {
+        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
     }
 
     #[test]

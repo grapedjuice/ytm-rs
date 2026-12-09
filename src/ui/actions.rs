@@ -441,6 +441,7 @@ impl App {
                 self.dialog = Some(Dialog::SongInfo { track: t, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
+            Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {
                     self.dialog = Some(Dialog::ConfirmDeleteUpload { entity, title: t.title });

@@ -1590,7 +1590,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
     let resp = match app.link_preview.as_ref().filter(|(l, _)| *l == link).map(|(_, song)| song.as_ref()) {
         Some(Ok(t)) if !(app.hide_explicit && t.explicit) => {
             let c = Card { title: t.title.clone(), subtitle: String::new(), thumbs: t.thumbs.clone(), target: Target::Song(t.clone()), round: false, links: Vec::new(), album: None };
-            hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true)
+            hit_row(ui, item_radius, app.accent_color(), &c, &format!("{} • {hint}", t.artist_line()), true)
         }
         // Not looked up yet, or nothing to show for it.
         preview => {
@@ -1628,7 +1628,7 @@ fn pick(resp: &egui::Response) -> bool {
 }
 
 /// A row of the dropdown: a card's art and title, with `line` under it.
-fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> egui::Response {
+fn hit_row(ui: &mut Ui, item_radius: f32, accent: egui::Color32, c: &Card, line: &str, lit: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer() || lit, 0.1);
@@ -1639,7 +1639,20 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
-    widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
+    let has_51 = matches!(&c.target, Target::Song(t) if crate::audio::surround::is_true_51_badged(&t.id));
+    let badge_w = if has_51 { 32.0 } else { 0.0 };
+    let title_rect = widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), (width - badge_w).max(0.0));
+    if has_51 && width > badge_w {
+        let badge = Rect::from_min_size(pos2(title_rect.right() + 6.0, title_rect.center().y - 7.5), vec2(26.0, 15.0));
+        ui.painter().rect(
+            badge,
+            4.0,
+            theme::with_alpha(accent, 0.16),
+            egui::Stroke::new(1.0, theme::with_alpha(accent, 0.42)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(badge.center(), Align2::CENTER_CENTER, "5.1", theme::semibold(10.0), accent);
+    }
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
     resp
 }
@@ -1661,8 +1674,9 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     }
     // Whether a pick from a row's menu opens a page or a dialog.
     let mut acted = None;
+    let accent = app.accent_color();
     for (j, c) in hits.into_iter().enumerate() {
-        let resp = hit_row(ui, item_radius, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
+        let resp = hit_row(ui, item_radius, accent, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
@@ -3288,9 +3302,7 @@ pub fn surround_prompt(app: &mut App, ctx: &egui::Context, now: f64) {
         app.surround_prompt_dismissed = true;
         app.audio.set_surround(true, app.surround_mode);
         app.backend.set_surround(true);
-        if let Some(search) = &app.search {
-            app.probe_search_surround(search);
-        }
+        app.probe_visible_surround();
         app.toast(crate::tr!("player-surround-enabled-toast"));
     } else if dismiss {
         app.surround_prompt_dismissed = true;

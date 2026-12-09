@@ -3386,19 +3386,20 @@ impl Backend {
         if self.surround.load(Ordering::Relaxed) { Want::PlaySurround } else { Want::Play }
     }
 
-    /// Background check for discrete 5.1 (itag 258) availability on up to 24 uncached search results.
-    /// Runs up to 6 probes concurrently and wakes the UI immediately on each 5.1 match so badges appear fast.
+    /// Background check for discrete 5.1 (itag 258) availability on up to 50 uncached tracks
+    /// (search results, playlists, albums, or pasted links). Runs up to 6 probes concurrently
+    /// and wakes the UI immediately on each 5.1 match so badges appear fast.
     pub fn probe_surround(&self, ids: Vec<String>) {
         if !self.surround.load(Ordering::Relaxed) || ids.is_empty() {
             return;
         }
-        const MAX_PER_SEARCH: usize = 24;
+        const MAX_PER_BATCH: usize = 50;
         const CONCURRENCY: usize = 6;
         let mut todo = Vec::new();
         {
             let mut active = self.probing_51.lock().unwrap();
             for id in ids {
-                if todo.len() >= MAX_PER_SEARCH {
+                if todo.len() >= MAX_PER_BATCH {
                     break;
                 }
                 if crate::audio::surround::known_true_51(&id).is_some() || !active.insert(id.clone()) {

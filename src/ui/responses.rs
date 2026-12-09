@@ -310,6 +310,7 @@ impl App {
             Resp::Collection { load, c, more } => {
                 // Picked rows go by number: they only stand while the rows stay where they are.
                 let id = c.id.clone();
+                self.probe_tracks_surround(&c.tracks);
                 let rows = |app: &Self| app.opened(&id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
                 let before = rows(&*self);
                 self.collection_in(load, c, more);
@@ -323,6 +324,7 @@ impl App {
                 }
             }
             Resp::CollectionMore { id, load, tracks, set_ids, more, failed } => {
+                self.probe_tracks_surround(&tracks);
                 self.collection_more(id, load, tracks, set_ids, more, failed);
             }
             Resp::Artist(mut a) => {
@@ -535,6 +537,11 @@ impl App {
             }
             Resp::Link { link, to: LinkUse::Preview, found } => {
                 if crate::link::parse(&self.search_text).as_ref() == Some(&link) {
+                    if let Ok(LinkTo::Song(t)) = &found
+                        && self.surround_51
+                    {
+                        self.backend.probe_surround(vec![t.id.clone()]);
+                    }
                     self.link_preview = match found {
                         Ok(LinkTo::Song(t)) => Some((link, Ok(t))),
                         Ok(_) => None,

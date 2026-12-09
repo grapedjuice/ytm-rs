@@ -65,6 +65,9 @@ impl App {
     pub(super) fn visit_list(&mut self, id: &str, album: bool) {
         if let Some(s) = self.lists.visit(id, album, std::time::Instant::now()) {
             self.start_load(s);
+        } else if let Some(o) = self.lists.get(id) {
+            let tracks = o.c.tracks.clone();
+            self.probe_tracks_surround(&tracks);
         }
     }
 
@@ -72,6 +75,7 @@ impl App {
     /// YouTube Music goes on listing it without them. With [`Duplicates::Ask`], YouTube
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates) {
+        self.probe_tracks_surround(tracks);
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not

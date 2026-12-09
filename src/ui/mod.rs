@@ -1862,6 +1862,30 @@ impl App {
         self.backend.probe_surround(ids);
     }
 
+    /// Probe uncached tracks (e.g. an open playlist, album, or newly added track) for true 5.1 badges.
+    pub(super) fn probe_tracks_surround(&self, tracks: &[Track]) {
+        if !self.surround_51 || tracks.is_empty() {
+            return;
+        }
+        let ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+        self.backend.probe_surround(ids);
+    }
+
+    /// Probe whichever search or playlist/album is currently open when 5.1 surround is turned on.
+    pub(super) fn probe_visible_surround(&self) {
+        if !self.surround_51 {
+            return;
+        }
+        if let Some(search) = &self.search {
+            self.probe_search_surround(search);
+        }
+        if let Some(id) = self.page_list()
+            && let Some(o) = self.lists.get(id)
+        {
+            self.probe_tracks_surround(&o.c.tracks);
+        }
+    }
+
     /// The request for a search of everything: the Spotify import's own query goes signed out.
     fn search_req(&self, q: &str) -> Req {
         if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }

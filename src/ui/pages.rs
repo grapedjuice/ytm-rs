@@ -4905,10 +4905,8 @@ fn surround_settings(app: &mut App, ui: &mut Ui) {
                 app.surround_prompt_dismissed = true;
             }
             app.backend.set_surround(app.surround_51);
-            if app.surround_51
-                && let Some(search) = &app.search
-            {
-                app.probe_search_surround(search);
+            if app.surround_51 {
+                app.probe_visible_surround();
             }
         }
     }

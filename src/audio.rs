@@ -136,7 +136,7 @@ pub struct AudioStatus {
     level: AtomicU32,
     /// The visualizer's bars (see `spectrum`), measured only while it's on.
     spectrum: spectrum::Bars,
-    spectrum_on: AtomicBool,
+    spectrum_mode: AtomicU8,
     /// How far the output device runs behind the decoder (its buffer), in ms.
     latency_ms: AtomicU32,
     /// Cast runs a burst ahead, so the published position already allows for its buffer.
@@ -504,9 +504,22 @@ impl<S: rodio::Source> Iterator for Meter<S> {
         }
         s *= self.pause;
         // A song fading out is no longer the one the visuals follow.
-        if self.seen_out == 0 && self.status.spectrum_on.load(Ordering::Relaxed) {
-            let inner = &self.inner;
-            self.spectrum.get_or_insert_with(|| spectrum::Spectrum::new(inner.sample_rate().get(), inner.channels().get())).push(s, &self.status.spectrum);
+        if self.seen_out == 0 {
+            if self.phase == 0 {
+                let channels = self.inner.channels().get();
+                match self.status.spectrum_mode.load(Ordering::Relaxed) {
+                    0 => self.spectrum = None,
+                    mode => {
+                        let stereo = mode == 2;
+                        if self.spectrum.as_ref().is_none_or(|s| !s.matches(channels, stereo)) {
+                            self.spectrum = Some(spectrum::Spectrum::new(self.inner.sample_rate().get(), channels, stereo));
+                        }
+                    }
+                }
+            }
+            if let Some(spectrum) = &mut self.spectrum {
+                spectrum.push(s, &self.status.spectrum);
+            }
         }
         self.acc += s * s;
         self.n += 1;
@@ -623,8 +636,9 @@ impl AudioHandle {
     }
 
     /// Whether the visualizer's bars are measured (Settings â€º Appearance â€º Visualizer).
-    pub fn set_spectrum(&self, on: bool) {
-        self.status.spectrum_on.store(on, Ordering::Relaxed);
+    pub fn set_spectrum(&self, stereo: Option<bool>) {
+        let mode = stereo.map_or(0, |stereo| 1 + u8::from(stereo));
+        self.status.spectrum_mode.store(mode, Ordering::Relaxed);
     }
 
     /// Whether pausing fades out and playing again fades back in; off, both are instant.

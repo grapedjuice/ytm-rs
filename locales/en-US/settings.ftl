@@ -573,6 +573,7 @@ settings-downloads-and-counting = { $count ->
 }
 settings-counting-downloads = Counting downloads…
 
+visualizer-customize = Customize
 visualizer-mini = Spectrum in Mini player
 visualizer-separate = Use separate Mini player settings
 visualizer-presets = Spectrum presets

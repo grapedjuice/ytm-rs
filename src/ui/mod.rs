@@ -1416,7 +1416,6 @@ impl App {
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
         app.set_gapless();
-        app.audio.set_spectrum(app.visualizer || app.spectrum.mini_on);
         app.set_crossfade();
         app.audio.set_pause_fade(app.pause_fade);
         app.audio.set_skip_silence(app.skip_silence);
@@ -1980,6 +1979,13 @@ impl eframe::App for App {
         // (the karaoke sweep must be smooth), or the screen's rate with "Lyrics at the
         // screen's refresh rate" on. Each egui frame re-lays-out the UI, so frame rate is the main CPU cost.
         let playing = self.playing();
+        let spectrum_mini = matches!(self.mini.layout(ctx), mini::Layout::Mini);
+        let spectrum_visible = !self.window_hidden && if spectrum_mini {
+            !mini::video_active() && self.spectrum.mini_on
+        } else {
+            !self.mini.busy() && self.np_open && self.visualizer
+        };
+        self.audio.set_spectrum(spectrum_visible.then(|| self.spectrum.separate_channels(spectrum_mini)));
         if self.window_hidden {
             // In the tray or minimized: nothing to draw, only the player bookkeeping.
             if playing || self.buffering {

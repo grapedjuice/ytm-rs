@@ -3066,9 +3066,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         });
         divider(ui);
         setting_row(ui, tr!("settings-visualizer"), Some(tr!("settings-visualizer-desc")), |ui| {
-            if toggle(ui, &mut app.visualizer, tr!("settings-visualizer")).changed() {
-                app.audio.set_spectrum(app.visualizer || app.spectrum.mini_on);
-            }
+            toggle(ui, &mut app.visualizer, tr!("settings-visualizer"));
         });
         super::visualizer::settings(app, ui);
         divider(ui);

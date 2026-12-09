@@ -78,6 +78,10 @@ impl Settings {
     fn profile(&self, mini: bool) -> &Profile {
         if mini && self.separate { &self.mini } else { &self.now }
     }
+
+    pub(super) fn separate_channels(&self, mini: bool) -> bool {
+        self.profile(mini).channels != Channels::Mono
+    }
 }
 
 fn choices() -> [(&'static str, Profile); 3] {
@@ -93,13 +97,15 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
     let settings = &mut app.spectrum;
     divider(ui);
     setting_row(ui, tr!("visualizer-mini"), None, |ui| {
-        if toggle(ui, &mut settings.mini_on, tr!("visualizer-mini")).changed() {
-            app.audio.set_spectrum(app.visualizer || settings.mini_on);
-        }
+        toggle(ui, &mut settings.mini_on, tr!("visualizer-mini"));
     });
-    if !app.visualizer && !settings.mini_on {
-        return;
+    if app.visualizer || settings.mini_on {
+        egui::CollapsingHeader::new(tr!("visualizer-customize")).id_salt("visualizer-customize")
+            .show(ui, |ui| customize(settings, ui, accent));
     }
+}
+
+fn customize(settings: &mut Settings, ui: &mut Ui, accent: Color32) {
     if settings.mini_on {
         divider(ui);
         setting_row(ui, tr!("visualizer-separate"), None, |ui| {
@@ -264,13 +270,13 @@ pub(super) fn paint(app: &App, painter: &Painter, rect: Rect, mini: bool) {
     let samples = app.audio.status.spectrum();
     let stereo = p.channels == Channels::Stereo;
     for side in 0..=usize::from(stereo) {
-        for i in 0..BARS {
-            let input = match p.channels {
-                Channels::Stereo => samples[side ^ usize::from(p.reverse)][i],
-                Channels::Mono => (samples[0][i] + samples[1][i]) * 0.5,
-                Channels::Maximum => samples[0][i].max(samples[1][i]),
-            };
-            display.bands[side][i].step(input, p, elapsed, now);
+        let input = match p.channels {
+            Channels::Stereo => samples[side ^ usize::from(p.reverse)],
+            Channels::Mono => samples[0],
+            Channels::Maximum => std::array::from_fn(|i| samples[0][i].max(samples[1][i])),
+        };
+        for (band, input) in display.bands[side].iter_mut().zip(input) {
+            band.step(input, p, elapsed, now);
         }
     }
     let accent = app.accent_color();
@@ -283,7 +289,7 @@ pub(super) fn paint(app: &App, painter: &Painter, rect: Rect, mini: bool) {
         }
     }
     if p.flash > 0.0 {
-        let intensity = samples.iter().flat_map(|ch| &ch[..6]).copied().fold(0.0f32, f32::max);
+        let intensity = samples[..if p.channels == Channels::Mono { 1 } else { 2 }].iter().flat_map(|ch| &ch[..6]).copied().fold(0.0f32, f32::max);
         painter.rect_filled(rect, 0.0, theme::with_alpha(color(p.flash_color, accent), p.flash * intensity.powi(3)));
     }
     let start = theme::with_alpha(color(p.color, accent), alpha);

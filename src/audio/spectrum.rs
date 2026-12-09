@@ -81,46 +81,67 @@ impl Channel {
 }
 
 pub struct Spectrum {
-    sides: [Channel; 2],
+    mono: Channel,
+    sides: Option<[Channel; 2]>,
     channels: usize,
     channel: usize,
-    stereo: [f32; 2],
+    sum: f32,
+    pair: [f32; 2],
     frames: u32,
 }
 
 impl Spectrum {
-    pub fn new(rate: u32, channels: u16) -> Self {
+    pub fn new(rate: u32, channels: u16, stereo: bool) -> Self {
         Self {
-            sides: std::array::from_fn(|_| Channel::new(rate as f32)),
+            mono: Channel::new(rate as f32),
+            sides: stereo.then(|| std::array::from_fn(|_| Channel::new(rate as f32))),
             channels: channels.max(1) as usize,
             channel: 0,
-            stereo: [0.0; 2],
+            sum: 0.0,
+            pair: [0.0; 2],
             frames: 0,
         }
     }
 
-    /// The first two samples of each frame are left and right. Mono is shown on both sides.
-    pub fn push(&mut self, s: f32, out: &Bars) {
-        if self.channel < 2 {
-            self.stereo[self.channel] = s;
+    pub fn matches(&self, channels: u16, stereo: bool) -> bool {
+        self.channels == channels.max(1) as usize && self.sides.is_some() == stereo
+    }
+
+    /// Collect a whole interleaved frame before filtering the average or the stereo pair.
+    pub fn push(&mut self, sample: f32, out: &Bars) {
+        if self.sides.is_some() {
+            if self.channel < 2 {
+                self.pair[self.channel] = sample;
+            }
+        } else {
+            self.sum += sample;
         }
         self.channel += 1;
         if self.channel < self.channels {
             return;
         }
         self.channel = 0;
-        if self.channels == 1 {
-            self.stereo[1] = self.stereo[0];
-        }
-        for (side, sample) in self.sides.iter_mut().zip(self.stereo) {
-            side.run(sample);
-        }
         self.frames += 1;
-        if self.frames >= WINDOW {
-            self.frames = 0;
-            for (side, out) in self.sides.iter_mut().zip(out) {
-                side.publish(out);
+        let publish = self.frames == WINDOW;
+        if let Some(sides) = &mut self.sides {
+            if self.channels == 1 {
+                self.pair[1] = self.pair[0];
             }
+            for ((side, sample), out) in sides.iter_mut().zip(self.pair).zip(out) {
+                side.run(sample);
+                if publish {
+                    side.publish(out);
+                }
+            }
+        } else {
+            self.mono.run(self.sum / self.channels as f32);
+            self.sum = 0.0;
+            if publish {
+                self.mono.publish(&out[0]);
+            }
+        }
+        if publish {
+            self.frames = 0;
         }
     }
 }
@@ -131,7 +152,7 @@ mod tests {
 
     fn bars_for(hz: f32) -> [f32; BARS] {
         let out: Bars = Bars::default();
-        let mut s = Spectrum::new(48_000, 2);
+        let mut s = Spectrum::new(48_000, 2, false);
         for n in 0..48_000 {
             let x = (2.0 * PI * hz * n as f32 / 48_000.0).sin() * 0.5;
             s.push(x, &out);
@@ -155,13 +176,30 @@ mod tests {
     #[test]
     fn stereo_keeps_a_tone_on_its_own_channel() {
         let out = Bars::default();
-        let mut meter = Spectrum::new(48_000, 2);
+        let mut meter = Spectrum::new(48_000, 2, true);
         for frame in 0..4096 {
             meter.push((frame as f32 * 0.1).sin(), &out);
             meter.push(0.0, &out);
         }
         assert!(out[0].iter().any(|bar| f32::from_bits(bar.load(Ordering::Relaxed)) > 0.7));
         assert!(out[1].iter().all(|bar| bar.load(Ordering::Relaxed) == 0));
+    }
+
+    #[test]
+    fn mono_averages_every_channel_before_measuring() {
+        let out = Bars::default();
+        let mut meter = Spectrum::new(48_000, 6, false);
+        for frame in 0..(2 * WINDOW) {
+            let tone = (frame as f32 * 0.1).sin();
+            // The front pair cancels out. A tone solely in the sixth channel must still register.
+            for sample in [tone, -tone, 0.0, 0.0, 0.0, if frame < WINDOW { 0.0 } else { tone }] {
+                meter.push(sample, &out);
+            }
+            if frame == WINDOW - 1 {
+                assert!(out[0].iter().all(|bar| bar.load(Ordering::Relaxed) == 0));
+            }
+        }
+        assert!(out[0].iter().any(|bar| f32::from_bits(bar.load(Ordering::Relaxed)) > 0.5));
     }
 
     #[test]
@@ -172,9 +210,9 @@ mod tests {
     #[test]
     fn silence_after_a_sound_doesnt_ring_down_into_denormals() {
         let out: Bars = Bars::default();
-        let mut s = Spectrum::new(48_000, 1);
+        let mut s = Spectrum::new(48_000, 1, false);
         s.push(1.0, &out);
         (0..48_000).for_each(|_| s.push(0.0, &out));
-        assert!(s.sides.iter().flat_map(|s| &s.bands).all(|b| [b.y1, b.y2].iter().all(|v| *v == 0.0 || v.is_normal())));
+        assert!(s.mono.bands.iter().all(|b| [b.y1, b.y2].iter().all(|v| *v == 0.0 || v.is_normal())));
     }
 }

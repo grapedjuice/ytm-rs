@@ -4,6 +4,7 @@
 
 use std::collections::HashSet;
 
+use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
@@ -417,6 +418,15 @@ pub async fn album(api: &Api, id: &str) -> anyhow::Result<Collection> {
     }
     let v = api.call("browse", json!({ "browseId": id }), false).await?;
     let (mut a, videos) = parse_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
+    // The album can send plain names where the same track's queue entry has profile links.
+    let profiles = stream::iter(a.tracks.iter_mut().filter(|track| track.artists.iter().any(|artist| artist.id.is_none())))
+        .for_each_concurrent(4, |track| async move {
+            if let Ok(Some(song)) = song(api, &track.id, false).await {
+                fill_artist_profiles(&mut track.artists, &song.artists);
+            }
+        });
+    // Missing links shouldn't hold up the whole album on a slow connection.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), profiles).await;
     if !videos.is_empty() {
         // The song list it's matched against is in English whatever Settings › Song info
         // says ("Starboy" for "スターボーイ"): so are the titles it's matched by.
@@ -848,9 +858,25 @@ fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link) ->
     }
     if t.artists.is_empty() {
         t.artists = artists.to_vec();
+    } else {
+        fill_artist_profiles(&mut t.artists, artists);
     }
     t.album.get_or_insert_with(|| album.clone());
     t
+}
+
+fn fill_artist_profiles(artists: &mut [Link], profiles: &[Link]) {
+    for artist in artists.iter_mut().filter(|artist| artist.id.is_none()) {
+        let name = artist.name.trim().to_lowercase();
+        let mut ids = profiles.iter()
+            .filter(|profile| profile.name.trim().to_lowercase() == name)
+            .filter_map(|profile| profile.id.as_ref());
+        if let Some(first) = ids.next()
+            && ids.all(|id| id == first)
+        {
+            artist.id = Some(first.clone());
+        }
+    }
 }
 
 /// A playlist (including mixes and Liked Music), with up to `limit` tracks (`None`: all of them).
@@ -2858,7 +2884,10 @@ fn links(v: &Value) -> Vec<Link> {
 fn joins_names(all: &[Value], i: usize) -> bool {
     let linked = |j: usize| all.get(j).is_some_and(|r| !r["navigationEndpoint"].is_null());
     let text = all[i]["text"].as_str().unwrap_or_default();
-    !linked(i) && (!text.chars().any(char::is_alphanumeric) || i > 0 && linked(i - 1) && linked(i + 1))
+    // Italian album credits can send the final name as plain text, after a padded "e".
+    let italian = text.trim() == "e" && text.starts_with(char::is_whitespace) && text.ends_with(char::is_whitespace);
+    !linked(i) && (!text.chars().any(char::is_alphanumeric)
+        || i > 0 && (linked(i - 1) && linked(i + 1) || italian && i + 1 < all.len()))
 }
 
 fn ends_with_plays(s: &str) -> bool {
@@ -3757,6 +3786,52 @@ mod tests {
             .map(|artist| (artist.name.as_str(), artist.id.as_deref()))
             .collect();
         assert_eq!(profiles, [("Lead", Some("UC_lead")), ("Guest", Some("UC_guest"))]);
+    }
+
+    #[test]
+    fn italian_album_credit_accepts_an_unlinked_guest_after_e() {
+        let mut item = album_row("song", "Collaboration", "MUSIC_VIDEO_TYPE_ATV");
+        let row = &mut item["musicResponsiveListItemRenderer"];
+        row["flexColumns"].as_array_mut().unwrap().push(json!({
+            "musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                {"text": "Lead", "navigationEndpoint": {"browseEndpoint": {
+                    "browseId": "UC_lead", "browseEndpointContextSupportedConfigs": {
+                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                    }
+                }}},
+                {"text": " e "},
+                {"text": "Guest"}
+            ]}}
+        }));
+        let mut track = list_item(row).unwrap();
+        assert_eq!(track.artist_line(), "Lead, Guest");
+        assert_eq!(track.artists[1].id, None);
+        let profile = |name: &str, id: &str| Link { name: name.into(), id: Some(id.into()) };
+        fill_artist_profiles(&mut track.artists, &[profile("Guest", "UC_a"), profile("Guest", "UC_b")]);
+        assert_eq!(track.artists[1].id, None);
+        fill_artist_profiles(&mut track.artists, &[profile("LEAD", "UC_other"), profile("GUEST", "UC_guest")]);
+        assert_eq!(track.artists[0].id.as_deref(), Some("UC_lead"));
+        assert_eq!(track.artists[1].id.as_deref(), Some("UC_guest"));
+        assert_eq!(track.artist_line(), "Lead, Guest");
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public YouTube Music metadata"]
+    async fn italian_album_artist_links_live() {
+        let api = Api::new(&std::env::temp_dir().join("ytm-rs-italian-album-test"));
+        api.set_locale(crate::locale::Locale { hl: "it", gl: "IT" });
+        let album = album(&api, "MPREb_S3QMLFaNCP5").await.unwrap();
+        let expected = [
+            ("Purosangue", "Sfera Ebbasta", "UC7-K3cpctiu-1pUllHQqkvg"),
+            ("Ti ricordi", "Ghali", "UCL8aaObaUA14kpqkztGfBYA"),
+            ("Victory Lap", "Geolier", "UCcVStX6y07F8-euPi0A7hLA"),
+        ];
+        for (title, artist, id) in expected {
+            let track = album.tracks.iter().find(|track| track.title == title).unwrap();
+            assert!(!track.artists.iter().any(|entry| entry.name == "e"));
+            assert!(track.artists.iter().any(|entry| entry.name == artist && entry.id.as_deref() == Some(id)),
+                "{title}: {:?}", track.artists);
+        }
     }
 
     /// The Android VR client's album queue (trimmed from a real answer, November 2026).

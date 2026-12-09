@@ -948,9 +948,9 @@ struct Upcoming {
 /// Where Automix would mix the playing song into the next, by their lyrics, once both songs'
 /// bars and lines are known; None until then, or where it's no clean hand-over.
 fn lyric_mix(length: Option<Duration>, scan: Option<&Scan>, lines: Option<&(u64, Vec<mixplan::Sung>)>, up: &Upcoming) -> Result<mixplan::Mix, String> {
-    let a_bars = scan.and_then(|s| *s.bars.get()?).ok_or("no bars for the playing song")?;
+    let a_bars = scan.and_then(|s| *s.bars.get()?).ok_or("no bars for the playing song (none found, or half a beat off its beats: see the bars line before)")?;
     let (id, shared) = up.shared.as_ref().ok_or("the next song isn't known")?;
-    let b_bars = shared.bars.get().copied().flatten().ok_or("no bars for the next song")?;
+    let b_bars = shared.bars.get().copied().flatten().ok_or("no bars for the next song (none found, or half a beat off its beats: see the bars line before)")?;
     let (_, b_lines) = up.lines.as_ref().filter(|(i, _)| i == id).ok_or("no lyrics for the next song")?;
     let (_, a_lines) = lines.ok_or("no lyrics for the playing song")?;
     let length = length.ok_or("the playing song's length isn't known")?;

@@ -19,3 +19,5 @@ extra-shortcuts-blocked = The system wouldn't let ytm-rs set up shortcuts.
 extra-unavailable-here = Not available here
 extra-shortcut-app-conflict = Another app may be using this
 extra-reset = Reset
+extra-shortcut-clear = Clear
+extra-shortcuts-on = Use system-wide shortcuts

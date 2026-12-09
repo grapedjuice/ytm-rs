@@ -3,6 +3,7 @@
 status-upload-complete = Upload complete ({ $count }). YouTube Music may take a minute to process the tracks.
 status-upload-failed = Upload failed: { $details }
 status-upload-partial = Uploaded: { $count }. Failed: { $details }
+status-upload-duplicate = { $name } (already in your uploads)
 status-waiting-transfer = Waiting for the transfer to finish adding to Liked Music…
 status-liking-progress = Adding likes: { $done } of { $total }…
 status-unliking-progress = Removing likes: { $done } of { $total }…
@@ -50,6 +51,10 @@ status-plays = { $count ->
 status-subscribers = { $count ->
     [one] { $shown } subscriber
    *[other] { $shown } subscribers
+}
+status-monthly-audience = { $count ->
+    [one] { $shown } monthly listener
+   *[other] { $shown } monthly listeners
 }
 status-download-quoted-title = “{ $title }”
 discord-view-artist = View artist

@@ -1076,11 +1076,20 @@ fn best(hits: &[YtTrack], t: &Track) -> Option<(YtTrack, bool)> {
 }
 
 /// What to offer for a doubtful song: the top songs, likeliest first, then videos.
+/// Songs from a signed-out search too: the account's search sometimes leaves the song
+/// out entirely ("People-Vultures King Gizzard & The Lizard Wizard" lists only the
+/// band's other songs), where a signed-out one has it first.
 async fn candidates(api: &Api, t: &Track) -> Result<Vec<(YtTrack, bool)>> {
     let q = queries(t).swap_remove(0);
-    let (songs, videos) = tokio::try_join!(ytm::search_songs_in_english(api, &q, true), ytm::search_tracks_signed_in(api, &q, ytm::Filter::Videos))?;
+    let (songs, videos, signed_out) = tokio::join!(
+        ytm::search_songs_in_english(api, &q, true),
+        ytm::search_tracks_signed_in(api, &q, ytm::Filter::Videos),
+        ytm::search_songs_in_english(api, &q, false)
+    );
+    let (songs, videos) = (songs?, videos?);
+    let songs = songs.into_iter().take(5).chain(signed_out.unwrap_or_default().into_iter().take(5));
     let mut out: Vec<(YtTrack, bool)> = Vec::new();
-    for (hit, video) in songs.into_iter().take(5).map(|s| (s, false)).chain(videos.into_iter().take(3).map(|v| (v, true))) {
+    for (hit, video) in songs.map(|s| (s, false)).chain(videos.into_iter().take(3).map(|v| (v, true))) {
         // The same song is often listed twice, from the album and a single.
         let label = |t: &YtTrack| (t.title.to_lowercase(), t.artist_line().to_lowercase());
         if !out.iter().any(|(h, _)| h.id == hit.id || (!video && label(h) == label(&hit))) {
@@ -1089,6 +1098,12 @@ async fn candidates(api: &Api, t: &Track) -> Result<Vec<(YtTrack, bool)>> {
     }
     // Likeliest songs first; videos stay last, in YouTube's order.
     out.sort_by_key(|(h, video)| (*video, if *video { 0 } else { -score(h, t) }));
+    // Five songs, as one search gave: the two searches mostly agree.
+    let mut songs = 0;
+    out.retain(|(_, video)| {
+        songs += usize::from(!video);
+        *video || songs <= 5
+    });
     Ok(out)
 }
 

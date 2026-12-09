@@ -1,15 +1,22 @@
-//! Jam deep links: `ytm-rs://jam/CODE` and `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`.
+//! Links the app is launched with: jam links (`ytm-rs://jam/CODE`,
+//! `https://grapedjuice.github.io/ytm-rs/jam/?c=CODE`) and YouTube Music or YouTube
+//! links (`link::parse`).
 //!
 //! Clicking a link launches a new process with the URL as its argument. If another
-//! instance is already running, the new one hands the code over a named pipe (a Unix
+//! instance is already running, the new one hands the link over a named pipe (a Unix
 //! socket on Linux) and exits; the running instance queues it here and wakes the UI,
 //! which drains the queue with `take()` (the same pattern as `tray.rs`).
 
 use std::sync::Mutex;
 
 use crate::jam::normalize_code as normalize;
+use crate::link::Link;
 
-static PENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+static PENDING: Mutex<Vec<Link>> = Mutex::new(Vec::new());
+/// The longest message a later launch hands over: a link with its playlist and start
+/// time and the parameters a share button adds fits easily.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+const MAX_MSG: usize = 2048;
 /// A plain later launch asked for the window (see `forward_show`).
 static SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// What a plain later launch sends instead of a code.
@@ -60,18 +67,32 @@ fn query_param<'a>(query: &'a str, name: &str) -> Option<&'a str> {
     })
 }
 
-/// The first jam link among the process arguments.
-pub fn from_args() -> Option<String> {
-    std::env::args_os().skip(1).find_map(|a| parse(&a.to_string_lossy()))
+/// The first link among the process arguments, and the message that hands it to a
+/// running instance.
+pub fn from_args() -> Option<(Link, String)> {
+    let args: Vec<String> = std::env::args_os().skip(1).map(|a| a.to_string_lossy().into_owned()).collect();
+    args.iter().flat_map(|a| a.split_whitespace()).find_map(|word| {
+        let link = crate::link::parse(word)?;
+        // A jam goes as its bare code, which is all that older versions understand.
+        let msg = if let Link::Jam(code) = &link { code.clone() } else { word.to_owned() };
+        Some((link, msg))
+    })
 }
 
-/// Queue a code for the UI (e.g. from the launch arguments).
-pub fn push(code: String) {
-    PENDING.lock().unwrap().push(code);
+/// What a message from a later launch links to: a jam's code, or a link as given.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
+fn received(msg: &str) -> Option<Link> {
+    let msg = msg.trim();
+    normalize(msg).map(Link::Jam).or_else(|| crate::link::parse(msg))
 }
 
-/// Codes received since the last call, oldest first.
-pub fn take() -> Vec<String> {
+/// Queue a link for the UI (e.g. from the launch arguments).
+pub fn push(link: Link) {
+    PENDING.lock().unwrap().push(link);
+}
+
+/// Links received since the last call, oldest first.
+pub fn take() -> Vec<Link> {
     std::mem::take(&mut *PENDING.lock().unwrap())
 }
 
@@ -160,7 +181,7 @@ mod unix {
     use std::os::unix::net::{UnixListener, UnixStream};
     use std::path::{Path, PathBuf};
 
-    use super::{normalize, push};
+    use super::push;
 
     /// The socket's directory, or None if it isn't this user's alone. Anyone can create
     /// files in `/tmp`: a socket another user put there would take our launches (and
@@ -265,7 +286,7 @@ mod unix {
             let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(2)));
             // One line per launch, capped like the Windows pipe.
             let mut msg = String::new();
-            if let Err(e) = std::io::BufReader::new(stream.take(257)).read_line(&mut msg) {
+            if let Err(e) = std::io::BufReader::new(stream.take(super::MAX_MSG as u64 + 1)).read_line(&mut msg) {
                 log::warn!("single-instance socket: {e}");
                 continue;
             }
@@ -279,10 +300,10 @@ mod unix {
                 wake();
                 continue;
             }
-            match normalize(msg) {
-                Some(code) => {
-                    log::info!("jam link received from another launch: {code}");
-                    push(code);
+            match super::received(msg) {
+                Some(link) => {
+                    log::info!("link received from another launch: {link:?}");
+                    push(link);
                     wake();
                 }
                 None => log::warn!("single-instance socket: ignored an invalid message"),
@@ -304,7 +325,7 @@ mod win {
     use windows::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, REG_SZ, RegSetKeyValueW};
     use windows::core::HSTRING;
 
-    use super::{normalize, pipe_name, push};
+    use super::{pipe_name, push};
 
     /// Hand `code` to a running instance. True if one took it.
     pub fn forward_to_running(code: &str) -> bool {
@@ -384,7 +405,7 @@ mod win {
                     break; // ERROR_BROKEN_PIPE: the client wrote and closed.
                 }
                 msg.extend_from_slice(&buf[..n as usize]);
-                if msg.len() > 256 {
+                if msg.len() > super::MAX_MSG {
                     break;
                 }
             }
@@ -400,10 +421,10 @@ mod win {
                 wake();
                 continue;
             }
-            match normalize(String::from_utf8_lossy(&msg).trim()) {
-                Some(code) => {
-                    log::info!("jam link received from another launch: {code}");
-                    push(code);
+            match super::received(&String::from_utf8_lossy(&msg)) {
+                Some(link) => {
+                    log::info!("link received from another launch: {link:?}");
+                    push(link);
                     wake();
                 }
                 None => log::warn!("jam link pipe: ignored an invalid message"),
@@ -455,6 +476,7 @@ mod tests {
     #[test]
     fn app_protocol() {
         assert_eq!(parse("ytm-rs://jam/ABC234").as_deref(), Some("ABC234"));
+        assert_eq!(parse("ytm-rs://jam/JMAB-C234").as_deref(), Some("ABC234"));
         assert_eq!(parse("ytm-rs://jam/abc234/").as_deref(), Some("ABC234"));
         assert_eq!(parse("YTM-RS://JAM/aBc234").as_deref(), Some("ABC234"));
         assert_eq!(parse("\"ytm-rs://jam/ABC234\"").as_deref(), Some("ABC234"));
@@ -491,10 +513,25 @@ mod tests {
 
     #[test]
     fn queue() {
-        push("ABC234".into());
-        push("XYZ789".into());
-        assert_eq!(take(), ["ABC234", "XYZ789"]);
+        push(Link::Jam("ABC234".into()));
+        push(Link::Jam("XYZ789".into()));
+        assert_eq!(take(), [Link::Jam("ABC234".into()), Link::Jam("XYZ789".into())]);
         assert!(take().is_empty());
+    }
+
+    #[test]
+    fn messages_from_later_launches() {
+        // A jam's bare code, as every version sends it.
+        assert_eq!(received("abc234\n"), Some(Link::Jam("ABC234".into())));
+        // A song as it was linked, with its playlist and start time (#615).
+        assert_eq!(
+            received("https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=PL0123456789&t=90&si=xyz\n"),
+            Some(Link::Song { id: "dQw4w9WgXcQ".into(), list: Some("PL0123456789".into()), start: Some(90) })
+        );
+        assert_eq!(received("https://www.youtube.com/playlist?list=PL0123456789"), Some(crate::link::playlist("PL0123456789")));
+        for other in ["", SHOW_MSG, "--autostart", "https://example.com/watch?v=dQw4w9WgXcQ"] {
+            assert_eq!(received(other), None, "{other}");
+        }
     }
 
     #[test]

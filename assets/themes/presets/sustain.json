@@ -5,7 +5,7 @@
     "boidushya"
   ],
   "blurb": "Calm and minimal: DM Sans lyrics on the left over a saturated, audio-reactive backdrop. Sung lines vanish and the next four fade out and blur away.",
-  "source": "Better Lyrics: better-lyrics/theme-sustain 1.0.31",
+  "source": "Better Lyrics: better-lyrics/theme-sustain 1.0.34",
   "background": {
     "mode": "kawarp",
     "np_dim": 0.75,
@@ -129,7 +129,7 @@
     "glow_alpha": 0,
     "long_glow_alpha": 1,
     "background_em": 0.9,
-    "scroll_secs": 0.582,
+    "scroll_curve": [650, 60, 650, 0, 80],
     "scroll_ease": [
       0.4,
       1.3,

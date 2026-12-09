@@ -3,8 +3,9 @@
 # After unliking several songs at once; Undo sits beside it.
 likes-removed = 高評価を { $count } 件取り消しました
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = { $name } では再生できませんでした: { $reason }
 airplay-unreachable = 届きませんでした
 airplay-busy = 別の機器からの再生で使用中です
@@ -17,6 +18,11 @@ airplay-clock-ports-linux = クロックは UDP ポート 319 と 320 に来ま�
 airplay-failed = 何かがうまくいきませんでした
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = AirPlay スピーカーとの接続が切れました
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = 再生を開始できません（ステレオペアやグループに属している場合はそちらを選んでください）
+cast-unreachable = このコンピューターに接続できませんでした（ファイアウォールがブロックしている可能性があります）
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = Chromecast スピーカーとの接続が切れました
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

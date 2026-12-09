@@ -1,8 +1,11 @@
 //! Animated album-art background, a port of Kawarp (MIT © 2026 Better Lyrics), the
 //! effect behind better-lyrics-shaders: the blurred cover is domain-warped by two
 //! octaves of simplex noise, zoomed, vignetted, saturated and dithered. Tracks
-//! crossfade. Everything runs in one fragment pass over a 64×64 texture. The same
-//! shader is written twice: GLSL for OpenGL, WGSL for wgpu (see renderer.rs).
+//! crossfade. Everything runs in one pass over a 64×64 texture. The warp is worked out
+//! at the corners of a grid and interpolated between them: it changes slowly across the
+//! window, and the noise for every pixel of every frame was most of what the window cost
+//! the GPU (#752). The same shader is written twice: GLSL for OpenGL, WGSL for wgpu (see
+//! renderer.rs).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -17,7 +20,6 @@ uniform sampler2D u_a;
 uniform sampler2D u_b;
 uniform float u_blend;
 uniform float u_time;
-uniform float u_intensity;
 uniform float u_scale;
 uniform float u_saturation;
 uniform float u_dim;
@@ -27,6 +29,7 @@ uniform float u_rotate;
 uniform float u_alpha;
 uniform vec2 u_resolution;
 IN vec2 v_uv;
+IN vec2 v_warp;
 #if NEW_SHADER_INTERFACE
 out vec4 frag_color;
 #define FRAG frag_color
@@ -35,6 +38,44 @@ out vec4 frag_color;
 #define FRAG gl_FragColor
 #define TEX texture2D
 #endif
+
+float hash(vec3 p) {
+  p = fract(p * 0.1031);
+  p += dot(p, p.zyx + 31.32);
+  return fract((p.x + p.y) * p.z);
+}
+
+void main() {
+  // Zoom in so warped edges never show the clamp.
+  vec2 uv = (v_uv - 0.5) / u_scale + 0.5;
+  if (u_rotate != 0.0) {
+    float s = sin(u_rotate), k = cos(u_rotate);
+    uv = mat2(k, s, -s, k) * (uv - 0.5) + 0.5;
+  }
+  vec2 w = clamp(uv + v_warp, 0.0, 1.0);
+
+  vec3 color = mix(TEX(u_b, w).rgb, TEX(u_a, w).rgb, u_blend);
+
+  vec2 c = v_uv - 0.5;
+  color *= 1.0 - dot(c, c) * 0.3;
+  float gray = dot(color, vec3(0.299, 0.587, 0.114));
+  color = mix(vec3(gray), color, u_saturation);
+  color = (color - 0.5) * u_contrast + 0.5;
+  color *= u_dim;
+  // Dither to hide banding in the smooth gradients.
+  color += (hash(vec3(floor(v_uv * u_resolution), floor(u_time * 30.0))) - 0.5) * u_dither;
+  // Premultiplied, as egui blends: under 1 it shows what was painted before it.
+  FRAG = vec4(color * u_alpha, u_alpha);
+}
+"#;
+
+const VERTEX: &str = r#"
+uniform float u_time;
+uniform float u_intensity;
+uniform float u_scale;
+uniform float u_rotate;
+OUT vec2 v_uv;
+OUT vec2 v_warp;
 
 vec3 mod289(vec3 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 vec2 mod289(vec2 x) { return x - floor(x * (1.0 / 289.0)) * 289.0; }
@@ -60,57 +101,39 @@ float snoise(vec2 v) {
   g.yz = a0.yz * x12.xz + h.yz * x12.yw;
   return 130.0 * dot(m, g);
 }
-float hash(vec3 p) {
-  p = fract(p * 0.1031);
-  p += dot(p, p.zyx + 31.32);
-  return fract((p.x + p.y) * p.z);
-}
 
 void main() {
-  // Zoom in so warped edges never show the clamp.
-  vec2 uv = (v_uv - 0.5) / u_scale + 0.5;
-  if (u_rotate != 0.0) {
-    float s = sin(u_rotate), k = cos(u_rotate);
-    uv = mat2(k, s, -s, k) * (uv - 0.5) + 0.5;
-  }
-  // A still background (intensity 0) skips the noise: that's most of this shader's cost.
-  vec2 w = clamp(uv, 0.0, 1.0);
+  // A grid of squares from the vertex index, two triangles each; no vertex buffers needed.
+  int k = gl_VertexID % 6;
+  int q = gl_VertexID / 6;
+  vec2 corner = vec2(float(k == 1 || k == 4 || k == 5), float(k == 2 || k == 3 || k == 5));
+  vec2 p = (vec2(float(q % GRID), float(q / GRID)) + corner) / float(GRID);
+  // Texture row 0 is the image's top edge, drawn at the top of the rect.
+  v_uv = vec2(p.x, 1.0 - p.y);
+  // A still background (intensity 0) skips the noise.
+  v_warp = vec2(0.0);
   if (u_intensity != 0.0) {
+    // The same zoomed and turned position FRAGMENT samples at.
+    vec2 uv = (v_uv - 0.5) / u_scale + 0.5;
+    if (u_rotate != 0.0) {
+      float s = sin(u_rotate), c = cos(u_rotate);
+      uv = mat2(c, s, -s, c) * (uv - 0.5) + 0.5;
+    }
     float t = u_time * 0.05;
     float centerWeight = 1.0 - smoothstep(0.0, 0.7, length(uv - 0.5));
     float n1 = snoise(uv * 0.35 + vec2(t, t * 0.7));
     float n2 = snoise(uv * 0.35 + vec2(-t * 0.8, t * 0.5) + vec2(50.0, 50.0));
     float n3 = snoise(uv * 0.9 + vec2(t * 1.2, -t) + vec2(100.0, 0.0));
     float n4 = snoise(uv * 0.9 + vec2(-t, t * 1.1) + vec2(0.0, 100.0));
-    vec2 warp = vec2(n1 * 0.65 + n3 * 0.35, n2 * 0.65 + n4 * 0.35) * centerWeight;
-    w = clamp(uv + warp * u_intensity, 0.0, 1.0);
+    v_warp = vec2(n1 * 0.65 + n3 * 0.35, n2 * 0.65 + n4 * 0.35) * centerWeight * u_intensity;
   }
-
-  vec3 color = mix(TEX(u_b, w).rgb, TEX(u_a, w).rgb, u_blend);
-
-  vec2 c = v_uv - 0.5;
-  color *= 1.0 - dot(c, c) * 0.3;
-  float gray = dot(color, vec3(0.299, 0.587, 0.114));
-  color = mix(vec3(gray), color, u_saturation);
-  color = (color - 0.5) * u_contrast + 0.5;
-  color *= u_dim;
-  // Dither to hide banding in the smooth gradients.
-  color += (hash(vec3(floor(v_uv * u_resolution), floor(u_time * 30.0))) - 0.5) * u_dither;
-  // Premultiplied, as egui blends: under 1 it shows what was painted before it.
-  FRAG = vec4(color * u_alpha, u_alpha);
-}
-"#;
-
-const VERTEX: &str = r#"
-OUT vec2 v_uv;
-void main() {
-  // Full-screen triangle from the vertex index; no vertex buffers needed.
-  vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-  // Texture row 0 is the image's top edge, drawn at the top of the rect.
-  v_uv = vec2(p.x, 1.0 - p.y);
   gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
 }
 "#;
+
+/// Squares along each side of the grid the warp is worked out on. The warp's finest noise
+/// spans about a window's width, so between corners this close it is all but a straight line.
+const GRID: u32 = 64;
 
 /// [`VERTEX`] and [`FRAGMENT`] in WGSL, for wgpu; keep the two in step.
 const WGSL: &str = r#"
@@ -132,20 +155,13 @@ struct U {
 @group(0) @binding(2) var tex_b: texture_2d<f32>;
 @group(0) @binding(3) var samp: sampler;
 
+const GRID: u32 = GRID_SIZEu;
+
 struct VOut {
   @builtin(position) pos: vec4<f32>,
   @location(0) uv: vec2<f32>,
+  @location(1) warp: vec2<f32>,
 };
-
-@vertex
-fn vs_main(@builtin(vertex_index) vi: u32) -> VOut {
-  // Full-screen triangle from the vertex index, as in VERTEX.
-  let p = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
-  var o: VOut;
-  o.uv = vec2<f32>(p.x, 1.0 - p.y);
-  o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
-  return o;
-}
 
 fn mod289_3(x: vec3<f32>) -> vec3<f32> { return x - floor(x * (1.0 / 289.0)) * 289.0; }
 fn mod289_2(x: vec2<f32>) -> vec2<f32> { return x - floor(x * (1.0 / 289.0)) * 289.0; }
@@ -171,6 +187,35 @@ fn snoise(v: vec2<f32>) -> f32 {
   let g = vec3<f32>(a0.x * x0.x + h.x * x0.y, a0.yz * x12.xz + h.yz * x12.yw);
   return 130.0 * dot(m, g);
 }
+@vertex
+fn vs_main(@builtin(vertex_index) vi: u32) -> VOut {
+  // The grid of squares from the vertex index, as in VERTEX.
+  let k = vi % 6u;
+  let q = vi / 6u;
+  let corner = vec2<f32>(f32(k == 1u || k == 4u || k == 5u), f32(k == 2u || k == 3u || k == 5u));
+  let p = (vec2<f32>(f32(q % GRID), f32(q / GRID)) + corner) / f32(GRID);
+  var o: VOut;
+  o.uv = vec2<f32>(p.x, 1.0 - p.y);
+  o.warp = vec2<f32>(0.0);
+  if (u.intensity != 0.0) {
+    var uv = (o.uv - 0.5) / u.scale + 0.5;
+    if (u.rotate != 0.0) {
+      let s = sin(u.rotate);
+      let c = cos(u.rotate);
+      uv = mat2x2<f32>(c, s, -s, c) * (uv - 0.5) + 0.5;
+    }
+    let t = u.time * 0.05;
+    let centerWeight = 1.0 - smoothstep(0.0, 0.7, length(uv - 0.5));
+    let n1 = snoise(uv * 0.35 + vec2<f32>(t, t * 0.7));
+    let n2 = snoise(uv * 0.35 + vec2<f32>(-t * 0.8, t * 0.5) + vec2<f32>(50.0, 50.0));
+    let n3 = snoise(uv * 0.9 + vec2<f32>(t * 1.2, -t) + vec2<f32>(100.0, 0.0));
+    let n4 = snoise(uv * 0.9 + vec2<f32>(-t, t * 1.1) + vec2<f32>(0.0, 100.0));
+    o.warp = vec2<f32>(n1 * 0.65 + n3 * 0.35, n2 * 0.65 + n4 * 0.35) * centerWeight * u.intensity;
+  }
+  o.pos = vec4<f32>(p * 2.0 - 1.0, 0.0, 1.0);
+  return o;
+}
+
 fn hash(q: vec3<f32>) -> f32 {
   var p = fract(q * 0.1031);
   p = p + dot(p, p.zyx + 31.32);
@@ -185,17 +230,7 @@ fn fs_main(in: VOut) -> @location(0) vec4<f32> {
     let k = cos(u.rotate);
     uv = mat2x2<f32>(k, s, -s, k) * (uv - 0.5) + 0.5;
   }
-  var w = clamp(uv, vec2<f32>(0.0), vec2<f32>(1.0));
-  if (u.intensity != 0.0) {
-    let t = u.time * 0.05;
-    let centerWeight = 1.0 - smoothstep(0.0, 0.7, length(uv - 0.5));
-    let n1 = snoise(uv * 0.35 + vec2<f32>(t, t * 0.7));
-    let n2 = snoise(uv * 0.35 + vec2<f32>(-t * 0.8, t * 0.5) + vec2<f32>(50.0, 50.0));
-    let n3 = snoise(uv * 0.9 + vec2<f32>(t * 1.2, -t) + vec2<f32>(100.0, 0.0));
-    let n4 = snoise(uv * 0.9 + vec2<f32>(-t, t * 1.1) + vec2<f32>(0.0, 100.0));
-    let warp = vec2<f32>(n1 * 0.65 + n3 * 0.35, n2 * 0.65 + n4 * 0.35) * centerWeight;
-    w = clamp(uv + warp * u.intensity, vec2<f32>(0.0), vec2<f32>(1.0));
-  }
+  let w = clamp(uv + in.warp, vec2<f32>(0.0), vec2<f32>(1.0));
 
   var color = mix(textureSample(tex_b, samp, w).rgb, textureSample(tex_a, samp, w).rgb, u.blend);
 
@@ -277,7 +312,7 @@ pub struct Background {
 impl Background {
     pub fn new_wgpu(rs: &eframe::egui_wgpu::RenderState) -> Self {
         let device = &rs.device;
-        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.into()) });
+        let module = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("background"), source: wgpu::ShaderSource::Wgsl(WGSL.replace("GRID_SIZE", &GRID.to_string()).into()) });
         let texture = |binding| wgpu::BindGroupLayoutEntry {
             binding,
             visibility: wgpu::ShaderStages::FRAGMENT,
@@ -293,7 +328,7 @@ impl Background {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
@@ -373,7 +408,7 @@ impl Background {
     pub fn new(gl: &glow::Context) -> anyhow::Result<Self> {
         let version = eframe::egui_glow::ShaderVersion::get(gl);
         let header = format!(
-            "{}\n#define NEW_SHADER_INTERFACE {}\n{}\n",
+            "{}\n#define NEW_SHADER_INTERFACE {}\n#define GRID {GRID}\n{}\n",
             version.version_declaration(),
             version.is_new_shader_interface() as i32,
             if version.is_new_shader_interface() {
@@ -483,7 +518,7 @@ impl Background {
                 gl.uniform_1_f32(alpha.as_ref(), p.alpha);
                 let vp = info.viewport_in_pixels();
                 gl.uniform_2_f32(resolution.as_ref(), vp.width_px as f32, vp.height_px as f32);
-                gl.draw_arrays(glow::TRIANGLES, 0, 3);
+                gl.draw_arrays(glow::TRIANGLES, 0, (GRID * GRID * 6) as i32);
             }
         });
         painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
@@ -544,7 +579,7 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         pass.set_pipeline(&s.pipeline);
         let draw = &s.draws[self.draw.load(std::sync::atomic::Ordering::Relaxed)];
         pass.set_bind_group(0, &draw.groups[s.cur], &[]);
-        pass.draw(0..3, 0..1);
+        pass.draw(0..GRID * GRID * 6, 0..1);
     }
 }
 
@@ -590,7 +625,9 @@ out vec4 frag_color;
 uniform sampler2D u_tex;
 uniform vec4 u_src;
 uniform vec2 u_step;
-vec4 at(vec2 uv) { return texture(u_tex, clamp(uv, u_src.xy, u_src.zw)); }
+// Where a sample may land: its source's region, or for a contained frost the panel's own box.
+uniform vec4 u_lim;
+vec4 at(vec2 uv) { return texture(u_tex, clamp(uv, u_lim.xy, u_lim.zw)); }
 "#;
 
 const GLASS_DOWN: &str = r#"
@@ -626,6 +663,7 @@ uniform float u_saturate;
 uniform float u_contrast;
 uniform float u_fade;
 uniform float u_bright;
+uniform float u_feather;
 void main() {
   vec3 c = at(mix(u_src.xy, u_src.zw, v_uv)).rgb;
   float gray = dot(c, vec3(0.299, 0.587, 0.114));
@@ -636,8 +674,18 @@ void main() {
   vec2 q = abs(p) - u_size * 0.5 + u_radius;
   float d = length(max(q, vec2(0.0))) + min(max(q.x, q.y), 0.0) - u_radius;
   float a = clamp(0.5 - d, 0.0, 1.0) * u_opacity;
-  // A band fading out downward, over its bottom u_fade px.
-  if (u_fade > 0.0) { a *= clamp(v_uv.y * u_size.y / u_fade, 0.0, 1.0); }
+  // A band fading out downward, over its bottom u_fade px, along a smoothstep so the fade
+  // has no visible start or end.
+  if (u_fade > 0.0) {
+    float t = clamp(v_uv.y * u_size.y / u_fade, 0.0, 1.0);
+    a *= t * t * (3.0 - 2.0 * t);
+  }
+  // And out at its left and right ends, over u_feather px.
+  if (u_feather > 0.0) {
+    float x = v_uv.x * u_size.x;
+    float t = clamp(min(x, u_size.x - x) / u_feather, 0.0, 1.0);
+    a *= t * t * (3.0 - 2.0 * t);
+  }
   frag_color = vec4(c * a, a);
 }
 "#;
@@ -653,12 +701,23 @@ pub struct Frost {
     pub fade: f32,
 }
 
+/// How a frost differs from the usual one that blurs in what's around its panel too.
+#[derive(Clone, Copy, Default)]
+struct Edges {
+    /// Samples only from inside the panel, its edge pixels repeated past it, so nothing
+    /// outside it bleeds in.
+    contained: bool,
+    /// Fades out at the left and right ends over this many points.
+    feather: f32,
+}
+
 const LEVELS: usize = 6;
 
 struct GlassProgram {
     program: glow::Program,
     tex: Option<glow::UniformLocation>,
     src: Option<glow::UniformLocation>,
+    lim: Option<glow::UniformLocation>,
     step: Option<glow::UniformLocation>,
 }
 
@@ -666,8 +725,8 @@ struct GlassGl {
     down: GlassProgram,
     up: GlassProgram,
     show: GlassProgram,
-    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright.
-    show_loc: [Option<glow::UniformLocation>; 7],
+    /// u_size, u_radius, u_opacity, u_saturate, u_contrast, u_fade, u_bright, u_feather.
+    show_loc: [Option<glow::UniformLocation>; 8],
     vao: glow::VertexArray,
     fbo: glow::Framebuffer,
     tex: [glow::Texture; LEVELS],
@@ -739,10 +798,10 @@ fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
                 gl.detach_shader(p, s);
                 gl.delete_shader(s);
             }
-            Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), step: gl.get_uniform_location(p, "u_step") })
+            Ok(GlassProgram { program: p, tex: gl.get_uniform_location(p, "u_tex"), src: gl.get_uniform_location(p, "u_src"), lim: gl.get_uniform_location(p, "u_lim"), step: gl.get_uniform_location(p, "u_step") })
         };
         let (down, up, show) = (program(GLASS_DOWN)?, program(GLASS_UP)?, program(GLASS_SHOW)?);
-        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright"].map(|n| gl.get_uniform_location(show.program, n));
+        let show_loc = ["u_size", "u_radius", "u_opacity", "u_saturate", "u_contrast", "u_fade", "u_bright", "u_feather"].map(|n| gl.get_uniform_location(show.program, n));
         let vao = gl.create_vertex_array().map_err(anyhow::Error::msg)?;
         let fbo = gl.create_framebuffer().map_err(anyhow::Error::msg)?;
         let mut tex = Vec::new();
@@ -763,8 +822,19 @@ pub fn frost(painter: &egui::Painter, rect: egui::Rect, f: Frost) {
     frost_bright(painter, rect, f, 1.0);
 }
 
+/// `frost` that blurs only what's inside `rect`, its edge pixels repeated past it, so what's
+/// beside the panel doesn't smear in. With `feather` points, it also fades out at its left
+/// and right ends.
+pub fn frost_contained(painter: &egui::Painter, rect: egui::Rect, f: Frost, feather: f32) {
+    frost_with(painter, rect, f, 1.0, Edges { contained: true, feather });
+}
+
 /// `frost`, with `brightness()` in the filter too.
 pub fn frost_bright(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32) {
+    frost_with(painter, rect, f, bright, Edges::default());
+}
+
+fn frost_with(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32, edges: Edges) {
     if f.opacity <= 0.0 || f.look[0] <= 0.0 || !glass_ready() {
         return;
     }
@@ -773,12 +843,12 @@ pub fn frost_bright(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright:
         let Some(lock) = GLASS.get() else { return };
         let mut guard = lock.lock().unwrap();
         let Some(g) = guard.as_mut() else { return };
-        unsafe { draw_frost(gl, g, &info, f, bright) };
+        unsafe { draw_frost(gl, g, &info, f, bright, edges) };
     });
     painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
 }
 
-unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32) {
+unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32, edges: Edges) {
     unsafe {
         let [sw, sh] = info.screen_size_px.map(|v| v as i32);
         if sw <= 0 || sh <= 0 {
@@ -797,7 +867,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         // Each level about doubles the blur; the sample distance covers what's in between.
         let n = ((sigma / 1.5).log2().ceil() as i32).clamp(1, LEVELS as i32 - 1) as usize;
         let offset = (sigma / (1.5 * (1u32 << (n - 1)) as f32)).clamp(0.6, 2.0);
-        let pad = (sigma * 2.5) as i32 + (2 << n);
+        let pad = if edges.contained { 0 } else { (sigma * 2.5) as i32 + (2 << n) };
         // The region to read, with room around it so its edges have something to blur with,
         // on a grid so every level lines up.
         let snap = 1 << n;
@@ -816,6 +886,23 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             let (w, h) = tex_size(i);
             [a as f32 / w, b as f32 / h, c as f32 / w, d as f32 / h]
         };
+        // Where level `i`'s samples may land. Usually its whole region; contained, the panel's
+        // box in it, taken in to the middle of its edge texels so none of what's outside is
+        // mixed in.
+        let lim = |i: usize| {
+            if !edges.contained {
+                return src_box(i);
+            }
+            let s = (2u32 << i) as f32;
+            let (w, h) = tex_size(i);
+            let inset = |lo: i32, hi: i32| {
+                let (lo, hi) = (lo as f32 / s + 0.5, hi as f32 / s - 0.5);
+                if lo <= hi { (lo, hi) } else { ((lo + hi) / 2.0, (lo + hi) / 2.0) }
+            };
+            let (xl, xh) = inset(vp.left_px.max(0), (vp.left_px + vp.width_px).min(sw));
+            let (yl, yh) = inset(vp.from_bottom_px.max(0), (vp.from_bottom_px + vp.height_px).min(sh));
+            [xl / w, yl / h, xh / w, yh / h]
+        };
         gl.disable(glow::SCISSOR_TEST);
         gl.disable(glow::BLEND);
         gl.bind_vertex_array(Some(g.vao));
@@ -825,10 +912,11 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         let (a, b, c, d) = lv(0);
         gl.blit_framebuffer(x0, y0, x1, y1, a, b, c, d, glow::COLOR_BUFFER_BIT, glow::LINEAR);
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(g.fbo));
-        let set = |p: &GlassProgram, src: [f32; 4], step: [f32; 2]| {
+        let set = |p: &GlassProgram, src: [f32; 4], lim: [f32; 4], step: [f32; 2]| {
             gl.use_program(Some(p.program));
             gl.uniform_1_i32(p.tex.as_ref(), 0);
             gl.uniform_4_f32(p.src.as_ref(), src[0], src[1], src[2], src[3]);
+            gl.uniform_4_f32(p.lim.as_ref(), lim[0], lim[1], lim[2], lim[3]);
             gl.uniform_2_f32(p.step.as_ref(), step[0], step[1]);
         };
         // Down...
@@ -838,7 +926,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             gl.viewport(a, b, c - a, d - b);
             gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i - 1]));
             let (w, h) = tex_size(i - 1);
-            set(&g.down, src_box(i - 1), [offset / w, offset / h]);
+            set(&g.down, src_box(i - 1), lim(i - 1), [offset / w, offset / h]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         // ... and back up.
@@ -848,7 +936,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             gl.viewport(a, b, c - a, d - b);
             gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[i + 1]));
             let (w, h) = tex_size(i + 1);
-            set(&g.up, src_box(i + 1), [offset * 0.5 / w, offset * 0.5 / h]);
+            set(&g.up, src_box(i + 1), lim(i + 1), [offset * 0.5 / w, offset * 0.5 / h]);
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         // Onto the frame, in the panel's shape.
@@ -862,9 +950,9 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         // The part of level 0 that's under the panel.
         let (w, h) = tex_size(0);
         let src = [vp.left_px as f32 * 0.5 / w, vp.from_bottom_px as f32 * 0.5 / h, (vp.left_px + vp.width_px) as f32 * 0.5 / w, (vp.from_bottom_px + vp.height_px) as f32 * 0.5 / h];
-        set(&g.show, src, [0.0, 0.0]);
+        set(&g.show, src, if edges.contained { lim(0) } else { src }, [0.0, 0.0]);
         let ppp = info.pixels_per_point;
-        let [size, radius, opacity, saturate, contrast, fade, brightness] = g.show_loc.each_ref();
+        let [size, radius, opacity, saturate, contrast, fade, brightness, feather] = g.show_loc.each_ref();
         gl.uniform_2_f32(size.as_ref(), vp.width_px as f32, vp.height_px as f32);
         gl.uniform_1_f32(radius.as_ref(), (f.radius * ppp).min(vp.width_px.min(vp.height_px) as f32 / 2.0));
         gl.uniform_1_f32(opacity.as_ref(), f.opacity.clamp(0.0, 1.0));
@@ -872,6 +960,7 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         gl.uniform_1_f32(contrast.as_ref(), f.look[2]);
         gl.uniform_1_f32(fade.as_ref(), f.fade * ppp);
         gl.uniform_1_f32(brightness.as_ref(), bright);
+        gl.uniform_1_f32(feather.as_ref(), edges.feather * ppp);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
     }
 }

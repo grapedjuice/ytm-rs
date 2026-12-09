@@ -8,6 +8,7 @@ discord-hide-details-desc = Show only that music is playing. No track details, a
 discord-status = Discord status
 discord-status-text = Status text
 discord-status-text-desc = Choose the first line under your name in the member list. The profile card always shows the app's name.
+discord-status-both-desc = Shows both lines under your name as “Line 1 - Line 2”. The profile card's first line shows both as well.
 discord-app-name = App name
 discord-app-name-desc = Replaces “{ $name }” in Discord. Leave it blank to keep the original.
 discord-card = Discord card

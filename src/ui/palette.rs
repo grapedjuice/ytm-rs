@@ -131,7 +131,7 @@ pub(super) fn shortcut(app: &mut App, ctx: &egui::Context) {
     let p = &mut app.palette;
     // The mini player has no room for it, and a dialog or the release notes come first.
     let other_modal = ctx.memory(|m| m.top_modal_layer()).is_some_and(|l| l.id != id());
-    if app.mini.busy() || app.dialog.is_some() || other_modal {
+    if app.mini.busy() || app.dialog.is_some() || !app.download_confirmations.is_empty() || other_modal {
         p.open = false;
         return;
     }
@@ -194,7 +194,7 @@ fn entries(app: &App) -> Vec<Entry> {
         add(Group::Actions, act(Act::Next), crate::tr!("player-next-song"), "Ctrl + →", icon::SKIP_FORWARD);
         add(Group::Actions, act(Act::Prev), crate::tr!("player-previous-song"), "Ctrl + ←", icon::SKIP_BACK);
         add(Group::Actions, act(Act::Shuffle), if app.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "", icon::SHUFFLE);
-        add(Group::Actions, act(Act::Like), if app.heard_liked() { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, "", icon::HEART);
+        add(Group::Actions, act(Act::Like), if app.heard_liked() { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, "+", icon::HEART);
         add(Group::Actions, act(Act::Lyrics), crate::tr!("settings-lyrics-and-now-playing"), "L", icon::MIC_VOCAL);
         let (label, glyph) = if app.fullscreen { (crate::tr!("player-exit-full-screen"), icon::SHRINK) } else { (crate::tr!("player-full-screen"), icon::EXPAND) };
         add(Group::Actions, act(Act::FullScreen), label, "F", glyph);
@@ -206,7 +206,7 @@ fn entries(app: &App) -> Vec<Entry> {
         Repeat::One => (crate::tr!("player-repeat-one"), icon::REPEAT_1),
     };
     add(Group::Actions, act(Act::Repeat), label, "", glyph);
-    add(Group::Actions, act(Act::Queue), if app.queue_shown() { crate::tr!("player-hide-queue") } else { crate::tr!("player-show-queue") }, "", icon::LIST_MUSIC);
+    add(Group::Actions, act(Act::Queue), if app.queue_shown() { crate::tr!("player-hide-queue") } else { crate::tr!("player-show-queue") }, "Q", icon::LIST_MUSIC);
     add(Group::Actions, act(Act::Mini), crate::tr!("settings-mini-player"), "Ctrl + M", icon::PICTURE_IN_PICTURE);
     let jam = match (app.jam.active(), app.jam.is_host()) {
         (false, _) => crate::tr!("jam-start"),
@@ -420,7 +420,7 @@ fn row(ui: &mut Ui, e: &Entry, selected: bool, unlike: Option<egui::Id>, enter_p
     }
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.1);
     if s > 0.0 {
-        ui.painter().rect_filled(rect, 8.0, theme::glass(0.10 * s));
+        ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.10 * s));
     }
     let mid = rect.center().y;
     let at = pos2(rect.left() + 20.0, mid);

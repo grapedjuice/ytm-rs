@@ -142,13 +142,13 @@ impl App {
             }
             return;
         }
-        let Some(mut dialog) = self.dialog.take() else { return };
-        if let Dialog::AlbumCover(cover) = &mut dialog {
-            if !cover.show(ctx) {
-                self.dialog = Some(dialog);
+        if let Some(Dialog::AlbumCover(cover)) = &mut self.dialog {
+            if cover.show(ctx) {
+                self.dialog = None;
             }
             return;
         }
+        let Some(mut dialog) = self.dialog.take() else { return };
         let accent = self.accent_color();
         let mut done = false;
         let heading = match &dialog {
@@ -162,7 +162,7 @@ impl App {
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
             Dialog::Description { title, .. } => title.as_str(),
-            Dialog::AlbumCover(_) => unreachable!("drawn by the cover preview"),
+            Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -184,8 +184,7 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
-                Dialog::AlbumCover(_) => unreachable!("drawn by the cover preview"),
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -335,8 +334,7 @@ impl App {
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::AlbumCover(_) => unreachable!("drawn by the cover preview"),
-                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
+                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
@@ -868,56 +866,106 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
 
 pub(super) struct AlbumCover {
     thumbs: Vec<crate::model::Thumb>,
-    state: CoverState,
+    /// When the page behind was asked for, and when the preview first showed.
+    asked_at: Option<f64>,
+    opened_at: Option<f64>,
+    closing_at: Option<f64>,
+    /// Set once the page behind is taken, which is a frame after it's asked for.
+    taken: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    backdrop: Backdrop,
 }
 
-enum CoverState {
-    Capture,
-    Waiting { since: f64, frame: std::sync::mpsc::Receiver<egui::ColorImage> },
-    Showing { opened_at: f64, closing_at: Option<f64>, backdrop: Option<egui::TextureHandle> },
+/// The page behind the preview, in gray.
+enum Backdrop {
+    /// On its way, made gray off the UI thread.
+    Coming(std::sync::mpsc::Receiver<egui::ColorImage>),
+    /// Shown, fading in from `since`, at the window's size then (in pixels).
+    Shown { texture: egui::TextureHandle, since: f64, size: [usize; 2] },
+    /// None to show: it didn't come, it would have the preview in it, or the window changed
+    /// size since. The live page is dimmed instead.
+    Live,
 }
 
 impl AlbumCover {
     pub(super) fn new(thumbs: Vec<crate::model::Thumb>) -> Self {
-        Self { thumbs, state: CoverState::Capture }
+        Self { thumbs, asked_at: None, opened_at: None, closing_at: None, taken: Default::default(), backdrop: Backdrop::Live }
     }
 
+    /// Draws the preview; true once it's closed.
     fn show(&mut self, ctx: &egui::Context) -> bool {
+        use std::sync::atomic::Ordering;
         let now = ctx.input(|i| i.time);
-        if matches!(self.state, CoverState::Capture) {
-            let (send, frame) = std::sync::mpsc::channel();
-            let wake = ctx.clone();
-            // The one-shot capture includes the album art and every other background layer.
+        let Some(asked_at) = self.asked_at else {
+            let (send, image) = std::sync::mpsc::channel();
+            let (wake, taken) = (ctx.clone(), self.taken.clone());
+            // The page as drawn, album art and all. The integration takes it while painting
+            // the next frame, so until then the preview isn't drawn, or it would be in it.
             ctx.request_screenshot(move |frame| {
-                let mut gray = std::sync::Arc::unwrap_or_clone(frame);
-                for pixel in &mut gray.pixels {
-                    let [r, g, b, _] = pixel.to_srgba_unmultiplied();
-                    let luma = (54 * u32::from(r) + 183 * u32::from(g) + 19 * u32::from(b)) / 256;
-                    *pixel = Color32::from_gray(luma as u8);
-                }
-                if send.send(gray).is_ok() {
-                    wake.request_repaint();
-                }
+                taken.store(true, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    let mut gray = std::sync::Arc::unwrap_or_clone(frame);
+                    for pixel in &mut gray.pixels {
+                        let [r, g, b, _] = pixel.to_srgba_unmultiplied();
+                        let luma = (54 * u32::from(r) + 183 * u32::from(g) + 19 * u32::from(b)) / 256;
+                        *pixel = Color32::from_gray(luma as u8);
+                    }
+                    if send.send(gray).is_ok() {
+                        wake.request_repaint();
+                    }
+                });
             });
-            self.state = CoverState::Waiting { since: now, frame };
-        }
-        if let CoverState::Waiting { since, frame } = &self.state {
-            let image = frame.try_recv().ok();
-            if image.is_none() && now - since < 0.35 {
-                ctx.request_repaint_after(std::time::Duration::from_millis(32));
-                return ctx.input(|i| i.key_pressed(egui::Key::Escape));
-            }
-            let backdrop = image.map(|image| ctx.load_texture("album-cover-backdrop", image, egui::TextureOptions::LINEAR));
-            self.state = CoverState::Showing { opened_at: now, closing_at: None, backdrop };
-        }
-        let CoverState::Showing { opened_at, closing_at, backdrop } = &mut self.state else {
-            unreachable!("the capture has completed or timed out");
+            self.asked_at = Some(now);
+            self.backdrop = Backdrop::Coming(image);
+            return false;
         };
-        draw_album_cover(ctx, &self.thumbs, now, *opened_at, closing_at, backdrop.as_ref())
+        let opened_at = match self.opened_at {
+            Some(at) => at,
+            // A frame or two; past a tenth of a second the preview opens over the live page.
+            None if !self.taken.load(Ordering::Relaxed) && now - asked_at < 0.1 => {
+                ctx.request_repaint();
+                return false;
+            }
+            None => {
+                if !self.taken.load(Ordering::Relaxed) {
+                    self.backdrop = Backdrop::Live;
+                }
+                *self.opened_at.insert(now)
+            }
+        };
+        if let Backdrop::Coming(image) = &self.backdrop {
+            match image.try_recv() {
+                Ok(image) => {
+                    let size = image.size;
+                    let texture = ctx.load_texture("album-cover-backdrop", image, egui::TextureOptions::LINEAR);
+                    self.backdrop = Backdrop::Shown { texture, since: now, size };
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.backdrop = Backdrop::Live,
+            }
+        }
+        // Stretched to a resized window it would no longer line up with the page.
+        if let Backdrop::Shown { size, .. } = &self.backdrop {
+            let window = (ctx.viewport_rect().size() * ctx.pixels_per_point()).round();
+            if (window.x - size[0] as f32).abs() > 1.0 || (window.y - size[1] as f32).abs() > 1.0 {
+                self.backdrop = Backdrop::Live;
+            }
+        }
+        let backdrop = match &self.backdrop {
+            Backdrop::Shown { texture, since, .. } => {
+                let seen = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - since) / theme::secs(0.2)) as f32) };
+                if seen < 1.0 {
+                    ctx.request_repaint();
+                }
+                Some((texture, seen))
+            }
+            Backdrop::Coming(_) | Backdrop::Live => None,
+        };
+        draw_album_cover(ctx, &self.thumbs, now, opened_at, &mut self.closing_at, backdrop)
     }
 }
 
-fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f64, opened_at: f64, closing_at: &mut Option<f64>, background: Option<&egui::TextureHandle>) -> bool {
+/// `background`: the gray page behind, and how far it has faded in over the live one.
+fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f64, opened_at: f64, closing_at: &mut Option<f64>, background: Option<(&egui::TextureHandle, f32)>) -> bool {
     use egui::{Rect, Sense, Vec2, vec2};
 
     let id = egui::Id::unique("album-cover-preview");
@@ -941,14 +989,14 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
     let backdrop_opacity = backdrop_in * (1.0 - backdrop_out);
     let modal = egui::Modal::new(id)
         .frame(egui::Frame::NONE)
-        .backdrop_color(Color32::from_black_alpha(if background.is_some() { 0 } else { (60.0 * backdrop_opacity) as u8 }))
+        .backdrop_color(Color32::from_black_alpha((60.0 * backdrop_opacity * (1.0 - background.map_or(0.0, |(_, seen)| seen))) as u8))
         .show(ctx, |ui| {
-            if let Some(texture) = background {
+            if let Some((texture, seen)) = background {
                 ctx.layer_painter(ui.layer_id()).with_clip_rect(screen).image(
                     texture.id(),
                     ctx.viewport_rect(),
                     Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-                    Color32::from_gray(205).gamma_multiply(backdrop_opacity),
+                    Color32::from_gray(205).gamma_multiply(backdrop_opacity * seen),
                 );
             }
             if closing_at.is_some() {
@@ -969,7 +1017,9 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
                     ctx.animate_value_with_time(id.with("tilt-y"), normal.y, time),
                 ) * progress * 0.16
             };
-            widgets::paint_preview_cover(ui, art, thumbs, side, tilt);
+            // Rounded like the album page's cover, scaled up with it.
+            let radius = (theme::card_radius() + 2.0) * art.width() / 232.0;
+            widgets::paint_preview_cover(ui, art, thumbs, side, radius, tilt);
             ui.add_space(14.0);
             ui.vertical_centered(|ui| widgets::default_chip(ui, crate::tr!("ui-close"), true).clicked()).inner
         });

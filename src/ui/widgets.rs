@@ -744,37 +744,82 @@ pub fn paint_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32
     cover_shown(ui, rect, thumbs, radius, zoom);
 }
 
-/// Perspective needs a small grid so the texture doesn't kink across one diagonal.
-pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, tilt: Vec2) {
-    let px = fetch_px((side * ui.ctx().pixels_per_point()) as u32);
+/// The album cover tilted toward `tilt`, with `radius` corners. The flat cover is cut into
+/// rings, so the perspective doesn't kink the picture across a few long triangles, and its
+/// edge fades out over about a pixel, so the tilted outline stays smooth.
+pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, radius: f32, tilt: Vec2) {
+    use std::f32::consts::FRAC_PI_2;
+    let ppp = ui.ctx().pixels_per_point();
+    let px = fetch_px((side * ppp) as u32);
     let Some(thumb) = pick_thumb(thumbs, px.min(544)) else { return };
     let url = steady_url(ui.ctx(), &thumb.url, px);
     let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url.as_str()).load_for_size(ui.ctx(), rect.size()) else {
-        paint_cover_px(ui, rect, thumbs, 6.0, 1.0, px);
+        paint_cover_px(ui, rect, thumbs, radius, 1.0, px);
         return;
     };
-    let mut mesh = egui::Mesh::with_texture(texture.id);
     let uv = thumb.square_uv();
     let half = rect.width() * 0.5;
     let (sin_x, cos_x) = tilt.y.sin_cos();
     let (sin_y, cos_y) = tilt.x.sin_cos();
-    const STEPS: u32 = 8;
-    for row in 0..=STEPS {
-        for col in 0..=STEPS {
-            let u = col as f32 / STEPS as f32;
-            let v = row as f32 / STEPS as f32;
-            let (x, y) = (u * 2.0 - 1.0, v * 2.0 - 1.0);
-            let depth = x * sin_y + y * sin_x * cos_y;
-            let projection = half / (1.0 - depth * 0.36);
-            mesh.vertices.push(egui::epaint::Vertex {
-                pos: rect.center() + vec2(x * cos_y - y * sin_x * sin_y, y * cos_x) * projection,
-                uv: pos2(egui::lerp(uv.x_range(), u), egui::lerp(uv.y_range(), v)),
-                color: Color32::WHITE,
-            });
-            if row < STEPS && col < STEPS {
-                let i = row * (STEPS + 1) + col;
-                let below = i + STEPS + 1;
-                mesh.indices.extend([i, i + 1, below, below, i + 1, below + 1]);
+    // From the flat cover (centered on zero, `half` to a side) to the screen.
+    let project = |p: Vec2| {
+        let (x, y) = (p.x / half, p.y / half);
+        let depth = x * sin_y + y * sin_x * cos_y;
+        rect.center() + vec2(x * cos_y - y * sin_x * sin_y, y * cos_x) * (half / (1.0 - depth * 0.36))
+    };
+    // Kept inside the picture: past it, a letterboxed thumbnail has its bars.
+    let tex = |p: Vec2| {
+        let t = (p / (2.0 * half) + Vec2::splat(0.5)).clamp(Vec2::ZERO, Vec2::splat(1.0));
+        pos2(egui::lerp(uv.x_range(), t.x), egui::lerp(uv.y_range(), t.y))
+    };
+
+    // The outline, as points with their outward normals: each corner's arc, then the
+    // straight side to the next corner in a few steps.
+    let radius = radius.clamp(1.0, half);
+    let arc = ((radius * ppp).sqrt() * 2.0).clamp(4.0, 24.0) as usize;
+    const SIDE_STEPS: usize = 8;
+    let corners = [vec2(1.0, 1.0), vec2(-1.0, 1.0), vec2(-1.0, -1.0), vec2(1.0, -1.0)];
+    let mut outline: Vec<(Vec2, Vec2)> = Vec::new();
+    for (i, corner) in corners.iter().enumerate() {
+        let center = *corner * (half - radius);
+        let start = i as f32 * FRAC_PI_2;
+        for step in 0..=arc {
+            let normal = Vec2::angled(start + FRAC_PI_2 * step as f32 / arc as f32);
+            outline.push((center + normal * radius, normal));
+        }
+        let normal = Vec2::angled(start + FRAC_PI_2);
+        let (from, to) = (center + normal * radius, corners[(i + 1) % 4] * (half - radius) + normal * radius);
+        for step in 1..SIDE_STEPS {
+            outline.push((from + (to - from) * (step as f32 / SIDE_STEPS as f32), normal));
+        }
+    }
+
+    // Ring 0 is the faded edge just outside the outline, ring 1 the opaque edge just inside,
+    // and the rest smaller copies of it down to the middle. Premultiplied, so the fade has no
+    // dark fringe.
+    const RINGS: u32 = 8;
+    let feather = 1.25 / ppp;
+    let mut mesh = egui::Mesh::with_texture(texture.id);
+    let mut vertex = |p: Vec2, color| mesh.vertices.push(egui::epaint::Vertex { pos: project(p), uv: tex(p), color });
+    for &(p, normal) in &outline {
+        vertex(p + normal * feather * 0.5, Color32::TRANSPARENT);
+    }
+    for ring in 0..RINGS {
+        let scale = 1.0 - ring as f32 / RINGS as f32;
+        for &(p, normal) in &outline {
+            vertex((p - normal * feather * 0.5) * scale, Color32::WHITE);
+        }
+    }
+    vertex(Vec2::ZERO, Color32::WHITE);
+    let n = outline.len() as u32;
+    let middle = n * (RINGS + 1);
+    for ring in 0..=RINGS {
+        for k in 0..n {
+            let (a, b) = (ring * n + k, ring * n + (k + 1) % n);
+            if ring < RINGS {
+                mesh.indices.extend([a, b, a + n, a + n, b, b + n]);
+            } else {
+                mesh.indices.extend([a, b, middle]);
             }
         }
     }

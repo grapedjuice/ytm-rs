@@ -2811,23 +2811,27 @@ impl Backend {
             return Ok((path, false));
         }
         let opus = crate::downloads::format() == crate::downloads::FileFormat::Opus;
-        let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }).await?;
-        log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
-        anyhow::ensure!(!opus || s.opus || !crate::downloads::opus_only(), "this song has no Opus stream, and downloads are set to skip it");
-        anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
-        // Saved as a tagged .m4a or .opus, which a feed's MP3 isn't.
-        anyhow::ensure!(!matches!(s.media, stream::Media::Feed(_)), "episodes of podcasts added by RSS can't be downloaded");
-        let shared = s.buffer(false);
-        self.note_refusal(&shared, source, &t.id);
         let ahead: Option<stream::Ahead> = behind_player.then(|| {
             let current = self.current.clone();
             Arc::new(move || current.lock().unwrap().as_ref().map(|(_, s)| s.clone())) as stream::Ahead
         });
-        let refresh = Some(self.refresher(source, &t.id, &s));
-        stream::download_behind(self.http(), s.media, s.user_agent, shared.clone(), refresh, ahead).await;
-        if let Some(e) = shared.error() {
-            anyhow::bail!("{e}");
-        }
+        let mut tries = 0;
+        let shared = loop {
+            tries += 1;
+            let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }).await?;
+            log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
+            anyhow::ensure!(!opus || s.opus || !crate::downloads::opus_only(), "this song has no Opus stream, and downloads are set to skip it");
+            anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
+            // Saved as a tagged .m4a or .opus, which a feed's MP3 isn't.
+            anyhow::ensure!(!matches!(s.media, stream::Media::Feed(_)), "episodes of podcasts added by RSS can't be downloaded");
+            let shared = s.buffer(false);
+            self.note_refusal(&shared, source, &t.id);
+            let refresh = Some(self.refresher(source, &t.id, &s));
+            stream::download_behind(self.http(), s.media, s.user_agent, shared.clone(), refresh, ahead.clone()).await;
+            if let Some(done) = download_ended(&t.id, shared, tries)? {
+                break done;
+            }
+        };
         let audio = shared.bytes().ok_or_else(|| anyhow::anyhow!("the download stopped early"))?;
         let cover = match model::pick(&t.thumbs, 120).map(|u| sized(u, 1200)) {
             Some(url) => async { self.http().get(url).send().await?.error_for_status()?.bytes().await }.await.ok().map(|b| b.to_vec()),
@@ -2993,6 +2997,7 @@ impl Backend {
             log::info!("{video_id}: solver not ready yet, standard quality for now");
             self.warm_signed_in();
         }
+        let visionos_out = || visionos_file_out(best, self.visionos_hls.load(Ordering::Relaxed), || self.refused(video_id, Source::VisionOs));
         // The signed-in web player refused already: it isn't asked again below.
         let mut web_refused = false;
         if hq
@@ -3003,7 +3008,7 @@ impl Backend {
         {
             match self.resolve_from(Source::WebMusic, video_id, want).await {
                 // No Opus for an .opus download: visionOS's 251, else this 256 kbps AAC.
-                Ok(aac) if want == Want::Opus && !aac.opus && !self.refused(video_id, Source::VisionOs) => {
+                Ok(aac) if want == Want::Opus && !aac.opus && !visionos_out() => {
                     return Ok(match self.resolve_from(Source::VisionOs, video_id, want).await {
                         Ok(s) if s.opus => (Source::VisionOs, s),
                         _ => (Source::WebMusic, aac),
@@ -3026,8 +3031,9 @@ impl Backend {
                 Err(e) => log::warn!("HLS stream failed for {video_id} ({e:#}); trying the file stream"),
             }
         }
-        // visionOS refused this song's stream lately: the players after it take it.
-        if self.refused(video_id, Source::VisionOs) {
+        // visionOS refused this song's stream lately, or its files here for a download: the
+        // players after it take it.
+        if visionos_out() {
             if let Some(session) = self.api.account() {
                 match self.signed_in(&session, video_id, want, false).await {
                     Ok(found) => return Ok(found),
@@ -3398,6 +3404,30 @@ enum Source {
 fn signed_in_order(premium: bool, safari: bool, blocked: bool, refused: impl Fn(Source) -> bool) -> Vec<Source> {
     let ytdlp = if blocked { Source::YtDlpAfterBotCheck } else { Source::YtDlp };
     [premium.then_some(Source::WebMusic), (safari && blocked).then_some(Source::SafariHls), Some(ytdlp)].into_iter().flatten().filter(|&s| !refused(s)).collect()
+}
+
+/// Whether visionOS's file is out for a song: it refused the song's stream lately
+/// (`refused`), or, for a download (`best`), its files are refused past 1 MiB here
+/// (`hls_only`). A download takes the whole file, so it would stop there too.
+fn visionos_file_out(best: bool, hls_only: bool, refused: impl FnOnce() -> bool) -> bool {
+    (best && hls_only) || refused()
+}
+
+/// The most sources a download tries, one after another as each refuses its stream.
+const DOWNLOAD_SOURCES: usize = 4;
+
+/// How a download from one source ended (`shared`, its `tries`th): `Some` when it's
+/// done, `None` to try again when its source refused the stream for good. That refusal is
+/// on record by then (`note_refusal`), so the next resolve takes the next source in line,
+/// as a song that's playing does. Any other failure, or a refusal that isn't on record,
+/// is the download's error.
+fn download_ended(video_id: &str, shared: Arc<Shared>, tries: usize) -> anyhow::Result<Option<Arc<Shared>>> {
+    let Some(e) = shared.error() else { return Ok(Some(shared)) };
+    if !shared.refusal_told() || tries >= DOWNLOAD_SOURCES {
+        anyhow::bail!("{e}");
+    }
+    log::warn!("download {video_id}: {e}; trying the next source");
+    Ok(None)
 }
 
 /// How long a source that refused a song's stream is passed over for it.
@@ -4018,5 +4048,71 @@ mod song_lookup_tests {
         let stopped = tokio::spawn(std::future::pending::<anyhow::Result<Option<u8>>>());
         stopped.abort();
         assert!(within(wait, stopped).await.is_err());
+    }
+}
+
+#[cfg(test)]
+mod download_source_tests {
+    use super::*;
+
+    /// A download's buffer as it ended: done, refused for good (on record), refused with
+    /// nothing on record, or failed otherwise.
+    fn ended(how: &str) -> Arc<Shared> {
+        let shared = Shared::new(1, 0, None, false, false);
+        shared.on_refused(|| {});
+        match how {
+            "done" => {}
+            "refused" => shared.fail_for_test("range 0-0: 403 Forbidden", true, true),
+            "refused once" => shared.fail_for_test("range 0-0: 403 Forbidden", true, false),
+            _ => shared.fail_for_test("range 0-0: connection reset", false, false),
+        }
+        shared
+    }
+
+    /// The tries a download makes as each ends `ends[i]`, and how it ends.
+    fn run(ends: &[&str]) -> (anyhow::Result<Arc<Shared>>, usize) {
+        for (i, end) in ends.iter().enumerate() {
+            match download_ended("id", ended(end), i + 1) {
+                Ok(None) => continue,
+                Ok(Some(shared)) => return (Ok(shared), i + 1),
+                Err(e) => return (Err(e), i + 1),
+            }
+        }
+        panic!("tried past the ends given")
+    }
+
+    #[test]
+    fn a_refused_download_takes_the_next_source() {
+        let (result, tries) = run(&["refused", "done"]);
+        assert!(result.unwrap().error().is_none());
+        assert_eq!(tries, 2);
+    }
+
+    #[test]
+    fn other_failures_and_unrecorded_refusals_end_it() {
+        for end in ["reset", "refused once"] {
+            let (result, tries) = run(&[end, "done"]);
+            assert!(result.is_err(), "{end}");
+            assert_eq!(tries, 1, "{end}");
+        }
+    }
+
+    #[test]
+    fn every_source_refusing_stops_after_each_was_tried() {
+        let (result, tries) = run(&["refused"; DOWNLOAD_SOURCES + 1]);
+        assert!(result.err().unwrap().to_string().contains("403"));
+        assert_eq!(tries, DOWNLOAD_SOURCES);
+    }
+
+    #[test]
+    fn a_download_passes_visionos_files_over_once_they_are_cut_off_here() {
+        // Downloads (best), once its files are cut off past 1 MiB here.
+        assert!(visionos_file_out(true, true, || false));
+        // Playback takes its HLS then, and its file is still in line after it.
+        assert!(!visionos_file_out(false, true, || false));
+        assert!(!visionos_file_out(true, false, || false));
+        // Refused for this song lately: out for both.
+        assert!(visionos_file_out(false, false, || true));
+        assert!(visionos_file_out(true, false, || true));
     }
 }

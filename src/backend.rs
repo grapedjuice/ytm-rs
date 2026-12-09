@@ -159,6 +159,8 @@ pub enum Req {
     SetCollaboration { info: ytm::Collaboration, change: ytm::CollabChange },
     /// A song (to Library › Songs), an album or someone else's playlist.
     SaveToLibrary { target: Target, save: bool },
+    /// Pin a Listen again item to the Speed dial (`pin`), or unpin it.
+    SpeedDial { target: Target, pin: bool },
     Subscribe { channel_id: String, on: bool },
     SetCookie(String),
     Logout,
@@ -220,6 +222,8 @@ impl Req {
             Req::SetCollaboration { .. } => crate::tr!("ui-collaborate"),
             Req::SaveToLibrary { save: true, .. } => crate::tr!("ui-save-library"),
             Req::SaveToLibrary { save: false, .. } => crate::tr!("ui-remove-library"),
+            Req::SpeedDial { pin: true, .. } => crate::tr!("widget-pin-speed-dial"),
+            Req::SpeedDial { pin: false, .. } => crate::tr!("widget-unpin-speed-dial"),
             Req::Subscribe { .. } => crate::tr!("ui-subscribe"),
             Req::SetCookie(_) => crate::tr!("nav-sign-in"),
             Req::Logout => crate::tr!("settings-sign-out"),
@@ -620,6 +624,8 @@ pub enum Resp {
     LoggedIn(bool),
     /// A past search left the account's history; the list already shows it gone.
     SearchForgotten,
+    /// A Speed dial pin taken (true) or removed (false).
+    SpeedDialChanged { pinned: bool },
     Error(String),
     /// A request failed because YouTube Music can't be reached at all (no connection):
     /// one plain message for all of them, not each one's error (#353).
@@ -662,6 +668,7 @@ impl Resp {
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
                 | Resp::Related { .. }
+                | Resp::SpeedDialChanged { .. }
         )
     }
 
@@ -1942,6 +1949,10 @@ impl Backend {
                         }
                         Target::Artist(_) => anyhow::bail!("an artist isn't saved to the library"),
                     }
+                }
+                Req::SpeedDial { target, pin } => {
+                    ytm::set_speed_dial(api, &target, pin).await?;
+                    Resp::SpeedDialChanged { pinned: pin }
                 }
                 Req::Subscribe { channel_id, on } => {
                     let result = ytm::set_subscribed(api, &channel_id, on).await;

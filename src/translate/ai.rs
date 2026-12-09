@@ -150,7 +150,7 @@ impl Config {
                 "model": self.model,
                 "messages": [user],
                 "system": INSTRUCTIONS,
-                "max_tokens": 6000
+                "max_tokens": 16000
             }))
         } else {
             request.bearer_auth(&self.key).json(&json!({

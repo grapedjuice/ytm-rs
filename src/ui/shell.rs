@@ -2923,7 +2923,7 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
 }
 
 /// While picking songs out of the queue (#754): what to do with the picks, floating over
-/// the bottom of the list (`area`). Shift+arrows extend the pick, Ctrl+A picks all of them.
+/// the bottom of the list (`area`). Shift+arrows extend the pick, Ctrl+A (Cmd+A on macOS) picks all of them.
 fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
     let n = app.queue.entries.len();
     // Keys the picks answer to, with nothing in front of them and no box to type into.
@@ -2944,7 +2944,7 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
         } else {
             None
         };
-        all = ctx.input(|i| i.modifiers.ctrl && i.key_pressed(egui::Key::A));
+        all = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
     }
     if let Some(down) = extend {
         let from = app.queue.sel.cursor.or(app.queue.sel.anchor).unwrap_or(0);

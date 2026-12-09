@@ -691,6 +691,31 @@ mod tests {
     }
 
     #[test]
+    fn a_pace_stepped_every_100_ms_stays_a_clean_tone() {
+        // What a glide does: the ratio moves in steps while the song plays.
+        let (mut t, _, _) = tempo_with(sine(440.0, 12.0), 1.0, true);
+        let pace = t.pace();
+        let mut out = Vec::new();
+        let mut step = 0;
+        loop {
+            let chunk: Vec<f32> = t.by_ref().take(RATE as usize / 10 * 2).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            out.extend(chunk);
+            step += 1;
+            let x = (step as f32 / 80.0).min(1.0);
+            pace.store((1.0 + (1.0 / 0.9375 - 1.0) * x).to_bits(), Ordering::Relaxed);
+        }
+        let left = left(&out);
+        assert!(left.iter().all(|s| s.abs() < 0.52), "peak {}", left.iter().fold(0f32, |m, s| m.max(s.abs())));
+        for sec in 0..8 {
+            let w = &left[sec * RATE as usize..(sec + 1) * RATE as usize];
+            assert!((hz(w) - 440.0).abs() < 6.0, "second {sec}: {} Hz", hz(w));
+        }
+    }
+
+    #[test]
     fn slower_plays_lower() {
         let (t, _, _) = tempo(sine(440.0, 1.0), 0.5);
         let out: Vec<f32> = t.collect();

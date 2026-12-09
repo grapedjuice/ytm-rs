@@ -188,6 +188,11 @@ impl Session {
         self.cookie.split(';').find_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
     }
 
+    /// Whether the cookie header carries a first-party SAPISID cookie needed by music.youtube.com.
+    pub fn has_auth_cookie(&self) -> bool {
+        ["SAPISID", "__Secure-1PAPISID"].iter().any(|name| self.get(name).is_some())
+    }
+
     /// `SAPISIDHASH` authorization, as the web clients send it.
     fn authorization(&self, origin: &str) -> anyhow::Result<String> {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();

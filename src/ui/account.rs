@@ -129,13 +129,14 @@ pub(super) fn cookie_paste_box(
     submit || (enter && can_submit)
 }
 
-/// Strip an optional `Cookie:` header prefix copied from browser DevTools.
+/// Strip an optional `Cookie:` header prefix and line breaks copied from browser DevTools.
 pub(super) fn normalize_cookie_header(raw: &str) -> String {
-    let trimmed = raw.trim();
+    let cleaned: String = raw.chars().filter(|&c| c != '\r' && c != '\n').collect();
+    let trimmed = cleaned.trim().trim_matches('"').trim();
     if let Some((name, rest)) = trimmed.split_once(':')
         && name.trim().eq_ignore_ascii_case("cookie")
     {
-        return rest.trim().to_owned();
+        return rest.trim().trim_matches('"').trim().to_owned();
     }
     trimmed.to_owned()
 }

@@ -2148,7 +2148,15 @@ pub fn shelf_header(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: 
 /// [`shelf_header`] with a ⋮ at its end when `hide` is given, whose menu hides the section
 /// (sets `hide`).
 pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, hide: Option<&mut bool>) -> (bool, bool) {
+    shelf_header_action(ui, title, strap, strap_thumb, arrows, None, hide).0
+}
+
+/// [`shelf_header`] with a labelled action at its end, such as History on the Listen again
+/// shelf, and the ⋮ when `hide` is given. Returns the arrow clicks and whether the action
+/// was clicked.
+pub fn shelf_header_action(ui: &mut Ui, title: &str, strap: Option<&str>, strap_thumb: Option<&str>, arrows: Option<(bool, bool)>, action: Option<&str>, hide: Option<&mut bool>) -> ((bool, bool), bool) {
     let mut res = (false, false);
+    let mut clicked = false;
     let look = &crate::preset::active().app;
     ui.add_space(26.0);
     ui.horizontal(|ui| {
@@ -2158,9 +2166,13 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
             paint_remote(ui, url, r, 20.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
             ui.add_space(4.0);
         }
-        // The buttons' room (each 34 wide) is kept free, so a long title wraps before it.
+        // The buttons' room is kept free, so a long title wraps before it: 34 per icon
+        // button, plus the action pill's own width where there is one.
         let buttons = 2 * usize::from(arrows.is_some()) + usize::from(hide.is_some());
-        let room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        let mut room = buttons as f32 * (34.0 + ui.spacing().item_spacing.x);
+        if let Some(label) = action {
+            room += pill_width(ui, label, None) + ui.spacing().item_spacing.x;
+        }
         ui.vertical(|ui| {
             ui.set_max_width((ui.available_width() - room).max(40.0));
             if let Some(s) = strap {
@@ -2168,7 +2180,7 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
             }
             ui.label(egui::RichText::new(title).font(theme::weighted(look.heading_weight, look.heading_px)).extra_letter_spacing(look.heading_tracking_em * look.heading_px).color(theme::text()));
         });
-        if arrows.is_some() || hide.is_some() {
+        if arrows.is_some() || action.is_some() || hide.is_some() {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(hide) = hide {
                     // Keyed by the title, so a menu left open closes when a refreshed Home puts
@@ -2184,22 +2196,27 @@ pub fn shelf_header_menu(ui: &mut Ui, title: &str, strap: Option<&str>, strap_th
                         });
                     });
                 }
-                let Some((left, right)) = arrows else { return };
-                ui.scope(|ui| {
-                    if !left && !right {
-                        // They keep their room, or the page would shift as they come and go.
-                        ui.set_invisible();
-                    }
-                    let turn = crate::preset::active().app.controls.arrow_hover;
-                    let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
-                    res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
-                    res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
-                });
+                if let Some((left, right)) = arrows {
+                    ui.scope(|ui| {
+                        if !left && !right {
+                            // They keep their room, or the page would shift as they come and go.
+                            ui.set_invisible();
+                        }
+                        let turn = crate::preset::active().app.controls.arrow_hover;
+                        let mut arrow = |on, glyph, name: &str| ui.add_enabled_ui(on, |ui| icon_button_turning(ui, glyph, 18.0, name, false, turn)).inner.clicked();
+                        res.1 = arrow(right, icon::CHEVRON_RIGHT, &crate::tr!("ui-scroll-right", title = title));
+                        res.0 = arrow(left, icon::CHEVRON_LEFT, &crate::tr!("ui-scroll-left", title = title));
+                    });
+                }
+                // Left of the arrows, so they and the menu line up with every other shelf's.
+                if let Some(label) = action {
+                    clicked = pill(ui, label, None, false).clicked();
+                }
             });
         }
     });
     ui.add_space(12.0);
-    res
+    (res, clicked)
 }
 
 /// Aligned starts for complete viewport pages, with a full final page.

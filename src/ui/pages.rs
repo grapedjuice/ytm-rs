@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
-use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pill, shelf_arrows, shelf_header, track_row};
+use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
@@ -635,7 +635,11 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                     continue;
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
-                cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                if s.speed_dial {
+                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                } else {
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                }
             }
             ShelfKind::Songs { tracks, rows: n } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
@@ -686,6 +690,40 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
             arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
         }
     });
+}
+
+/// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
+/// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
+/// hides the section like any other Home shelf.
+#[allow(clippy::too_many_arguments)]
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], hide: Option<&mut bool>) {
+    let g = arrive::group(ui, id);
+    let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
+        shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
+    });
+    if history {
+        acts.push(Action::Go(Page::Library(LibTab::History)));
+    }
+    let nudge = r as i32 - l as i32;
+    h_scroll(ui, id, nudge, speed_dial_columns(cards.len()), CARD, 18.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (col, pair) in cards.chunks(2).enumerate() {
+            ui.vertical(|ui| {
+                ui.set_width(CARD);
+                ui.spacing_mut().item_spacing.y = 18.0;
+                for (row, c) in pair.iter().enumerate() {
+                    let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
+                    arrive::item(ui, g, 1 + col * 2 + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                }
+            });
+        }
+    });
+}
+
+/// The speed dial's columns: two cards each, the last alone when the cards are odd. The
+/// sideways scroll pages whole columns, so a page shows two full rows.
+fn speed_dial_columns(cards: usize) -> usize {
+    cards.div_ceil(2)
 }
 
 // ------------------------------------------------------------------ explore
@@ -5398,5 +5436,20 @@ mod eq_preset_tests {
         for (name, _) in &crate::audio::eq::PRESETS {
             assert!(super::eq_preset_message(name).is_some(), "{name}");
         }
+    }
+}
+
+#[cfg(test)]
+mod speed_dial_tests {
+    use super::speed_dial_columns;
+
+    /// Cards go two to a column, so the shelf pages by as many cards as two rows show.
+    #[test]
+    fn two_rows_page_by_whole_columns() {
+        // The account's shelf has 17 cards: nine columns, the last holding one.
+        assert_eq!(speed_dial_columns(17), 9);
+        assert_eq!(speed_dial_columns(16), 8);
+        assert_eq!(speed_dial_columns(1), 1);
+        assert_eq!(speed_dial_columns(0), 0);
     }
 }

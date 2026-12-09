@@ -100,8 +100,12 @@ pub(super) fn settings(app: &mut App, ui: &mut Ui) {
         toggle(ui, &mut settings.mini_on, tr!("visualizer-mini"));
     });
     if app.visualizer || settings.mini_on {
-        egui::CollapsingHeader::new(tr!("visualizer-customize")).id_salt("visualizer-customize")
-            .show(ui, |ui| customize(settings, ui, accent));
+        if super::pages::filtering() {
+            customize(settings, ui, accent);
+        } else {
+            egui::CollapsingHeader::new(tr!("visualizer-customize")).id_salt("visualizer-customize")
+                .show(ui, |ui| customize(settings, ui, accent));
+        }
     }
 }
 

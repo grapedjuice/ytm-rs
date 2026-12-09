@@ -3158,7 +3158,10 @@ fn run(
             glide = None;
         }
         let heard = glide.as_ref().is_none_or(|g| Instant::now() >= g.start);
-        status.mix_shown.store(status.mixing.load(Ordering::Relaxed) && heard, Ordering::Relaxed);
+        let shown = status.mixing.load(Ordering::Relaxed) && heard;
+        if status.mix_shown.swap(shown, Ordering::Relaxed) != shown {
+            log::debug!("audio: mixing {}", if shown { "heard: the seek bar glows" } else { "over" });
+        }
         // The swap reached (or no mix by the lyrics started after all): the next song is shown.
         if hold.as_ref().is_some_and(|(_, until, since)| until.map_or(since.elapsed() > Duration::from_secs(5), |u| Instant::now() >= u)) {
             hold = None;

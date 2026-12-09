@@ -1921,13 +1921,18 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, thick));
-    // Automix: the played part glows in its color while a mix is on.
+    // Automix: the played part glows in its color while a mix is on. On a layer of its own,
+    // past the bar's clip: along the bar's edge, half the glow would be cut off. The line goes
+    // on top again, the glow being drawn over where it is too.
     let glow = theme::anim_bool(ui.ctx(), "automix-glow", status.mixing(), 0.4);
     if glow > 0.0 && filled.width() > 0.0 {
-        let shadow = |blur: u8, a: f32| egui::epaint::Shadow { offset: [0, 0], blur, spread: 0, color: theme::with_alpha(progress_color, a * glow) }.as_shape(filled, egui::CornerRadius::same(progress_r as u8));
+        let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("automix-glow")));
+        let corners = egui::CornerRadius::same(progress_r as u8);
+        let shadow = |blur: u8, spread: u8, a: f32| egui::epaint::Shadow { offset: [0, 0], blur, spread, color: theme::with_alpha(progress_color, a * glow) }.as_shape(filled, corners);
         // A wide soft halo and a tighter bright one, as light around a lit line.
-        ui.painter().add(shadow(18, 0.55));
-        ui.painter().add(shadow(6, 0.9));
+        over.add(shadow(28, 2, 0.6));
+        over.add(shadow(10, 1, 0.95));
+        over.rect_filled(filled, progress_r, theme::lerp_color(progress_color, Color32::WHITE, 0.25 * glow));
     }
     if chrome.progress_gradient.len() >= 2 {
         // Stops along the whole bar, cut off at the position: four vertices a stop.

@@ -1,0 +1,270 @@
+//! Bars for Automix: where a song's downbeats fall, from the Beat This! model (run on the
+//! CPU, with no system libraries). The model files are fetched on first use, like Node.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use beat_this::{BeatThis, RtenRuntime, Runtime};
+use sha2::{Digest, Sha256};
+
+/// Which beat model: the small one is a tenth the size and a little less sure.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Size {
+    Small,
+    Large,
+}
+
+impl Size {
+    pub const ALL: [Size; 2] = [Size::Small, Size::Large];
+
+    fn beat_model(self) -> File {
+        match self {
+            Size::Small => File {
+                name: "beat_this_small.onnx",
+                url: "https://raw.githubusercontent.com/danigb/beat-this-rs/1ae768e78f1ad83b0ed3886241dc29ffde853c40/models/beat_this_small.onnx",
+                sha256: "a5f8d39d989f31859454ba27afe61c5317ca95e4d9373e6853e5361b8937172f",
+            },
+            Size::Large => File {
+                name: "beat_this.onnx",
+                url: "https://github.com/danigb/beat-this-rs/releases/download/model-large/beat_this.onnx",
+                sha256: "5f810debe53459b559127fb55bbad40035bb47cc567b20e501670f968c770f02",
+            },
+        }
+    }
+}
+
+struct File {
+    name: &'static str,
+    url: &'static str,
+    sha256: &'static str,
+}
+
+/// The log-mel front end, shared by both sizes.
+const MEL: File = File {
+    name: "mel_spectrogram.onnx",
+    url: "https://raw.githubusercontent.com/danigb/beat-this-rs/1ae768e78f1ad83b0ed3886241dc29ffde853c40/models/mel_spectrogram.onnx",
+    sha256: "fdd59e65c515331308e4c8841edf99972deca646bdf6197744c2a5b7755e3de9",
+};
+
+static LARGE: AtomicBool = AtomicBool::new(false);
+static FETCHING: AtomicBool = AtomicBool::new(false);
+type Tracker = BeatThis<<RtenRuntime as Runtime>::Model>;
+static TRACKER: Mutex<Option<(Size, Tracker)>> = Mutex::new(None);
+
+pub fn set_size(size: Size) {
+    LARGE.store(size == Size::Large, Ordering::Relaxed);
+}
+
+fn size() -> Size {
+    if LARGE.load(Ordering::Relaxed) { Size::Large } else { Size::Small }
+}
+
+fn path(data_dir: &Path, f: &File) -> PathBuf {
+    data_dir.join("beat-this").join(f.name)
+}
+
+/// Fetches the model files that aren't here yet, in the background. A failure is only
+/// logged: Automix goes on without bars, and the next change of setting tries again.
+pub fn fetch_later(http: &reqwest::Client, data_dir: &Path) {
+    let size = size();
+    let missing: Vec<File> = [MEL, size.beat_model()].into_iter().filter(|f| !path(data_dir, f).is_file()).collect();
+    if missing.is_empty() || FETCHING.swap(true, Ordering::SeqCst) {
+        return;
+    }
+    let (http, data_dir) = (http.clone(), data_dir.to_owned());
+    tokio::spawn(async move {
+        for f in &missing {
+            if let Err(e) = fetch(&http, &data_dir, f).await {
+                log::warn!("beat-this: couldn't fetch {}: {e:#}", f.name);
+                break;
+            }
+            log::info!("beat-this: {} ready", f.name);
+        }
+        FETCHING.store(false, Ordering::SeqCst);
+    });
+}
+
+async fn fetch(http: &reqwest::Client, data_dir: &Path, f: &File) -> anyhow::Result<()> {
+    // Slow connections included: the large model is 83 MB.
+    let bytes = http.get(f.url).timeout(Duration::from_secs(900)).send().await?.error_for_status()?.bytes().await?;
+    let got = format!("{:x}", Sha256::digest(&bytes));
+    anyhow::ensure!(got == f.sha256, "{}'s SHA-256 is {got}, not {}", f.name, f.sha256);
+    let dest = path(data_dir, f);
+    std::fs::create_dir_all(dest.parent().unwrap_or(data_dir))?;
+    let tmp = dest.with_extension("part");
+    std::fs::write(&tmp, &bytes)?;
+    std::fs::rename(&tmp, &dest)?;
+    Ok(())
+}
+
+/// A steady 4/4 grid: tempo, and where a downbeat falls (seconds into the audio analyzed).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Bars {
+    pub bpm: f64,
+    pub offset: f64,
+}
+
+/// Bars of `mono` (any rate), or `None` while the model files aren't here, or when too few
+/// beats are found. Takes seconds on a slow CPU: not for the audio thread.
+pub fn measure(data_dir: &Path, mono: &[f32], rate: u32) -> Option<Bars> {
+    let size = size();
+    let (mel, beat) = (path(data_dir, &MEL), path(data_dir, &size.beat_model()));
+    if !mel.is_file() || !beat.is_file() {
+        return None;
+    }
+    let mut slot = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
+    if slot.as_ref().is_none_or(|(s, _)| *s != size) {
+        *slot = match BeatThis::new(&RtenRuntime, &mel, &beat) {
+            Ok(t) => Some((size, t)),
+            Err(e) => {
+                log::warn!("beat-this: couldn't load the model: {e:#}");
+                return None;
+            }
+        };
+    }
+    let found = slot.as_mut()?.1.analyze_audio(mono, rate);
+    match found {
+        Ok(a) => {
+            let (beats, downs): (Vec<f64>, Vec<f64>) = (a.beats.iter().map(|&t| f64::from(t)).collect(), a.downbeats.iter().map(|&t| f64::from(t)).collect());
+            fit_grid(&beats, &downs)
+        }
+        Err(e) => {
+            log::warn!("beat-this: {e:#}");
+            None
+        }
+    }
+}
+
+/// A constant-tempo grid through `beats` (least squares), a downbeat at its `offset`.
+/// Assumes a steady tempo, as produced music has.
+pub fn fit_grid(beats: &[f64], downbeats: &[f64]) -> Option<Bars> {
+    if beats.len() < 8 {
+        return None;
+    }
+    // The period from the median 16-beat span: single intervals are quantized to 20 ms frames.
+    let n = 16.min(beats.len() - 1);
+    let mut spans: Vec<f64> = (n..beats.len()).map(|i| (beats[i] - beats[i - n]) / n as f64).collect();
+    spans.sort_by(f64::total_cmp);
+    let p0 = spans[spans.len() / 2];
+    // Number the beats by stepping from the last accepted one (2+ steps are skipped beats or a
+    // breakdown); a beat off the grid, like a detected off-beat, is dropped so it can't shift
+    // the count of every later one.
+    let number = |start: usize| {
+        let (mut k, mut t) = (vec![0.0f64], vec![beats[start]]);
+        for &b in &beats[start + 1..] {
+            let x = (b - t[t.len() - 1]) / p0;
+            let step = x.round();
+            if step == 0.0 || (x - step).abs() > 0.25 {
+                continue;
+            }
+            k.push(k[k.len() - 1] + step);
+            t.push(b);
+        }
+        (k, t)
+    };
+    // A few starting beats, in case the first is itself off the grid.
+    let (k, t) = (0..3.min(beats.len())).map(number).reduce(|a, b| if b.0.len() > a.0.len() { b } else { a })?;
+    let len = k.len() as f64;
+    let (mk, mt) = (k.iter().sum::<f64>() / len, t.iter().sum::<f64>() / len);
+    let (mut sxy, mut sxx) = (0.0, 0.0);
+    for (k, t) in k.iter().zip(&t) {
+        sxy += (k - mk) * (t - mt);
+        sxx += (k - mk).powi(2);
+    }
+    let period = sxy / sxx;
+    if !period.is_finite() || period <= 0.0 {
+        return None;
+    }
+    let a = mt - period * mk;
+    let first = downbeats.first().copied().unwrap_or(beats[0]);
+    Some(Bars { bpm: 60.0 / period, offset: (a + period * ((first - a) / period).round()).max(0.0) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_grid_through_gaps_half_frames_and_off_beats() {
+        let (period, first) = (60.0 / 128.0, 0.37);
+        let mut seed = 12345u32;
+        let mut rand = || {
+            seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+            f64::from(seed >> 8) / f64::from(1u32 << 24)
+        };
+        let mut beats = vec![];
+        let mut k = 0;
+        while first + f64::from(k) * period < 240.0 {
+            let skip = k == 7 || k == 200 || (300..332).contains(&k); // missed beats, an 8-bar breakdown
+            if !skip {
+                let frame = (first + f64::from(k) * period) * 50.0 + (rand() - 0.5) * 0.6;
+                beats.push(if k % 5 == 0 { (frame * 2.0).round() / 2.0 } else { frame.round() } / 50.0);
+            }
+            k += 1;
+        }
+        let downbeat = beats[0];
+        // Spurious off-beats, one before the first real beat.
+        beats.extend([first - 0.5 * period, first + 100.5 * period]);
+        beats.sort_by(f64::total_cmp);
+        let g = fit_grid(&beats, &[downbeat]).unwrap();
+        assert!((g.bpm - 128.0).abs() < 0.01, "bpm {}", g.bpm);
+        assert!((g.offset - first).abs() < 0.01, "offset {}", g.offset);
+    }
+
+    #[test]
+    fn too_few_beats_make_no_grid() {
+        assert_eq!(fit_grid(&[0.0, 0.5, 1.0], &[]), None);
+    }
+
+    #[test]
+    fn the_offset_is_the_grid_beat_nearest_the_first_downbeat() {
+        let beats: Vec<f64> = (0..40).map(|k| 1.0 + f64::from(k) * 0.5).collect();
+        let g = fit_grid(&beats, &[3.02]).unwrap();
+        assert!((g.bpm - 120.0).abs() < 1e-6 && (g.offset - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn the_files_are_named_and_hashed() {
+        for f in [MEL, Size::Small.beat_model(), Size::Large.beat_model()] {
+            assert!(f.url.ends_with(f.name) && f.sha256.len() == 64, "{}", f.name);
+        }
+    }
+
+    /// Needs the model files fetched: `YTM_BEAT_DIR` is a data dir with `beat-this/` in it.
+    #[test]
+    #[ignore = "needs the model files"]
+    fn the_model_finds_the_bars_of_a_drum_loop() {
+        let dir = PathBuf::from(std::env::var("YTM_BEAT_DIR").expect("YTM_BEAT_DIR"));
+        let rate = 22050u32;
+        let (bpm, first) = (120.0f64, 0.8f64);
+        let mut x = vec![0.0f32; rate as usize * 60];
+        let mut hit = |at: f64, hz: f64, len: f64, gain: f32| {
+            for i in 0..(len * f64::from(rate)) as usize {
+                let j = (at * f64::from(rate)) as usize + i;
+                let t = i as f64 / f64::from(rate);
+                if let Some(s) = x.get_mut(j) {
+                    *s += gain * ((t * hz * std::f64::consts::TAU).sin() * (-t * 30.0).exp()) as f32;
+                }
+            }
+        };
+        for k in 0..110 {
+            let at = first + f64::from(k) * 60.0 / bpm;
+            hit(at, if k % 4 == 0 { 55.0 } else { 70.0 }, 0.25, if k % 4 == 0 { 1.0 } else { 0.6 }); // kick, loudest on the one
+            if k % 2 == 1 {
+                hit(at, 220.0, 0.15, 0.5);
+            }
+        }
+        for size in Size::ALL {
+            set_size(size);
+            let t = std::time::Instant::now();
+            let g = measure(&dir, &x, rate).expect("a grid");
+            eprintln!("{size:?}: {g:?} in {:?}", t.elapsed());
+            assert!((g.bpm - bpm).abs() < 0.5, "{size:?} bpm {}", g.bpm);
+            let bar = 240.0 / bpm;
+            let off = (g.offset - first).rem_euclid(bar);
+            assert!(off.min(bar - off) < 0.05, "{size:?} offset {}", g.offset);
+        }
+    }
+}

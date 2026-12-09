@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::audio::AudioCmd;
+use crate::audio::downbeat::Size;
 use crate::backend::{self, Req};
 use crate::link::Link;
 use crate::lyrics::Lyrics;
@@ -694,6 +695,10 @@ impl App {
         }
         self.audio.set_crossfade(if self.crossfade { self.fade_secs() } else { 0 });
         self.audio.set_automix(self.crossfade && self.automix);
+        if self.crossfade && self.automix {
+            crate::audio::downbeat::set_size(if self.automix_large_model { Size::Large } else { Size::Small });
+            crate::audio::downbeat::fetch_later(&self.backend.http(), self.backend.data_dir());
+        }
     }
 
     /// How long songs overlap, at most, with `crossfade` on: Automix's, or the crossfade's own.

@@ -592,3 +592,7 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+settings-automix-model = Beat model
+settings-automix-model-desc = What Automix uses to find the bars of a song. The small one is about 10 MB and the large one about 83 MB, a little more sure of itself. Downloaded the first time it's needed.
+settings-automix-model-small = Small (10 MB)
+settings-automix-model-large = Large (83 MB)

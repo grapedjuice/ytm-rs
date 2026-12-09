@@ -11,6 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
+use crate::audio::downbeat::Size;
 use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
@@ -2580,6 +2581,24 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 app.set_crossfade();
             }
         });
+        if app.automix {
+            divider(ui);
+            setting_row(ui, tr!("settings-automix-model"), Some(tr!("settings-automix-model-desc")), |ui| {
+                let label = |s: Size| if s == Size::Large { tr!("settings-automix-model-large") } else { tr!("settings-automix-model-small") };
+                let now = if app.automix_large_model { Size::Large } else { Size::Small };
+                let btn = dropdown_button(ui, label(now), 160.0, tr!("settings-automix-model"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for s in Size::ALL {
+                        if option_row(ui, label(s), s == now).clicked() {
+                            app.automix_large_model = s == Size::Large;
+                            app.set_crossfade();
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
         divider(ui);
         setting_row(ui, tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), |ui| {
             if toggle(ui, &mut app.skip_silence, tr!("settings-skip-silence")).changed() {

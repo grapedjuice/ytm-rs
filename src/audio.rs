@@ -18,6 +18,9 @@ use crate::stream::{self, Shared};
 pub use crate::stream::TrackDecoder;
 
 pub mod beat;
+// Not played yet: Automix will place its mixes by these bars in a following change.
+#[allow(dead_code)]
+pub mod downbeat;
 pub mod eq;
 pub mod limiter;
 // Not played yet: the mixer will take its picks in a following change.

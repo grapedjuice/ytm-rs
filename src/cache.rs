@@ -13,6 +13,8 @@ const DIRS: &[&str] = &[
     "translations",
     // Lyrics fetched for songs, kept so a replay or restart doesn't ask again.
     "lyrics_cache",
+    // Beat and timbre analyses of songs for the endless remix.
+    "remix_cache",
     // The browser profile the lyrics check runs in (its token, `lyrics_jwt`, stays).
     "webview-lyrics",
     // Downloaded updates: an installer, an unpacked build, the last install's log.

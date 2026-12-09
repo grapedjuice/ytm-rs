@@ -1056,9 +1056,10 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     let bar = Rect::from_min_max(pos2(vol_x - 16.0 * s, vol_top), pos2(vol_x + 16.0 * s, mute_at.y - 22.0 * s));
     // A glyph's disc, `px` across: what `cover_glyph` answers on.
     let disc = |px: f32| px + 22.0;
-    // Spread no wider than a disc's chord at the row.
-    let gap = (66.0 * s).min(half_w(row_y, disc(20.0 * s) / 2.0 + 4.0) / 2.0);
-    let row = Rect::from_center_size(pos2(c.x, row_y), vec2(gap * 4.0, 0.0)).expand(disc(36.0 * s) / 2.0 + 4.0);
+    // Spread no wider than a disc's chord at the row: one more control than before, so the
+    // row reaches one gap further right and its middle shifts with it.
+    let gap = (66.0 * s).min(half_w(row_y, disc(20.0 * s) / 2.0 + 4.0) / 3.0);
+    let row = Rect::from_center_size(pos2(c.x + gap * 0.5, row_y), vec2(gap * 5.0, 0.0)).expand(disc(36.0 * s) / 2.0 + 4.0);
     let vol_id = ui.scope_id().with("np-cover-volume");
 
     // Up while the pointer moves over the cover, and while it's on a control, dragging the
@@ -1157,6 +1158,12 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     if rep_on {
         ui.painter().circle_filled(at(2.0) + vec2(0.0, 19.0 * s), 2.0, Color32::WHITE);
     }
+    if cover_lucide(ui, at(3.0), super::vector::INFINITY, 20.0 * s, "infinite", crate::tr!("ui-infinite"), app.infinite, app.remix_busy()).clicked() {
+        app.toggle_infinite();
+    }
+    if app.infinite {
+        ui.painter().circle_filled(at(3.0) + vec2(0.0, 19.0 * s), 2.0, Color32::WHITE);
+    }
 
     // The volume: a slim bar that widens inwards under the pointer, its outer edge staying
     // put, filled from the bottom.
@@ -1208,6 +1215,27 @@ fn cover_glyph(ui: &Ui, c: egui::Pos2, glyph: char, px: f32, key: &str, name: &s
     let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 + 0.08 * h };
     let a = if on { 1.0 } else { 0.6 + 0.4 * h };
     widgets::icon_at(ui, c, glyph, px * press, theme::with_alpha(Color32::WHITE, a));
+    resp
+}
+
+/// `cover_glyph` for a Lucide path the icon font hasn't got; `busy` adds a turning arc.
+#[allow(clippy::too_many_arguments)]
+fn cover_lucide(ui: &Ui, c: egui::Pos2, d: &'static str, px: f32, key: &str, name: &str, on: bool, busy: bool) -> egui::Response {
+    let side = px + 22.0;
+    let rect = Rect::from_center_size(c, Vec2::splat(side));
+    let resp = named(ui.interact(rect, ui.scope_id().with(("np-cover-player", key)), Sense::click()), name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    if h > 0.0 {
+        ui.painter().circle_filled(c, side / 2.0, theme::with_alpha(Color32::WHITE, 0.14 * h));
+    }
+    widgets::focus_ring(ui, &resp, rect, side / 2.0);
+    let press = if resp.is_pointer_button_down_on() { 0.9 } else { 1.0 + 0.08 * h };
+    let a = if on { 1.0 } else { 0.6 + 0.4 * h };
+    let color = theme::with_alpha(Color32::WHITE, a);
+    super::vector::lucide(ui, d, c, px * press, color);
+    if busy {
+        widgets::spinner_at(ui, c, side / 2.0 - 2.0, color);
+    }
     resp
 }
 

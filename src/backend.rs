@@ -117,6 +117,9 @@ pub enum Req {
     /// `song`: the song version already playing for the music video `video_id` (picked up
     /// mid-song): played without a lookup, and the video if it won't.
     Play { video_id: String, generation: u64, at: std::time::Duration, report: bool, song_of: Option<Track>, song: Option<Box<Track>> },
+    /// Decode and analyze the playing song for the endless remix. `duration_ms` is the
+    /// track's own length, so a long one is refused before it is decoded.
+    Remix { video_id: String, generation: u64, duration_ms: u64 },
     /// A video's stream, for showing it: the tallest at most `max_height`.
     VideoStream { video_id: String, max_height: u32 },
     /// A song's music video, for Now playing's Song/Video switch.
@@ -201,6 +204,7 @@ impl Req {
             Req::Link { .. } => crate::tr!("link-open"),
             Req::PlayCollection { .. } => crate::tr!("settings-playback"),
             Req::Play { .. } => crate::tr!("settings-playback"),
+            Req::Remix { .. } => crate::tr!("ui-infinite"),
             Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } => crate::tr!("settings-playback"),
             Req::VideoStream { .. } | Req::MusicVideo(_) => crate::tr!("ui-video"),
             Req::Canvas(_) => crate::tr!("settings-animated-covers"),
@@ -229,7 +233,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::Remix { .. })
     }
 }
 
@@ -613,6 +617,8 @@ pub enum Resp {
     /// Play `generation` is the song version of the music video that was asked for
     /// (`None`: that song wouldn't start, and the music video plays after all).
     PlayingAs { generation: u64, listed: String, song: Option<Track> },
+    /// The endless remix's analysis and PCM for `video_id`, or why it couldn't be made.
+    Remix { generation: u64, video_id: String, data: Option<Arc<crate::infinite::RemixData>>, error: Option<String> },
     /// A staged gapless track resolved to its song version before transitioning.
     StagedSong { generation: u64, listed: String, song: Track },
     /// The song `song`'s music video (`None`: it has none, or none was sure).
@@ -1155,6 +1161,8 @@ pub struct Backend {
     /// The stream most recently started, kept so a replay of a fully downloaded song
     /// (repeat one, restart) doesn't download it again.
     current: StreamSlot,
+    /// Analyses of songs for the endless remix, kept between runs.
+    remix_cache: crate::infinite::Cache,
     jsc: Arc<jsc::Solver>,
     /// Whether the signed-in account has Premium; checked once per sign-in. A failed
     /// check is retried no sooner than `PREMIUM_RETRY` later.
@@ -1199,12 +1207,13 @@ impl Backend {
         let translate = Arc::new(crate::translate::Client::new(http, &data_dir));
         let jsc = Arc::new(jsc::Solver::new(&data_dir));
         let api = Arc::new(ytmapi::Api::new(&data_dir));
+        let remix_cache = crate::infinite::Cache::new(data_dir.join("remix_cache"));
         if crate::proxy::needs_relay()
             && let Err(e) = rt.block_on(crate::proxy::start_relay())
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), remix_cache, data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -1732,6 +1741,31 @@ impl Backend {
                         Resp::PlayError { generation, msg, offer_backup_at: None }
                     }
                 },
+                Req::Remix { video_id, generation, duration_ms } => {
+                    if duration_ms > crate::infinite::MAX_MS {
+                        Resp::Remix { generation, video_id, data: None, error: Some(crate::tr!("status-infinite-too-long").to_owned()) }
+                    } else {
+                        let shared = self.current.lock().unwrap().as_ref().filter(|(id, _)| id.as_str() == video_id.as_str()).map(|(_, s)| s.clone());
+                        match shared {
+                            Some(shared) => {
+                                let (cache, id) = (self.remix_cache.clone(), video_id.clone());
+                                match tokio::task::spawn_blocking(move || crate::infinite::build(shared, &cache, &id)).await {
+                                    Ok(Ok(data)) => Resp::Remix { generation, video_id, data: Some(Arc::new(data)), error: None },
+                                    Ok(Err(e)) => {
+                                        log::warn!("remix {video_id}: {e:#}");
+                                        let error = if e.to_string() == "too long" { crate::tr!("status-infinite-too-long").to_owned() } else { crate::tr!("status-infinite-failed").to_owned() };
+                                        Resp::Remix { generation, video_id, data: None, error: Some(error) }
+                                    }
+                                    Err(e) => {
+                                        log::warn!("remix {video_id}: {e}");
+                                        Resp::Remix { generation, video_id, data: None, error: Some(crate::tr!("status-infinite-failed").to_owned()) }
+                                    }
+                                }
+                            }
+                            None => Resp::Remix { generation, video_id, data: None, error: Some(crate::tr!("status-infinite-failed").to_owned()) },
+                        }
+                    }
+                }
                 Req::VideoStream { video_id, max_height } => {
                     let found = async { innertube::video_stream(&self.http(), &video_id, &api.visitor_data(false).await?, max_height.into()).await }.await;
                     if let Err(e) = &found {

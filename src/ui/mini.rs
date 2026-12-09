@@ -1918,6 +1918,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(c, Vec2::splat(size + 16.0))));
         widgets::icon_button(&mut child, glyph, size, name, active).clicked()
     };
+    let button_lucide = |ui: &mut Ui, c: Pos2, d: &'static str, size: f32, name: &str, active: bool, busy: bool| -> bool {
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(Rect::from_center_size(c, Vec2::splat(size + 16.0))));
+        widgets::lucide_button(&mut child, d, size, name, active, busy).clicked()
+    };
 
     // In lyrics mode the card can be just the lyrics: its top bar and player controls
     // slide away until the pointer comes back, and a moment after it leaves.
@@ -2139,7 +2143,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
 
     card_seek(app, ui, Rect::from_min_max(pos2(l, top + 146.0), pos2(rt, top + 146.0)), track.as_ref());
 
-    // Shuffle, previous, play, next, repeat.
+    // Shuffle, previous, play, next, infinite, repeat.
     let cy = top + 192.0;
     let cx = cr.center().x;
     let spos = pos2(cx - 104.0, cy);
@@ -2149,10 +2153,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     if app.queue.shuffled() {
         ui.painter().circle_filled(spos + vec2(0.0, 15.0), 2.0, app.accent_color());
     }
-    if button(ui, pos2(cx - 54.0, cy), icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false) && enabled {
+    if button(ui, pos2(cx - 48.0, cy), icon::SKIP_BACK, 20.0, crate::tr!("ui-previous"), false) && enabled {
         app.prev();
     }
-    if button(ui, pos2(cx + 54.0, cy), icon::SKIP_FORWARD, 20.0, crate::tr!("ui-next"), false) && enabled {
+    if button(ui, pos2(cx + 48.0, cy), icon::SKIP_FORWARD, 20.0, crate::tr!("ui-next"), false) && enabled {
         app.next();
     }
     use super::Repeat;
@@ -2161,7 +2165,14 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         Repeat::All => (icon::REPEAT, true),
         Repeat::One => (icon::REPEAT_1, true),
     };
-    let rpos = pos2(cx + 104.0, cy);
+    let ipos = pos2(cx + 84.0, cy);
+    if button_lucide(ui, ipos, super::vector::INFINITY, 16.0, crate::tr!("ui-infinite"), app.infinite, app.remix_busy()) {
+        app.toggle_infinite();
+    }
+    if app.infinite {
+        ui.painter().circle_filled(ipos + vec2(0.0, 15.0), 2.0, app.accent_color());
+    }
+    let rpos = pos2(cx + 116.0, cy);
     if button(ui, rpos, rep_icon, 16.0, crate::tr!("ui-repeat"), rep_on) {
         app.queue.repeat = app.queue.repeat.next();
     }

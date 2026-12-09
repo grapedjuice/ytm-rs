@@ -21,6 +21,10 @@ airplay-clock-ports-linux = its clock comes on UDP ports 319 and 320, which Linu
 airplay-failed = something went wrong
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = Lost the AirPlay speaker
+# The endless remix couldn't be made for a song.
+status-infinite-too-long = Too long for the infinite jukebox (over 12 minutes)
+status-infinite-failed = Couldn't prepare the infinite jukebox for this song
+
 # Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
 cast-refused = it won't start playing (if it's in a stereo pair or group, pick that instead)
 cast-unreachable = it couldn't reach this computer (a firewall may be blocking it)

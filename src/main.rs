@@ -29,6 +29,7 @@ mod downloads;
 mod hotkeys;
 mod images;
 mod jam;
+mod infinite;
 mod innertube;
 mod jsc;
 mod lastfm;

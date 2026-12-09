@@ -36,6 +36,11 @@ pub enum AudioCmd {
     GaplessStarted(u64),
     /// A decoder positioned at `at`, replacing the current one; only the latest seek's lands.
     Replace { generation: u64, seek: u64, decoder: TrackDecoder, at: Duration, seekable: bool },
+    /// The endless remix of generation `generation` takes over at `at`, carrying on
+    /// instead of ending.
+    StartRemix { generation: u64, data: Arc<crate::infinite::RemixData>, at: Duration },
+    /// Back to the song itself at `at` (the remix was turned off).
+    EndRemix { generation: u64, at: Duration },
     Pause,
     Resume,
     Stop,
@@ -220,6 +225,11 @@ impl AudioStatus {
     /// going until the engine gets to the new one.
     pub fn started(&self, generation: u64) -> bool {
         self.started_gen.load(Ordering::Acquire) == generation && self.playing.load(Ordering::Relaxed)
+    }
+
+    /// The generation the engine last started, playing or paused.
+    pub fn started_gen(&self) -> u64 {
+        self.started_gen.load(Ordering::Acquire)
     }
 
     /// The length the song asked for as `generation` has by its stream, once started.
@@ -1479,8 +1489,17 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
 
 /// Where the playing song is as heard on the Chromecast speaker that has the mixer, if one
 /// does: the decoder runs a burst ahead, which the output taking over shouldn't skip.
-fn left_cast(output: &Output, status: &AudioStatus, song_ms: &AtomicU64, from: Duration, current: u64) -> Option<Duration> {
-    (output.casting() && current != 0).then(|| status.heard_position(Duration::from_millis(song_ms.load(Ordering::Relaxed)), from))
+fn left_cast(output: &Output, status: &AudioStatus, decoded: Duration, from: Duration, current: u64) -> Option<Duration> {
+    (output.casting() && current != 0).then(|| status.heard_position(decoded, from))
+}
+
+/// Where playback is: the remix's own position while it is endless (a branch moves it),
+/// else the song's clock.
+fn clock_pos(endless: &Option<Arc<AtomicU64>>, song_ms: &Arc<AtomicU64>) -> Duration {
+    match endless {
+        Some(p) => Duration::from_millis(p.load(Ordering::Relaxed)),
+        None => Duration::from_millis(song_ms.load(Ordering::Relaxed)),
+    }
 }
 
 /// The sound card picked, if one is.
@@ -1937,6 +1956,42 @@ fn run(
     let mut seek_seq: u64 = 0;
     let seek_job: Arc<std::sync::Mutex<Option<SeekJob>>> = Default::default();
     let seek_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    // One seek builder at a time, always for the latest seek: a burst of seeks (a jam
+    // catching up) mustn't pile up threads waiting on the download. The remix's end uses
+    // it too, to build a normal decoder over the same stream again.
+    let start_seek_job = {
+        let (job, busy, tx, events) = (seek_job, seek_busy.clone(), tx.clone(), events.clone());
+        move |j: SeekJob| {
+            *job.lock().unwrap() = Some(j);
+            if !busy.swap(true, Ordering::AcqRel) {
+                let (job, busy, tx, events) = (job.clone(), busy.clone(), tx.clone(), events.clone());
+                std::thread::spawn(move || {
+                    loop {
+                        let next = job.lock().unwrap().take();
+                        match next {
+                            Some(j) => build_seek(j, &job, &tx, &events),
+                            None => {
+                                busy.store(false, Ordering::Release);
+                                // A seek that came in just now finds `busy` already false, or is taken here.
+                                if job.lock().unwrap().is_none() || busy.swap(true, Ordering::AcqRel) {
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+        }
+    };
+    // The endless remix is playing: the song goes on, and its own position is the one to
+    // show (a branch moves it).
+    let mut endless = false;
+    let mut endless_pos: Option<Arc<AtomicU64>> = None;
+    // The song's PCM and analysis, for a fresh remix source at a seek the device can't
+    // take in place.
+    let mut endless_data: Option<Arc<crate::infinite::RemixData>> = None;
+    // The remix was turned off: it plays on until the song's own decoder replaces it.
+    let mut ending_remix = false;
     // Dev hook: YTM_DEVICE_LOST=<secs> acts as if the output device disconnected that
     // long into the first song (the error callback firing for a device that's gone).
     let mut dev_lost = std::env::var("YTM_DEVICE_LOST").ok().and_then(|v| v.parse::<f32>().ok()).map(Duration::from_secs_f32);
@@ -2050,6 +2105,10 @@ fn run(
                     old.cancel();
                 }
                 current = generation;
+                endless = false;
+                endless_pos = None;
+                ending_remix = false;
+                endless_data = None;
                 seekable = !at.is_zero();
                 // A new slot: a seek still being built for the last song keeps the old one.
                 prepared_seek = start_prepared_seek(&s, seekable);
@@ -2139,6 +2198,10 @@ fn run(
                 }
                 log::debug!("audio: seek to {at:?} via new decoder (seekable: {s})");
                 seekable = s;
+                endless = false;
+                endless_pos = None;
+                ending_remix = false;
+                endless_data = None;
                 // The next song may have started behind this one meanwhile: it goes with it.
                 if let Some(q) = &queued {
                     q.fade_out.store(SEEK_FADE_MS, Ordering::Relaxed);
@@ -2160,6 +2223,59 @@ fn run(
                 put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
                 // Paused, nothing else tells the UI (and the system media controls) where it is now.
                 status.set_position(at.as_millis() as u64);
+                wake();
+            }
+            Ok(AudioCmd::StartRemix { generation, data, at }) => {
+                if generation != current {
+                    log::debug!("audio: dropping stale remix generation {generation}");
+                    continue;
+                }
+                log::debug!("audio: endless remix from {at:?} (generation {generation})");
+                // A seek built for the normal decoder mustn't land on the remix.
+                seek_seq += 1;
+                clear_queued(&mut queued, &mut prepare_sent, true);
+                endless = true;
+                ending_remix = false;
+                let source = crate::infinite::RemixSource::new(data.clone(), at);
+                endless_pos = Some(source.position());
+                endless_data = Some(data);
+                position_start = at;
+                song_ms = Arc::new(AtomicU64::new(at.as_millis() as u64));
+                let song = tempo::Tempo::new(source, status.speed.clone(), at, song_ms.clone());
+                let heard = output.pulled();
+                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
+                // Its own seek jumps to the branch nearest where the listener asked.
+                seekable = true;
+                ending_sent = false;
+                prepare_sent = false;
+                quiet_from = None;
+                tail = None;
+                status.set_position(at.as_millis() as u64);
+                status.playing.store(!player.is_paused(), Ordering::Relaxed);
+                wake();
+            }
+            Ok(AudioCmd::EndRemix { generation, at }) => {
+                if generation != current {
+                    continue;
+                }
+                log::debug!("audio: endless remix off, back to the song at {at:?}");
+                seek_seq += 1;
+                status.set_position(at.as_millis() as u64);
+                // The song's own decoder, at the place the remix had reached. The remix plays
+                // on meanwhile, and `Replace` ends it: no gap, and no crossfade into a next
+                // song before the song itself is back.
+                match shared.clone() {
+                    Some(s) => {
+                        ending_remix = true;
+                        start_seek_job(SeekJob { shared: s, prepared: prepared_seek.clone(), pos: at, live: None, generation: current, seek: seek_seq });
+                    }
+                    None => {
+                        endless = false;
+                        endless_pos = None;
+                        ending_remix = false;
+                        endless_data = None;
+                    }
+                }
                 wake();
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
@@ -2250,6 +2366,10 @@ fn run(
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
                 fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro });
                 current = 0;
+                endless = false;
+                endless_pos = None;
+                ending_remix = false;
+                endless_data = None;
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
@@ -2293,6 +2413,10 @@ fn run(
                     fading.clear();
                 }
                 current = 0;
+                endless = false;
+                endless_pos = None;
+                ending_remix = false;
+                endless_data = None;
                 prepared_seek = Prepared::default();
                 // Also stops a seek still waiting on this download.
                 if let Some(old) = shared.take() {
@@ -2338,7 +2462,36 @@ fn run(
                 // device to take the seek, a new decoder (below) instead. Likewise for a
                 // podcast feed's file not all in memory: its seek reads at the new spot,
                 // which would wait on the download inside the device's callback.
-                let in_place = seekable && shared.as_ref().is_none_or(|s| !s.feed || s.is_complete());
+                // The remix is in memory: it seeks at once, whatever the stream is doing.
+                let remix = endless && !ending_remix;
+                if remix && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
+                    log::debug!("audio: seek to {pos:?} in place");
+                    position_start = pos;
+                    status.set_position(pos.as_millis() as u64);
+                    wake();
+                    continue;
+                }
+                // A device that can't take a seek in place gets a fresh remix source at
+                // the spot: no download to wait on. (Turned off, the song's own decoder
+                // below lands instead, and `Replace` ends the remix.)
+                if remix
+                    && let Some(data) = endless_data.clone()
+                {
+                    let source = crate::infinite::RemixSource::new(data, pos);
+                    endless_pos = Some(source.position());
+                    position_start = pos;
+                    song_ms = Arc::new(AtomicU64::new(pos.as_millis() as u64));
+                    let song = tempo::Tempo::new(source, status.speed.clone(), pos, song_ms.clone());
+                    let heard = output.pulled();
+                    put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
+                    seekable = true;
+                    status.set_position(pos.as_millis() as u64);
+                    wake();
+                    continue;
+                }
+                // While the remix is being turned off, the song's own decoder must land:
+                // seeking the remix in place would drop that `Replace` (a newer seek).
+                let in_place = !ending_remix && seekable && shared.as_ref().is_none_or(|s| !s.feed || s.is_complete());
                 if in_place && output.pulled() && !output.casting() && player.try_seek(pos).is_ok() {
                     log::debug!("audio: seek to {pos:?} in place");
                     position_start = pos;
@@ -2351,27 +2504,7 @@ fn run(
                 // header, so it may wait for the download) and swap it in. Back to the
                 // start, a fresh non-seekable decoder is enough and opens at once.
                 if let Some(s) = shared.clone() {
-                    // One builder at a time, always for the latest seek: a burst of seeks
-                    // (a jam catching up) mustn't pile up threads waiting on the download.
-                    *seek_job.lock().unwrap() = Some(SeekJob { shared: s, prepared: prepared_seek.clone(), pos, live, generation: current, seek: seek_seq });
-                    if !seek_busy.swap(true, Ordering::AcqRel) {
-                        let (job, busy, tx, events) = (seek_job.clone(), seek_busy.clone(), tx.clone(), events.clone());
-                        std::thread::spawn(move || {
-                            loop {
-                                let next = job.lock().unwrap().take();
-                                match next {
-                                    Some(j) => build_seek(j, &job, &tx, &events),
-                                    None => {
-                                        busy.store(false, Ordering::Release);
-                                        // A seek that came in just now finds `busy` already false, or is taken here.
-                                        if job.lock().unwrap().is_none() || busy.swap(true, Ordering::AcqRel) {
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }
+                    start_seek_job(SeekJob { shared: s, prepared: prepared_seek.clone(), pos, live, generation: current, seek: seek_seq });
                 }
             }
             // Failing here is `Start`'s to report. Opened while idle, the device gets the
@@ -2397,7 +2530,7 @@ fn run(
                     output.notice = Some(reason.to_owned());
                     *status.remote.lock().unwrap() = RemoteState::Failed(reason.to_owned());
                 }
-                let heard = left_cast(&output, &status, &song_ms, position_start, current);
+                let heard = left_cast(&output, &status, clock_pos(&endless_pos, &song_ms), if endless { Duration::ZERO } else { position_start }, current);
                 output.open(tx.clone(), &status);
                 if let Some(at) = heard {
                     let _ = tx.send(AudioCmd::Seek(at));
@@ -2436,7 +2569,7 @@ fn run(
                 }
                 // A device let go while idle opens again with the next song.
                 if (output.is_open() || idle_since.is_none()) && (!output.is_open() || output.default_changed()) {
-                    let heard = left_cast(&output, &status, &song_ms, position_start, current);
+                    let heard = left_cast(&output, &status, clock_pos(&endless_pos, &song_ms), if endless { Duration::ZERO } else { position_start }, current);
                     output.open(tx.clone(), &status);
                     if let Some(at) = heard.filter(|_| !output.casting()) {
                         let _ = tx.send(AudioCmd::Seek(at));
@@ -2595,8 +2728,14 @@ fn run(
             }
         }
         if current != 0 {
-            let pos = song_pos(&song_ms);
-            let published = if status.cast_clock.load(Ordering::Relaxed) {
+            // A remix's own position: a branch moves it, so the song's clock doesn't count.
+            let pos = match &endless_pos {
+                Some(p) => Duration::from_millis(p.load(Ordering::Relaxed)),
+                None => song_pos(&song_ms),
+            };
+            let published = if endless_pos.is_some() {
+                pos
+            } else if status.cast_clock.load(Ordering::Relaxed) {
                 rewind.unwrap_or_else(|| status.heard_position(pos, position_start))
             } else {
                 pos
@@ -2613,7 +2752,8 @@ fn run(
             // Where its music ends is looked for a while before, once it's all here: a
             // second decoder then never waits on (or steers) the download. (Long mixes,
             // never kept whole, end as before.)
-            if fades
+            if !endless
+                && fades
                 && tail.is_none()
                 && let (Some(d), Some(s)) = (length, &shared)
                 && pos + TAIL * 2 >= d
@@ -2629,7 +2769,8 @@ fn run(
                     }
                 });
             }
-            if !ending_sent
+            if !endless
+                && !ending_sent
                 && fades
                 && !status.hushed.load(Ordering::Relaxed)
                 && !status.stop_at_end.load(Ordering::Relaxed)
@@ -2645,7 +2786,8 @@ fn run(
             }
             // Stage the next song's decoder ahead of the end so it chains sample-accurately.
             let stage_before = GAPLESS_STAGE_BEFORE.mul_f32(status.speed());
-            if !prepare_sent
+            if !endless
+                && !prepare_sent
                 && queued.is_none()
                 && crossfade.is_zero()
                 && status.gapless.load(Ordering::Relaxed)
@@ -2663,7 +2805,8 @@ fn run(
             // Not once the next song chained behind it has started (the level and position
             // are still catching up to it), nor while a seek is on its way.
             let next_started = queued.as_ref().is_some_and(|q| q.started.load(Ordering::Acquire));
-            if status.skip_silence.load(Ordering::Relaxed)
+            if !endless
+                && status.skip_silence.load(Ordering::Relaxed)
                 && !status.hushed.load(Ordering::Relaxed)
                 && !next_started
                 && !seek_busy.load(Ordering::Acquire)
@@ -2687,12 +2830,16 @@ fn run(
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // A failed download ends the decoder early: that's not the song ending.
                 let event = match shared.as_ref().and_then(|s| s.failure()) {
-                    Some(failure) => AudioEvent::Interrupted { generation: current, at: song_pos(&song_ms), failure },
+                    Some(failure) => AudioEvent::Interrupted { generation: current, at: pos, failure },
                     None => AudioEvent::Finished { generation: current },
                 };
                 let _ = events.send(event);
                 current = 0;
                 shared = None;
+                endless = false;
+                endless_pos = None;
+                ending_remix = false;
+                endless_data = None;
                 status.playing.store(false, Ordering::Relaxed);
                 wake();
             }

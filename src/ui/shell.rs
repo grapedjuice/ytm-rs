@@ -2428,6 +2428,17 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         }
         resp.clicked()
     };
+    let ctl_lucide = |ui: &mut Ui, dx: f32, d: &'static str, name: &str, active: bool, size: f32, busy: bool| -> bool {
+        let size = size * bar_scale * chrome.transport_scale.clamp(0.75, 1.5);
+        let dx = dx * chrome.transport_gap.clamp(0.7, 1.5);
+        let r = Rect::from_center_size(center + vec2(dx, 0.0), Vec2::splat(size + 16.0));
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r));
+        let resp = widgets::lucide_button(&mut child, d, size, name, active, busy);
+        if active {
+            ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 2.0).min(dot_floor)), 2.0, accent);
+        }
+        resp.clicked()
+    };
     let (outer, inner) = if tight { (108.0, 56.0) } else { (124.0, 64.0) };
     if ctl(ui, -outer, icon::SHUFFLE, crate::tr!("ui-shuffle"), app.queue.shuffled(), 18.0) {
         app.toggle_shuffle();
@@ -2442,6 +2453,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     };
     if ctl(ui, inner, icon::SKIP_FORWARD, crate::tr!("ui-next"), false, 22.0) {
         app.next();
+    }
+    // Beside Repeat, in the room between it and Next.
+    if ctl_lucide(ui, (inner + outer) / 2.0, super::vector::INFINITY, crate::tr!("ui-infinite"), app.infinite, 18.0, app.remix_busy()) {
+        app.toggle_infinite();
     }
     if ctl(ui, outer, rep_icon, crate::tr!("ui-repeat"), rep_on, 18.0) {
         app.queue.repeat = app.queue.repeat.next();

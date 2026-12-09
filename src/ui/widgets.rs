@@ -543,6 +543,45 @@ pub fn icon_button_turning(ui: &mut Ui, glyph: char, size: f32, name: &str, acti
     resp
 }
 
+/// `icon_button` for a Lucide path the icon font hasn't got.
+pub fn lucide_button(ui: &mut Ui, d: &'static str, size: f32, name: &str, active: bool, busy: bool) -> Response {
+    let side = size + 16.0;
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), Sense::click());
+    let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let c = &crate::preset::active().app.controls;
+    if h > 0.0 {
+        ui.painter().circle_filled(rect.center(), side / 2.0, theme::glass(0.10 * h));
+        if c.ghost_outline.max(c.hover_border) > 0.0 {
+            ui.painter().circle_stroke(rect.center(), side / 2.0, egui::Stroke::new(1.0, theme::glass(c.ghost_outline.max(c.hover_border) * h)));
+        }
+    }
+    if c.press_fill > 0.0 && resp.is_pointer_button_down_on() {
+        ui.painter().circle_filled(rect.center(), side / 2.0, theme::glass(c.press_fill));
+    }
+    focus_ring(ui, &resp, rect, side / 2.0);
+    let color = if active { theme::text() } else { theme::lerp_color(theme::with_alpha(theme::text_dim(), c.idle_alpha.clamp(0.5, 1.0)), theme::text(), h) };
+    let press = if resp.is_pointer_button_down_on() { c.press_scale } else { 1.0 + (c.hover_scale - 1.0) * h };
+    super::vector::lucide(ui, d, rect.center(), size * press, color);
+    if busy {
+        spinner_at(ui, rect.center(), side / 2.0 - 2.0, color);
+    }
+    resp
+}
+
+/// A small arc that turns: something is on its way.
+pub fn spinner_at(ui: &Ui, center: Pos2, radius: f32, color: Color32) {
+    let a = ui.input(|i| i.time) as f32 * 6.0;
+    let pts: Vec<Pos2> = (0..20)
+        .map(|i| {
+            let t = a + i as f32 * 0.22;
+            center + vec2(t.cos(), t.sin()) * radius
+        })
+        .collect();
+    ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts, egui::epaint::PathStroke::new(2.0, color))));
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+}
+
 /// A font icon turned about its middle.
 pub fn icon_turned(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32, degrees: f32) {
     let g = ui.painter().layout_no_wrap(glyph.to_string(), theme::icon_font(size), color);

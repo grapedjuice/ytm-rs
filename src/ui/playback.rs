@@ -2,6 +2,7 @@
 //! after a dropped download, SponsorBlock, the art and lyrics that follow a song, and
 //! the session kept across launches and devices.
 
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -678,6 +679,11 @@ impl App {
         self.ended = false;
         let before = self.generation;
         self.generation = self.alloc_generation();
+        self.remix_data = None;
+        self.remix_active = false;
+        self.remix_failed = false;
+        self.remix_gen = 0;
+        self.remix_wait_start = self.infinite;
         self.queue.expect_playback(self.generation);
         // The same play going on (a download that broke off, a video swapped for its song):
         // Last.fm and ListenBrainz have heard of it, and it may have been scrobbled.
@@ -876,6 +882,7 @@ impl App {
         self.generation = self.alloc_generation();
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         self.audio.send(AudioCmd::Stop);
+        self.remix_active = false;
         if !self.jam.guest() {
             self.ended = self.queue.at_end();
             if self.ended {
@@ -950,6 +957,15 @@ impl App {
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();
+        // A gapless advance is a new song without a `Started`: its remix is asked for here.
+        if self.infinite {
+            self.remix_data = None;
+            self.remix_active = false;
+            self.remix_failed = false;
+            self.remix_gen = 0;
+            self.remix_wait_start = true;
+            self.request_remix();
+        }
     }
 
     /// `t` is explicit while those are hidden: it won't play, and the toast says why.
@@ -1168,6 +1184,72 @@ impl App {
         let playing = self.playing();
         // The media controls catch up in `logic` once the player has switched.
         self.audio.send(if playing { AudioCmd::Pause } else { AudioCmd::Resume });
+    }
+
+    /// The infinity toggle: the song plays on by jumping between its similar beats.
+    pub(super) fn toggle_infinite(&mut self) {
+        if self.jam.guest() {
+            return self.toast(crate::tr!("jam-host-only-infinite"));
+        }
+        self.infinite = !self.infinite;
+        if self.infinite {
+            self.remix_failed = false;
+            self.remix_gen = 0;
+            self.request_remix();
+        } else {
+            if self.remix_active {
+                let at = self.audio.status.position();
+                self.audio.send(AudioCmd::EndRemix { generation: self.generation, at });
+            }
+            self.remix_active = false;
+            self.remix_wait_start = false;
+        }
+    }
+
+    /// Whether the infinity button shows it is getting the song ready: the song is
+    /// playing, and its analysis is on its way.
+    pub(super) fn remix_busy(&self) -> bool {
+        self.infinite && !self.jam.guest() && !self.remix_active && !self.remix_failed && !self.ended && !self.remix_wait_start && self.current().is_some()
+    }
+
+    /// Ask for the current song's remix, once it has a stream to decode.
+    pub(super) fn request_remix(&mut self) {
+        // A guest follows the host's play; its own remix would fight that.
+        if !self.infinite || self.jam.guest() || self.ended || self.remix_active || self.remix_failed || self.current().is_none() {
+            return;
+        }
+        let Some(track) = self.playing_track().cloned() else { return };
+        let cached = self.remix_data.as_ref().filter(|(id, _)| id == &track.id).map(|(_, data)| data.clone());
+        if let Some(data) = cached {
+            // The engine takes it only once the song has started.
+            if self.audio.status.started_gen() == self.generation {
+                self.start_remix(track.id, data);
+            } else {
+                self.remix_wait_start = true;
+            }
+            return;
+        }
+        if self.remix_gen == self.generation {
+            return;
+        }
+        if self.audio.status.started_gen() != self.generation {
+            self.remix_wait_start = true;
+            return;
+        }
+        self.remix_wait_start = false;
+        self.remix_gen = self.generation;
+        let duration_ms = track.duration.map_or_else(|| self.audio.status.duration_ms.load(Ordering::Relaxed), |d| d as u64 * 1000);
+        self.backend.request(Req::Remix { video_id: track.id, generation: self.generation, duration_ms });
+    }
+
+    /// Hand the built remix to the engine, from where the song is now.
+    pub(super) fn start_remix(&mut self, id: String, data: Arc<crate::infinite::RemixData>) {
+        let at = self.audio.status.position();
+        self.audio.send(AudioCmd::StartRemix { generation: self.generation, data: data.clone(), at });
+        self.remix_active = true;
+        self.remix_failed = false;
+        self.remix_wait_start = false;
+        self.remix_data = Some((id, data));
     }
 
     /// The Shuffle button: on, or off putting the queue back in order (see `Queue::toggle_shuffle`).

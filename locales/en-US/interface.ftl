@@ -11,6 +11,7 @@ ui-next = Next
 ui-shuffle = Shuffle
 ui-shuffle-play = Shuffle play
 ui-repeat = Repeat
+ui-infinite = Infinite jukebox
 ui-radio = Radio
 ui-seek = Seek
 ui-loop-start = Start loop here

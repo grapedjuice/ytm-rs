@@ -31,7 +31,18 @@ impl App {
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
-                AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
+                AudioEvent::Started { generation } => {
+                    self.queue.confirm_playback(generation);
+                    if generation == self.generation && self.infinite {
+                        // A start replaces whatever was playing, a remix included (a music
+                        // video swapped for its song): the remix goes in again.
+                        self.remix_active = false;
+                        self.remix_failed = false;
+                        self.remix_wait_start = false;
+                        self.remix_gen = 0;
+                        self.request_remix();
+                    }
+                }
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();
@@ -791,6 +802,43 @@ impl App {
                     if self.jam.active() {
                         self.play_listed_upload();
                     }
+                    // The endless remix goes by what plays, which may now be the song version.
+                    if self.infinite {
+                        self.remix_data = None;
+                        self.remix_active = false;
+                        self.remix_failed = false;
+                        self.remix_gen = 0;
+                        self.remix_wait_start = true;
+                        self.request_remix();
+                    }
+                }
+            }
+            Resp::Remix { generation, video_id, data, error } => {
+                if generation != self.generation {
+                    return;
+                }
+                self.remix_gen = generation;
+                if let Some(data) = data {
+                    self.remix_data = Some((video_id.clone(), data.clone()));
+                    if self.infinite && !self.remix_active {
+                        if self.playing_track().is_some_and(|t| t.id == video_id) {
+                            self.start_remix(video_id, data);
+                        } else {
+                            // The playing version changed while it was being built: ask again.
+                            self.remix_gen = 0;
+                            self.request_remix();
+                        }
+                    }
+                } else if self.playing_track().is_some_and(|t| t.id == video_id) {
+                    self.remix_failed = true;
+                    self.remix_wait_start = false;
+                    if self.infinite {
+                        self.toast(error.unwrap_or_else(|| crate::tr!("status-infinite-failed").to_owned()));
+                    }
+                } else {
+                    // Another upload plays now (its song version, say): ask again for that one.
+                    self.remix_gen = 0;
+                    self.request_remix();
                 }
             }
             Resp::StagedSong { generation, listed, song } => {

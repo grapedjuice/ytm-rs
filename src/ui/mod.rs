@@ -670,6 +670,18 @@ pub struct App {
     /// Next song staged into the audio engine ahead of the current track's end for gapless playback.
     staged: Option<StagedNext>,
     buffering: bool,
+    /// The endless remix is on (the infinity toggle).
+    infinite: bool,
+    /// The generation its analysis was asked for.
+    remix_gen: u64,
+    /// The analysis and PCM of the current song, kept so toggling off and on is instant.
+    remix_data: Option<(String, Arc<crate::infinite::RemixData>)>,
+    /// The engine is playing the remix of the current generation.
+    remix_active: bool,
+    /// The remix couldn't be made for this song (too long, no clear beat).
+    remix_failed: bool,
+    /// Waiting for the song to start before asking for its remix.
+    remix_wait_start: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
     skip_streak: u32,
@@ -1233,6 +1245,12 @@ impl App {
             gen_counter: 0,
             staged: None,
             buffering: false,
+            infinite: get("infinite").is_some_and(|v| v == "1"),
+            remix_gen: 0,
+            remix_data: None,
+            remix_active: false,
+            remix_failed: false,
+            remix_wait_start: false,
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
@@ -2591,6 +2609,7 @@ impl eframe::App for App {
         };
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
+        storage.set_string("infinite", b(self.infinite));
         storage.set_string("autoplay", b(self.autoplay));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));

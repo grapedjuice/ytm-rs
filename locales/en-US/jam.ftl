@@ -54,6 +54,7 @@ jam-next = Playing next in the jam
 jam-add-one = In a jam, add songs one at a time
 jam-host-only-queue = Only the host can change the jam's queue
 jam-host-only-shuffle = Only the host can shuffle the jam
+jam-host-only-infinite = Only the host can turn the infinite jukebox on
 jam-order-added = As added
 jam-order-added-desc = Songs keep their order, and new ones go where they always have.
 jam-order-by-listener = By listener

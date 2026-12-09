@@ -1929,8 +1929,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Middle, ui.scope_id().with("automix-glow")));
         let corners = egui::CornerRadius::same(progress_r as u8);
         let shadow = |blur: u8, spread: u8, a: f32| egui::epaint::Shadow { offset: [0, 0], blur, spread, color: theme::with_alpha(progress_color, a * glow) }.as_shape(filled, corners);
-        // A wide soft halo and a tighter bright one, as light around a lit line.
-        over.add(shadow(28, 2, 0.6));
+        // A wide haze, a soft halo and a tight bright one, as light around a lit line.
+        over.add(shadow(60, 6, 0.45));
+        over.add(shadow(28, 3, 0.65));
         over.add(shadow(10, 1, 0.95));
         over.rect_filled(filled, progress_r, theme::lerp_color(progress_color, Color32::WHITE, 0.25 * glow));
     }

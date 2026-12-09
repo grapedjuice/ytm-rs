@@ -3,6 +3,7 @@ use alloc::collections::BTreeMap;
 use crate::text::{
     FontFamily,
     face_store::{FaceStore, FontFaceKey},
+    font_face::FontFace,
     font_provider::FontProviders,
 };
 
@@ -32,9 +33,9 @@ pub(crate) struct Family {
     /// not on variation coordinates).
     face_cache: ahash::HashMap<char, FontFaceKey>,
 
-    /// ytm-rs: like [`Self::face_cache`], for clusters with emoji presentation
+    /// ytm-rs: like [`Self::face_cache`], for whole clusters with emoji presentation
     /// (see [`Self::resolve_cluster`]).
-    emoji_cache: ahash::HashMap<char, FontFaceKey>,
+    emoji_cache: ahash::HashMap<Box<str>, FontFaceKey>,
 
     /// Lazily calculated: every supported char, and the names of the faces that have it.
     characters: Option<BTreeMap<char, Vec<String>>>,
@@ -111,9 +112,10 @@ impl Family {
     /// but lets the [`FontProviders`] see the whole grapheme cluster.
     ///
     /// ytm-rs: a cluster with emoji presentation (😀, ❤️, 👍🏽, 👨‍👩‍👧, 1️⃣) goes to the first face
-    /// that draws its first char as a color emoji, wherever that face is in the chain.
-    /// Text symbols (♥, ▶, ✔) keep the normal order, so a color emoji font placed
-    /// last does not take them over from the text fonts.
+    /// that draws its first char as a color emoji, wherever that face is in the chain, or
+    /// else to the first color emoji font that has all its chars (a keycap's 1 has no color
+    /// glyph of its own). Text symbols (♥, ▶, ✔) keep the normal order, but a face that
+    /// would draw them in color comes after the ones that would not.
     #[inline]
     pub fn resolve_cluster(
         &mut self,
@@ -124,8 +126,10 @@ impl Family {
         let Some(base_char) = cluster.chars().next() else {
             return self.notdef_face();
         };
-        if crate::text::has_emoji_presentation(cluster) {
-            if let Some(font_key) = self.emoji_cache.get(&base_char) {
+        // A keycap without its emoji selector (1⃣) is drawn as an emoji too, as browsers do.
+        let bare_keycap = cluster.contains('\u{20E3}') && !cluster.contains('\u{FE0E}');
+        if crate::text::has_emoji_presentation(cluster) || bare_keycap {
+            if let Some(font_key) = self.emoji_cache.get(cluster) {
                 return *font_key;
             }
             return self.resolve_emoji_slow(faces, providers, cluster, base_char);
@@ -174,7 +178,8 @@ impl Family {
         font_key
     }
 
-    /// ytm-rs: the first face that draws `c` as a color emoji, else the normal fallback.
+    /// ytm-rs: the first face that draws `c` as a color emoji, or the first color emoji
+    /// font with all of `cluster`, else the normal fallback.
     #[cold]
     fn resolve_emoji_slow(
         &mut self,
@@ -183,14 +188,17 @@ impl Family {
         cluster: &str,
         c: char,
     ) -> FontFaceKey {
-        let color = self.chain.iter().copied().find(|&key| {
-            faces
-                .get_mut(key)
-                .is_some_and(|face| face.has_color_emoji_char(c))
-        });
+        let mut find = |test: &dyn Fn(&mut FontFace) -> bool| {
+            self.chain
+                .iter()
+                .copied()
+                .find(|&key| faces.get_mut(key).is_some_and(test))
+        };
+        let color = find(&|face| face.has_color_emoji_char(c))
+            .or_else(|| find(&|face| face.has_color_cluster(cluster)));
         let font_key =
             color.unwrap_or_else(|| self.resolve_text(faces, providers, cluster, c));
-        self.emoji_cache.insert(c, font_key);
+        self.emoji_cache.insert(cluster.into(), font_key);
         font_key
     }
 
@@ -223,7 +231,9 @@ impl Family {
     /// The first of `chain` whose charmap supports `c`.
     ///
     /// ytm-rs: and that can draw it, so a bitmap-only emoji font that maps `c`
-    /// but has no bitmap for it does not hide the fonts after it.
+    /// but has no bitmap for it does not hide the fonts after it. A face that would draw
+    /// `c` in color is only taken when no face draws it plain, so text symbols (♥, ❤︎)
+    /// stay monochrome where they can.
     ///
     /// Does not touch [`Self::face_cache`].
     fn find_face_for_char_in(
@@ -231,11 +241,19 @@ impl Family {
         c: char,
         faces: &mut FaceStore,
     ) -> Option<FontFaceKey> {
-        chain.iter().copied().find(|&key| {
-            faces
-                .get_mut(key)
-                .is_some_and(|face| face.can_draw_char(c))
-        })
+        let mut color = None;
+        for &key in chain {
+            let Some(face) = faces.get_mut(key) else {
+                continue;
+            };
+            if face.can_draw_char(c) {
+                if !face.has_color_emoji_char(c) {
+                    return Some(key);
+                }
+                color.get_or_insert(key);
+            }
+        }
+        color
     }
 
     /// The names of the faces in the fallback chain, in priority order.
@@ -270,8 +288,6 @@ impl Family {
 /// ytm-rs: which face draws emoji and text symbols. The fonts are made by `test_fonts/make.py`.
 #[cfg(all(test, feature = "color_fonts"))]
 mod emoji_tests {
-    use alloc::sync::Arc;
-
     use super::*;
     use crate::text::{FontData, TextOptions};
 
@@ -312,6 +328,7 @@ mod emoji_tests {
     const TEXT: &[u8] = include_bytes!("test_fonts/text.ttf");
     const COLOR: &[u8] = include_bytes!("test_fonts/color.ttf");
     const MAPPED: &[u8] = include_bytes!("test_fonts/mapped.ttf");
+    const HOLLOW: &[u8] = include_bytes!("test_fonts/hollow.ttf");
 
     #[test]
     fn emoji_go_to_the_color_font_and_text_symbols_do_not() {
@@ -324,11 +341,45 @@ mod emoji_tests {
         for _ in 0..2 {
             assert_eq!(s.resolve(&mut family, "😀"), color);
             assert_eq!(s.resolve(&mut family, "♥\u{FE0F}"), color);
-            assert_eq!(s.resolve(&mut family, "1\u{FE0F}\u{20E3}"), color);
             assert_eq!(s.resolve(&mut family, "♥"), text);
             assert_eq!(s.resolve(&mut family, "1"), text);
             assert_eq!(s.resolve(&mut family, "😀\u{FE0E}"), text);
         }
+    }
+
+    #[test]
+    fn a_keycap_goes_to_the_color_font_though_its_digit_has_no_color_glyph() {
+        let mut s = Setup::new();
+        let text = s.install("text", TEXT);
+        let color = s.install("color", COLOR);
+        let mut family = s.family(&[text, color]);
+        for _ in 0..2 {
+            assert_eq!(s.resolve(&mut family, "1\u{FE0F}\u{20E3}"), color);
+            assert_eq!(s.resolve(&mut family, "1\u{20E3}"), color);
+            assert_eq!(s.resolve(&mut family, "1"), text);
+        }
+    }
+
+    #[test]
+    fn a_color_font_first_in_the_chain_does_not_take_text_symbols() {
+        let mut s = Setup::new();
+        let color = s.install("color", COLOR);
+        let text = s.install("text", TEXT);
+        let mut family = s.family(&[color, text]);
+        for _ in 0..2 {
+            assert_eq!(s.resolve(&mut family, "♥"), text);
+            assert_eq!(s.resolve(&mut family, "♥\u{FE0E}"), text);
+            assert_eq!(s.resolve(&mut family, "😀\u{FE0E}"), text);
+            assert_eq!(s.resolve(&mut family, "😀"), color);
+        }
+    }
+
+    #[test]
+    fn a_color_symbol_is_still_drawn_when_no_font_has_it_plain() {
+        let mut s = Setup::new();
+        let color = s.install("color", COLOR);
+        let mut family = s.family(&[color]);
+        assert_eq!(s.resolve(&mut family, "♥"), color);
     }
 
     #[test]
@@ -338,6 +389,18 @@ mod emoji_tests {
         let mut family = s.family(&[text]);
         assert_eq!(s.resolve(&mut family, "😀"), text);
         assert_eq!(s.resolve(&mut family, "♥\u{FE0F}"), text);
+        assert_eq!(s.resolve(&mut family, "1\u{FE0F}\u{20E3}"), text);
+    }
+
+    #[test]
+    fn an_empty_outline_in_a_color_font_is_not_drawable() {
+        let mut s = Setup::new();
+        let hollow = s.install("hollow", HOLLOW);
+        let text = s.install("text", TEXT);
+        let mut family = s.family(&[hollow, text]);
+        assert_eq!(s.resolve(&mut family, "♥"), text);
+        assert_eq!(s.resolve(&mut family, "♥\u{FE0F}"), text);
+        assert_eq!(s.resolve(&mut family, "😀"), hollow);
     }
 
     #[test]

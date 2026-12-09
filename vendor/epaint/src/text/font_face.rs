@@ -205,13 +205,39 @@ impl FontCell {
             && strikes.iter().any(|strike| strike.get(glyph_id).is_some())
     }
 
+    /// ytm-rs: does this font draw color emoji at all: `COLR`, `sbix` or `CBDT` (not `EBDT`)?
+    #[cfg(feature = "color_fonts")]
+    fn is_color_emoji_font(&self) -> bool {
+        use skrifa::{bitmap::BitmapFormat, raw::TableProvider as _};
+
+        let font_data = self.borrow_dependent();
+        font_data.has_color_glyphs
+            && (font_data.skrifa.colr().is_ok()
+                || matches!(
+                    font_data.skrifa.bitmap_strikes().format(),
+                    Some(BitmapFormat::Sbix | BitmapFormat::Cbdt)
+                ))
+    }
+
     /// ytm-rs: can this face draw the glyph at all: an outline, or a bitmap or `COLR` glyph?
     ///
     /// A bitmap-only font (Noto Color Emoji, Apple Color Emoji) maps chars in its `cmap`
-    /// that it has no bitmap for; such a glyph would come out blank.
+    /// that it has no bitmap for; such a glyph would come out blank. So would an empty
+    /// outline, which a color font can have in place of one.
     fn can_draw_glyph(&self, glyph_id: GlyphId) -> bool {
-        if self.borrow_dependent().outline_glyphs.get(glyph_id).is_some() {
-            return true;
+        let font_data = self.borrow_dependent();
+        if let Some(outline) = font_data.outline_glyphs.get(glyph_id) {
+            core::cfg_select! {
+                feature = "color_fonts" => {
+                    if !font_data.has_color_glyphs || outline_has_ink(&outline) {
+                        return true;
+                    }
+                }
+                _ => {
+                    let _ = outline;
+                    return true;
+                }
+            }
         }
         core::cfg_select! {
             feature = "color_fonts" => {
@@ -320,6 +346,38 @@ impl FontCell {
             is_color: true,
         })
     }
+}
+
+/// ytm-rs: does the outline draw anything? A color font's `glyf` can hold empty
+/// placeholders for glyphs it only has as bitmaps or `COLR` paints.
+#[cfg(feature = "color_fonts")]
+fn outline_has_ink(outline: &skrifa::outline::OutlineGlyph<'_>) -> bool {
+    struct InkPen(bool);
+
+    impl skrifa::outline::OutlinePen for InkPen {
+        fn move_to(&mut self, _: f32, _: f32) {}
+
+        fn line_to(&mut self, _: f32, _: f32) {
+            self.0 = true;
+        }
+
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
+            self.0 = true;
+        }
+
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+            self.0 = true;
+        }
+
+        fn close(&mut self) {}
+    }
+
+    let mut pen = InkPen(false);
+    let settings = skrifa::outline::DrawSettings::unhinted(
+        skrifa::instance::Size::unscaled(),
+        skrifa::instance::LocationRef::default(),
+    );
+    outline.draw(settings, &mut pen).is_ok() && pen.0
 }
 
 /// Collects a `skrifa` glyph outline into a `kurbo` path, flipping Y to point down.
@@ -701,6 +759,28 @@ impl FontFace {
             }
             _ => {
                 let _ = (self, c);
+                false
+            }
+        }
+    }
+
+    /// ytm-rs: is this a color emoji font with every char of the sequence `cluster`, but the
+    /// variation selectors and joiners? A keycap (1️⃣) has no color glyph for its first char:
+    /// the font draws the whole sequence as one, by a ligature. A single char needs a color
+    /// glyph of its own (see [`Self::has_color_emoji_char`]).
+    pub(super) fn has_color_cluster(&mut self, cluster: &str) -> bool {
+        core::cfg_select! {
+            feature = "color_fonts" => {
+                let sequence: alloc::vec::Vec<char> = cluster
+                    .chars()
+                    .filter(|c| !matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}'))
+                    .collect();
+                sequence.len() > 1
+                    && self.font.is_color_emoji_font()
+                    && sequence.iter().all(|&c| self.glyph_id_resolution(c).is_some())
+            }
+            _ => {
+                let _ = (self, cluster);
                 false
             }
         }

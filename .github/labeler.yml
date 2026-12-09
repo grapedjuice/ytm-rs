@@ -58,7 +58,7 @@
 "area: integrations":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
+          - "src/{deeplink,discord,external_link,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
           - src/scrobble_*.rs
           - src/recognize/**
           - "src/ui/{account,integrations,jam,presence,recognize}.rs"

@@ -488,6 +488,9 @@ pub enum Layout {
 }
 
 pub struct Mini {
+    /// Activation behavior of the full macOS window, saved while showing the mini player.
+    #[cfg(target_os = "macos")]
+    full_prevents_activation: Option<bool>,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
@@ -591,6 +594,8 @@ pub struct Mini {
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         Mini {
+            #[cfg(target_os = "macos")]
+            full_prevents_activation: None,
             on: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
@@ -875,6 +880,37 @@ impl Mini {
         ctx.request_repaint();
         let layer = egui::LayerId::new(egui::Order::Tooltip, egui::Id::unique("mini-fade"));
         ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_click_activation(&mut self, frame: &eframe::Frame) {
+        use objc2::runtime::NSObjectProtocol;
+        use objc2::{msg_send, sel};
+        use objc2_app_kit::NSView;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        if self.showing() == self.full_prevents_activation.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
+        // SAFETY: eframe lends its root view on the UI thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let Some(window) = view.window() else { return };
+
+        // The root NSWindow already exists. AppKit applies the nonactivating NSPanel
+        // style at creation, so preserve and restore the window's click behavior directly.
+        if window.respondsToSelector(sel!(_preventsActivation)) && window.respondsToSelector(sel!(_setPreventsActivation:)) {
+            // SAFETY: checked the BOOL getter and setter on this main-thread window.
+            unsafe {
+                let value = self.full_prevents_activation.take().unwrap_or_else(|| {
+                    let original: bool = msg_send![&*window, _preventsActivation];
+                    self.full_prevents_activation = Some(original);
+                    true
+                });
+                let _: () = msg_send![&*window, _setPreventsActivation: value];
+            }
+        }
     }
 
     /// Switch to the strip or back. The full window leaves full screen first (the caller's).

@@ -2997,9 +2997,12 @@ fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
                     });
                 });
         });
-    // What the picks were for: with them gone, picking is done.
+    // What the picks were for: with them gone, picking is done. Signed out, adding them to a
+    // playlist only asks to sign in, so they stay picked.
     if !acts.is_empty() {
-        app.queue.sel.clear();
+        if app.logged_in || !matches!(acts[..], [Action::AddToPlaylist(_)]) {
+            app.queue.sel.clear();
+        }
         app.actions.extend(acts);
     }
 }

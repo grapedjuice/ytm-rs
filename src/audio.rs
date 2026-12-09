@@ -1097,6 +1097,7 @@ fn lyric_start(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Dur
     let (_, id, m) = mix?;
     let (up_id, up_shared) = up.shared.as_ref()?;
     if !status.automix.load(Ordering::Relaxed) || up_id != id || !Arc::ptr_eq(up_shared, s) || (at.as_secs_f64() - m.b_at).abs() > 0.25 {
+        log::debug!("audio: automix by lyrics: not this start ({up_id} vs {id}, same stream: {}, at {at:?} vs {:.3} s)", Arc::ptr_eq(up_shared, s), m.b_at);
         return None;
     }
     if (ratio - 1.0).abs() > 0.002 {
@@ -2301,6 +2302,8 @@ fn run(
     let mut placed: Option<(u64, String)> = None;
     // The mix placed, once it is: for the playing song (generation), into the next (its id).
     let mut mix: Option<(u64, String, mixplan::Mix)> = None;
+    // The song that last handed off to the next (`current` is 0 from then till the next starts).
+    let mut handed_from: u64 = 0;
     // The playing song's pace, and the two songs' glide while Automix has them gliding.
     let mut pace = Arc::new(AtomicU32::new(1f32.to_bits()));
     let mut glide: Option<Glide> = None;
@@ -2441,7 +2444,7 @@ fn run(
                 // The playing song's place is read after the analysis, which took a moment.
                 let out_ratio = f32::from_bits(pace.load(Ordering::Relaxed));
                 // Placed by the lyrics: it comes in on its bar as the playing song reaches its own.
-                let lyric = lyric_start(&status, &fading, &s, at, mix.as_ref().filter(|(g, ..)| *g == current), &upcoming, out_ratio);
+                let lyric = lyric_start(&status, &fading, &s, at, mix.as_ref().filter(|(g, ..)| *g == handed_from && handed_from != 0), &upcoming, out_ratio);
                 let plan = if lyric.is_some() { None } else { automix_plan(&status, &fading, &s, at, lead, out_ratio) };
                 // Held back, not cut, so the beat lands: none of the song's start is lost.
                 let wait = lyric.as_ref().map_or_else(|| plan.map_or(Duration::ZERO, |p| Duration::from_secs_f64(p.delay)), |l| Duration::from_secs_f64(l.delay));
@@ -2452,7 +2455,10 @@ fn run(
                 let (mut fade_in, mut swap) = (0, 0);
                 for f in fading.iter_mut().filter(|f| f.waiting.is_some()) {
                     fade_in = match &lyric {
-                        Some(l) => f.start_exact(l.len_ms, l.swap_ms),
+                        Some(l) => {
+                            log::debug!("audio: automix by lyrics: the next song waits {:.2} s for the bar, glides over {:.1} s, basses trading {} ms in", l.delay, l.secs, l.swap_ms);
+                            f.start_exact(l.len_ms, l.swap_ms)
+                        }
                         None => f.start(crossfade, plan.map(|p| (p.beat, p.until))),
                     };
                     swap = swap_of(f.out.load(Ordering::Relaxed));
@@ -2710,6 +2716,7 @@ fn run(
                 log::debug!("audio: handing off from generation {current}, {left:?} left (ends {known:?}, in its outro: {outro})");
                 let old = std::mem::replace(&mut player, Player::connect_new(&output.mixer));
                 fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro, song_ms: song_ms.clone(), grid: Scan::grid(tail.as_deref()) });
+                handed_from = current;
                 current = 0;
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);

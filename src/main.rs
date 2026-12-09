@@ -208,7 +208,7 @@ fn main() -> eframe::Result {
             started.set(true);
             // The fallback drew: keep it, as a wgpu failure keeps OpenGL, so later launches
             // don't fail on OpenGL first and Settings shows what's in use.
-            if renderer::retrying() && cc.wgpu_render_state.is_some() {
+            if renderer::retry() == Some(renderer::Renderer::Wgpu) && cc.wgpu_render_state.is_some() {
                 log::info!("renderer: {} works where OpenGL didn't; keeping it", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::Wgpu);
             }
@@ -334,31 +334,35 @@ fn main() -> eframe::Result {
             )))
         }),
     );
+    // Start a fresh process on the other renderer: eframe's event loop and GPU state
+    // cannot be reset after a failed start. Pass on this launch's arguments, such as a
+    // jam link waiting to be joined.
+    let relaunch_on = |on| {
+        let args = renderer::retry_args(std::env::args_os().skip(1), on);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        std::env::current_exe().is_ok_and(|exe| update::start_after_exit_with_args(&exe, &args))
+    };
     if let Err(error) = &run {
         match renderer {
-            renderer::Renderer::Wgpu if renderer::retrying() => {
+            renderer::Renderer::Wgpu if renderer::retry().is_some() => {
                 log::error!("renderer: {} fallback failed: {error}", renderer::api_name());
             }
-            // A wgpu window that won't open would fail the same way at every launch: go
-            // back to OpenGL for the next one.
-            renderer::Renderer::Wgpu => {
-                log::error!("renderer: {} failed to start; switching back to OpenGL", renderer::api_name());
+            // A wgpu window that won't open (no adapter, say) would fail the same way at
+            // every launch: go back to OpenGL for this one and the next.
+            renderer::Renderer::Wgpu if !started.get() => {
+                log::error!("renderer: {} failed to start ({error}); switching back to OpenGL", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
+                if relaunch_on(renderer::Renderer::OpenGl) {
+                    return Ok(());
+                }
             }
-            // Start a fresh process: eframe's event loop and GPU state cannot be reset
-            // after a failed OpenGL startup.
             renderer::Renderer::OpenGl if !started.get()
-                && !renderer::retrying()
+                && renderer::retry().is_none()
                 && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
                 && renderer::available() =>
             {
                 log::warn!("renderer: OpenGL failed to start ({error}); trying {}", renderer::api_name());
-                // Pass on this launch's arguments, such as a jam link waiting to be joined.
-                let args = renderer::retry_args(std::env::args_os().skip(1));
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                if let Ok(exe) = std::env::current_exe()
-                    && update::start_after_exit_with_args(&exe, &args)
-                {
+                if relaunch_on(renderer::Renderer::Wgpu) {
                     return Ok(());
                 }
             }

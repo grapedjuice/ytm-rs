@@ -8,8 +8,8 @@
 //! monitors with different scaling. Launching always opens the full window: closed in
 //! the mini player, the app saves the full window's place for next time.
 //!
-//! On Windows the app draws the strip's window buttons itself (see `titlebar`). Elsewhere
-//! the system's frame stays, with its own close button, so the strip leaves its out.
+//! The strip has its own close button on macOS and wherever the app draws the title bar.
+//! With a system frame, the strip uses the system's close button.
 //! Keeping on top is up to the window manager (Wayland has no way to ask).
 //!
 //! The card's top row has a lyrics button: its body then shows only the line being sung,
@@ -1092,8 +1092,12 @@ impl Mini {
     fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
         let now_place = Place::current(ctx);
         let full_frame = frame(ctx);
-        // The pill has no frame of its own, on any system.
-        let frame = if to_mini && pill_now() { Vec2::ZERO } else { full_frame };
+        let hide_frame = cfg!(target_os = "macos") || pill_now();
+        let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
+        #[cfg(target_os = "macos")]
+        if !pill_now() {
+            titlebar::set_mini(to_mini);
+        }
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
             // Hidden first: the frame comes back at once, the size a frame or two later.
@@ -1219,48 +1223,56 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     // The wheel over the cover sets the volume.
     app.volume_wheel.cover(ui, art, false);
 
-    // Title and artists.
-    let x0 = art.right() + 12.0;
-    let x1 = r.right() - 10.0;
-    let text_w = (x1 - x0).max(20.0);
-    let (title, artists) = match &track {
-        Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
-        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
-    };
-    let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), text_w);
-    if let Some(t) = &track {
-        named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
-    }
-    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
-
-    // Top right: pin, full window, close. They show while the pointer is on the strip (or
-    // one of them has the keyboard), over a backdrop, so the title has the whole width.
+    // Leave the title the full row until the window controls appear.
     let scope = ui.scope_id();
     // By a key, not the label: the pin's changes, and its focus has to stay.
     let btn_id = move |key: &str| scope.with(("mini-btn", key));
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["close", "full", "pin"].iter().any(|k| btn_id(k) == f));
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| r.contains(p));
     let reveal = theme::anim_bool(&ctx, "mini-btns", over || focused, 0.15);
-    let count = if titlebar::custom() { 3.0 } else { 2.0 };
-    let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
-    // Opaque, so the title under it fades out instead of showing through.
-    let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
-    ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    let count = if own_close_button() { 3.0 } else { 2.0 };
+
+    // Title and artists.
+    let x0 = art.right() + 12.0;
+    let x1 = r.right() - 10.0;
+    let text_w = (x1 - x0).max(20.0);
+    let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
+    let (title, artists) = match &track {
+        Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
+        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
+    };
+    let explicit = track.as_ref().is_some_and(|t| t.explicit);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    if let Some(t) = &track {
+        named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
+    }
+    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
+
+    if !cfg!(target_os = "macos") {
+        let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
+        // Opaque, so the title under it fades out instead of showing through.
+        let pill = theme::lerp_color(super::shell::base_color(app), if theme::light() { Color32::WHITE } else { Color32::BLACK }, 0.55);
+        ui.painter().rect_filled(backdrop, 9.0, pill.gamma_multiply(reveal));
+    }
     let mut bx = r.right() - 6.0;
     let mut top_btn = |ui: &mut Ui, glyph: char, key: &str, name: &str, close: bool, on: bool| -> bool {
         let b = Rect::from_min_size(pos2(bx - 28.0, r.top() + 6.0), Vec2::splat(28.0));
         bx -= 30.0;
         let resp = ui.interact(b, btn_id(key), Sense::click());
         let resp = named(resp, name).on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand);
-        let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
         let down = resp.is_pointer_button_down_on();
-        if h > 0.0 {
-            let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
-            ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
-        }
-        let idle = if on { theme::text() } else { theme::text_dim() };
-        let fg = theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h);
+        let fg = if cfg!(target_os = "macos") {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || resp.has_focus(), 0.12);
+            theme::text().gamma_multiply(0.84 + 0.16 * h)
+        } else {
+            let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+            if h > 0.0 {
+                let fill = if close { Color32::from_rgb(0xC4, 0x2B, 0x1C).gamma_multiply(h) } else { theme::glass(if down { 0.16 } else { 0.10 } * h) };
+                ui.painter().rect_filled(b, 6.0, fill.gamma_multiply(reveal));
+            }
+            let idle = if on { theme::text() } else { theme::text_dim() };
+            theme::lerp_color(idle, if close { Color32::WHITE } else { theme::text() }, h)
+        };
         icon_at(ui, b.center(), glyph, if down { 13.0 } else { 14.0 }, fg.gamma_multiply(reveal));
         if resp.has_focus() {
             ui.painter().rect_stroke(b.shrink(1.0), 6.0, egui::Stroke::new(1.5, theme::text()), egui::StrokeKind::Inside);
@@ -1269,7 +1281,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
         resp.clicked() && (reveal > 0.5 || resp.has_focus())
     };
     // The system's frame has its own close button.
-    if titlebar::custom() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
+    if own_close_button() && top_btn(ui, icon::X, "close", crate::tr!("ui-close"), true, false) {
         close_window(app, &ctx);
     }
     if top_btn(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M"), false, false) {
@@ -2540,7 +2552,7 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
         x -= 36.0;
         live(&resp)
     };
-    if titlebar::custom() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
+    if own_close_button() && corner(ui, icon::X, "close", crate::tr!("ui-close")) {
         close_window(app, &ctx);
     }
     if corner(ui, icon::MAXIMIZE_2, "full", &crate::tr!("player-with-shortcut", action = crate::tr!("player-full-window"), key = "Ctrl+M")) {
@@ -2554,6 +2566,10 @@ pub fn video_pip(app: &mut App, ui: &mut Ui, now: f64) {
     let mut faded = ui.new_child(egui::UiBuilder::new().max_rect(r));
     faded.multiply_opacity(reveal);
     seek_line(app, &mut faded, r, track.as_ref());
+}
+
+fn own_close_button() -> bool {
+    cfg!(target_os = "macos") || titlebar::custom()
 }
 
 /// What the mini player's × does.

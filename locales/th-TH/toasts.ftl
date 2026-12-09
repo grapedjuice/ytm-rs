@@ -3,8 +3,9 @@
 # After unliking several songs at once; Undo sits beside it.
 likes-removed = นำการกดถูกใจออก { $count } รายการ
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = เล่นบน { $name } ไม่ได้: { $reason }
 airplay-unreachable = ติดต่อไม่ได้
 airplay-busy = กำลังเล่นจากอุปกรณ์อื่นอยู่
@@ -17,6 +18,11 @@ airplay-clock-ports-linux = นาฬิกามาทางพอร์ต UDP
 airplay-failed = มีบางอย่างผิดพลาด
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = ลำโพง AirPlay หลุด
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = ไม่เริ่มเล่น (หากอยู่ในคู่สเตอริโอหรือกลุ่ม ให้เลือกกลุ่มนั้นแทน)
+cast-unreachable = ไม่สามารถติดต่อคอมพิวเตอร์เครื่องนี้ได้ (ไฟร์วอลล์อาจบล็อกอยู่)
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = ขาดการเชื่อมต่อกับลำโพง Chromecast
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

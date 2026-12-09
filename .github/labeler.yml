@@ -37,7 +37,7 @@
 "area: interface":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{appicon,art,backdrop,bidi,canvas,fullscreen,hotkeys,images,preset,renderer,rtss,shader,theme,tray}.rs"
+          - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,preset,renderer,rtss,shader,theme,tray}.rs"
           - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,row_drag,shell,titlebar,vector,wheel}.rs"
           - assets/themes/**
 
@@ -46,7 +46,7 @@
       - any-glob-to-any-file:
           - "src/{cache,downloads}.rs"
           - src/transfer/**
-          - "src/ui/{collections,find,lists,offline_playlists,ratings,related,transfer,undo}.rs"
+          - "src/ui/{collections,find,lists,offline_playlists,ratings,related,saved,transfer,undo}.rs"
 
 "area: lyrics":
   - changed-files:
@@ -58,7 +58,7 @@
 "area: integrations":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,remote,vault}.rs"
+          - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
           - src/scrobble_*.rs
           - src/recognize/**
           - "src/ui/{account,integrations,jam,presence,recognize}.rs"

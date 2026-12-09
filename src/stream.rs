@@ -413,6 +413,12 @@ impl Shared {
         self.changed.notify_waiters();
     }
 
+    /// `fail`, for other modules' tests.
+    #[cfg(test)]
+    pub fn fail_for_test(&self, err: &str, refused: bool, for_good: bool) {
+        self.fail(err.into(), refused, for_good);
+    }
+
     fn range(&self, idx: usize) -> (u64, u64) {
         (block_start(idx), block_start(idx + 1).min(self.total) - 1)
     }

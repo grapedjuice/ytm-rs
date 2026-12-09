@@ -9,7 +9,7 @@ use crate::ytm::Duplicates;
 
 use super::lists::{Arrival, Done, LIBRARY_SONGS, LIKED_MUSIC, Opened, Start, Taken};
 use super::pages::thousands;
-use super::queue::{Entry, QueueFill, Row};
+use super::queue::{Entry, QueueFill, QueueList, Row};
 use super::{App, Dialog};
 
 impl App {
@@ -218,7 +218,9 @@ impl App {
         let Some(o) = self.opened(&id).filter(|o| !o.c.tracks.is_empty()) else { return };
         let tracks = o.c.tracks.clone();
         let fill = self.receiving(&id).then(|| QueueFill { id: id.clone(), load: o.load, ran_out: false });
-        self.queue_source = Some(if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) });
+        let target = if o.c.is_album { Target::Album(id) } else { Target::Playlist(id) };
+        self.queue_list = QueueList::of(&target);
+        self.queue_source = Some(target);
         let tracks = self.listed(tracks);
         if shuffled {
             self.play_shuffled(tracks, fill);

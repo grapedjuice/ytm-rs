@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }。残り時間を表示
 player-time-show-length = { $time }。曲の長さを表示
+# For screen readers, a song marked E: { $title } is its title.
+player-song-explicit = { $title }、露骨な表現
 
 # From the interface-wide catalog (#228).
 player-full-screen = 全画面表示
@@ -13,11 +15,20 @@ player-with-shortcut = { $action }（{ $key }）
 player-fit-video = 画面内に収める
 player-fill-video = 画面いっぱいに表示
 player-comments = コメント
+player-related = 関連
+player-loading-related = 関連コンテンツを読み込み中…
+player-no-related = この曲に関連するコンテンツはありません
+player-related-load-failed = 関連する音楽を読み込めませんでした
 player-no-lyrics = この曲の歌詞はありません
 player-video-lyrics = 歌詞は曲の音源と同期します。「曲」に切り替えてください。
 player-loading-lyrics = 歌詞を読み込み中…
 player-resume-autoscroll = 自動スクロールを再開
 player-lyrics-unsynced = この歌詞は同期されていません
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = 行をコピー
+player-copy-lyrics = 歌詞をコピー
+player-lyric-line-copied = 行をコピーしました
+player-lyrics-copied = 歌詞をコピーしました
 player-sync-syllable = 音節同期
 player-sync-word = 単語同期
 player-sync-line = 行同期
@@ -25,8 +36,13 @@ player-sync-none = 同期なし
 player-lyrics-source = 歌詞の配信元
 player-only-lyrics-source = 歌詞の配信元 · 1 件のみ
 player-lyrics-source-name = 歌詞の配信元：{ $name }
+player-lyrics-original-retimed = 原曲からタイミング調整済み
 player-lyrics-from-unison = Unison の歌詞
 player-lyrics-submitted-by = { $name } が提出
+# Under the lyrics, who wrote the song.
+player-lyrics-written-by = 作詞: { $name }
+# { $names } is all but the last of them, between commas.
+player-lyrics-written-by-several = 作詞: { $names }・{ $last }
 player-timing = タイミング
 player-lyrics-later = 歌詞を遅らせる（+0.1 秒）
 player-lyrics-earlier = 歌詞を早める（−0.1 秒）
@@ -37,6 +53,9 @@ player-full-window = 元のウィンドウ
 player-more = もっと表示
 player-less = 表示を減らす
 player-volume-level = 音量 { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $pitch } 半音
+player-reverb-amount = リバーブ { $percent }%
 player-playing-playlist = プレイリストから再生中
 player-playing-album = アルバムから再生中
 player-playing-artist = アーティストから再生中

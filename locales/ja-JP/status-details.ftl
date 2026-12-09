@@ -3,6 +3,7 @@
 status-upload-complete = アップロード完了（{ $count } 件）。YouTube Music での処理に 1 分ほどかかる場合があります。
 status-upload-failed = アップロードできませんでした：{ $details }
 status-upload-partial = アップロード済み：{ $count } 件。失敗：{ $details }
+status-upload-duplicate = { $name }（すでにアップロード済み）
 status-waiting-transfer = 移行処理が高く評価した曲への追加を終えるまで待機中…
 status-liking-progress = { $total } 曲中 { $done } 曲に高評価を付けました…
 status-unliking-progress = { $total } 曲中 { $done } 曲の高評価を取り消しました…
@@ -10,6 +11,7 @@ status-playlist-created = プレイリストを作成しました
 status-new-playlist-tracks = 新しいプレイリストに { $count } 曲を追加しました
 status-playlist-added = プレイリストに追加しました
 status-playlist-updated = プレイリストを更新しました
+status-picture-unreadable = その画像を読み込めませんでした。JPEG、PNG、または WebP をお試しください。
 status-playlist-sorted = プレイリストを並べ替えました
 status-playlist-sort-failed = プレイリストを並べ替えられませんでした
 status-playlist-move-failed = 曲の移動を YouTube Music が保存しませんでした
@@ -35,6 +37,7 @@ status-play-sign-in = 「{ $title }」を再生するにはログインしてく
 status-age-restricted = 年齢制限があります
 status-songs = { $count } 曲
 status-episodes = { $count } エピソード
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $shown } 回再生
 status-subscribers = { $shown } 人の登録者
 status-download-quoted-title = 「{ $title }」

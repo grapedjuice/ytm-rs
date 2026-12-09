@@ -4,6 +4,8 @@ ui-try-again = Try again
 ui-new-playlist = New playlist
 ui-play = Play
 ui-pause = Pause
+ui-resume = Resume
+ui-resume-from = Continue from { $title }
 ui-previous = Previous
 ui-next = Next
 ui-shuffle = Shuffle
@@ -92,3 +94,5 @@ ui-custom-order = Custom order
 ui-newest-first = Newest first
 ui-oldest-first = Oldest first
 ui-recent = Recent
+
+ui-preview-album-cover = Preview album cover

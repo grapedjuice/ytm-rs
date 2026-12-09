@@ -266,7 +266,7 @@ pub fn open_in_editor(path: &std::path::Path) {
     #[cfg(target_os = "macos")]
     let cmd = std::process::Command::new("open").arg("-t").arg(path).spawn();
     #[cfg(all(unix, not(target_os = "macos")))]
-    let cmd = std::process::Command::new("xdg-open").arg(path).spawn();
+    let cmd = crate::open::url(path);
     if let Err(e) = cmd {
         log::warn!("theme file: couldn't open {}: {e}", path.display());
     }
@@ -733,6 +733,14 @@ pub fn menu_item_radius() -> f32 {
 /// A hovered menu row's corner radius: the theme's own, else [`menu_item_radius`].
 pub fn menu_row_radius() -> f32 {
     crate::preset::active().app.menu_look.row_radius.map_or_else(menu_item_radius, |r| r.clamp(0.0, 32.0))
+}
+
+/// A corner that is `px` in the default theme, scaled to this theme's menus, so boxes
+/// with no radius setting of their own still look as round or square as the rest.
+pub fn corner(px: f32) -> f32 {
+    /// The default theme's menu radius, which these fixed corners were drawn against.
+    const BASE: f32 = 14.0;
+    (px * menu_radius() as f32 / BASE).round().clamp(0.0, 32.0)
 }
 
 /// Strength of card hover zoom/lift.
@@ -1443,7 +1451,6 @@ fn windows_candidates() -> Vec<(&'static str, u32)> {
         ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
         ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0), // Thai, Lao, Khmer
         ("C:\\Windows\\Fonts\\ebrima.ttf", 0),   // Ethiopic, N'Ko, etc.
-        ("C:\\Windows\\Fonts\\seguiemj.ttf", 0), // emoji (drawn monochrome)
     ]);
     out
 }
@@ -1482,6 +1489,21 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+];
+
+// Native color emoji fonts, after the other fallbacks: these keep drawing the plain symbols
+// they share (♥ ▶ ✔), and epaint (vendor/epaint, family.rs) picks a color font only for
+// emoji (😀, ❤️, 1️⃣). egui's bundled monochrome emoji stay the last resort.
+#[cfg(windows)]
+const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
+#[cfg(target_os = "macos")]
+const COLOR_EMOJI: &[&str] = &["/System/Library/Fonts/Apple Color Emoji.ttc"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const COLOR_EMOJI: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
 ];
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
@@ -1552,7 +1574,9 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
         std::array::from_fn(|w| {
             candidates
                 .iter()
-                .filter_map(|&(path, index)| {
+                .copied()
+                .chain(COLOR_EMOJI.iter().map(|&path| (path, 0)))
+                .filter_map(|(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));
                     heavy.and_then(mapped).or_else(|| mapped((path, index)))

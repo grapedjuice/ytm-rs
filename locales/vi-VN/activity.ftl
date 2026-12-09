@@ -4,6 +4,8 @@ status-link-copied = Đã sao chép liên kết
 status-starting-playback = Đang bắt đầu phát lại…
 status-playing-next = Đang phát tiếp theo
 status-added-queue = Đã thêm vào hàng đợi
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Đang phát nhạc
 status-removed-queue = Đã xóa khỏi hàng đợi
 status-cleared-queue = Đã xóa hàng đợi
 status-removed-playlist = Đã xóa khỏi danh sách phát
@@ -25,6 +27,7 @@ status-uploading = Đang tải lên bản nhạc: { $count }…
 status-liking = Bài hát yêu thích: { $count }…
 status-downloading = Đang tải xuống “{ $title }”
 status-downloaded = Đã tải xuống “{ $title }”
+status-deleted = Đã xóa “{ $title }”
 status-playlist-loading = Danh sách phát này vẫn đang tải. Hãy thử lại sau giây lát.
 status-playlist-reload = YouTube Music không cho biết những bài hát này nằm ở đâu trong danh sách phát. Hãy tải lại và thử lại.
 status-queue-changed = Hàng đợi đã thay đổi kể từ đó nên không thể hoàn tác được

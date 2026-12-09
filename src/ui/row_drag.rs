@@ -277,7 +277,7 @@ fn follow(ui: &Ui, drag: &Option<RowDrag>, pos: Option<Pos2>, width: f32) {
 fn ghost(ui: &Ui, d: &RowDrag, pointer: Pos2, width: f32) {
     egui::Area::new(Id::unique("row-drag-ghost")).order(egui::Order::Tooltip).interactable(false).fixed_pos(pointer + vec2(-28.0, -28.0)).show(ui.ctx(), |ui| {
         let (rect, _) = ui.allocate_exact_size(vec2(width, 56.0), Sense::hover());
-        ui.painter().rect_filled(rect, 8.0, theme::panel(0.92));
+        ui.painter().rect_filled(rect, theme::corner(8.0), theme::panel(0.92));
         let img = Rect::from_min_size(rect.min + vec2(8.0, 8.0), Vec2::splat(40.0));
         paint_cover(ui, img, &d.track.thumbs, theme::thumb_radius(), 1.0);
         let (x, w) = (img.right() + 10.0, rect.right() - img.right() - 18.0);
@@ -387,7 +387,7 @@ mod tests {
                     let (songs, drag, clicked) = (&self.songs, &mut self.drag, &mut self.clicked);
                     visible_rows(ui, songs.len(), |ui, i| {
                         grip(ui, drag, id, i, &songs[i]);
-                        let o = RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None };
+                        let o = RowOpts { number: None, show_album: false, plays_col: false, current: false, playing: false, accent: egui::Color32::RED, time: 0.0, liked: false, added: None, pick: false, selected: None, remove: None, queue_remove: None, album_artists: false, replays: false };
                         if track_row(ui, &songs[i], &o, &mut acts).clicked() {
                             clicked.push(i);
                         }

@@ -187,6 +187,68 @@ impl FontCell {
                     .is_some())
     }
 
+    /// ytm-rs: is this glyph a color emoji: a `COLR` paint graph, or an `sbix`/`CBDT` color
+    /// bitmap at any size? Not `EBDT`, whose bitmaps are monochrome (old CJK fonts have them).
+    #[cfg(feature = "color_fonts")]
+    fn has_color_emoji_glyph(&self, glyph_id: GlyphId) -> bool {
+        use skrifa::bitmap::BitmapFormat;
+
+        let font_data = self.borrow_dependent();
+        if !font_data.has_color_glyphs {
+            return false;
+        }
+        if font_data.skrifa.color_glyphs().get(glyph_id).is_some() {
+            return true;
+        }
+        let strikes = font_data.skrifa.bitmap_strikes();
+        matches!(strikes.format(), Some(BitmapFormat::Sbix | BitmapFormat::Cbdt))
+            && strikes.iter().any(|strike| strike.get(glyph_id).is_some())
+    }
+
+    /// ytm-rs: does this font draw color emoji at all: `COLR`, `sbix` or `CBDT` (not `EBDT`)?
+    #[cfg(feature = "color_fonts")]
+    fn is_color_emoji_font(&self) -> bool {
+        use skrifa::{bitmap::BitmapFormat, raw::TableProvider as _};
+
+        let font_data = self.borrow_dependent();
+        font_data.has_color_glyphs
+            && (font_data.skrifa.colr().is_ok()
+                || matches!(
+                    font_data.skrifa.bitmap_strikes().format(),
+                    Some(BitmapFormat::Sbix | BitmapFormat::Cbdt)
+                ))
+    }
+
+    /// ytm-rs: can this face draw the glyph at all: an outline, or a bitmap or `COLR` glyph?
+    ///
+    /// A bitmap-only font (Noto Color Emoji, Apple Color Emoji) maps chars in its `cmap`
+    /// that it has no bitmap for; such a glyph would come out blank. So would an empty
+    /// outline, which a color font can have in place of one.
+    fn can_draw_glyph(&self, glyph_id: GlyphId) -> bool {
+        let font_data = self.borrow_dependent();
+        if let Some(outline) = font_data.outline_glyphs.get(glyph_id) {
+            core::cfg_select! {
+                feature = "color_fonts" => {
+                    if !self.is_color_emoji_font() || outline_has_ink(&outline) {
+                        return true;
+                    }
+                }
+                _ => {
+                    let _ = outline;
+                    return true;
+                }
+            }
+        }
+        core::cfg_select! {
+            feature = "color_fonts" => {
+                self.has_color_glyph(glyph_id, skrifa::instance::Size::unscaled())
+            }
+            _ => {
+                false
+            }
+        }
+    }
+
     /// Rasterize a bitmap (`sbix`, `CBDT`) or `COLR` glyph, e.g. a color emoji.
     ///
     /// Returns `None` if the glyph has neither.
@@ -284,6 +346,38 @@ impl FontCell {
             is_color: true,
         })
     }
+}
+
+/// ytm-rs: does the outline draw anything? A color font's `glyf` can hold empty
+/// placeholders for glyphs it only has as bitmaps or `COLR` paints.
+#[cfg(feature = "color_fonts")]
+fn outline_has_ink(outline: &skrifa::outline::OutlineGlyph<'_>) -> bool {
+    struct InkPen(bool);
+
+    impl skrifa::outline::OutlinePen for InkPen {
+        fn move_to(&mut self, _: f32, _: f32) {}
+
+        fn line_to(&mut self, _: f32, _: f32) {
+            self.0 = true;
+        }
+
+        fn quad_to(&mut self, _: f32, _: f32, _: f32, _: f32) {
+            self.0 = true;
+        }
+
+        fn curve_to(&mut self, _: f32, _: f32, _: f32, _: f32, _: f32, _: f32) {
+            self.0 = true;
+        }
+
+        fn close(&mut self) {}
+    }
+
+    let mut pen = InkPen(false);
+    let settings = skrifa::outline::DrawSettings::unhinted(
+        skrifa::instance::Size::unscaled(),
+        skrifa::instance::LocationRef::default(),
+    );
+    outline.draw(settings, &mut pen).is_ok() && pen.0
 }
 
 /// Collects a `skrifa` glyph outline into a `kurbo` path, flipping Y to point down.
@@ -643,6 +737,53 @@ impl FontFace {
     #[inline]
     pub(crate) fn subpixel_binning(&self) -> bool {
         self.subpixel_binning
+    }
+
+    /// ytm-rs: does this face have `c` and a way to draw it (see [`FontCell::can_draw_glyph`])?
+    pub(super) fn can_draw_char(&mut self, c: char) -> bool {
+        match self.glyph_id_resolution(c) {
+            None => false,
+            Some(GlyphIdResolution::Invisible) => true,
+            Some(GlyphIdResolution::Glyph(glyph_id)) => self.font.can_draw_glyph(glyph_id),
+        }
+    }
+
+    /// ytm-rs: does this face draw `c` as a color emoji (see [`FontCell::has_color_emoji_glyph`])?
+    pub(super) fn has_color_emoji_char(&mut self, c: char) -> bool {
+        core::cfg_select! {
+            feature = "color_fonts" => {
+                matches!(
+                    self.glyph_id_resolution(c),
+                    Some(GlyphIdResolution::Glyph(glyph_id)) if self.font.has_color_emoji_glyph(glyph_id)
+                )
+            }
+            _ => {
+                let _ = (self, c);
+                false
+            }
+        }
+    }
+
+    /// ytm-rs: is this a color emoji font with every char of the sequence `cluster`, but the
+    /// variation selectors and joiners? A keycap (1️⃣) has no color glyph for its first char:
+    /// the font draws the whole sequence as one, by a ligature. A single char needs a color
+    /// glyph of its own (see [`Self::has_color_emoji_char`]).
+    pub(super) fn has_color_cluster(&mut self, cluster: &str) -> bool {
+        core::cfg_select! {
+            feature = "color_fonts" => {
+                let sequence: alloc::vec::Vec<char> = cluster
+                    .chars()
+                    .filter(|c| !matches!(c, '\u{FE0E}' | '\u{FE0F}' | '\u{200D}'))
+                    .collect();
+                sequence.len() > 1
+                    && self.font.is_color_emoji_font()
+                    && sequence.iter().all(|&c| self.glyph_id_resolution(c).is_some())
+            }
+            _ => {
+                let _ = (self, cluster);
+                false
+            }
+        }
     }
 
     /// Will this glyph be rendered as a color bitmap or `COLR` glyph, e.g. a color emoji?

@@ -8,8 +8,9 @@ likes-removed = { $count ->
    *[other] Cofnięto { $count } polubienia
 }
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = Nie można odtworzyć na { $name }: { $reason }
 airplay-unreachable = nie można było go osiągnąć
 airplay-busy = jest zajęty odtwarzaniem z innego urządzenia
@@ -22,6 +23,11 @@ airplay-clock-ports-linux = jego zegar idzie portami UDP 319 i 320, które Linux
 airplay-failed = coś poszło nie tak
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = Utracono głośnik AirPlay
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = nie rozpoczyna odtwarzania (jeśli należy do pary stereo lub grupy, wybierz ją zamiast tego)
+cast-unreachable = nie udało się połączyć z tym komputerem (zapora może blokować połączenie)
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = Utracono połączenie z głośnikiem Chromecast
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

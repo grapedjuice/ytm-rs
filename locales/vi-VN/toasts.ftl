@@ -3,8 +3,9 @@
 # After unliking several songs at once; Undo sits beside it.
 likes-removed = Đã bỏ thích { $count } mục
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = Không phát được trên { $name }: { $reason }
 airplay-unreachable = không liên lạc được
 airplay-busy = đang bận phát từ thiết bị khác
@@ -17,6 +18,11 @@ airplay-clock-ports-linux = đồng hồ của nó đi qua cổng UDP 319 và 32
 airplay-failed = có gì đó không ổn
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = Mất loa AirPlay
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = không bắt đầu phát (nếu loa nằm trong cặp stereo hoặc nhóm, hãy chọn nhóm đó)
+cast-unreachable = không thể kết nối tới máy tính này (tường lửa có thể đang chặn)
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = Đã mất kết nối loa Chromecast
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

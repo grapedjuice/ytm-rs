@@ -494,6 +494,9 @@ pub struct Mini {
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
     pub cover_opacity: f32,
+    /// How solid the pill's and the card's background is, in percent: lower, what's
+    /// behind the window shows through it.
+    pub pill_opacity: f32,
     /// The blurred cover texture currently made for the card's background.
     cover_tex: Option<(String, egui::TextureHandle)>,
     /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
@@ -531,6 +534,9 @@ pub struct Mini {
     wanted: Option<bool>,
     /// When the current layout appeared, for its fade-in.
     shown_at: f64,
+    /// The window is hidden while the pill turns back into the full window, so the frame
+    /// Windows gives it again never shows at the pill's size. Shown when the switch ends.
+    cloaked: bool,
     /// The scale the size limits were last sent at: winit keeps them in pixels.
     limits_scale: Option<f32>,
     screens: Screens,
@@ -584,6 +590,7 @@ impl Mini {
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
+            pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
             cover_tex: None,
             pill_lyric_view: Default::default(),
             pill_lyric_key: 0,
@@ -608,6 +615,7 @@ impl Mini {
             switch: None,
             wanted: None,
             shown_at: f64::NEG_INFINITY,
+            cloaked: false,
             limits_scale: None,
             screens: SYSTEM,
             restored_max: None,
@@ -691,9 +699,13 @@ impl Mini {
             return;
         }
         let shape = Some(region(rect.translate(-ctx.content_rect().min.to_vec2()), radius, ctx.pixels_per_point()));
-        if self.shape != shape {
-            self.shape = shape;
-            crate::fullscreen::set_window_shape(shape);
+        // Applied again if the window lost its region, and not counted as applied before the
+        // window handle is known.
+        if self.shape != shape || !crate::fullscreen::window_shaped() {
+            self.shape = None;
+            if crate::fullscreen::set_window_shape(shape) {
+                self.shape = shape;
+            }
         }
     }
 
@@ -760,6 +772,7 @@ impl Mini {
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
+        storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
         for (key, place) in [(strip_key, &self.place), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
@@ -922,6 +935,11 @@ impl Mini {
             }
         }
         self.keep_shape(ctx, now, !minimized && !maximized);
+        // Whichever way a switch ended, or if none is left, the window is shown again.
+        if self.cloaked && self.switch.is_none() {
+            self.cloaked = false;
+            crate::fullscreen::set_cloaked(false);
+        }
         let Some(sw) = &mut self.switch else { return };
         ctx.request_repaint_after(Duration::from_millis(16));
         let waited = now - sw.since;
@@ -955,6 +973,11 @@ impl Mini {
                     }
                     self.switch = None;
                     self.shown_at = now;
+                    // Shown again with the fade-in's first frame.
+                    if self.cloaked {
+                        self.cloaked = false;
+                        crate::fullscreen::set_cloaked(false);
+                    }
                     return;
                 }
                 None
@@ -1060,6 +1083,11 @@ impl Mini {
         let frame = if to_mini && pill_now() { Vec2::ZERO } else { full_frame };
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
+            // Hidden first: the frame comes back at once, the size a frame or two later.
+            if !to_mini {
+                self.cloaked = true;
+                crate::fullscreen::set_cloaked(true);
+            }
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
         }
@@ -1308,7 +1336,7 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     if vresp.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((vol + scroll / 600.0).clamp(0.0, 1.0));
+            app.audio.set_volume((vol + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
     if vresp.clicked() {
@@ -1418,7 +1446,14 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     if named(drag, &name).double_clicked() {
         app.actions.push(Action::Mini(false));
     }
-    ui.painter().rect_filled(rect, radius, super::shell::base_color(app));
+    // See-through as far as the pill's opacity has it; the text, covers and buttons stay
+    // solid. A card with its cover behind is solid, turning so in the first half of its
+    // opening, before the cover comes in: the cover's layers made see-through one by one
+    // would add up to more than that opacity, and while a new song's cover loads there's
+    // nothing in it.
+    let see_through = app.mini.pill_opacity / 100.0;
+    let solid = if app.mini.cover_bg && app.mini.cover_opacity > 0.0 && app.current().is_some() { egui::lerp(see_through..=1.0, (grow * 2.0).min(1.0)) } else { see_through };
+    ui.painter().rect_filled(rect, radius, super::shell::base_color(app).gamma_multiply(solid));
     // The cover, full-bleed under everything the card draws: cropped to fill, dimmed the
     // theme's way so the normal lyrics and controls keep their colours over it. The blur
     // index blends the sharp cover with the app's blurred cover art.
@@ -1464,7 +1499,8 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
             }
         }
     }
-    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(0.18)), egui::StrokeKind::Inside);
+    let px = 1.0 / ctx.pixels_per_point();
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(px, theme::glass(0.18)), egui::StrokeKind::Inside);
 
     // One fades out before the other fades in, inside the shape as it grows.
     let mut inside = ui.new_child(egui::UiBuilder::new().max_rect(rect));
@@ -1700,6 +1736,9 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
+    // The pill has room for one row: with romanization on, it is sung in place of the
+    // line (#769).
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1707,6 +1746,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         lyrics.provider.key().hash(&mut h);
         "lucid".hash(&mut h);
         13.0_f32.to_bits().hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
     if app.mini.pill_lyric_key != key || app.mini.pill_lyric_lines.is_none() {
@@ -1715,7 +1755,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_h = 0.0;
         // Keep the songwriters and Unison credit: the renderer appends them after the
         // last line, and the lyrics must carry their attribution here too.
-        app.mini.pill_lyric_lines = Some(lyrics.clone());
+        app.mini.pill_lyric_lines = Some(romanized(lyrics, &roman));
     }
     let full = app.mini.pill_lyric_lines.as_ref().expect("the pill's lyrics were cached above");
     let target_h = if app.mini.pill_lyric_h > 0.0 { (app.mini.pill_lyric_h + 12.0).min(area.height()) } else { area.height() };
@@ -1766,6 +1806,51 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
     app.mini.pill_lyric_live = true;
 }
 
+/// The lyrics with each line's romanization sung in its place: its own timing when it
+/// has one, else its words spread over the line's time (a line sung word by word) or
+/// swept across the line.
+fn romanized(lyrics: &crate::lyrics::Lyrics, roman: &[Option<super::karaoke::Roman<'_>>]) -> crate::lyrics::Lyrics {
+    let mut out = lyrics.clone();
+    for (line, r) in out.lines.iter_mut().zip(roman) {
+        match r {
+            Some(super::karaoke::Roman::Timed(parts, text)) => (line.text, line.parts) = ((*text).to_owned(), parts.to_vec()),
+            // A blank romanization keeps the lyric it would replace.
+            Some(super::karaoke::Roman::Text(text)) if !text.trim().is_empty() => {
+                // Word by word, a romanization that wraps rolls the pill on to its next
+                // row only once the first is sung.
+                let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
+                (line.text, line.parts) = ((*text).to_owned(), parts);
+            }
+            Some(super::karaoke::Roman::Text(_)) | None => {}
+        }
+    }
+    out
+}
+
+/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
+/// time: they go with the word before them (or, at the start, the first word).
+fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
+    let mut words: Vec<String> = Vec::new();
+    for w in text.split_inclusive(char::is_whitespace) {
+        match words.last_mut() {
+            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
+            _ => words.push(w.to_owned()),
+        }
+    }
+    let weight = |w: &str| w.trim().chars().count() as i64;
+    let total: i64 = words.iter().map(|w| weight(w)).sum();
+    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
+    let mut done = 0;
+    words
+        .into_iter()
+        .map(|w| {
+            let from = at(done);
+            done += weight(&w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
+        })
+        .collect()
+}
+
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
 /// it), drawn by the same renderer Now playing uses so its word-by-word sweep is kept.
 fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
@@ -1785,6 +1870,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
+    // The card shows romanization under the line, as Now playing does (#769).
+    let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1794,6 +1881,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
     if app.mini.lyric_key != key || app.mini.lyric_lines.is_none() {
@@ -1825,7 +1913,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
-        roman: Vec::new(),
+        roman,
         trans: Vec::new(),
         t,
         playing,
@@ -2016,7 +2104,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let zresp = ui.interact(zone, ui.scope_id().with("card-vol"), Sense::hover());
         let scroll = if zresp.hovered() { super::autoscroll::wheel_y(ui) } else { 0.0 };
         if scroll != 0.0 {
-            let vol = (app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0);
+            let vol = (app.audio.volume() + scroll * app.volume_per_px()).clamp(0.0, 1.0);
             app.audio.set_volume(vol);
             app.mini.volume_at = now + theme::secs(1.2);
         }
@@ -2496,7 +2584,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
         let half = g.size().x / 2.0 + 6.0;
         let x = p.x.clamp(r.left() + half + 2.0, r.right() - half - 2.0);
         let bg = Rect::from_center_size(pos2(x, line.top() - 13.0), g.size() + vec2(12.0, 5.0));
-        ui.painter().rect_filled(bg, 5.0, theme::shade(0.8).gamma_multiply(h));
+        ui.painter().rect_filled(bg, theme::menu_radius() as f32, theme::shade(0.8).gamma_multiply(h));
         ui.painter().galley(bg.min + vec2(6.0, 2.5), g, Color32::WHITE.gamma_multiply(h));
     }
     if total > 0.0
@@ -2515,6 +2603,40 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pill_sings_the_romanization_in_place_of_the_line() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let part = |start, text: &str| Part { start, dur: 400, text: text.to_owned(), bg: false };
+        let lines = vec![
+            // Shipped with its own timing.
+            Line { start: 0, dur: 800, text: "君に".into(), parts: vec![part(0, "君"), part(400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(0, "kimi "), part(400, "ni")], ..Default::default() },
+            // Only the translation service's, untimed.
+            Line { start: 1000, dur: 800, text: "会いたい".into(), parts: vec![part(1000, "会い"), part(1400, "たい")], ..Default::default() },
+            Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![] };
+        let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
+        let out = romanized(&lyrics, &roman);
+        assert_eq!(out.lines[0].text, "kimi ni");
+        assert_eq!(out.lines[0].parts, lyrics.lines[0].timed_roman);
+        assert_eq!(out.lines[1].text, "ai tai");
+        // An untimed romanization's words share the line's time by their length.
+        let spread = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(out.lines[1].parts, vec![spread(1000, 320, "ai "), spread(1320, 480, "tai")]);
+        assert_eq!(out.lines[2], lyrics.lines[2]);
+        // Switched off, the pill sings the lyrics as they are.
+        let (roman, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
+        assert_eq!(romanized(&lyrics, &roman).lines, lyrics.lines);
+    }
+
+    #[test]
+    fn spread_romanization_spaces_take_no_singing_time() {
+        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
+    }
 
     #[test]
     fn picture_in_picture_takes_the_videos_shape_within_its_limits() {
@@ -2652,15 +2774,20 @@ mod tests {
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
+        // The pill is solid unless made see-through, and never so far that it's gone.
+        assert_eq!(m.pill_opacity, 100.0);
+        assert_eq!(Mini::load(|k| (k == "mini_pill_opacity").then(|| "2".to_owned())).pill_opacity, 10.0);
+        assert_eq!(Mini::load(|k| (k == "mini_pill_opacity").then(|| "NaN".to_owned())).pill_opacity, 100.0);
         let m = Mini::load(|k| {
             (k == "mini_lyrics_autohide" || k == "mini_cover_bg" || k == "mini_pill_extended").then(|| "1".to_owned()).or_else(|| match k {
                 "mini_cover_blur" => Some("6".to_owned()),
                 "mini_cover_opacity" => Some("45".to_owned()),
+                "mini_pill_opacity" => Some("60".to_owned()),
                 _ => None,
             })
         });
         assert!(m.lyrics_autohide && m.cover_bg && m.pill_extended);
-        assert_eq!((m.cover_blur, m.cover_opacity), (6.0, 45.0));
+        assert_eq!((m.cover_blur, m.cover_opacity, m.pill_opacity), (6.0, 45.0, 60.0));
     }
 
     #[test]

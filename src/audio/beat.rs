@@ -10,6 +10,7 @@
 //! through everything else, is left alone.
 
 use std::f64::consts::TAU;
+use std::sync::atomic::Ordering;
 
 use realfft::RealFftPlanner;
 
@@ -46,6 +47,69 @@ pub const AGREEING_STRENGTH: f32 = 2.8;
 /// How far from one song's tempo the other's can be brought, as a ratio: further than this
 /// the stretch is heard.
 pub const MAX_NUDGE: f64 = 0.08;
+
+/// How strict Automix is about one thing, as the listener chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Level {
+    Strict,
+    Balanced,
+    Loose,
+}
+
+impl Level {
+    pub const ALL: [Level; 3] = [Level::Strict, Level::Balanced, Level::Loose];
+
+    pub fn from_index(i: u8) -> Self {
+        Self::ALL.get(i as usize).copied().unwrap_or(Level::Balanced)
+    }
+
+    pub fn index(self) -> u8 {
+        Self::ALL.iter().position(|l| *l == self).unwrap_or(1) as u8
+    }
+
+    /// The tempo gap this allows between two songs.
+    pub fn gap(self) -> f64 {
+        match self {
+            Level::Strict => MAX_NUDGE,
+            Level::Balanced => 0.15,
+            Level::Loose => 0.25,
+        }
+    }
+
+    /// What the beat strengths needed are multiplied by.
+    fn clarity(self) -> f32 {
+        match self {
+            Level::Strict => 1.25,
+            Level::Balanced => 1.0,
+            Level::Loose => 0.75,
+        }
+    }
+}
+
+static GAP: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+static CLARITY: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(1);
+
+pub fn set_gap(l: Level) {
+    GAP.store(l.index(), Ordering::Relaxed);
+}
+
+pub fn set_clarity(l: Level) {
+    CLARITY.store(l.index(), Ordering::Relaxed);
+}
+
+/// How far apart two songs' tempos may be: `MAX_NUDGE` unless the listener chose looser.
+pub fn max_nudge() -> f64 {
+    Level::from_index(GAP.load(Ordering::Relaxed)).gap()
+}
+
+/// `MIN_STRENGTH` and `AGREEING_STRENGTH`, as strict or loose as the listener chose.
+pub fn min_strength() -> f32 {
+    MIN_STRENGTH * Level::from_index(CLARITY.load(Ordering::Relaxed)).clarity()
+}
+
+pub fn agreeing_strength() -> f32 {
+    AGREEING_STRENGTH * Level::from_index(CLARITY.load(Ordering::Relaxed)).clarity()
+}
 /// The incoming song's first samples take this long to be heard, in seconds: the beat it
 /// lands on is no sooner than that.
 const MIN_LEAD: f64 = 0.02;
@@ -75,12 +139,12 @@ impl Grid {
     /// with `other`, which keeps time clearly: two songs agreeing is evidence a weak beat
     /// is the real one.
     pub fn trusted(&self, other: &Grid) -> bool {
-        self.clear() || (self.strength >= AGREEING_STRENGTH && other.clear() && (fold(self.period / other.period) - 1.0).abs() <= MAX_NUDGE)
+        self.clear() || (self.strength >= agreeing_strength() && other.clear() && (fold(self.period / other.period) - 1.0).abs() <= max_nudge())
     }
 
     /// The song keeps time clearly enough to line up with.
     pub fn clear(&self) -> bool {
-        self.strength >= MIN_STRENGTH
+        self.strength >= min_strength()
     }
 }
 
@@ -240,7 +304,7 @@ pub fn plan(out: &Grid, out_pos: f64, speed: f32, next: &Grid, next_pos: f64) ->
         return None;
     }
     let nudge = fold(next.period / out.period);
-    if (nudge - 1.0).abs() > MAX_NUDGE {
+    if (nudge - 1.0).abs() > max_nudge() {
         return None;
     }
     let speed = speed as f64;
@@ -415,7 +479,7 @@ mod tests {
     fn songs_too_far_apart_in_tempo_or_unclear_are_left_alone() {
         let out = grid(0.0, 0.5);
         assert!(plan(&out, 10.0, 1.0, &grid(0.0, 0.5 * 1.2), 0.0).is_none());
-        assert!(plan(&out, 10.0, 1.0, &grid(0.0, 0.5 * 0.9), 0.0).is_none());
+        assert!(plan(&out, 10.0, 1.0, &grid(0.0, 0.5 * 0.8), 0.0).is_none());
         assert!(plan(&out, 10.0, 1.0, &grid(0.0, 0.5 * 1.05), 0.0).is_some());
         let weak = Grid { strength: 1.2, ..grid(0.0, 0.5) };
         assert!(plan(&out, 10.0, 1.0, &weak, 0.0).is_none());

@@ -802,6 +802,9 @@ pub struct App {
     automix: bool,
     /// Automix reads bars with the large beat model, not the small one.
     automix_large_model: bool,
+    /// How far apart in tempo two songs may be for Automix, and how clear a beat it wants.
+    automix_gap: crate::audio::beat::Level,
+    automix_clarity: crate::audio::beat::Level,
     /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
@@ -1347,6 +1350,8 @@ impl App {
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
             automix: get("automix").is_some_and(|v| v == "1"),
             automix_large_model: get("automix_large_model").is_some_and(|v| v == "1"),
+            automix_gap: crate::audio::beat::Level::from_index(get("automix_gap").and_then(|v| v.parse().ok()).unwrap_or(1)),
+            automix_clarity: crate::audio::beat::Level::from_index(get("automix_clarity").and_then(|v| v.parse().ok()).unwrap_or(1)),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             eq_on: get("eq").is_some_and(|v| v == "1"),
             eq_gains: get("eq_gains").and_then(|v| parse_gains(&v)).unwrap_or_default(),
@@ -2659,6 +2664,8 @@ impl eframe::App for App {
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
         storage.set_string("automix", b(self.automix));
         storage.set_string("automix_large_model", b(self.automix_large_model));
+        storage.set_string("automix_gap", self.automix_gap.index().to_string());
+        storage.set_string("automix_clarity", self.automix_clarity.index().to_string());
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));

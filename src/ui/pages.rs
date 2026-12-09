@@ -2583,6 +2583,36 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         });
         if app.automix {
             divider(ui);
+            let level = |l: crate::audio::beat::Level| match l {
+                crate::audio::beat::Level::Strict => tr!("settings-automix-strict"),
+                crate::audio::beat::Level::Balanced => tr!("settings-automix-balanced"),
+                crate::audio::beat::Level::Loose => tr!("settings-automix-loose"),
+            };
+            for gap in [true, false] {
+                let (title, desc, mut now) = if gap {
+                    (tr!("settings-automix-tempo-gap"), tr!("settings-automix-tempo-gap-desc"), app.automix_gap)
+                } else {
+                    (tr!("settings-automix-beat-clarity"), tr!("settings-automix-beat-clarity-desc"), app.automix_clarity)
+                };
+                let before = now;
+                setting_row(ui, title, Some(desc), |ui| {
+                    let btn = dropdown_button(ui, level(now), 160.0, title);
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 160.0);
+                        for l in crate::audio::beat::Level::ALL {
+                            if option_row(ui, level(l), l == now).clicked() {
+                                now = l;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                if now != before {
+                    *(if gap { &mut app.automix_gap } else { &mut app.automix_clarity }) = now;
+                    app.set_crossfade();
+                }
+                divider(ui);
+            }
             setting_row(ui, tr!("settings-automix-model"), Some(tr!("settings-automix-model-desc")), |ui| {
                 let label = |s: Size| if s == Size::Large { tr!("settings-automix-model-large") } else { tr!("settings-automix-model-small") };
                 let now = if app.automix_large_model { Size::Large } else { Size::Small };

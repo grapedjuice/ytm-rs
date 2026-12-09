@@ -956,7 +956,7 @@ fn lyric_mix(length: Option<Duration>, scan: Option<&Scan>, lines: Option<&(u64,
     let length = length.ok_or("the playing song's length isn't known")?;
     let a = mixplan::Song::new(a_bars.bpm, a_bars.offset, length.as_secs_f64(), a_lines.clone());
     let b = mixplan::Song::new(b_bars.bpm, b_bars.offset, shared.duration_ms as f64 / 1000.0, b_lines.clone());
-    mixplan::plan(&a, &b)
+    mixplan::plan(&a, &b, beat::max_nudge())
 }
 
 /// What's found out about the playing song's end, on a thread of its own: where its music
@@ -978,8 +978,8 @@ fn too_weak(g: &beat::Grid) -> String {
         "its beat is too weak: strength {:.1} at about {:.0} BPM, {:.1} needed, or {:.1} in step with the other song's clear beat",
         g.strength,
         g.bpm(),
-        beat::MIN_STRENGTH,
-        beat::AGREEING_STRENGTH
+        beat::min_strength(),
+        beat::agreeing_strength()
     )
 }
 
@@ -993,7 +993,7 @@ impl Scan {
             Some(s) => match s.beats.get() {
                 None => Err("its end was still being scanned".into()),
                 Some(None) => Err("nothing like a beat in its last stretch".into()),
-                Some(Some(g)) if g.strength < beat::AGREEING_STRENGTH => Err(too_weak(g)),
+                Some(Some(g)) if g.strength < beat::agreeing_strength() => Err(too_weak(g)),
                 Some(Some(g)) => Ok(*g),
             },
         }
@@ -1095,7 +1095,7 @@ fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Du
     let found = beats(s.clone(), Duration::ZERO, window);
     let took = started.elapsed();
     let next_grid = match found {
-        Some(g) if g.strength < beat::AGREEING_STRENGTH => {
+        Some(g) if g.strength < beat::agreeing_strength() => {
             log::debug!("audio: automix: in the first {window:?} of the next song, {} (looked for {took:?})", too_weak(&g));
             return None;
         }
@@ -1113,7 +1113,7 @@ fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Du
             out_grid.bpm(),
             next_grid.strength,
             next_grid.bpm(),
-            beat::MIN_STRENGTH
+            beat::min_strength()
         );
         return None;
     }
@@ -1136,7 +1136,7 @@ fn automix_plan(status: &AudioStatus, fading: &[Fading], s: &Arc<Shared>, at: Du
             "audio: automix {:.1} BPM into {:.1} BPM: not lined up, tempos {apart:.1}% apart (up to {:.0}% is matched)",
             out_grid.bpm(),
             next_grid.bpm(),
-            beat::MAX_NUDGE * 100.0
+            beat::max_nudge() * 100.0
         ),
     }
     plan

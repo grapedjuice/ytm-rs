@@ -696,6 +696,8 @@ impl App {
         self.audio.set_crossfade(if self.crossfade { self.fade_secs() } else { 0 });
         self.audio.set_automix(self.crossfade && self.automix);
         if self.crossfade && self.automix {
+            crate::audio::beat::set_gap(self.automix_gap);
+            crate::audio::beat::set_clarity(self.automix_clarity);
             crate::audio::downbeat::set_size(if self.automix_large_model { Size::Large } else { Size::Small });
             crate::audio::downbeat::fetch_later(&self.backend);
         }

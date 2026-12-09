@@ -234,9 +234,9 @@ impl Song {
 /// Where to mix `a` into `b` by their lyrics, or why it isn't one clean hand-over: their
 /// tempos too far apart to glide between (half or double time included), or no room (the
 /// pick is a cut).
-pub fn plan(a: &Song, b: &Song) -> Result<Mix, String> {
+pub fn plan(a: &Song, b: &Song, max_apart: f64) -> Result<Mix, String> {
     let apart = (b.bpm / a.bpm - 1.0).abs();
-    if apart > super::beat::MAX_NUDGE {
+    if apart > max_apart {
         return Err(format!("tempos {:.1}% apart ({:.1} and {:.1} BPM)", apart * 100.0, a.bpm, b.bpm));
     }
     let pick = auto_pick(a, b);
@@ -348,18 +348,28 @@ mod tests {
     #[test]
     fn a_mix_is_placed_on_each_songs_clock() {
         let (a, b) = (a(&[(1, 87)]), b(&[(17, 80)]));
-        let m = plan(&a, &b).unwrap();
+        let m = plan(&a, &b, 0.15).unwrap();
         // The pick is A's bar 81 over B's bar 9, 16 bars: 120 BPM bars are 2 s, 128's 1.875 s.
         assert!((m.a_at - (0.3 + 80.0 * 2.0)).abs() < 1e-9 && (m.b_at - (0.5 + 8.0 * 1.875)).abs() < 1e-9);
         assert!((m.secs - 480.0 * 16.0 / 248.0).abs() < 1e-9);
         // Too far apart in tempo to glide, or a cut: no mix.
-        assert!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique)).unwrap_err().contains("apart"));
-        assert!(plan(&super::tests::a(&[(1, 100)]), &b).unwrap_err().contains("no room"));
+        assert!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique), 0.15).unwrap_err().contains("apart"));
+        assert!(plan(&super::tests::a(&[(1, 100)]), &b, 0.15).unwrap_err().contains("no room"));
     }
 
     #[test]
     fn a_grid_found_part_way_in_counts_bars_from_the_start() {
         let s = Song::new(120.0, 300.3, 400.0, vec![]);
         assert!((s.offset - 0.3).abs() < 1e-6, "{}", s.offset);
+    }
+
+    #[test]
+    fn the_tempo_gap_is_what_was_asked() {
+        let a = song(102.0, 0.3, 100, &[(1, 87)], unique);
+        let near = song(111.0, 0.5, 90, &[(17, 80)], unique); // 8.8% apart
+        let far = song(136.0, 0.5, 90, &[(17, 80)], unique); // 33%
+        assert!(plan(&a, &near, 0.08).unwrap_err().contains("apart"));
+        assert!(plan(&a, &near, 0.15).is_ok());
+        assert!(plan(&a, &far, 0.25).unwrap_err().contains("apart"));
     }
 }

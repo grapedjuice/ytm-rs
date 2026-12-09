@@ -2,7 +2,7 @@
 # Make ytm-rs.app from a built binary:
 #   macos/bundle.sh target/release/ytm-rs 0.2.24 out [portable]
 # With `portable`, the app keeps its data in a folder beside itself (see portable.txt).
-# The app is signed ad hoc (there's no Developer ID), so macOS asks before its first
+# Default builds are signed ad hoc, so macOS asks before their first
 # launch: right-click it and pick Open, or run `xattr -dr com.apple.quarantine ytm-rs.app`.
 set -e
 
@@ -36,5 +36,35 @@ iconutil -c icns "$set" -o "$app/Contents/Resources/ytm-rs.icns"
 # Before signing: the signature seals everything in Resources.
 [ "$kind" = portable ] && cp "$here/portable.txt" "$app/Contents/Resources/portable.txt"
 
-codesign --force --sign - "$app"
+# macOS 26 introduced third-party Control Center controls. The extension has
+# its own minimum version so older systems can still run the containing app.
+identity=${YTM_MACOS_SIGN_IDENTITY:--}
+sdk=$(xcrun --sdk macosx --show-sdk-version)
+if [ "${sdk%%.*}" -ge 26 ] && xcodebuild -version >/dev/null 2>&1; then
+    control="$here/RecognitionControl"
+    plugins="$app/Contents/PlugIns"
+    xcodebuild -quiet -project "$control/RecognitionControl.xcodeproj" -target RecognitionControl \
+        -configuration Release ARCHS="$(lipo -archs "$bin")" ONLY_ACTIVE_ARCH=NO \
+        SYMROOT="$tmp/build" OBJROOT="$tmp/objects" CODE_SIGNING_ALLOWED=NO \
+        MARKETING_VERSION="${version%%-*}" CURRENT_PROJECT_VERSION="${version%%-*}"
+    mkdir -p "$plugins"
+    ext="$plugins/RecognitionControl.appex"
+    cp -R "$tmp/build/Release/RecognitionControl.appex" "$ext"
+    # WidgetKit resolves its display name before the Rust app starts. Package the
+    # same Fluent message used by tr! in Apple's strings-file format.
+    for locale in "$here"/../locales/*; do
+        label=$(sed -n 's/^recognize-song = //p' "$locale/toasts.ftl")
+        [ -n "$label" ] || continue
+        lang=$(basename "$locale")
+        [ "$lang" = en-US ] && lang=en
+        strings="$ext/Contents/Resources/$lang.lproj"
+        mkdir -p "$strings"
+        plutil -create binary1 "$strings/Localizable.strings"
+        plutil -insert recognize-song -string "$label" "$strings/Localizable.strings"
+    done
+    codesign --force --sign "$identity" --entitlements "$control/Entitlements.plist" "$ext"
+else
+    echo "Bundling without the Control Center extension (requires Xcode 26 or later)." >&2
+fi
+codesign --force --sign "$identity" "$app"
 echo "Made $app"

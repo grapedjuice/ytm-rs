@@ -60,6 +60,8 @@ mod theme;
 mod transfer;
 mod translate;
 mod tray;
+#[cfg(target_os = "macos")]
+mod mac_recognition;
 mod turnstile;
 mod ui;
 mod update;
@@ -136,6 +138,8 @@ fn main() -> eframe::Result {
         return Ok(());
     }
     init_logging();
+    #[cfg(target_os = "macos")]
+    mac_recognition::install();
     settle_window_system();
     trim_heap_periodically();
     update::clean_portable();
@@ -232,6 +236,8 @@ fn main() -> eframe::Result {
 
             // Links from later launches arrive over a pipe (first instance only).
             deeplink::listen(wake);
+            #[cfg(target_os = "macos")]
+            mac_recognition::set_context(cc.egui_ctx.clone());
             // Before the first frame, which then draws in the desktop's light or dark style.
             #[cfg(target_os = "linux")]
             theme::follow_system_scheme(wake);

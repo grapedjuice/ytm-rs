@@ -1112,6 +1112,8 @@ impl App {
             let b = backend.clone();
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
+        #[cfg(target_os = "macos")]
+        crate::mac_recognition::menu(backend.data_dir());
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let mut app = Self {
             backend,
@@ -2036,6 +2038,27 @@ impl eframe::App for App {
         if crate::deeplink::take_show() {
             self.start_hidden = None;
             self.bring_back(ctx, wayland);
+        }
+        #[cfg(target_os = "macos")]
+        for command in crate::mac_recognition::take() {
+            use crate::mac_recognition::Command;
+            match command {
+                Command::OpenSong(id) => {
+                    if self.mini.active() {
+                        self.actions.push(Action::Mini(false));
+                    }
+                    crate::deeplink::push(crate::link::Link::Song { id, list: None, start: None });
+                }
+                Command::Listen { cold_launch } if !self.recognize.busy() => {
+                    if cold_launch {
+                        self.start_hidden = Some(crate::autostart::Start::Minimized);
+                    }
+                    self.resume_on_open_pending = false;
+                    recognize::start(self);
+                    self.recognizing.from_control = true;
+                }
+                Command::Listen { .. } => {}
+            }
         }
         for link in crate::deeplink::take() {
             // Opened with a link (a song, a playlist, a Jam invite): that's what's wanted,

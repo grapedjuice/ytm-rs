@@ -68,7 +68,7 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 - **Sound quality:** songs play in Opus at about 256 kbps with YouTube Premium, the best stream YouTube offers, and Opus at about 130 kbps without it.
 - **Songs, not music videos:** an official music video plays as its album recording, without the intros and skits, or switch to the video itself in Now playing.
 - **Skip non-music parts:** jumps over talking, skits and sponsor breaks in music videos, as marked by SponsorBlock.
-- **Recognize song** (experimental): the headphones button in the search box finds the song playing in another app.
+- **Recognize song** (experimental): the headphones button in the search box finds the song playing in another app. On Mac, open the waveform in the menu bar and click its icon to listen or its title to see recent matches. On macOS 26 or later, you can also add Recognize song to Control Center. Click a match notification or a recent song to open it in ytm-rs.
 - **Explicit songs:** marked with an E. Turn on Hide explicit songs to leave them out of lists, search, the queue and autoplay, and optionally use YouTube's Restricted Mode as well.
 - **Downloads:** save any song as a tagged `.m4a` (AAC) or `.opus` file with cover art: YouTube's own audio, not re-encoded, at the best quality your account gets, with its lyrics inside (timed as LRC where the source has them). Albums and playlists can each go in their own folder, and a playlist kept downloaded downloads the songs added to it later too. Saved songs are marked in lists, listed in Library › Downloads and play offline.
 
@@ -223,14 +223,16 @@ The app is at `target/release/ytm-rs`.
 <details>
 <summary><b>macOS</b></summary>
 
-Install the Xcode command line tools (`xcode-select --install`), then build and wrap it in an app bundle:
+Install Xcode 26 or later and select its developer tools to package the Control Center extension, then build the app bundle:
 
 ```sh
 cargo build --release
 sh macos/bundle.sh target/release/ytm-rs "$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)" target/release
 ```
 
-The app is at `target/release/ytm-rs.app`.
+The app is at `target/release/ytm-rs.app`. To sign the app and its Control Center extension with an installed identity, set `YTM_MACOS_SIGN_IDENTITY` when running the bundle script. macOS can omit an ad-hoc-signed extension from the controls gallery.
+
+For those builds on macOS 26 or later, open the app once, then create a shortcut named **Recognize song** with the **Open URLs** action and the URL `ytm-rs-recognition://listen`. In Control Center, choose **Edit Controls**, add the **Run Shortcut** control, and select that shortcut.
 
 </details>
 

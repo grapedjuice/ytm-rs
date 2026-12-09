@@ -999,6 +999,8 @@ pub struct App {
     window_title: String,
     /// Settings › Window: a notification for each new song while the window is in the background.
     song_notifications: bool,
+    #[cfg(target_os = "macos")]
+    recognition_menu_visible: bool,
     /// Made when first needed.
     notifier: Option<crate::notify::Notifier>,
     /// The playback generation last looked at for a notification, and its song.
@@ -1113,7 +1115,12 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         #[cfg(target_os = "macos")]
-        crate::mac_recognition::menu(backend.data_dir());
+        let recognition_menu_visible = {
+            let visible = get("recognition_menu_visible").is_some_and(|v| v == "1");
+            crate::mac_recognition::menu(backend.data_dir());
+            crate::mac_recognition::set_menu_visible(visible);
+            visible
+        };
         let hotkeys = hotkeys::State::new(backend.data_dir());
         let mut app = Self {
             backend,
@@ -1297,6 +1304,8 @@ impl App {
             app_icon,
             tray: None,
             window_title: "YT Music".to_owned(),
+            #[cfg(target_os = "macos")]
+            recognition_menu_visible,
             song_notifications: get("song_notifications").is_some_and(|v| v == "1"),
             notifier: None,
             notified: None,
@@ -2684,6 +2693,8 @@ impl eframe::App for App {
         storage.set_string("autostart", self.autostart.key().to_owned());
         storage.set_string("tray_click_plays", b(self.tray_click_plays));
         storage.set_string("mini_x11", b(self.mini_x11));
+        #[cfg(target_os = "macos")]
+        storage.set_string("recognition_menu_visible", b(self.recognition_menu_visible));
         storage.set_string("song_notifications", b(self.song_notifications));
         let start = START_PAGES.iter().find(|(.., p)| *p == self.start_page).map_or("home", |(k, ..)| k);
         storage.set_string("start_page", start.to_owned());

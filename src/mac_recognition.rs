@@ -15,6 +15,7 @@ static COMMANDS: Mutex<Vec<Command>> = Mutex::new(Vec::new());
 unsafe extern "C" {
     fn recognition_install(callback: extern "C" fn(*const c_char));
     fn recognition_menu(path: *const c_char, title: *const c_char, empty: *const c_char, history: *const c_char);
+    fn recognition_set_menu_visible(visible: bool);
     fn recognition_remember(id: *const c_char, title: *const c_char, artist: *const c_char);
     fn recognition_notify(id: *const c_char, title: *const c_char, artist: *const c_char, art: *const u8, len: usize);
 }
@@ -49,6 +50,10 @@ pub fn menu(dir: &std::path::Path) {
     unsafe {
         recognition_menu(path.as_ptr(), string(tr!("recognize-song")).as_ptr(), string(tr!("recognize-history-empty")).as_ptr(), string(tr!("recognize-history")).as_ptr());
     }
+}
+
+pub fn set_menu_visible(visible: bool) {
+    unsafe { recognition_set_menu_visible(visible) };
 }
 
 pub fn take() -> Vec<Command> {

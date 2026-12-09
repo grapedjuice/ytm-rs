@@ -134,6 +134,17 @@ void recognition_menu(const char *path, const char *title, const char *empty, co
             if (controls.songs.count == 8) break;
         }
     }
+}
+
+void recognition_set_menu_visible(bool visible) {
+    if (!visible) {
+        [controls.panel close];
+        if (controls.item) [NSStatusBar.systemStatusBar removeStatusItem:controls.item];
+        controls.item = nil;
+        controls.panel = nil;
+        return;
+    }
+    if (controls.item) return;
     controls.panel = [NSPopover new];
     controls.panel.behavior = NSPopoverBehaviorTransient;
     controls.item = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];

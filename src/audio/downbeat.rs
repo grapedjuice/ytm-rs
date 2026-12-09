@@ -67,14 +67,16 @@ fn path(data_dir: &Path, f: &File) -> PathBuf {
 
 /// Fetches the model files that aren't here yet, in the background. A failure is only
 /// logged: Automix goes on without bars, and the next change of setting tries again.
-pub fn fetch_later(http: &reqwest::Client, data_dir: &Path) {
+pub fn fetch_later(backend: &crate::backend::Backend) {
+    let data_dir = backend.data_dir();
     let size = size();
     let missing: Vec<File> = [MEL, size.beat_model()].into_iter().filter(|f| !path(data_dir, f).is_file()).collect();
     if missing.is_empty() || FETCHING.swap(true, Ordering::SeqCst) {
         return;
     }
-    let (http, data_dir) = (http.clone(), data_dir.to_owned());
-    tokio::spawn(async move {
+    let (http, data_dir) = (backend.http(), data_dir.to_owned());
+    // The caller is the UI's thread: no runtime of its own.
+    backend.spawn(async move {
         for f in &missing {
             if let Err(e) = fetch(&http, &data_dir, f).await {
                 log::warn!("beat-this: couldn't fetch {}: {e:#}", f.name);

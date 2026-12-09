@@ -697,7 +697,7 @@ impl App {
         self.audio.set_automix(self.crossfade && self.automix);
         if self.crossfade && self.automix {
             crate::audio::downbeat::set_size(if self.automix_large_model { Size::Large } else { Size::Small });
-            crate::audio::downbeat::fetch_later(&self.backend.http(), self.backend.data_dir());
+            crate::audio::downbeat::fetch_later(&self.backend);
         }
     }
 

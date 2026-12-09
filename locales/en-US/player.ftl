@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. Show time remaining
 player-time-show-length = { $time }. Show song length
+# Beside the song's title on the cover screen while Automix blends it into the next song.
+player-mixing = Mixing
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Explicit
 

@@ -143,6 +143,11 @@ pub struct AudioStatus {
     /// An Automix mix is on: two songs near full volume together, which the limiter keeps
     /// from clipping too.
     mixing: Arc<AtomicBool>,
+    /// Where in the playing song a mix by the lyrics will start (ms, 0 for none): for the seek bar.
+    mix_at_ms: AtomicU64,
+    /// `mixing`, from when the two songs are actually heard together (a mix by the lyrics
+    /// holds the next song back first): for the seek bar and the cover screen.
+    mix_shown: AtomicBool,
     /// What normalization does to the playing song, in dB (f32 bits); NaN when it does
     /// nothing (off, or YouTube gave no loudness for it).
     norm_db: AtomicU32,
@@ -213,6 +218,16 @@ impl AudioStatus {
     /// Automix is on: each song comes in on the playing one's beat.
     pub fn automix(&self) -> bool {
         self.automix.load(Ordering::Relaxed)
+    }
+
+    /// Where in the playing song Automix will start mixing into the next, once it's placed.
+    pub fn mix_at(&self) -> Option<Duration> {
+        Some(self.mix_at_ms.load(Ordering::Relaxed)).filter(|ms| *ms > 0).map(Duration::from_millis)
+    }
+
+    /// An Automix mix is playing: two songs together, on one beat.
+    pub fn mixing(&self) -> bool {
+        self.mix_shown.load(Ordering::Relaxed)
     }
 
     pub fn speed_arc(&self) -> Arc<tempo::Speed> {
@@ -2765,6 +2780,7 @@ fn run(
                 fading.push(Fading { player: old, shared: shared.take(), norm: norm.clone(), out: fade_out.clone(), waiting: Some((Instant::now(), left)), outro, song_ms: song_ms.clone(), grid: Scan::grid(tail.as_deref()) });
                 handed_from = current;
                 current = 0;
+                status.mix_at_ms.store(0, Ordering::Relaxed);
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
                 status.set_position(0);
@@ -3114,6 +3130,8 @@ fn run(
         if glide.as_ref().is_some_and(|g| !g.tick()) {
             glide = None;
         }
+        let heard = glide.as_ref().is_none_or(|g| Instant::now() >= g.start);
+        status.mix_shown.store(status.mixing.load(Ordering::Relaxed) && heard, Ordering::Relaxed);
         if current != 0 {
             let pos = song_pos(&song_ms);
             let published = if status.cast_clock.load(Ordering::Relaxed) {
@@ -3197,6 +3215,7 @@ fn run(
                 .as_ref()
                 .filter(|(g, id, m)| *g == current && upcoming.shared.as_ref().is_some_and(|(i, _)| i == id) && pos.as_secs_f64() < m.a_at + 1.0 && status.automix.load(Ordering::Relaxed))
                 .map(|(_, id, m)| (id, m));
+            status.mix_at_ms.store(by_lyrics.map_or(0, |(_, m)| (m.a_at * 1000.0) as u64), Ordering::Relaxed);
             // A song with hardly any music before its silence crossfades from its end, as before.
             let at_end = || music_end(length, tail_known(&tail)).filter(|e| *e > crossfade * 2).or(length).is_some_and(|end| end > crossfade * 2 && pos + crossfade >= end);
             let due = match by_lyrics {

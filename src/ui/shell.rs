@@ -1918,7 +1918,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // Along the bottom edge it thickens upward, staying inside the bar.
     let line_y = if at_bottom { edge_y - (thick - progress_px) } else { edge_y };
     let line = Rect::from_min_size(pos2(track_rect.left(), line_y), vec2(track_rect.width(), thick));
-    ui.painter().rect_filled(line, progress_r, theme::glass(chrome.progress_track));
+    // Automix: the whole line glows in its color while a mix is on.
+    let glow = theme::anim_bool(ui.ctx(), "automix-glow", status.mixing(), 0.4);
+    if glow > 0.0 {
+        ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: 14, spread: 1, color: theme::with_alpha(progress_color, 0.7 * glow) }.as_shape(line, egui::CornerRadius::same(progress_r as u8)));
+    }
+    ui.painter().rect_filled(line, progress_r, theme::lerp_color(theme::glass(chrome.progress_track), theme::with_alpha(progress_color, 0.45), glow));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(line.min, vec2(line.width() * frac, thick));
     if chrome.progress_gradient.len() >= 2 {
@@ -1938,6 +1943,11 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         ui.painter().rect_filled(filled, progress_r, progress_color);
     }
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
+    // Automix: a faint mark where its mix into the next song starts.
+    if let Some(at) = status.mix_at().filter(|_| total > 0.0 && app.seek_drag.is_none()) {
+        let x = line.left() + line.width() * (at.as_secs_f32() / total).min(1.0);
+        ui.painter().line_segment([pos2(x, line.top() - 3.0), pos2(x, line.bottom() + 3.0)], egui::Stroke::new(1.5, theme::with_alpha(progress_color, 0.45)));
+    }
     if (h > 0.0 || always) && total > 0.0 {
         if progress_thumb {
             // It sticks out above the bar, over now playing (a higher layer than the bar), so

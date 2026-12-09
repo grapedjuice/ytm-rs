@@ -4082,7 +4082,7 @@ mod download_source_tests {
     }
 
     #[test]
-    fn a_refused_download_takes_the_next_source() {
+    fn a_refusal_on_record_asks_for_another_try() {
         let (result, tries) = run(&["refused", "done"]);
         assert!(result.unwrap().error().is_none());
         assert_eq!(tries, 2);

@@ -38,6 +38,9 @@ link-play-song = Play this song
 link-open-album = Open this album
 link-open-playlist = Open this playlist
 link-open-artist = Open this artist
+link-open-external = Open from { $platform }
+link-not-addable = Paste a YouTube, YouTube Music, Spotify, Apple Music, Deezer, SoundCloud, Tidal, or Bandcamp link
+link-no-songs = That link has no songs to add
 link-queue-hint = Shift+Enter adds it to the queue
 
 nav-remove-recent-search = Remove from recent searches

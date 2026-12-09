@@ -37,6 +37,7 @@ mod scrobble_store;
 mod scrobble_tests;
 mod login;
 mod link;
+mod external_link;
 mod listenbrainz;
 mod locale;
 mod lyrics;

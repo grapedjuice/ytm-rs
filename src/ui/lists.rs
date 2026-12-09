@@ -152,6 +152,12 @@ impl Lists {
         self.opened.iter().find(|o| o.c.id == id)
     }
 
+    /// Store an already-complete local collection (e.g. imported from an external platform link).
+    pub fn put_local(&mut self, c: Collection) {
+        self.opened.retain(|o| o.c.id != c.id);
+        self.opened.insert(0, Opened { c, load: 0, at: Some(Instant::now()), complete: true });
+    }
+
     pub fn collection_mut(&mut self, id: &str) -> Option<&mut Collection> {
         self.opened.iter_mut().find(|o| o.c.id == id).map(|o| &mut o.c)
     }

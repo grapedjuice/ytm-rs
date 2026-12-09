@@ -903,6 +903,11 @@ pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize
     let Some((mut pl, token, count)) = parse_playlist(&v, id) else {
         // A session Google has revoked still gets answers, just signed-out ones.
         anyhow::ensure!(!(auth && api.account().is_some() && crate::ytmapi::logged_out(&v)), "Your YouTube sign-in has expired");
+        // YouTube Mix links (RD<videoId>, RDAMVM…, RDEM…, RDMM) don't exist on /browse;
+        // their tracks come from /next instead.
+        if id.starts_with("RD") {
+            return mix_playlist(api, id, auth, limit).await;
+        }
         if v["contents"].is_null() {
             return Err(NoPlaylist.into());
         }
@@ -916,6 +921,61 @@ pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize
     pl.tracks.truncate(limit);
     pl.set_ids.truncate(limit);
     Ok((pl, token, limit))
+}
+
+/// Seed video id embedded in a YouTube auto-mix playlist id (`RD<11>` or `RDAMVM<11>`).
+fn mix_seed_video_id(id: &str) -> Option<&str> {
+    if id.starts_with("RDCLAK5uy_") || id.starts_with("RDCMUC") {
+        return None;
+    }
+    let seed = id.strip_prefix("RDAMVM").or_else(|| id.strip_prefix("RD"))?;
+    (seed.len() == 11 && seed.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then_some(seed)
+}
+
+/// Load a YouTube Mix (`RD…`) from `/next` when `/browse` has no playlist page for it.
+async fn mix_playlist(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> anyhow::Result<(Collection, Option<String>, usize)> {
+    let mut body = json!({
+        "playlistId": id,
+        "enablePersistentPlaylistPanel": true,
+        "isAudioOnly": true,
+    });
+    if let Some(video_id) = mix_seed_video_id(id) {
+        body["videoId"] = json!(video_id);
+    }
+    let v = api.call("next", body, auth).await?;
+    let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
+        ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
+    let (items, _) = panel_page(panel);
+    let mut tracks: Vec<Track> = items.into_iter().map(|(t, _)| t).collect();
+    anyhow::ensure!(!tracks.is_empty(), "YouTube Music returned an empty playlist");
+    let max = limit.unwrap_or(tracks.len());
+    tracks.truncate(max);
+    let title = panel["title"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+        .unwrap_or_else(|| format!("Mix – {}", tracks[0].title));
+    let thumbs = tracks[0].thumbs.clone();
+    let count = tracks.len() as u64;
+    let set_ids = vec![None; tracks.len()];
+    let c = Collection {
+        id: id.to_owned(),
+        is_album: false,
+        save_id: None,
+        mix: Some(id.to_owned()),
+        title,
+        subtitle: "YouTube Mix".to_owned(),
+        artists: Vec::new(),
+        description: None,
+        thumbs,
+        tracks,
+        set_ids,
+        count: Some(count),
+        owned: false,
+        sorts: Vec::new(),
+    };
+    Ok((c, None, max))
 }
 
 /// Library › Songs' first page (a "Shuffle all" row, then the songs) and the next page's
@@ -3361,6 +3421,15 @@ mod tests {
         }}});
         let (p, token, _) = parse_playlist(&listed, "PLx").unwrap();
         assert!(p.tracks.is_empty() && token.is_none());
+    }
+
+    #[test]
+    fn mix_seed_video_ids() {
+        assert_eq!(mix_seed_video_id("RD5dPwBWvmcbQ"), Some("5dPwBWvmcbQ"));
+        assert_eq!(mix_seed_video_id("RDAMVM5dPwBWvmcbQ"), Some("5dPwBWvmcbQ"));
+        assert_eq!(mix_seed_video_id("RDMM"), None);
+        assert_eq!(mix_seed_video_id("RDCLAK5uy_abc"), None);
+        assert_eq!(mix_seed_video_id("PL12345678901"), None);
     }
 
     #[test]

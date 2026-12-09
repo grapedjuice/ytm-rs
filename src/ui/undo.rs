@@ -146,6 +146,7 @@ impl App {
             let i = cards.iter().position(|c| matches!(&c.target, Target::Playlist(p) if *p == id))?;
             Some((i, cards.remove(i)))
         });
+        self.remove_sidebar_library_card(&Target::Playlist(id.clone()));
         self.leave_playlist(&id);
         self.toast_undo(crate::tr!("status-playlist-deleted"), Undo::Delete { id, card });
     }

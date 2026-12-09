@@ -56,6 +56,10 @@ impl App {
     /// Load an album or playlist, unless a load of it is under way. `changed`: if one is,
     /// it's loaded once more afterwards.
     pub(super) fn load_list(&mut self, id: &str, album: bool, changed: bool) {
+        if id.starts_with("local:") {
+            self.hydrate_local_list(id);
+            return;
+        }
         if let Some(s) = self.lists.load(id, album, changed) {
             self.start_load(s);
         }
@@ -63,8 +67,24 @@ impl App {
 
     /// Opening an album or playlist page: loaded unless a copy from the last few minutes is kept.
     pub(super) fn visit_list(&mut self, id: &str, album: bool) {
+        if id.starts_with("local:") {
+            self.hydrate_local_list(id);
+            return;
+        }
         if let Some(s) = self.lists.visit(id, album, std::time::Instant::now()) {
             self.start_load(s);
+        }
+    }
+
+    pub(super) fn hydrate_local_list(&mut self, id: &str) -> bool {
+        if let Some(lp) = self.local_collections.get(id).cloned() {
+            self.lists.put_local(lp.to_collection());
+            if self.page_list() == Some(id) {
+                self.loading = false;
+            }
+            true
+        } else {
+            false
         }
     }
 

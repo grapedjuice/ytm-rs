@@ -32,6 +32,9 @@ const END: f32 = 1.0;
 pub(super) struct SeekWheel {
     /// The seek bar pointed at, last frame (set while drawing them).
     over: Option<Rect>,
+    /// Every seek bar drawn last frame, pointed at or not: a scroll starting on one isn't
+    /// the cover's under it (`volume_wheel`).
+    pub(super) drawn: Vec<Rect>,
     /// Seconds turned that haven't moved the position yet (under [`MIN`]).
     secs: f32,
     /// Where it's seeking to, shown until playback gets there; and the song it's in.
@@ -42,20 +45,34 @@ pub(super) struct SeekWheel {
     /// When the wheel last turned, and last turned a whole notch.
     last: f64,
     notched: f64,
+    /// The time of the frame last drawn, for a seek that goes from elsewhere (`hold`).
+    now: f64,
 }
 
 impl Default for SeekWheel {
     fn default() -> Self {
-        Self { over: None, secs: 0.0, target: None, song: None, sent: None, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY }
+        Self { over: None, drawn: Vec::new(), secs: 0.0, target: None, song: None, sent: None, last: f64::NEG_INFINITY, notched: f64::NEG_INFINITY, now: 0.0 }
     }
 }
 
 impl SeekWheel {
     /// A seek bar drawn: pointed at, the wheel over it seeks next frame.
     pub(super) fn hover(&mut self, resp: &egui::Response) {
+        self.drawn.push(resp.interact_rect);
         if resp.hovered() {
             self.over = Some(self.over.map_or(resp.interact_rect, |r| r.union(resp.interact_rect)));
         }
+    }
+
+    /// A seek to `at` sent from elsewhere (a click or drag on a bar): shown until playback
+    /// gets there, as the wheel's, so the line doesn't go back to where it was meanwhile.
+    /// Returns whether it's held. The wheel's own seek is already.
+    fn hold(&mut self, at: f32, song: Option<String>) -> bool {
+        if self.target == Some(at) {
+            return false;
+        }
+        (self.target, self.secs, self.sent, self.song) = (Some(at), 0.0, Some(self.now), song);
+        true
     }
 
     /// Whether it has a position to show: one it's seeking to, or will.
@@ -213,6 +230,12 @@ impl App {
         if self.seek_wheel.target.is_some_and(|t| (t - at).abs() > 0.01) {
             self.seek_wheel_drop();
         }
+        // A click or the end of a drag: the line stays at `at` until playback is there,
+        // not back at the old position for the frames the seek takes.
+        let song = self.current_id().map(str::to_owned);
+        if self.seek_wheel.target.is_none() && self.seek_wheel.hold(at, song) {
+            self.seek_drag = Some(at);
+        }
     }
 
     /// Before the frame: the wheel over a seek bar moves the position shown. While a button
@@ -263,6 +286,7 @@ impl App {
     /// in): the seek once the wheel rests, and the position shown back to playback's once it's
     /// there.
     pub(super) fn seek_wheel_rest(&mut self, ctx: &egui::Context, now: f64) {
+        self.seek_wheel.now = now;
         self.seek_wheel_keep();
         if let Some(t) = self.seek_wheel.settled(now) {
             self.apply(Action::Seek(t));
@@ -311,6 +335,18 @@ mod tests {
         assert_eq!(w.wait(1.3), Some((SETTLE - 0.1) as f32));
         assert_eq!(w.settled(1.2 + SETTLE), Some(70.0));
         assert_eq!(w.settled(5.0), None);
+    }
+
+    #[test]
+    fn a_click_or_drag_end_is_shown_until_playback_gets_there() {
+        let mut w = SeekWheel { now: 10.0, ..SeekWheel::default() };
+        assert!(w.hold(90.0, None));
+        // The wheel's own seek, already held, isn't taken again.
+        assert!(!w.hold(90.0, None));
+        assert!(!w.landed(10.5, 40.0));
+        assert!(w.landed(10.5, 89.5));
+        assert!(w.landed(10.0 + HOLD, 40.0));
+        assert_eq!(w.wait(10.5), Some((HOLD - 0.5) as f32));
     }
 
     #[test]

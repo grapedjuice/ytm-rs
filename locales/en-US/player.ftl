@@ -15,11 +15,20 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Fit to screen
 player-fill-video = Fill the screen
 player-comments = Comments
+player-related = Related
+player-loading-related = Loading related…
+player-no-related = Nothing related for this song
+player-related-load-failed = Couldn't load related music
 player-no-lyrics = No lyrics for this song
 player-video-lyrics = Lyrics are timed to the song: switch to Song
 player-loading-lyrics = Loading lyrics…
 player-resume-autoscroll = Resume autoscroll
 player-lyrics-unsynced = These lyrics aren't synced
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Copy line
+player-copy-lyrics = Copy lyrics
+player-lyric-line-copied = Line copied
+player-lyrics-copied = Lyrics copied
 player-sync-syllable = Syllable synced
 player-sync-word = Word synced
 player-sync-line = Line synced
@@ -27,6 +36,7 @@ player-sync-none = Not synced
 player-lyrics-source = Lyrics source
 player-only-lyrics-source = Lyrics source · only one found
 player-lyrics-source-name = Lyrics source: { $name }
+player-lyrics-original-retimed = Timed from the original
 player-lyrics-from-unison = Lyrics from Unison
 player-lyrics-submitted-by = submitted by { $name }
 # Under the lyrics, who wrote the song.
@@ -43,6 +53,13 @@ player-full-window = Full window
 player-more = More
 player-less = Less
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones =
+    { $count ->
+        [one] { $pitch } semitone
+       *[other] { $pitch } semitones
+    }
+player-reverb-amount = Reverb { $percent }%
 player-playing-playlist = Playing from playlist
 player-playing-album = Playing from album
 player-playing-artist = Playing from artist

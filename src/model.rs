@@ -179,6 +179,10 @@ pub struct Card {
     pub round: bool,
     /// Artists named in the subtitle; clicking one opens their page.
     pub links: Vec<Link>,
+    /// A song card's album, from its menu: the card's own text doesn't name it, so its
+    /// song doesn't have it (an album without a name would show blank wherever it went).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub album: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]

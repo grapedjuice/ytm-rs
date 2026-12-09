@@ -61,7 +61,7 @@
     "search_alpha": 0.1,
     "hide_scrollbars": true,
     "controls": { "hover_scale": 1.2, "play_hover_scale": 1.2 },
-    "nav_item": { "hover": 0.1, "selected": 0.1, "width": 256 },
+    "nav_item": { "hover": 0.06, "selected": 0.1, "width": 256 },
     "chip_look": { "fill": 0.1, "hover": 0.1, "selected_fill": "white", "selected_alpha": 0.2, "selected_text": "accent" },
     "row_look": { "height": 54, "thumb_px": 38, "hover": 0.1, "hover_menu": true },
     "menu_look": { "hover": 0.1, "alpha": 0, "shadow": [4, 8, 0.2] },

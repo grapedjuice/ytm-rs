@@ -4,6 +4,8 @@ status-link-copied = लिंक कॉपी किया गया
 status-starting-playback = प्लेबैक शुरू हो रहा है...
 status-playing-next = अगला खेल रहा हूँ
 status-added-queue = कतार में जोड़ा गया
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = संगीत चल रहा है
 status-removed-queue = कतार से हटाया गया
 status-cleared-queue = कतार साफ़ हो गई
 status-removed-playlist = प्लेलिस्ट से हटा दिया गया
@@ -26,6 +28,7 @@ status-uploading = ट्रैक अपलोड हो रहा है: { $c
 status-liking = पसंदीदा ट्रैक: { $count }…
 status-downloading = “{ $title }” डाउनलोड हो रहा है
 status-downloaded = डाउनलोड किया गया “{ $title }”
+status-deleted = “{ $title }” हटाया गया
 status-playlist-loading = यह प्लेलिस्ट अभी भी लोड हो रही है। थोड़ी देर में पुनः प्रयास करें.
 status-playlist-reload = YouTube Music ने यह नहीं बताया कि ये गाने प्लेलिस्ट में कहां हैं। इसे पुनः लोड करें और पुनः प्रयास करें।
 status-queue-changed = तब से कतार बदल गई है, इसलिए इसे पूर्ववत नहीं किया जा सकता है

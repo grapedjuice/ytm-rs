@@ -93,7 +93,6 @@
     },
     "menu_look": {
       "alpha": 0.8,
-      "row_radius": 4,
       "shadow": [
         14,
         48,

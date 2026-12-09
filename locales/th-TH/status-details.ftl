@@ -3,6 +3,7 @@
 status-upload-complete = อัปโหลดเสร็จสมบูรณ์ ({ $count }) YouTube Music อาจใช้เวลาสักครู่ในการประมวลผลแทร็ก
 status-upload-failed = การอัปโหลดล้มเหลว: { $details }
 status-upload-partial = อัปโหลดแล้ว: { $count }. ล้มเหลว: { $details }
+status-upload-duplicate = { $name } (อยู่ในรายการอัปโหลดของคุณแล้ว)
 status-waiting-transfer = กำลังรอการถ่ายโอนเพื่อเพิ่มไปยังเพลงที่ชอบให้เสร็จสิ้น...
 status-liking-progress = กำลังเพิ่มไลค์: { $done } ของ { $total }…
 status-unliking-progress = กำลังลบไลค์: { $done } ของ { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = สร้างเพลย์ลิสต์แล้
 status-new-playlist-tracks = เพิ่มเพลงในเพลย์ลิสต์ใหม่: { $count }
 status-playlist-added = เพิ่มไปยังเพลย์ลิสต์แล้ว
 status-playlist-updated = อัปเดตเพลย์ลิสต์แล้ว
+status-picture-unreadable = ไม่สามารถอ่านรูปภาพนั้นได้ ลองใช้ JPEG, PNG หรือ WebP
 status-playlist-sorted = จัดเรียงเพลย์ลิสต์แล้ว
 status-playlist-sort-failed = ไม่สามารถจัดเรียงเพลย์ลิสต์ได้
 status-playlist-move-failed = YouTube Music ไม่ได้ทำท่านั้น
@@ -35,6 +37,7 @@ status-play-sign-in = ลงชื่อเข้าใช้เพื่อเ�
 status-age-restricted = มีการจำกัดอายุ
 status-songs = { $count } เพลง
 status-episodes = { $count } ตอน
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $shown } ครั้งที่เล่น
 status-subscribers = ผู้ติดตาม { $shown } คน
 status-download-quoted-title = “{ $title }”

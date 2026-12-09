@@ -1,0 +1,1024 @@
+//! ytm-rs lyrics proxy. Sits in front of the Better Lyrics API: clients call this
+//! worker, which answers from KV and only calls the API on a miss. See README.md.
+
+use futures_util::future::join_all;
+use sha2::{Digest, Sha256};
+use std::cell::Cell;
+use worker::url::form_urlencoded;
+use worker::*;
+
+const DEFAULT_UPSTREAM: &str = "https://lyrics.api.dacubeking.com";
+const DEFAULT_TTL_SECS: u64 = 30 * 24 * 60 * 60;
+const DEFAULT_EMPTY_TTL_SECS: u64 = 3 * 24 * 60 * 60;
+/// KV refuses an expiration under 60 seconds.
+const MIN_TTL_SECS: u64 = 60;
+const MAX_LYRICS_BODY: usize = 4 * 1024;
+const MAX_INVALIDATE_BODY: usize = 64 * 1024;
+/// The most ids one `/invalidate` call may carry. The operator sends at most 100 per call
+/// (see `README.md`); the cap is looser than that so a bigger batch is still handled, but only
+/// about 100 ids are guaranteed to fit in one invocation's KV operation budget.
+const MAX_INVALIDATE_IDS: usize = 500;
+/// The longest video id `/invalidate` accepts (the API's own pattern is `[A-Za-z0-9_-]{1,64}`).
+const MAX_INVALIDATE_ID_LEN: usize = 64;
+/// Videos listed, and KV deletes in flight, at once.
+const DELETE_CHUNK: usize = 50;
+/// KV operations (every list page and every delete) one invocation may make. This is
+/// Cloudflare's documented "operations per Worker invocation" cap for KV; going past it fails
+/// the call, so `/invalidate` stops here and reports a partial result instead.
+const KV_OPS_PER_CALL: usize = 1000;
+/// Longest song length (seconds) whose answer is shared through the cache.
+const MAX_DURATION_SECS: u32 = 7200;
+const DEFAULT_RETRY_AFTER: &str = "60";
+/// The longest wait (seconds) passed on from an upstream `Retry-After`.
+const MAX_RETRY_AFTER_SECS: u64 = 3600;
+/// The upstream only accepts keyed requests whose User-Agent starts with this.
+const USER_AGENT_PREFIX: &str = "ytm-rs/";
+/// Sent upstream when the client's own User-Agent isn't a `ytm-rs/` one.
+const FALLBACK_USER_AGENT: &str = concat!("ytm-rs/lyrics-proxy-", env!("CARGO_PKG_VERSION"), " (+https://github.com/grapedjuice/ytm-rs)");
+const MAX_USER_AGENT_LEN: usize = 200;
+/// Spicy Lyrics' terms allow keeping its lyrics for 30 days from the upstream's fetch of them.
+const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
+
+#[event(fetch)]
+async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
+    let path = req.url()?.path().to_owned();
+    match (req.method(), path.as_str()) {
+        (Method::Get, "/") => Response::ok("ytm-rs lyrics proxy"),
+        (Method::Post, "/v2/lyrics") => lyrics(&mut req, &env).await,
+        (Method::Post, "/invalidate") => invalidate(&mut req, &env).await,
+        _ => Response::error("not found", 404),
+    }
+}
+
+// ------------------------------------------------------------------------- /v2/lyrics
+
+async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
+    // First, before the body is read or KV is touched, so a limited request costs nothing but
+    // this check. It counts every request (hits too), unlike `MISS_LIMIT` below, which only
+    // counts what reaches the upstream. `/invalidate` is deliberately not limited: only the
+    // API operator calls it, from their own IPs, and it already needs the bearer secret. `GET /`
+    // is a static string and stays unlimited too.
+    if all_requests_limited(req, env).await? {
+        return limited_response();
+    }
+    if let Some(refused) = check_length(req, MAX_LYRICS_BODY, text_error)? {
+        return Ok(refused);
+    }
+    let body = req.bytes().await?;
+    if body.len() > MAX_LYRICS_BODY {
+        return Response::error("request too large", 413);
+    }
+    let content_type = req.headers().get("content-type")?.unwrap_or_default();
+    if !content_type.to_ascii_lowercase().starts_with("application/x-www-form-urlencoded") {
+        return Response::error("expected a form body", 415);
+    }
+    let fields = parse_form(&body);
+    let Some(video_id) = field(&fields, "videoId").filter(|v| valid_video_id(v)) else {
+        return Response::error("bad videoId", 400);
+    };
+    let kv = env.kv("LYRICS")?;
+    // What is keyed, stored and sent upstream is this one canonical form.
+    let details = Details::from_fields(&fields);
+    let key = cache_key(video_id, &details);
+
+    // A failed read is a miss: the request still gets its answer from the API. Logs a fixed
+    // string only, never the key or the id.
+    match kv.get(&key).text().await {
+        Ok(Some(stored)) => {
+            if servable(&stored, now_secs()) {
+                console_log!("lyrics: hit");
+                return sse(stored, "hit");
+            }
+            // Spicy lyrics past their 30 days (the TTL should have removed them already).
+            let _ = kv.delete(&key).await;
+            console_log!("lyrics: stored answer past its expiry, dropped and treated as a miss");
+        }
+        Ok(None) => {}
+        Err(_) => console_log!("lyrics: kv read failed, treated as a miss"),
+    }
+
+    // Past this point the request costs the upstream something.
+    let api_key = env.secret("BL_API_KEY").map(|s| s.to_string()).ok().filter(|k| !k.trim().is_empty());
+    let Some(api_key) = api_key else {
+        console_log!("lyrics: error, BL_API_KEY is not set");
+        return Response::error("proxy is not configured", 503);
+    };
+    // Cloudflare always sets this header in production. Without it (local runs) there is
+    // no one to tell apart, and a shared bucket would limit everybody together, so skip.
+    if let Some(ip) = req.headers().get("cf-connecting-ip")? {
+        if over_limit(env, "MISS_LIMIT", ip).await {
+            console_log!("lyrics: limited");
+            return limited_response();
+        }
+    }
+
+    let form = upstream_form(&details, video_id);
+    let upstream = env.var("UPSTREAM").map(|v| v.to_string()).unwrap_or_else(|_| DEFAULT_UPSTREAM.to_owned());
+    let user_agent = upstream_user_agent(req.headers().get("user-agent")?.as_deref());
+    let answer = match ask_upstream(&upstream, &api_key, &user_agent, &form).await {
+        Ok(answer) => answer,
+        Err(_) => {
+            console_log!("lyrics: error, upstream unreachable");
+            return bypass(Response::error("upstream unreachable", 502)?);
+        }
+    };
+    if answer.status != 200 {
+        return failed_upstream(answer);
+    }
+    let text = answer.body;
+    if !stream_clean(&text) || !details.storable() {
+        console_log!("lyrics: bypass, not stored");
+        return sse(text, "bypass");
+    }
+    let normal_ttl = if stream_has_lyrics(&text) {
+        ttl_var(env, "CACHE_TTL_SECS", DEFAULT_TTL_SECS)
+    } else {
+        ttl_var(env, "EMPTY_TTL_SECS", DEFAULT_EMPTY_TTL_SECS)
+    };
+    // Spicy lyrics may be kept only until fetchedAt + 30 days; Unison events are never kept.
+    let Some(ttl) = store_ttl(&text, now_secs(), normal_ttl) else {
+        console_log!("lyrics: bypass, not stored (spicy expiry or unison)");
+        return sse(text, "bypass");
+    };
+    // A failed write only costs the next request another miss.
+    match kv.put(&key, text.as_str())?.expiration_ttl(ttl).execute().await {
+        Ok(()) => console_log!("lyrics: miss, stored"),
+        Err(_) => console_log!("lyrics: miss, not stored"),
+    }
+    sse(text, "miss")
+}
+
+/// Whether the caller is over the per-IP limit on all `/v2/lyrics` requests (`ALL_LIMIT`).
+/// Skipped without a `cf-connecting-ip` header (see the `MISS_LIMIT` check). Fails open: if the
+/// limiter itself errors the request is allowed, since this limit only guards cost and must not
+/// take lyrics down. Logs a fixed string only, never the IP.
+async fn all_requests_limited(req: &Request, env: &Env) -> Result<bool> {
+    let Some(ip) = req.headers().get("cf-connecting-ip")? else {
+        return Ok(false);
+    };
+    let limited = over_limit(env, "ALL_LIMIT", ip).await;
+    if limited {
+        console_log!("lyrics: limited (all requests)");
+    }
+    Ok(limited)
+}
+
+/// Whether `ip` is over the limit of the rate limiter bound as `binding`. Fails open: if the
+/// limiter itself errors the request is allowed, since these limits only guard cost and must not
+/// take lyrics down (the app treats a 5xx as "proxy down"). Logs a fixed string only, never the IP.
+async fn over_limit(env: &Env, binding: &str, ip: String) -> bool {
+    let outcome = match env.rate_limiter(binding) {
+        Ok(limiter) => limiter.limit(ip).await,
+        Err(e) => Err(e),
+    };
+    match outcome {
+        Ok(outcome) => !outcome.success,
+        Err(_) => {
+            console_log!("lyrics: limiter failed, allowed");
+            false
+        }
+    }
+}
+
+/// The 429 for a caller over a rate limit.
+fn limited_response() -> Result<Response> {
+    let mut resp = Response::error("too many requests", 429)?;
+    resp.headers_mut().set("retry-after", DEFAULT_RETRY_AFTER)?;
+    resp.headers_mut().set("x-cache", "limited")?;
+    Ok(resp)
+}
+
+/// The answer to send for an upstream status other than 200.
+fn failed_upstream(answer: Upstream) -> Result<Response> {
+    match classify_status(answer.status) {
+        StatusOutcome::AuthRejected => {
+            // Our key was refused. Not passed on: the app would take a 403 for an expired
+            // token and run its old token refresh.
+            console_log!("lyrics: error, upstream auth rejected");
+            bypass(Response::error("lyrics service unavailable", 503)?)
+        }
+        StatusOutcome::RateLimited => {
+            console_log!("lyrics: bypass, upstream rate limited");
+            let wait = retry_after_value(answer.retry_after.as_deref());
+            let mut resp = Response::error("too many requests", 429)?;
+            resp.headers_mut().set("retry-after", &wait)?;
+            bypass(resp)
+        }
+        StatusOutcome::Pass(status) => {
+            console_log!("lyrics: bypass, upstream status {status}");
+            let mut resp = Response::ok(answer.body)?.with_status(status);
+            resp.headers_mut().set("content-type", "text/event-stream")?;
+            bypass(resp)
+        }
+        StatusOutcome::BadGateway => {
+            console_log!("lyrics: error, upstream status {}", answer.status);
+            bypass(Response::error("bad answer from upstream", 502)?)
+        }
+    }
+}
+
+/// The `Retry-After` to send for an upstream 429: the upstream's own number of seconds,
+/// capped at `MAX_RETRY_AFTER_SECS`, or the default when it is missing or not a number.
+fn retry_after_value(upstream: Option<&str>) -> String {
+    match upstream.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(secs) => secs.min(MAX_RETRY_AFTER_SECS).to_string(),
+        None => DEFAULT_RETRY_AFTER.to_owned(),
+    }
+}
+
+fn bypass(mut resp: Response) -> Result<Response> {
+    resp.headers_mut().set("x-cache", "bypass")?;
+    Ok(resp)
+}
+
+/// A plain-text error answer.
+fn text_error(message: &str, status: u16) -> Result<Response> {
+    Response::error(message, status)
+}
+
+/// 411 without a Content-Length (the app's form posts always send one), 413 over the limit.
+/// `refuse` builds the answer (plain text, or JSON for `/invalidate`).
+fn check_length(req: &Request, max: usize, refuse: fn(&str, u16) -> Result<Response>) -> Result<Option<Response>> {
+    match req.headers().get("content-length")?.and_then(|n| n.parse::<usize>().ok()) {
+        None => Ok(Some(refuse("length required", 411)?)),
+        Some(n) if n > max => Ok(Some(refuse("request too large", 413)?)),
+        Some(_) => Ok(None),
+    }
+}
+
+fn sse(body: String, cache: &str) -> Result<Response> {
+    let mut resp = Response::ok(body)?;
+    resp.headers_mut().set("content-type", "text/event-stream")?;
+    resp.headers_mut().set("cache-control", "no-store")?;
+    resp.headers_mut().set("x-cache", cache)?;
+    Ok(resp)
+}
+
+struct Upstream {
+    status: u16,
+    body: String,
+    retry_after: Option<String>,
+}
+
+async fn ask_upstream(upstream: &str, api_key: &str, user_agent: &str, form: &[(&str, &str)]) -> Result<Upstream> {
+    let headers = Headers::new();
+    headers.set("content-type", "application/x-www-form-urlencoded")?;
+    headers.set("user-agent", user_agent)?;
+    attach_api_key(&headers, api_key)?;
+    let mut init = RequestInit::new();
+    init.with_method(Method::Post).with_headers(headers).with_body(Some(encode_form(form).into()));
+    let url = format!("{}/v2/lyrics", upstream.trim_end_matches('/'));
+    let mut resp = Fetch::Request(Request::new_with_init(&url, &init)?).send().await?;
+    let status = resp.status_code();
+    let retry_after = resp.headers().get("retry-after")?;
+    Ok(Upstream { status, body: resp.text().await?, retry_after })
+}
+
+/// The header that carries the API key upstream: the partner key header of the upstream's
+/// `/v2/lyrics` (plain key, no `Bearer` prefix). No `Authorization` header is sent.
+const API_KEY_HEADER: &str = "x-api-key";
+
+fn attach_api_key(headers: &Headers, api_key: &str) -> Result<()> {
+    headers.set(API_KEY_HEADER, api_key)
+}
+
+/// Seconds since the Unix epoch.
+fn now_secs() -> u64 {
+    Date::now().as_millis() / 1000
+}
+
+fn ttl_var(env: &Env, name: &str, default: u64) -> u64 {
+    let ttl = env.var(name).ok().and_then(|v| v.to_string().parse().ok()).unwrap_or(default);
+    ttl.max(MIN_TTL_SECS)
+}
+
+// ------------------------------------------------------------------------- /invalidate
+
+/// A JSON answer in the shape of the API's `/unison/invalidate` errors.
+fn invalidate_error(message: &str, status: u16) -> Result<Response> {
+    Ok(Response::from_json(&serde_json::json!({ "success": false, "error": message }))?.with_status(status))
+}
+
+/// The callback of the upstream's partner keys, in the format of its `/unison/invalidate`:
+/// 403 for a bad or missing bearer secret, 400 for a bad body, and
+/// `{"success": true, "invalidated": N}` (a 2xx is all the sender checks) where N is the
+/// number of distinct valid ids sent.
+/// Our cache holds several entries per video (one per set of song details), so every key
+/// under the video's prefix is deleted. A failed or cut-short batch answers 502 with
+/// `{"success": false, "invalidated": <ids fully done>}`; resend the whole batch.
+async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
+    let secret = env.secret("INVALIDATE_SECRET").map(|s| s.to_string()).unwrap_or_default();
+    let sent = req.headers().get("authorization")?.unwrap_or_default();
+    let sent = sent.strip_prefix("Bearer ").map_or("", str::trim);
+    // An unset secret never matches, so the endpoint stays shut until it is set.
+    if secret.is_empty() || !constant_time_eq(sent.as_bytes(), secret.as_bytes()) {
+        return invalidate_error("Unauthorized", 403);
+    }
+    if let Some(refused) = check_length(req, MAX_INVALIDATE_BODY, invalidate_error)? {
+        return Ok(refused);
+    }
+    let body = req.bytes().await?;
+    if body.len() > MAX_INVALIDATE_BODY {
+        return invalidate_error("request too large", 413);
+    }
+    let Some(ids) = parse_invalidate(&body) else {
+        return invalidate_error(&format!("videoIds must be an array of at most {MAX_INVALIDATE_IDS} ids"), 400);
+    };
+    let kv = env.kv("LYRICS")?;
+    let (done, complete) = delete_variants(&kv, &ids).await;
+    console_log!("invalidate: {done} of {} ids done", ids.len());
+    if complete {
+        Ok(Response::from_json(&serde_json::json!({ "success": true, "invalidated": ids.len() }))?)
+    } else {
+        Ok(Response::from_json(&serde_json::json!({ "success": false, "invalidated": done }))?.with_status(502))
+    }
+}
+
+/// Deletes every cache entry of the given videos. Returns how many ids are fully done and
+/// whether all of them are. Stops at the first failed list or delete, or when the KV
+/// operation budget of one invocation runs out; the caller retries the batch.
+async fn delete_variants(kv: &kv::KvStore, ids: &[String]) -> (usize, bool) {
+    let (mut ops, mut done) = (0, 0);
+    for chunk in ids.chunks(DELETE_CHUNK) {
+        // At least one list call per id.
+        if ops + chunk.len() > KV_OPS_PER_CALL {
+            return (done, false);
+        }
+        let list_ops = Cell::new(0);
+        let listed = join_all(chunk.iter().map(|id| list_keys(kv, id, ops, &list_ops))).await;
+        ops += list_ops.get();
+        let mut chunk_ok = true;
+        let mut keys = Vec::new();
+        for result in listed {
+            match result {
+                Ok(found) => keys.extend(found),
+                Err(()) => chunk_ok = false,
+            }
+        }
+        // Delete what the budget allows even when the chunk can't finish, so a retry gets further.
+        let allowed = KV_OPS_PER_CALL.saturating_sub(ops);
+        if keys.len() > allowed {
+            keys.truncate(allowed);
+            chunk_ok = false;
+        }
+        for batch in keys.chunks(DELETE_CHUNK) {
+            ops += batch.len();
+            if join_all(batch.iter().map(|key| kv.delete(key))).await.iter().any(|r| r.is_err()) {
+                chunk_ok = false;
+            }
+        }
+        if !chunk_ok {
+            return (done, false);
+        }
+        done += chunk.len();
+    }
+    (done, true)
+}
+
+/// Every KV key of one video, following the list cursor to the end. `spent` is the number of
+/// KV operations already used before this chunk; `used` counts the list pages of the chunk.
+/// Errs when a page fails or the operation budget is gone.
+async fn list_keys(kv: &kv::KvStore, video_id: &str, spent: usize, used: &Cell<usize>) -> std::result::Result<Vec<String>, ()> {
+    let prefix = format!("{KEY_VERSION}:{video_id}:");
+    let mut names = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        if spent + used.get() >= KV_OPS_PER_CALL {
+            return Err(());
+        }
+        used.set(used.get() + 1);
+        let mut list = kv.list().prefix(prefix.clone());
+        if let Some(c) = cursor.take() {
+            list = list.cursor(c);
+        }
+        let page = list.execute().await.map_err(|_| ())?;
+        names.extend(page.keys.into_iter().map(|k| k.name));
+        match page.cursor {
+            Some(next) if !page.list_complete => cursor = Some(next),
+            _ => return Ok(names),
+        }
+    }
+}
+
+// ------------------------------------------------------------------------- pure logic
+
+const KEY_VERSION: &str = "v1";
+/// Joins the key's fields. Canonical text has no control characters, so it never appears in a field.
+const FIELD_SEP: char = '\u{1f}';
+
+/// The song details of a request in the one form that is keyed, stored under and sent upstream.
+/// The stored answer must be a function of exactly what the upstream was asked, so the cache key
+/// and the upstream form are both built from this and never from the raw client strings.
+struct Details {
+    /// Trimmed, whitespace and control characters collapsed to single spaces; case kept (the
+    /// providers may be case-sensitive). `None` when the client sent no such field.
+    song: Option<String>,
+    artist: Option<String>,
+    /// `None` when absent or empty once canonical: then it is neither sent nor keyed.
+    album: Option<String>,
+    /// Plain ASCII digits without leading zeros (`0215` becomes `215`) when `duration_plain`.
+    /// Anything else (`2.15e2`, `+215`, `215.`, `215.0`, inner spaces) is forwarded as the
+    /// client sent it, only trimmed, so odd clients behave as before, but is never stored:
+    /// no other spelling may share the key of the normal one.
+    duration: Option<String>,
+    duration_plain: bool,
+}
+
+impl Details {
+    fn from_fields(fields: &[(String, String)]) -> Details {
+        let text = |name: &str| field(fields, name).map(canonical_text);
+        let duration = field(fields, "duration");
+        let duration_plain = duration.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()));
+        let duration = duration.map(|d| if duration_plain { strip_leading_zeros(d) } else { d.trim().to_owned() });
+        Details { song: text("song"), artist: text("artist"), album: text("album").filter(|a| !a.is_empty()), duration, duration_plain }
+    }
+
+    /// Whether an answer may be stored. The request must have carried what the API needs to
+    /// find the right song: a length from 1 second to 2 hours as plain digits (without it the
+    /// API only finds plain lyrics, as the app's own cache rule says), a song and an artist.
+    fn storable(&self) -> bool {
+        let named = |v: &Option<String>| v.as_deref().is_some_and(|v| !v.is_empty());
+        let seconds = self.duration.as_deref().and_then(|d| d.parse::<u32>().ok());
+        self.duration_plain && seconds.is_some_and(|s| (1..=MAX_DURATION_SECS).contains(&s)) && named(&self.song) && named(&self.artist)
+    }
+}
+
+/// The one place the cache key is built: `v1:{videoId}:{sha256 of the canonical details}`.
+/// The upstream picks lyrics by song, artist, album and length (not by video id), and its own
+/// cache is keyed by the same fields. So the key has to be too: with the video alone, one
+/// client's wrong details for a video would be served to every other client. The video id
+/// stays a readable prefix so `/invalidate` can list every entry of a video.
+fn cache_key(video_id: &str, details: &Details) -> String {
+    let get = |v: &Option<String>| v.clone().unwrap_or_default();
+    let parts = [get(&details.song), get(&details.artist), get(&details.album), get(&details.duration)];
+    let digest = Sha256::digest(parts.join(&FIELD_SEP.to_string()).as_bytes());
+    let hex: String = digest.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{KEY_VERSION}:{video_id}:{hex}")
+}
+
+/// Trimmed, every run of whitespace or control characters (U+001F included) collapsed to one
+/// ASCII space. The case is kept.
+fn canonical_text(text: &str) -> String {
+    text.split(|c: char| c.is_whitespace() || c.is_control()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
+/// Digits without leading zeros; "0" stays "0".
+fn strip_leading_zeros(digits: &str) -> String {
+    let stripped = digits.trim_start_matches('0');
+    if stripped.is_empty() { "0".to_owned() } else { stripped.to_owned() }
+}
+
+fn valid_video_id(id: &str) -> bool {
+    valid_id_up_to(id, 32)
+}
+
+fn valid_id_up_to(id: &str, max_len: usize) -> bool {
+    (1..=max_len).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+}
+
+fn parse_form(body: &[u8]) -> Vec<(String, String)> {
+    form_urlencoded::parse(body).into_owned().collect()
+}
+
+/// The first value of a field.
+fn field<'a>(fields: &'a [(String, String)], name: &str) -> Option<&'a str> {
+    fields.iter().find(|(k, _)| k == name).map(|(_, v)| v.as_str())
+}
+
+/// The form sent upstream: the canonical details (the same values the cache key hashes), the
+/// already-checked video id, and `alwaysFetchMetadata` always false, as the app sends it.
+/// Fields the client didn't send, and an empty album, are left out.
+fn upstream_form<'a>(details: &'a Details, video_id: &'a str) -> Vec<(&'static str, &'a str)> {
+    let mut form = vec![("videoId", video_id)];
+    let optional = [("song", &details.song), ("artist", &details.artist), ("duration", &details.duration), ("album", &details.album)];
+    form.extend(optional.into_iter().filter_map(|(name, value)| value.as_deref().map(|v| (name, v))));
+    form.push(("alwaysFetchMetadata", "false"));
+    form
+}
+
+fn encode_form(fields: &[(&str, &str)]) -> String {
+    form_urlencoded::Serializer::new(String::new()).extend_pairs(fields).finish()
+}
+
+/// What to do with an upstream status other than 200.
+#[derive(Debug, PartialEq)]
+enum StatusOutcome {
+    /// 401 or 403: our API key was refused.
+    AuthRejected,
+    /// 429.
+    RateLimited,
+    /// Another error status, passed on with its body.
+    Pass(u16),
+    /// A status that can't be passed on: one without a body (204, 205, 304) or not an error.
+    BadGateway,
+}
+
+fn classify_status(status: u16) -> StatusOutcome {
+    match status {
+        401 | 403 => StatusOutcome::AuthRejected,
+        429 => StatusOutcome::RateLimited,
+        400..=599 => StatusOutcome::Pass(status),
+        _ => StatusOutcome::BadGateway,
+    }
+}
+
+/// The User-Agent sent upstream: the client's own when it starts with `ytm-rs/` (the upstream
+/// requires that), cleaned up and capped; otherwise the proxy's own.
+fn upstream_user_agent(incoming: Option<&str>) -> String {
+    let cleaned: String = incoming.unwrap_or_default().chars().filter(|c| matches!(c, ' '..='~')).take(MAX_USER_AGENT_LEN).collect();
+    let cleaned = cleaned.trim();
+    if cleaned.starts_with(USER_AGENT_PREFIX) { cleaned.to_owned() } else { FALLBACK_USER_AGENT.to_owned() }
+}
+
+/// What a stream says about Spicy lyrics.
+#[derive(Debug, PartialEq)]
+enum SpicyFetch {
+    /// No Spicy lyrics in the stream.
+    None,
+    /// Spicy lyrics, fetched upstream at this Unix time (seconds). The oldest, if several.
+    At(u64),
+    /// Spicy lyrics without a usable `fetchedAt`.
+    Unknown,
+}
+
+fn spicy_fetch(body: &str) -> SpicyFetch {
+    let mut found = SpicyFetch::None;
+    for (event, data) in events(body) {
+        if event != "provider" || data.is_empty() {
+            continue;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else { continue };
+        if !v["provider"].as_str().is_some_and(|p| p.eq_ignore_ascii_case("spicy")) {
+            continue;
+        }
+        let results = &v["results"];
+        // No `results`, or no/empty lyrics, means no Spicy lyrics. Any other shape (an object, an
+        // array, a number) still counts as Spicy, so an unexpected format can't dodge the expiry.
+        let no_lyrics = match &results["lyrics"] {
+            serde_json::Value::Null => true,
+            serde_json::Value::String(s) => s.trim().is_empty(),
+            _ => false,
+        };
+        if no_lyrics {
+            continue;
+        }
+        // Seconds, as the upstream sends it. Not a positive whole number: unknown.
+        let at = results["fetchedAt"].as_u64().filter(|t| *t > 0);
+        found = match (found, at) {
+            (SpicyFetch::Unknown, _) | (_, None) => SpicyFetch::Unknown,
+            (SpicyFetch::At(old), Some(t)) => SpicyFetch::At(old.min(t)),
+            (SpicyFetch::None, Some(t)) => SpicyFetch::At(t),
+        };
+    }
+    found
+}
+
+/// Whether the stream has a `unison` provider event. The upstream's callbacks don't cover those
+/// (they can be personal to a caller), so such an answer is never stored.
+fn has_unison(body: &str) -> bool {
+    events(body).any(|(event, data)| {
+        event == "provider" && serde_json::from_str::<serde_json::Value>(&data).is_ok_and(|v| v["provider"].as_str().is_some_and(|p| p.eq_ignore_ascii_case("unison")))
+    })
+}
+
+/// How long KV should keep a clean answer, or `None` to not store it. `normal_ttl` is the
+/// regular TTL. Spicy lyrics cap it at `fetchedAt + 30 days - now`; with no usable `fetchedAt`
+/// (so the age is unknown), already expired, or under KV's 60-second minimum left, nothing is
+/// stored. A fetch time in the future counts as now.
+fn store_ttl(body: &str, now: u64, normal_ttl: u64) -> Option<u64> {
+    if has_unison(body) {
+        return None;
+    }
+    match spicy_fetch(body) {
+        SpicyFetch::None => Some(normal_ttl),
+        SpicyFetch::Unknown => None,
+        SpicyFetch::At(fetched) => {
+            let left = fetched.min(now).saturating_add(SPICY_MAX_AGE_SECS).saturating_sub(now);
+            (left >= MIN_TTL_SECS).then_some(normal_ttl.min(left))
+        }
+    }
+}
+
+/// Whether a stored answer may still be served (the same rule as when it was stored).
+fn servable(body: &str, now: u64) -> bool {
+    store_ttl(body, now, MIN_TTL_SECS).is_some()
+}
+
+/// The (event, data) pairs of a stream, split like the app's parser does.
+fn events(body: &str) -> impl Iterator<Item = (&str, String)> {
+    body.split("\n\n").flat_map(|b| b.split("\r\n\r\n")).map(|block| {
+        let mut event = "";
+        let mut data = String::new();
+        for line in block.lines() {
+            if let Some(e) = line.strip_prefix("event:") {
+                event = e.trim();
+            } else if let Some(d) = line.strip_prefix("data:") {
+                data.push_str(d.trim());
+            }
+        }
+        (event, data)
+    })
+}
+
+/// Whether a stream is a clean Better Lyrics answer: one with its `metadata` or `done`
+/// event, and no `error` event. An error or rate-limit payload also comes back as a 200.
+/// (The same rule as `stream_clean` in the app's `src/lyrics.rs`.)
+fn stream_clean(body: &str) -> bool {
+    let (mut answered, mut error) = (false, false);
+    for line in body.lines() {
+        match line.strip_prefix("event:").map(str::trim) {
+            Some("metadata" | "done") => answered = true,
+            Some("error") => error = true,
+            _ => {}
+        }
+    }
+    answered && !error
+}
+
+/// Whether a clean stream carries any lyrics: a provider event whose `results` holds
+/// non-empty text under `synced`, `plain` or `lyrics` (what the app reads). A stream
+/// with only metadata is a confirmed "no lyrics".
+fn stream_has_lyrics(body: &str) -> bool {
+    events(body).any(|(event, data)| {
+        if matches!(event, "metadata" | "done" | "error") || data.is_empty() {
+            return false;
+        }
+        let Ok(v) = serde_json::from_str::<serde_json::Value>(&data) else { return false };
+        ["synced", "plain", "lyrics"].iter().any(|k| v["results"][k].as_str().is_some_and(|s| !s.trim().is_empty()))
+    })
+}
+
+/// The distinct valid video ids of an invalidate body (first occurrence order), or None if
+/// the body isn't a JSON object with a `videoIds` array of at most 500 entries. As in the
+/// API, entries that aren't valid ids are skipped, not an error.
+fn parse_invalidate(body: &[u8]) -> Option<Vec<String>> {
+    let parsed: serde_json::Value = serde_json::from_slice(body).ok()?;
+    let ids = parsed.get("videoIds")?.as_array()?;
+    if ids.len() > MAX_INVALIDATE_IDS {
+        return None;
+    }
+    let mut seen = std::collections::HashSet::new();
+    Some(ids.iter().filter_map(|v| v.as_str()).filter(|id| valid_id_up_to(id, MAX_INVALIDATE_ID_LEN)).filter(|id| seen.insert(*id)).map(str::to_owned).collect())
+}
+
+/// Compares without stopping at the first difference.
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    let mut diff = a.len() ^ b.len();
+    for i in 0..a.len().max(b.len()) {
+        diff |= usize::from(a.get(i).copied().unwrap_or(0) ^ b.get(i).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn api_key_goes_in_the_upstream_key_header() {
+        assert_eq!(API_KEY_HEADER, "x-api-key");
+    }
+
+    #[test]
+    fn user_agent_is_forwarded_only_when_it_is_ours() {
+        assert_eq!(upstream_user_agent(Some("ytm-rs/2.0.2 (windows)")), "ytm-rs/2.0.2 (windows)");
+        assert_eq!(upstream_user_agent(Some("  ytm-rs/1.0  ")), "ytm-rs/1.0");
+        assert_eq!(upstream_user_agent(Some("ytm-rs/1.0\r\nx-evil: 1\u{7}")), "ytm-rs/1.0x-evil: 1");
+        assert_eq!(upstream_user_agent(Some("ytm-rs/1.0 \u{e9}")), "ytm-rs/1.0");
+        let long = format!("ytm-rs/{}", "a".repeat(500));
+        assert_eq!(upstream_user_agent(Some(&long)).len(), MAX_USER_AGENT_LEN);
+        for other in [None, Some(""), Some("curl/8"), Some("Mozilla/5.0 ytm-rs/1"), Some("ytm-rs"), Some("YTM-RS/1"), Some("ytm-rs-lyrics-proxy/0.1.0")] {
+            assert_eq!(upstream_user_agent(other), FALLBACK_USER_AGENT, "{other:?}");
+        }
+        assert!(FALLBACK_USER_AGENT.starts_with("ytm-rs/"));
+    }
+
+    fn spicy_stream(fetched_at: &str) -> String {
+        format!("event: metadata\ndata: {{}}\n\nevent: provider\ndata: {{\"provider\":\"spicy\",\"results\":{{\"lyrics\":\"<tt/>\",\"timingType\":\"line\",\"attribution\":null,\"fetchedAt\":{fetched_at}}}}}\n\nevent: done\ndata: {{}}\n\n")
+    }
+
+    const NOW: u64 = 1_800_000_000;
+    const DAY: u64 = 24 * 60 * 60;
+
+    #[test]
+    fn no_spicy_keeps_the_normal_ttl() {
+        assert_eq!(store_ttl(LRCLIB, NOW, 2_592_000), Some(2_592_000));
+        assert_eq!(spicy_fetch(LRCLIB), SpicyFetch::None);
+        // Spicy named but without lyrics: nothing to expire.
+        let empty = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":null,\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(store_ttl(empty, NOW, 100), Some(100));
+        // An empty string, or no `results` at all, is the same.
+        let blank = "event: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":\"\",\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(spicy_fetch(blank), SpicyFetch::None);
+        let no_results = "event: provider\ndata: {\"provider\":\"spicy\",\"results\":null}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(spicy_fetch(no_results), SpicyFetch::None);
+    }
+
+    #[test]
+    fn spicy_lyrics_of_an_unexpected_shape_still_count() {
+        for lyrics in ["{\"lines\":[]}", "[]", "[\"a\"]", "5", "true"] {
+            let body = format!("event: provider\ndata: {{\"provider\":\"spicy\",\"results\":{{\"lyrics\":{lyrics},\"fetchedAt\":null}}}}\n\nevent: done\ndata: {{}}\n\n");
+            assert_eq!(spicy_fetch(&body), SpicyFetch::Unknown, "{lyrics}");
+            assert_eq!(store_ttl(&body, NOW, 30 * DAY), None, "{lyrics}");
+            // With a fresh fetch time they go through the 30-day rule.
+            let fresh = body.replace("\"fetchedAt\":null", &format!("\"fetchedAt\":{NOW}"));
+            assert_eq!(store_ttl(&fresh, NOW, 40 * DAY), Some(30 * DAY), "{lyrics}");
+        }
+    }
+
+    #[test]
+    fn fresh_spicy_shortens_the_ttl() {
+        // Fetched 10 days ago: 20 days left.
+        let body = spicy_stream(&(NOW - 10 * DAY).to_string());
+        assert_eq!(spicy_fetch(&body), SpicyFetch::At(NOW - 10 * DAY));
+        assert_eq!(store_ttl(&body, NOW, 30 * DAY), Some(20 * DAY));
+        // A shorter normal TTL wins.
+        assert_eq!(store_ttl(&body, NOW, 3 * DAY), Some(3 * DAY));
+        // Fetched just now: the full 30 days.
+        assert_eq!(store_ttl(&spicy_stream(&NOW.to_string()), NOW, 40 * DAY), Some(30 * DAY));
+        // A fetch time in the future counts as now.
+        assert_eq!(store_ttl(&spicy_stream(&(NOW + 5 * DAY).to_string()), NOW, 40 * DAY), Some(30 * DAY));
+        // The oldest of several Spicy events decides.
+        let two = format!("{}{}", spicy_stream(&(NOW - DAY).to_string()), spicy_stream(&(NOW - 20 * DAY).to_string()));
+        assert_eq!(store_ttl(&two, NOW, 30 * DAY), Some(10 * DAY));
+    }
+
+    #[test]
+    fn expired_or_nearly_expired_spicy_is_not_stored() {
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 30 * DAY).to_string()), NOW, 30 * DAY), None);
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 31 * DAY).to_string()), NOW, 30 * DAY), None);
+        // Under KV's 60 s minimum left.
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 30 * DAY + 59).to_string()), NOW, 30 * DAY), None);
+        assert_eq!(store_ttl(&spicy_stream(&(NOW - 30 * DAY + 60).to_string()), NOW, 30 * DAY), Some(60));
+    }
+
+    #[test]
+    fn spicy_without_a_usable_fetch_time_is_not_stored() {
+        for bad in ["null", "\"1700000000\"", "-5", "0", "1.5", "\"soon\"", "true"] {
+            assert_eq!(spicy_fetch(&spicy_stream(bad)), SpicyFetch::Unknown, "{bad}");
+            assert_eq!(store_ttl(&spicy_stream(bad), NOW, 30 * DAY), None, "{bad}");
+        }
+        let missing = "event: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":\"x\"}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(store_ttl(missing, NOW, 30 * DAY), None);
+        // One good and one bad Spicy event: unknown wins.
+        let mixed = format!("{}{}", spicy_stream(&NOW.to_string()), spicy_stream("null"));
+        assert_eq!(store_ttl(&mixed, NOW, 30 * DAY), None);
+    }
+
+    #[test]
+    fn stored_spicy_answers_are_dropped_on_a_hit_once_expired() {
+        let body = spicy_stream(&(NOW - 29 * DAY).to_string());
+        assert!(servable(&body, NOW));
+        assert!(!servable(&body, NOW + 2 * DAY));
+        assert!(servable(LRCLIB, NOW + 400 * DAY));
+        assert!(!servable(&spicy_stream("null"), NOW));
+    }
+
+    #[test]
+    fn unison_answers_are_never_stored() {
+        let unison = format!("{LRCLIB}event: provider\ndata: {{\"provider\":\"unison\",\"results\":{{\"synced\":\"[00:01.00]x\"}}}}\n\n");
+        assert!(stream_clean(&unison));
+        assert_eq!(store_ttl(&unison, NOW, 100), None);
+        assert!(!servable(&unison, NOW));
+        assert!(!has_unison(LRCLIB));
+    }
+
+    #[test]
+    fn unison_fields_are_never_forwarded() {
+        assert_eq!(sent(b"videoId=abc&song=s&artist=a&duration=200&unison=1&unisonKeyId=k"), "videoId=abc&song=s&artist=a&duration=200&alwaysFetchMetadata=false");
+    }
+
+    const LRCLIB: &str = "event: metadata\ndata: {\"song\":\"a\"}\n\nevent: result\ndata: {\"provider\":\"lrclib\",\"results\":{\"synced\":\"[00:01.00]hi\",\"plain\":\"\"}}\n\nevent: done\ndata: {}\n\n";
+
+    fn details(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect()
+    }
+
+    fn key(video: &str, song: &str, artist: &str, album: &str, duration: &str) -> String {
+        cache_key(video, &Details::from_fields(&details(&[("song", song), ("artist", artist), ("album", album), ("duration", duration)])))
+    }
+
+    #[test]
+    fn keys_have_the_video_as_a_prefix_and_a_sha256() {
+        let k = key("dQw4w9WgXcQ", "Song", "Artist", "Album", "215");
+        let (prefix, digest) = k.rsplit_once(':').unwrap();
+        assert_eq!(prefix, "v1:dQw4w9WgXcQ");
+        assert_eq!(digest.len(), 64);
+        assert!(digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)));
+    }
+
+    #[test]
+    fn the_same_canonical_details_give_the_same_key() {
+        let base = key("abc", "Hello World", "The Artist", "Greatest Hits", "215");
+        assert_eq!(base, key("abc", "  Hello   World ", "The\tArtist", "Greatest Hits\n", "215"));
+        assert_eq!(base, key("abc", "Hello\u{1f}World", "The Artist", "Greatest\u{a0}Hits", "215"));
+        assert_eq!(base, key("abc", "Hello World", "The Artist", "Greatest Hits", "0215"));
+        assert_eq!(base, key("abc", "Hello World", "The Artist", "Greatest Hits", "000215"));
+        // A missing album is an empty one.
+        let without_album = cache_key("abc", &Details::from_fields(&details(&[("song", "s"), ("artist", "a"), ("duration", "10")])));
+        assert_eq!(without_album, key("abc", "s", "a", "", "10"));
+        assert_eq!(without_album, key("abc", "s", "a", "  ", "10"));
+    }
+
+    #[test]
+    fn case_is_kept_so_case_variants_have_their_own_keys() {
+        let base = key("abc", "Hello World", "The Artist", "Greatest Hits", "215");
+        assert_ne!(base, key("abc", "hello world", "The Artist", "Greatest Hits", "215"));
+        assert_ne!(base, key("abc", "Hello World", "the artist", "Greatest Hits", "215"));
+        assert_ne!(base, key("abc", "Hello World", "The Artist", "GREATEST HITS", "215"));
+        assert_ne!(key("abc", "\u{c9}COLE", "a", "", "10"), key("abc", "\u{e9}cole", "a", "", "10"));
+    }
+
+    #[test]
+    fn different_details_give_different_keys() {
+        let base = key("abc", "Song", "Artist", "Album", "215");
+        assert_ne!(base, key("abc", "Other", "Artist", "Album", "215"));
+        assert_ne!(base, key("abc", "Song", "Other", "Album", "215"));
+        assert_ne!(base, key("abc", "Song", "Artist", "Other", "215"));
+        assert_ne!(base, key("abc", "Song", "Artist", "", "215"));
+        assert_ne!(base, key("abc", "Song", "Artist", "Album", "216"));
+        assert_ne!(base, key("abc", "Song", "Artist", "Album", ""));
+        assert_ne!(base, key("abd", "Song", "Artist", "Album", "215"));
+        assert!(key("abd", "Song", "Artist", "Album", "215").starts_with("v1:abd:"));
+        // Moving text across fields doesn't give the same key.
+        assert_ne!(key("abc", "a b", "c", "", "1"), key("abc", "a", "b c", "", "1"));
+        assert_ne!(key("abc", "a\u{1f}b", "c", "", "1"), key("abc", "a", "b\u{1f}c", "", "1"));
+    }
+
+    #[test]
+    fn a_repeated_field_uses_its_first_value() {
+        let repeated = details(&[("song", "one"), ("artist", "a"), ("song", "two"), ("duration", "9")]);
+        assert_eq!(cache_key("abc", &Details::from_fields(&repeated)), key("abc", "one", "a", "", "9"));
+    }
+
+    #[test]
+    fn video_ids() {
+        assert!(valid_video_id("dQw4w9WgXcQ"));
+        assert!(valid_video_id("a_b-C"));
+        assert!(!valid_video_id(""));
+        assert!(!valid_video_id(&"a".repeat(33)));
+        assert!(valid_video_id(&"a".repeat(32)));
+        assert!(!valid_video_id("abc def"));
+        assert!(!valid_video_id("a/b"));
+        assert!(!valid_video_id("v1:abc"));
+        assert!(!valid_video_id("é"));
+        assert!(valid_id_up_to(&"a".repeat(64), 64));
+        assert!(!valid_id_up_to(&"a".repeat(65), 64));
+    }
+
+    #[test]
+    fn clean_streams() {
+        assert!(stream_clean(LRCLIB));
+        assert!(stream_clean("event: done\ndata: {}\n\n"));
+        assert!(!stream_clean("event: error\ndata: {\"message\":\"rate limited\"}\n\n"));
+        assert!(!stream_clean("event: metadata\ndata: {}\n\nevent: error\ndata: {}\n\n"));
+        assert!(!stream_clean(""));
+        assert!(!stream_clean("<html>busy</html>"));
+    }
+
+    #[test]
+    fn lyrics_or_none() {
+        assert!(stream_has_lyrics(LRCLIB));
+        assert!(!stream_has_lyrics("event: metadata\ndata: {\"song\":\"a\"}\n\nevent: done\ndata: {}\n\n"));
+        let blank = "event: metadata\ndata: {}\n\nevent: result\ndata: {\"provider\":\"lrclib\",\"results\":{\"synced\":\"\",\"plain\":\" \"}}\n\nevent: done\ndata: {}\n\n";
+        assert!(!stream_has_lyrics(blank));
+        let crlf = LRCLIB.replace('\n', "\r\n");
+        assert!(stream_has_lyrics(&crlf));
+    }
+
+    #[test]
+    fn invalidate_bodies() {
+        assert_eq!(parse_invalidate(br#"{"videoIds":["a","b-c"]}"#), Some(vec!["a".to_owned(), "b-c".to_owned()]));
+        assert_eq!(parse_invalidate(br#"{"videoIds":[]}"#), Some(vec![]));
+        // Entries that aren't valid ids are skipped, as in the API.
+        assert_eq!(parse_invalidate(br#"{"videoIds":["bad id","ok",5,null,"v1:x",""]}"#), Some(vec!["ok".to_owned()]));
+        let long = "a".repeat(64);
+        let too_long = "a".repeat(65);
+        let body = format!(r#"{{"videoIds":["{long}","{too_long}"]}}"#);
+        assert_eq!(parse_invalidate(body.as_bytes()), Some(vec![long]));
+        assert_eq!(parse_invalidate(br#"{"videoIds":"a"}"#), None);
+        assert_eq!(parse_invalidate(br#"{"ids":["a"]}"#), None);
+        assert_eq!(parse_invalidate(br#"["a"]"#), None);
+        assert_eq!(parse_invalidate(b"null"), None);
+        assert_eq!(parse_invalidate(b"nope"), None);
+        let many = format!(r#"{{"videoIds":[{}]}}"#, vec![r#""a""#; 501].join(","));
+        assert_eq!(parse_invalidate(many.as_bytes()), None);
+        let ids: Vec<String> = (0..500).map(|i| format!("\"id{i}\"")).collect();
+        let max = format!(r#"{{"videoIds":[{}]}}"#, ids.join(","));
+        assert_eq!(parse_invalidate(max.as_bytes()).map(|v| v.len()), Some(500));
+    }
+
+    fn sent(body: &[u8]) -> String {
+        let fields = parse_form(body);
+        encode_form(&upstream_form(&Details::from_fields(&fields), field(&fields, "videoId").unwrap_or("abc")))
+    }
+
+    #[test]
+    fn form_round_trip_drops_the_token() {
+        let fields = parse_form(b"videoId=abc&song=A+B%26C&token=secret&artist=%C3%A9&junk=1&duration=200&alwaysFetchMetadata=true");
+        assert_eq!(field(&fields, "videoId"), Some("abc"));
+        assert_eq!(field(&fields, "song"), Some("A B&C"));
+        assert_eq!(sent(b"videoId=abc&song=A+B%26C&token=secret&artist=%C3%A9&junk=1&duration=200&alwaysFetchMetadata=true"), "videoId=abc&song=A+B%26C&artist=%C3%A9&duration=200&alwaysFetchMetadata=false");
+    }
+
+    #[test]
+    fn upstream_form_sends_one_value_per_field() {
+        assert_eq!(sent(b"videoId=AAA&song=one&videoId=BBB&song=two&artist=x&artist=y&duration=100&duration=200"), "videoId=AAA&song=one&artist=x&duration=100&alwaysFetchMetadata=false");
+    }
+
+    #[test]
+    fn upstream_form_sends_the_canonical_values() {
+        // Whitespace collapsed, case kept, leading zeros stripped, album in the API's order.
+        assert_eq!(
+            sent(b"videoId=abc&song=++Hello%20%20WORLD+&artist=%09The%1FArtist&album=+Big++Album&duration=0215"),
+            "videoId=abc&song=Hello+WORLD&artist=The+Artist&duration=215&album=Big+Album&alwaysFetchMetadata=false"
+        );
+        // An empty album is left out.
+        assert_eq!(sent(b"videoId=abc&song=s&artist=a&album=+%20&duration=0"), "videoId=abc&song=s&artist=a&duration=0&alwaysFetchMetadata=false");
+        // An odd duration is forwarded as sent (trimmed), but never stored.
+        assert_eq!(sent(b"videoId=abc&song=s&artist=a&duration=+2.15e2+"), "videoId=abc&song=s&artist=a&duration=2.15e2&alwaysFetchMetadata=false");
+    }
+
+    #[test]
+    fn missing_fields_are_left_out_but_metadata_is_always_false() {
+        assert_eq!(sent(b"videoId=abc"), "videoId=abc&alwaysFetchMetadata=false");
+    }
+
+    fn storable(duration: &str, song: &str, artist: &str) -> bool {
+        Details::from_fields(&details(&[("song", song), ("artist", artist), ("duration", duration)])).storable()
+    }
+
+    #[test]
+    fn storable_needs_a_sane_plain_duration() {
+        assert!(storable("215", "s", "a"));
+        assert!(storable("0215", "s", "a"));
+        assert!(storable("1", "s", "a"));
+        assert!(storable("7200", "s", "a"));
+        assert!(!storable("", "s", "a"));
+        assert!(!storable("0", "s", "a"));
+        assert!(!storable("000", "s", "a"));
+        assert!(!storable("7201", "s", "a"));
+        assert!(!storable("99999999999999999999", "s", "a"));
+        assert!(!storable("-5", "s", "a"));
+        assert!(!storable("abc", "s", "a"));
+        assert!(!storable("NaN", "s", "a"));
+        // Spellings the key would otherwise share with "215" are never stored.
+        assert!(!storable("2.15e2", "s", "a"));
+        assert!(!storable("+215", "s", "a"));
+        assert!(!storable("215.", "s", "a"));
+        assert!(!storable("215.0", "s", "a"));
+        assert!(!storable(" 215", "s", "a"));
+        assert!(!storable("2 15", "s", "a"));
+        assert!(!Details::from_fields(&details(&[("song", "s"), ("artist", "a")])).storable());
+    }
+
+    #[test]
+    fn storable_needs_song_and_artist() {
+        assert!(!storable("200", "", "a"));
+        assert!(!storable("200", "s", ""));
+        assert!(!storable("200", "  ", "a"));
+        assert!(!storable("200", "s", " \t"));
+        assert!(!storable("200", "\u{1f}", "a"));
+        assert!(!storable("200", "s", "\u{1f}\u{7}"));
+        assert!(!Details::from_fields(&details(&[("duration", "200")])).storable());
+    }
+
+    #[test]
+    fn retry_after_is_passed_on_but_capped() {
+        assert_eq!(retry_after_value(Some("30")), "30");
+        assert_eq!(retry_after_value(Some(" 30 ")), "30");
+        assert_eq!(retry_after_value(Some("3600")), "3600");
+        assert_eq!(retry_after_value(Some("3601")), "3600");
+        assert_eq!(retry_after_value(Some("99999999999")), "3600");
+        assert_eq!(retry_after_value(Some("Wed, 21 Oct 2026 07:28:00 GMT")), "60");
+        assert_eq!(retry_after_value(Some("-5")), "60");
+        assert_eq!(retry_after_value(None), "60");
+    }
+
+    #[test]
+    fn status_mapping() {
+        assert_eq!(classify_status(401), StatusOutcome::AuthRejected);
+        assert_eq!(classify_status(403), StatusOutcome::AuthRejected);
+        assert_eq!(classify_status(429), StatusOutcome::RateLimited);
+        assert_eq!(classify_status(400), StatusOutcome::Pass(400));
+        assert_eq!(classify_status(404), StatusOutcome::Pass(404));
+        assert_eq!(classify_status(500), StatusOutcome::Pass(500));
+        assert_eq!(classify_status(599), StatusOutcome::Pass(599));
+        for status in [100, 201, 204, 205, 206, 304, 302, 399, 600] {
+            assert_eq!(classify_status(status), StatusOutcome::BadGateway, "{status}");
+        }
+    }
+
+    #[test]
+    fn invalidate_ids_are_deduped_in_order() {
+        assert_eq!(parse_invalidate(br#"{"videoIds":["a","b","a","c","b"]}"#), Some(vec!["a".to_owned(), "b".to_owned(), "c".to_owned()]));
+    }
+
+    #[test]
+    fn constant_time_compare() {
+        assert!(constant_time_eq(b"secret", b"secret"));
+        assert!(!constant_time_eq(b"secret", b"secreT"));
+        assert!(!constant_time_eq(b"secret", b"secret2"));
+        assert!(!constant_time_eq(b"", b"x"));
+    }
+}

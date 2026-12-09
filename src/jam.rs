@@ -51,16 +51,32 @@ pub fn new_code() -> String {
         .collect()
 }
 
-/// `code` cleaned up (case, spaces, dashes) if it's a valid room code.
+/// `code` cleaned up (case, spaces, dashes) if it's a valid room code: the 6 characters
+/// themselves, or Morphe Music's 8-character form of them, `JM` in front (`JMAB-C234`).
 pub fn normalize_code(code: &str) -> Option<String> {
     let c: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_uppercase();
-    (c.len() == CODE_LEN && c.chars().all(|ch| ALPHABET.contains(ch))).then_some(c)
+    let key = if c.len() == CODE_LEN + 2 { c.strip_prefix("JM")? } else { &c };
+    (key.len() == CODE_LEN && key.chars().all(|ch| ALPHABET.contains(ch))).then(|| key.to_owned())
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Member {
     pub id: String,
     pub name: String,
+}
+
+/// An added occurrence of a song in the room's queue.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+pub struct QueueEntry {
+    pub id: String,
+    pub owner: String,
+    pub by: Option<String>,
+}
+
+impl QueueEntry {
+    pub fn new(owner: String, by: Option<String>) -> Self {
+        Self { id: uuid::Uuid::new_v4().to_string(), owner, by }
+    }
 }
 
 /// The host's queue and playback, as sent to guests.
@@ -74,6 +90,9 @@ pub struct RoomState {
     /// Which member added which song (video ID → member ID), for the per-guest cap.
     #[serde(default)]
     pub owner: HashMap<String, String>,
+    /// Occurrence metadata aligned with queue rows. The maps are for older clients.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub entries: Vec<Option<QueueEntry>>,
     pub vid: String,
     /// Position in ms at `ts`.
     pub pos: u64,
@@ -271,6 +290,12 @@ impl RoomState {
             return None;
         }
         self.queue = self.queue.into_iter().map(peer_track).collect::<Option<_>>()?;
+        if !self.entries.is_empty() {
+            let mut ids = std::collections::HashSet::new();
+            if self.entries.len() != self.queue.len() || !self.entries.iter().flatten().all(|e| !e.id.is_empty() && ids.insert(&e.id)) {
+                return None;
+            }
+        }
         Some(self)
     }
 }
@@ -526,8 +551,18 @@ mod tests {
         for _ in 0..50 {
             let c = new_code();
             assert_eq!(normalize_code(&c).as_deref(), Some(c.as_str()));
+            assert_eq!(normalize_code(&format!("JM{c}")).as_deref(), Some(c.as_str()));
         }
         assert_eq!(normalize_code(" abc-234 ").as_deref(), Some("ABC234"));
+        // Morphe Music's form: JM in front, with or without its hyphen, any case.
+        assert_eq!(normalize_code(" jmab-c234 ").as_deref(), Some("ABC234"));
+        assert_eq!(normalize_code("JMABC234").as_deref(), Some("ABC234"));
+        // A plain code may start with JM itself.
+        assert_eq!(normalize_code("JMAB23").as_deref(), Some("JMAB23"));
+        assert_eq!(normalize_code("JMJMAB23").as_deref(), Some("JMAB23"));
+        assert_eq!(normalize_code("XXAB-C234"), None);
+        assert_eq!(normalize_code("JMAB-C23O"), None);
+        assert_eq!(normalize_code("JMABC2345"), None);
         assert_eq!(normalize_code("ABC23O"), None);
         assert_eq!(normalize_code("ABC2345"), None);
     }

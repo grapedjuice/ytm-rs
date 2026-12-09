@@ -1205,6 +1205,10 @@ pub struct View {
     coast: f32,
     /// Reader scrolling was on last frame: when it ends, scroll back to the current line.
     was_user: bool,
+    /// A line's copy menu was open last frame, and the frame before: the view holds still
+    /// under it, then goes back to the current line.
+    menu_open: bool,
+    menu_held: bool,
     deco_born: HashMap<u64, f64>,
     glow: Glow,
     /// The look as last resolved, and what it was resolved from: it's only built again
@@ -1261,6 +1265,8 @@ pub struct Frame<'a> {
     pub quick_scroll: bool,
     /// The mini card's look: neighbor lines are dimmed and softly blurred, still readable.
     pub soft: bool,
+    /// A right-click on a line offers to copy it or the whole lyrics.
+    pub copy_menu: bool,
 }
 
 /// Settings › Lyrics over the theme's own look.
@@ -1301,6 +1307,35 @@ pub struct Out {
     pub user_scrolling: bool,
     /// The line being sung's block height, for a one-line mini viewport.
     pub active_h: f32,
+    /// Something was copied from a line's right-click menu.
+    pub copied: Option<Copied>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Copied {
+    Line,
+    Lyrics,
+}
+
+/// A lyric line's right-click menu: copy the line, or all the lyrics, as plain text
+/// without times. A translation or romanization under the line isn't copied.
+pub fn copy_menu(resp: &egui::Response, lyrics: &Lyrics, li: usize) -> Option<Copied> {
+    let mut copied = None;
+    super::widgets::context_popup(resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        super::widgets::menu_body(ui, crate::preset::active().app.menu_look.min_px);
+        let line = lyrics.lines.get(li).filter(|l| !l.instrumental).map(crate::lyrics::line_words).filter(|w| !w.is_empty());
+        if let Some(line) = line
+            && super::widgets::menu_action(ui, Some(theme::icon::COPY), crate::tr!("player-copy-lyric-line"))
+        {
+            ui.ctx().copy_text(line);
+            copied = Some(Copied::Line);
+        }
+        if super::widgets::menu_action(ui, Some(theme::icon::COPY), crate::tr!("player-copy-lyrics")) {
+            ui.ctx().copy_text(crate::lyrics::copy_text(lyrics));
+            copied = Some(Copied::Lyrics);
+        }
+    });
+    copied
 }
 
 impl View {
@@ -1442,6 +1477,9 @@ impl View {
         // Leaving reader scrolling (the button, or the timeout) returns to the current line now.
         let mut new_lyric = jumped || (self.was_user && !user);
         self.was_user = user;
+        let held = self.menu_open;
+        new_lyric |= self.menu_held && !held;
+        self.menu_held = held;
         for i in 0..lines_n {
             let b = &layout.blocks[i];
             let next = layout.blocks.get(i + 1).filter(|n| n.line.is_some()).map_or(f64::INFINITY, |n| n.start);
@@ -1506,7 +1544,7 @@ impl View {
             self.coast = 0.0;
             self.user_until = 0.0;
             self.last_scroll = active.clone();
-        } else if !user && (new_lyric || !self.scroll_set) && lines_n > 0 {
+        } else if !user && !held && (new_lyric || !self.scroll_set) && lines_n > 0 {
             if active.is_empty() {
                 active.push(0);
             }
@@ -1614,6 +1652,8 @@ impl View {
         let atlas = ctx.fonts(|fv| fv.font_image_size());
         let ppp = ctx.pixels_per_point();
         let mut seek = None;
+        let mut copied = None;
+        let mut menu_open = false;
         let first_active = active.first().copied().filter(|_| active_real);
         // The latest line being sung: `active` runs ahead of the song for scrolling.
         let last_sung_now = (0..lines_n).rev().find(|&k| self.states[k].selected && t >= layout.blocks[k].start);
@@ -2038,6 +2078,10 @@ impl View {
                 if resp.clicked() && f.lyrics.sync != Sync::None {
                     seek = Some(f.lyrics.lines[li].start as f64 / 1000.0);
                 }
+                if f.copy_menu {
+                    copied = copy_menu(&resp, f.lyrics, li).or(copied);
+                    menu_open |= egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
+                }
                 if resp.hovered() {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -2052,7 +2096,8 @@ impl View {
         // the lit text they belong to by inserting at the recorded positions.
         self.glow.finish(&ctx, &painter, glow_work, atlas, ppp);
         fade_edges(&ctx, painter.layer_id(), first_shape, rect, cfg.size);
-        Out { seek, animating, user_scrolling: user, active_h }
+        self.menu_open = menu_open;
+        Out { seek, animating, user_scrolling: user, active_h, copied }
     }
 
     fn relayout(&mut self, ui: &mut egui::Ui, cfg: &Cfg, f: &Frame, key: u64, rect: Rect) {
@@ -3836,7 +3881,7 @@ mod tests {
             let mut animating = false;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
                 animating = view.show(ui, f).animating;
             });
             out.textures_delta.clear();
@@ -3882,7 +3927,7 @@ mod tests {
             let mut seek = None;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
                 seek = view.show(ui, f).seek;
             });
             out.textures_delta.clear();
@@ -3916,6 +3961,63 @@ mod tests {
         frame(&mut view, vec![touch(TouchPhase::Start, tap), Event::PointerMoved(tap), press(tap, true)]);
         let seek = frame(&mut view, vec![press(tap, false), touch(TouchPhase::End, tap)]);
         assert!(seek.is_some(), "a tap didn't seek");
+    }
+
+    /// A right-click on a line opens its menu: Copy line copies the line clicked (the one a
+    /// left-click there seeks to), Copy lyrics all of them, a line each, without times.
+    #[test]
+    fn a_right_click_copies_the_line_or_the_lyrics() {
+        use egui::{Event, Modifiers, PointerButton};
+        let ctx = shot_ctx();
+        let lines: Vec<Line> = (0..30).map(|i| Line { start: i * 4000, dur: 3900, text: format!("line {i}"), ..Default::default() }).collect();
+        let lyrics = Lyrics { lines, sync: Sync::Line, provider: crate::lyrics::Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let style: &'static LyricStyle = Box::leak(Box::new(LyricStyle::default()));
+        let mut view = View::default();
+        let mut now = 100.0;
+        let click = |pos, button, pressed| Event::PointerButton { pos, button, pressed, modifiers: Modifiers::NONE };
+        // One frame, paused at the start: where it'd seek, what was copied and its text.
+        let mut frame = |view: &mut View, events: Vec<Event>| {
+            let input = egui::RawInput { time: Some(now), predicted_dt: 1.0 / 60.0, screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), events, ..Default::default() };
+            now += 1.0 / 60.0;
+            let (mut seek, mut copied) = (None, None);
+            let mut out = ctx.run_ui(input, |ui| {
+                let n = lyrics.lines.len();
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
+                let out = view.show(ui, f);
+                (seek, copied) = (out.seek, out.copied);
+            });
+            out.textures_delta.clear();
+            let text = out.platform_output.commands.into_iter().find_map(|c| match c {
+                egui::OutputCommand::CopyText(t) => Some(t),
+                _ => None,
+            });
+            (seek, copied, text)
+        };
+        for _ in 0..30 {
+            frame(&mut view, vec![]);
+        }
+        let at = pos2(100.0, 250.0);
+        let mut press = |view: &mut View, at: Pos2, button| {
+            frame(view, vec![Event::PointerMoved(at), click(at, button, true)]);
+            let r = frame(view, vec![click(at, button, false)]);
+            for _ in 0..5 {
+                frame(view, vec![]);
+            }
+            r
+        };
+        let Some(s) = press(&mut view, at, PointerButton::Primary).0 else { panic!("a click didn't seek") };
+        let clicked = format!("line {}", (s / 4.0).round());
+        // The menu opens at the pointer: its first row is Copy line, the second Copy lyrics.
+        let (seek, copied, _) = press(&mut view, at, PointerButton::Secondary);
+        assert_eq!((seek, copied), (None, None), "a right-click seeks or copies by itself");
+        let (_, copied, text) = press(&mut view, at + vec2(40.0, 20.0), PointerButton::Primary);
+        assert_eq!(copied, Some(Copied::Line));
+        assert_eq!(text.as_deref(), Some(clicked.as_str()));
+        press(&mut view, at, PointerButton::Secondary);
+        let (_, copied, text) = press(&mut view, at + vec2(40.0, 50.0), PointerButton::Primary);
+        assert_eq!(copied, Some(Copied::Lyrics));
+        let all = (0..30).map(|i| format!("line {i}")).collect::<Vec<_>>().join("\n");
+        assert_eq!(text.as_deref(), Some(all.as_str()));
     }
 
     /// The app's fonts in a headless egui, for the pictures below.

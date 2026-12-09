@@ -32,6 +32,11 @@ window-loading-notes = Chargement des notes de version…
 window-later = Plus tard
 window-updated = Mise à jour vers { $version }
 window-what-changed = Voici les changements.
+# Last in the card shown after updating, for the changes it leaves out.
+window-more-changes = { $count ->
+    [one] + { $count } autre modification
+   *[other] + { $count } autres modifications
+}
 window-dismiss = Fermer
 window-all-notes = Afficher toutes les notes
 window-got-it = Compris
@@ -39,6 +44,7 @@ window-installed-when-closed = La version { $version } est prête. Elle s’inst
 window-notes-status = Vous utilisez la version { $version }. { $step }
 window-package-instructions = Téléchargez le nouveau paquet et installez-le avec sudo pacman -U.
 window-package-download = Téléchargez le nouveau .deb et ouvrez-le pour l’installer.
+window-package-rpm = Téléchargez le nouveau .rpm et installez-le par-dessus celui-ci, avec sudo dnf install sur Fedora ou sudo zypper install --oldpackage --allow-unsigned-rpm sur openSUSE.
 window-package-appimage = Téléchargez le nouvel AppImage et utilisez-le à la place de celui-ci.
 window-package-flatpak = Cette copie se met à jour via Flatpak : lancez flatpak update, ou regardez dans votre logithèque.
 window-keyboard-volume-up = Augmenter le volume
@@ -46,6 +52,7 @@ window-keyboard-volume-down = Baisser le volume
 widget-pin-playlist = Épingler la playlist
 widget-unpin-playlist = Désépingler la playlist
 widget-show-in-folder = Afficher dans le dossier
+widget-delete-download = Supprimer du dossier de téléchargements
 palette-pages = Pages
 palette-actions = Actions
 palette-title = Palette de commandes

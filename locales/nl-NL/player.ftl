@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. Resterende tijd tonen
 player-time-show-length = { $time }. Duur van het nummer tonen
+# For screen readers, a song marked E: { $title } is its title.
+player-song-explicit = { $title }, Expliciet
 
 # From the interface-wide catalog (#228).
 player-full-screen = Volledig scherm
@@ -13,11 +15,20 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Aan scherm aanpassen
 player-fill-video = Scherm vullen
 player-comments = Reacties
+player-related = Gerelateerd
+player-loading-related = Gerelateerd laden…
+player-no-related = Niets gerelateerd voor dit nummer
+player-related-load-failed = Kan gerelateerde muziek niet laden
 player-no-lyrics = Geen songtekst voor dit nummer
 player-video-lyrics = De tekst loopt gelijk met de audio. Schakel over naar Nummer.
 player-loading-lyrics = Songtekst laden…
 player-resume-autoscroll = Automatisch scrollen hervatten
 player-lyrics-unsynced = Deze songtekst loopt niet gelijk
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Regel kopiëren
+player-copy-lyrics = Songtekst kopiëren
+player-lyric-line-copied = Regel gekopieerd
+player-lyrics-copied = Songtekst gekopieerd
 player-sync-syllable = Per lettergreep gesynchroniseerd
 player-sync-word = Per woord gesynchroniseerd
 player-sync-line = Per regel gesynchroniseerd
@@ -25,8 +36,13 @@ player-sync-none = Niet gesynchroniseerd
 player-lyrics-source = Songtekstbron
 player-only-lyrics-source = Songtekstbron · slechts één gevonden
 player-lyrics-source-name = Songtekstbron: { $name }
+player-lyrics-original-retimed = Getimed vanaf het origineel
 player-lyrics-from-unison = Songtekst van Unison
 player-lyrics-submitted-by = ingediend door { $name }
+# Under the lyrics, who wrote the song.
+player-lyrics-written-by = Geschreven door { $name }
+# { $names } is all but the last of them, between commas.
+player-lyrics-written-by-several = Geschreven door { $names } en { $last }
 player-timing = Timing
 player-lyrics-later = Songtekst later (+0,1 s)
 player-lyrics-earlier = Songtekst eerder (−0,1 s)
@@ -37,6 +53,12 @@ player-full-window = Volledig venster
 player-more = Meer
 player-less = Minder
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } halve toon
+   *[other] { $pitch } halve tonen
+}
+player-reverb-amount = Galm { $percent }%
 player-playing-playlist = Speelt uit de afspeellijst
 player-playing-album = Speelt uit het album
 player-playing-artist = Speelt van de artiestenpagina

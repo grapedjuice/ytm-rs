@@ -132,7 +132,21 @@ impl Api {
 
     /// Sign out: forget the session, saved copy included, under its lock.
     pub fn sign_out(&self) {
-        let mut slot = self.account.write().unwrap();
+        self.forget(self.account.write().unwrap());
+    }
+
+    /// Sign out only while `login` is still the signed-in account, checked under the
+    /// session's lock: a check that found it signed out mustn't sign out a new sign-in.
+    pub fn sign_out_of(&self, login: &Session) -> bool {
+        let slot = self.account.write().unwrap();
+        let same = slot.as_ref().is_some_and(|a| a.same_login(login));
+        if same {
+            self.forget(slot);
+        }
+        same
+    }
+
+    fn forget(&self, mut slot: std::sync::RwLockWriteGuard<'_, Option<Arc<Session>>>) {
         if let Some(dir) = self.file.parent() {
             Session::remove(dir);
         }
@@ -575,7 +589,7 @@ impl Api {
         if let Some(updated) = session.updated(set_cookies.iter().map(String::as_str)) {
             session = updated;
         }
-        anyhow::ensure!(session.has_auth_cookie(), "signed-in session has no SAPISID cookie");
+        anyhow::ensure!(session.has_auth_cookie(), crate::tr!("backend-cookie-no-sapisid"));
         session.visitor_data = between(&html, "\"VISITOR_DATA\":\"", "\"").filter(|v| !v.is_empty()).map(str::to_owned);
         Ok(session)
     }
@@ -802,7 +816,7 @@ mod tests {
 
     #[test]
     fn sign_in_and_out_reset_session_state() {
-        let dir = std::env::temp_dir().join("ytm-rs-reset-session-test");
+        let dir = std::env::temp_dir().join(format!("ytm-rs-reset-session-test-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
         let api = Api::new(&dir);
         api.signed_out.store(true, Relaxed);

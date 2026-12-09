@@ -4,7 +4,6 @@
 
 use std::collections::HashSet;
 
-use futures_util::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
@@ -418,15 +417,6 @@ pub async fn album(api: &Api, id: &str) -> anyhow::Result<Collection> {
     }
     let v = api.call("browse", json!({ "browseId": id }), false).await?;
     let (mut a, videos) = parse_album(&v, id).ok_or_else(|| anyhow::anyhow!("YouTube Music returned an empty album"))?;
-    // The album can send plain names where the same track's queue entry has profile links.
-    let profiles = stream::iter(a.tracks.iter_mut().filter(|track| track.artists.iter().any(|artist| artist.id.is_none())))
-        .for_each_concurrent(4, |track| async move {
-            if let Ok(Some(song)) = song(api, &track.id, false).await {
-                fill_artist_profiles(&mut track.artists, &song.artists);
-            }
-        });
-    // Missing links shouldn't hold up the whole album on a slow connection.
-    let _ = tokio::time::timeout(std::time::Duration::from_secs(5), profiles).await;
     if !videos.is_empty() {
         // The song list it's matched against is in English whatever Settings › Song info
         // says ("Starboy" for "スターボーイ"): so are the titles it's matched by.
@@ -3821,16 +3811,16 @@ mod tests {
         let api = Api::new(&std::env::temp_dir().join("ytm-rs-italian-album-test"));
         api.set_locale(crate::locale::Locale { hl: "it", gl: "IT" });
         let album = album(&api, "MPREb_S3QMLFaNCP5").await.unwrap();
-        let expected = [
-            ("Purosangue", "Sfera Ebbasta", "UC7-K3cpctiu-1pUllHQqkvg"),
-            ("Ti ricordi", "Ghali", "UCL8aaObaUA14kpqkztGfBYA"),
-            ("Victory Lap", "Geolier", "UCcVStX6y07F8-euPi0A7hLA"),
-        ];
-        for (title, artist, id) in expected {
+        // Each song links the album's own artist; a guest after "e" is named, not dropped
+        // (it's only linked where the album sends a link for it).
+        for (title, guest) in [("Purosangue", None), ("Ti ricordi", Some("Ghali")), ("Victory Lap", Some("Geolier"))] {
             let track = album.tracks.iter().find(|track| track.title == title).unwrap();
-            assert!(!track.artists.iter().any(|entry| entry.name == "e"));
-            assert!(track.artists.iter().any(|entry| entry.name == artist && entry.id.as_deref() == Some(id)),
+            assert!(!track.artists.iter().any(|entry| entry.name == "e"), "{title}: {:?}", track.artists);
+            assert!(track.artists.iter().any(|entry| entry.name == "Sfera Ebbasta" && entry.id.as_deref() == Some("UC7-K3cpctiu-1pUllHQqkvg")),
                 "{title}: {:?}", track.artists);
+            if let Some(guest) = guest {
+                assert!(track.artists.iter().any(|entry| entry.name == guest), "{title}: {:?}", track.artists);
+            }
         }
     }
 

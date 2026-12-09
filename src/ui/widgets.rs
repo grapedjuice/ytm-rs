@@ -1700,6 +1700,9 @@ pub struct RowOpts {
     pub remove: Option<PlaylistRemove>,
     /// The row's index in the queue: on hover, an × takes the duration's place to take it out.
     pub queue_remove: Option<usize>,
+    /// On an album page, the song is by the album's own artists: its artist line would
+    /// repeat the header on every row, so it's left out.
+    pub album_artists: bool,
     /// The song playing, in another list than the queue's: a click plays it again from this one, so on hover it shows play, not the bars.
     pub replays: bool,
 }
@@ -1868,7 +1871,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     } else {
         theme::text()
     };
-    let artists = t.artist_line();
+    let artists = if o.album_artists { String::new() } else { t.artist_line() };
     let sub = match (&plays, plays_x) {
         (Some(p), None) if artists.is_empty() => Some(p.clone()),
         (Some(p), None) => Some(format!("{artists} \u{2022} {p}")),
@@ -1890,7 +1893,9 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
+        // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
+        let links = if o.album_artists { &[][..] } else { &t.artists[..] };
+        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);

@@ -11,7 +11,7 @@ use crate::video::{be32, be64, boxes, find};
 
 /// The most samples a chunk of the plain file has: 32 of 1024 is under a second. A
 /// fragment's run is 10 s (about 430), and players that read a chunk at a time
-/// (Lavaplayer, so Discord bots; car and older players) stutter at each one's edge.
+/// (some bots, car and older players) stutter at each one's edge.
 const MAX_CHUNK: usize = 32;
 
 /// A run of samples that sit together in the file: one `trun`'s.

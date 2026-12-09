@@ -153,6 +153,9 @@ pub struct Shared {
     on_refused: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// `on_refused` was told.
     refusal_told: std::sync::atomic::AtomicBool,
+    /// Where the song's bars fall (Automix), once looked for on a thread of its own: None
+    /// if there are none to be sure of.
+    pub bars: std::sync::OnceLock<Option<crate::audio::downbeat::Bars>>,
 }
 
 impl Shared {
@@ -206,6 +209,7 @@ impl Shared {
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             on_refused: Mutex::new(None),
             refusal_told: std::sync::atomic::AtomicBool::new(false),
+            bars: std::sync::OnceLock::new(),
         })
     }
 

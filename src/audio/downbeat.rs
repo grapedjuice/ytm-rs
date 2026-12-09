@@ -49,6 +49,8 @@ const MEL: File = File {
 };
 
 static LARGE: AtomicBool = AtomicBool::new(false);
+/// Where the model files are kept, known once the fetch has been asked for.
+static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 static FETCHING: AtomicBool = AtomicBool::new(false);
 type Tracker = BeatThis<<RtenRuntime as Runtime>::Model>;
 static TRACKER: Mutex<Option<(Size, Tracker)>> = Mutex::new(None);
@@ -69,6 +71,7 @@ fn path(data_dir: &Path, f: &File) -> PathBuf {
 /// logged: Automix goes on without bars, and the next change of setting tries again.
 pub fn fetch_later(backend: &crate::backend::Backend) {
     let data_dir = backend.data_dir();
+    let _ = DIR.set(data_dir.to_owned());
     let size = size();
     let missing: Vec<File> = [MEL, size.beat_model()].into_iter().filter(|f| !path(data_dir, f).is_file()).collect();
     if missing.is_empty() || FETCHING.swap(true, Ordering::SeqCst) {
@@ -108,9 +111,28 @@ pub struct Bars {
     pub offset: f64,
 }
 
+impl Bars {
+    /// How far (in beats, 0 to 0.5) this grid's beats fall from `g`'s, if their tempos are
+    /// in step (half or double time counts), else None. The small model can lock onto the
+    /// off-beats of a busy hi-hat: half a beat off.
+    pub fn beats_off(&self, g: &super::beat::Grid) -> Option<f64> {
+        if (super::beat::fold(g.bpm() / self.bpm) - 1.0).abs() > 0.03 {
+            return None;
+        }
+        let x = ((self.offset - g.anchor) / g.period).rem_euclid(1.0);
+        Some(x.min(1.0 - x))
+    }
+
+    /// Its beats are on `g`'s, within a fifth of a beat.
+    pub fn agrees_with(&self, g: &super::beat::Grid) -> bool {
+        self.beats_off(g).is_some_and(|off| off < 0.2)
+    }
+}
+
 /// Bars of `mono` (any rate), or `None` while the model files aren't here, or when too few
 /// beats are found. Takes seconds on a slow CPU: not for the audio thread.
-pub fn measure(data_dir: &Path, mono: &[f32], rate: u32) -> Option<Bars> {
+pub fn measure(mono: &[f32], rate: u32) -> Option<Bars> {
+    let data_dir = DIR.get()?;
     let size = size();
     let (mel, beat) = (path(data_dir, &MEL), path(data_dir, &size.beat_model()));
     if !mel.is_file() || !beat.is_file() {
@@ -228,6 +250,21 @@ mod tests {
     }
 
     #[test]
+    fn bars_on_the_classic_beats_agree_and_half_a_beat_off_do_not() {
+        use super::super::beat::Grid;
+        let grid = Grid { anchor: 0.3, period: 0.5, strength: 5.0 };
+        let on = Bars { bpm: 120.0, offset: 0.3 + 8.0 * 0.5 };
+        let half_off = Bars { bpm: 120.0, offset: 0.3 + 8.0 * 0.5 + 0.25 };
+        let near = Bars { bpm: 120.0, offset: 0.3 + 0.05 };
+        assert!(on.agrees_with(&grid) && near.agrees_with(&grid));
+        assert!((half_off.beats_off(&grid).unwrap() - 0.5).abs() < 1e-9 && !half_off.agrees_with(&grid));
+        // At double time the beats still line up; a different tempo is no evidence either way.
+        let double = Bars { bpm: 240.0, offset: 0.3 };
+        assert!(double.agrees_with(&grid));
+        assert_eq!(Bars { bpm: 90.0, offset: 0.3 }.beats_off(&grid), None);
+    }
+
+    #[test]
     fn the_files_are_named_and_hashed() {
         for f in [MEL, Size::Small.beat_model(), Size::Large.beat_model()] {
             assert!(f.url.ends_with(f.name) && f.sha256.len() == 64, "{}", f.name);
@@ -261,7 +298,8 @@ mod tests {
         for size in Size::ALL {
             set_size(size);
             let t = std::time::Instant::now();
-            let g = measure(&dir, &x, rate).expect("a grid");
+            let _ = DIR.set(dir.clone());
+            let g = measure(&x, rate).expect("a grid");
             eprintln!("{size:?}: {g:?} in {:?}", t.elapsed());
             assert!((g.bpm - bpm).abs() < 0.5, "{size:?} bpm {}", g.bpm);
             let bar = 240.0 / bpm;

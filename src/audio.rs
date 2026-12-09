@@ -940,6 +940,8 @@ struct Scan {
     /// Set once looked for: the best fit, however weak (None: too little to say). Only
     /// looked for `with_beats`.
     beats: std::sync::OnceLock<Option<beat::Grid>>,
+    /// And where its bars fall, once measured.
+    bars: std::sync::OnceLock<Option<downbeat::Bars>>,
     with_beats: bool,
 }
 
@@ -978,22 +980,62 @@ const BEAT_TAIL: Duration = Duration::from_secs(24);
 const BEAT_HEAD: Duration = Duration::from_secs(20);
 /// How much of the next song Automix wants in memory when it comes in: its beats' stretch
 /// and the margin kept off the download's edge. More than a prefetch holds by itself.
-pub const AUTOMIX_HEAD: Duration = Duration::from_secs(BEAT_HEAD.as_secs() + LEAD_MARGIN.as_secs());
+pub const AUTOMIX_HEAD: Duration = Duration::from_secs(BARS_HEAD.as_secs() + LEAD_MARGIN.as_secs());
 /// The crossfade, in ms, of two songs Automix can't line up.
 const AUTOMIX_PLAIN_MS: u32 = 6000;
 /// A song's beats, from `window` of it starting at `from`: decoded by a second decoder over
 /// the same buffer, so only as much as is in memory should be asked for.
 fn beats(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<beat::Grid> {
+    let (mono, rate) = mono_of(shared, from, window)?;
+    let mut grid = beat::measure(&mono, rate)?;
+    grid.anchor += from.as_secs_f64();
+    Some(grid)
+}
+
+/// `window` of a song from `from`, as mono and its rate.
+fn mono_of(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<(Vec<f32>, u32)> {
     let mut d = stream::decoder(shared, true).ok()?;
     if !from.is_zero() {
         rodio::Source::try_seek(&mut d, from).ok()?;
     }
     let (ch, rate) = (rodio::Source::channels(&d).get() as usize, rodio::Source::sample_rate(&d).get());
     let samples: Vec<f32> = d.by_ref().take((window.as_secs_f64() * rate as f64) as usize * ch).collect();
-    let mono: Vec<f32> = samples.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect();
-    let mut grid = beat::measure(&mono, rate)?;
-    grid.anchor += from.as_secs_f64();
-    Some(grid)
+    Some((samples.chunks_exact(ch).map(|f| f.iter().sum::<f32>() / ch as f32).collect(), rate))
+}
+
+/// How much of a song's end and start the bars are looked for in: the end's lyrics may
+/// finish, or the start's begin, well before the song does or does not. The beats are in
+/// the same samples, to check the bars by.
+pub const BARS_TAIL: Duration = Duration::from_secs(90);
+pub const BARS_HEAD: Duration = Duration::from_secs(60);
+
+/// Looks for the bars of the start of `shared`'s song, on a thread of its own, once that much
+/// of it is in memory (a prefetch fetches it): where they are is `shared.bars`.
+pub fn bars_of_head_later(shared: Arc<Shared>) {
+    std::thread::spawn(move || {
+        let waited = Instant::now();
+        while shared.head_in_memory() < BARS_HEAD + LEAD_MARGIN {
+            if shared.error().is_some() || waited.elapsed() > Duration::from_secs(120) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(250));
+        }
+        let _ = shared.bars.set(bars(shared.clone(), Duration::ZERO, BARS_HEAD));
+    });
+}
+
+/// A song's bars from `window` of it at `from` (seconds in the song, not the window), if
+/// their beats are the ones `beats` finds there: a downbeat model that's half a beat off,
+/// on a busy hi-hat, is worse than none. Takes seconds: on a thread of its own.
+pub fn bars(shared: Arc<Shared>, from: Duration, window: Duration) -> Option<downbeat::Bars> {
+    let started = Instant::now();
+    let (mono, rate) = mono_of(shared, from, window)?;
+    let found = downbeat::measure(&mono, rate)?;
+    let grid = beat::measure(&mono, rate);
+    let off = grid.as_ref().and_then(|g| found.beats_off(g));
+    log::debug!("audio: bars {found:?} in {:?}, its beats {} a beat off the classic ones' ({:?})", started.elapsed(), off.map_or("unknown".into(), |o| format!("{o:.2}")), grid.map(|g| g.bpm()));
+    // No classic beats to check against: the model alone, as sure as it is.
+    (off.is_none_or(|o| o < 0.2)).then_some(downbeat::Bars { offset: found.offset + from.as_secs_f64(), ..found })
 }
 
 /// Automix's plan for bringing in the song `s` (`lead` of its start already dropped) under the
@@ -2944,9 +2986,10 @@ fn run(
                         let _ = slot.tail.set(t);
                     }
                     if automix {
-                        let grid = beats(s, d.saturating_sub(BEAT_TAIL), BEAT_TAIL);
+                        let grid = beats(s.clone(), d.saturating_sub(BEAT_TAIL), BEAT_TAIL);
                         log::debug!("audio: song's beats at its end {grid:?}");
                         let _ = slot.beats.set(grid);
+                        let _ = slot.bars.set(bars(s.clone(), d.saturating_sub(BARS_TAIL), BARS_TAIL));
                     }
                 });
             }

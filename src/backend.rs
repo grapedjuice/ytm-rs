@@ -2094,6 +2094,7 @@ impl Backend {
         // Automix reads the next song's beats from its start as it comes in.
         if self.audio.status.automix() {
             shared.fetch_head(crate::audio::AUTOMIX_HEAD);
+            crate::audio::bars_of_head_later(shared.clone());
         }
         if let Some((_, old)) = prefetched.replace((video_id, shared)) {
             old.cancel();

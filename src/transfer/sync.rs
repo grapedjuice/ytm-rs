@@ -508,14 +508,14 @@ impl Transfer {
     }
 
     /// Start checking the links on their own (see [`Auto`]). Once; the first check waits
-    /// a minute so it doesn't compete with the app starting up.
+    /// ten seconds so it doesn't compete with the app starting up.
     pub fn ensure_schedule(self: &Arc<Self>, rt: &crate::backend::Backend) {
         if self.scheduled.swap(true, Ordering::Relaxed) {
             return;
         }
         let (this, api, started) = (self.clone(), rt.api(), now());
         // Dev hook: YTM_SYNC_AFTER=<secs> is the wait before the first check.
-        let first = std::env::var("YTM_SYNC_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        let first = std::env::var("YTM_SYNC_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(10);
         rt.spawn(async move {
             tokio::time::sleep(std::time::Duration::from_secs(first)).await;
             loop {

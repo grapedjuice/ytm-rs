@@ -2613,6 +2613,12 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
                 }
                 divider(ui);
             }
+            setting_row(ui, tr!("settings-automix-always"), Some(tr!("settings-automix-always-desc")), |ui| {
+                if toggle(ui, &mut app.automix_always, tr!("settings-automix-always")).changed() {
+                    app.set_crossfade();
+                }
+            });
+            divider(ui);
             setting_row(ui, tr!("settings-automix-model"), Some(tr!("settings-automix-model-desc")), |ui| {
                 let label = |s: Size| if s == Size::Large { tr!("settings-automix-model-large") } else { tr!("settings-automix-model-small") };
                 let now = if app.automix_large_model { Size::Large } else { Size::Small };

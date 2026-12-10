@@ -1036,7 +1036,7 @@ fn lyric_mix(length: Option<Duration>, scan: Option<&Scan>, lines: Option<&(u64,
     let length = length.ok_or("the playing song's length isn't known")?;
     let a = mixplan::Song::new(a_bars.bpm, a_bars.offset, length.as_secs_f64(), a_lines.clone());
     let b = mixplan::Song::new(b_bars.bpm, b_bars.offset, shared.duration_ms as f64 / 1000.0, b_lines.clone());
-    mixplan::plan(&a, &b, beat::max_nudge())
+    mixplan::plan(&a, &b, beat::max_nudge(), beat::always())
 }
 
 /// What's found out about the playing song's end, on a thread of its own: where its music

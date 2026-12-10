@@ -98,17 +98,30 @@ pub fn set_clarity(l: Level) {
 }
 
 /// How far apart two songs' tempos may be: `MAX_NUDGE` unless the listener chose looser.
+/// Always mix (the listener's choice): no song is too far apart in tempo or too unclear in
+/// its beat to mix, and a mix by the lyrics with no clean hand-over is made anyway.
+static ALWAYS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_always(on: bool) {
+    ALWAYS.store(on, Ordering::Relaxed);
+}
+
+pub fn always() -> bool {
+    ALWAYS.load(Ordering::Relaxed)
+}
+
 pub fn max_nudge() -> f64 {
-    Level::from_index(GAP.load(Ordering::Relaxed)).gap()
+    // Folded to within an octave, songs are at most √2 apart: any gap is mixed.
+    if always() { 0.5 } else { Level::from_index(GAP.load(Ordering::Relaxed)).gap() }
 }
 
 /// `MIN_STRENGTH` and `AGREEING_STRENGTH`, as strict or loose as the listener chose.
 pub fn min_strength() -> f32 {
-    MIN_STRENGTH * Level::from_index(CLARITY.load(Ordering::Relaxed)).clarity()
+    if always() { 0.0 } else { MIN_STRENGTH * Level::from_index(CLARITY.load(Ordering::Relaxed)).clarity() }
 }
 
 pub fn agreeing_strength() -> f32 {
-    AGREEING_STRENGTH * Level::from_index(CLARITY.load(Ordering::Relaxed)).clarity()
+    if always() { 0.0 } else { AGREEING_STRENGTH * Level::from_index(CLARITY.load(Ordering::Relaxed)).clarity() }
 }
 /// The incoming song's first samples take this long to be heard, in seconds: the beat it
 /// lands on is no sooner than that.

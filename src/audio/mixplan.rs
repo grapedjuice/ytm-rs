@@ -285,17 +285,19 @@ fn fold(a: &Song, b: &Song) -> (Song, Song) {
 /// Where to mix `a` into `b` by their lyrics, or why it isn't one clean hand-over: their
 /// tempos too far apart to glide between (half or double time included), or no room (the
 /// pick is a cut).
-pub fn plan(a: &Song, b: &Song, max_apart: f64) -> Result<Mix, String> {
+pub fn plan(a: &Song, b: &Song, max_apart: f64, always: bool) -> Result<Mix, String> {
     let (a, b) = &fold(a, b);
     let apart = (b.bpm / a.bpm - 1.0).abs();
     if apart > max_apart {
         return Err(format!("tempos {:.1}% apart ({:.1} and {:.1} BPM)", apart * 100.0, a.bpm, b.bpm));
     }
     let pick = auto_pick(a, b);
-    if pick.volume != Volume::Fade {
+    // Always mixing: the fallback pick (A's last bars over B's first lines) is faded too.
+    if pick.volume != Volume::Fade && !always {
         let lines = |s: &Song| s.lines.first().zip(s.lines.last()).map_or("no lines".to_owned(), |(f, l)| format!("{} lines, {:.0}-{:.0} s of {:.0}", s.lines.len(), f.begin, l.end, s.duration));
         return Err(format!("no room to hand over (A: {}; B: {}; {} and {} bars)", lines(a), lines(b), a.full_bars(), b.full_bars()));
     }
+    let pick = Pick { volume: Volume::Fade, ..pick };
     Ok(Mix { a_at: a.bar_start(pick.a_bar), b_at: b.bar_start(pick.b_bar), secs: ramp_seconds(pick.bars, a.bpm, b.bpm), bpms: (a.bpm, b.bpm), pick })
 }
 
@@ -401,13 +403,13 @@ mod tests {
     #[test]
     fn a_mix_is_placed_on_each_songs_clock() {
         let (a, b) = (a(&[(1, 87)]), b(&[(17, 80)]));
-        let m = plan(&a, &b, 0.15).unwrap();
+        let m = plan(&a, &b, 0.15, false).unwrap();
         // The pick is A's bar 81 over B's bar 9, 16 bars: 120 BPM bars are 2 s, 128's 1.875 s.
         assert!((m.a_at - (0.3 + 80.0 * 2.0)).abs() < 1e-9 && (m.b_at - (0.5 + 8.0 * 1.875)).abs() < 1e-9);
         assert!((m.secs - 480.0 * 16.0 / 248.0).abs() < 1e-9);
         // Too far apart in tempo to glide, or a cut: no mix.
-        assert!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique), 0.15).unwrap_err().contains("apart"));
-        assert!(plan(&super::tests::a(&[(1, 100)]), &b, 0.15).unwrap_err().contains("no room"));
+        assert!(plan(&a, &song(160.0, 0.5, 90, &[(17, 80)], unique), 0.15, false).unwrap_err().contains("apart"));
+        assert!(plan(&super::tests::a(&[(1, 100)]), &b, 0.15, false).unwrap_err().contains("no room"));
     }
 
     #[test]
@@ -421,9 +423,9 @@ mod tests {
         let a = song(102.0, 0.3, 100, &[(1, 87)], unique);
         let near = song(111.0, 0.5, 90, &[(17, 80)], unique); // 8.8% apart
         let far = song(136.0, 0.5, 90, &[(17, 80)], unique); // 33%
-        assert!(plan(&a, &near, 0.08).unwrap_err().contains("apart"));
-        assert!(plan(&a, &near, 0.15).is_ok());
-        assert!(plan(&a, &far, 0.25).unwrap_err().contains("apart"));
+        assert!(plan(&a, &near, 0.08, false).unwrap_err().contains("apart"));
+        assert!(plan(&a, &near, 0.15, false).is_ok());
+        assert!(plan(&a, &far, 0.25, false).unwrap_err().contains("apart"));
     }
 
     #[test]
@@ -445,15 +447,15 @@ mod tests {
         // bar line is one of its downbeats; no glide is needed.
         let a = song(180.0, 0.3, 200, &[(1, 170)], unique);
         let b = song(90.0, 0.5, 90, &[(9, 80)], unique);
-        let m = plan(&a, &b, 0.08).unwrap();
+        let m = plan(&a, &b, 0.08, false).unwrap();
         assert_eq!(m.bpms, (90.0, 90.0));
         let own_bar = 240.0 / 180.0;
         let off = ((m.a_at - 0.3) / own_bar).rem_euclid(1.0);
         assert!(off.min(1.0 - off) < 1e-6, "A comes in off its downbeat: {}", m.a_at);
         // The other way round too.
-        assert_eq!(plan(&b, &a, 0.08).unwrap().bpms, (90.0, 90.0));
+        assert_eq!(plan(&b, &a, 0.08, false).unwrap().bpms, (90.0, 90.0));
         // And folding doesn't make a third of a tempo apart fit.
-        assert!(plan(&a, &song(120.0, 0.5, 90, &[(9, 80)], unique), 0.08).unwrap_err().contains("apart"));
+        assert!(plan(&a, &song(120.0, 0.5, 90, &[(9, 80)], unique), 0.08, false).unwrap_err().contains("apart"));
     }
 
     #[test]
@@ -490,5 +492,14 @@ mod tests {
         assert_eq!(pick(&a, &super::tests::b(&[(1, 34), (41, 80)])).4, Volume::Cut);
         // And B's start is still the first choice when it fits.
         assert_eq!(pick(&super::tests::a(&[(1, 87)]), &b), (89, 1, 8, 0, Volume::Fade));
+    }
+
+    #[test]
+    fn always_mixing_fades_even_without_a_clean_hand_over() {
+        // A sings to its last bar, B from its first: no room, unless always mixing.
+        let (a, b) = (a(&[(1, 100)]), b(&[(1, 80)]));
+        assert!(plan(&a, &b, 0.15, false).unwrap_err().contains("no room"));
+        let m = plan(&a, &b, 0.15, true).unwrap();
+        assert_eq!((m.pick.a_bar, m.pick.bars, m.pick.volume), (97, 4, Volume::Fade));
     }
 }

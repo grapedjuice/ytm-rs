@@ -603,3 +603,5 @@ settings-automix-beat-clarity-desc = How clear a song's beat has to be before Au
 settings-automix-strict = Strict
 settings-automix-balanced = Balanced
 settings-automix-loose = Loose
+settings-automix-always = Always mix
+settings-automix-always-desc = Mix every song into the next on the beat, even when their tempos are far apart, a beat is faint, or their vocals can't help overlapping. Overrides Tempo gap and Beat clarity. Songs with no beat at all still crossfade.

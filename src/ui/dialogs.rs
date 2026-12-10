@@ -163,6 +163,8 @@ impl App {
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
             Dialog::Description { title, .. } => title.as_str(),
             Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
+            Dialog::AddPlaylistByLink { .. } => crate::tr!("dialog-add-playlist-by-link"),
+            Dialog::AddByLink { .. } => crate::tr!("dialog-add-by-link"),
         }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
@@ -184,6 +186,8 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
+                Dialog::AddPlaylistByLink { .. } => 9,
+                Dialog::AddByLink { .. } => 10,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
@@ -334,6 +338,61 @@ impl App {
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
+                    Dialog::AddPlaylistByLink { input, save_to_library } => {
+                        let field = text_field(ui, crate::tr!("dialog-link"), input, false, crate::tr!("dialog-link-placeholder"));
+                        if ui.memory(|m| m.focused().is_none()) {
+                            field.request_focus();
+                        }
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(crate::tr!("dialog-add-playlist-link-desc")).font(theme::regular(12.5)).color(theme::text_faint()));
+                        if self.logged_in {
+                            ui.add_space(12.0);
+                            pages::setting_row(ui, crate::tr!("dialog-save-to-library"), None, |ui| {
+                                pages::toggle(ui, save_to_library, crate::tr!("dialog-save-to-library"));
+                            });
+                        } else {
+                            ui.add_space(8.0);
+                            ui.label(
+                                egui::RichText::new(crate::tr!("dialog-import-signed-out-hint"))
+                                    .font(theme::regular(12.5))
+                                    .color(theme::text_dim()),
+                            );
+                        }
+                        ui.add_space(20.0);
+                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let can_add = !input.trim().is_empty();
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-add-action"), None, can_add, accent);
+                        if (ok || enter) && can_add {
+                            match self.submit_playlist_link(input, *save_to_library) {
+                                Ok(()) => done = true,
+                                Err(msg) => self.toast(msg),
+                            }
+                        }
+                        done |= cancel;
+                    }
+                    Dialog::AddByLink { playlist_id, playlist_title, input } => {
+                        let field = text_field(ui, crate::tr!("dialog-link"), input, false, crate::tr!("dialog-add-music-link-placeholder"));
+                        if ui.memory(|m| m.focused().is_none()) {
+                            field.request_focus();
+                        }
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(crate::tr!("dialog-add-music-link-desc", title = playlist_title.as_str()))
+                                .font(theme::regular(12.5))
+                                .color(theme::text_faint()),
+                        );
+                        ui.add_space(20.0);
+                        let enter = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                        let can_add = !input.trim().is_empty();
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("dialog-add-action"), None, can_add, accent);
+                        if (ok || enter) && can_add {
+                            match self.submit_add_by_link(playlist_id.clone(), input) {
+                                Ok(()) => done = true,
+                                Err(msg) => self.toast(msg),
+                            }
+                        }
+                        done |= cancel;
+                    }
                     Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });

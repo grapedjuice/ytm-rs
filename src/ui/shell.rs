@@ -722,10 +722,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     ui.allocate_ui(vec2(ui.available_width(), list_h), |ui| {
         if !app.logged_in {
             // The Library page asks itself (all but Downloads, which needs no account): two
-            // prompts side by side would be one too many.
-            if matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads) {
-                return;
-            }
+            // sign-in prompts side by side would be one too many, but local playlists stay visible.
+            let show_sign_in = !matches!(&p, Page::Library(tab) if *tab != LibTab::Downloads);
             // In a low window it scrolls, as the playlists do, rather than run under Settings: no
             // taller than the room left (a scroll area is 64 pt at least, unless told otherwise).
             // The note and the rail's icon scroll apart: the note's offset would clip the icon.
@@ -733,17 +731,45 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 // Too wide to squeeze: cross-fade the message and the rail's icon.
                 if t < 0.5 {
                     ui.multiply_opacity(1.0 - 2.0 * t);
-                    widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
-                    ui.add_space(8.0);
-                    if widgets::pill(ui, crate::tr!("nav-sign-in"), Some(icon::CIRCLE_USER), false).clicked() {
-                        app.start_sign_in(ui.ctx());
+                    if show_sign_in {
+                        widgets::note(ui, crate::tr!("nav-sign-in-playlists"), egui::TextStyle::Body.resolve(ui.style()), theme::text_dim());
+                        ui.add_space(8.0);
+                        if widgets::pill(ui, crate::tr!("nav-sign-in"), Some(icon::CIRCLE_USER), false).clicked() {
+                            app.settings_tab = super::pages::SettingsTab::Account;
+                            app.settings_page = true;
+                            app.actions.push(Action::Go(Page::Settings));
+                        }
+                        ui.add_space(16.0);
+                    }
+                    let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
+                    ui.painter().text(head.left_top(), Align2::LEFT_TOP, crate::tr!("nav-playlists").to_uppercase(), theme::semibold(11.5), theme::text_faint());
+                    let link_btn = Rect::from_center_size(pos2(head.right() - 10.0, head.top() + 7.0), Vec2::splat(22.0));
+                    let resp = named(ui.interact(link_btn, ui.scope_id().with("add-playlist-link-signed-out"), Sense::click()), crate::tr!("dialog-add-playlist-by-link"))
+                        .on_hover_text(crate::tr!("dialog-add-playlist-by-link"))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                    let col = if resp.hovered() { theme::text() } else { theme::text_faint() };
+                    icon_at(ui, link_btn.center(), icon::LINK, 13.0, col);
+                    if resp.clicked() {
+                        app.actions.push(Action::OpenAddPlaylistByLink);
+                    }
+                    let locals = app.local_playlists.clone();
+                    let row_layout = LocalSidebarLayout { icon_x, full_w, side_margin: item.side_margin, rail_labels: item.rail_labels, t, accent };
+                    for (i, c) in locals.iter().enumerate() {
+                        draw_local_sidebar_row(app, ui, c, i, false, 1.0, row_layout);
                     }
                 } else {
                     ui.multiply_opacity(2.0 * t - 1.0);
-                    nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut go_to);
-                    if go_to.is_some() {
-                        app.settings_tab = super::pages::SettingsTab::Account;
-                        app.settings_page = true;
+                    if show_sign_in {
+                        nav(ui, icon::CIRCLE_USER, crate::tr!("nav-sign-in"), Page::Settings, false, &mut go_to);
+                        if go_to.is_some() {
+                            app.settings_tab = super::pages::SettingsTab::Account;
+                            app.settings_page = true;
+                        }
+                    }
+                    let locals = app.local_playlists.clone();
+                    let row_layout = LocalSidebarLayout { icon_x, full_w, side_margin: item.side_margin, rail_labels: item.rail_labels, t, accent };
+                    for (i, c) in locals.iter().enumerate() {
+                        draw_local_sidebar_row(app, ui, c, i, true, 0.0, row_layout);
                     }
                 }
             });
@@ -762,6 +788,16 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 custom => custom.to_owned(),
             };
             ui.painter().text(head.left_top(), Align2::LEFT_TOP, label, theme::semibold(11.5), theme::with_alpha(theme::text_faint(), a));
+            let link_x = if item.playlists_plus { head.right() - 34.0 } else { head.right() - 10.0 };
+            let link_btn = Rect::from_center_size(pos2(link_x, head.top() + 7.0), Vec2::splat(22.0));
+            let link_resp = named(ui.interact(link_btn, ui.scope_id().with("add-playlist-link"), Sense::click()), crate::tr!("dialog-add-playlist-by-link"))
+                .on_hover_text(crate::tr!("dialog-add-playlist-by-link"))
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let link_col = if link_resp.hovered() { theme::text() } else { theme::text_faint() };
+            icon_at(ui, link_btn.center(), icon::LINK, 13.0, theme::with_alpha(link_col, a));
+            if link_resp.clicked() {
+                app.actions.push(Action::OpenAddPlaylistByLink);
+            }
             if item.playlists_plus {
                 let plus = Rect::from_center_size(pos2(head.right() - 10.0, head.top() + 7.0), Vec2::splat(22.0));
                 let resp = named(ui.interact(plus, ui.scope_id().with("new-playlist"), Sense::click()), crate::tr!("ui-new-playlist")).on_hover_text(crate::tr!("ui-new-playlist")).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -777,7 +813,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
         // No taller than the room left, however low the window.
         egui::ScrollArea::vertical().id_salt("sidebar-pl").auto_shrink(false).min_scrolled_height(0.0).scroll_bar_visibility(bars).show(ui, |ui| {
             // Last launch's list until the library arrives.
-            let Some(playlists) = app.library.as_ref().map(|l| &l.playlists).or(app.sidebar_cache.as_ref()) else {
+            let Some(playlists) = app.library.as_ref().map(|l| l.playlists.clone()).or_else(|| app.sidebar_cache.clone()) else {
                 // The spinner animates every frame: give up on a request that never answered.
                 if app.library_requested.elapsed() < std::time::Duration::from_secs(20) {
                     ui.horizontal(|ui| {
@@ -794,14 +830,35 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 return;
             };
+            // Local link bookmarks & external playlists appear right at the top so newly added lists are visible at once.
+            let extras: Vec<crate::model::Card> = app
+                .local_playlists
+                .iter()
+                .filter(|lc| !playlists.iter().any(|p| p.target == lc.target))
+                .cloned()
+                .collect();
+            let row_layout = LocalSidebarLayout { icon_x, full_w, side_margin: item.side_margin, rail_labels: item.rail_labels, t, accent };
             // A song dragged out of a list goes into the playlist it's let go on: your own
             // playlists (the ones "Add to playlist" offers) and Liked Music.
             row_drag::scroll_targets(ui, &app.row_drag);
             let mut dropped = None;
-            for i in super::collections::pinned_first(&app.pinned, playlists, 0..playlists.len()) {
+            let mut extras_drawn = false;
+            if !playlists.first().is_some_and(|c| matches!(&c.target, Target::Playlist(id) if id == "LM")) {
+                for (i, c) in extras.iter().enumerate() {
+                    draw_local_sidebar_row(app, ui, c, i, collapsed, a, row_layout);
+                }
+                extras_drawn = true;
+            }
+            for i in super::collections::pinned_first(&app.pinned, &playlists, 0..playlists.len()) {
                 let c = &playlists[i];
                 let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
                 if !ui.is_rect_visible(rect) {
+                    if !extras_drawn && matches!(&c.target, Target::Playlist(id) if id == "LM") {
+                        for (ei, ec) in extras.iter().enumerate() {
+                            draw_local_sidebar_row(app, ui, ec, ei, collapsed, a, row_layout);
+                        }
+                        extras_drawn = true;
+                    }
                     continue;
                 }
                 let takes = matches!(&c.target, Target::Playlist(id) if id.starts_with("PL") || id == "LM");
@@ -815,6 +872,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 }
                 let selected = !app.settings_open && matches!(&c.target, Target::Playlist(id) if app.page == Page::Playlist(id.clone()));
                 let pinned = matches!(&c.target, Target::Playlist(id) if app.pinned.contains(id));
+                let remove_mode = sidebar_remove_mode(app, c);
                 // Under the nav's icons, which centre on their row on a labelled rail.
                 let img_x = if item.rail_labels && t > 0.5 { rect.shrink2(vec2(item.side_margin, 0.0)).center().x } else { rect.left() + icon_x };
                 let img = Rect::from_center_size(pos2(img_x, rect.center().y), Vec2::splat(36.0));
@@ -823,7 +881,7 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                 let play = (a > 0.0).then(|| cover_play_rect(img)).map(|at| {
                     let name = format!("{} {}", crate::tr!("ui-play"), c.title);
                     let resp = named(ui.interact(at, ui.scope_id().with(("sidebar-play", i)), Sense::click()), &name);
-                    resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(pinned), &mut app.actions));
+                    resp.context_menu(|ui| draw_sidebar_playlist_menu(ui, c, Some(pinned), remove_mode, &mut app.actions));
                     resp.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
                 });
                 let play_hovered = play.as_ref().is_some_and(|r| r.hovered());
@@ -834,8 +892,8 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.painter().rect_filled(rect, theme::corner(8.0), theme::with_alpha(accent, 0.18));
                     ui.painter().rect_stroke(rect, theme::corner(8.0), egui::Stroke::new(1.5, accent), egui::StrokeKind::Inside);
                 }
-                // Right-click: the menu a playlist's card has.
-                resp.context_menu(|ui| widgets::card_menu_contents(ui, c, false, Some(pinned), &mut app.actions));
+                // Right-click: the menu a playlist's card has, plus Remove/Delete for user & added playlists.
+                resp.context_menu(|ui| draw_sidebar_playlist_menu(ui, c, Some(pinned), remove_mode, &mut app.actions));
                 paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
                 // Its play button's scrim, under the downloaded veil and the pin so both stay
                 // readable; the triangle rides on top of them.
@@ -884,6 +942,17 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
                     ui.data_mut(|d| d.insert_temp(first, c.target.clone()));
                     app.actions.push(Action::Open(c.target.clone()));
                 }
+                if !extras_drawn && matches!(&c.target, Target::Playlist(id) if id == "LM") {
+                    for (ei, ec) in extras.iter().enumerate() {
+                        draw_local_sidebar_row(app, ui, ec, ei, collapsed, a, row_layout);
+                    }
+                    extras_drawn = true;
+                }
+            }
+            if !extras_drawn {
+                for (i, c) in extras.iter().enumerate() {
+                    draw_local_sidebar_row(app, ui, c, i, collapsed, a, row_layout);
+                }
             }
             match dropped {
                 Some((id, t)) if id == "LM" => {
@@ -928,6 +997,134 @@ pub fn sidebar(app: &mut App, ui: &mut Ui) {
     }
     if let Some(page) = go_to {
         app.actions.push(Action::Go(page));
+    }
+}
+
+#[derive(Clone, Copy)]
+enum SidebarRemove {
+    None,
+    Delete,
+    RemoveFromLibrary,
+    Both,
+}
+
+fn sidebar_remove_mode(app: &App, c: &crate::model::Card) -> SidebarRemove {
+    let Target::Playlist(id) = &c.target else { return SidebarRemove::None };
+    if matches!(id.as_str(), "LM" | "SE") {
+        return SidebarRemove::None;
+    }
+    if app.opened(id).is_some_and(|o| !o.c.owned) || id.starts_with("RD") || id.starts_with("OLAK") {
+        return SidebarRemove::RemoveFromLibrary;
+    }
+    if app.opened(id).is_some_and(|o| o.c.owned)
+        || app.account_name.as_deref().is_some_and(|me| !me.is_empty() && c.subtitle.contains(me))
+    {
+        return SidebarRemove::Delete;
+    }
+    SidebarRemove::Both
+}
+
+fn draw_sidebar_playlist_menu(
+    ui: &mut Ui,
+    c: &crate::model::Card,
+    pin: Option<bool>,
+    remove: SidebarRemove,
+    acts: &mut Vec<Action>,
+) {
+    widgets::card_menu_contents(ui, c, false, pin, acts);
+    let Target::Playlist(id) = &c.target else { return };
+    match remove {
+        SidebarRemove::None => {}
+        SidebarRemove::RemoveFromLibrary => {
+            widgets::menu_divider(ui);
+            if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("ui-remove-library")) {
+                acts.push(Action::SaveToLibrary(Target::Playlist(id.clone()), false));
+            }
+        }
+        SidebarRemove::Delete => {
+            widgets::menu_divider(ui);
+            if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("ui-delete")) {
+                acts.push(Action::DeletePlaylistById { id: id.clone(), title: c.title.clone() });
+            }
+        }
+        SidebarRemove::Both => {
+            widgets::menu_divider(ui);
+            if widgets::menu_action(ui, Some(icon::LIBRARY), crate::tr!("ui-remove-library")) {
+                acts.push(Action::SaveToLibrary(Target::Playlist(id.clone()), false));
+            }
+            if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("ui-delete")) {
+                acts.push(Action::DeletePlaylistById { id: id.clone(), title: c.title.clone() });
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct LocalSidebarLayout {
+    icon_x: f32,
+    full_w: f32,
+    side_margin: f32,
+    rail_labels: bool,
+    t: f32,
+    accent: Color32,
+}
+
+/// One locally bookmarked playlist/album row in the sidebar (works signed out and signed in).
+fn draw_local_sidebar_row(app: &mut App, ui: &mut Ui, c: &crate::model::Card, idx: usize, collapsed: bool, a: f32, l: LocalSidebarLayout) {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let mut resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if collapsed {
+        resp = widgets::side_tip(resp, &c.title);
+    }
+    let selected = !app.settings_open
+        && match &c.target {
+            Target::Playlist(id) => app.page == Page::Playlist(id.clone()),
+            Target::Album(id) => app.page == Page::Album(id.clone()),
+            _ => false,
+        };
+    let img_x = if l.rail_labels && l.t > 0.5 { rect.shrink2(vec2(l.side_margin, 0.0)).center().x } else { rect.left() + l.icon_x };
+    let img = Rect::from_center_size(pos2(img_x, rect.center().y), Vec2::splat(36.0));
+    let play = (a > 0.0).then(|| cover_play_rect(img)).map(|at| {
+        let name = format!("{} {}", crate::tr!("ui-play"), c.title);
+        let r = named(ui.interact(at, ui.scope_id().with(("local-sidebar-play", idx)), Sense::click()), &name);
+        r.context_menu(|ui| {
+            widgets::card_menu_contents(ui, c, false, None, &mut app.actions);
+            widgets::menu_divider(ui);
+            if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-remove-from-sidebar")) {
+                app.actions.push(Action::ToggleLocalPlaylist(c.clone()));
+            }
+        });
+        r.on_hover_text(name).on_hover_cursor(egui::CursorIcon::PointingHand)
+    });
+    let play_hovered = play.as_ref().is_some_and(|r| r.hovered());
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || play_hovered, 0.15);
+    let play_on = if play.is_some() { theme::anim_bool(ui.ctx(), resp.id.with("play"), resp.hovered() || play_hovered, 0.12) } else { 0.0 };
+    ui.painter().rect_filled(rect, theme::corner(8.0), theme::glass(0.05 * h + if selected { 0.08 } else { 0.0 }));
+    resp.context_menu(|ui| {
+        widgets::card_menu_contents(ui, c, false, None, &mut app.actions);
+        widgets::menu_divider(ui);
+        if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("dialog-remove-from-sidebar")) {
+            app.actions.push(Action::ToggleLocalPlaylist(c.clone()));
+        }
+    });
+    paint_cover(ui, img, &c.thumbs, theme::thumb_radius(), 1.0);
+    if play_on > 0.0 {
+        ui.painter().rect_filled(img, theme::thumb_radius(), theme::shade(0.45 * play_on));
+        widgets::play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, play_on));
+    }
+    if a > 0.0 {
+        let w = l.full_w - 58.0;
+        let title_col = if widgets::active_state(ui, &c.target).is_some() { l.accent } else { theme::text() };
+        text_at(ui, pos2(img.right() + 10.0, rect.top() + 7.0), &c.title, theme::semibold(13.5), theme::with_alpha(title_col, a), w);
+        text_at(ui, pos2(img.right() + 10.0, rect.top() + 26.0), &c.subtitle, theme::regular(12.0), theme::with_alpha(theme::text_dim(), a), w);
+    }
+    if play.as_ref().is_some_and(|r| r.clicked()) {
+        app.actions.push(Action::PlayCollection(c.target.clone(), false));
+    } else if resp.clicked() {
+        app.actions.push(Action::Open(c.target.clone()));
     }
 }
 
@@ -1595,24 +1792,25 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
         // Not looked up yet, or nothing to show for it.
         preview => {
             let (glyph, label) = match &link {
-                Link::Song { .. } | Link::Page(Target::Song(_)) => (icon::MUSIC, crate::tr!("link-play-song")),
-                Link::Page(Target::Album(_)) => (icon::DISC_3, crate::tr!("link-open-album")),
-                Link::Page(Target::Playlist(_)) => (icon::LIST_MUSIC, crate::tr!("link-open-playlist")),
-                Link::Page(Target::Artist(_)) => (icon::USER, crate::tr!("link-open-artist")),
-                Link::Resolve(_) => (icon::LINK, crate::tr!("link-open")),
-                Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
+                Link::Song { .. } | Link::Page(Target::Song(_)) => (icon::MUSIC, crate::tr!("link-play-song").to_owned()),
+                Link::Page(Target::Album(_)) => (icon::DISC_3, crate::tr!("link-open-album").to_owned()),
+                Link::Page(Target::Playlist(_)) => (icon::LIST_MUSIC, crate::tr!("link-open-playlist").to_owned()),
+                Link::Page(Target::Artist(_)) => (icon::USER, crate::tr!("link-open-artist").to_owned()),
+                Link::Resolve(_) => (icon::LINK, crate::tr!("link-open").to_owned()),
+                Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together").to_owned()),
+                Link::External { platform, .. } => (icon::LINK, crate::tr!("link-open-external", platform = platform.name())),
             };
-            let line = matches!(link, Link::Song { .. }).then(|| preview.and_then(Result::err).map_or(hint, String::as_str));
+            let line = matches!(link, Link::Song { .. } | Link::External { .. }).then(|| preview.and_then(Result::err).map_or(hint, String::as_str));
             // With a line under it, as tall as with its song.
             let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if line.is_some() { 56.0 } else { 40.0 }), Sense::click());
             ui.painter().rect_filled(r, item_radius, theme::glass(0.08));
             icon_at(ui, pos2(r.left() + 20.0, r.center().y), glyph, 15.0, theme::text_dim());
             let (x, width) = (r.left() + 42.0, r.width() - 52.0);
-            text_at(ui, pos2(x, r.center().y - if line.is_some() { 19.0 } else { 9.0 }), label, theme::semibold(15.0), theme::text(), width);
+            text_at(ui, pos2(x, r.center().y - if line.is_some() { 19.0 } else { 9.0 }), &label, theme::semibold(15.0), theme::text(), width);
             if let Some(line) = line {
                 text_at(ui, pos2(x, r.center().y + 3.0), line, theme::regular(13.0), theme::text_dim(), width);
             }
-            named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand)
+            named(resp, &label).on_hover_cursor(egui::CursorIcon::PointingHand)
         }
     };
     if pick(&resp) {
@@ -3208,6 +3406,187 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     } else if age < hold + theme::secs(0.4) as f32 {
         ctx.request_repaint();
     }
+}
+
+/// Cute floating hint card shown to signed-out users after importing a playlist by link,
+/// offering a one-click jump to Settings › Account to save playlists to YouTube Music.
+pub fn save_account_prompt(app: &mut App, ctx: &egui::Context, now: f64) {
+    if app.logged_in {
+        app.save_account_prompt = None;
+        return;
+    }
+    if app.settings_open || app.fullscreen {
+        return;
+    }
+    let Some(prompt) = app.save_account_prompt.as_mut() else { return };
+    let screen = ctx.content_rect();
+    if screen.height() < 300.0 || screen.width() < 420.0 {
+        return;
+    }
+    let shown = *prompt.shown_at.get_or_insert(now);
+    let age = (now - shown) as f32;
+    let dur = theme::secs(0.3) as f32;
+    let t = if theme::anim_off() || dur <= 0.0 { 1.0 } else { theme::ease_out((age / dur).clamp(0.0, 1.0)) };
+    let title = prompt.title.clone();
+    let accent = app.accent_color();
+    let mut go_account = false;
+    let mut dismiss = false;
+    let id = egui::Id::unique("save-account-prompt");
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .pivot(Align2::RIGHT_BOTTOM)
+        .fixed_pos(Pos2::new(screen.right() - 20.0, screen.bottom() - 104.0 + 18.0 * (1.0 - t)))
+        .show(ctx, |ui| {
+            ui.set_opacity(t);
+            let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
+            let radius = 16.0f32;
+            if let (Some(g), Some(last)) = (glass, ctx.memory(|m| m.area_rect(id))) {
+                crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
+            }
+            egui::Frame::new()
+                .fill(if glass.is_some() { theme::menu_fill() } else { theme::menu_fill_solid() })
+                .stroke(egui::Stroke::new(1.0, theme::with_alpha(accent, 0.32)))
+                .corner_radius(radius as u8)
+                .inner_margin(egui::Margin::symmetric(16, 14))
+                .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: theme::shade(0.45) })
+                .show(ui, |ui| {
+                    ui.set_width(326.0);
+                    ui.horizontal(|ui| {
+                        let (badge_rect, _) = ui.allocate_exact_size(vec2(24.0, 24.0), Sense::hover());
+                        ui.painter().rect(
+                            badge_rect,
+                            7.0,
+                            theme::with_alpha(accent, 0.20),
+                            egui::Stroke::new(1.0, theme::with_alpha(accent, 0.50)),
+                            egui::StrokeKind::Inside,
+                        );
+                        icon_at(ui, badge_rect.center(), icon::CIRCLE_USER, 14.0, accent);
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(crate::tr!("dialog-save-account-prompt-title"))
+                                .font(theme::semibold(13.5))
+                                .color(theme::text()),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (cr, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                            let resp = named(resp, crate::tr!("dialog-save-account-prompt-dismiss")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if resp.hovered() {
+                                ui.painter().circle_filled(cr.center(), 11.0, theme::glass(0.10));
+                            }
+                            icon_at(ui, cr.center(), icon::X, 13.0, if resp.hovered() { theme::text() } else { theme::text_dim() });
+                            if resp.clicked() {
+                                dismiss = true;
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    let body = match title.as_deref().filter(|s| !s.is_empty()) {
+                        Some(name) => crate::tr!("dialog-save-account-prompt-body", title = name),
+                        None => crate::tr!("dialog-save-account-prompt-body-generic").to_owned(),
+                    };
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(body).font(theme::regular(13.0)).color(theme::text_dim()))
+                            .wrap(),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if widgets::pill(ui, crate::tr!("dialog-save-account-prompt-action"), Some(icon::CIRCLE_USER), true).clicked() {
+                            go_account = true;
+                        }
+                        ui.add_space(6.0);
+                        if widgets::pill(ui, crate::tr!("dialog-save-account-prompt-dismiss"), None, false).clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+        });
+    if go_account {
+        app.save_account_prompt = None;
+        app.settings_tab = super::pages::SettingsTab::Account;
+        app.settings_page = true;
+        app.actions.push(Action::Go(Page::Settings));
+    } else if dismiss {
+        app.save_account_prompt = None;
+    }
+    if t < 1.0 {
+        ctx.request_repaint();
+    }
+}
+
+/// Cute floating loading card with spinning circle and live progress shown while importing
+/// a playlist or tracks from a link (Spotify, SoundCloud, Apple Music, Deezer, etc.).
+pub fn link_import_banner(app: &mut App, ctx: &egui::Context, now: f64) {
+    let Some(import) = app.link_import.as_mut() else { return };
+    if app.fullscreen {
+        return;
+    }
+    let screen = ctx.content_rect();
+    if screen.height() < 240.0 || screen.width() < 340.0 {
+        return;
+    }
+    let shown = *import.started_at.get_or_insert(now);
+    let age = (now - shown) as f32;
+    let dur = theme::secs(0.25) as f32;
+    let t = if theme::anim_off() || dur <= 0.0 { 1.0 } else { theme::ease_out((age / dur).clamp(0.0, 1.0)) };
+    let platform = import.platform.clone();
+    let title = import.title.clone();
+    let done = import.done;
+    let total = import.total;
+    let accent = app.accent_color();
+    let bottom_offset = if app.toast.is_some() { 156.0 } else { 104.0 };
+    let id = egui::Id::unique("link-import-banner");
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(Pos2::new(screen.center().x, screen.bottom() - bottom_offset + 14.0 * (1.0 - t)))
+        .show(ctx, |ui| {
+            ui.set_opacity(t);
+            let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
+            let radius = 16.0f32;
+            if let (Some(g), Some(last)) = (glass, ctx.memory(|m| m.area_rect(id))) {
+                crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
+            }
+            egui::Frame::new()
+                .fill(if glass.is_some() { theme::menu_fill() } else { theme::menu_fill_solid() })
+                .stroke(egui::Stroke::new(1.0, theme::with_alpha(accent, 0.35)))
+                .corner_radius(radius as u8)
+                .inner_margin(egui::Margin::symmetric(16, 12))
+                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.42) })
+                .show(ui, |ui| {
+                    ui.set_width(300.0);
+                    ui.horizontal(|ui| {
+                        widgets::loader(ui);
+                        ui.add_space(10.0);
+                        ui.vertical(|ui| {
+                            let heading = title
+                                .clone()
+                                .filter(|s| !s.is_empty())
+                                .unwrap_or_else(|| crate::tr!("dialog-import-reading", platform = platform.as_str()));
+                            ui.add(
+                                egui::Label::new(egui::RichText::new(heading).font(theme::semibold(13.5)).color(theme::text()))
+                                    .truncate(),
+                            );
+                            let sub = if total == 0 {
+                                crate::tr!("dialog-import-wait").to_owned()
+                            } else if done >= total {
+                                crate::tr!("dialog-import-saving").to_owned()
+                            } else {
+                                crate::tr!("dialog-import-matching", done = done, total = total)
+                            };
+                            ui.label(egui::RichText::new(sub).font(theme::regular(12.0)).color(theme::text_dim()));
+                        });
+                    });
+                    if total > 0 {
+                        ui.add_space(8.0);
+                        let frac = (done as f32 / total as f32).clamp(0.0, 1.0);
+                        let (bar, _) = ui.allocate_exact_size(vec2(ui.available_width(), 4.0), Sense::hover());
+                        ui.painter().rect_filled(bar, 2.0, theme::glass(0.14));
+                        let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac, bar.height()));
+                        ui.painter().rect_filled(fill, 2.0, accent);
+                    }
+                });
+        });
+    ctx.request_repaint();
 }
 
 #[cfg(test)]

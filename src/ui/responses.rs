@@ -312,6 +312,17 @@ impl App {
             Resp::Collection { load, c, more } => {
                 // Picked rows go by number: they only stand while the rows stay where they are.
                 let id = c.id.clone();
+                self.sync_local_playlist(&c);
+                let col_target = if c.is_album { Target::Album(c.id.clone()) } else { Target::Playlist(c.id.clone()) };
+                if self.logged_in
+                    && self.pending_save_target.as_ref() == Some(&col_target)
+                {
+                    self.pending_save_target = None;
+                    let save_id = if c.is_album { c.save_id.clone() } else { (!c.owned).then(|| c.id.clone()) };
+                    if let Some(save_id) = save_id {
+                        self.backend.request(Req::SaveToLibrary { target: Target::Playlist(save_id), save: true });
+                    }
+                }
                 let rows = |app: &Self| app.opened(&id).map(|o| o.c.tracks.iter().map(|t| t.id.clone()).collect::<Vec<_>>());
                 let before = rows(&*self);
                 self.collection_in(load, c, more);
@@ -367,6 +378,15 @@ impl App {
                 }).collect();
                 // One deleted here, waiting on its Undo, stays out.
                 l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
+                // Keep recently removed playlists hidden and recently added playlists visible while YouTube catches up.
+                let ttl = std::time::Duration::from_secs(45);
+                self.pending_sidebar_removes.retain(|(_, at)| at.elapsed() < ttl);
+                l.playlists.retain(|c| !self.pending_sidebar_removes.iter().any(|(t, _)| *t == c.target));
+                self.pending_sidebar_adds.retain(|(c, at)| at.elapsed() < ttl && !l.playlists.iter().any(|p| p.target == c.target));
+                for (card, _) in self.pending_sidebar_adds.iter().rev() {
+                    let pos = usize::from(l.playlists.first().is_some_and(|c| matches!(&c.target, Target::Playlist(id) if id == "LM")));
+                    l.playlists.insert(pos, card.clone());
+                }
                 super::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
                     Target::Album(id) => Some(id.as_str()),
                     _ => None,
@@ -548,13 +568,22 @@ impl App {
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
             Resp::Link { found: Err(e), to: LinkUse::Queue, .. } => self.toast(e),
             Resp::Link { link, found, .. } => {
+                let bookmark = self.pending_link_bookmark.take_if(|(l, _)| *l == link).map(|(_, save)| save);
                 // Unless something else was asked for meanwhile.
                 if self.link_pending.take_if(|l| *l == link).is_none() {
                     return;
                 }
                 match found {
                     Err(e) => self.toast(e),
-                    Ok(LinkTo::Page(target)) => self.apply(Action::Open(target)),
+                    Ok(LinkTo::Page(target)) => {
+                        if let Some(save_to_library) = bookmark
+                            && matches!(target, Target::Playlist(_) | Target::Album(_))
+                        {
+                            self.bookmark_collection_target(target, save_to_library);
+                        } else {
+                            self.apply(Action::Open(target));
+                        }
+                    }
                     Ok(LinkTo::Song(t)) => self.play_from_link(&link, |app| app.play_linked(t)),
                     // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
@@ -563,6 +592,71 @@ impl App {
                         app.queue_source = Some(source);
                         app.play_list(tracks, i);
                     }),
+                }
+            }
+            Resp::LinkTracksForPlaylist { playlist_id, tracks } => {
+                self.link_import = None;
+                self.add_to_playlist(playlist_id, &tracks, crate::ytm::Duplicates::Ask);
+            }
+            Resp::LinkImportProgress { platform, title, done, total } => {
+                let started_at = self.link_import.as_ref().and_then(|l| l.started_at);
+                self.link_import = Some(super::LinkImport {
+                    platform: platform.name().to_owned(),
+                    title,
+                    done,
+                    total,
+                    started_at,
+                });
+            }
+            Resp::LinkImportFailed(e) => {
+                self.link_import = None;
+                self.toast(e);
+            }
+            Resp::ExternalImported { title, platform, url, tracks, created_playlist_id, save_to_sidebar, queue } => {
+                self.link_import = None;
+                if let Some(id) = created_playlist_id {
+                    let subtitle = crate::tr!("status-songs", count = tracks.len());
+                    let thumbs = tracks.first().map(|t| t.thumbs.clone()).unwrap_or_default();
+                    self.add_sidebar_library_card(crate::model::Card {
+                        title: title.clone(),
+                        subtitle,
+                        thumbs,
+                        target: Target::Playlist(id.clone()),
+                        round: false,
+                        links: Vec::new(),
+                        album: None,
+                    });
+                    self.toast(crate::tr!("dialog-external-imported", count = tracks.len(), title = title.as_str()));
+                    self.request_library();
+                    self.go(Page::Playlist(id));
+                } else if queue {
+                    self.queue_tracks(tracks, false);
+                } else if !save_to_sidebar && tracks.len() == 1 {
+                    self.play_linked(tracks.into_iter().next().unwrap());
+                } else {
+                    use std::hash::{Hash, Hasher};
+                    let mut h = std::collections::hash_map::DefaultHasher::new();
+                    url.hash(&mut h);
+                    let id = format!("local:{:016x}", h.finish());
+                    let thumbs = tracks.first().map(|t| t.thumbs.clone()).unwrap_or_default();
+                    let subtitle = format!("{} · {}", platform.name(), crate::tr!("status-songs", count = tracks.len()));
+                    let count = tracks.len();
+                    let lp = super::LocalPlaylist { id: id.clone(), title: title.clone(), subtitle, thumbs, tracks };
+                    let card = lp.card();
+                    self.lists.put_local(lp.to_collection());
+                    self.local_collections.insert(id.clone(), lp);
+                    self.save_local_collections();
+                    if save_to_sidebar || count > 1 {
+                        self.add_local_playlist(card);
+                    }
+                    self.toast(crate::tr!("dialog-external-imported", count = count, title = title.as_str()));
+                    if !self.logged_in {
+                        self.save_account_prompt = Some(super::SaveAccountPrompt {
+                            title: (!title.is_empty()).then_some(title),
+                            shown_at: None,
+                        });
+                    }
+                    self.go(Page::Playlist(id));
                 }
             }
             // Unless something else was asked to play meanwhile; shuffled as last asked. A Play
@@ -679,7 +773,19 @@ impl App {
                 self.on_liked_many(video_ids, failed, like);
                 self.other_half_unliked(others);
             }
-            Resp::PlaylistCreated { id, songs } => {
+            Resp::PlaylistCreated { id, title, songs } => {
+                if let Some(old_local) = self.saving_local_id.take() {
+                    self.remove_local_playlist(&Target::Playlist(old_local));
+                }
+                self.add_sidebar_library_card(crate::model::Card {
+                    title,
+                    subtitle: if songs > 0 { crate::tr!("status-songs", count = songs) } else { String::new() },
+                    thumbs: Vec::new(),
+                    target: Target::Playlist(id.clone()),
+                    round: false,
+                    links: Vec::new(),
+                    album: None,
+                });
                 self.request_library();
                 self.toast(match songs {
                     0 => crate::tr!("status-playlist-created").to_owned(),
@@ -707,6 +813,7 @@ impl App {
             }
             Resp::DeleteFailed { error } => {
                 // It's still there: the library lists it again.
+                self.pending_sidebar_removes.clear();
                 self.request_library();
                 self.toast(error);
             }

@@ -2,6 +2,30 @@
 
 use crate::model::Target;
 
+/// Supported external music platforms whose public song/album/playlist links can be matched on YouTube Music.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExternalPlatform {
+    Spotify,
+    AppleMusic,
+    Deezer,
+    SoundCloud,
+    Tidal,
+    Bandcamp,
+}
+
+impl ExternalPlatform {
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Spotify => "Spotify",
+            Self::AppleMusic => "Apple Music",
+            Self::Deezer => "Deezer",
+            Self::SoundCloud => "SoundCloud",
+            Self::Tidal => "Tidal",
+            Self::Bandcamp => "Bandcamp",
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum Link {
     /// A song or video, perhaps as one of a playlist's; `start`: the seconds in it starts at.
@@ -11,11 +35,48 @@ pub enum Link {
     Resolve(String),
     /// A jam's code.
     Jam(String),
+    /// A song, album, or playlist link on another music platform to match on YouTube Music.
+    External { url: String, platform: ExternalPlatform },
 }
 
 /// The first link in `text`.
 pub fn parse(text: &str) -> Option<Link> {
     text.split_whitespace().find_map(parse_one)
+}
+
+/// Extract a playlist/album/external link from `text`, keeping `list=RD…` radio/mix lists
+/// even on `watch?v=…&list=RD…` URLs and falling back to a song's `RD<id>` mix if needed.
+pub fn playlist_from_url(text: &str) -> Option<Link> {
+    for word in text.split_whitespace() {
+        if let Some(link) = extract_youtube_list(word) {
+            return Some(link);
+        }
+    }
+    match parse(text)? {
+        Link::Song { list: Some(list_id), .. } => Some(playlist(&list_id)),
+        Link::Song { id, list: None, .. } => Some(playlist(&format!("RD{id}"))),
+        other => Some(other),
+    }
+}
+
+/// Extract any `list=` query parameter from a YouTube / YouTube Music / youtu.be URL,
+/// including dynamic `RD…` mixes on `watch?v=…&list=RD…&start_radio=1`.
+fn extract_youtube_list(word: &str) -> Option<Link> {
+    let word = word.trim_matches(['<', '>', '(', ')', '"', '\'', ',', '.', '!', ';']);
+    let rest = match word.split_once("://") {
+        Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)?,
+        None => word,
+    };
+    let rest = rest.split('#').next()?;
+    let (address, query) = rest.split_once('?')?;
+    let (host, _) = address.split_once('/')?;
+    let host = host.to_ascii_lowercase();
+    let host = host.strip_prefix("www.").or(host.strip_prefix("m.")).unwrap_or(&host);
+    if !matches!(host, "youtube.com" | "music.youtube.com" | "youtu.be") {
+        return None;
+    }
+    let list = query.split('&').find_map(|p| p.strip_prefix("list=")).filter(|id| is_id(id))?;
+    Some(playlist(list))
 }
 
 /// The first link pasted among `events`.
@@ -28,6 +89,15 @@ fn parse_one(word: &str) -> Option<Link> {
     if let Some(code) = crate::deeplink::parse(word) {
         return Some(Link::Jam(code));
     }
+    if let Some(id) = word.strip_prefix("spotify:playlist:").filter(|id| is_id(id)) {
+        return Some(Link::External { url: format!("https://open.spotify.com/playlist/{id}"), platform: ExternalPlatform::Spotify });
+    }
+    if let Some(id) = word.strip_prefix("spotify:track:").filter(|id| is_id(id)) {
+        return Some(Link::External { url: format!("https://open.spotify.com/track/{id}"), platform: ExternalPlatform::Spotify });
+    }
+    if let Some(id) = word.strip_prefix("spotify:album:").filter(|id| is_id(id)) {
+        return Some(Link::External { url: format!("https://open.spotify.com/album/{id}"), platform: ExternalPlatform::Spotify });
+    }
     let rest = match word.split_once("://") {
         Some((scheme, rest)) => (scheme.eq_ignore_ascii_case("https") || scheme.eq_ignore_ascii_case("http")).then_some(rest)?,
         None => word,
@@ -37,6 +107,9 @@ fn parse_one(word: &str) -> Option<Link> {
     let (host, path) = address.split_once('/')?;
     let host = host.to_ascii_lowercase();
     let host = host.strip_prefix("www.").or(host.strip_prefix("m.")).unwrap_or(&host);
+    if let Some(ext) = parse_external(host, path, rest) {
+        return Some(ext);
+    }
     let mut path = path.split('/');
     let (first, second) = (path.next()?, path.next().unwrap_or(""));
     let param = |name: &str| query.split('&').find_map(|p| p.strip_prefix(name)?.strip_prefix('='));
@@ -99,6 +172,49 @@ fn song(id: &str, list: Option<&str>, start: Option<u32>) -> Option<Link> {
 
 fn is_id(s: &str) -> bool {
     !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn parse_external(host: &str, path: &str, rest: &str) -> Option<Link> {
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    if parts.is_empty() {
+        return None;
+    }
+    let https = || format!("https://{rest}");
+    match host {
+        "open.spotify.com" => {
+            let trimmed: Vec<&str> = parts.into_iter().filter(|p| !p.starts_with("intl-")).collect();
+            match trimmed[..] {
+                ["playlist", id] if is_id(id) => Some(Link::External { url: format!("https://open.spotify.com/playlist/{id}"), platform: ExternalPlatform::Spotify }),
+                ["track", id] if is_id(id) => Some(Link::External { url: format!("https://open.spotify.com/track/{id}"), platform: ExternalPlatform::Spotify }),
+                ["album", id] if is_id(id) => Some(Link::External { url: format!("https://open.spotify.com/album/{id}"), platform: ExternalPlatform::Spotify }),
+                _ => None,
+            }
+        }
+        "spotify.link" | "spoti.fi" => Some(Link::External { url: https(), platform: ExternalPlatform::Spotify }),
+        "music.apple.com" | "itunes.apple.com" => {
+            let has_kind = parts.iter().any(|p| matches!(*p, "playlist" | "album" | "song"));
+            has_kind.then(|| Link::External { url: https(), platform: ExternalPlatform::AppleMusic })
+        }
+        "deezer.com" | "deezer.page.link" | "link.deezer.com" => {
+            let ok = host != "deezer.com" || parts.iter().any(|p| matches!(*p, "playlist" | "album" | "track"));
+            ok.then(|| Link::External { url: https(), platform: ExternalPlatform::Deezer })
+        }
+        "soundcloud.com" | "on.soundcloud.com" => {
+            // Skip top-level site pages like /discover, /search, /stream, /you.
+            let ok = host == "on.soundcloud.com"
+                || (parts.len() >= 2 && !matches!(parts[0], "discover" | "search" | "stream" | "you" | "settings" | "upload"));
+            ok.then(|| Link::External { url: https(), platform: ExternalPlatform::SoundCloud })
+        }
+        "tidal.com" | "listen.tidal.com" => {
+            let has_kind = parts.iter().any(|p| matches!(*p, "playlist" | "album" | "track"));
+            has_kind.then(|| Link::External { url: https(), platform: ExternalPlatform::Tidal })
+        }
+        h if h.ends_with(".bandcamp.com") && h.len() > ".bandcamp.com".len() => {
+            let ok = matches!(parts.first().copied(), Some("album" | "track")) && parts.len() >= 2;
+            ok.then(|| Link::External { url: https(), platform: ExternalPlatform::Bandcamp })
+        }
+        _ => None,
+    }
 }
 
 #[cfg(test)]
@@ -173,6 +289,73 @@ mod tests {
     fn jams() {
         assert_eq!(parse("ytm-rs://jam/ABC234"), Some(Link::Jam("ABC234".into())));
         assert_eq!(parse("https://grapedjuice.github.io/ytm-rs/jam/?c=abc234"), Some(Link::Jam("ABC234".into())));
+    }
+
+    #[test]
+    fn spotify_playlists() {
+        let expected = Some(Link::External {
+            url: "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M".into(),
+            platform: ExternalPlatform::Spotify,
+        });
+        for url in [
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M?si=abc123",
+            "https://open.spotify.com/intl-de/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            "open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M",
+            "spotify:playlist:37i9dQZF1DXcBWIGoYBM5M",
+        ] {
+            assert_eq!(parse(url), expected, "{url}");
+        }
+        assert_eq!(
+            parse("https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT"),
+            Some(Link::External { url: "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT".into(), platform: ExternalPlatform::Spotify })
+        );
+        assert_eq!(
+            parse("https://open.spotify.com/album/4LH4d3cOWNNsVw41Gqt2kv"),
+            Some(Link::External { url: "https://open.spotify.com/album/4LH4d3cOWNNsVw41Gqt2kv".into(), platform: ExternalPlatform::Spotify })
+        );
+    }
+
+    #[test]
+    fn external_platforms_and_watch_radio_playlist_urls() {
+        assert_eq!(
+            playlist_from_url("https://www.youtube.com/watch?v=5dPwBWvmcbQ&list=RD5dPwBWvmcbQ&start_radio=1"),
+            Some(Link::Page(Target::Playlist("RD5dPwBWvmcbQ".into())))
+        );
+        assert_eq!(
+            playlist_from_url("https://youtu.be/5dPwBWvmcbQ?list=PLabc123"),
+            Some(Link::Page(Target::Playlist("PLabc123".into())))
+        );
+        assert_eq!(
+            playlist_from_url("https://www.youtube.com/watch?v=5dPwBWvmcbQ"),
+            Some(Link::Page(Target::Playlist("RD5dPwBWvmcbQ".into())))
+        );
+        assert_eq!(
+            parse("https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb"),
+            Some(Link::External {
+                url: "https://music.apple.com/us/playlist/todays-hits/pl.f4d106fed2bd41149aaacabb233eb5eb".into(),
+                platform: ExternalPlatform::AppleMusic,
+            })
+        );
+        assert_eq!(
+            parse("https://www.deezer.com/en/playlist/908622995"),
+            Some(Link::External { url: "https://www.deezer.com/en/playlist/908622995".into(), platform: ExternalPlatform::Deezer })
+        );
+        assert_eq!(
+            parse("https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4"),
+            Some(Link::External {
+                url: "https://soundcloud.com/rick-astley-official/never-gonna-give-you-up-4".into(),
+                platform: ExternalPlatform::SoundCloud,
+            })
+        );
+        assert_eq!(
+            parse("https://tidal.com/browse/album/123456"),
+            Some(Link::External { url: "https://tidal.com/browse/album/123456".into(), platform: ExternalPlatform::Tidal })
+        );
+        assert_eq!(
+            parse("https://artist.bandcamp.com/album/demo"),
+            Some(Link::External { url: "https://artist.bandcamp.com/album/demo".into(), platform: ExternalPlatform::Bandcamp })
+        );
     }
 
     #[test]

@@ -319,12 +319,23 @@ pub enum Action {
     /// Keep a playlist downloaded (its songs, and those that join it), or stop.
     KeepDownloaded(String, bool),
     NewPlaylist(Vec<Track>),
+    /// Open the sidebar "Add playlist by link" dialog.
+    OpenAddPlaylistByLink,
+    /// Open the "Add by link" dialog for an owned playlist.
+    OpenAddByLink { playlist_id: String, playlist_title: String },
+    /// Bookmark (or remove) a playlist/album locally in the sidebar (works signed out too).
+    ToggleLocalPlaylist(Card),
+    /// Save a local playlist or dynamic mix into the signed-in user's YouTube Music library
+    /// (or show a sign-in hint when signed out).
+    SaveTracksToLibrary { title: String, video_ids: Vec<String>, local_id: Option<String> },
     EditPlaylist,
     /// Save one of your playlist's sort orders to it: (playlist id, what to send).
     SortPlaylist(String, serde_json::Value),
     /// The open playlist's collaboration settings.
     Collaborate,
     DeletePlaylist,
+    /// Delete a playlist by id and title (e.g. from the sidebar context menu), after asking.
+    DeletePlaylistById { id: String, title: String },
     /// Delete an uploaded song from the account, after asking.
     DeleteUpload(Track),
     /// A song (to Library › Songs), an album or someone else's playlist: saved (true) or removed.
@@ -378,6 +389,89 @@ enum Dialog {
     /// An album's or playlist's description, in full under its `title`.
     Description { title: String, text: String },
     AlbumCover(dialogs::AlbumCover),
+    /// Paste a YouTube, YouTube Music, or external platform playlist/album link to open & save/bookmark it.
+    AddPlaylistByLink { input: String, save_to_library: bool },
+    /// Paste a YouTube, YouTube Music, or external platform link to add its track(s) to an owned playlist.
+    AddByLink { playlist_id: String, playlist_title: String, input: String },
+}
+
+/// Cute floating hint popup offered to signed-out users after importing a playlist by link,
+/// with a direct button to Settings › Account.
+pub(super) struct SaveAccountPrompt {
+    pub title: Option<String>,
+    pub shown_at: Option<f64>,
+}
+
+/// Live status of an external/link playlist import shown in the floating spinner card.
+pub(super) struct LinkImport {
+    pub platform: String,
+    pub title: Option<String>,
+    pub done: usize,
+    pub total: usize,
+    pub started_at: Option<f64>,
+}
+
+/// A locally saved playlist imported from an external platform link (persisted in `local_playlists.json`).
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct LocalPlaylist {
+    pub id: String,
+    pub title: String,
+    pub subtitle: String,
+    pub thumbs: Vec<crate::model::Thumb>,
+    pub tracks: Vec<Track>,
+}
+
+impl LocalPlaylist {
+    pub(super) fn to_collection(&self) -> crate::backend::Collection {
+        let count = self.tracks.len() as u64;
+        crate::backend::Collection {
+            id: self.id.clone(),
+            is_album: false,
+            save_id: None,
+            mix: None,
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            artists: Vec::new(),
+            description: None,
+            thumbs: self.thumbs.clone(),
+            set_ids: vec![None; self.tracks.len()],
+            tracks: self.tracks.clone(),
+            count: Some(count),
+            owned: false,
+            sorts: Vec::new(),
+        }
+    }
+
+    pub(super) fn card(&self) -> Card {
+        Card {
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            thumbs: self.thumbs.clone(),
+            target: Target::Playlist(self.id.clone()),
+            round: false,
+            links: Vec::new(),
+            album: None,
+        }
+    }
+}
+
+const LOCAL_PLAYLISTS_FILE: &str = "local_playlists.json";
+
+struct LocalCollections;
+
+impl LocalCollections {
+    fn load(dir: &std::path::Path) -> HashMap<String, LocalPlaylist> {
+        std::fs::read(dir.join(LOCAL_PLAYLISTS_FILE))
+            .ok()
+            .and_then(|b| serde_json::from_slice(&b).ok())
+            .unwrap_or_default()
+    }
+
+    fn save(dir: &std::path::Path, map: &HashMap<String, LocalPlaylist>) {
+        if let Ok(bytes) = serde_json::to_vec(map) {
+            let _ = std::fs::write(dir.join(LOCAL_PLAYLISTS_FILE), bytes);
+        }
+    }
 }
 
 /// Song info's credits: none to ask for (an upload), on their way, or as they came.
@@ -668,6 +762,24 @@ pub struct App {
     sidebar_cache: Option<Vec<Card>>,
     /// Playlists kept at the top of the sidebar and Library › Playlists, last pinned first.
     pinned: Vec<String>,
+    /// Playlists/albums bookmarked locally by link so they stay in the sidebar (even signed out).
+    local_playlists: Vec<Card>,
+    /// Full track lists for locally imported external playlists (`local:…`).
+    local_collections: HashMap<String, LocalPlaylist>,
+    /// Collection target waiting to be saved to library once its `save_id` arrives.
+    pending_save_target: Option<Target>,
+    /// Link waiting for `ytm::resolve` before bookmarking/saving to library (`save_to_library`).
+    pending_link_bookmark: Option<(Link, bool)>,
+    /// Newly created or saved playlists kept visible in the sidebar until YouTube's library API catches up.
+    pending_sidebar_adds: Vec<(Card, std::time::Instant)>,
+    /// Recently removed/deleted playlists kept hidden from stale library reloads.
+    pending_sidebar_removes: Vec<(Target, std::time::Instant)>,
+    /// Active link/external playlist import shown as a cute floating loading pill with progress.
+    link_import: Option<LinkImport>,
+    /// Local playlist id (`local:…`) being upgraded to a synced YouTube Music playlist.
+    saving_local_id: Option<String>,
+    /// Floating hint popup inviting signed-out users to Settings › Account to save imported playlists.
+    save_account_prompt: Option<SaveAccountPrompt>,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -1132,6 +1244,7 @@ impl App {
             crate::transfer::Transfer::new(backend.data_dir(), Arc::new(move || b.wake()))
         };
         let hotkeys = hotkeys::State::new(backend.data_dir());
+        let local_collections = LocalCollections::load(backend.data_dir());
         let mut app = Self {
             backend,
             audio,
@@ -1244,6 +1357,15 @@ impl App {
             switching_to: None,
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            local_playlists: get("local_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            local_collections,
+            pending_save_target: None,
+            pending_link_bookmark: None,
+            pending_sidebar_adds: Vec::new(),
+            pending_sidebar_removes: Vec::new(),
+            link_import: None,
+            saving_local_id: None,
+            save_account_prompt: None,
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -1832,6 +1954,9 @@ impl App {
         self.page_changed = -1.0;
     }
 
+    pub(super) fn save_local_collections(&self) {
+        LocalCollections::save(self.backend.data_dir(), &self.local_collections);
+    }
     /// The request for a search of everything: the Spotify import's own query goes signed out.
     fn search_req(&self, q: &str) -> Req {
         if self.xfer.signed_out_query.as_deref() == Some(q) { Req::SearchSignedOut(q.to_owned()) } else { Req::Search(q.to_owned()) }
@@ -2671,6 +2796,8 @@ impl eframe::App for App {
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
         shell::toast(self, &ctx, now);
+        shell::save_account_prompt(self, &ctx, now);
+        shell::link_import_banner(self, &ctx, now);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
@@ -2787,6 +2914,7 @@ impl eframe::App for App {
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
+        storage.set_string("local_playlists", serde_json::to_string(&self.local_playlists).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));

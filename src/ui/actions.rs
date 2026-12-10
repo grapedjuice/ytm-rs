@@ -111,6 +111,11 @@ impl App {
             Action::TogglePlay => self.toggle(),
             Action::TransferPick(t) => transfer::use_pick(self, t),
             // Kept already: at once. A playlist that isn't starts with its first page.
+            Action::PlayCollection(Target::Playlist(id), shuffle) if id.starts_with("local:") => {
+                if self.opened(&id).is_some() || self.hydrate_local_list(&id) {
+                    self.play_opened(id, shuffle);
+                }
+            }
             Action::PlayCollection(Target::Album(id) | Target::Playlist(id), shuffle) if self.opened(&id).is_some() => self.play_opened(id, shuffle),
             Action::PlayCollection(target, shuffle) => {
                 // Its answer plays it, and doesn't also queue it for a request of before that failed.
@@ -124,6 +129,12 @@ impl App {
                 }
             }
             // All of it here already: at once. Otherwise its songs are fetched in full first.
+            Action::QueueCollection(Target::Playlist(id), next) if id.starts_with("local:") => {
+                if self.opened(&id).is_some() || self.hydrate_local_list(&id) {
+                    let tracks = self.opened(&id).map(|o| o.c.tracks.clone()).unwrap_or_default();
+                    self.queue_tracks(tracks, next);
+                }
+            }
             Action::QueueCollection(Target::Album(id) | Target::Playlist(id), next) if self.opened(&id).is_some_and(|o| o.complete) => {
                 let tracks = self.opened(&id).map(|o| o.c.tracks.clone()).unwrap_or_default();
                 self.queue_tracks(tracks, next);
@@ -411,6 +422,47 @@ impl App {
                 if self.logged_in { self.dialog = Some(Dialog::NewPlaylist { title: String::new(), tracks }); }
                 else { self.toast(crate::tr!("status-sign-in-create")); }
             }
+            Action::OpenAddPlaylistByLink => {
+                self.dialog = Some(Dialog::AddPlaylistByLink { input: String::new(), save_to_library: self.logged_in });
+            }
+            Action::OpenAddByLink { playlist_id, playlist_title } => {
+                self.dialog = Some(Dialog::AddByLink { playlist_id, playlist_title, input: String::new() });
+            }
+            Action::ToggleLocalPlaylist(card) => {
+                if self.is_local_playlist(&card.target) {
+                    self.remove_local_playlist(&card.target);
+                    self.toast(crate::tr!("dialog-removed-from-sidebar"));
+                } else {
+                    if let Target::Playlist(id) = &card.target
+                        && id.starts_with("local:")
+                        && !self.local_collections.contains_key(id)
+                        && let Some(o) = self.opened(id)
+                    {
+                        let lp = super::LocalPlaylist {
+                            id: id.clone(),
+                            title: o.c.title.clone(),
+                            subtitle: o.c.subtitle.clone(),
+                            thumbs: o.c.thumbs.clone(),
+                            tracks: o.c.tracks.clone(),
+                        };
+                        self.local_collections.insert(id.clone(), lp);
+                        self.save_local_collections();
+                    }
+                    self.add_local_playlist(card);
+                    self.toast(crate::tr!("dialog-added-to-sidebar"));
+                }
+            }
+            Action::SaveTracksToLibrary { title, video_ids, local_id } => {
+                if !self.logged_in {
+                    self.save_account_prompt = Some(super::SaveAccountPrompt {
+                        title: (!title.is_empty()).then_some(title),
+                        shown_at: None,
+                    });
+                } else if !video_ids.is_empty() {
+                    self.saving_local_id = local_id;
+                    self.backend.request(Req::CreatePlaylist { title, video_ids });
+                }
+            }
             Action::SortPlaylist(id, actions) => {
                 self.sorting.insert(id.clone(), super::lists::SortWait::new(actions.clone()));
                 self.backend.request(Req::SortPlaylist { id, actions });
@@ -458,10 +510,16 @@ impl App {
                     self.dialog = Some(Dialog::ConfirmDelete { id: c.id.clone(), title: c.title.clone() });
                 }
             }
+            Action::DeletePlaylistById { id, title } => {
+                self.dialog = Some(Dialog::ConfirmDelete { id, title });
+            }
             Action::SaveToLibrary(target, save) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-save"));
                 } else {
+                    if !save && matches!(&target, Target::Playlist(_)) {
+                        self.remove_sidebar_library_card(&target);
+                    }
                     self.backend.request(Req::SaveToLibrary { target, save });
                 }
             }
@@ -566,14 +624,31 @@ impl App {
         if crate::link::parse(&self.search_text).is_some() {
             self.reset_search();
         }
-        // Songs for the queue each go there; otherwise the newest link is the one that's wanted.
-        let queue = queue && matches!(link, Link::Song { .. });
+        // Songs and external links can be queued with Shift+Enter; otherwise the newest link wins.
+        let queue = queue && matches!(link, Link::Song { .. } | Link::External { .. });
         if !queue {
             self.link_pending = None;
         }
         match (&link, known) {
             (Link::Page(target), _) => return self.apply(Action::Open(target.clone())),
             (Link::Jam(code), _) => return jam::open_link(self, code.clone()),
+            (Link::External { url, platform }, _) => {
+                self.link_import = Some(super::LinkImport {
+                    platform: platform.name().to_owned(),
+                    title: None,
+                    done: 0,
+                    total: 0,
+                    started_at: None,
+                });
+                self.backend.request(Req::ImportExternal {
+                    url: url.clone(),
+                    platform: *platform,
+                    create_playlist: self.logged_in && !queue,
+                    save_to_sidebar: false,
+                    queue,
+                });
+                return;
+            }
             (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t)),
             (Link::Song { list: None, .. }, Some(t)) => return self.play_from_link(&link, |app| app.play_linked(t)),
             (Link::Song { .. }, _) if queue => return self.backend.request(Req::Link { link, to: LinkUse::Queue }),
@@ -588,6 +663,248 @@ impl App {
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
+    }
+
+    pub(super) fn is_local_playlist(&self, target: &Target) -> bool {
+        self.local_playlists.iter().any(|c| c.target == *target)
+    }
+
+    pub(super) fn add_local_playlist(&mut self, card: crate::model::Card) {
+        if let Some(existing) = self.local_playlists.iter_mut().find(|c| c.target == card.target) {
+            if !card.title.is_empty() {
+                existing.title = card.title;
+            }
+            if !card.subtitle.is_empty() {
+                existing.subtitle = card.subtitle;
+            }
+            if !card.thumbs.is_empty() {
+                existing.thumbs = card.thumbs;
+            }
+        } else {
+            self.local_playlists.insert(0, card);
+        }
+    }
+
+    pub(super) fn remove_local_playlist(&mut self, target: &Target) {
+        self.local_playlists.retain(|c| c.target != *target);
+        if let Target::Playlist(id) = target
+            && id.starts_with("local:")
+            && self.local_collections.remove(id).is_some()
+        {
+            self.save_local_collections();
+        }
+    }
+
+    /// Optimistically add or update a playlist card at the top of the signed-in sidebar
+    /// (right under Liked Music) so it appears immediately without waiting for YouTube's
+    /// eventually-consistent library reload.
+    pub(super) fn add_sidebar_library_card(&mut self, card: crate::model::Card) {
+        self.pending_sidebar_removes.retain(|(t, _)| *t != card.target);
+        if let Some((existing, at)) = self.pending_sidebar_adds.iter_mut().find(|(c, _)| c.target == card.target) {
+            if !card.title.is_empty() {
+                existing.title = card.title.clone();
+            }
+            if !card.subtitle.is_empty() {
+                existing.subtitle = card.subtitle.clone();
+            }
+            if !card.thumbs.is_empty() {
+                existing.thumbs = card.thumbs.clone();
+            }
+            *at = std::time::Instant::now();
+        } else {
+            self.pending_sidebar_adds.insert(0, (card.clone(), std::time::Instant::now()));
+        }
+        let insert_card = |list: &mut Vec<crate::model::Card>, card: &crate::model::Card| {
+            if let Some(existing) = list.iter_mut().find(|c| c.target == card.target) {
+                if !card.title.is_empty() {
+                    existing.title = card.title.clone();
+                }
+                if !card.subtitle.is_empty() {
+                    existing.subtitle = card.subtitle.clone();
+                }
+                if !card.thumbs.is_empty() {
+                    existing.thumbs = card.thumbs.clone();
+                }
+            } else {
+                let pos = usize::from(list.first().is_some_and(|c| matches!(&c.target, Target::Playlist(id) if id == "LM")));
+                list.insert(pos, card.clone());
+            }
+        };
+        if let Some(lib) = &mut self.library {
+            insert_card(&mut lib.playlists, &card);
+        }
+        if let Some(cache) = &mut self.sidebar_cache {
+            insert_card(cache, &card);
+        }
+    }
+
+    /// Optimistically remove a playlist card from the signed-in sidebar so removal feels instant
+    /// and stale library reloads don't bring it back while YouTube catches up.
+    pub(super) fn remove_sidebar_library_card(&mut self, target: &Target) {
+        self.pending_sidebar_adds.retain(|(c, _)| c.target != *target);
+        self.pending_sidebar_removes.retain(|(t, _)| t != target);
+        self.pending_sidebar_removes.push((target.clone(), std::time::Instant::now()));
+        if let Some(lib) = &mut self.library {
+            lib.playlists.retain(|c| c.target != *target);
+        }
+        if let Some(cache) = &mut self.sidebar_cache {
+            cache.retain(|c| c.target != *target);
+        }
+    }
+
+    /// Refresh a locally bookmarked or optimistically added playlist/album card with its real title, subtitle, and cover once loaded.
+    pub(super) fn sync_local_playlist(&mut self, c: &crate::backend::Collection) {
+        let target = if c.is_album { Target::Album(c.id.clone()) } else { Target::Playlist(c.id.clone()) };
+        let sync = |card: &mut crate::model::Card| {
+            if !c.title.is_empty() {
+                card.title = c.title.clone();
+            }
+            if !c.subtitle.is_empty() {
+                card.subtitle = c.subtitle.clone();
+            }
+            if !c.thumbs.is_empty() {
+                card.thumbs = c.thumbs.clone();
+            }
+        };
+        if let Some(card) = self.local_playlists.iter_mut().find(|card| card.target == target) {
+            sync(card);
+        }
+        if let Some((card, _)) = self.pending_sidebar_adds.iter_mut().find(|(card, _)| card.target == target) {
+            sync(card);
+            let updated = card.clone();
+            if let Some(lib) = &mut self.library
+                && let Some(slot) = lib.playlists.iter_mut().find(|x| x.target == target)
+            {
+                *slot = updated.clone();
+            }
+            if let Some(cache) = &mut self.sidebar_cache
+                && let Some(slot) = cache.iter_mut().find(|x| x.target == target)
+            {
+                *slot = updated;
+            }
+        }
+    }
+
+    /// Open a playlist/album target and save it to library (when signed in and requested) or bookmark it locally.
+    pub(super) fn bookmark_collection_target(&mut self, target: Target, save_to_library: bool) {
+        let fallback_title = match &target {
+            Target::Album(_) => crate::tr!("ui-album").to_owned(),
+            Target::Playlist(_) => crate::tr!("nav-playlists").to_owned(),
+            _ => return,
+        };
+        let can_cloud_save = match &target {
+            Target::Playlist(id) => !id.starts_with("RD") || id.starts_with("RDCLAK5uy_"),
+            Target::Album(_) => true,
+            _ => false,
+        };
+        if self.logged_in && save_to_library && can_cloud_save {
+            match &target {
+                Target::Playlist(id) => {
+                    self.add_sidebar_library_card(crate::model::Card {
+                        title: fallback_title,
+                        subtitle: String::new(),
+                        thumbs: Vec::new(),
+                        target: target.clone(),
+                        round: false,
+                        links: Vec::new(),
+                        album: None,
+                    });
+                    self.backend.request(Req::SaveToLibrary { target: Target::Playlist(id.clone()), save: true });
+                }
+                Target::Album(_) => {
+                    // Albums carry their library save_id on the loaded collection.
+                    self.pending_save_target = Some(target.clone());
+                }
+                _ => {}
+            }
+        } else {
+            self.add_local_playlist(crate::model::Card {
+                title: fallback_title,
+                subtitle: String::new(),
+                thumbs: Vec::new(),
+                target: target.clone(),
+                round: false,
+                links: Vec::new(),
+                album: None,
+            });
+            self.toast(crate::tr!("dialog-added-to-sidebar"));
+            if !self.logged_in {
+                self.save_account_prompt = Some(super::SaveAccountPrompt { title: None, shown_at: None });
+            }
+        }
+        self.apply(Action::Open(target));
+    }
+
+    /// Submit a pasted link from the sidebar "Add playlist by link" dialog.
+    pub(super) fn submit_playlist_link(&mut self, raw: &str, save_to_library: bool) -> Result<(), String> {
+        let Some(link) = crate::link::playlist_from_url(raw) else {
+            return Err(crate::tr!("link-not-addable").to_owned());
+        };
+        match link {
+            Link::External { url, platform } => {
+                self.link_import = Some(super::LinkImport {
+                    platform: platform.name().to_owned(),
+                    title: None,
+                    done: 0,
+                    total: 0,
+                    started_at: None,
+                });
+                let create_playlist = self.logged_in && save_to_library;
+                self.backend.request(Req::ImportExternal {
+                    url,
+                    platform,
+                    create_playlist,
+                    save_to_sidebar: true,
+                    queue: false,
+                });
+                Ok(())
+            }
+            Link::Page(target @ (Target::Playlist(_) | Target::Album(_))) => {
+                self.bookmark_collection_target(target, save_to_library);
+                Ok(())
+            }
+            resolved @ Link::Resolve(_) => {
+                self.pending_link_bookmark = Some((resolved.clone(), save_to_library));
+                self.link_pending = Some(resolved.clone());
+                self.backend.request(Req::Link { link: resolved, to: LinkUse::Open });
+                Ok(())
+            }
+            _ => Err(crate::tr!("link-not-addable").to_owned()),
+        }
+    }
+
+    /// Submit a pasted song, playlist, album, or external link from an owned playlist's "Add by link" dialog.
+    pub(super) fn submit_add_by_link(&mut self, playlist_id: String, raw: &str) -> Result<(), String> {
+        // If a watch URL carries a `list=` parameter (e.g. `watch?v=...&list=RD...` or `PL...`),
+        // add the playlist/mix it names; otherwise parse the single song or external link.
+        let link = match crate::link::parse(raw) {
+            Some(Link::Song { .. }) if raw.contains("list=") => crate::link::playlist_from_url(raw),
+            other => other,
+        };
+        let Some(link) = link else {
+            return Err(crate::tr!("link-not-addable").to_owned());
+        };
+        match link {
+            Link::Song { .. }
+            | Link::Page(Target::Playlist(_) | Target::Album(_))
+            | Link::Resolve(_)
+            | Link::External { .. } => {
+                let platform = match &link {
+                    Link::External { platform, .. } => platform.name().to_owned(),
+                    _ => "YouTube".to_owned(),
+                };
+                self.link_import = Some(super::LinkImport {
+                    platform,
+                    title: None,
+                    done: 0,
+                    total: 0,
+                    started_at: None,
+                });
+                self.backend.request(Req::AddLinkToPlaylist { playlist_id, link });
+                Ok(())
+            }
+            _ => Err(crate::tr!("link-not-addable").to_owned()),
+        }
     }
 
     /// Play what `link` led to with `play`, its song starting where the link says (#597).
@@ -895,6 +1212,7 @@ impl App {
 /// only for the account that uploaded it.
 pub(super) fn shareable(target: &Target) -> bool {
     !matches!(target, Target::Album(id) | Target::Artist(id) if crate::ytm::uploaded(id))
+        && !matches!(target, Target::Playlist(id) if id.starts_with("local:"))
 }
 
 fn share_url(target: &Target, plain: bool) -> String {

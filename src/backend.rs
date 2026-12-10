@@ -111,6 +111,10 @@ pub enum Req {
     CommentAction { endpoint: String, body: serde_json::Value, tag: String },
     /// Fetch an album/playlist and play it from the start.
     PlayCollection { target: Target },
+    /// Resolve a song, playlist, or album link and return its tracks to add into `playlist_id`.
+    AddLinkToPlaylist { playlist_id: String, link: Link },
+    /// Resolve a link from another music platform on YouTube Music and open/save it.
+    ImportExternal { url: String, platform: crate::link::ExternalPlatform, create_playlist: bool, save_to_sidebar: bool, queue: bool },
     /// `at`: start position (non-zero when resuming last session's song). `report`: tell
     /// YouTube about the play (not when picking up a song already counted). `song_of`:
     /// the track, when it's a music video to play as its song version if one is found.
@@ -201,6 +205,8 @@ impl Req {
             Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } => crate::tr!("player-comments"),
             Req::Related { .. } => crate::tr!("player-related"),
             Req::Link { .. } => crate::tr!("link-open"),
+            Req::AddLinkToPlaylist { .. } => crate::tr!("ui-add-playlist"),
+            Req::ImportExternal { .. } => crate::tr!("dialog-add-by-link"),
             Req::PlayCollection { .. } => crate::tr!("settings-playback"),
             Req::Play { .. } => crate::tr!("settings-playback"),
             Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } => crate::tr!("settings-playback"),
@@ -581,6 +587,14 @@ pub enum Resp {
     Related { generation: u64, epoch: u64, shelves: Option<Vec<crate::model::Shelf>> },
     /// Or why it can't be opened.
     Link { link: Link, to: LinkUse, found: Result<LinkTo, String> },
+    /// Tracks resolved from a link to add to `playlist_id`.
+    LinkTracksForPlaylist { playlist_id: String, tracks: Vec<Track> },
+    /// Live progress while reading/matching an external playlist link.
+    LinkImportProgress { platform: crate::link::ExternalPlatform, title: Option<String>, done: usize, total: usize },
+    /// An external/link import finished with an error (clears the loading indicator and shows the message).
+    LinkImportFailed(String),
+    /// Matched tracks from an external platform link (and optional newly created playlist id).
+    ExternalImported { title: String, platform: crate::link::ExternalPlatform, url: String, tracks: Vec<Track>, created_playlist_id: Option<String>, save_to_sidebar: bool, queue: bool },
     /// What was asked to play (a `Req::PlayCollection`), its name, and its songs.
     PlayQueue { target: Target, title: String, tracks: Vec<Track> },
     /// `other`: its other version, whose like went with this one.
@@ -594,7 +608,7 @@ pub enum Resp {
     LikedMany { video_ids: Vec<String>, failed: Vec<String>, like: bool, others: Vec<String> },
     /// A subscribe or unsubscribe went through (`ok`), or didn't.
     Subscribed { channel_id: String, on: bool, ok: bool },
-    PlaylistCreated { id: String, songs: usize },
+    PlaylistCreated { id: String, title: String, songs: usize },
     PlaylistChanged { id: String, change: PlaylistChange },
     /// Songs (`video_ids`) weren't taken out of this playlist, though they've left it here
     /// already.
@@ -1514,8 +1528,105 @@ impl Backend {
                 Ok(ytm::song(api, id, me).await?.map(LinkTo::Song))
             }
             Link::Resolve(url) => Ok(ytm::resolve(api, url).await?.map(LinkTo::Page)),
-            Link::Page(_) | Link::Jam(_) => Ok(None),
+            Link::Page(_) | Link::Jam(_) | Link::External { .. } => Ok(None),
         }
+    }
+
+    /// Create a playlist with any number of tracks, chunking past YouTube Music's ~200-item create limit.
+    async fn create_playlist_all(api: &ytmapi::Api, title: &str, video_ids: &[String]) -> anyhow::Result<String> {
+        const CHUNK: usize = 200;
+        let id = match video_ids {
+            [] => ytm::create_playlist(api, title, None).await?,
+            [one] => ytm::create_playlist(api, title, Some(one)).await?,
+            many => {
+                let first = &many[..many.len().min(CHUNK)];
+                let id = ytm::create_playlist_with(api, title, first).await?;
+                for chunk in many[first.len()..].chunks(CHUNK) {
+                    if let Err(e) = ytm::add_videos(api, &id, chunk, ytm::Duplicates::Add).await {
+                        log::warn!("adding chunk of {} tracks to new playlist {id} failed: {e:#}", chunk.len());
+                        break;
+                    }
+                }
+                id
+            }
+        };
+        Ok(id)
+    }
+
+    /// Resolve an external platform link (Spotify, Apple Music, Deezer, SoundCloud, Tidal, Bandcamp)
+    /// and match its tracks on YouTube Music concurrently (preserving order) with live progress.
+    async fn match_external_tracks(&self, url: &str, platform: crate::link::ExternalPlatform) -> anyhow::Result<(String, Vec<Track>)> {
+        let _ = self.tx.send(Resp::LinkImportProgress { platform, title: None, done: 0, total: 0 });
+        self.wake();
+        let col = crate::external_link::fetch(&self.http(), &self.data_dir, url, platform).await?;
+        let total = col.tracks.len();
+        let _ = self.tx.send(Resp::LinkImportProgress { platform, title: Some(col.title.clone()), done: 0, total });
+        self.wake();
+        let sem = Arc::new(tokio::sync::Semaphore::new(16));
+        let done = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let step = (total / 40).clamp(1, 10);
+        let mut handles = Vec::with_capacity(total);
+        for (idx, ext) in col.tracks.into_iter().enumerate() {
+            let api = self.api.clone();
+            let sem = sem.clone();
+            let done = done.clone();
+            let tx = self.tx.clone();
+            let this = self.clone();
+            let title_opt = Some(col.title.clone());
+            handles.push(tokio::spawn(async move {
+                let _permit = sem.acquire_owned().await;
+                let q = ext.search_query();
+                let found = match ytm::search_songs_page(&api, &q, false).await {
+                    Ok(p) if !p.tracks.is_empty() => p.tracks.into_iter().next(),
+                    _ => ytm::search_videos_page(&api, &q, false).await.ok().and_then(|p| p.tracks.into_iter().next()),
+                };
+                let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                if n == total || n.is_multiple_of(step) {
+                    let _ = tx.send(Resp::LinkImportProgress { platform, title: title_opt, done: n, total });
+                    this.wake();
+                }
+                (idx, found)
+            }));
+        }
+        let mut pairs = Vec::with_capacity(total);
+        for h in handles {
+            if let Ok((idx, Some(t))) = h.await {
+                pairs.push((idx, t));
+            }
+        }
+        pairs.sort_by_key(|(idx, _)| *idx);
+        let tracks: Vec<Track> = pairs.into_iter().map(|(_, t)| t).collect();
+        anyhow::ensure!(!tracks.is_empty(), "{}", crate::tr!("link-no-songs"));
+        Ok((col.title, tracks))
+    }
+
+    /// Resolve a song, playlist, album, or external link into tracks that can be added to a playlist.
+    async fn tracks_for_link(&self, link: &Link, me: bool) -> anyhow::Result<Vec<Track>> {
+        const MAX_TRACKS: usize = 5_000;
+        let api = &self.api;
+        let fetch_target = |target: Target| async move {
+            match target {
+                Target::Album(id) => Ok(ytm::album(api, &id).await?.tracks),
+                Target::Playlist(id) => Ok(ytm::playlist(api, &id, me, Some(MAX_TRACKS)).await?.tracks),
+                Target::Song(t) => Ok(vec![t]),
+                Target::Artist(_) => anyhow::bail!("{}", crate::tr!("link-not-addable")),
+            }
+        };
+        let tracks = match link {
+            Link::Song { id, .. } => {
+                let song = ytm::song(api, id, me).await?.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("link-not-found")))?;
+                vec![song]
+            }
+            Link::Page(target) => fetch_target(target.clone()).await?,
+            Link::Resolve(url) => {
+                let target = ytm::resolve(api, url).await?.ok_or_else(|| anyhow::anyhow!("{}", crate::tr!("link-not-found")))?;
+                fetch_target(target).await?
+            }
+            Link::External { url, platform } => self.match_external_tracks(url, *platform).await?.1,
+            Link::Jam(_) => anyhow::bail!("{}", crate::tr!("link-not-addable")),
+        };
+        anyhow::ensure!(!tracks.is_empty(), "{}", crate::tr!("link-no-songs"));
+        Ok(tracks)
     }
 
     /// A request answered before this returns (or given up on after a few seconds), its
@@ -1726,6 +1837,33 @@ impl Backend {
                     let (title, tracks) = self.tracks_of(&target, me).await?;
                     Resp::PlayQueue { target, title, tracks }
                 }
+                Req::AddLinkToPlaylist { playlist_id, link } => match self.tracks_for_link(&link, me).await {
+                    Ok(tracks) => Resp::LinkTracksForPlaylist { playlist_id, tracks },
+                    Err(e) => Resp::LinkImportFailed(crate::tr!("backend-error", operation = what, error = e.to_string())),
+                },
+                Req::ImportExternal { url, platform, create_playlist, save_to_sidebar, queue } => {
+                    let (title, tracks) = match self.match_external_tracks(&url, platform).await {
+                        Ok(res) => res,
+                        Err(e) => return Ok(Some(Resp::LinkImportFailed(crate::tr!("backend-error", operation = what, error = e.to_string())))),
+                    };
+                    let should_create = create_playlist && me && (save_to_sidebar || tracks.len() > 1);
+                    let created_playlist_id = if should_create {
+                        let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                        if video_ids.is_empty() {
+                            None
+                        } else {
+                            let id = match Self::create_playlist_all(api, &title, &video_ids).await {
+                                Ok(id) => id,
+                                Err(e) => return Ok(Some(Resp::LinkImportFailed(crate::tr!("backend-error", operation = what, error = e.to_string())))),
+                            };
+                            note_new_playlist(&self.new_playlists, &id);
+                            Some(id)
+                        }
+                    } else {
+                        None
+                    };
+                    Resp::ExternalImported { title, platform, url, tracks, created_playlist_id, save_to_sidebar, queue }
+                }
                 Req::Delete { track: t } => {
                     let id = t.id.clone();
                     let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
@@ -1825,13 +1963,9 @@ impl Backend {
                     Resp::RatingRemoved { video_id, was_disliked, ok: result.is_ok() }
                 }
                 Req::CreatePlaylist { title, video_ids } => {
-                    let id = match video_ids.as_slice() {
-                        [] => ytm::create_playlist(api, &title, None).await?,
-                        [one] => ytm::create_playlist(api, &title, Some(one)).await?,
-                        many => ytm::create_playlist_with(api, &title, many).await?,
-                    };
+                    let id = Self::create_playlist_all(api, &title, &video_ids).await?;
                     note_new_playlist(&self.new_playlists, &id);
-                    Resp::PlaylistCreated { id, songs: video_ids.len() }
+                    Resp::PlaylistCreated { id, title, songs: video_ids.len() }
                 }
                 Req::EditPlaylist { id, title, description, privacy, cover } => {
                     ytm::edit_playlist(api, &id, &title, &description, privacy.as_deref()).await?;

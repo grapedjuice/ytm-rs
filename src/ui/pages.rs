@@ -1402,7 +1402,31 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     // Liked Music and Episodes for later are the account's own lists: they can't be
                     // saved, removed, edited or deleted.
                     let auto = matches!(id, "LM" | "SE");
-                    if app.logged_in && !auto {
+                    let is_local = !is_album && id.starts_with("local:");
+                    let dynamic_mix = !is_album && id.starts_with("RD") && !id.starts_with("RDCLAK5uy_");
+                    if is_local {
+                        let saved_local = app.local_playlists.iter().any(|card| card.target == target);
+                        let label = if saved_local { crate::tr!("dialog-remove-from-sidebar") } else { crate::tr!("dialog-save-to-sidebar") };
+                        let glyph = if saved_local { icon::CHECK } else { icon::LIST_PLUS };
+                        if pill(ui, label, Some(glyph), false).clicked() {
+                            acts.push(Action::ToggleLocalPlaylist(Card {
+                                title: c.title.clone(),
+                                subtitle: c.subtitle.clone(),
+                                thumbs: c.thumbs.clone(),
+                                target: target.clone(),
+                                round: false,
+                                links: Vec::new(),
+                                album: None,
+                            }));
+                        }
+                        if !tracks.is_empty() && pill(ui, crate::tr!("ui-save-library"), Some(icon::LIBRARY), false).clicked() {
+                            acts.push(Action::SaveTracksToLibrary {
+                                title: c.title.clone(),
+                                video_ids: tracks.iter().map(|t| t.id.clone()).collect(),
+                                local_id: Some(id.to_owned()),
+                            });
+                        }
+                    } else if app.logged_in && !auto && !dynamic_mix {
                         let saved = app.library.as_ref().is_some_and(|l| {
                             let cards = if is_album { &l.albums } else { &l.playlists };
                             cards.iter().any(|card| card.target == target)
@@ -1413,6 +1437,28 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             && pill(ui, if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") }, None, false).clicked() {
                                 acts.push(Action::SaveToLibrary(Target::Playlist(save_id), !saved));
                             }
+                    } else if !auto && (!app.logged_in || dynamic_mix) {
+                        let saved_local = app.local_playlists.iter().any(|card| card.target == target);
+                        let label = if saved_local { crate::tr!("dialog-remove-from-sidebar") } else { crate::tr!("dialog-save-to-sidebar") };
+                        let glyph = if saved_local { icon::CHECK } else { icon::LIST_PLUS };
+                        if pill(ui, label, Some(glyph), false).clicked() {
+                            acts.push(Action::ToggleLocalPlaylist(Card {
+                                title: c.title.clone(),
+                                subtitle: c.subtitle.clone(),
+                                thumbs: c.thumbs.clone(),
+                                target: target.clone(),
+                                round: false,
+                                links: Vec::new(),
+                                album: None,
+                            }));
+                        }
+                        if !tracks.is_empty() && pill(ui, crate::tr!("ui-save-library"), Some(icon::LIBRARY), false).clicked() {
+                            acts.push(Action::SaveTracksToLibrary {
+                                title: c.title.clone(),
+                                video_ids: tracks.iter().map(|t| t.id.clone()).collect(),
+                                local_id: None,
+                            });
+                        }
                     }
                     if let Some((.., true)) = run {
                         // Cancelled: the songs on their way finish first.
@@ -1430,6 +1476,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     }
                     // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
                     let own = app.logged_in && !auto && !is_album && c.owned;
+                    if own && pill(ui, crate::tr!("dialog-add-by-link"), Some(icon::LINK), false).clicked() {
+                        acts.push(Action::OpenAddByLink { playlist_id: id.to_owned(), playlist_title: c.title.clone() });
+                    }
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
@@ -1455,9 +1504,42 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
                         }
                         if own {
+                            if widgets::menu_action(ui, Some(icon::LINK), crate::tr!("dialog-add-by-link")) {
+                                acts.push(Action::OpenAddByLink { playlist_id: id.to_owned(), playlist_title: c.title.clone() });
+                            }
                             if widgets::menu_action(ui, Some(icon::SETTINGS), crate::tr!("ui-edit")) { acts.push(Action::EditPlaylist); }
                             if widgets::menu_action(ui, Some(icon::USERS), crate::tr!("ui-collaborate")) { acts.push(Action::Collaborate); }
                             if widgets::menu_action(ui, Some(icon::TRASH_2), crate::tr!("ui-delete")) { acts.push(Action::DeletePlaylist); }
+                        } else if is_local || (!auto && (!app.logged_in || dynamic_mix)) {
+                            let saved_local = app.local_playlists.iter().any(|card| card.target == target);
+                            let label = if saved_local { crate::tr!("dialog-remove-from-sidebar") } else { crate::tr!("dialog-save-to-sidebar") };
+                            let glyph = if saved_local { icon::TRASH_2 } else { icon::LIST_PLUS };
+                            if widgets::menu_action(ui, Some(glyph), label) {
+                                acts.push(Action::ToggleLocalPlaylist(Card {
+                                    title: c.title.clone(),
+                                    subtitle: c.subtitle.clone(),
+                                    thumbs: c.thumbs.clone(),
+                                    target: target.clone(),
+                                    round: false,
+                                    links: Vec::new(),
+                                    album: None,
+                                }));
+                            }
+                        } else if app.logged_in && !auto {
+                            let saved = app.library.as_ref().is_some_and(|l| {
+                                let cards = if is_album { &l.albums } else { &l.playlists };
+                                cards.iter().any(|card| card.target == target)
+                            });
+                            let save_id = if is_album { c.save_id.clone() } else { Some(id.to_owned()) };
+                            if let Some(save_id) = save_id
+                                && widgets::menu_action(
+                                    ui,
+                                    Some(if saved { icon::TRASH_2 } else { icon::LIBRARY }),
+                                    if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") },
+                                )
+                            {
+                                acts.push(Action::SaveToLibrary(Target::Playlist(save_id), !saved));
+                            }
                         }
                     });
                 });

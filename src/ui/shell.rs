@@ -2881,13 +2881,30 @@ pub fn queue_drawer(app: &mut App, ui: &mut Ui) {
             if close.clicked() {
                 app.queue_open = false;
             }
-            // Left of Close, with more in the queue than the song playing.
-            if app.queue.entries.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
-                app.actions.push(Action::QueueClear);
+            // Picking songs out of the queue, for what to do with them at once below the
+            // list: Clear queue and Save queue stand down, so neither reads as working on
+            // just the picks.
+            let picking = app.queue.sel.on;
+            if !picking {
+                // Left of Close, with more in the queue than the song playing.
+                if app.queue.entries.len() > usize::from(app.queue.index.is_some()) && icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-clear-queue"), false).clicked() {
+                    app.actions.push(Action::QueueClear);
+                }
+                // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
+                if app.logged_in && !app.queue.entries.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
+                    app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
+                }
             }
-            // Left of Clear queue, signed in: all of it into a new playlist or one of yours.
-            if app.logged_in && !app.queue.entries.is_empty() && icon_button(ui, icon::LIST_PLUS, 15.0, crate::tr!("ui-save-queue"), false).clicked() {
-                app.actions.push(Action::AddToPlaylist(app.queue.songs_once()));
+            // Left of Save queue: the picks' own button.
+            if !app.queue.entries.is_empty() {
+                let what = if picking { crate::tr!("ui-done") } else { crate::tr!("ui-select") };
+                if icon_button(ui, icon::LIST_CHECKS, 15.0, what, false).clicked() {
+                    if picking {
+                        app.queue.sel.clear();
+                    } else {
+                        app.queue.sel.start();
+                    }
+                }
             }
             // The heading last, in what's left: a long translation is cut short, not drawn under the buttons.
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
@@ -2941,9 +2958,14 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     let q = app.look().app.queue_look;
     let differs = q.thumb_radius.is_some() || q.radius.is_some() || q.pad.is_some() || q.hover_border.is_some() || q.image_zoom.is_some() || q.image_dim.is_some();
     if app.queue.entries.is_empty() {
+        app.queue.sel.clear();
         ui.label(egui::RichText::new(crate::tr!("ui-empty-queue")).color(theme::text_dim()));
         return;
     }
+    // Picking songs out of the queue: checkboxes lead the rows, clicks pick (Shift-click a
+    // run of them), and a bar below takes what the picks are for.
+    let picking = app.queue.sel.on;
+    let mods = ui.input(|i| i.modifiers);
     let start = app.queue.index.unwrap_or(0);
     // Above the list, so they stay in sight however far up it's scrolled.
     playing_from(app, ui);
@@ -2961,17 +2983,20 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         area = area.vertical_scroll_offset(start as f32 * widgets::row_height(ui));
     }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), differs));
+    // A pick made while picking goes on `sel` once the list is done with `app.queue`; the
+    // click itself is read inside, where it's borrowed.
+    let mut picked_click = None;
     area.show(ui, |ui| {
         let accent = app.accent_color();
         // Songs played from your own playlist can come out of it, by their row.
         let (editing, deleting) = (app.editing(), app.deleting().map(str::to_owned));
         let lists = &app.lists;
         let own_row = |e: &super::queue::Entry| e.row.clone().filter(|r| editing && super::collections::own_row_in(lists, deleting.as_deref(), r).is_some());
-        let (queue_state, liked, acts, has_current, drag) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag);
+        let (queue_state, liked, acts, has_current, drag, picked_click) = (&app.queue, &app.liked, &mut app.actions, app.queue.index.is_some(), &mut app.row_drag, &mut picked_click);
         let queue = &queue_state.entries;
         // Songs can be dragged into another order, those played too, as in YouTube Music's
         // queue, and songs dragged in from other lists land where they're let go; in a jam,
-        // by the host.
+        // by the host. Not while picking: the picks go by place, so nothing moves.
         let (list, movable) = (egui::Id::unique(("queue", salt)), !app.jam.guest());
         let gap = if has_current { q.current_gap } else { 0.0 };
         // The songs below the current one are `gap` lower.
@@ -2980,20 +3005,27 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let entry = &queue[i];
             let t = &entry.track;
             let current = i == start && has_current;
-            if movable && !current {
+            if movable && !picking && !current {
                 row_drag::grip_entry(ui, drag, list, i, entry);
             }
-            let queue_remove = (!current && drag.is_none()).then_some(i);
+            let queue_remove = (!current && drag.is_none() && !picking).then_some(i);
             // A jam's songs say who added them, and Smart shuffle's say so.
             let added = match entry.jam.as_ref().and_then(|j| j.by.as_deref()) {
                 Some(name) => Some(crate::tr!("player-added-by", name = name)),
                 None => queue_state.is_mixed(&t.id).then(|| crate::tr!("settings-smart-shuffle").to_owned()),
             };
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
-            let o = widgets::RowOpts { current, added, remove, queue_remove, ..rows.opts(liked, t, None, false) };
-            if widgets::track_row(ui, t, &o, acts).clicked() {
-                // The playing row pauses/resumes instead of doing nothing.
-                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+            let o = widgets::RowOpts { current, added, remove, queue_remove, selected: picking.then(|| queue_state.sel.rows.contains(&i)), ..rows.opts(liked, t, None, false) };
+            let resp = widgets::track_row(ui, t, &o, acts);
+            if resp.clicked() {
+                if picking || mods.command || mods.shift {
+                    // Ctrl-click picks one, Shift-click a run of them, a plain one while
+                    // picking toggles: the playing row picks like the rest.
+                    *picked_click = Some((i, mods.shift));
+                } else {
+                    // The playing row pauses/resumes instead of doing nothing.
+                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
+                }
             }
         });
         let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
@@ -3003,8 +3035,99 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
         if movable && let Some((gap, track)) = row_drag::receive(ui, drag, list, rows) {
             acts.push(Action::QueueInsert { gap, track });
         }
+        // Room under the last song for the pick bar, so it scrolls clear of the bar.
+        if picking {
+            ui.add_space(64.0);
+        }
     });
+    if let Some((i, range)) = picked_click {
+        app.queue.sel.pick(i, range);
+    }
+    if picking {
+        pick_bar(app, ui.ctx(), ui.max_rect(), salt);
+    }
     ui.data_mut(|d| d.insert_temp(egui::Id::unique("in-queue"), false));
+}
+
+/// While picking songs out of the queue (#754): what to do with the picks, floating over
+/// the bottom of the list (`area`). Shift+arrows extend the pick, Ctrl+A (Cmd+A on macOS) picks all of them.
+fn pick_bar(app: &mut App, ctx: &egui::Context, area: Rect, salt: &str) {
+    let n = app.queue.entries.len();
+    // Keys the picks answer to, with nothing in front of them and no box to type into.
+    let covered = egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some() || app.dialog.is_some() || app.hotkeys.capturing();
+    let (mut extend, mut all) = (None, false);
+    if !covered && !ctx.egui_wants_keyboard_input() {
+        // Shift+arrows walk the pick, and with just Shift, so a caret or a listbox
+        // elsewhere keeps its own; Ctrl+A takes (or leaves) all of them.
+        let shifted = |key: egui::Key| {
+            ctx.input(|i| {
+                i.events.iter().any(|e| matches!(e, egui::Event::Key { key: which, pressed: true, modifiers, .. } if *which == key && modifiers.shift && !modifiers.ctrl && !modifiers.alt && !modifiers.command && !modifiers.mac_cmd))
+            })
+        };
+        extend = if shifted(egui::Key::ArrowDown) {
+            Some(true)
+        } else if shifted(egui::Key::ArrowUp) {
+            Some(false)
+        } else {
+            None
+        };
+        all = ctx.input(|i| i.modifiers.command && i.key_pressed(egui::Key::A));
+    }
+    if let Some(down) = extend {
+        let from = app.queue.sel.cursor.or(app.queue.sel.anchor).unwrap_or(0);
+        let to = if down { (from + 1).min(n - 1) } else { from.saturating_sub(1) };
+        let anchor = app.queue.sel.anchor.unwrap_or(from);
+        app.queue.sel.rows = (anchor.min(to)..=anchor.max(to)).collect();
+        app.queue.sel.cursor = Some(to);
+        app.queue.sel.anchor = Some(anchor);
+    }
+    if all {
+        app.queue.sel.pick_all(n);
+    }
+    let mut acts = Vec::new();
+    egui::Area::new(egui::Id::unique(("queue-pick-bar", salt)))
+        .order(egui::Order::Foreground)
+        .pivot(Align2::CENTER_BOTTOM)
+        .fixed_pos(pos2(area.center().x, area.bottom() - 14.0))
+        .show(ctx, |ui| {
+            egui::Frame::new()
+                .fill(theme::menu_fill_solid())
+                .corner_radius(ui.visuals().menu_corner_radius)
+                .inner_margin(egui::Margin { left: 20, right: 10, top: 8, bottom: 8 })
+                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
+                .show(ui, |ui| {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        let picked = app.queue.sel.rows.len();
+                        let count = if picked == 0 { crate::tr!("ui-select-songs").to_owned() } else { crate::tr!("ui-selected-count", count = picked) };
+                        ui.label(egui::RichText::new(count).font(theme::semibold(14.0)).color(theme::text()));
+                        ui.add_space(6.0);
+                        if picked > 0 {
+                            // The picks in queue order, into a playlist of the listener's.
+                            if widgets::icon_button(ui, icon::LIST_PLUS, 16.0, crate::tr!("ui-add-playlist"), false).clicked() {
+                                acts.push(Action::AddToPlaylist(app.queue.sel.rows.iter().filter_map(|&i| app.queue.entries.get(i)).map(|e| e.track.clone()).collect()));
+                            }
+                            if widgets::icon_button(ui, icon::TRASH_2, 15.0, crate::tr!("ui-remove-queue"), false).clicked() {
+                                acts.push(Action::QueueRemoveMany(app.queue.sel.rows.iter().copied().collect()));
+                            }
+                        }
+                        if widgets::icon_button(ui, icon::LIST_CHECKS, 15.0, if picked == n { crate::tr!("ui-select-none") } else { crate::tr!("ui-select-all") }, false).clicked() {
+                            app.queue.sel.pick_all(n);
+                        }
+                        if widgets::icon_button(ui, icon::X, 16.0, crate::tr!("ui-done-selecting"), false).clicked() {
+                            app.queue.sel.clear();
+                        }
+                    });
+                });
+        });
+    // What the picks were for: with them gone, picking is done. Signed out, adding them to a
+    // playlist only asks to sign in, so they stay picked.
+    if !acts.is_empty() {
+        if app.logged_in || !matches!(acts[..], [Action::AddToPlaylist(_)]) {
+            app.queue.sel.clear();
+        }
+        app.actions.extend(acts);
+    }
 }
 
 // ------------------------------------------------------------------ toast

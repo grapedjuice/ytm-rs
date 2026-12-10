@@ -264,7 +264,7 @@ impl App {
             video_id: t.id.clone(),
         };
         let http = self.backend.http();
-        let due = dur >= Duration::from_secs(30) && pos >= (dur / 2).min(Duration::from_secs(240));
+        let due = scrobble_due(dur, pos, self.scrobble_percent);
         if self.scrobble.is_none_or(|(g, _)| g != self.generation) {
             // A play that starts past the mark (last session's song picked up, a long track
             // where it was left) was counted when it got there before.
@@ -741,5 +741,63 @@ mod tests {
         assert!(back_from_tray(true, &mut left));
         // Once only.
         assert!(!back_from_tray(true, &mut left));
+    }
+}
+
+/// The shares of a song Settings › Connections offers as the scrobble threshold, and the
+/// one used until another is picked. Listed widest first, because the row lays them out
+/// right to left and the smallest should read first.
+pub(super) const SCROBBLE_PERCENTS: [u32; 4] = [100, 75, 50, 25];
+pub(super) const DEFAULT_SCROBBLE_PERCENT: u32 = 50;
+/// Where that pick is kept in `app.ron`.
+pub(super) const SCROBBLE_PERCENT: &str = "scrobble_percent";
+
+/// How much of a song has to play before it counts as heard: the share picked in Settings ›
+/// Connections, and for a long track the four minutes Last.fm's own rule stops at, so
+/// twenty minutes of ambient doesn't have to be sat through to count. Songs shorter than
+/// thirty seconds never count, as before.
+pub(super) fn scrobble_due(dur: Duration, pos: Duration, percent: u32) -> bool {
+    if dur < Duration::from_secs(30) {
+        return false;
+    }
+    let mark = dur.mul_f64(f64::from(percent.min(100)) / 100.0);
+    let mark = if percent <= 50 { mark.min(Duration::from_secs(240)) } else { mark };
+    pos >= mark
+}
+
+#[cfg(test)]
+mod scrobble_due_tests {
+    use super::scrobble_due;
+    use std::time::Duration;
+
+    fn secs(s: u64) -> Duration {
+        Duration::from_secs(s)
+    }
+
+    #[test]
+    fn half_of_a_song_counts_and_four_minutes_is_enough_of_a_long_one() {
+        assert!(!scrobble_due(secs(200), secs(99), 50));
+        assert!(scrobble_due(secs(200), secs(100), 50));
+        // Half of twenty minutes is ten, but Last.fm's rule stops at four.
+        assert!(!scrobble_due(secs(1200), secs(239), 50));
+        assert!(scrobble_due(secs(1200), secs(240), 50));
+    }
+
+    #[test]
+    fn the_share_is_the_one_in_settings() {
+        assert!(!scrobble_due(secs(200), secs(49), 25));
+        assert!(scrobble_due(secs(200), secs(50), 25));
+        assert!(!scrobble_due(secs(200), secs(149), 75));
+        assert!(scrobble_due(secs(200), secs(150), 75));
+        // All of it, and the four-minute stop doesn't cut that short.
+        assert!(!scrobble_due(secs(1200), secs(1199), 100));
+        assert!(scrobble_due(secs(1200), secs(1200), 100));
+    }
+
+    #[test]
+    fn a_song_too_short_to_scrobble_never_counts() {
+        assert!(!scrobble_due(secs(29), secs(29), 50));
+        assert!(!scrobble_due(Duration::ZERO, Duration::ZERO, 50));
+        assert!(scrobble_due(secs(30), secs(15), 50));
     }
 }

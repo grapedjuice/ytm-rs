@@ -500,6 +500,8 @@ pub struct App {
     /// The play generation Last.fm and ListenBrainz last heard about, and whether it was
     /// scrobbled.
     scrobble: Option<(u64, bool)>,
+    /// How much of a song Settings › Connections makes them hear before a play counts.
+    scrobble_percent: u32,
     /// Last session's song, restored paused: Play starts it from here.
     resume_at: Option<Duration>,
     /// That song came from another device's queue, so playing it here is a new play.
@@ -1160,6 +1162,11 @@ impl App {
             lastfm_busy: Default::default(),
             lastfm_result: Default::default(),
             scrobble: None,
+            // Only the shares Settings offers count: anything else in `app.ron` is stale.
+            scrobble_percent: get(integrations::SCROBBLE_PERCENT)
+                .and_then(|v| v.parse::<u32>().ok())
+                .filter(|p| integrations::SCROBBLE_PERCENTS.contains(p))
+                .unwrap_or(integrations::DEFAULT_SCROBBLE_PERCENT),
             resume_at: None,
             resume_counts: false,
             resume_as_song: false,
@@ -2794,6 +2801,7 @@ impl eframe::App for App {
         storage.set_string("pause_fade", b(self.pause_fade));
         storage.set_string("skip_silence", b(self.skip_silence));
         storage.set_string("pick_up_queue", b(self.pick_up_queue));
+        storage.set_string(integrations::SCROBBLE_PERCENT, self.scrobble_percent.to_string());
         storage.set_string("resume_on_open", b(self.resume_on_open));
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));

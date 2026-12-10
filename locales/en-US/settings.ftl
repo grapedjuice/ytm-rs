@@ -386,6 +386,12 @@ settings-listenbrainz-connected = Sending what you play to { $name }'s profile.
 # When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
 settings-listenbrainz-connected-server = Sending what you play to { $name }'s profile on { $server }.
 settings-listenbrainz-desc = Send what you play to your ListenBrainz profile.
+# Settings › Connections, under Last.fm and ListenBrainz: how much of a song has to play
+# before it is scrobbled there. The choices are shares of the song.
+settings-scrobble-after = Scrobble after
+settings-scrobble-after-desc = How much of a song has to play before it counts. Last.fm's own rule is half, or four minutes of a longer track.
+# One of the shares offered for that, such as "50%" or "100%".
+settings-scrobble-percent = { $percent }%
 settings-user-token = User token
 settings-listenbrainz-token-hint = Paste your ListenBrainz user token
 settings-listenbrainz-token-link = Get your token on listenbrainz.org

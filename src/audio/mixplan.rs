@@ -122,6 +122,10 @@ pub struct Tail {
     pub again: f64,
 }
 
+/// The fewest lines a vamp runs to: a last line sung twice is the song's ending, not an
+/// outro that may play under the next song; three times, it's a vamp.
+const MIN_VAMP_LINES: usize = 3;
+
 /// The longest run of lines at the very end that repeats every 1 to 8 lines (one odd line
 /// allowed), sung at least twice. Lyrics only: a looping instrumental outro isn't found.
 pub fn repeated_tail(lines: &[Sung]) -> Option<Tail> {
@@ -149,7 +153,7 @@ pub fn repeated_tail(lines: &[Sung]) -> Option<Tail> {
             }
         }
         let len = n - first + p;
-        if first >= p && n - first >= p && len > best.as_ref().map_or(0, |b| b.0) {
+        if first >= p && n - first >= p && len >= MIN_VAMP_LINES && len > best.as_ref().map_or(0, |b| b.0) {
             best = Some((len, Tail { start: ls[first - p].0, again: ls[first].0 }));
         }
     }
@@ -501,5 +505,15 @@ mod tests {
         assert!(plan(&a, &b, 0.15, false).unwrap_err().contains("no room"));
         let m = plan(&a, &b, 0.15, true).unwrap();
         assert_eq!((m.pick.a_bar, m.pick.bars, m.pick.volume), (97, 4, Volume::Fade));
+    }
+
+    #[test]
+    fn a_last_line_sung_twice_is_an_ending_not_a_vamp() {
+        // As a song ends: a four-line part twice, then its last line twice. The last line
+        // isn't a vamp to mix under the next song: the song finishes it.
+        let words = ["watch me dont touch me", "love me dont hurt me", "watch me dont touch me", "spell it accendio"];
+        let mut ls: Vec<Sung> = words.iter().chain(&words).enumerate().map(|(i, t)| Sung { begin: i as f64 * 2.0, end: i as f64 * 2.0 + 1.5, text: (*t).into() }).collect();
+        ls.extend([16.0, 23.0].map(|b| Sung { begin: b, end: b + 2.2, text: "at my fingertips accendio".into() }));
+        assert_eq!(repeated_tail(&ls), None);
     }
 }

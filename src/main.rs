@@ -306,7 +306,7 @@ fn main() -> eframe::Result {
             // Settings… (⌘,), Close (⌘W), Quit and the Dock icon (see `macos`).
             #[cfg(target_os = "macos")]
             macos::install(wake);
-            let media = media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake);
+            let media = Some(media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake));
 
             if let Some(rs) = &cc.wgpu_render_state {
                 let info = rs.adapter.get_info();

@@ -217,8 +217,14 @@ pub struct Transfer {
     pub account: Mutex<Account>,
     pub resumable: Mutex<Option<Resumable>>,
     pub lookup: Mutex<Option<Lookup>>,
-    /// Playlists kept in sync with Spotify.
-    pub links: Mutex<Vec<sync::Link>>,
+    /// Playlists kept in sync with Spotify, and each as its row shows it.
+    links: Mutex<Vec<sync::Link>>,
+    rows: Mutex<Vec<sync::Row>>,
+    /// When they're checked without being asked ([`sync::Auto`]), and whether that's started.
+    auto: std::sync::atomic::AtomicU8,
+    scheduled: AtomicBool,
+    /// What checks have to tell the user, for the next frame to show.
+    notices: Mutex<Vec<String>>,
     /// The one being checked now (its Spotify key).
     checking: Mutex<Option<String>>,
     /// Spotify sign-in window open.
@@ -264,6 +270,10 @@ impl Transfer {
             lookup: Mutex::new(None),
             resumable: Mutex::new(None),
             links: Mutex::new(Vec::new()),
+            rows: Mutex::new(Vec::new()),
+            auto: Default::default(),
+            scheduled: AtomicBool::new(false),
+            notices: Mutex::new(Vec::new()),
             checking: Mutex::new(None),
             signing_in: AtomicBool::new(false),
             account_gen: Default::default(),
@@ -274,7 +284,8 @@ impl Transfer {
             wake,
         });
         *this.resumable.lock().unwrap() = this.find_resumable();
-        *this.links.lock().unwrap() = this.load_links();
+        let links = this.load_links();
+        *this.links.lock().unwrap() = links;
         this
     }
 
@@ -311,6 +322,7 @@ impl Transfer {
                     *self.account.lock().unwrap() = Account::Failed(crate::tr!("transfer-error-save-sign-in", error = e.to_string()));
                     return;
                 }
+                self.spotify_signed_in();
                 self.load_account(rt);
             }
             None => {

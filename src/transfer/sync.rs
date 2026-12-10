@@ -9,6 +9,7 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
@@ -20,6 +21,67 @@ use crate::ytm;
 use crate::ytmapi::Api;
 
 const LINK_VERSION: u32 = 1;
+const HOUR: u64 = 3600;
+
+/// When synced playlists are checked without being asked.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Auto {
+    Off,
+    /// Once each time the app starts.
+    Start,
+    /// At the start, then every six hours while the app stays open.
+    Hours,
+}
+
+impl Auto {
+    pub const ALL: [Auto; 3] = [Auto::Off, Auto::Start, Auto::Hours];
+
+    fn key(self) -> &'static str {
+        match self {
+            Auto::Off => "off",
+            Auto::Start => "start",
+            Auto::Hours => "6h",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Auto::Off => crate::tr!("sync-auto-off"),
+            Auto::Start => crate::tr!("sync-auto-start"),
+            Auto::Hours => crate::tr!("sync-auto-hours"),
+        }
+    }
+}
+
+/// Why a link's checks fail, when it's for the user to put right.
+#[derive(Clone, Copy, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Problem {
+    /// The Spotify sign-in is gone or expired, and this playlist needs one.
+    SpotifySignIn,
+    /// Spotify no longer has the playlist, or it was made private.
+    Unreadable,
+    /// The YouTube Music playlist was deleted.
+    PlaylistGone,
+}
+
+/// A link as its row shows it, without its songs.
+#[derive(Clone)]
+pub struct Row {
+    pub key: String,
+    pub name: String,
+    pub art: Option<String>,
+    pub liked: bool,
+    /// The playlist to open (its newest part), when it goes to one.
+    pub playlist: Option<String>,
+    pub account: (String, String),
+    pub songs: usize,
+    pub to_review: usize,
+    pub last_checked: Option<u64>,
+    pub last_added: usize,
+    pub problem: Option<Problem>,
+    /// Shown once checks have failed three times running.
+    pub error: Option<String>,
+}
 
 /// Where a link's songs go.
 #[derive(Clone, PartialEq, Debug, serde::Serialize, serde::Deserialize)]
@@ -62,6 +124,14 @@ pub struct Link {
     /// Why the last check failed.
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default)]
+    pub problem: Option<Problem>,
+    /// Checks failed in a row.
+    #[serde(default)]
+    failures: u32,
+    /// When a check last ran, whether or not it worked (Unix seconds).
+    #[serde(default)]
+    last_tried: Option<u64>,
 }
 
 impl Link {
@@ -81,6 +151,71 @@ impl Link {
             LinkDest::Liked => None,
         }
     }
+
+    fn row(&self) -> Row {
+        Row {
+            key: self.key.clone(),
+            name: self.name.clone(),
+            art: self.art.clone(),
+            liked: self.dest == LinkDest::Liked,
+            playlist: self.playlist().map(str::to_owned),
+            account: self.account.clone(),
+            songs: self.songs.len(),
+            to_review: self.to_review(),
+            last_checked: self.last_checked,
+            last_added: self.last_added,
+            problem: self.problem,
+            error: self.error.clone().filter(|_| self.failures >= 3),
+        }
+    }
+
+    /// Whether a check is due without being asked for. A check that failed is tried
+    /// again after an hour, then six, then once a day; one that needs the user (the
+    /// playlist is gone on either side) waits for them.
+    fn due(&self, auto: Auto, now: u64, started: u64) -> bool {
+        if auto == Auto::Off || matches!(self.problem, Some(Problem::Unreadable | Problem::PlaylistGone)) {
+            return false;
+        }
+        let last = self.last_tried.or(self.last_checked).unwrap_or(0);
+        match (self.failures, auto) {
+            (0, Auto::Start) => last < started,
+            (0, _) => now >= last + 6 * HOUR,
+            (1, _) => now >= last + HOUR,
+            (2, _) => now >= last + 6 * HOUR,
+            _ => now >= last + 24 * HOUR,
+        }
+    }
+}
+
+/// What a failed check says about the link, if it's for the user to put right.
+fn problem(e: &anyhow::Error) -> Option<Problem> {
+    e.chain().find_map(|c| {
+        if c.is::<spotify::SignedOut>() {
+            Some(Problem::SpotifySignIn)
+        } else if c.is::<spotify::NotFound>() {
+            Some(Problem::Unreadable)
+        } else if c.is::<PlaylistGone>() {
+            Some(Problem::PlaylistGone)
+        } else {
+            None
+        }
+    })
+}
+
+/// The YouTube Music playlist a link adds to is no longer there.
+#[derive(Debug)]
+struct PlaylistGone;
+
+impl std::fmt::Display for PlaylistGone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::tr!("sync-playlist-gone"))
+    }
+}
+
+impl std::error::Error for PlaylistGone {}
+
+fn not_found(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<crate::ytmapi::ApiError>().is_some_and(|a| a.status == 404))
 }
 
 fn now() -> u64 {
@@ -130,7 +265,41 @@ impl Transfer {
             .filter(|l| l.version == LINK_VERSION)
             .collect();
         links.sort_by_key(|l| l.name.to_lowercase());
+        *self.rows.lock().unwrap() = links.iter().map(Link::row).collect();
+        let auto = std::fs::read_to_string(self.dir().join("sync")).ok();
+        let auto = Auto::ALL.into_iter().find(|a| Some(a.key()) == auto.as_deref().map(str::trim)).unwrap_or(Auto::Hours);
+        self.auto.store(auto as u8, Ordering::Relaxed);
         links
+    }
+
+    pub fn auto(&self) -> Auto {
+        Auto::ALL[self.auto.load(Ordering::Relaxed) as usize % 3]
+    }
+
+    pub fn set_auto(&self, auto: Auto) {
+        self.auto.store(auto as u8, Ordering::Relaxed);
+        let write = std::fs::create_dir_all(self.dir()).and_then(|()| std::fs::write(self.dir().join("sync"), auto.key()));
+        if let Err(e) = write {
+            log::warn!("couldn't save how often synced playlists are checked: {e}");
+        }
+    }
+
+    /// The links as their rows show them.
+    pub fn rows(&self) -> Vec<Row> {
+        self.rows.lock().unwrap().clone()
+    }
+
+    /// The first link of this account's that needs the user: songs to review, or a
+    /// problem only they can put right.
+    pub fn needs_you(&self, api: &Api) -> Option<Row> {
+        let scope = Self::scope(api)?;
+        self.rows.lock().unwrap().iter().find(|r| r.account == scope && (r.to_review > 0 || r.problem.is_some())).cloned()
+    }
+
+    /// "Added 4 songs to Road Trip", from checks that ran on their own; and why a check
+    /// that was asked for failed.
+    pub fn take_notices(&self) -> Vec<String> {
+        std::mem::take(&mut self.notices.lock().unwrap())
     }
 
     /// Keep `link` (in place of the one for the same Spotify playlist) and write it.
@@ -154,6 +323,7 @@ impl Transfer {
                 links.sort_by_key(|l| l.name.to_lowercase());
             }
         }
+        *self.rows.lock().unwrap() = links.iter().map(Link::row).collect();
     }
 
     pub fn link(&self, key: &str) -> Option<Link> {
@@ -169,6 +339,16 @@ impl Transfer {
     pub fn unlink(&self, key: &str) {
         let _ = std::fs::remove_file(self.links_dir().join(format!("{key}.json")));
         self.links.lock().unwrap().retain(|l| l.key != key);
+        self.rows.lock().unwrap().retain(|r| r.key != key);
+    }
+
+    /// Signed in to Spotify again: the links that were waiting for it are due at once.
+    pub(super) fn spotify_signed_in(&self) {
+        let waiting: Vec<Link> = self.links.lock().unwrap().iter().filter(|l| l.problem == Some(Problem::SpotifySignIn)).cloned().collect();
+        for mut link in waiting {
+            (link.problem, link.error, link.failures, link.last_tried) = (None, None, 0, None);
+            self.put_link(link);
+        }
     }
 
     /// Which sign-in and channel a link made now would belong to.
@@ -178,8 +358,13 @@ impl Transfer {
     }
 
     /// The link is for the account signed in now.
-    pub fn own_link(&self, link: &Link, api: &Api) -> bool {
+    fn own_link(&self, link: &Link, api: &Api) -> bool {
         Self::scope(api).is_some_and(|s| s == link.account)
+    }
+
+    /// The row's link is for the account signed in now.
+    pub fn own(row: &Row, api: &Api) -> bool {
+        Self::scope(api).is_some_and(|s| s == row.account)
     }
 
     /// Take a link made with another sign-in over to this one (the same account signed
@@ -187,7 +372,7 @@ impl Transfer {
     pub fn adopt_link(&self, key: &str, api: &Api) {
         if let (Some(mut link), Some(scope)) = (self.link(key), Self::scope(api)) {
             link.account = scope;
-            link.error = None;
+            (link.problem, link.error, link.failures) = (None, None, 0);
             self.put_link(link);
         }
     }
@@ -201,7 +386,7 @@ impl Transfer {
                 Dest::Liked => LinkDest::Liked,
             };
             let songs = j.tracks.iter().zip(&j.results).map(|(t, r)| LinkSong { track: t.clone(), result: r.clone(), added: r.track().map(|t| t.id.clone()) }).collect();
-            Link { version: LINK_VERSION, key: j.source.key().to_owned(), name: j.name.clone(), art: j.art.clone(), dest, account, songs, last_checked: Some(now()), last_added: 0, error: None }
+            Link { version: LINK_VERSION, key: j.source.key().to_owned(), name: j.name.clone(), art: j.art.clone(), dest, account, songs, last_checked: Some(now()), last_added: 0, error: None, problem: None, failures: 0, last_tried: None }
         });
         self.put_link(link);
     }
@@ -227,6 +412,14 @@ impl Transfer {
     /// Read the Spotify playlist again and add what's new. Runs on its own, beside
     /// whatever is playing; the link's row shows how it went.
     pub fn check_link(self: &Arc<Self>, rt: &crate::backend::Backend, key: &str) {
+        let (this, api, key) = (self.clone(), rt.api(), key.to_owned());
+        rt.spawn(async move { this.run_check(&api, &key, false).await });
+    }
+
+    /// One check, and what it leaves on the link. `asked`: the user pressed Check now;
+    /// otherwise it's the schedule's, which says what it added and keeps quiet about a
+    /// failure until it has failed three times.
+    async fn run_check(&self, api: &Api, key: &str, scheduled: bool) {
         if self.running() {
             return;
         }
@@ -238,23 +431,64 @@ impl Transfer {
             }
             *checking = Some(key.to_owned());
         }
-        let (this, api, key) = (self.clone(), rt.api(), key.to_owned());
-        rt.spawn(async move {
-            let res = this.check(&api, &key).await;
-            if let Some(mut link) = this.link(&key) {
-                match res {
-                    Ok(()) => link.error = None,
-                    Err(e) => {
-                        log::warn!("spotify sync: {e:#}");
-                        link.error = Some(e.to_string());
+        self.wake();
+        let res = self.check(api, key).await;
+        if let Some(mut link) = self.link(key) {
+            link.last_tried = Some(now());
+            match res {
+                Ok(()) => {
+                    (link.problem, link.error, link.failures) = (None, None, 0);
+                    if scheduled && link.last_added > 0 {
+                        let to = match &link.dest {
+                            LinkDest::Playlists { title, .. } => title.clone(),
+                            LinkDest::Liked => crate::tr!("transfer-liked-songs").to_owned(),
+                        };
+                        self.notices.lock().unwrap().push(crate::tr!("sync-notice", count = link.last_added, name = to.as_str()));
                     }
                 }
-                this.put_link(link);
+                Err(e) => {
+                    log::warn!("spotify sync: {e:#}");
+                    link.problem = problem(&e);
+                    link.failures += 1;
+                    link.error = Some(e.to_string());
+                    if !scheduled && link.problem.is_none() {
+                        self.notices.lock().unwrap().push(e.to_string());
+                    }
+                }
             }
-            *this.checking.lock().unwrap() = None;
-            this.wake();
-        });
+            self.put_link(link);
+        }
+        *self.checking.lock().unwrap() = None;
         self.wake();
+    }
+
+    /// Start checking the links on their own (see [`Auto`]). Once; the first check waits
+    /// a minute so it doesn't compete with the app starting up.
+    pub fn ensure_schedule(self: &Arc<Self>, rt: &crate::backend::Backend) {
+        if self.scheduled.swap(true, Ordering::Relaxed) {
+            return;
+        }
+        let (this, api, started) = (self.clone(), rt.api(), now());
+        // Dev hook: YTM_SYNC_AFTER=<secs> is the wait before the first check.
+        let first = std::env::var("YTM_SYNC_AFTER").ok().and_then(|s| s.parse().ok()).unwrap_or(60);
+        rt.spawn(async move {
+            tokio::time::sleep(std::time::Duration::from_secs(first)).await;
+            loop {
+                let due = {
+                    let (auto, at) = (this.auto(), now());
+                    let links = this.links.lock().unwrap();
+                    links.iter().find(|l| this.own_link(l, &api) && l.due(auto, at, started)).map(|l| l.key.clone())
+                };
+                match due.filter(|_| !this.running()) {
+                    Some(key) => {
+                        this.run_check(&api, &key, true).await;
+                        // Not one straight after another.
+                        tokio::time::sleep(std::time::Duration::from_secs(5 + now() % 7)).await;
+                    }
+                    None => tokio::time::sleep(std::time::Duration::from_secs(60)).await,
+                }
+            }
+        });
     }
 
     async fn check(&self, api: &Api, key: &str) -> Result<()> {
@@ -263,7 +497,9 @@ impl Transfer {
         anyhow::ensure!(self.own_link(&link, api), crate::tr!("sync-error-other-account"));
         let source = link.source();
         let cookie = self.cookie();
-        anyhow::ensure!(cookie.is_some() || source != Source::Liked, crate::tr!("transfer-error-liked-signed-out"));
+        if cookie.is_none() && source == Source::Liked {
+            return Err(anyhow::Error::new(spotify::SignedOut));
+        }
         let client = spotify::Client::connect(cookie.as_deref(), &self.data_dir).await?;
         let playlist = match &source {
             Source::Playlist(id) => client.playlist(id, |_, _| {}).await?,
@@ -328,8 +564,10 @@ impl Transfer {
                     let mut room = (PLAYLIST_MAX * parts.len()).saturating_sub(have.len() - ids.len());
                     for batch in ids.chunks(200) {
                         let (fits, over) = batch.split_at(room.min(batch.len()));
-                        if let (false, Some(part)) = (fits.is_empty(), parts.last()) {
-                            retry(|| ytm::add_videos(api, part, fits, ytm::Duplicates::Skip)).await.context(crate::tr!("transfer-error-add"))?;
+                        if let (false, Some(part)) = (fits.is_empty(), parts.last())
+                            && let Err(e) = retry(|| ytm::add_videos(api, part, fits, ytm::Duplicates::Skip)).await
+                        {
+                            return Err(if not_found(&e) { anyhow::Error::new(PlaylistGone) } else { e.context(crate::tr!("transfer-error-add")) });
                         }
                         room -= fits.len();
                         if !over.is_empty() {
@@ -422,9 +660,60 @@ mod tests {
         assert!(songs[2].result == Search::Pending, "a second copy added on Spotify is new");
     }
 
+    fn link() -> Link {
+        Link { version: LINK_VERSION, key: "k".into(), name: "n".into(), art: None, dest: LinkDest::Liked, account: Default::default(), songs: Vec::new(), last_checked: None, last_added: 0, error: None, problem: None, failures: 0, last_tried: None }
+    }
+
+    #[test]
+    fn a_check_is_due_by_the_setting_and_backs_off_after_failures() {
+        let (started, now) = (1_000_000, 1_000_000 + 100);
+        let mut l = link();
+        l.last_checked = Some(started - 10);
+        assert!(!l.due(Auto::Off, now, started));
+        assert!(l.due(Auto::Start, now, started), "not checked since the app started");
+        assert!(!l.due(Auto::Hours, now, started), "checked less than six hours ago");
+        assert!(l.due(Auto::Hours, started - 10 + 6 * HOUR, started));
+        l.last_tried = Some(now);
+        assert!(!l.due(Auto::Start, now + 30 * HOUR, started), "once a run");
+
+        l.failures = 1;
+        assert!(!l.due(Auto::Hours, now + HOUR - 1, started));
+        assert!(l.due(Auto::Start, now + HOUR, started), "a failed check is tried again");
+        l.failures = 2;
+        assert!(!l.due(Auto::Hours, now + HOUR, started) && l.due(Auto::Hours, now + 6 * HOUR, started));
+        l.failures = 7;
+        assert!(!l.due(Auto::Hours, now + 6 * HOUR, started) && l.due(Auto::Hours, now + 24 * HOUR, started));
+        assert!(!l.due(Auto::Off, now + 24 * HOUR, started));
+    }
+
+    #[test]
+    fn a_playlist_gone_on_either_side_waits_for_the_user() {
+        let mut l = link();
+        for p in [Problem::Unreadable, Problem::PlaylistGone] {
+            l.problem = Some(p);
+            assert!(!l.due(Auto::Hours, u64::MAX / 2, 0));
+        }
+        l.problem = Some(Problem::SpotifySignIn);
+        assert!(l.due(Auto::Hours, u64::MAX / 2, 0), "tried again in case they signed in");
+        assert_eq!(problem(&anyhow::Error::new(spotify::SignedOut).context("reading")), Some(Problem::SpotifySignIn));
+        assert_eq!(problem(&anyhow::Error::new(spotify::NotFound)), Some(Problem::Unreadable));
+        assert_eq!(problem(&anyhow::anyhow!("no connection")), None);
+    }
+
+    #[test]
+    fn an_error_shows_on_the_row_after_three_failures() {
+        let mut l = link();
+        l.error = Some("no connection".into());
+        l.failures = 2;
+        assert!(l.row().error.is_none());
+        l.failures = 3;
+        assert_eq!(l.row().error.as_deref(), Some("no connection"));
+    }
+
     #[test]
     fn to_review_counts_only_doubtful_songs_not_added() {
-        let mut link = Link { version: LINK_VERSION, key: "k".into(), name: "n".into(), art: None, dest: LinkDest::Liked, account: Default::default(), songs: vec![added("One", None, "a")], last_checked: None, last_added: 0, error: None };
+        let mut link = link();
+        link.songs.push(added("One", None, "a"));
         link.songs.push(LinkSong { track: track("Two", None), result: Search::Unsure(YtTrack::default()), added: None });
         link.songs.push(LinkSong { track: track("Three", None), result: Search::Missing, added: None });
         assert_eq!(link.to_review(), 1);

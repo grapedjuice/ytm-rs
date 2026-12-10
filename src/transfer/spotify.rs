@@ -289,7 +289,7 @@ impl Client {
         let body = self.query("fetchPlaylist", variables).await?;
         let playlist = &body["data"]["playlistV2"];
         if playlist.is_null() || playlist["__typename"] == "NotFound" {
-            bail!(crate::tr!("transfer-error-playlist-not-found"));
+            return Err(anyhow::Error::new(NotFound));
         }
         Ok(playlist.clone())
     }
@@ -481,6 +481,18 @@ impl std::fmt::Display for SignedOut {
 }
 
 impl std::error::Error for SignedOut {}
+
+/// Spotify has no such playlist, or it's private and this isn't its owner.
+#[derive(Debug)]
+pub struct NotFound;
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(crate::tr!("transfer-error-playlist-not-found"))
+    }
+}
+
+impl std::error::Error for NotFound {}
 
 /// Spotify's clock, as the web player reads it: the code is refused once this computer's
 /// clock is a minute or so off. Falls back to this computer's clock.

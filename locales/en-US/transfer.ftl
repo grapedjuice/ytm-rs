@@ -208,3 +208,16 @@ sync-to-review = { $count ->
 }
 sync-nothing-to-review = No songs are waiting for a review
 sync-error-other-account = This playlist was synced with another YouTube Music sign-in
+sync-paused-sign-in = Paused · sign in to Spotify again
+sync-unreadable = Can't be read: the Spotify playlist was deleted or made private
+sync-playlist-gone = The YouTube Music playlist was deleted
+sync-needs-you = Needs a look
+sync-notice = { $count ->
+    [one] Added 1 song to { $name }
+   *[other] Added { $count } songs to { $name }
+}
+sync-auto = Check synced playlists
+sync-auto-desc = Looks for new songs on Spotify while the app is open.
+sync-auto-off = Off
+sync-auto-start = When the app starts
+sync-auto-hours = Every 6 hours

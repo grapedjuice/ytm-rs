@@ -12,8 +12,8 @@ use super::{Action, App, LibTab, Page};
 use crate::model::{Target, Thumb, Track as YtTrack};
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track};
-use crate::transfer::sync::LinkDest;
-use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, is_likes};
+use crate::transfer::sync::{Auto, Problem};
+use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, Transfer, is_likes};
 
 /// Spotify's green, for its badge.
 const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
@@ -491,7 +491,7 @@ fn checked_ago(at: Option<u64>) -> String {
 /// The playlists kept in sync with Spotify: how each stands, and what can be done with it.
 fn synced(app: &mut App, ui: &mut Ui) {
     let xfer = app.transfer.clone();
-    let links = xfer.links.lock().unwrap().clone();
+    let links = xfer.rows();
     if links.is_empty() {
         return;
     }
@@ -502,15 +502,16 @@ fn synced(app: &mut App, ui: &mut Ui) {
         ui.label(RichText::new(crate::tr!("sync-title").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
         ui.add_space(6.0);
         for link in &links {
-            let own = xfer.own_link(link, &api);
+            let own = Transfer::own(link, &api);
             let busy = checking.as_deref() == Some(link.key.as_str());
-            let to_review = link.to_review();
+            let to_review = link.to_review;
+            let gone = matches!(link.problem, Some(Problem::Unreadable | Problem::PlaylistGone));
             let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
             if row.hovered() {
                 ui.painter().rect_filled(rect.expand2(vec2(6.0, 0.0)), theme::corner(12.0), theme::glass(0.035));
             }
             let img = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 22.0), vec2(44.0, 44.0));
-            if link.source() == Source::Liked {
+            if link.key == Source::Liked.key() {
                 ui.painter().rect_filled(img, theme::corner(8.0), Color32::from_rgb(80, 56, 200));
                 widgets::heart(ui, img.center(), 20.0, 1.0, Color32::WHITE, Color32::WHITE);
             } else {
@@ -526,10 +527,10 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 if own && widgets::menu_action(ui, Some(icon::REPEAT), crate::tr!("sync-check-now")) {
                     act = Some(LinkAct::Check);
                 }
-                if link.playlist().is_some() && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("sync-open-playlist")) {
+                if link.playlist.is_some() && link.problem != Some(Problem::PlaylistGone) && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("sync-open-playlist")) {
                     act = Some(LinkAct::Open);
                 }
-                if link.dest == LinkDest::Liked && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("transfer-open-liked")) {
+                if link.liked && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("transfer-open-liked")) {
                     act = Some(LinkAct::Open);
                 }
                 widgets::menu_divider(ui);
@@ -541,6 +542,10 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 None
             } else if !own {
                 Some((crate::tr!("sync-use-sign-in"), LinkAct::Adopt, false))
+            } else if gone {
+                Some((crate::tr!("sync-stop"), LinkAct::Stop, false))
+            } else if link.problem == Some(Problem::SpotifySignIn) {
+                Some((crate::tr!("transfer-sign-in-spotify"), LinkAct::SignIn, true))
             } else if to_review > 0 {
                 Some((crate::tr!("sync-review"), LinkAct::Review, true))
             } else {
@@ -569,13 +574,19 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 (crate::tr!("sync-checking").to_owned(), theme::text_dim())
             } else if !own {
                 (crate::tr!("sync-other-sign-in").to_owned(), WARN)
+            } else if let Some(p) = link.problem {
+                match p {
+                    Problem::SpotifySignIn => (crate::tr!("sync-paused-sign-in").to_owned(), WARN),
+                    Problem::Unreadable => (crate::tr!("sync-unreadable").to_owned(), theme::RED),
+                    Problem::PlaylistGone => (crate::tr!("sync-playlist-gone").to_owned(), theme::RED),
+                }
             } else if let Some(e) = &link.error {
                 (e.clone(), theme::RED)
             } else if to_review > 0 {
                 (crate::tr!("sync-to-review", count = to_review), WARN)
             } else {
                 let state = if link.last_added > 0 { crate::tr!("sync-added", count = link.last_added) } else { crate::tr!("sync-up-to-date").to_owned() };
-                (format!("{state} · {} · {}", checked_ago(link.last_checked), numbered(crate::tr!("nav-songs"), link.songs.len())), theme::text_dim())
+                (format!("{state} · {} · {}", checked_ago(link.last_checked), numbered(crate::tr!("nav-songs"), link.songs)), theme::text_dim())
             };
             text_at(ui, pos2(x, rect.center().y + 2.0), &status, theme::regular(13.0), color, tw);
 
@@ -589,8 +600,9 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 }
                 Some(LinkAct::Adopt) => xfer.adopt_link(&link.key, &api),
                 Some(LinkAct::Stop) => xfer.unlink(&link.key),
-                Some(LinkAct::Open) => match link.playlist() {
-                    Some(id) => app.actions.push(Action::Open(Target::Playlist(id.to_owned()))),
+                Some(LinkAct::SignIn) => app.start_spotify_sign_in(ui.ctx()),
+                Some(LinkAct::Open) => match &link.playlist {
+                    Some(id) => app.actions.push(Action::Open(Target::Playlist(id.clone()))),
                     None => app.actions.push(Action::Go(Page::Library(LibTab::Songs))),
                 },
                 None => {}
@@ -611,6 +623,7 @@ enum LinkAct {
     Adopt,
     Stop,
     Open,
+    SignIn,
 }
 
 fn toggle_source(selection: &mut Vec<Source>, source: &Source) {
@@ -1812,6 +1825,21 @@ pub fn settings_section(app: &mut App, ui: &mut Ui) {
         open = pill(&mut child, crate::tr!("settings-open"), None, true).clicked();
         super::pages::divider(ui);
         spotify_account_row(app, ui, &account, false);
+        super::pages::divider(ui);
+        let title = crate::tr!("sync-auto");
+        setting_row(ui, title, Some(crate::tr!("sync-auto-desc")), |ui| {
+            let auto = xfer.auto();
+            let btn = super::pages::dropdown_button(ui, auto.label(), 190.0, title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 190.0);
+                for choice in Auto::ALL {
+                    if super::pages::option_row(ui, choice.label(), choice == auto).clicked() {
+                        xfer.set_auto(choice);
+                        ui.close();
+                    }
+                }
+            });
+        });
     });
     if open {
         app.actions.push(Action::Go(Page::Transfer));
@@ -1822,7 +1850,8 @@ pub fn settings_section(app: &mut App, ui: &mut Ui) {
 /// a few seconds after it finishes (the summary stays on the transfer page).
 pub fn sidebar_visible(app: &App, now: f64) -> bool {
     match app.transfer.job.lock().unwrap().as_ref().map(|j| &j.phase) {
-        None => false,
+        // No transfer: a synced playlist that needs a look.
+        None => app.page != Page::Transfer && app.transfer.needs_you(&app.backend.api()).is_some(),
         Some(Phase::Done) => app.xfer.done_at.is_none_or(|t| now - t < DONE_LINGER),
         Some(_) => true,
     }
@@ -1833,9 +1862,16 @@ const DONE_LINGER: f64 = 6.0;
 
 /// The card above Settings in the sidebar while a transfer runs, waits or just finished.
 pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon_x: f32) {
+    let synced = app.transfer.needs_you(&app.backend.api());
     let (frac, status, needs_review) = {
         let guard = app.transfer.job.lock().unwrap();
-        let Some(job) = guard.as_ref() else { return };
+        let Some(job) = guard.as_ref() else {
+            drop(guard);
+            if let Some(row) = synced {
+                synced_card(app, ui, &row, collapsed, fade, icon_x);
+            }
+            return;
+        };
         let (frac, status) = match &job.phase {
             Phase::Reading => (0.0, crate::tr!("transfer-reading").to_owned()),
             Phase::Searching => {
@@ -1880,8 +1916,38 @@ pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon
     }
 }
 
+/// The sidebar card for a synced playlist that needs the user: songs to review, or a
+/// problem only they can put right.
+fn synced_card(app: &mut App, ui: &mut Ui, row: &crate::transfer::sync::Row, collapsed: bool, fade: f32, icon_x: f32) {
+    let status = if row.to_review > 0 { crate::tr!("sync-to-review", count = row.to_review) } else { crate::tr!("sync-needs-you").to_owned() };
+    ui.add_space(6.0);
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+    let mut resp = named(resp, &row.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    if collapsed {
+        resp = resp.on_hover_text(format!("{} · {status}", row.name));
+    }
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(0.06 + 0.04 * h));
+    ui.painter().rect_stroke(rect, theme::corner(12.0), egui::Stroke::new(1.0, theme::glass(0.10)), egui::StrokeKind::Inside);
+    badge(ui, Rect::from_center_size(pos2(rect.left() + icon_x, rect.center().y), vec2(20.0, 20.0)));
+    if fade > 0.0 {
+        let w = rect.width() - 60.0;
+        text_at(ui, pos2(rect.left() + 48.0, rect.top() + 9.0), &row.name, theme::semibold(13.0), theme::with_alpha(theme::text(), fade), w);
+        text_at(ui, pos2(rect.left() + 48.0, rect.top() + 28.0), &status, theme::regular(12.0), theme::with_alpha(WARN, fade), w);
+    }
+    if resp.clicked() {
+        app.actions.push(Action::Go(Page::Transfer));
+    }
+}
+
 /// Once a frame: tell the user when the transfer needs them or finished.
 pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
+    if app.logged_in {
+        app.transfer.ensure_schedule(&app.backend);
+    }
+    for notice in app.transfer.take_notices() {
+        app.toast(notice);
+    }
     // Dev hook: YTM_TRANSFER_LINK=<link> fills in the playlist link.
     if !app.xfer.dev
         && app.xfer.link.is_empty()

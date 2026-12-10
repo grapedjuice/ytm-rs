@@ -344,6 +344,8 @@ settings-mini-pill-opacity = Pill opacity
 settings-mini-pill-opacity-desc = How solid the pill's background is, and the card's without cover art. The text, cover and buttons stay solid.
 settings-keep-on-top = Keep on top
 settings-keep-on-top-desc = The mini player stays above other windows.
+settings-mini-all-spaces = Show on all desktops
+settings-mini-all-spaces-desc = Turn this off to keep the pinned mini player on one desktop.
 settings-pill-mini-player-restart-desc = The mini player changes style from the next start.
 settings-keep-on-top-wayland = Keep on top on Wayland
 settings-keep-on-top-wayland-desc = Wayland doesn't let apps keep their window above others, so the app opens through XWayland instead. Touchpad scrolling doesn't coast there, and text can look softer with fractional scaling.
@@ -568,6 +570,7 @@ settings-shortcut-seek = Back / forward 5 seconds in the song
 settings-shortcut-like = Like the song playing, or remove its like
 settings-shortcut-command-palette = Command palette: pages, settings, playlists and actions
 settings-shortcut-open-settings = Open Settings
+settings-shortcut-toggle-window = Show or hide the window
 settings-other-keyboard-shortcuts = Other in-app keyboard shortcuts
 settings-search = Search
 settings-shortcut-find-in-list = Find in a song list
@@ -586,6 +589,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = Zoom in / out
 settings-shortcut-zoom-reset = Zoom back to 100%
 settings-shortcut-leave = Leave full screen, now playing or selecting
+settings-shortcut-undo = Undo what the last message offers to undo
+settings-shortcut-quit = Quit, even with Close to tray on
 settings-esc = Esc
 
 ## Updates

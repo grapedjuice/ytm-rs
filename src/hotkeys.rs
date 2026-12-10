@@ -62,6 +62,9 @@ pub struct Bindings {
     open_settings: String,
     /// Off: none of them is registered, and each keeps its combination.
     pub enabled: bool,
+    /// On: they're let go while another app is in front, so it gets the keys. Show or
+    /// hide the window stays, or nothing could bring the window back.
+    pub focused_only: bool,
     /// The commands switched off one by one.
     off: Vec<Cmd>,
 }
@@ -81,6 +84,7 @@ impl Default for Bindings {
             // The Mac app menu already has Settings… on ⌘,.
             open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
+            focused_only: false,
             off: Vec::new(),
         }
     }
@@ -290,16 +294,16 @@ impl GlobalHotkeys {
         Ok(Self { manager, events, bound: Vec::new(), failed: Vec::new() })
     }
 
-    /// Replaces what's registered with `bindings`. Another app holding a combination is
-    /// common: the others still register, and [`Self::failed`] says which didn't.
-    pub fn register(&mut self, bindings: &Bindings) {
+    /// Replaces what's registered with `bindings`; `away`, another app is in front with
+    /// [`Bindings::focused_only`] on. Another app holding a combination is common: the
+    /// others still register, and [`Self::failed`] says which didn't.
+    pub fn register(&mut self, bindings: &Bindings, away: bool) {
         self.unregister_all();
         for cmd in Cmd::GLOBAL {
-            let combo = bindings.get(cmd);
-            // Not set, or switched off: nothing to take.
-            if combo.is_empty() || !bindings.enabled || !bindings.is_on(cmd) {
+            if !wanted(bindings, cmd, away) {
                 continue;
             }
+            let combo = bindings.get(cmd);
             let result = combo.parse::<HotKey>().map_err(|e| e.to_string()).and_then(|hotkey| {
                 self.manager.register(hotkey).map(|()| hotkey).map_err(|e| e.to_string())
             });
@@ -336,6 +340,13 @@ impl GlobalHotkeys {
             .filter_map(|e| self.bound.iter().find(|(h, _)| h.id() == e.id).map(|(_, cmd)| *cmd))
             .collect()
     }
+}
+
+/// Whether `cmd` is to be registered: not when it's unset or switched off, nor while
+/// `away`, apart from Show or hide the window.
+fn wanted(bindings: &Bindings, cmd: Cmd, away: bool) -> bool {
+    let set = !bindings.get(cmd).is_empty() && bindings.enabled && bindings.is_on(cmd);
+    set && (!away || cmd == Cmd::ToggleWindow)
 }
 
 #[cfg(test)]
@@ -405,10 +416,28 @@ mod tests {
     }
 
     #[test]
+    fn away_keeps_only_show_or_hide_the_window() {
+        let mut b = Bindings { focused_only: true, ..Bindings::default() };
+        b.set(Cmd::ToggleWindow, "shift+alt+KeyY".to_owned());
+        assert!(Cmd::GLOBAL.iter().all(|&c| wanted(&b, c, false) == !b.get(c).is_empty()));
+        let away: Vec<Cmd> = Cmd::GLOBAL.into_iter().filter(|&c| wanted(&b, c, true)).collect();
+        assert_eq!(away, [Cmd::ToggleWindow]);
+        // Unset or switched off, it isn't kept either.
+        b.set_on(Cmd::ToggleWindow, false);
+        assert!(!wanted(&b, Cmd::ToggleWindow, true));
+        b.set_on(Cmd::ToggleWindow, true);
+        b.enabled = false;
+        assert!(Cmd::GLOBAL.iter().all(|&c| !wanted(&b, c, false) && !wanted(&b, c, true)));
+        b.enabled = true;
+        b.set(Cmd::ToggleWindow, String::new());
+        assert!(!wanted(&b, Cmd::ToggleWindow, true));
+    }
+
+    #[test]
     fn switches_round_trip_and_an_old_file_has_them_on() {
         let old: Bindings = serde_json::from_str(r#"{ "next": "control+alt+KeyJ" }"#).unwrap();
-        assert!(old.enabled && Cmd::all().all(|c| old.is_on(c)));
-        let mut b = Bindings { enabled: false, ..Bindings::default() };
+        assert!(old.enabled && !old.focused_only && Cmd::all().all(|c| old.is_on(c)));
+        let mut b = Bindings { enabled: false, focused_only: true, ..Bindings::default() };
         b.set_on(Cmd::Next, false);
         b.set_on(Cmd::Prev, false);
         b.set_on(Cmd::Prev, true);

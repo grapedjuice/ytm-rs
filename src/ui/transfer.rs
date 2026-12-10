@@ -298,12 +298,17 @@ fn setup(app: &mut App, ui: &mut Ui) {
                         // stretch the page.
                         let row = 64.0 + ui.spacing().item_spacing.y;
                         let h = row * library.len().min(5) as f32 - ui.spacing().item_spacing.y;
+                        // While they scroll, rows stop short of the scrollbar, which would
+                        // otherwise lie over their checkboxes.
+                        let scroll = ui.spacing().scroll;
+                        let gutter = if library.len() > 5 { scroll.bar_width + scroll.bar_outer_margin + 4.0 } else { 0.0 };
                         egui::ScrollArea::vertical()
                             .id_salt("xfer-library")
                             .auto_shrink([false, true])
                             .min_scrolled_height(h)
                             .max_height(h)
                             .show_rows(ui, 64.0, library.len(), |ui, range| {
+                                ui.set_max_width(ui.available_width() - gutter);
                                 for e in &library[range] {
                                     if source_row(ui, e, selected_sources.contains(&e.source), true, accent) {
                                         toggle_source(&mut app.xfer.picked, &e.source);

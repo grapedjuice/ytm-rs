@@ -1020,6 +1020,9 @@ pub struct App {
     pub(super) wgpu_renderer: bool,
     /// Settings › Advanced: opt out of RivaTuner Statistics Server overlay on Windows (rtss.rs).
     pub(super) disable_rtss: bool,
+    /// Settings › Advanced: the Windows media overlay on, off meaning the app takes the
+    /// media keys itself (media.rs).
+    pub(super) media_overlay: bool,
     /// Settings › App icon (`appicon::ALL` id).
     app_icon: &'static str,
     /// The tray icon, while "Close to tray" is on.
@@ -1096,6 +1099,7 @@ impl App {
         let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
         let wgpu_renderer = crate::renderer::load(backend.data_dir()) == crate::renderer::Renderer::Wgpu;
         let disable_rtss = crate::rtss::load(backend.data_dir());
+        let media_overlay = crate::media::overlay_saved(backend.data_dir());
         // Updates reinstall the shortcuts with the classic icon.
         if app_icon != crate::appicon::CLASSIC {
             crate::appicon::sync_shortcuts(app_icon, backend.data_dir());
@@ -1331,6 +1335,7 @@ impl App {
             mini_x11: get("mini_x11").is_some_and(|v| v == "1"),
             wgpu_renderer,
             disable_rtss,
+            media_overlay,
             app_icon,
             tray: None,
             window_title: "YT Music".to_owned(),

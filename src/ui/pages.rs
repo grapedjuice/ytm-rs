@@ -2352,6 +2352,10 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if app.disable_rtss != crate::rtss::active() {
         why.push(tr!("settings-rtss-restart-desc"));
     }
+    #[cfg(windows)]
+    if app.media_overlay != crate::media::overlay_on() {
+        why.push(tr!("settings-media-overlay-restart-desc"));
+    }
     // The window type follows from the next start (Close to tray's covers it on).
     if crate::wayland_session() && app.mini_x11 == crate::wayland_window() && !app.close_to_tray {
         why.push(tr!("settings-keep-on-top-wayland-restart-desc"));
@@ -3803,6 +3807,16 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
                     && let Err(e) = crate::rtss::save(app.backend.data_dir(), app.disable_rtss)
                 {
                     log::warn!("rtss: couldn't save the setting: {e}");
+                }
+            });
+            divider(ui);
+            let title = tr!("settings-media-overlay");
+            let desc = tr!("settings-media-overlay-desc");
+            setting_row(ui, title, Some(desc), |ui| {
+                if toggle(ui, &mut app.media_overlay, title).changed()
+                    && let Err(e) = crate::media::overlay_save(app.backend.data_dir(), app.media_overlay)
+                {
+                    log::warn!("media overlay: couldn't save the setting: {e}");
                 }
             });
         }

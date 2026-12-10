@@ -4,8 +4,10 @@
 #[cfg(windows)]
 mod thumbbar;
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
 use crossbeam_channel::Sender;
@@ -27,6 +29,36 @@ const VOLUME_SETTLE: Duration = Duration::from_millis(500);
 
 /// Linux and the BSDs, where souvlaki goes through MPRIS.
 const MPRIS: bool = cfg!(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))));
+
+/// Whether the OS's own media overlay is on, in the data folder: its panel slides in on
+/// the media keys, drawn for the session the system counts as playing. That session is
+/// the SMTC one `controls_attach` makes, so with the overlay off the app takes the keys
+/// itself (see `hotkeys`) and the system has nothing to draw. The song then shows nowhere
+/// else either: not on the lock screen, not in Bluetooth and headset controls, not in
+/// other apps' media panels.
+const OVERLAY_FILE: &str = "media_overlay";
+
+static OVERLAY_ON: OnceLock<bool> = OnceLock::new();
+
+/// Whether the overlay is on as saved: on unless the file says otherwise, as a setting
+/// that changed how the OS saw the app shouldn't do it before it was asked to.
+pub fn overlay_saved(dir: &Path) -> bool {
+    !matches!(std::fs::read_to_string(dir.join(OVERLAY_FILE)).unwrap_or_default().trim(), "0" | "false")
+}
+
+pub fn overlay_save(dir: &Path, on: bool) -> std::io::Result<()> {
+    std::fs::write(dir.join(OVERLAY_FILE), if on { "1" } else { "0" })
+}
+
+/// Settles this run's choice, before the window the session belongs to is made.
+pub fn overlay_init(dir: &Path) {
+    let _ = OVERLAY_ON.set(overlay_saved(dir));
+}
+
+/// Whether the overlay is on for this run.
+pub fn overlay_on() -> bool {
+    *OVERLAY_ON.get_or_init(|| true)
+}
 
 /// Play and pause from the OS's media controls go straight to the player, the way psst,
 /// spotify-player and festival handle souvlaki's events, rather than waiting for a frame
@@ -69,7 +101,8 @@ impl Direct {
 }
 
 pub struct Media {
-    controls: MediaControls,
+    /// `None`: the overlay is off, so there's no session to keep up with.
+    controls: Option<MediaControls>,
     direct: Direct,
     /// What was last sent, so the per-frame sync only reports changes.
     sent: Option<Sent>,
@@ -98,21 +131,8 @@ impl Media {
         wake: impl Fn() + Send + Sync + 'static,
     ) -> Option<Self> {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd };
-        let mut controls = MediaControls::new(config)
-            .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
-            .ok()?;
-        let (smtc_tx, smtc_wake, smtc_direct) = (tx.clone(), wake.clone(), direct.clone());
-        controls
-            .attach(move |ev| {
-                // Either way the window catches up, to show the new state.
-                if !smtc_direct.handle(&ev) {
-                    let _ = smtc_tx.send(ev);
-                }
-                smtc_wake();
-            })
-            .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
-            .ok()?;
+        // Overlay off: no session at all, so nothing slides in on a media key.
+        let controls = if overlay_on() { Some(controls_attach(hwnd, &tx, &wake, &direct)?) } else { None };
         #[cfg(windows)]
         let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx, wake));
         #[cfg(not(windows))]
@@ -170,8 +190,8 @@ impl Media {
     }
 
     fn show(&mut self) {
-        if let Some(t) = &self.track {
-            let _ = self.controls.set_metadata(MediaMetadata {
+        if let (Some(controls), Some(t)) = (&mut self.controls, &self.track) {
+            let _ = controls.set_metadata(MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
                 album: t.album.as_deref(),
@@ -202,8 +222,10 @@ impl Media {
         if let Some(pos) = due(self.sent.as_ref(), self.resend, playing, loading, pos, now) {
             self.send(playing, pos, now);
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            if jumped {
-                let _ = self.controls.seeked(pos);
+            if jumped
+                && let Some(controls) = &mut self.controls
+            {
+                let _ = controls.seeked(pos);
             }
         }
     }
@@ -212,7 +234,9 @@ impl Media {
         self.resend = false;
         self.sent = Some(Sent { playing, pos, at: now });
         let progress = Some(MediaPosition(pos));
-        let _ = self.controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+        if let Some(controls) = &mut self.controls {
+            let _ = controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+        }
         if self.playing == Some(playing) {
             return;
         }
@@ -240,7 +264,9 @@ impl Media {
         }
         self.reported = Some(volume);
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-        let _ = self.controls.set_volume(volume as f64);
+        if let Some(controls) = &mut self.controls {
+            let _ = controls.set_volume(volume as f64);
+        }
         None
     }
 
@@ -253,11 +279,15 @@ impl Media {
         let repeat = loop_status(repeat);
         if self.shuffle.replace(shuffle) != Some(shuffle) {
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            let _ = self.controls.set_shuffle(shuffle);
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_shuffle(shuffle);
+            }
         }
         if self.repeat.replace(repeat) != Some(repeat) {
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            let _ = self.controls.set_loop_status(repeat);
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_loop_status(repeat);
+            }
         }
     }
 
@@ -272,6 +302,33 @@ impl Media {
     pub fn resend_repeat(&mut self) {
         self.repeat = None;
     }
+}
+
+/// The app as one of the system's own media sessions, through souvlaki: what the overlay
+/// is drawn for, and where the media keys land while it's on. `None` if the platform has
+/// none to give (an old Windows, a session without D-Bus).
+fn controls_attach(
+    hwnd: Option<*mut std::ffi::c_void>,
+    tx: &Sender<MediaControlEvent>,
+    wake: &Arc<dyn Fn() + Send + Sync>,
+    direct: &Direct,
+) -> Option<MediaControls> {
+    let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd };
+    let mut controls = MediaControls::new(config)
+        .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
+        .ok()?;
+    let (smtc_tx, smtc_wake, smtc_direct) = (tx.clone(), wake.clone(), direct.clone());
+    controls
+        .attach(move |ev| {
+            // Either way the window catches up, to show the new state.
+            if !smtc_direct.handle(&ev) {
+                let _ = smtc_tx.send(ev);
+            }
+            smtc_wake();
+        })
+        .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
+        .ok()?;
+    Some(controls)
 }
 
 /// The app's repeat as MPRIS has it: Repeat all repeats the queue, MPRIS's "playlist".
@@ -384,6 +441,25 @@ mod tests {
 
     fn s(secs: u64) -> Duration {
         Duration::from_secs(secs)
+    }
+
+    #[test]
+    fn the_overlay_is_on_unless_the_file_says_otherwise() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-media-overlay-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        // A first start never asked for anything else.
+        assert!(overlay_saved(&dir));
+        overlay_save(&dir, false).unwrap();
+        assert!(!overlay_saved(&dir));
+        overlay_save(&dir, true).unwrap();
+        assert!(overlay_saved(&dir));
+        // What a hand-edited file may say.
+        std::fs::write(dir.join(OVERLAY_FILE), "false").unwrap();
+        assert!(!overlay_saved(&dir));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

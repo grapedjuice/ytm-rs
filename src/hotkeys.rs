@@ -264,6 +264,14 @@ pub mod layout {
     }
 }
 
+/// The keys a keyboard's media buttons send, and what the overlay's own buttons would
+/// have: taken by the app itself while there's no session to hand them to.
+#[cfg(windows)]
+fn media_keys() -> [(HotKey, Cmd); 3] {
+    let key = |code: Code| HotKey::new(None, code);
+    [(key(Code::MediaPlayPause), Cmd::TogglePlay), (key(Code::MediaTrackNext), Cmd::Next), (key(Code::MediaTrackPrevious), Cmd::Prev)]
+}
+
 pub struct GlobalHotkeys {
     manager: GlobalHotKeyManager,
     events: Receiver<GlobalHotKeyEvent>,
@@ -302,6 +310,18 @@ impl GlobalHotkeys {
                 Err(e) => {
                     log::warn!("could not register {combo} for {}: {e}", cmd.label());
                     self.failed.push(cmd);
+                }
+            }
+        }
+        // Overlay off (see `media`): the system keeps no session of its own for the app,
+        // so the media keys come here instead. Another app holding one is logged only:
+        // it isn't a combination the settings show, so there's nothing to mark failed.
+        #[cfg(windows)]
+        if !crate::media::overlay_on() {
+            for (hotkey, cmd) in media_keys() {
+                match self.manager.register(hotkey) {
+                    Ok(()) => self.bound.push((hotkey, cmd)),
+                    Err(e) => log::warn!("could not register {hotkey} for {}: {e}", cmd.label()),
                 }
             }
         }

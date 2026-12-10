@@ -499,6 +499,8 @@ pub struct Mini {
     /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
     #[cfg(target_os = "macos")]
     full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
+    #[cfg(windows)]
+    full_ex_style: Option<i32>,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
@@ -607,6 +609,8 @@ impl Mini {
             on: false,
             #[cfg(target_os = "macos")]
             full_spaces: None,
+            #[cfg(windows)]
+            full_ex_style: None,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
@@ -990,6 +994,71 @@ impl Mini {
         let next = (current - assignment) | spaces;
         if next != current {
             window.setCollectionBehavior(next);
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetWindowLongW, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE,
+            SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+            SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, ShowWindow,
+            WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+        };
+
+        let all_spaces = self.on && self.switch.is_none() && self.pinned;
+        if all_spaces == self.full_ex_style.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else { return };
+        let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
+
+        unsafe {
+            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                return;
+            }
+
+            let entering = self.full_ex_style.is_none();
+            let next = if let Some(saved) = self.full_ex_style.take() {
+                saved
+            } else {
+                let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
+                self.full_ex_style = Some(current);
+                (current & !(WS_EX_APPWINDOW.0 as i32)) | (WS_EX_TOOLWINDOW.0 as i32)
+            };
+
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+            if entering {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+            } else {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_FRAMECHANGED
+                        | SWP_SHOWWINDOW,
+                );
+            }
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
 

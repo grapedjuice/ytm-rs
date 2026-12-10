@@ -18,7 +18,7 @@ use fluent_templates::fluent_bundle::concurrent::FluentBundle;
 use fluent_templates::fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
 /// Every language's files, as written (see build.rs).
-const FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
 
 /// `lang`'s messages, read the first time they're asked for. A run reads only its own
 /// language and English: each language read keeps over a megabyte.

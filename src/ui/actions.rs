@@ -489,7 +489,12 @@ impl App {
                     self.np_open = open;
                 }
             }
-            Action::Mini(on) => self.mini.request(on),
+            Action::Mini(on) => {
+                self.focus_mini_active = false;
+                self.focus_mini_interacted = false;
+                self.focus_mini_switch_at = None;
+                self.mini.request(on);
+            }
         }
     }
 

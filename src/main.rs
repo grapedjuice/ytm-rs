@@ -482,9 +482,10 @@ pub fn wayland_window() -> bool {
     WAYLAND.get().is_some_and(|w| w.1)
 }
 
-/// Whether to open an X11 window in a Wayland session: with Close to tray or "Keep on top
-/// on Wayland" on. A Wayland window can't hide itself, come back when asked or stay above
-/// others (winit ignores the window level there); an X11 window (through XWayland) can.
+/// Whether to open an X11 window in a Wayland session: with Close to tray, a pinned mini
+/// player, or "Keep on top on Wayland" on. A Wayland window can't hide itself, come back when
+/// asked or stay above others (winit ignores the window level there); an X11 window (through
+/// XWayland) can.
 fn use_x11(wayland: bool, x11: bool, wanted: bool, keep_wayland: bool) -> bool {
     wayland && x11 && wanted && !keep_wayland
 }
@@ -493,6 +494,11 @@ fn use_x11(wayland: bool, x11: bool, wanted: bool, keep_wayland: bool) -> bool {
 /// this is decided before the window, and so the settings, exist.
 fn saved_on(app_ron: &str, key: &str) -> bool {
     app_ron.split_whitespace().collect::<String>().contains(&format!("\"{key}\":\"1\""))
+}
+
+/// Whether the current profile needs X11 window controls on Wayland.
+fn wants_x11(app_ron: &str) -> bool {
+    saved_on(app_ron, "close_to_tray") || saved_on(app_ron, "mini_x11") || saved_on(app_ron, "mini_pinned")
 }
 
 /// Linux: every few minutes, give the system back the memory glibc keeps after it's freed
@@ -540,7 +546,9 @@ fn settle_window_system() {
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
     let wayland = set("WAYLAND_DISPLAY") || std::env::var("XDG_SESSION_TYPE").is_ok_and(|v| v == "wayland");
     let saved = std::fs::read_to_string(data_dir().join("app.ron")).unwrap_or_default();
-    let wanted = saved_on(&saved, "close_to_tray") || saved_on(&saved, "mini_x11");
+    // A pinned mini player needs X11 on Wayland: Wayland has no window-level request, so
+    // otherwise the pill can disappear behind another application's full-screen window.
+    let wanted = wants_x11(&saved);
     let x11 = use_x11(wayland, set("DISPLAY"), wanted, set("YTM_WAYLAND"));
     if x11 {
         log::info!("window: X11 (XWayland), for Close to tray or Keep on top on Wayland");
@@ -580,7 +588,7 @@ pub fn data_dir() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{saved_on, use_x11};
+    use super::{saved_on, use_x11, wants_x11};
 
     #[test]
     fn an_x11_window_on_wayland_only_when_wanted() {
@@ -598,6 +606,13 @@ mod tests {
         assert!(saved_on(ron, "close_to_tray"));
         assert!(!saved_on(ron, "mini_x11"));
         assert!(saved_on("{\n    \"mini_x11\": \"1\",\n}", "mini_x11"));
+        assert!(saved_on("{\n    \"mini_pinned\": \"1\",\n}", "mini_pinned"));
         assert!(!saved_on("", "close_to_tray"));
+    }
+
+    #[test]
+    fn a_pinned_mini_player_requests_x11_controls() {
+        assert!(wants_x11("{\n    \"mini_pinned\": \"1\",\n}"));
+        assert!(!wants_x11("{\n    \"mini_pinned\": \"0\",\n}"));
     }
 }

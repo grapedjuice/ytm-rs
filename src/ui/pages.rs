@@ -1444,6 +1444,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                                 acts.push(Action::QueueCollection(target.clone(), false));
                             }
                         }
+                        if !is_album && !c.is_show()
+                            && widgets::menu_action(ui, None, tr!("ui-export-playlist"))
+                        {
+                            acts.push(Action::ExportPlaylist { id: id.to_owned(), title: c.title.clone() });
+                        }
                         if super::actions::shareable(&target) && widgets::menu_action(ui, Some(icon::LINK), crate::tr!("ui-share")) {
                             acts.push(Action::Share(target.clone()));
                         }

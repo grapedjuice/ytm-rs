@@ -391,6 +391,9 @@ impl App {
                     self.loading = false;
                 }
             }
+            Resp::PlaylistExported(title) => {
+                self.toast(crate::tr!("status-playlist-exported", title = title.as_str()));
+            }
             Resp::Downloaded { title, path } => {
                 log::info!("downloaded to {}", path.display());
                 self.toast(crate::tr!("status-downloaded", title = title.as_str()));

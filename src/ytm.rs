@@ -872,12 +872,12 @@ fn fill_artist_profiles(artists: &mut [Link], profiles: &[Link]) {
 /// A playlist (including mixes and Liked Music), with up to `limit` tracks (`None`: all of them).
 pub async fn playlist(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> anyhow::Result<Collection> {
     let (mut pl, mut token, limit) = playlist_start(api, id, auth, limit).await?;
+    let mut seen = HashSet::new();
     while pl.tracks.len() < limit {
         let Some(t) = token.take() else { break };
         let (more, ids, next) = playlist_more(api, &t, auth).await?;
-        if more.is_empty() {
-            break;
-        }
+        // A page may contain only unavailable entries and still point to more tracks.
+        anyhow::ensure!(seen.insert(t), "YouTube Music repeated a playlist continuation");
         pl.tracks.extend(more);
         pl.set_ids.extend(ids);
         token = next;

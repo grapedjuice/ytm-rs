@@ -355,6 +355,9 @@ impl App {
             Action::DownloadMany(target, title, tracks) => {
                 self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
+            Action::ExportPlaylist { id, title } => {
+                self.dialog = Some(Dialog::ExportPlaylist { id, title });
+            }
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),
             Action::CancelDownload(key) => {
                 // Kept downloaded, it would start again at the next launch.

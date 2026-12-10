@@ -81,6 +81,7 @@ pub enum Req {
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
     /// unless `confirmed`.
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
+    ExportPlaylist { id: String, title: String, format: crate::playlist_export::Format },
     /// Take one song's file out of the downloads folder, with its lyrics and its index entry.
     Delete { track: Track },
     /// Every playlist kept downloaded is `kept`, and `lists` the songs each lists, loaded
@@ -195,6 +196,7 @@ impl Req {
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
+            Req::ExportPlaylist { .. } => crate::tr!("dialog-export-playlist"),
             Req::Delete { .. } | Req::KeptListed { .. } => crate::tr!("widget-delete-download"),
             Req::Lyrics(_) => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
@@ -550,6 +552,7 @@ pub enum Resp {
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
+    PlaylistExported(String),
     /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
     Deleted { id: String, title: String, path: Option<PathBuf> },
     /// Songs deleted as no playlist kept downloaded lists them any more.
@@ -1799,6 +1802,28 @@ impl Backend {
                     Some(r) => r,
                     None => return Ok(None),
                 },
+                Req::ExportPlaylist { id, title, format } => {
+                    let epoch = api.epoch();
+                    let name = title.clone();
+                    let Some(path) = tokio::task::spawn_blocking(move || format.pick_path(&name)).await?? else {
+                        return Ok(None);
+                    };
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    // Fetch the whole list even when the page is still filling or hiding rows.
+                    let mut playlist = ytm::playlist(api, &id, me, None).await?;
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    if playlist.title.is_empty() {
+                        playlist.title = title;
+                    }
+                    Resp::PlaylistExported(tokio::task::spawn_blocking(move || {
+                        format.save(&path, &playlist)?;
+                        Ok::<_, anyhow::Error>(playlist.title)
+                    }).await??)
+                }
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), generation, at, report).await {
                     Ok(()) => return Ok(None),
                     Err(e) => {

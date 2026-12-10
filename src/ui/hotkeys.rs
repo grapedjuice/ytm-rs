@@ -25,7 +25,8 @@ pub(super) struct State {
     /// `None` until started, and where shortcuts can't work.
     active: Option<GlobalHotkeys>,
     capture: Option<Capture>,
-    /// Another app is in front with "Only while this window is in front" on: the keys are let go.
+    /// Another app is in front with "Only while this window is in front" on: the keys are
+    /// let go, apart from Show or hide the window.
     away: bool,
 }
 
@@ -105,11 +106,8 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
 
 fn register(app: &mut App) {
     let App { hotkeys, .. } = app;
-    let Some(keys) = &mut hotkeys.active else { return };
-    if hotkeys.away {
-        keys.unregister_all();
-    } else {
-        keys.register(&hotkeys.bindings);
+    if let Some(keys) = &mut hotkeys.active {
+        keys.register(&hotkeys.bindings, hotkeys.away);
     }
 }
 

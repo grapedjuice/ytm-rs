@@ -114,6 +114,11 @@ impl GuestCap {
     pub const fn songs(n: u32) -> Self {
         Self(Some(n))
     }
+
+    /// The cap, or `None` when there's no limit.
+    pub fn limit(self) -> Option<u32> {
+        self.0
+    }
 }
 
 impl Default for GuestCap {

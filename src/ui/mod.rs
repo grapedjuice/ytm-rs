@@ -299,6 +299,9 @@ pub enum Action {
     Share(Target),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
+    /// Leave a playlist out of the sidebar (true), or show it there again. Only in the app:
+    /// the account keeps it.
+    HideInSidebar(String, bool),
     /// Pin a Listen again card to the Speed dial (true), or unpin it.
     SpeedDial(Target, bool),
     AddToPlaylist(Vec<Track>),
@@ -668,6 +671,8 @@ pub struct App {
     sidebar_cache: Option<Vec<Card>>,
     /// Playlists kept at the top of the sidebar and Library › Playlists, last pinned first.
     pinned: Vec<String>,
+    /// Playlists left out of the sidebar, still in Library › Playlists to show again.
+    hidden: Vec<String>,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -1244,6 +1249,7 @@ impl App {
             switching_to: None,
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -2787,6 +2793,7 @@ impl eframe::App for App {
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
+        storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));

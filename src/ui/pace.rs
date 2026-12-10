@@ -4,10 +4,13 @@
 //! off (NVIDIA's "Vertical sync: Off"): then every input event is a frame, ~1000 fps
 //! with a 1000 Hz mouse (issue #71).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 static STATE: Mutex<Option<Pace>> = Mutex::new(None);
+static EPOCH: OnceLock<Instant> = OnceLock::new();
+static LAST_NS: AtomicU64 = AtomicU64::new(0);
 
 struct Pace {
     last: Instant,
@@ -53,6 +56,8 @@ pub(super) fn frame(ctx: &egui::Context) {
         std::thread::sleep(next - now);
     }
     let start = Instant::now();
+    let epoch = *EPOCH.get_or_init(|| start);
+    LAST_NS.store(start.duration_since(epoch).as_nanos() as u64, Ordering::Relaxed);
     p.worst = p.worst.max(start - p.last);
     p.last = start;
     p.frames += 1;
@@ -71,6 +76,11 @@ pub(super) fn frame(ctx: &egui::Context) {
 /// the moment it's asked, partway through the frame, so a whole frame's work and the
 /// drawing would add to it and miss the screen's refresh.
 pub(super) fn repaint_after(ctx: &egui::Context, gap: Duration) {
-    let began = STATE.lock().unwrap().as_ref().map_or_else(Instant::now, |p| p.last);
-    ctx.request_repaint_after(gap.saturating_sub(began.elapsed()));
+    let Some(epoch) = EPOCH.get() else {
+        ctx.request_repaint_after(gap);
+        return;
+    };
+    let last_ns = LAST_NS.load(Ordering::Relaxed);
+    let elapsed = Instant::now().duration_since(*epoch).saturating_sub(Duration::from_nanos(last_ns));
+    ctx.request_repaint_after(gap.saturating_sub(elapsed));
 }

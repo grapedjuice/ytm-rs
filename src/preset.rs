@@ -775,6 +775,8 @@ pub struct CoverStyle {
     pub spin_when_paused: bool,
     /// Grooves and a spindle hole on `record`.
     pub record_details: bool,
+    /// Fraction of a `record` disc's diameter filled by the cover art (`1.0`: full disc).
+    pub record_cover_frac: f32,
     pub brightness: f32,
     pub size: f32,
     /// Side as a fraction of the window's height, in place of `size`.
@@ -878,6 +880,7 @@ impl Default for CoverStyle {
             spin_secs: 60.0,
             spin_when_paused: false,
             record_details: false,
+            record_cover_frac: 1.0,
             brightness: 1.0,
             size: 1.0,
             size_vh: None,
@@ -2135,6 +2138,7 @@ mod tests {
             assert!(l.font_rem.windows(2).all(|w| w[0][0] < w[1][0]), "{file}: font_rem out of order");
             assert!(!l.font_rem.is_empty() || l.font_vw.is_some(), "{file}: no lyric size");
             assert!(p.cover.spin_secs > 0.0 && l.rem > 0.0, "{file}: zero rem or spin");
+            assert!((0.05..=1.0).contains(&p.cover.record_cover_frac), "{file}: bad record_cover_frac");
         }
         assert_eq!(all().len(), FILES.len());
         assert_eq!(get("nope").id, DEFAULT_ID);

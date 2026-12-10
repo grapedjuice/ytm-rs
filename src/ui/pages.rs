@@ -2455,7 +2455,10 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
         SettingsTab::Videos => settings_videos(app, ui),
         SettingsTab::Content => settings_content(app, ui),
         SettingsTab::Themes => settings_themes(app, ui),
-        SettingsTab::Appearance => settings_appearance(app, ui),
+        SettingsTab::Appearance => {
+            settings_appearance(app, ui);
+            settings_vinyl(app, ui);
+        }
         SettingsTab::Mini => settings_mini(app, ui),
         SettingsTab::AppIcon => settings_app_icon(app, ui),
         SettingsTab::Account => settings_account(app, ui),
@@ -3458,7 +3461,7 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
             if let Some(name) = font_picker(ui) {
                 theme::set_font_choice(&name);
                 // Applied again next frame. Not None: that's the first frame, which adds a texture loader.
-                app.chrome_applied = Some(String::new());
+                app.chrome_applied = Some((String::new(), String::new()));
             }
         });
         divider(ui);
@@ -3477,6 +3480,62 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
                 toggle(ui, &mut app.rubber_band, tr!("settings-rubber-band-scrolling"));
             });
         }
+    });
+}
+
+/// Settings › Appearance › Vinyl record: 3D groove depth, refraction intensity, and edge engraving.
+fn settings_vinyl(app: &mut App, ui: &mut Ui) {
+    use super::{EngravingContent, EngravingStyle};
+    settings_section(ui, tr!("settings-vinyl"), None, None, |ui| {
+        setting_row_wide(ui, tr!("settings-vinyl-ridges"), Some(tr!("settings-vinyl-ridges-desc")), SLIDER_W, |ui| {
+            let mut pct = (app.vinyl.ridges * 100.0).round();
+            if step_slider_home(ui, &mut pct, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-vinyl-ridges")).changed() {
+                app.vinyl.ridges = (pct / 100.0).clamp(0.0, 1.0);
+            }
+        });
+        divider(ui);
+        setting_row_wide(ui, tr!("settings-vinyl-refraction"), Some(tr!("settings-vinyl-refraction-desc")), SLIDER_W, |ui| {
+            let mut pct = (app.vinyl.refraction * 100.0).round();
+            if step_slider_home(ui, &mut pct, (0.0, 100.0, 1.0), Some(0.0), Some(100.0), |v| format!("{}%", v.round() as u32), tr!("settings-vinyl-refraction")).changed() {
+                app.vinyl.refraction = (pct / 100.0).clamp(0.0, 1.0);
+            }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-vinyl-engraving"), Some(tr!("settings-vinyl-engraving-desc")), |ui| {
+            toggle(ui, &mut app.vinyl.engraving, tr!("settings-vinyl-engraving"));
+        });
+        ui.add_enabled_ui(app.vinyl.engraving, |ui| {
+            divider(ui);
+            setting_row(ui, tr!("settings-vinyl-engraving-content"), Some(tr!("settings-vinyl-engraving-content-desc")), |ui| {
+                let btn = dropdown_button(ui, app.vinyl.engraving_content.label(), 160.0, tr!("settings-vinyl-engraving-content"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for c in EngravingContent::ALL {
+                        if option_row(ui, c.label(), c == app.vinyl.engraving_content).clicked() {
+                            app.vinyl.engraving_content = c;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-vinyl-engraving-style"), Some(tr!("settings-vinyl-engraving-style-desc")), |ui| {
+                let btn = dropdown_button(ui, app.vinyl.engraving_style.label(), 140.0, tr!("settings-vinyl-engraving-style"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 140.0);
+                    for s in EngravingStyle::ALL {
+                        if option_row(ui, s.label(), s == app.vinyl.engraving_style).clicked() {
+                            app.vinyl.engraving_style = s;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-vinyl-engraving-caps"), Some(tr!("settings-vinyl-engraving-caps-desc")), |ui| {
+                toggle(ui, &mut app.vinyl.engraving_caps, tr!("settings-vinyl-engraving-caps"));
+            });
+        });
     });
 }
 

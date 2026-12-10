@@ -12,6 +12,7 @@ use super::{Action, App, LibTab, Page};
 use crate::model::{Target, Thumb, Track as YtTrack};
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track};
+use crate::transfer::sync::LinkDest;
 use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, is_likes};
 
 /// Spotify's green, for its badge.
@@ -31,6 +32,8 @@ pub struct Setup {
     name_for: Option<Source>,
     /// For Liked Songs (or a playlist called Likes): add to Liked Music instead of a playlist.
     to_liked: bool,
+    /// Keep the playlists made in sync with Spotify afterwards.
+    keep_synced: bool,
     /// Running list filter.
     tab: Tab,
     /// The candidate chosen for the doubt on screen: (doubt, candidate).
@@ -255,12 +258,14 @@ fn setup(app: &mut App, ui: &mut Ui) {
             go = Some(true);
         }
         match go {
-            Some(true) => xfer.start(&app.backend, r.source, r.dest, true),
+            Some(true) => xfer.start(&app.backend, r.source, r.dest, true, false),
             Some(false) => xfer.discard_saved(&r.source),
             None => {}
         }
         ui.add_space(18.0);
     }
+
+    synced(app, ui);
 
     let account = xfer.account.lock().unwrap().clone();
     let library: &[Entry] = match &account {
@@ -382,6 +387,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
                 } else {
                     destination(app, ui, chosen, accent);
                 }
+                keep_synced_row(app, ui);
                 ui.add_space(14.0);
             });
             ui.add_space(gap);
@@ -450,6 +456,163 @@ fn setup(app: &mut App, ui: &mut Ui) {
     }
 }
 
+/// The switch under the destination: keep what's made in sync with Spotify.
+fn keep_synced_row(app: &mut App, ui: &mut Ui) {
+    ui.add_space(12.0);
+    let (line, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().rect_filled(line, 0.0, theme::glass(0.08));
+    ui.add_space(10.0);
+    let title = crate::tr!("sync-keep");
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::hover());
+    let text_w = rect.width() - 60.0;
+    text_at(ui, pos2(rect.left(), rect.top() + 2.0), title, theme::semibold(14.5), theme::text(), text_w);
+    let desc = crate::tr!("sync-keep-desc");
+    let g = widgets::galley_wrapped(ui, desc, theme::regular(12.5), theme::text_dim(), text_w, 2);
+    widgets::galley_tipped(ui, pos2(rect.left(), rect.top() + 22.0), g, theme::text_dim(), desc);
+    let knob = Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(44.0, 26.0));
+    ui.scope_builder(egui::UiBuilder::new().max_rect(knob), |ui| {
+        super::pages::toggle(ui, &mut app.xfer.keep_synced, title);
+    });
+}
+
+/// How long ago a check was, in words.
+fn checked_ago(at: Option<u64>) -> String {
+    let Some(at) = at else { return crate::tr!("sync-never-checked").to_owned() };
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+    let mins = now.saturating_sub(at) / 60;
+    match mins {
+        0..=1 => crate::tr!("sync-checked-now").to_owned(),
+        2..=59 => crate::tr!("sync-checked-minutes", count = mins),
+        60..=1439 => crate::tr!("sync-checked-hours", count = mins / 60),
+        _ => crate::tr!("sync-checked-days", count = mins / 1440),
+    }
+}
+
+/// The playlists kept in sync with Spotify: how each stands, and what can be done with it.
+fn synced(app: &mut App, ui: &mut Ui) {
+    let xfer = app.transfer.clone();
+    let links = xfer.links.lock().unwrap().clone();
+    if links.is_empty() {
+        return;
+    }
+    let checking = xfer.checking();
+    let api = app.backend.api();
+    settings_card(ui, |ui| {
+        ui.add_space(14.0);
+        ui.label(RichText::new(crate::tr!("sync-title").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+        ui.add_space(6.0);
+        for link in &links {
+            let own = xfer.own_link(link, &api);
+            let busy = checking.as_deref() == Some(link.key.as_str());
+            let to_review = link.to_review();
+            let (rect, row) = ui.allocate_exact_size(vec2(ui.available_width(), 60.0), Sense::hover());
+            if row.hovered() {
+                ui.painter().rect_filled(rect.expand2(vec2(6.0, 0.0)), theme::corner(12.0), theme::glass(0.035));
+            }
+            let img = Rect::from_min_size(pos2(rect.left() + 2.0, rect.center().y - 22.0), vec2(44.0, 44.0));
+            if link.source() == Source::Liked {
+                ui.painter().rect_filled(img, theme::corner(8.0), Color32::from_rgb(80, 56, 200));
+                widgets::heart(ui, img.center(), 20.0, 1.0, Color32::WHITE, Color32::WHITE);
+            } else {
+                paint_cover(ui, img, &spotify_thumbs(&link.art), 8.0, 1.0);
+            }
+
+            // From the right: the menu, then the one thing this row needs done.
+            let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(30.0, 30.0));
+            let more = widgets::more_button(ui, more_rect, row.id.with("more"), crate::tr!("ui-options"));
+            let mut act = None;
+            widgets::menu_popup(&more).show(|ui| {
+                widgets::menu_body(ui, 220.0);
+                if own && widgets::menu_action(ui, Some(icon::REPEAT), crate::tr!("sync-check-now")) {
+                    act = Some(LinkAct::Check);
+                }
+                if link.playlist().is_some() && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("sync-open-playlist")) {
+                    act = Some(LinkAct::Open);
+                }
+                if link.dest == LinkDest::Liked && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("transfer-open-liked")) {
+                    act = Some(LinkAct::Open);
+                }
+                widgets::menu_divider(ui);
+                if widgets::menu_action(ui, Some(icon::X), crate::tr!("sync-stop")) {
+                    act = Some(LinkAct::Stop);
+                }
+            });
+            let need = if busy {
+                None
+            } else if !own {
+                Some((crate::tr!("sync-use-sign-in"), LinkAct::Adopt, false))
+            } else if to_review > 0 {
+                Some((crate::tr!("sync-review"), LinkAct::Review, true))
+            } else {
+                None
+            };
+            let mut right = more_rect.left() - 8.0;
+            if let Some((label, what, primary)) = need {
+                let w = widgets::pill_width(ui, label, None);
+                let at = Rect::from_min_size(pos2(right - w, rect.center().y - 17.0), vec2(w, 34.0));
+                right = at.left() - 10.0;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(at).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+                    if pill(ui, label, None, primary).clicked() {
+                        act = Some(what);
+                    }
+                });
+            } else if busy {
+                let at = Rect::from_center_size(pos2(right - 12.0, rect.center().y), vec2(24.0, 24.0));
+                right = at.left() - 10.0;
+                ui.scope_builder(egui::UiBuilder::new().max_rect(at), widgets::loader);
+            }
+
+            let x = img.right() + 14.0;
+            let tw = right - x;
+            text_at(ui, pos2(x, rect.center().y - 19.0), &link.name, theme::semibold(15.0), theme::text(), tw);
+            let (status, color) = if busy {
+                (crate::tr!("sync-checking").to_owned(), theme::text_dim())
+            } else if !own {
+                (crate::tr!("sync-other-sign-in").to_owned(), WARN)
+            } else if let Some(e) = &link.error {
+                (e.clone(), theme::RED)
+            } else if to_review > 0 {
+                (crate::tr!("sync-to-review", count = to_review), WARN)
+            } else {
+                let state = if link.last_added > 0 { crate::tr!("sync-added", count = link.last_added) } else { crate::tr!("sync-up-to-date").to_owned() };
+                (format!("{state} · {} · {}", checked_ago(link.last_checked), numbered(crate::tr!("nav-songs"), link.songs.len())), theme::text_dim())
+            };
+            text_at(ui, pos2(x, rect.center().y + 2.0), &status, theme::regular(13.0), color, tw);
+
+            match act {
+                Some(LinkAct::Check) => xfer.check_link(&app.backend, &link.key),
+                Some(LinkAct::Review) => {
+                    app.xfer.completed.clear();
+                    app.xfer.pending.clear();
+                    xfer.review_link(&app.backend, &link.key);
+                    reset_run(app);
+                }
+                Some(LinkAct::Adopt) => xfer.adopt_link(&link.key, &api),
+                Some(LinkAct::Stop) => xfer.unlink(&link.key),
+                Some(LinkAct::Open) => match link.playlist() {
+                    Some(id) => app.actions.push(Action::Open(Target::Playlist(id.to_owned()))),
+                    None => app.actions.push(Action::Go(Page::Library(LibTab::Songs))),
+                },
+                None => {}
+            }
+        }
+        ui.add_space(8.0);
+    });
+    ui.add_space(18.0);
+}
+
+/// "Needs you" in a synced playlist's row.
+const WARN: Color32 = Color32::from_rgb(255, 207, 92);
+
+#[derive(Clone, Copy)]
+enum LinkAct {
+    Check,
+    Review,
+    Adopt,
+    Stop,
+    Open,
+}
+
 fn toggle_source(selection: &mut Vec<Source>, source: &Source) {
     if let Some(index) = selection.iter().position(|entry| entry == source) {
         selection.remove(index);
@@ -468,7 +631,12 @@ fn batch_transfer(entry: &Entry) -> (Source, Dest) {
 }
 
 fn start_transfer(app: &mut App, source: Source, dest: Dest) {
-    app.transfer.start(&app.backend, source, dest, false);
+    app.transfer.start(&app.backend, source, dest, false, app.xfer.keep_synced);
+    reset_run(app);
+}
+
+/// A new run starts with the running screen as it first shows.
+fn reset_run(app: &mut App) {
     app.xfer.tab = Tab::All;
     app.xfer.pick = None;
     app.xfer.focus = None;
@@ -1608,7 +1776,7 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
     });
     if retry && let Some(r) = resumable {
         xfer.dismiss();
-        xfer.start(&app.backend, r.source, r.dest, true);
+        xfer.start(&app.backend, r.source, r.dest, true, false);
         app.xfer.seen = None;
     } else if close {
         app.xfer.pending.clear();
@@ -1785,8 +1953,8 @@ mod tests {
     #[test]
     fn batch_done_shows_the_previous_playlists_missing_songs() {
         let mut tracks = vec![
-            Track { name: "Found song".into(), artists: vec![], local: false, art: None, duration: None },
-            Track { name: "Song from the first playlist".into(), artists: vec![], local: false, art: None, duration: None },
+            Track { name: "Found song".into(), artists: vec![], local: false, art: None, duration: None, uri: None },
+            Track { name: "Song from the first playlist".into(), artists: vec![], local: false, art: None, duration: None, uri: None },
         ];
         let found = Search::Found(YtTrack::default());
         let summary = Summary { added: 1, duplicates: 0, already: 0, playlists: vec!["first-id".into()], elapsed: std::time::Duration::ZERO };

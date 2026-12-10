@@ -1893,6 +1893,10 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 }
             });
             ui.add_space(14.0);
+            if tab == LibTab::Albums && cards.is_empty() {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("nav-no-albums")).color(theme::text_dim()));
+            }
             let pinned = (tab == LibTab::Playlists).then_some(app.pinned.as_slice());
             let order = super::collections::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));
             grid(ui, cards, &order, pinned, &mut app.actions);

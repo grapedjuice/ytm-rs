@@ -458,6 +458,12 @@ settings-draw-with = Draw with { $api }
 settings-renderer-restart-desc = The app draws with the new renderer from the next start.
 settings-disable-rtss = Disable RTSS overlay
 settings-disable-rtss-desc = Ask RivaTuner Statistics Server not to show its FPS and hardware overlay over this window.
+settings-settings-file = Settings file
+settings-settings-file-desc = Save your preferences to a file, or bring them in from one, e.g. on another computer. Your sign-in and account aren't in it, nor this computer's window, audio device and download folder. Importing restarts the app.
+settings-export-settings = Export…
+settings-import-settings = Import…
+settings-export-settings-title = Export settings
+settings-import-settings-title = Import settings
 settings-rtss-restart-desc = The RTSS overlay setting takes effect from the next start.
 
 ## Downloads

@@ -125,8 +125,12 @@ Download `ytm-rs-setup-<version>.exe` and run it. Most PCs (Intel or AMD) need t
 
 Download `ytm-rs-setup-<version>-macos-aarch64.dmg` (Apple silicon) or `-macos-x86_64.dmg` (Intel), open it, and drag **ytm-rs** to Applications. Requires macOS 11 or later.
 
-The app isn't notarized, so the first time, right-click it and pick **Open**, or run:
+The app isn't notarized, so macOS blocks it the first time you open it. To allow it:
 
+- **macOS 15 or later:** open the app once and close the warning. Then go to **System Settings → Privacy & Security**, scroll down to **Security**, click **Open Anyway** next to the message about ytm-rs, and confirm with your password.
+- **macOS 14 or earlier:** right-click the app and pick **Open**.
+
+Or, on any version, run:
 ```sh
 xattr -dr com.apple.quarantine /Applications/ytm-rs.app
 ```

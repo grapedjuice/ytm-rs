@@ -253,7 +253,7 @@ pub fn open_link(app: &mut App, code: String) {
 
 /// Every frame: handle what arrived, then (host) send changes or (guest) catch up.
 pub fn tick(app: &mut App) {
-    let Some(conn) = &app.jam.conn else { return };
+    let Some(conn) = &mut app.jam.conn else { return };
     let mut events = Vec::new();
     while let Some(e) = conn.try_recv() {
         events.push(e);
@@ -937,8 +937,7 @@ fn room(app: &mut App, ui: &mut Ui) {
         ui.add_space(16.0);
         dim(ui, if host { crate::tr!("jam-share-code") } else { crate::tr!("jam-you-joined") });
         ui.add_space(6.0);
-        let spaced: String = code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ");
-        ui.label(RichText::new(spaced).font(theme::bold(40.0)).color(theme::text()));
+        ui.label(RichText::new(crate::jam::display_code(&code)).font(theme::bold(40.0)).color(theme::text()));
         if let Some(s) = status {
             ui.horizontal(|ui| {
                 super::widgets::loader(ui);
@@ -998,6 +997,9 @@ fn room(app: &mut App, ui: &mut Ui) {
     });
 
     let n = app.jam.members.len();
+    // Only a room hosted here can let people go: the relay has no way to.
+    let can_remove = host && crate::jam::is_ticket(&code);
+    let mut remove = None;
     section_label(ui, crate::tr!("jam-people"), Some(&crate::tr!("jam-listening-count", count = n)));
     settings_card(ui, |ui| {
         ui.add_space(6.0);
@@ -1009,10 +1011,22 @@ fn room(app: &mut App, ui: &mut Ui) {
             ui.painter().text(pos2(rect.left() + 34.0, rect.center().y), Align2::LEFT_CENTER, format!("{}{you}", m.name), theme::semibold(14.5), theme::text());
             if is_host {
                 ui.painter().text(pos2(rect.right() - 4.0, rect.center().y), Align2::RIGHT_CENTER, crate::tr!("jam-host"), theme::regular(12.5), theme::text_dim());
+            } else if can_remove {
+                let at = egui::Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(32.0, 32.0));
+                let label = crate::tr!("jam-remove", name = m.name.as_str());
+                if ui.put(at, |ui: &mut Ui| super::widgets::icon_button(ui, icon::X, 15.0, &label, false)).clicked() {
+                    remove = Some((m.id.clone(), m.name.clone()));
+                }
             }
         }
         ui.add_space(6.0);
     });
+    if let Some((id, name)) = remove {
+        if let Some(conn) = &app.jam.conn {
+            conn.remove(&id);
+        }
+        app.toast(crate::tr!("jam-removed", name = name.as_str()));
+    }
 }
 
 #[cfg(test)]

@@ -8,6 +8,12 @@
 //!
 //! The socket lives on the backend's tokio runtime; the UI talks to it through
 //! channels and is woken when something arrives.
+//!
+//! With the `p2p-jam` feature the host's app runs the room itself instead (`p2p`), and
+//! guests join with a ticket over a direct connection. Both speak the same protocol.
+
+#[cfg(feature = "p2p-jam")]
+mod p2p;
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -29,9 +35,33 @@ const SERVER: &str = "wss://ytm-rs-jam.grapedjuice.workers.dev";
 pub const ALPHABET: &str = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
 pub const CODE_LEN: usize = 6;
 
-/// Link that opens the app (through the website) and joins the room.
+/// Link that opens the app (through the website) and joins the room. A ticket is passed
+/// on as it is: the website knows room codes only, and a ticket may carry IP addresses.
 pub fn share_link(code: &str) -> String {
+    if is_ticket(code) {
+        return code.to_owned();
+    }
     format!("https://grapedjuice.github.io/ytm-rs/jam/?c={code}")
+}
+
+/// A direct-connection ticket rather than a room code on the relay.
+#[cfg(feature = "p2p-jam")]
+pub fn is_ticket(code: &str) -> bool {
+    p2p::is_ticket(code)
+}
+
+#[cfg(not(feature = "p2p-jam"))]
+pub fn is_ticket(_code: &str) -> bool {
+    false
+}
+
+/// How the room page shows the code: spaced out, to read aloud. A ticket is too long to
+/// read out, so it's only copied.
+pub fn display_code(code: &str) -> String {
+    if is_ticket(code) {
+        return "P2P".into();
+    }
+    code.chars().map(|c| c.to_string()).collect::<Vec<_>>().join(" ")
 }
 
 /// A fresh random room code.
@@ -54,6 +84,10 @@ pub fn new_code() -> String {
 /// `code` cleaned up (case, spaces, dashes) if it's a valid room code: the 6 characters
 /// themselves, or Morphe Music's 8-character form of them, `JM` in front (`JMAB-C234`).
 pub fn normalize_code(code: &str) -> Option<String> {
+    // Before the dashes go: a ticket may have some.
+    if is_ticket(code) {
+        return Some(code.trim().to_owned());
+    }
     let c: String = code.chars().filter(|c| !c.is_whitespace() && *c != '-').collect::<String>().to_ascii_uppercase();
     let key = if c.len() == CODE_LEN + 2 { c.strip_prefix("JM")? } else { &c };
     (key.len() == CODE_LEN && key.chars().all(|ch| ALPHABET.contains(ch))).then(|| key.to_owned())
@@ -164,6 +198,9 @@ pub struct Jam {
     pub code: String,
     out: mpsc::UnboundedSender<Out>,
     events: Receiver<Event>,
+    /// The code becoming another, as a room hosted here becomes its ticket. Arrives
+    /// before the welcome, so the room page never shows the first one.
+    codes: Receiver<String>,
 }
 
 impl Jam {
@@ -172,7 +209,8 @@ impl Jam {
     pub(crate) fn test_connection() -> (Jam, impl FnMut() -> Vec<serde_json::Value>) {
         let (out, mut commands) = mpsc::unbounded_channel();
         let (_, events) = unbounded();
-        let conn = Jam { code: "ABC234".into(), out, events };
+        let (_, codes) = unbounded();
+        let conn = Jam { code: "ABC234".into(), out, events, codes };
         let read = move || {
             std::iter::from_fn(|| commands.try_recv().ok())
                 .map(|m| match m { Out::Text(t) => serde_json::from_str(&t).unwrap(), Out::Leave => serde_json::json!({ "t": "bye" }) })
@@ -185,13 +223,31 @@ impl Jam {
     pub fn start(backend: &crate::backend::Backend, code: String, create: bool, name: String) -> Jam {
         let (out_tx, out_rx) = mpsc::unbounded_channel();
         let (ev_tx, ev_rx) = unbounded();
+        let (code_tx, code_rx) = unbounded();
         let wake = backend.clone();
-        let task = Conn { code: code.clone(), create, name, events: ev_tx, wake: Arc::new(move || wake.wake()), offset: Arc::new(AtomicI64::new(0)) };
+        let task = Conn {
+            code: code.clone(),
+            create,
+            name,
+            events: ev_tx,
+            #[cfg(feature = "p2p-jam")]
+            codes: code_tx,
+            wake: Arc::new(move || wake.wake()),
+            offset: Arc::new(AtomicI64::new(0)),
+            #[cfg(feature = "p2p-jam")]
+            direct: Direct::None,
+        };
+        // Only a room hosted here changes its code.
+        #[cfg(not(feature = "p2p-jam"))]
+        drop(code_tx);
         backend.spawn(task.run(out_rx));
-        Jam { code, out: out_tx, events: ev_rx }
+        Jam { code, out: out_tx, events: ev_rx, codes: code_rx }
     }
 
-    pub fn try_recv(&self) -> Option<Event> {
+    pub fn try_recv(&mut self) -> Option<Event> {
+        while let Ok(code) = self.codes.try_recv() {
+            self.code = code;
+        }
         self.events.try_recv().ok()
     }
 
@@ -223,6 +279,11 @@ impl Jam {
     /// Host: close the room for everyone.
     pub fn end(&self) {
         self.send(serde_json::json!({ "t": "end" }));
+    }
+
+    /// Host of a direct room: take a guest out, for as long as the room lasts.
+    pub fn remove(&self, member: &str) {
+        self.send(serde_json::json!({ "t": "remove", "id": member }));
     }
 
     pub fn leave(&self) {
@@ -350,9 +411,30 @@ struct Conn {
     create: bool,
     name: String,
     events: Sender<Event>,
+    #[cfg(feature = "p2p-jam")]
+    codes: Sender<String>,
     wake: Arc<dyn Fn() + Send + Sync>,
     /// Server clock minus ours, in ms.
     offset: Arc<AtomicI64>,
+    #[cfg(feature = "p2p-jam")]
+    direct: Direct,
+}
+
+/// What a direct (relay-less) room keeps between reconnections.
+#[cfg(feature = "p2p-jam")]
+enum Direct {
+    None,
+    /// The room runs here.
+    Host(p2p::Hosted),
+    /// We reach the host's room with a ticket.
+    Guest(p2p::Guest),
+}
+
+/// Text frames to and from the room, whichever way they travel. Dropping `tx` closes
+/// it; `rx` ends when the other side has gone.
+struct Link {
+    tx: mpsc::UnboundedSender<String>,
+    rx: mpsc::UnboundedReceiver<String>,
 }
 
 impl Conn {
@@ -367,7 +449,17 @@ impl Conn {
         Instant::now() - Duration::from_millis(age as u64)
     }
 
-    async fn run(mut self, mut out: mpsc::UnboundedReceiver<Out>) {
+    async fn run(mut self, out: mpsc::UnboundedReceiver<Out>) {
+        self.run_sessions(out).await;
+        #[cfg(feature = "p2p-jam")]
+        match std::mem::replace(&mut self.direct, Direct::None) {
+            Direct::Host(h) => h.close().await,
+            Direct::Guest(g) => g.close().await,
+            Direct::None => {}
+        }
+    }
+
+    async fn run_sessions(&mut self, mut out: mpsc::UnboundedReceiver<Out>) {
         let mut retries = 0;
         loop {
             let started = Instant::now();
@@ -407,7 +499,35 @@ impl Conn {
         }
     }
 
-    async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
+    /// Reaches the room: on the relay, or directly with the `p2p-jam` feature (hosting
+    /// here, or joining with a ticket).
+    async fn open(&mut self) -> anyhow::Result<Link> {
+        #[cfg(feature = "p2p-jam")]
+        {
+            // Hosting first: once open, our own code is the room's ticket too.
+            if self.create || matches!(self.direct, Direct::Host(_)) {
+                if !matches!(self.direct, Direct::Host(_)) {
+                    let hosted = p2p::Hosted::open().await?;
+                    self.code = hosted.ticket.clone();
+                    let _ = self.codes.send(hosted.ticket.clone());
+                    self.direct = Direct::Host(hosted);
+                }
+                let Direct::Host(h) = &self.direct else { unreachable!() };
+                return Ok(h.join(&self.name).await);
+            }
+            if is_ticket(&self.code) {
+                if !matches!(self.direct, Direct::Guest(_)) {
+                    self.direct = Direct::Guest(p2p::Guest::new().await?);
+                }
+                let Direct::Guest(g) = &self.direct else { unreachable!() };
+                return g.connect(&self.code, &self.name).await;
+            }
+        }
+        self.relay().await
+    }
+
+    /// The relay's WebSocket, as a `Link`.
+    async fn relay(&self) -> anyhow::Result<Link> {
         let base = std::env::var("YTM_JAM_SERVER").unwrap_or_else(|_| SERVER.to_owned());
         let create = if self.create { "1" } else { "0" };
         let url = url::Url::parse_with_params(&format!("{}/jam/{}", base.trim_end_matches('/'), self.code), [("create", create), ("name", &self.name), ("v", "1")]);
@@ -419,12 +539,39 @@ impl Conn {
             let tcp = crate::proxy::connect(&host, port).await?;
             anyhow::Ok(tokio_tungstenite::client_async_tls(u.as_str(), tcp).await?)
         };
-        let ws = match tokio::time::timeout(Duration::from_secs(10), connect).await {
-            Ok(Ok((ws, _))) => ws,
-            Ok(Err(e)) => return End::Dropped(e.to_string()),
-            Err(_) => return End::Dropped("timed out".into()),
-        };
+        let (ws, _) = tokio::time::timeout(Duration::from_secs(10), connect).await.map_err(|_| anyhow::anyhow!("timed out"))??;
         let (mut tx, mut rx) = ws.split();
+        let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+        let (in_tx, in_rx) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            while let Some(text) = out_rx.recv().await {
+                if tx.send(Message::text(text)).await.is_err() {
+                    break;
+                }
+            }
+            let _ = tx.close().await;
+        });
+        tokio::spawn(async move {
+            while let Some(msg) = rx.next().await {
+                match msg {
+                    Ok(Message::Text(t)) => {
+                        if in_tx.send(t.as_str().to_owned()).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(Message::Close(_)) | Err(_) => break,
+                    Ok(_) => {}
+                }
+            }
+        });
+        Ok(Link { tx: out_tx, rx: in_rx })
+    }
+
+    async fn session(&mut self, out: &mut mpsc::UnboundedReceiver<Out>) -> End {
+        let mut link = match self.open().await {
+            Ok(link) => link,
+            Err(e) => return End::Dropped(format!("{e:#}")),
+        };
         let mut keepalive = tokio::time::interval(Duration::from_secs(25));
         keepalive.tick().await;
         // Clock sync: a few pings right after joining; the quickest round trip wins.
@@ -436,13 +583,13 @@ impl Conn {
             tokio::select! {
                 msg = out.recv() => match msg {
                     Some(Out::Text(t)) => {
-                        if let Err(e) = tx.send(Message::text(t)).await {
-                            return End::Dropped(e.to_string());
+                        if link.tx.send(t).is_err() {
+                            return End::Dropped("closed".into());
                         }
                     }
                     Some(Out::Leave) | None => {
-                        let _ = tx.send(Message::text(r#"{"t":"bye"}"#)).await;
-                        let _ = tx.close().await;
+                        // Dropping the link closes it once the bye has gone.
+                        let _ = link.tx.send(r#"{"t":"bye"}"#.into());
                         return End::Done(None);
                     }
                 },
@@ -451,23 +598,18 @@ impl Conn {
                     if last_rx.elapsed() > Duration::from_secs(60) {
                         return End::Dropped("no reply from the server".into());
                     }
-                    if let Err(e) = tx.send(Message::text("ping")).await {
-                        return End::Dropped(e.to_string());
+                    if link.tx.send("ping".into()).is_err() {
+                        return End::Dropped("closed".into());
                     }
                 }
                 _ = sync.tick(), if pings_left > 0 => {
                     pings_left -= 1;
-                    let _ = tx.send(Message::text(format!(r#"{{"t":"ping","c":{}}}"#, crate::unix_ms()))).await;
+                    let _ = link.tx.send(format!(r#"{{"t":"ping","c":{}}}"#, crate::unix_ms()));
                 }
-                msg = rx.next() => {
+                msg = link.rx.recv() => {
                     last_rx = Instant::now();
-                    let text = match msg {
-                        Some(Ok(Message::Text(t))) => t,
-                        Some(Ok(Message::Close(_))) | None => return End::Dropped("closed by server".into()),
-                        Some(Ok(_)) => continue,
-                        Some(Err(e)) => return End::Dropped(e.to_string()),
-                    };
-                    if text.as_str() == "pong" {
+                    let Some(text) = msg else { return End::Dropped("closed by server".into()) };
+                    if text == "pong" {
                         continue;
                     }
                     let Ok(m) = serde_json::from_str::<In>(&text) else {
@@ -518,6 +660,7 @@ impl Conn {
                                 "not_found" => crate::tr!("jam-not-found").to_owned(),
                                 "taken" => crate::tr!("jam-code-taken").to_owned(),
                                 "full" => crate::tr!("jam-full").to_owned(),
+                                "removed" => crate::tr!("jam-removed-you").to_owned(),
                                 // The relay says why in English: the reasons it gives, in the app's language.
                                 "denied" => match msg.as_deref() {
                                     Some("Only the host can control playback") => crate::tr!("jam-host-only-playback").to_owned(),

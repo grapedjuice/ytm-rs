@@ -90,6 +90,13 @@ realfft = "3.5"
 crc32fast = "1.5.2"
 uuid = { version = "1.27", features = ["v4"] }
 
+# Listen together without the relay (see src/jam/p2p.rs).
+iroh = { version = "1.6", optional = true }
+data-encoding = { version = "2", optional = true }
+
+[features]
+p2p-jam = ["dep:iroh", "dep:data-encoding"]
+
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
 keyring = { version = "3.6.3", features = ["windows-native"] }

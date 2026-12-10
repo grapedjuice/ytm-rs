@@ -44,7 +44,8 @@ impl App {
             start_ms,
             end_ms: (dur > 0).then_some(start_ms + dur),
             paused: !self.playing() || self.buffering,
-            jam: self.jam.code().map(crate::jam::share_link),
+            // Not a ticket: the website's link takes room codes, and a ticket may carry IP addresses.
+            jam: self.jam.code().filter(|c| !crate::jam::is_ticket(c)).map(crate::jam::share_link),
         })
     }
 

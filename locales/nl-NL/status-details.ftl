@@ -3,6 +3,7 @@
 status-upload-complete = Upload klaar ({ $count }). YouTube Music kan een minuut nodig hebben om de nummers te verwerken.
 status-upload-failed = Upload mislukt: { $details }
 status-upload-partial = Geüpload: { $count }. Mislukt: { $details }
+status-upload-duplicate = { $name } (al in je uploads)
 status-waiting-transfer = Wachten tot de overdracht klaar is met gelikete nummers…
 status-liking-progress = Likes toevoegen: { $done } van { $total }…
 status-unliking-progress = Likes verwijderen: { $done } van { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = Afspeellijst gemaakt
 status-new-playlist-tracks = Toegevoegd aan nieuwe afspeellijst: { $count }
 status-playlist-added = Toegevoegd aan afspeellijst
 status-playlist-updated = Afspeellijst bijgewerkt
+status-picture-unreadable = Kan die afbeelding niet lezen. Probeer een JPEG, PNG of WebP.
 status-playlist-sorted = Afspeellijst gesorteerd
 status-playlist-sort-failed = Afspeellijst sorteren mislukt
 status-playlist-move-failed = YouTube Music heeft de verplaatsing niet opgeslagen
@@ -41,6 +43,7 @@ status-episodes = { $count ->
     [one] { $count } aflevering
    *[other] { $count } afleveringen
 }
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $count ->
     [one] { $shown } weergave
    *[other] { $shown } weergaven

@@ -4,7 +4,6 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. Tampilkan sisa waktu
 player-time-show-length = { $time }. Tampilkan durasi lagu
-
 # For screen readers, a song marked E: { $title } is its title.
 player-song-explicit = { $title }, Eksplisit
 
@@ -16,11 +15,20 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Sesuaikan dengan layar
 player-fill-video = Penuhi layar
 player-comments = Komentar
+player-related = Terkait
+player-loading-related = Memuat yang terkait…
+player-no-related = Tidak ada yang terkait untuk lagu ini
+player-related-load-failed = Tidak dapat memuat musik terkait
 player-no-lyrics = Lagu ini tidak memiliki lirik
 player-video-lyrics = Lirik disinkronkan dengan lagunya: pindah ke Lagu
 player-loading-lyrics = Memuat lirik…
 player-resume-autoscroll = Lanjutkan gulir otomatis
 player-lyrics-unsynced = Lirik ini tidak disinkronkan
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = Salin baris
+player-copy-lyrics = Salin lirik
+player-lyric-line-copied = Baris disalin
+player-lyrics-copied = Lirik disalin
 player-sync-syllable = Sinkron per suku kata
 player-sync-word = Sinkron per kata
 player-sync-line = Sinkron per baris
@@ -28,6 +36,7 @@ player-sync-none = Tidak disinkronkan
 player-lyrics-source = Sumber lirik
 player-only-lyrics-source = Sumber lirik · hanya ditemukan satu
 player-lyrics-source-name = Sumber lirik: { $name }
+player-lyrics-original-retimed = Disinkronkan dari versi asli
 player-lyrics-from-unison = Lirik dari Unison
 player-lyrics-submitted-by = dikirim oleh { $name }
 # Under the lyrics, who wrote the song.
@@ -44,6 +53,9 @@ player-full-window = Jendela penuh
 player-more = Selengkapnya
 player-less = Lebih sedikit
 player-volume-level = Volume { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $pitch } seminada
+player-reverb-amount = Reverb { $percent }%
 player-playing-playlist = Diputar dari playlist
 player-playing-album = Diputar dari album
 player-playing-artist = Diputar dari artis

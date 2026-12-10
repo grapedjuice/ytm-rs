@@ -1,13 +1,13 @@
 use std::{
-    convert::{TryFrom, TryInto},
+    convert::TryFrom,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use dbus::{MethodErr, Path};
 use dbus_crossroads::{Crossroads, IfaceBuilder};
 
-use crate::{LoopStatus, MediaControlEvent, MediaPlayback, MediaPosition, SeekDirection};
+use crate::{LoopStatus, MediaControlEvent, MediaPosition, SeekDirection};
 
 use super::controls::{create_metadata_dict, ServiceState};
 
@@ -205,22 +205,12 @@ where
             })
             .emits_changed_true();
 
+        // ytm-rs: advance `Position` while playing so MPRIS consumers see live progress (#735).
         b.property("Position").get({
             let state = state.clone();
             move |_, _| {
                 let state = state.lock().unwrap();
-                let progress: i64 = match state.playback_status {
-                    MediaPlayback::Playing {
-                        progress: Some(progress),
-                    }
-                    | MediaPlayback::Paused {
-                        progress: Some(progress),
-                    } => progress.0.as_micros(),
-                    _ => 0,
-                }
-                .try_into()
-                .unwrap();
-                Ok(progress)
+                Ok(state.position_micros_at(Instant::now()))
             }
         });
 

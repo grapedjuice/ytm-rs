@@ -59,7 +59,10 @@ const QJS_MAX_AGE: Duration = Duration::from_secs(30 * 24 * 3600);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Format {
+    /// The AAC file (140).
     File,
+    /// The Opus file (251), for a download saved as .opus; the AAC file where there's none.
+    Opus,
     SafariHls,
 }
 
@@ -74,6 +77,8 @@ pub struct Stream {
     /// the length of the ad before the song, and googlevideo refuses them (403) until
     /// it would have played.
     pub available_at: Option<f64>,
+    /// Opus in WebM, not AAC in MP4.
+    pub opus: bool,
 }
 
 /// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
@@ -213,15 +218,15 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     let data_dir = data_dir.to_owned();
     let (cookie, video_id) = (cookie.to_owned(), video_id.to_owned());
     let mut s = tokio::task::spawn_blocking(move || {
-        let version = version_of(&bin).unwrap_or_else(|| "unknown version".to_owned());
+        let version = version_of(&bin);
         let with = match runtime.as_deref() {
             None if has_runtime() => "node or deno (PATH)",
             None => "no runtime",
             Some(r) if r.starts_with("node:") => "node (app)",
             Some(_) => "quickjs",
         };
-        log::info!("yt-dlp: {version} with {with}");
-        run(&bin, runtime.as_deref(), &data_dir, &video_id, &cookie, format)
+        log::info!("yt-dlp: {} with {with}", version.as_deref().unwrap_or("unknown version"));
+        run(&bin, version.as_deref(), runtime.as_deref(), &data_dir, &video_id, &cookie, format)
     })
     .await??;
     let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs_f64();
@@ -231,7 +236,7 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
         tokio::time::sleep(wait).await;
     }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
-    if format == Format::File && s.size == 0 {
+    if format != Format::SafariHls && s.size == 0 {
         // Errors leave the URL out: it carries the client's IP address and signatures (logs).
         let head = http.head(&s.url).header("User-Agent", &s.user_agent).send().await.and_then(reqwest::Response::error_for_status).map_err(reqwest::Error::without_url)?;
         // Not `content_length()`: for a HEAD response that reports the empty body.
@@ -254,19 +259,25 @@ fn create_cookie_file(path: &Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-/// The one `--extractor-args` value: yt-dlp's own default player script can't be solved
-/// by older builds, while the `tv` one can. Kept in a single value, as that's what
-/// yt-dlp merges.
-fn extractor_args(format: Format) -> String {
+/// The one `--extractor-args` value: builds older than 2026.11.23 default to a player
+/// script they can't solve, so they're asked for the `tv` one. Newer builds choose a
+/// solvable one themselves (2026.12.06 picks `tv` or `tcl` by the player), and forcing
+/// `tv` fails a signed-in song there (`KeyError('tv')`); they get an empty variant, which
+/// means their default, even if a yt-dlp config file asks for another. Kept in a single
+/// value, as that's what yt-dlp merges.
+fn extractor_args(format: Format, version: Option<&str>) -> String {
+    // Versions are dates (`2026.11.23`, nightlies add a time), so they sort as text.
+    let variant = if version.is_some_and(|v| v < "2026.11.23") { "tv" } else { "" };
     match format {
-        Format::File => "youtube:player_js_variant=tv".to_owned(),
-        Format::SafariHls => "youtube:player_client=web_safari;player_js_variant=tv".to_owned(),
+        Format::File | Format::Opus => format!("youtube:player_js_variant={variant}"),
+        Format::SafariHls => format!("youtube:player_client=web_safari;player_js_variant={variant}"),
     }
 }
 
-/// `runtime`: a JavaScript runtime yt-dlp is told about (`node:<path>`, `quickjs:<path>`)
-/// when there's no Node or Deno on the `PATH` for it to find.
-fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
+/// `version`: the binary's own (`version_of`). `runtime`: a JavaScript runtime yt-dlp is
+/// told about (`node:<path>`, `quickjs:<path>`) when there's no Node or Deno on the `PATH`
+/// for it to find.
+fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path, video_id: &str, cookie: &str, format: Format) -> anyhow::Result<Stream> {
     struct Remove<'a>(&'a Path);
     impl Drop for Remove<'_> {
         fn drop(&mut self) {
@@ -298,20 +309,9 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
     written?;
 
     let mut cmd = Command::new(bin);
-    let selector = match format {
-        // A video with dubbed audio has no plain "140" (it's 140-0, 140-1, …), and
-        // `bestaudio` puts its original track first.
-        Format::File => "140/bestaudio[ext=m4a]".to_owned(),
-        Format::SafariHls => {
-            // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
-            // also take the least wanted language, a dub: the original track (10) or the
-            // default one (5) first.
-            let hls = "worst[protocol^=m3u8][acodec=mp4a.40.2]";
-            format!("{hls}[language_preference>=10]/{hls}[language_preference>0]/{hls}")
-        }
-    };
+    let selector = selector(format);
+    cmd.args(["--extractor-args", &extractor_args(format, version)]);
     // No colours, even if its own config asks for them: `warnings` reads its stderr.
-    cmd.args(["--extractor-args", &extractor_args(format)]);
     cmd.args(["--js-runtimes", "node", "--no-playlist", "--no-cache-dir", "--color", "never", "-f", &selector, "-j", "--cookies"])
         .arg(&jar)
         .args(runtime.into_iter().flat_map(|r| ["--js-runtimes", r]))
@@ -399,7 +399,32 @@ fn run(bin: &Path, runtime: Option<&str>, data_dir: &Path, video_id: &str, cooki
         duration_ms: v["duration"].as_f64().map_or(0, |d| (d * 1000.0) as u64),
         user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
         available_at: v["available_at"].as_f64(),
+        opus: is_opus(&v),
     })
+}
+
+/// yt-dlp's `-f` for `format`.
+fn selector(format: Format) -> String {
+    // A video with dubbed audio has no plain "140" or "251" (it's 140-0, 140-1, …), and
+    // `bestaudio` puts its original track first.
+    const AAC: &str = "140/bestaudio[ext=m4a]";
+    match format {
+        Format::File => AAC.to_owned(),
+        Format::Opus => format!("251/bestaudio[acodec=opus]/{AAC}"),
+        Format::SafariHls => {
+            // The smallest video rendition with AAC-LC. Lower ones use HE-AAC. `worst` would
+            // also take the least wanted language, a dub: the original track (10) or the
+            // default one (5) first.
+            let hls = "worst[protocol^=m3u8][acodec=mp4a.40.2]";
+            format!("{hls}[language_preference>=10]/{hls}[language_preference>0]/{hls}")
+        }
+    }
+}
+
+/// Whether the format yt-dlp picked (its `-j` output) is Opus: `Format::Opus` falls back
+/// to AAC for a song without it.
+fn is_opus(v: &Value) -> bool {
+    v["acodec"].as_str() == Some("opus")
 }
 
 /// yt-dlp's last error line in its stderr, without its "ERROR: " prefix. Only its own:
@@ -467,9 +492,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_tv_player_script_is_always_asked_for() {
-        assert_eq!(extractor_args(Format::File), "youtube:player_js_variant=tv");
-        assert_eq!(extractor_args(Format::SafariHls), "youtube:player_client=web_safari;player_js_variant=tv");
+    fn only_older_builds_are_asked_for_the_tv_player_script() {
+        for old in [Some("2026.11.22"), Some("2025.10.22.234019")] {
+            assert_eq!(extractor_args(Format::File, old), "youtube:player_js_variant=tv");
+            assert_eq!(extractor_args(Format::SafariHls, old), "youtube:player_client=web_safari;player_js_variant=tv");
+        }
+        for new in [Some("2026.11.23"), Some("2026.12.06"), Some("2026.12.06.233000"), None] {
+            assert_eq!(extractor_args(Format::File, new), "youtube:player_js_variant=");
+            assert_eq!(extractor_args(Format::SafariHls, new), "youtube:player_client=web_safari;player_js_variant=");
+        }
+    }
+
+    #[test]
+    fn opus_is_asked_for_first_only_for_an_opus_download() {
+        assert_eq!(selector(Format::File), "140/bestaudio[ext=m4a]");
+        // Dubbed songs' 251-0, 251-1… are only `bestaudio`, which puts the original first.
+        assert_eq!(selector(Format::Opus), "251/bestaudio[acodec=opus]/140/bestaudio[ext=m4a]");
+        assert!(selector(Format::SafariHls).starts_with("worst[protocol^=m3u8][acodec=mp4a.40.2][language_preference>=10]/"));
+    }
+
+    #[test]
+    fn the_format_it_picked_says_if_its_opus() {
+        let opus = serde_json::json!({ "format_id": "251-1", "acodec": "opus", "ext": "webm", "url": "https://example.invalid/a" });
+        let aac = serde_json::json!({ "format_id": "140", "acodec": "mp4a.40.2", "ext": "m4a", "url": "https://example.invalid/a" });
+        assert!(is_opus(&opus));
+        assert!(!is_opus(&aac));
+        assert!(!is_opus(&serde_json::json!({ "url": "https://example.invalid/a" })));
     }
 
     #[test]
@@ -492,7 +540,7 @@ WARNING: [youtube] n challenge solving failed
         let bin = dir.join("fake-ytdlp");
         std::fs::write(&bin, "#!/bin/sh\nprintf '%s\\n' '{\"url\":\"https://example.invalid/audio\",\"filesize\":123,\"duration\":1,\"available_at\":1796321737.5}'\n").unwrap();
         std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-        let stream = run(&bin, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
+        let stream = run(&bin, None, None, &dir, "video", "test_cookie=value", Format::File).unwrap();
         assert_eq!(stream.size, 123);
         assert_eq!(stream.available_at, Some(1796321737.5));
         std::fs::remove_dir_all(dir).unwrap();
@@ -635,7 +683,7 @@ mod cookie_file_tests {
             };
             std::fs::write(&bin, script).unwrap();
             std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o700)).unwrap();
-            let result = run(&bin, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
+            let result = run(&bin, None, None, &dir, "dQw4w9WgXcQ", "SID=synthetic-only", Format::File);
             assert_eq!(result.is_ok(), success);
             assert!(!std::fs::read_dir(&dir).unwrap().flatten().any(|entry| entry.file_name().to_string_lossy().starts_with("cookies-")));
         }

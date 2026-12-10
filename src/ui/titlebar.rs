@@ -417,14 +417,13 @@ pub fn sidebar_button_rect(ctx: &egui::Context, open_right: f32, back: Rect, col
 
 /// Once a frame, before drawing: macOS keeps the traffic lights on the app's top row, and
 /// Windows forgets where the maximize button was until it's drawn again (not in the mini
-/// player or full screen). `full`: the full window is up (the mini player keeps the
-/// system's title strip), None while switching between them.
+/// player or full screen). `full` means the full window layout is showing.
 ///
 /// macOS puts them back where its own title strip would have them when it lays the
 /// window out again (resized, full screen left, the frame back after the mini player),
 /// and that can come after the frame drawn for the change. So for a moment after one,
 /// it's looked at again a few times a second, until they stay put.
-pub fn sync(ctx: &egui::Context, full: Option<bool>) {
+pub fn sync(ctx: &egui::Context, full: bool) {
     #[cfg(windows)]
     frame::snap_forget();
     #[cfg(target_os = "macos")]
@@ -433,7 +432,7 @@ pub fn sync(ctx: &egui::Context, full: Option<bool>) {
         let (now, state) = ctx.input(|i| (i.time, (i.viewport().inner_rect.map(|r| r.size()), i.viewport().fullscreen, i.focused)));
         let (last, until) = ctx.data(|d| d.get_temp::<((Option<egui::Vec2>, Option<bool>, bool), f64)>(id)).map_or((None, 0.0), |(l, u)| (Some(l), u));
         let until = if last != Some(state) { now + 1.0 } else { until };
-        let moved = full.is_some_and(|full| mac::sync(full, f64::from(HEIGHT) / 2.0, f64::from(LIGHTS_X)));
+        let moved = full && mac::sync(f64::from(HEIGHT) / 2.0, f64::from(LIGHTS_X));
         let until = if moved { until.max(now + 0.5) } else { until };
         ctx.data_mut(|d| d.insert_temp(id, (state, until)));
         if now < until {
@@ -452,10 +451,21 @@ pub fn sync(ctx: &egui::Context, full: Option<bool>) {
 /// itself (egui forgets a press on something click-only once it moves too far for a
 /// click), and then dragged. Not focusable: Tab skips it.
 pub fn drag_area(ui: &Ui, rect: Rect, id: &str) {
+    drag_area_with(ui, rect, id, false);
+}
+
+/// [`drag_area`] for a strip the search box is drawn over: a press that began in the box
+/// stays the field's. Other strips over the window (Settings' scrim, the floating queue,
+/// now playing) keep moving the window even where the still-laid-out box is under them.
+pub fn drag_area_over_search(ui: &Ui, rect: Rect, id: &str) {
+    drag_area_with(ui, rect, id, true);
+}
+
+fn drag_area_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) {
     if !shown(ui.ctx()) {
         return;
     }
-    if toggles(ui, &drag_strip(ui, rect, id)) {
+    if toggles(ui, &drag_strip_with(ui, rect, id, avoid_search)) {
         let max = maximized(ui.ctx());
         // macOS: what System Settings › Desktop & Dock says a double-click on a title bar does.
         #[cfg(target_os = "macos")]
@@ -500,23 +510,62 @@ fn double_tapped(ui: &Ui, resp: &egui::Response) -> bool {
 /// [`drag_area`] without the double-click, with or without the system's frame (the mini
 /// player moves by its background everywhere): the response, for the caller's double-click.
 pub fn drag_strip(ui: &Ui, rect: Rect, id: &str) -> egui::Response {
+    drag_strip_with(ui, rect, id, false)
+}
+
+fn drag_strip_with(ui: &Ui, rect: Rect, id: &str, avoid_search: bool) -> egui::Response {
+    // Block widgets underneath (e.g. scrolled track row drag grips) from receiving drags
+    // through the title bar, while keeping `titlebar-drag` click-only so buttons drawn on
+    // top still win clicks without starting a window move.
+    ui.interact(rect, Id::unique(("titlebar-drag-block", id)), Sense::DRAG);
     let resp = ui.interact(rect, Id::unique(("titlebar-drag", id)), Sense::CLICK);
     let pressed_here = resp.id.with("pressed");
-    let (pressed, down, dragging) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging()));
+    let (pressed, down, dragging, press) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down(), i.pointer.is_decidedly_dragging(), i.pointer.press_origin()));
     if pressed {
         let here = resp.is_pointer_button_down_on();
         ui.ctx().data_mut(|d| d.insert_temp(pressed_here, here));
     } else if !down {
         ui.ctx().data_mut(|d| d.remove::<bool>(pressed_here));
     }
-    if !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
+    // A press that began in the search box is the field's, whatever the platform's hit test
+    // says is on top of it: starting a move there would take the drag text selection needs.
+    let in_box = avoid_search && press.is_some_and(|p| in_search_box(ui.ctx(), p));
+    if !in_box && !resp.double_clicked() && down && dragging && ui.ctx().data_mut(|d| d.remove_temp::<bool>(pressed_here)).unwrap_or(false) {
         // Once: the system moves the window until the button is let go.
-        let from = ui.input(|i| i.pointer.press_origin().map(|p| p * i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
+        let from = press.map(|p| p * ui.input(|i| i.pixels_per_point())).map(|p| (p.x.round() as i32, p.y.round() as i32));
         if !from.is_some_and(crate::fullscreen::start_drag) {
             ui.ctx().send_viewport_cmd(ViewportCommand::StartDrag);
         }
     }
     resp
+}
+
+/// Where the search box was drawn, and on which pass: the top bar keeps it here.
+///
+/// The bar draws its drag areas before the box, so judging a press there can only go by
+/// where the box was last pass. The pass guards against a box nothing draws anymore.
+const SEARCH_BOX: &str = "search-box-rect";
+/// How many passes back that may be, so a pass that skips drawing the box doesn't hand its
+/// drags back to the window.
+const SEARCH_BOX_STALE: u64 = 2;
+
+/// Note where the search box was drawn this pass: a drag that starts in it is the field's,
+/// never the window's.
+pub fn set_search_box(ctx: &egui::Context, rect: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(Id::unique(SEARCH_BOX), (rect, pass)));
+}
+
+/// Whether a press at `pos` began in the search box, as last pass drew it.
+fn in_search_box(ctx: &egui::Context, pos: Pos2) -> bool {
+    let seen = ctx.data(|d| d.get_temp::<(Rect, u64)>(Id::unique(SEARCH_BOX)));
+    press_in_search_box(pos, seen, ctx.cumulative_pass_nr())
+}
+
+/// [`in_search_box`]'s decision apart from egui: the box only counts while it's fresh, so
+/// one left by a pass that no longer draws it doesn't hold the window still.
+fn press_in_search_box(pos: Pos2, seen: Option<(Rect, u64)>, now: u64) -> bool {
+    seen.is_some_and(|(rect, pass)| now <= pass.saturating_add(SEARCH_BOX_STALE) && rect.contains(pos))
 }
 
 /// How far in from the window's right edge a scroll bar there sits, clear of the edge
@@ -835,6 +884,9 @@ pub fn set_view(ns_view: *mut std::ffi::c_void) {
 }
 
 #[cfg(target_os = "macos")]
+pub use mac::set_mini;
+
+#[cfg(target_os = "macos")]
 mod mac {
     use std::sync::atomic::{AtomicPtr, Ordering};
 
@@ -851,37 +903,49 @@ mod mac {
         VIEW.store(ns_view, Ordering::Relaxed);
     }
 
-    /// Put the traffic lights' left edge at `left` and their middle `center_y` down from
-    /// the window's top; or, not `full` (the mini player), give the window its title strip
-    /// back. Whether anything had to change.
-    pub fn sync(full: bool, center_y: f64, left: f64) -> bool {
+    fn main_window() -> Option<Retained<NSWindow>> {
         let ptr = VIEW.load(Ordering::Relaxed);
         if ptr.is_null() || MainThreadMarker::new().is_none() {
-            return false;
+            return None;
         }
         // SAFETY: winit's view of the main window, alive as long as the app's loop that
         // calls this, and used on the main thread.
         let view = unsafe { &*(ptr as *const NSView) };
-        let Some(window) = view.window() else { return false };
+        view.window()
+    }
+
+    /// Keep AppKit's rounded frame while the mini player fills the title bar.
+    pub fn set_mini(mini: bool) {
+        let Some(window) = main_window() else { return };
+        let inset = mini || super::inset();
+        let mut mask = window.styleMask();
+        mask.set(NSWindowStyleMask::FullSizeContentView, inset);
+        if mask != window.styleMask() {
+            set_mask(&window, mask);
+        }
+        window.setTitlebarAppearsTransparent(inset);
+        window.setTitleVisibility(if inset { NSWindowTitleVisibility::Hidden } else { NSWindowTitleVisibility::Visible });
+        if macos_major() < 26 {
+            window.setTitlebarSeparatorStyle(if inset { NSTitlebarSeparatorStyle::None } else { NSTitlebarSeparatorStyle::Automatic });
+        }
+        for kind in [NSWindowButton::CloseButton, NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+            if let Some(button) = window.standardWindowButton(kind) {
+                button.setHidden(mini);
+            }
+        }
+    }
+
+    /// Put the traffic lights' left edge at `left` and their middle `center_y` down from
+    /// the window's top. Whether the buttons moved.
+    pub fn sync(center_y: f64, left: f64) -> bool {
+        let Some(window) = main_window() else { return false };
         let mask = window.styleMask();
-        // Borderless is the mini player; full screen has macOS's own top, sliding down.
+        // Borderless is the compact pill; full screen has macOS's own top, sliding down.
         if !mask.contains(NSWindowStyleMask::Titled) || mask.contains(NSWindowStyleMask::FullScreen) {
             return false;
         }
-        if !full {
-            if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
-                return false;
-            }
-            // macOS lays the strip out afresh, the buttons back in their usual place.
-            set_mask(&window, mask & !NSWindowStyleMask::FullSizeContentView);
-            window.setTitlebarAppearsTransparent(false);
-            window.setTitleVisibility(NSWindowTitleVisibility::Visible);
-            window.setTitlebarSeparatorStyle(NSTitlebarSeparatorStyle::Automatic);
-            return true;
-        }
         if !mask.contains(NSWindowStyleMask::FullSizeContentView) {
-            // Back from the mini player; or winit set the mask afresh, without this, when
-            // the frame came back after the pill.
+            // Restoring decorations after the compact pill resets the style mask.
             set_mask(&window, mask | NSWindowStyleMask::FullSizeContentView);
         }
         if !window.titlebarAppearsTransparent() {
@@ -1009,21 +1073,20 @@ mod mac {
         view.setFrameOrigin(NSPoint::new(f.origin.x + dx, y));
     }
 
-    /// Change the window's style, the app's area kept the size it was: the strip coming
-    /// or going would otherwise take its height from it, or add it, with the window's
-    /// outside the same (the mini player sized to fit its strip would lose a row). The
-    /// top edge stays put.
+    /// Keep the content height and window top when restoring the inset title bar.
+    /// AppKit can shrink the frame around the content while keeping its bottom fixed.
     fn set_mask(window: &NSWindow, mask: NSWindowStyleMask) {
         let content = || window.contentView().map(|v| v.frame().size.height);
         let before = content();
+        let top = window.frame().max().y;
         window.setStyleMask(mask);
         if let (Some(before), Some(after)) = (before, content()) {
-            let lost = before - after;
-            if lost.abs() > 0.5 {
-                let mut f = window.frame();
-                f.origin.y -= lost;
-                f.size.height += lost;
-                window.setFrame_display(f, true);
+            let frame = window.frame();
+            let mut target = frame;
+            target.size.height += before - after;
+            target.origin.y = top - target.size.height;
+            if target != frame {
+                window.setFrame_display(target, true);
             }
         }
     }
@@ -1542,5 +1605,64 @@ mod tap_tests {
         assert!(second_is_double(false, 0.15, 0.0));
         assert!(!second_is_double(false, 0.15, 8.0));
         assert!(!second_is_double(false, 0.35, 0.0));
+    }
+
+    /// A press that began in the search box never moves the window, while the box is the
+    /// one last drawn: its drags are the field's (selecting text).
+    #[test]
+    fn a_press_in_the_search_box_is_not_the_title_bars() {
+        let box_rect = Rect::from_min_size(pos2(100.0, 10.0), vec2(200.0, 40.0));
+        let inside = pos2(200.0, 30.0);
+        assert!(super::press_in_search_box(inside, Some((box_rect, 7)), 7));
+        // The top bar draws its drag areas before the box, and can skip a pass.
+        assert!(super::press_in_search_box(inside, Some((box_rect, 7)), 9));
+        assert!(!super::press_in_search_box(inside, Some((box_rect, 7)), 10));
+        // Outside it, and before the box was ever drawn, the bar still moves the window.
+        assert!(!super::press_in_search_box(pos2(50.0, 30.0), Some((box_rect, 7)), 7));
+        assert!(!super::press_in_search_box(inside, None, 7));
+    }
+
+    #[test]
+    fn dragging_title_bar_does_not_drag_widgets_underneath() {
+        let strip_rect = Rect::from_min_size(Pos2::ZERO, vec2(800.0, 50.0));
+        let btn_rect = Rect::from_min_size(pos2(200.0, 5.0), vec2(80.0, 40.0));
+        let run_drag = |start: Pos2, end: Pos2, with_top_button: bool| -> (bool, bool) {
+            let ctx = egui::Context::default();
+            crate::theme::install_fonts(&ctx, "", &[]);
+            let frames = [
+                (0.0, vec![]),
+                (0.1, vec![Event::PointerMoved(start), Event::PointerButton { pos: start, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]),
+                (0.2, vec![Event::PointerMoved(end)]),
+                (0.3, vec![Event::PointerButton { pos: end, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]),
+            ];
+            let mut started_drag = false;
+            let mut under_dragged = false;
+            for (t, events) in frames {
+                let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))), time: Some(t), events, ..Default::default() };
+                let mut out = ctx.run_ui(raw, |ui| {
+                    let under = ui.interact(strip_rect, egui::Id::unique("under-grip"), egui::Sense::DRAG);
+                    under_dragged |= under.dragged();
+                    super::drag_strip(ui, strip_rect, "test");
+                    if with_top_button {
+                        ui.interact(btn_rect, egui::Id::unique("top-btn"), egui::Sense::CLICK);
+                    }
+                });
+                out.textures_delta.clear();
+                if let Some(vp) = out.viewport_output.get(&egui::ViewportId::ROOT) {
+                    started_drag |= vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag));
+                }
+            }
+            (started_drag, under_dragged)
+        };
+
+        // Dragging empty title bar starts window drag without dragging the row underneath.
+        let (started_drag, under_dragged) = run_drag(pos2(100.0, 20.0), pos2(125.0, 20.0), false);
+        assert!(started_drag);
+        assert!(!under_dragged);
+
+        // Dragging off a button on top neither starts window drag nor drags the row underneath.
+        let (started_drag, under_dragged) = run_drag(pos2(220.0, 20.0), pos2(245.0, 20.0), true);
+        assert!(!started_drag);
+        assert!(!under_dragged);
     }
 }

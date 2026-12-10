@@ -227,9 +227,13 @@ impl App {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         // A song opened from a link, say: the next one that isn't explicit plays, if any.
         let hidden = tracks.get(start).is_some_and(|e| self.hide_explicit && e.track.explicit);
+        let queued = super::jam::to_come(self);
         // Shuffle stays on for the next list (#376), but not in someone else's jam, whose
         // shuffle is the host's.
         let played = if self.jam.guest() { self.queue.replace(tracks, start, fill) } else { self.queue.replace_keeping_shuffle(tracks, start, fill) };
+        if played {
+            super::jam::requeue(self, queued);
+        }
         if hidden {
             self.toast(if played { crate::tr!("status-explicit-skipped") } else { crate::tr!("status-no-clean-tracks") });
         }
@@ -241,7 +245,11 @@ impl App {
 
     /// A kept playlist starts in its saved order even if shuffle was on.
     pub(super) fn play_offline_list(&mut self, tracks: Vec<Track>, start: usize) {
+        let queued = super::jam::to_come(self);
         let played = self.queue.replace(tracks, start, None);
+        if played {
+            super::jam::requeue(self, queued);
+        }
         self.start_queue(played, Start::Kept);
     }
 
@@ -264,9 +272,11 @@ impl App {
             let Some(cur) = self.queue.keep_current() else { return };
             super::jam::queue_replaced(self);
             self.queue_source = None;
+            self.queue_list = None;
             cur
         } else {
             self.queue_source = None;
+            self.queue_list = None;
             // Marked before the song starts, so its autoplay top-up doesn't ask for the
             // song's own radio in place of a list's mix.
             self.radio_pending = Some(self.radio_asks + 1);
@@ -289,8 +299,10 @@ impl App {
     pub(super) fn play_shuffled(&mut self, tracks: Vec<impl Into<Entry>>, fill: Option<QueueFill>) {
         let tracks: Vec<Entry> = tracks.into_iter().map(Into::into).collect();
         let hidden = self.hide_explicit && !tracks.is_empty() && tracks.iter().all(|e| e.track.explicit);
+        let queued = super::jam::to_come(self);
         let played = self.queue.replace_shuffled(tracks, fill);
         if played {
+            super::jam::requeue(self, queued);
             super::jam::queue_came_back(self);
         }
         if hidden {
@@ -341,6 +353,7 @@ impl App {
             return;
         }
         self.queue.adopt(s.queue, s.index, s.unshuffled);
+        self.queue_list = s.list;
         self.queue.restore_mixed(s.mixed);
         let shown = s.playing_as.clone().unwrap_or_else(|| track.clone());
         self.playing_as = s.playing_as.map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
@@ -399,6 +412,7 @@ impl App {
         self.playing_as = None;
         self.video_choice = None;
         self.queue_source = None;
+        self.queue_list = None;
         self.listened_at = q.watched_at;
         self.audio.send(AudioCmd::Stop);
         self.hold_at_start(&track);
@@ -475,6 +489,7 @@ impl App {
             duration_ms: self.audio.status.duration_ms.load(Ordering::Relaxed),
             listened_at: if self.playing() { crate::unix_secs() } else { self.listened_at },
             playing_as: self.playing_as().cloned(),
+            list: self.queue_list.clone(),
         })
         .ok()
     }
@@ -621,6 +636,19 @@ impl App {
         }
     }
 
+    /// How far the playlist playing has got, for its Resume: not with a song that joined the
+    /// queue after it (autoplay's, or one played next), nor shuffled, nor in a jam's shared
+    /// queue.
+    fn note_list_place(&mut self, id: &str) {
+        if let Some(crate::model::Target::Playlist(list)) = &self.queue_source
+            && !self.queue.plays_elsewhere()
+            && !self.queue.shuffled()
+            && !self.jam.active()
+        {
+            self.left_lists.note(list, id);
+        }
+    }
+
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
     fn start_current(&mut self, at: Duration, report: bool, start: Start) {
         let kept = matches!(start, Start::Kept);
@@ -630,6 +658,7 @@ impl App {
         // Noted again once it's playing: one that fails to start has got nowhere.
         self.left_from = None;
         let Some(track) = self.current().cloned() else { return };
+        self.note_list_place(&track.id);
         // A link's time goes before where it was left (#597).
         let linked = if at.is_zero() && !swap && !kept { self.link_start(&track.id, track.duration) } else { None };
         // A long track picked again picks up where it was left (not in a jam, which plays
@@ -649,6 +678,7 @@ impl App {
         self.ended = false;
         let before = self.generation;
         self.generation = self.alloc_generation();
+        self.queue.expect_playback(self.generation);
         // The same play going on (a download that broke off, a video swapped for its song):
         // Last.fm and ListenBrainz have heard of it, and it may have been scrobbled.
         if !report
@@ -883,6 +913,8 @@ impl App {
             return;
         }
         self.queue.started();
+        self.queue.expect_playback(generation);
+        self.queue.confirm_playback(generation);
         self.left_at_end();
         self.left_from = self.current().map(|t| t.id.clone());
         self.generation = generation;
@@ -896,6 +928,8 @@ impl App {
         self.buffering = false;
         self.seek_drag = None;
         let track = self.current().cloned().unwrap_or(staged.track);
+        // Gapless is on by default: most songs of a playlist played through start here.
+        self.note_list_place(&track.id);
         let shown = match staged.song {
             Some(song) => {
                 let song = Track { album: song.album.or(track.album.clone()), thumbs: if song.thumbs.is_empty() { track.thumbs.clone() } else { song.thumbs }, ..song };
@@ -1143,7 +1177,8 @@ impl App {
         }
         // An order of the host's own, which By listener would undo.
         self.jam.order = super::jam::Order::Added;
-        self.queue.toggle_shuffle();
+        let unplayed_only = self.shuffle_unplayed_albums && matches!(&self.queue_source, Some(crate::model::Target::Album(_)));
+        self.queue.toggle_shuffle_with_history(unplayed_only);
         self.smart_mix();
         // Waiting at the end for a playlist's next page, with songs after this one now.
         if !self.queue.at_end() && self.queue.fill.as_mut().is_some_and(|f| std::mem::take(&mut f.ran_out)) {

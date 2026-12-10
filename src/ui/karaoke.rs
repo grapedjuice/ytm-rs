@@ -1501,28 +1501,32 @@ impl View {
         // How far down its line the singing is: the latest sung word's row, or for a
         // line-synced line, as far as its time has gone.
         let line_h = cfg.line_h();
-        let row_y = |i: usize| -> Option<f32> {
+        let row_y = |i: usize, time: f64| -> Option<f32> {
             let b = &layout.blocks[i];
-            if scroll_time < b.start {
+            if time < b.start {
                 return None;
             }
             let mut timed = b.words.iter().filter(|w| !w.line_synced && !w.bg).peekable();
             Some(if timed.peek().is_none() {
-                b.height * ((scroll_time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32
+                // At its end a line-synced line is on its last row, not one past it.
+                (b.height * ((time - b.start) / b.dur.max(0.001)).clamp(0.0, 1.0) as f32).min((b.height - line_h).max(0.0))
             } else {
-                timed.filter(|w| w.start <= scroll_time).map(|w| w.pos.y).fold(0.0, f32::max)
+                timed.filter(|w| w.start <= time).map(|w| w.pos.y).fold(0.0, f32::max)
             })
         };
         // A line taller than the view pages down with the singing.
         let sung_y = |i: usize| -> Option<f32> {
             let b = &layout.blocks[i];
-            if b.height <= view_h { None } else { row_y(i) }
+            if b.height <= view_h { None } else { row_y(i, scroll_time) }
         };
+        // The pill's one-row window moves on to a row once it is lit, not ahead of the
+        // highlight, so the row still being sung isn't scrolled out of it.
+        let follow_y = |i: usize| row_y(i, t).unwrap_or(0.0);
         // The pill follows the sung row so the active part stays in the middle of its
         // one-line window; the bigger views keep the whole line centred.
         let follow_line = if f.own.follow { active.iter().copied().rev().find(|&i| layout.blocks[i].start <= scroll_time) } else { None };
         let page = if let Some(i) = follow_line {
-            row_y(i).map(|y| (i, (y / line_h) as i32))
+            Some((i, (follow_y(i) / line_h) as i32))
         } else {
             active.last().and_then(|&i| sung_y(i).map(|y| (i, (y / line_h) as i32)))
         };
@@ -1576,7 +1580,7 @@ impl View {
             }
             let top = if let Some(i) = follow_line {
                 // The pill: keep the row being sung in the middle as the line rolls on.
-                row_y(i).map_or(centre - offset, |y| pos(i) + y + line_h * 0.5 - offset)
+                pos(i) + follow_y(i) + line_h * 0.5 - offset
             } else if f.soft && credits_focused && let Some(c) = credits {
                 // The mini card opens its band to the credits once the song is sung: centre them.
                 pos(c) + h(c) / 2.0 - offset
@@ -1747,7 +1751,9 @@ impl View {
             // Whole-line opacity and blur by state, as the themes' `.blyrics--active` rules.
             let on = sung_now;
             if on {
-                active_h = b.height;
+                // The pill's one-line window shows the row being sung, not the whole
+                // block: a line that wraps scrolls through it row by row.
+                active_h = if f.own.follow { b.height.min(line_h) } else { b.height };
             }
             let (past_t, up_t) = if richsync { (&cfg.past, &cfg.upcoming) } else { (&cfg.past_lines, &cfg.upcoming_lines) };
             let is_past = match first_active {
@@ -2061,9 +2067,10 @@ impl View {
                             DecoBody::Text(text, font) => {
                                 let g = ctx.fonts_mut(|fv| deco_galley(fv, text.clone(), font.clone(), d.wrap, b.align));
                                 let pad = if d.roman { vec2(cfg.deco_rem() * 0.75 + 1.0, cfg.deco_rem() * 0.25 + 1.0) } else { Vec2::ZERO };
-                                // `--blyrics-translated-color`. Drawn through the line's transform
-                                // at the one laid-out size.
-                                paint_galley(&painter, &g, d.rect.min + pad, &dxf, theme::with_alpha(Color32::WHITE, DECO_ALPHA * a), atlas);
+                                // `--blyrics-translated-color`, in the mini card's own ink (black on a
+                                // light card). Drawn through the line's transform at the one laid-out size.
+                                let ink = cfg.ink.unwrap_or(Color32::WHITE);
+                                paint_galley(&painter, &g, d.rect.min + pad, &dxf, theme::with_alpha(ink, DECO_ALPHA * a), atlas);
                             }
                         }
                     }

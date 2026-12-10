@@ -49,6 +49,7 @@ window-keyboard-volume-down = 調低音量
 widget-pin-playlist = 釘選播放清單
 widget-unpin-playlist = 取消釘選播放清單
 widget-show-in-folder = 在資料夾中顯示
+widget-delete-download = 從下載資料夾刪除
 palette-pages = 頁面
 palette-actions = 動作
 palette-title = 指令面板

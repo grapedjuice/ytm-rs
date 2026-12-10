@@ -31,6 +31,7 @@ impl App {
         }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
+                AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
                 AudioEvent::Finished { generation } if generation == self.generation && self.jam.guest() => {}
                 AudioEvent::Finished { generation } if generation == self.generation && self.sleep == Some(Sleep::SongEnd) => {
                     self.left_at_end();
@@ -198,6 +199,16 @@ impl App {
                     self.apply(action);
                 }
             }
+            Cmd::Dislike(v) => {
+                let Some(track) = self.playing_track().cloned() else { return };
+                let disliked = self.ratings.get(&track.id) == Some(crate::ytm::SongRating::Dislike);
+                let want = v.unwrap_or(!disliked);
+                if want && !disliked {
+                    self.apply(Action::Dislike(track));
+                } else if !want && disliked {
+                    self.apply(Action::RemoveDislike(track.id));
+                }
+            }
             Cmd::Shuffle => self.toggle_shuffle(),
             Cmd::Repeat(mode) => {
                 self.queue.repeat = match mode {
@@ -281,6 +292,14 @@ impl App {
                     self.suggest_due = Some(now);
                 }
             }
+            Resp::SpeedDialChanged { pinned } => {
+                self.toast(if pinned { crate::tr!("status-speed-dial-pinned") } else { crate::tr!("status-speed-dial-unpinned") });
+                // The shelf is YouTube Music's to fill: ask for it again so a pinned item
+                // shows where it now belongs, and one unpinned that isn't played anymore goes.
+                if self.page == Page::Home && !self.home_mood {
+                    self.request_home(None);
+                }
+            }
             Resp::Suggest { query, round, terms, mut hits } => {
                 if round == self.suggest_round && self.search_text.trim() == query {
                     // Explicit songs stay out while those are hidden. (Episodes come only
@@ -348,6 +367,10 @@ impl App {
                 }).collect();
                 // One deleted here, waiting on its Undo, stays out.
                 l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
+                super::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
+                    Target::Album(id) => Some(id.as_str()),
+                    _ => None,
+                }));
                 self.library = Some(l);
                 for id in edited {
                     self.sync_card_count(&id);
@@ -536,6 +559,7 @@ impl App {
                     // Someone else's jam takes just the song.
                     Ok(LinkTo::InList(_, mut tracks, i)) if self.jam.guest() => self.play_linked(tracks.swap_remove(i)),
                     Ok(LinkTo::InList(source, tracks, i)) => self.play_from_link(&link, |app| {
+                        app.queue_list = super::queue::QueueList::of(&source);
                         app.queue_source = Some(source);
                         app.play_list(tracks, i);
                     }),
@@ -549,6 +573,7 @@ impl App {
                 {
                     let shuffled = *shuffled;
                     self.played_title = Some((target.clone(), title));
+                    self.queue_list = super::queue::QueueList::of(&target);
                     self.queue_source = Some(target);
                     if shuffled {
                         self.play_shuffled(tracks, None);
@@ -1098,6 +1123,7 @@ impl App {
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
+        super::saved::reset(v);
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;
@@ -1136,6 +1162,7 @@ impl App {
         // What the queue was started from was the last account's: its Liked Music isn't
         // this one's, which has the same id.
         self.queue_source = None;
+        self.queue_list = None;
         self.play_pending = None;
         self.queue_pending.clear();
         (self.link_pending, self.link_preview) = (None, None);

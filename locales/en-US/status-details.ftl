@@ -17,6 +17,8 @@ status-playlist-sort-failed = Couldn't sort the playlist
 status-playlist-move-failed = YouTube Music didn't take that move
 status-library-saved = Saved to library
 status-library-removed = Removed from library
+status-speed-dial-pinned = Pinned to Listen again
+status-speed-dial-unpinned = Unpinned from Listen again
 status-unsubscribed = Unsubscribed
 status-subscribe-failed = Couldn't subscribe
 status-unsubscribe-failed = Couldn't unsubscribe
@@ -51,6 +53,10 @@ status-plays = { $count ->
 status-subscribers = { $count ->
     [one] { $shown } subscriber
    *[other] { $shown } subscribers
+}
+status-monthly-audience = { $count ->
+    [one] { $shown } monthly listener
+   *[other] { $shown } monthly listeners
 }
 status-download-quoted-title = “{ $title }”
 discord-view-artist = View artist

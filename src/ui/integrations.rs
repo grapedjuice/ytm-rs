@@ -182,6 +182,7 @@ impl App {
             cover_url: track.and_then(backend::art_url),
             playing: self.playing(),
             liked: self.heard_liked(),
+            disliked: track.is_some_and(|t| self.ratings.get(&t.id) == Some(crate::ytm::SongRating::Dislike)),
             repeat: match self.queue.repeat {
                 super::Repeat::Off => crate::remote::RepeatMode::Off,
                 super::Repeat::All => crate::remote::RepeatMode::All,
@@ -545,19 +546,57 @@ impl App {
         }
     }
 
+    /// macOS: the red button and ⌘W hide the window and the music plays on, as Mac apps
+    /// do, tray icon or not; the Dock icon brings it back. Settings… and Quit come from the
+    /// menu bar (see `crate::macos`). With the tray icon on, `tray_window` hides it already.
+    #[cfg(target_os = "macos")]
+    pub(super) fn mac_window(&mut self, ctx: &egui::Context) {
+        if self.tray.is_none() && !self.exiting && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
+        }
+        for cmd in crate::macos::take() {
+            match cmd {
+                crate::macos::Cmd::Settings => {
+                    // The mini player is this window without its pages: back to the full
+                    // window first, or Settings opens where it can't be seen.
+                    if self.mini.target() {
+                        self.mini.request(false);
+                        ctx.request_repaint();
+                    }
+                    self.show_window(ctx);
+                    self.go(super::Page::Settings);
+                }
+                crate::macos::Cmd::Close => ctx.send_viewport_cmd(egui::ViewportCommand::Close),
+                crate::macos::Cmd::Reopen => self.show_window(ctx),
+                crate::macos::Cmd::Quit => self.quit(ctx),
+            }
+        }
+    }
+
     /// The window back for the tray's Show or a later launch. Wayland ignores Visible,
     /// un-minimizing and Focus, so there it can only ask for attention (see `tray_window`).
     pub(super) fn bring_back(&mut self, ctx: &egui::Context, wayland: bool) {
         if wayland {
             ctx.send_viewport_cmd(egui::ViewportCommand::RequestUserAttention(egui::UserAttentionType::Informational));
         } else {
-            self.show_window(ctx);
+            self.in_tray = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
         }
     }
 
     /// Bring the window back (from the tray, or minimized) and to the front.
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;
+        self.focus_mini_switch_at = None;
+        if self.focus_mini_active {
+            self.focus_mini_active = false;
+            self.focus_mini_interacted = false;
+            self.mini.request(false);
+        }
         ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
         ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
         ctx.send_viewport_cmd(egui::ViewportCommand::Focus);

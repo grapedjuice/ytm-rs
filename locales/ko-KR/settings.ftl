@@ -15,10 +15,24 @@ settings-account = 계정
 settings-general = 일반
 settings-keyboard-shortcuts = 키보드 단축키
 settings-about = 정보
+settings-content-and-ratings = 콘텐츠 및 등급
+settings-advanced = 고급
+# The headings the categories are grouped under, down the side.
+settings-group-listening = 감상
+settings-group-look = 모양
+settings-group-accounts = 계정
+settings-group-app = 앱
+# Above the settings a search finds, where a category's name goes otherwise.
+settings-search-results = 검색 결과
+# Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
+settings-content = 콘텐츠
+settings-colours = 색상
 settings-no-match = “{ $query }”와 일치하는 설정이 없습니다.
 settings-title = 설정
 settings-search-box = 설정 검색
 settings-clear = 지우기
+# A button above the settings, there while one changed here waits for the next start.
+settings-restart-to-apply = 다시 시작하여 적용
 
 ## Account
 
@@ -40,6 +54,10 @@ settings-switching = 전환 중…
 
 settings-autoplay = 자동 재생
 settings-autoplay-desc = 대기열이 끝나면 비슷한 노래를 계속 재생합니다.
+settings-pick-up-queue = 다른 기기의 대기열 이어받기
+settings-pick-up-queue-desc = 여기서 아무것도 재생 중이 아닐 때, 휴대폰이나 다른 곳에서 마지막으로 재생하던 대기열을 일시정지 상태로 가져옵니다. Premium이 필요합니다.
+settings-resume-on-open = 앱을 열 때 재생 재개
+settings-resume-on-open-desc = 마지막으로 재생한 곡을 멈춘 곳부터 재생합니다. 로그인 시 앱이 트레이에서 시작될 때도 마찬가지입니다.
 settings-smart-shuffle = 스마트 셔플
 settings-smart-shuffle-desc = 셔플 중에는 재생 중인 곡과 비슷한 곡이 세 곡마다 하나씩 섞입니다. 셔플을 끄면 다시 빠집니다.
 settings-gapless-playback = 끊김 없는 재생
@@ -51,6 +69,8 @@ settings-crossfade-when-skipping = 건너뛸 때 크로스페이드
 settings-crossfade-when-skipping-desc = 또한 앞으로 건너뛰면 다음 곡으로 페이드됩니다. 돌아가거나 노래를 선택하는 것은 여전히 ​​즉시 전환됩니다.
 settings-skip-silence = 끝부분 무음 건너뛰기
 settings-skip-silence-desc = 곡 후반에 몇 초간 조용해지면 다음 곡으로 넘어갑니다. 긴 무음 끝과 그 뒤의 숨은 트랙을 건너뜁니다.
+settings-keep-screen-on = 음악 재생 중 화면 켜짐 유지
+settings-keep-screen-on-desc = 곡이 재생되는 동안 뮤직 비디오와 마찬가지로 화면을 켜 두도록 시스템에 요청합니다. 어느 쪽이든 음악 재생 중에는 컴퓨터가 절전 모드로 들어가지 않도록 요청합니다.
 settings-hide-explicit-songs = 노골적인 노래 숨기기
 settings-hide-explicit-songs-desc = E로 표시된 노래를 목록, 검색, 대기열 및 자동 재생에서 제외하세요. 이미 플레이 중인 게임은 종료됩니다.
 settings-show-podcasts = 팟캐스트 표시
@@ -95,6 +115,8 @@ settings-output-device-desc-system = 음악이 나오는 곳입니다. 이 컴�
 settings-this-computer = 이 컴퓨터
 settings-on-your-network = 네트워크에서
 settings-playing-on = { $name }에서 재생 중
+# The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
+settings-play-on-picked = 재생 기기: { $name }
 settings-connecting-to = { $name }에 연결하는 중…
 settings-couldnt-play-on = { $name }에서 재생하지 못했습니다. 이 컴퓨터에서 재생합니다
 settings-windows-default = Windows 기본값
@@ -103,6 +125,11 @@ settings-not-connected = { $name }(연결되지 않음)
 settings-normalization-off-desc = 노래는 만들어진 만큼 크게 연주됩니다. Normal은 모든 항목을 동일한 수준으로 가져오고 Quiet은 동일하고 낮은 수준으로 가져옵니다.
 settings-normalization-normal-desc = 노래는 동일한 수준으로 재생됩니다. YouTube Music에서와 같이 큰 노래는 줄어들고 조용한 노래는 최대 6dB까지 올라갑니다.
 settings-normalization-quiet-desc = 노래는 동일하고 낮은 레벨에서 재생됩니다. 큰 노래는 더 많이 줄여서 조용한 노래는 높일 필요가 거의 없습니다.
+# After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
+settings-normalization-song-no-figure = 이 곡: YouTube의 음량 정보가 없어 그대로 재생합니다.
+settings-normalization-song-level = 이 곡: 이미 기준 음량입니다.
+settings-normalization-song-up = 이 곡: { $db } dB 높였습니다.
+settings-normalization-song-down = 이 곡: { $db } dB 낮췄습니다.
 settings-headphone-crossfeed = 헤드폰 크로스피드
 settings-headphone-crossfeed-desc = 앞에 있는 스피커에서 나오는 것처럼 양쪽 귀에 상대방의 저음을 조금씩 듣게 하여 한쪽으로 세게 패닝된 노래가 헤드폰을 통해 귀에 더 편안하게 들립니다.
 settings-mono-audio = 모노 오디오
@@ -118,19 +145,38 @@ settings-equalizer-desc = 깊은 저음부터 고음까지 사운드를 형성�
 settings-preset = 프리셋
 settings-custom = 커스텀
 settings-equalizer-preset = 이퀄라이저 프리셋
+# The equalizer's presets.
+settings-eq-flat = 플랫
+settings-eq-bass-boost = 저음 강조
+settings-eq-treble-boost = 고음 강조
+settings-eq-vocal = 보컬
+settings-eq-rock = 록
+settings-eq-pop = 팝
+settings-eq-electronic = 일렉트로닉
+settings-eq-acoustic = 어쿠스틱
+settings-eq-classical = 클래식
+settings-eq-late-night = 심야
 # Not shown: words a search in Settings finds the equalizer by.
 settings-equalizer-search-words = 이퀄라이저 밴드 베이스 중음 고음 주파수
 settings-prevent-clipping = 클리핑 방지
 settings-prevent-clipping-desc = 밴드가 부스트되는 만큼 모든 것을 낮추어 시끄러운 노래에서 딱딱거리는 현상이 줄어들도록 합니다.
 settings-0-db = 0dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = 재생 속도
-settings-playback-speed-desc = 플레이어 바에 있는 버튼으로도 노래를 더 빠르게 또는 느리게 재생할 수 있습니다. 레코드처럼 빠르게 들릴수록 높고 느리게 들립니다. 가사는 제 시간에 머물러 있습니다. ytm-rs가 시작될 때마다 1×로 돌아갑니다.
+settings-playback-speed = 속도 및 효과
+settings-playback-speed-desc = 플레이어 바의 버튼으로도 곡을 더 빠르거나 느리게, 다른 키로, 또는 리버브와 함께 재생할 수 있습니다. 가사는 박자에 맞게 유지됩니다. ytm-rs를 시작할 때마다 기본값으로 돌아갑니다.
 settings-speed = 속도
 settings-keep-pitch = 음정 유지
 settings-keep-pitch-desc = 더 높거나 낮아지지 않고 빠르게 또는 느리게 재생합니다. 끄면 레코드처럼 속도에 따라 음정이 바뀝니다.
+settings-transpose = 조옮김
+settings-transpose-desc = 같은 속도로 반음 단위로 높이거나 낮춥니다. 12는 한 옥타브입니다.
+settings-reverb = 리버브
+settings-reverb-desc = 곡이 방이나 홀에서 연주되는 것처럼 들립니다. 본인만 들으며, 다운로드에는 포함되지 않습니다.
+settings-reverb-room-size = 공간 크기
+settings-reverb-room = 방
+settings-reverb-hall = 홀
+settings-reverb-big-hall = 큰 홀
 settings-playback-speed-jam-note = 잼 중에도 정상으로 돌아가서 모두가 같은 노래를 듣게 됩니다.
 
 ## Music videos
@@ -194,6 +240,7 @@ settings-earlier = 더 일찍
 
 ## Lyrics sources
 
+settings-netease-source-desc = 제목, 아티스트, 길이로 NetEase Cloud Music에서 곡을 찾습니다. 중국어 곡에 강하며 중국어 번역과 로마자 표기가 있는 경우가 많습니다.
 settings-lyrics-sources = 가사 출처
 settings-lyrics-sources-note = 이 순서대로 시도했습니다. 건너뛰려면 하나를 끄세요. 가사 아래의 도구 모음은 단일 노래에 대해 다른 가사를 선택합니다.
 settings-lower = 하강
@@ -214,6 +261,8 @@ settings-accent-coloured-controls = 악센트 색상의 컨트롤
 settings-accent-coloured-controls-desc = 진행 라인과 같은 강조 색상의 재생 버튼과 볼륨 슬라이더.
 settings-always-show-seek-knob = 항상 탐색 노브 표시
 settings-always-show-seek-knob-desc = 진행률 표시줄의 손잡이는 포인터를 가리킬 때뿐만 아니라 진행률 표시줄이 있는 테마에서도 계속 켜져 있습니다.
+settings-centered-search-bar = 가운데 정렬된 검색창
+settings-centered-search-bar-desc = 검색 상자를 탐색 버튼 옆이 아닌 상단 표시줄 가운데에 배치합니다.
 settings-animated-background = 애니메이션 배경
 settings-animated-background-desc = 앨범 아트는 배경이 움직이는 테마로 모든 것의 뒤를 천천히 표류합니다.
 settings-background-speed = 배경 속도
@@ -224,6 +273,10 @@ settings-background-brightness = 배경 밝기
 settings-background-brightness-desc = 지금 재생 중 화면과 페이지 뒤의 표지를 더 밝거나 어둡게 합니다. 100%는 테마 기본 밝기입니다.
 settings-brighter = 더 밝게
 settings-darker = 더 어둡게
+settings-animation-speed = 애니메이션 속도
+settings-animation-speed-desc = 페이지, 메뉴, 패널이 움직이고 나타나는 속도입니다. 가사는 곡에 맞춰 동기화됩니다. 100%는 테마 기본값입니다.
+settings-smooth-scrolling = 부드러운 스크롤
+settings-smooth-scrolling-desc = 마우스 휠 눈금이 부드럽게 미끄러집니다. 끄면 한 눈금씩 즉시 스크롤됩니다. 터치패드는 어느 쪽이든 동일합니다.
 settings-flat-background = 단색 배경
 settings-flat-background-desc = 페이지와 지금 재생 뒤를 한 색으로 채웁니다. 앨범 표지와 그라데이션은 나오지 않습니다.
 settings-flat-background-colour = 배경색
@@ -280,6 +333,15 @@ settings-app-icon = 앱 아이콘
 settings-preview = 시사
 settings-preview-desc = 작업 표시줄과 트레이에 표시되는 모습입니다.
 settings-app-icon-named = 앱 아이콘: { $name }
+# The app icons' names. "YT Music" and "Fluent" stay as they are.
+settings-app-icon-classic = 클래식
+settings-app-icon-smile-ring = 스마일 링
+settings-app-icon-rust-gear = Rust 기어
+settings-app-icon-waveform = 파형
+settings-app-icon-record = 레코드
+settings-app-icon-lit-line = 빛나는 선
+settings-app-icon-duet = 듀엣
+settings-app-icon-warp = 워프
 
 ## Connections
 
@@ -287,14 +349,31 @@ settings-stream-deck = Stream Deck
 settings-stream-deck-desc = 이 컴퓨터의 Stream Deck 플러그인으로 재생을 제어할 수 있습니다.
 settings-lastfm-connected = 플레이하는 내용을 { $name }의 프로필로 스크롤합니다.
 settings-lastfm-allow = 브라우저에서 열린 Last.fm 페이지에서 ytm-rs를 허용합니다.
+# After "Last.fm: ", when signing in wasn't allowed on that page in time.
+settings-lastfm-not-allowed = 시간 내에 Last.fm 권한이 허용되지 않았습니다
 settings-lastfm-desc = 연주하는 내용을 Last.fm 프로필로 스크롤하세요.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = 이 ytm-rs 빌드에서는 Last.fm을 사용할 수 없습니다.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm에서 로그아웃되었습니다. 스크로블을 계속하려면 설정에서 다시 연결하세요.
 settings-disconnect = 연결 끊기
 settings-connect = 연결하다
 settings-listenbrainz-connected = 플레이한 내용을 { $name }의 프로필로 보냅니다.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = 재생 중인 곡을 { $server }의 { $name } 프로필로 보내는 중.
 settings-listenbrainz-desc = 플레이한 내용을 ListenBrainz 프로필로 보내세요.
 settings-user-token = 사용자 토큰
 settings-listenbrainz-token-hint = ListenBrainz 사용자 토큰을 붙여넣으세요.
 settings-listenbrainz-token-link = Listenbrainz.org에서 토큰을 받으세요.
+# After "ListenBrainz: ", when Connect is pressed.
+settings-listenbrainz-token-missing = 먼저 사용자 토큰을 붙여넣으세요
+settings-listenbrainz-token-refused = ListenBrainz가 해당 토큰을 거부했습니다
+settings-listenbrainz-server = 서버
+settings-listenbrainz-server-hint = ListenBrainz는 비워 두거나, 다른 서버의 API 주소를 붙여넣으세요
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = 서버는 https://music.example.com/apis/listenbrainz/1 같은 웹 주소여야 합니다
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = 해당 서버 주소가 ListenBrainz API처럼 응답하지 않습니다
 
 ## Language
 
@@ -302,7 +381,6 @@ settings-listenbrainz-token-link = Listenbrainz.org에서 토큰을 받으세요
 settings-language-system = 시스템 언어 ({ $language })
 settings-language = 언어
 settings-language-desc = 앱 인터페이스의 언어입니다. 노래 제목, 이름, YouTube Music 콘텐츠는 아래에서 선택한 노래 정보 언어로 표시됩니다.
-settings-restart-to-apply = 다시 시작하여 적용
 settings-language-restart-desc = 앱을 다시 시작하면 새 언어가 적용됩니다.
 
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
@@ -322,6 +400,18 @@ settings-home = 홈
 settings-close-to-tray-desc-linux = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 아이콘 메뉴는 아이콘을 다시 가져오거나 숨기거나 종료합니다. 시스템의 미디어 컨트롤에서 노래를 클릭하면 노래도 다시 표시되고 Ctrl+Q는 종료됩니다.
 settings-close-to-tray-desc = 트레이에 아이콘을 유지합니다. ×를 클릭하면 창이 숨겨지고 음악이 계속 재생됩니다. 다시 가져오려면 아이콘을 클릭하고, 숨기거나 표시하거나 종료하려면 마우스 오른쪽 버튼을 클릭하세요.
 settings-close-to-tray = 닫을 때 시스템 트레이로 숨기기
+settings-autostart = 로그인 시 열기
+settings-autostart-desc = 컴퓨터에 로그인할 때 앱을 시작합니다. 트레이에서 열기를 선택하면 트레이로 닫기도 함께 켜집니다.
+settings-autostart-off = 끔
+settings-autostart-window = 창으로 열기
+settings-autostart-minimized = 최소화
+settings-autostart-tray = 트레이에서 열기
+settings-autostart-failed = 자동 시작 설정을 변경할 수 없습니다: { $error }
+settings-tray-click-plays = 트레이 아이콘을 클릭하여 재생 또는 일시정지
+settings-tray-click-plays-desc = 아이콘을 클릭하면 창을 띄우는 대신 잠시 후 재생하거나 일시정지합니다. 더블클릭하거나 재생할 곡이 없을 때 클릭하면 창이 나타납니다.
+# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
+settings-tray-no-gtk = 트레이 아이콘에는 GTK가 필요하지만 시작하지 못했습니다({ $error }).
+settings-tray-no-appindicator = 트레이 아이콘에는 AppIndicator 라이브러리가 필요하지만 설치되어 있지 않습니다: Debian/Ubuntu에서는 libayatana-appindicator3-1, Fedora에서는 libayatana-appindicator-gtk3(Bazzite, Silverblue 등 아토믹 시스템: rpm-ostree install libayatana-appindicator-gtk3 실행 후 재시작), Arch에서는 libayatana-appindicator.
 settings-song-notifications-desc = 창이 최소화된 상태에서 새 노래가 시작되면 트레이나 다른 창 뒤에 제목, 아티스트, 커버가 알림으로 표시됩니다.
 settings-song-notifications-unavailable = 설치된 앱 필요: Windows는 시작 메뉴의 앱 알림만 표시합니다.
 settings-song-notifications = 노래 알림
@@ -333,6 +423,9 @@ settings-collapse-sidebar = 사이드바 접기
 settings-collapse-sidebar-desc = 좁은 창의 경우 사이드바에 아이콘만 표시합니다. 상단의 메뉴 버튼도 동일합니다.
 settings-draw-with = { $api }로 그리기
 settings-renderer-restart-desc = 앱은 다음 시작부터 새 렌더러를 사용하여 그립니다.
+settings-disable-rtss = RTSS 오버레이 비활성화
+settings-disable-rtss-desc = 이 창 위에 FPS 및 하드웨어 오버레이를 표시하지 않도록 RivaTuner Statistics Server에 요청합니다.
+settings-rtss-restart-desc = RTSS 오버레이 설정은 다음 시작부터 적용됩니다.
 
 ## Downloads
 
@@ -365,7 +458,7 @@ settings-network = 회로망
 settings-backup-stream = 노래가 멈추면 대체 스트림 사용
 settings-backup-stream-desc = 로그인한 상태에서 YouTube가 봇 확인으로 노래를 중지하면(VPN 사용 시 발생할 수 있음) 동영상이 포함된 스트림으로 재생합니다. 데이터를 더 많이 사용합니다.
 settings-local-network = 네트워크에서 스피커 찾기
-settings-local-network-desc = 네트워크에서 AirPlay 스피커를 찾아 거기서 음악을 재생합니다. 방화벽이 앱을 허용할지 한 번 물을 수 있습니다.
+settings-local-network-desc = 네트워크에서 AirPlay 및 Chromecast 스피커를 찾아 음악을 재생합니다. 방화벽이 앱 허용 여부를 한 번 물을 수 있습니다.
 settings-local-network-hint = 방화벽이 앱을 허용할지 물을 수 있습니다
 settings-airplay-searching = 스피커를 찾는 중…
 settings-speakers-searching-more = 더 찾는 중…
@@ -398,11 +491,25 @@ settings-test-connection = 테스트 연결
 settings-test = 시험
 settings-test-working = 작업 중: YouTube Music가 { $ms } ms로 응답했습니다.
 settings-test-failed = 연결되지 않음: { $error }
+# Under the proxy address, when it isn't one.
+settings-proxy-not-an-address = http://127.0.0.1:8080 같은 프록시 주소가 아닙니다
+settings-proxy-scheme = http:// 또는 socks5:// 주소를 사용하세요
+settings-proxy-no-host = 주소에 호스트가 필요합니다
+settings-proxy-no-port = 주소에 :8080 같은 포트가 필요합니다
+# After "Didn't connect: ", why the proxy didn't work. { $address } is its host and port.
+settings-proxy-not-answering = { $address }에서 응답이 없습니다. 프록시가 실행 중인가요?
+settings-proxy-timed-out = 프록시가 시간 내에 응답하지 않았습니다.
+settings-proxy-sign-in-refused = 프록시가 사용자 이름 또는 비밀번호를 거부했습니다.
+settings-proxy-not-found = 해당 프록시 주소를 찾을 수 없습니다.
 settings-proxy-restart-desc = 다음 시작부터 새 프록시 설정이 사용됩니다.
 
 ## Storage
 
 settings-cache-cleared = 캐시가 삭제됨: { $size }가 해제됨
+# How much the cache takes up, or a clear freed. { $size } is a number, such as 12 or 1.4.
+settings-size-mb = { $size } MB
+settings-size-gb = { $size } GB
+settings-size-under-mb = 1 MB 미만
 settings-storage = 보관
 settings-clearing = 지우는 중…
 settings-measuring = 측정 중…
@@ -422,6 +529,7 @@ settings-search = 찾다
 settings-shortcut-find-in-list = 노래 목록에서 찾기
 settings-shift = 쉬프트
 settings-lyrics-and-now-playing = 가사가 있으며 지금 재생 중입니다.
+settings-shortcut-queue = 대기열 표시 / 숨기기
 settings-shortcut-full-screen = 지금 재생 중 전체 화면: 가사 또는 동영상
 settings-shortcut-video-fill = 전체 화면 비디오: 화면을 채우거나 맞춥니다.
 settings-mini-player-on-off = 미니 플레이어 켜기 / 끄기
@@ -460,12 +568,21 @@ settings-download = 다운로드
 settings-check-now = 지금 확인하세요
 settings-another-copy = 또 다른 사본
 settings-another-copy-desc = ytm-rs는 { $kind }에서도 설치됩니다. 해당 복사본을 제거하려면 { $cmd }를 실행하세요.
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
+settings-another-copy-deb = .deb 패키지
+settings-another-copy-arch = Arch 패키지
+settings-another-copy-rpm = .rpm 패키지
 settings-whats-new = 새로운 소식
 settings-whats-new-in = { $version }의 새로운 기능
 
 ## About
 
 settings-about-tagline = 빠른 기본 YouTube Music 클라이언트.
+settings-copy = 복사
+settings-copy-version-tip = 더블클릭하여 버전 복사
+settings-version-copied = 버전이 복사되었습니다
+settings-log-files = 로그 파일
+settings-log-files-desc = 버그 신고에 첨부할 이번 실행의 ytm-rs.log와 이전 실행의 ytm-rs.prev.log입니다.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou 및 Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics 테마 스토어에서 채택되었습니다. 각 카드는 제작자에게 크레딧을 제공합니다.
 settings-background = 배경

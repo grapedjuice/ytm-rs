@@ -14,17 +14,39 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use fluent_templates::fluent_bundle::FluentValue;
-use fluent_templates::{LanguageIdentifier, Loader};
+use fluent_templates::fluent_bundle::concurrent::FluentBundle;
+use fluent_templates::fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-fluent_templates::static_loader! {
-    static LOCALES = {
-        locales: "./locales",
-        fallback_language: "en-US",
+/// Every language's files, as written (see build.rs).
+static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+
+/// `lang`'s messages, read the first time they're asked for. A run reads only its own
+/// language and English: each language read keeps over a megabyte.
+fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
+    static BUNDLES: [OnceLock<FluentBundle<FluentResource>>; FILES.len()] = [const { OnceLock::new() }; FILES.len()];
+    let i = FILES.iter().position(|(l, _)| *l == lang)?;
+    Some(BUNDLES[i].get_or_init(|| {
+        let mut bundle = FluentBundle::new_concurrent(vec![lang.parse().unwrap_or_default()]);
         // The marks Fluent puts around a variable keep it in order in right-to-left text,
         // which the interface's text already lays out by itself; drawn, they'd show as boxes.
-        customise: |bundle| bundle.set_use_isolating(false),
-    };
+        bundle.set_use_isolating(false);
+        for src in FILES[i].1 {
+            // A test checks every file reads cleanly; a mistake still keeps the messages around it.
+            let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
+            let _ = bundle.add_resource(resource);
+        }
+        bundle
+    }))
+}
+
+/// The message `id` in `lang`, else in English.
+fn lookup(lang: &str, id: &str, args: Option<&FluentArgs>) -> String {
+    [lang, "en-US"].into_iter().filter_map(bundle).find_map(|bundle| {
+        let pattern = bundle.get_message(id)?.value()?;
+        let mut errors = Vec::new();
+        let text = bundle.format_pattern(pattern, args, &mut errors);
+        errors.is_empty().then(|| text.into_owned())
+    }).unwrap_or_else(|| format!("Unknown localization key: {id:?}"))
 }
 
 pub struct Language {
@@ -69,7 +91,7 @@ pub const LANGUAGES: &[Language] = &[
 const PSEUDO: &str = "YTM_PSEUDO_LOCALE";
 
 struct Active {
-    lang: LanguageIdentifier,
+    lang: &'static str,
     pseudo: bool,
 }
 
@@ -80,7 +102,7 @@ static ACTIVE: OnceLock<Active> = OnceLock::new();
 pub fn init(picked: Option<&str>) {
     let lang = resolve(picked);
     log::info!("language: {lang}");
-    let _ = ACTIVE.set(Active { lang: lang.parse().unwrap_or_else(|_| english()), pseudo: std::env::var_os(PSEUDO).is_some() });
+    let _ = ACTIVE.set(Active { lang, pseudo: std::env::var_os(PSEUDO).is_some() });
 }
 
 /// The language a start with `picked` shows (see [`init`]).
@@ -88,29 +110,30 @@ pub fn resolve(picked: Option<&str>) -> &'static str {
     choose(picked, &sys_locale::get_locales().collect::<Vec<_>>())
 }
 
-fn english() -> LanguageIdentifier {
-    fluent_templates::langid!("en-US")
-}
-
 fn active() -> &'static Active {
-    ACTIVE.get_or_init(|| Active { lang: english(), pseudo: false })
+    ACTIVE.get_or_init(|| Active { lang: "en-US", pseudo: false })
 }
 
 /// The language this run shows (one of [`LANGUAGES`]).
 pub fn current() -> String {
-    active().lang.to_string()
+    active().lang.to_owned()
 }
 
 /// Whether this run's language reads right to left: its sentences do, even one that
 /// starts with a Latin name ("YouTube Premium …").
 pub fn rtl() -> bool {
-    matches!(active().lang.language.as_str(), "ar" | "fa" | "he" | "ur" | "ps" | "sd" | "ug" | "ckb" | "dv" | "yi")
+    matches!(primary(), "ar" | "fa" | "he" | "ur" | "ps" | "sd" | "ug" | "ckb" | "dv" | "yi")
 }
 
 /// `n`, written with a decimal point ("1.5", "1.2M"), with this run's language's decimal
 /// mark: "1,5" in German. Fluent prints numbers with a point whatever the language.
 pub fn decimal(n: &str) -> String {
-    decimal_in(active().lang.language.as_str(), n)
+    decimal_in(primary(), n)
+}
+
+/// This run's language without its region: "de" for "de-DE".
+fn primary() -> &'static str {
+    active().lang.split('-').next().unwrap_or_default()
 }
 
 fn decimal_in(language: &str, n: &str) -> String {
@@ -150,10 +173,12 @@ fn choose(picked: Option<&str>, system: &[String]) -> &'static str {
     "en-US"
 }
 
-/// A language's own name for itself, for the picker.
+/// A language's own name for itself, for the picker. Found by its line in the files, so
+/// listing every language doesn't read them all.
 pub fn name(lang: &str) -> String {
-    let id: LanguageIdentifier = lang.parse().unwrap_or_else(|_| english());
-    LOCALES.lookup(&id, "language-name")
+    let files = FILES.iter().find(|(l, _)| *l == lang).map_or(&[][..], |(_, files)| *files);
+    files.iter().flat_map(|src| src.lines()).find_map(|line| line.strip_prefix("language-name ="))
+        .map_or_else(|| lookup("en-US", "language-name", None), |name| name.trim().to_owned())
 }
 
 /// The same name in the lyrics picker and the player's translation tooltip.
@@ -164,11 +189,11 @@ pub fn lyrics_name(code: &str) -> Cow<'_, str> {
 
 /// Names in the Song info pickers, in the interface language.
 pub fn content_language_name(code: &str) -> String {
-    shown(LOCALES.lookup(&active().lang, &format!("content-language-{}", code.to_ascii_lowercase())))
+    shown(lookup(active().lang, &format!("content-language-{}", code.to_ascii_lowercase()), None))
 }
 
 pub fn country_name(code: &str) -> String {
-    shown(LOCALES.lookup(&active().lang, &format!("content-country-{}", code.to_ascii_lowercase())))
+    shown(lookup(active().lang, &format!("content-country-{}", code.to_ascii_lowercase()), None))
 }
 
 /// The message `id`. Each is looked up once a run and kept, so it's cheap every frame.
@@ -179,15 +204,15 @@ pub fn text(id: &'static str) -> &'static str {
     if let Some(t) = kept.get(id) {
         return t;
     }
-    let t: &'static str = Box::leak(shown(LOCALES.lookup(&active().lang, id)).into_boxed_str());
+    let t: &'static str = Box::leak(shown(lookup(active().lang, id, None)).into_boxed_str());
     kept.insert(id, t);
     t
 }
 
 /// The message `id` with its variables filled in.
 pub fn format(id: &'static str, args: &[(&'static str, FluentValue<'_>)]) -> String {
-    let args: HashMap<Cow<'static, str>, FluentValue> = args.iter().map(|(k, v)| (Cow::Borrowed(*k), v.clone())).collect();
-    shown(LOCALES.lookup_with_args(&active().lang, id, &args))
+    let args: FluentArgs = args.iter().map(|(k, v)| (*k, v.clone())).collect();
+    shown(lookup(active().lang, id, Some(&args)))
 }
 
 /// For `tr!`: a variable's value.
@@ -295,7 +320,7 @@ mod tests {
             }
         }
         // And loaded: a message with no variables, in English.
-        assert_eq!(LOCALES.lookup(&english(), "settings-language"), "Language");
+        assert_eq!(lookup("en-US", "settings-language", None), "Language");
     }
 
     #[test]
@@ -316,10 +341,12 @@ mod tests {
             let extra: Vec<_> = distinct.difference(&english).collect();
             // A contributor can land a partial catalog. Missing messages fall back to English.
             assert!(extra.is_empty(), "{lang}: unknown messages {extra:?}");
-            let locale = lang.parse().unwrap();
-            let label = LOCALES.lookup_single_language::<&str>(&locale, "language-name", None)
-                .unwrap_or_else(|e| panic!("{lang}/language-name: {e}"));
+            // The picker's quick read of the name matches Fluent's.
+            let bundle = bundle(lang).unwrap();
+            let pattern = bundle.get_message("language-name").and_then(|m| m.value()).unwrap_or_else(|| panic!("{lang}: no language-name"));
+            let label = bundle.format_pattern(pattern, None, &mut Vec::new()).into_owned();
             assert!(!label.is_empty(), "{lang} has an empty picker label");
+            assert_eq!(name(lang), label);
             assert_eq!(lyrics_name(language.lyrics), label);
             assert!(names.insert(label), "{lang} has a duplicate picker label");
             assert_eq!(choose(Some(lang), &[]), lang);
@@ -349,27 +376,25 @@ mod tests {
         assert_eq!(format("likes-removed", &[("count", arg(1))]), "Removed 1 like");
         assert_eq!(format("likes-removed", &[("count", arg(3))]), "Removed 3 likes");
 
-        let polish = fluent_templates::langid!("pl-PL");
         for (count, expected) in [
             (1, "Cofnięto 1 polubienie"),
             (2, "Cofnięto 2 polubienia"),
             (5, "Cofnięto 5 polubień"),
         ] {
-            let args = HashMap::from([(Cow::Borrowed("count"), arg(count))]);
-            assert_eq!(LOCALES.lookup_with_args(&polish, "likes-removed", &args), expected);
+            let args = FluentArgs::from_iter([("count", arg(count))]);
+            assert_eq!(lookup("pl-PL", "likes-removed", Some(&args)), expected);
         }
     }
 
     /// The plural follows the count, not its short form, which Fluent can't read as a number.
     #[test]
     fn a_short_count_still_picks_its_plural() {
-        let german = fluent_templates::langid!("de-DE");
         for (count, shown, expected) in [(1_u64, "1", "1 Wiedergabe"), (5, "5", "5 Wiedergaben"), (1_500, "1,5K", "1,5K Wiedergaben")] {
-            let args = HashMap::from([(Cow::Borrowed("count"), arg(count)), (Cow::Borrowed("shown"), arg(shown))]);
-            assert_eq!(LOCALES.lookup_with_args(&german, "status-plays", &args), expected);
+            let args = FluentArgs::from_iter([("count", arg(count)), ("shown", arg(shown))]);
+            assert_eq!(lookup("de-DE", "status-plays", Some(&args)), expected);
         }
-        let args = HashMap::from([(Cow::Borrowed("count"), arg(1_u64)), (Cow::Borrowed("shown"), arg("1"))]);
-        assert_eq!(LOCALES.lookup_with_args(&english(), "status-subscribers", &args), "1 subscriber");
+        let args = FluentArgs::from_iter([("count", arg(1_u64)), ("shown", arg("1"))]);
+        assert_eq!(lookup("en-US", "status-subscribers", Some(&args)), "1 subscriber");
     }
 
     #[test]

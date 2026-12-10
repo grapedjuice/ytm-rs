@@ -496,7 +496,7 @@ pub struct Mini {
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
-    /// The full window's desktop assignment, saved while the mini player is on every Space.
+    /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
     #[cfg(target_os = "macos")]
     full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
     /// The card's lyrics button is on: its body is the lyrics.
@@ -968,7 +968,9 @@ impl Mini {
         use objc2_app_kit::{NSView, NSWindowCollectionBehavior as Behavior};
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        if self.showing() == self.full_spaces.is_some() {
+        // Only a mini player kept on top follows every Space; unpinned, it stays on its own.
+        let all_spaces = self.showing() && self.pinned;
+        if all_spaces == self.full_spaces.is_some() {
             return;
         }
         let Ok(handle) = frame.window_handle() else { return };

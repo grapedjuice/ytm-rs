@@ -1272,6 +1272,8 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // drag is still being saved (the load after the sort would wait for it).
     let sorting = app.sorting.contains_key(id);
     let busy = sorting || app.lists.loading(id) || app.lists.moving(id);
+    // Kept in sync with a Spotify playlist: said by its title.
+    let synced = if c.owned && !c.is_album { app.transfer.row_for_playlist(id, &app.backend.api()) } else { None };
     let acts = &mut app.actions;
     let tracks = &c.tracks;
     let is_album = c.is_album;
@@ -1331,7 +1333,18 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             ui.vertical(|ui| {
                 ui.set_max_width(full.min(760.0));
                 let kind = if is_album { tr!("ui-album") } else if c.is_show() { tr!("ui-podcast") } else { tr!("transfer-playlist") };
-                ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                match &synced {
+                    Some(link) => {
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                            ui.add_space(4.0);
+                            super::transfer::synced_tag(&app.transfer, &app.backend, ui, link, acts);
+                        });
+                    }
+                    None => {
+                        ui.label(RichText::new(kind.to_uppercase()).font(theme::semibold(12.0)).color(theme::text_dim()));
+                    }
+                }
                 ui.label(RichText::new(&c.title).font(theme::weighted(look.app.header_title_weight, look.app.header_title_px)).color(theme::text()));
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());

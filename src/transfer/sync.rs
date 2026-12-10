@@ -71,13 +71,17 @@ pub struct Row {
     pub name: String,
     pub art: Option<String>,
     pub liked: bool,
-    /// The playlist to open (its newest part), when it goes to one.
+    /// The playlist to open (its newest part), when it goes to one; and every part.
     pub playlist: Option<String>,
+    pub parts: Vec<String>,
     pub account: (String, String),
     pub songs: usize,
     pub to_review: usize,
     pub last_checked: Option<u64>,
     pub last_added: usize,
+    pub last_removed: usize,
+    /// Songs removed on Spotify are removed here too.
+    pub remove: bool,
     pub problem: Option<Problem>,
     /// Shown once checks have failed three times running.
     pub error: Option<String>,
@@ -126,6 +130,13 @@ pub struct Link {
     pub error: Option<String>,
     #[serde(default)]
     pub problem: Option<Problem>,
+    /// Take a song out of the playlist once it's gone from the Spotify one. Only songs
+    /// this link added, and never from Liked Music.
+    #[serde(default)]
+    pub remove: bool,
+    /// Songs the last check removed.
+    #[serde(default)]
+    pub last_removed: usize,
     /// Checks failed in a row.
     #[serde(default)]
     failures: u32,
@@ -159,11 +170,17 @@ impl Link {
             art: self.art.clone(),
             liked: self.dest == LinkDest::Liked,
             playlist: self.playlist().map(str::to_owned),
+            parts: match &self.dest {
+                LinkDest::Playlists { ids, .. } => ids.clone(),
+                LinkDest::Liked => Vec::new(),
+            },
             account: self.account.clone(),
             songs: self.songs.len(),
             to_review: self.to_review(),
             last_checked: self.last_checked,
             last_added: self.last_added,
+            last_removed: self.last_removed,
+            remove: self.remove,
             problem: self.problem,
             error: self.error.clone().filter(|_| self.failures >= 3),
         }
@@ -231,7 +248,7 @@ fn label(t: &Track) -> String {
 /// The link's songs after reading the playlist again, in Spotify's order: songs seen
 /// before keep what's known about them (each copy of a song listed twice keeps its
 /// own), new ones are `Pending`. Songs no longer on Spotify are left out.
-fn carry_over(old: Vec<LinkSong>, read: Vec<Track>) -> Vec<LinkSong> {
+fn carry_over(old: Vec<LinkSong>, read: Vec<Track>) -> (Vec<LinkSong>, Vec<LinkSong>) {
     let mut by_uri: HashMap<String, VecDeque<LinkSong>> = HashMap::new();
     let mut by_label: HashMap<String, VecDeque<LinkSong>> = HashMap::new();
     for song in old {
@@ -240,7 +257,8 @@ fn carry_over(old: Vec<LinkSong>, read: Vec<Track>) -> Vec<LinkSong> {
             None => by_label.entry(label(&song.track)).or_default().push_back(song),
         }
     }
-    read.into_iter()
+    let songs = read
+        .into_iter()
         .map(|track| {
             let seen = track.uri.as_ref().and_then(|u| by_uri.get_mut(u)?.pop_front()).or_else(|| by_label.get_mut(&label(&track))?.pop_front());
             match seen {
@@ -248,7 +266,16 @@ fn carry_over(old: Vec<LinkSong>, read: Vec<Track>) -> Vec<LinkSong> {
                 None => LinkSong { track, result: Search::Pending, added: None },
             }
         })
-        .collect()
+        .collect();
+    let gone = by_uri.into_values().chain(by_label.into_values()).flatten().collect();
+    (songs, gone)
+}
+
+/// The songs to take out of the playlist: the ones this link added that are gone from
+/// Spotify, unless a song still there goes to the same one.
+fn to_remove(songs: &[LinkSong], gone: &[LinkSong]) -> HashSet<String> {
+    let keep: HashSet<&str> = songs.iter().filter_map(|s| s.added.as_deref()).collect();
+    gone.iter().filter_map(|s| s.added.clone()).filter(|id| !keep.contains(id.as_str())).collect()
 }
 
 impl Transfer {
@@ -342,6 +369,21 @@ impl Transfer {
         self.rows.lock().unwrap().retain(|r| r.key != key);
     }
 
+    /// Whether songs removed on Spotify are removed from the link's playlist too. From
+    /// the next check on: what's gone already stays.
+    pub fn set_remove(&self, key: &str, on: bool) {
+        if let Some(mut link) = self.link(key) {
+            link.remove = on;
+            self.put_link(link);
+        }
+    }
+
+    /// The link that adds to this playlist, when it's this account's.
+    pub fn row_for_playlist(&self, id: &str, api: &Api) -> Option<Row> {
+        let scope = Self::scope(api)?;
+        self.rows.lock().unwrap().iter().find(|r| r.account == scope && r.parts.iter().any(|p| p == id)).cloned()
+    }
+
     /// Signed in to Spotify again: the links that were waiting for it are due at once.
     pub(super) fn spotify_signed_in(&self) {
         let waiting: Vec<Link> = self.links.lock().unwrap().iter().filter(|l| l.problem == Some(Problem::SpotifySignIn)).cloned().collect();
@@ -386,7 +428,7 @@ impl Transfer {
                 Dest::Liked => LinkDest::Liked,
             };
             let songs = j.tracks.iter().zip(&j.results).map(|(t, r)| LinkSong { track: t.clone(), result: r.clone(), added: r.track().map(|t| t.id.clone()) }).collect();
-            Link { version: LINK_VERSION, key: j.source.key().to_owned(), name: j.name.clone(), art: j.art.clone(), dest, account, songs, last_checked: Some(now()), last_added: 0, error: None, problem: None, failures: 0, last_tried: None }
+            Link { version: LINK_VERSION, key: j.source.key().to_owned(), name: j.name.clone(), art: j.art.clone(), dest, account, songs, last_checked: Some(now()), last_added: 0, error: None, problem: None, remove: false, last_removed: 0, failures: 0, last_tried: None }
         });
         self.put_link(link);
     }
@@ -438,12 +480,15 @@ impl Transfer {
             match res {
                 Ok(()) => {
                     (link.problem, link.error, link.failures) = (None, None, 0);
+                    let to = match &link.dest {
+                        LinkDest::Playlists { title, .. } => title.clone(),
+                        LinkDest::Liked => crate::tr!("transfer-liked-songs").to_owned(),
+                    };
                     if scheduled && link.last_added > 0 {
-                        let to = match &link.dest {
-                            LinkDest::Playlists { title, .. } => title.clone(),
-                            LinkDest::Liked => crate::tr!("transfer-liked-songs").to_owned(),
-                        };
                         self.notices.lock().unwrap().push(crate::tr!("sync-notice", count = link.last_added, name = to.as_str()));
+                    }
+                    if scheduled && link.last_removed > 0 {
+                        self.notices.lock().unwrap().push(crate::tr!("sync-notice-removed", count = link.last_removed, name = to.as_str()));
                     }
                 }
                 Err(e) => {
@@ -511,7 +556,43 @@ impl Transfer {
         if playlist.art.is_some() {
             link.art = playlist.art;
         }
-        link.songs = carry_over(std::mem::take(&mut link.songs), playlist.tracks);
+        // An empty answer for a playlist that had songs is more likely Spotify's mistake
+        // than the user's doing, and would empty the playlist here.
+        anyhow::ensure!(!(link.remove && playlist.tracks.is_empty() && !link.songs.is_empty()), crate::tr!("sync-error-empty"));
+        let (songs, gone) = carry_over(std::mem::take(&mut link.songs), playlist.tracks);
+        link.songs = songs;
+        let dry = std::env::var_os("YTM_TRANSFER_DRY").is_some();
+
+        // ---- take out what's gone from Spotify, first: if this fails, the link isn't
+        // saved, and the next check finds the same songs gone
+        let mut removed = 0;
+        if link.remove && let LinkDest::Playlists { ids: parts, .. } = &link.dest {
+            let mut drop = to_remove(&link.songs, &gone);
+            if dry {
+                removed = drop.len();
+            } else if !drop.is_empty() {
+                anyhow::ensure!(api.epoch() == epoch, crate::tr!("transfer-error-account-changed"));
+                for part in parts {
+                    let there = match retry(|| ytm::playlist(api, part, true, Some(PLAYLIST_MAX))).await {
+                        Ok(there) => there,
+                        Err(e) if not_found(&e) => return Err(anyhow::Error::new(PlaylistGone)),
+                        Err(e) => return Err(e.context(crate::tr!("sync-error-remove"))),
+                    };
+                    // One entry each: a copy the user added themself stays.
+                    let entries: Vec<(String, String)> = there
+                        .tracks
+                        .iter()
+                        .zip(there.set_ids.iter().chain(std::iter::repeat(&None)))
+                        .filter(|(t, _)| drop.remove(&t.id))
+                        .map(|(t, set)| (t.id.clone(), set.clone().unwrap_or_default()))
+                        .collect();
+                    for batch in entries.chunks(200) {
+                        retry(|| ytm::remove_videos(api, part, batch)).await.context(crate::tr!("sync-error-remove"))?;
+                    }
+                    removed += entries.len();
+                }
+            }
+        }
 
         // ---- match the new songs; the doubtful ones a second time, as a transfer does
         let todo: Vec<(usize, Track)> = link.songs.iter().enumerate().filter(|(_, s)| s.result == Search::Pending).map(|(i, s)| (i, s.track.clone())).collect();
@@ -557,7 +638,6 @@ impl Transfer {
         // A second copy of a song that's there already counts as added, as in a transfer.
         let ids: Vec<String> = new.iter().map(|(_, id)| id.clone()).filter(|id| have.insert(id.clone())).collect();
         anyhow::ensure!(api.epoch() == epoch, crate::tr!("transfer-error-account-changed"));
-        let dry = std::env::var_os("YTM_TRANSFER_DRY").is_some();
         if !ids.is_empty() && !dry {
             match &mut link.dest {
                 LinkDest::Playlists { title, ids: parts } => {
@@ -595,6 +675,7 @@ impl Transfer {
             }
         }
         link.last_added = ids.len();
+        link.last_removed = removed;
         link.last_checked = Some(now());
         self.put_link(link);
         Ok(())
@@ -640,8 +721,10 @@ mod tests {
     fn carry_over_keeps_seen_songs_and_marks_new_ones() {
         let old = vec![added("One", Some("spotify:track:1"), "a"), added("Two", Some("spotify:track:2"), "b"), added("Gone", Some("spotify:track:9"), "z")];
         let read = vec![track("New", Some("spotify:track:3")), track("Two (Remastered)", Some("spotify:track:2")), track("One", Some("spotify:track:1"))];
-        let songs = carry_over(old, read);
+        let (songs, gone) = carry_over(old, read);
         assert_eq!(songs.len(), 3, "the song gone from Spotify is left out");
+        assert_eq!(gone.iter().map(|s| s.track.name.as_str()).collect::<Vec<_>>(), ["Gone"]);
+        assert_eq!(to_remove(&songs, &gone), HashSet::from(["z".to_owned()]));
         assert!(songs[0].result == Search::Pending && songs[0].added.is_none());
         assert_eq!(songs[1].added.as_deref(), Some("b"));
         assert_eq!(songs[1].track.name, "Two (Remastered)", "the fresh read replaces the saved song");
@@ -653,15 +736,28 @@ mod tests {
         // Saved before IDs were kept: matched by title, artist and length, then given its ID.
         let old = vec![added("Old", None, "a"), added("Twice", Some("spotify:track:2"), "b")];
         let read = vec![track("Old", Some("spotify:track:1")), track("Twice", Some("spotify:track:2")), track("Twice", Some("spotify:track:2"))];
-        let songs = carry_over(old, read);
+        let (songs, gone) = carry_over(old, read);
+        assert!(gone.is_empty());
         assert_eq!(songs[0].added.as_deref(), Some("a"));
         assert_eq!(songs[0].track.uri.as_deref(), Some("spotify:track:1"));
         assert_eq!(songs[1].added.as_deref(), Some("b"));
         assert!(songs[2].result == Search::Pending, "a second copy added on Spotify is new");
     }
 
+    #[test]
+    fn only_songs_the_link_added_and_nothing_still_wanted_are_removed() {
+        // Two Spotify songs went to the same YouTube Music song "a"; one of them is gone.
+        let old = vec![added("Single", Some("spotify:track:1"), "a"), added("Album cut", Some("spotify:track:2"), "a"), added("Gone", Some("spotify:track:3"), "g")];
+        let mut never = added("Never added", Some("spotify:track:4"), "n");
+        never.added = None;
+        let old = old.into_iter().chain([never]).collect();
+        let (songs, gone) = carry_over(old, vec![track("Single", Some("spotify:track:1"))]);
+        assert_eq!(gone.len(), 3);
+        assert_eq!(to_remove(&songs, &gone), HashSet::from(["g".to_owned()]), "\"a\" is still wanted, and \"n\" was never added");
+    }
+
     fn link() -> Link {
-        Link { version: LINK_VERSION, key: "k".into(), name: "n".into(), art: None, dest: LinkDest::Liked, account: Default::default(), songs: Vec::new(), last_checked: None, last_added: 0, error: None, problem: None, failures: 0, last_tried: None }
+        Link { version: LINK_VERSION, key: "k".into(), name: "n".into(), art: None, dest: LinkDest::Liked, account: Default::default(), songs: Vec::new(), last_checked: None, last_added: 0, error: None, problem: None, remove: false, last_removed: 0, failures: 0, last_tried: None }
     }
 
     #[test]

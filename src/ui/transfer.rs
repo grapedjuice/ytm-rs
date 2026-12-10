@@ -12,7 +12,7 @@ use super::{Action, App, LibTab, Page};
 use crate::model::{Target, Thumb, Track as YtTrack};
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track};
-use crate::transfer::sync::{Auto, Problem};
+use crate::transfer::sync::{Auto, Problem, Row};
 use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, Transfer, is_likes};
 
 /// Spotify's green, for its badge.
@@ -522,22 +522,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
             let more_rect = Rect::from_center_size(pos2(rect.right() - 16.0, rect.center().y), vec2(30.0, 30.0));
             let more = widgets::more_button(ui, more_rect, row.id.with("more"), crate::tr!("ui-options"));
             let mut act = None;
-            widgets::menu_popup(&more).show(|ui| {
-                widgets::menu_body(ui, 220.0);
-                if own && widgets::menu_action(ui, Some(icon::REPEAT), crate::tr!("sync-check-now")) {
-                    act = Some(LinkAct::Check);
-                }
-                if link.playlist.is_some() && link.problem != Some(Problem::PlaylistGone) && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("sync-open-playlist")) {
-                    act = Some(LinkAct::Open);
-                }
-                if link.liked && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("transfer-open-liked")) {
-                    act = Some(LinkAct::Open);
-                }
-                widgets::menu_divider(ui);
-                if widgets::menu_action(ui, Some(icon::X), crate::tr!("sync-stop")) {
-                    act = Some(LinkAct::Stop);
-                }
-            });
+            widgets::menu_popup(&more).show(|ui| act = link_menu(ui, link, own, false));
             let need = if busy {
                 None
             } else if !own {
@@ -585,7 +570,12 @@ fn synced(app: &mut App, ui: &mut Ui) {
             } else if to_review > 0 {
                 (crate::tr!("sync-to-review", count = to_review), WARN)
             } else {
-                let state = if link.last_added > 0 { crate::tr!("sync-added", count = link.last_added) } else { crate::tr!("sync-up-to-date").to_owned() };
+                let state = match (link.last_added, link.last_removed) {
+                    (0, 0) => crate::tr!("sync-up-to-date").to_owned(),
+                    (added, 0) => crate::tr!("sync-added", count = added),
+                    (0, removed) => crate::tr!("sync-removed", count = removed),
+                    (added, removed) => format!("{} · {}", crate::tr!("sync-added", count = added), crate::tr!("sync-removed", count = removed)),
+                };
                 (format!("{state} · {} · {}", checked_ago(link.last_checked), numbered(crate::tr!("nav-songs"), link.songs)), theme::text_dim())
             };
             text_at(ui, pos2(x, rect.center().y + 2.0), &status, theme::regular(13.0), color, tw);
@@ -600,6 +590,7 @@ fn synced(app: &mut App, ui: &mut Ui) {
                 }
                 Some(LinkAct::Adopt) => xfer.adopt_link(&link.key, &api),
                 Some(LinkAct::Stop) => xfer.unlink(&link.key),
+                Some(LinkAct::Remove(on)) => xfer.set_remove(&link.key, on),
                 Some(LinkAct::SignIn) => app.start_spotify_sign_in(ui.ctx()),
                 Some(LinkAct::Open) => match &link.playlist {
                     Some(id) => app.actions.push(Action::Open(Target::Playlist(id.clone()))),
@@ -617,13 +608,68 @@ fn synced(app: &mut App, ui: &mut Ui) {
 const WARN: Color32 = Color32::from_rgb(255, 207, 92);
 
 #[derive(Clone, Copy)]
-enum LinkAct {
+pub(super) enum LinkAct {
     Check,
     Review,
     Adopt,
     Stop,
     Open,
     SignIn,
+    /// Whether songs removed on Spotify are removed here too.
+    Remove(bool),
+}
+
+/// A synced playlist's menu. `here`: on its own page, where there's nothing to open.
+fn link_menu(ui: &mut Ui, link: &Row, own: bool, here: bool) -> Option<LinkAct> {
+    let mut act = None;
+    widgets::menu_body(ui, 270.0);
+    if own && widgets::menu_action(ui, Some(icon::REPEAT), crate::tr!("sync-check-now")) {
+        act = Some(LinkAct::Check);
+    }
+    if here && link.to_review > 0 && widgets::menu_action(ui, Some(icon::LIST_MUSIC), &crate::tr!("sync-to-review", count = link.to_review)) {
+        act = Some(LinkAct::Review);
+    }
+    if !here && link.playlist.is_some() && link.problem != Some(Problem::PlaylistGone) && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("sync-open-playlist")) {
+        act = Some(LinkAct::Open);
+    }
+    if link.liked && widgets::menu_action(ui, Some(icon::LIST_MUSIC), crate::tr!("transfer-open-liked")) {
+        act = Some(LinkAct::Open);
+    }
+    // Liked Music only ever gains songs.
+    if own && !link.liked {
+        widgets::menu_divider(ui);
+        if widgets::menu_choice(ui, crate::tr!("sync-remove"), link.remove) {
+            act = Some(LinkAct::Remove(!link.remove));
+        }
+    }
+    widgets::menu_divider(ui);
+    if widgets::menu_action(ui, Some(icon::X), crate::tr!("sync-stop")) {
+        act = Some(LinkAct::Stop);
+    }
+    act
+}
+
+/// "Synced from Spotify" on a synced playlist's own page, by its title; it opens the
+/// playlist's sync menu. Review goes to the transfer page, where the review is.
+pub(super) fn synced_tag(xfer: &std::sync::Arc<Transfer>, backend: &crate::backend::Backend, ui: &mut Ui, link: &Row, acts: &mut Vec<Action>) {
+    let busy = xfer.checking().as_deref() == Some(link.key.as_str());
+    let label = if busy { crate::tr!("sync-checking") } else { crate::tr!("sync-tag") };
+    let g = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(11.5), theme::text_dim());
+    let (rect, resp) = ui.allocate_exact_size(vec2(g.size().x + 36.0, 22.0), Sense::click());
+    let resp = named(resp, crate::tr!("sync-tag")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
+    ui.painter().rect_filled(rect, 11.0, theme::glass(0.08 + 0.06 * h));
+    badge(ui, Rect::from_center_size(pos2(rect.left() + 14.0, rect.center().y), vec2(12.0, 12.0)));
+    ui.painter().galley(pos2(rect.left() + 26.0, rect.center().y - g.size().y / 2.0), g, theme::text_dim());
+    let mut act = None;
+    widgets::menu_popup(&resp).show(|ui| act = link_menu(ui, link, true, true));
+    match act {
+        Some(LinkAct::Check) => xfer.check_link(backend, &link.key),
+        Some(LinkAct::Remove(on)) => xfer.set_remove(&link.key, on),
+        Some(LinkAct::Stop) => xfer.unlink(&link.key),
+        Some(LinkAct::Review) => acts.push(Action::Go(Page::Transfer)),
+        _ => {}
+    }
 }
 
 fn toggle_source(selection: &mut Vec<Source>, source: &Source) {
@@ -1918,7 +1964,7 @@ pub fn sidebar_card(app: &mut App, ui: &mut Ui, collapsed: bool, fade: f32, icon
 
 /// The sidebar card for a synced playlist that needs the user: songs to review, or a
 /// problem only they can put right.
-fn synced_card(app: &mut App, ui: &mut Ui, row: &crate::transfer::sync::Row, collapsed: bool, fade: f32, icon_x: f32) {
+fn synced_card(app: &mut App, ui: &mut Ui, row: &Row, collapsed: bool, fade: f32, icon_x: f32) {
     let status = if row.to_review > 0 { crate::tr!("sync-to-review", count = row.to_review) } else { crate::tr!("sync-needs-you").to_owned() };
     ui.add_space(6.0);
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());

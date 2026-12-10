@@ -221,3 +221,15 @@ sync-auto-desc = Looks for new songs on Spotify while the app is open.
 sync-auto-off = Off
 sync-auto-start = When the app starts
 sync-auto-hours = Every 6 hours
+sync-remove = Remove songs removed on Spotify
+sync-removed = { $count ->
+    [one] 1 song removed
+   *[other] { $count } songs removed
+}
+sync-notice-removed = { $count ->
+    [one] Removed 1 song from { $name }
+   *[other] Removed { $count } songs from { $name }
+}
+sync-error-empty = Spotify returned an empty playlist, so nothing was removed
+sync-error-remove = Couldn't remove songs from the YouTube Music playlist
+sync-tag = Synced from Spotify

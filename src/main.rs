@@ -349,12 +349,15 @@ fn main() -> eframe::Result {
             }
             // A wgpu window that won't open (no adapter, say) would fail the same way at
             // every launch: go back to OpenGL for this one and the next.
-            renderer::Renderer::Wgpu if !started.get() => {
+            renderer::Renderer::Wgpu if !started.get() && matches!(error, eframe::Error::Wgpu(_)) => {
                 log::error!("renderer: {} failed to start ({error}); switching back to OpenGL", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
                 if relaunch_on(renderer::Renderer::OpenGl) {
                     return Ok(());
                 }
+            }
+            renderer::Renderer::OpenGl if renderer::retry().is_some() => {
+                log::error!("renderer: OpenGL fallback failed: {error}");
             }
             renderer::Renderer::OpenGl if !started.get()
                 && renderer::retry().is_none()

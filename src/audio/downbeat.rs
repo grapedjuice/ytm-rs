@@ -3,10 +3,9 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
 use std::time::Duration;
 
-use beat_this::{BeatThis, RtenRuntime, Runtime};
+use beat_this::{BeatThis, RtenRuntime};
 use sha2::{Digest, Sha256};
 
 /// Which beat model: the small one is a tenth the size and a little less sure.
@@ -52,8 +51,8 @@ static LARGE: AtomicBool = AtomicBool::new(false);
 /// Where the model files are kept, known once the fetch has been asked for.
 static DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
 static FETCHING: AtomicBool = AtomicBool::new(false);
-type Tracker = BeatThis<<RtenRuntime as Runtime>::Model>;
-static TRACKER: Mutex<Option<(Size, Tracker)>> = Mutex::new(None);
+/// Runs this app as the helper that analyzes a song (`child_main`).
+pub const FLAG: &str = "--measure-bars";
 
 pub fn set_size(size: Size) {
     LARGE.store(size == Size::Large, Ordering::Relaxed);
@@ -130,26 +129,74 @@ impl Bars {
 }
 
 /// Bars of `mono` (any rate), or `None` while the model files aren't here, or when too few
-/// beats are found. Takes seconds on a slow CPU: not for the audio thread.
+/// beats are found. Takes seconds on a slow CPU: not for the audio thread. Done by a helper
+/// process (this app, started with `FLAG`) that exits after: the model's working memory, half
+/// a gigabyte the allocator would keep, goes with it.
 pub fn measure(mono: &[f32], rate: u32) -> Option<Bars> {
+    use std::io::Write;
     let data_dir = DIR.get()?;
     let size = size();
-    let (mel, beat) = (path(data_dir, &MEL), path(data_dir, &size.beat_model()));
-    if !mel.is_file() || !beat.is_file() {
+    if !path(data_dir, &MEL).is_file() || !path(data_dir, &size.beat_model()).is_file() {
         return None;
     }
-    let mut slot = TRACKER.lock().unwrap_or_else(|e| e.into_inner());
-    if slot.as_ref().is_none_or(|(s, _)| *s != size) {
-        *slot = match BeatThis::new(&RtenRuntime, &mel, &beat) {
-            Ok(t) => Some((size, t)),
-            Err(e) => {
-                log::warn!("beat-this: couldn't load the model: {e:#}");
-                return None;
-            }
-        };
+    let run = || -> std::io::Result<std::process::Output> {
+        let mut child = std::process::Command::new(std::env::current_exe()?)
+            .arg(FLAG)
+            .arg(data_dir)
+            .arg(if size == Size::Large { "large" } else { "small" })
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()?;
+        // All of it before the helper answers: it reads to the end first.
+        let mut input = Vec::with_capacity(4 + mono.len() * 4);
+        input.extend(rate.to_le_bytes());
+        input.extend(mono.iter().flat_map(|s| s.to_le_bytes()));
+        child.stdin.take().expect("piped").write_all(&input)?;
+        child.wait_with_output()
+    };
+    match run() {
+        Ok(out) => parse_answer(&String::from_utf8_lossy(&out.stdout)),
+        Err(e) => {
+            log::warn!("beat-this: couldn't run the helper: {e}");
+            None
+        }
     }
-    let found = slot.as_mut()?.1.analyze_audio(mono, rate);
-    match found {
+}
+
+/// The helper's answer, "bpm offset"; anything else is no bars.
+fn parse_answer(text: &str) -> Option<Bars> {
+    let mut it = text.split_whitespace().map(str::parse::<f64>);
+    let (Some(Ok(bpm)), Some(Ok(offset))) = (it.next(), it.next()) else { return None };
+    (bpm.is_finite() && bpm > 0.0 && offset.is_finite()).then_some(Bars { bpm, offset })
+}
+
+/// The helper (`FLAG`): the sample rate and the samples on stdin, little-endian (a u32, then
+/// f32s), and "bpm offset" on stdout when there are bars.
+pub fn child_main(data_dir: PathBuf, size: Option<std::ffi::OsString>) {
+    use std::io::Read;
+    let size = if size.is_some_and(|s| s == "large") { Size::Large } else { Size::Small };
+    let mut input = Vec::new();
+    if std::io::stdin().read_to_end(&mut input).is_err() || input.len() < 4 {
+        return;
+    }
+    let rate = u32::from_le_bytes([input[0], input[1], input[2], input[3]]);
+    let mono: Vec<f32> = input[4..].as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    if let Some(b) = analyze(&data_dir, size, &mono, rate) {
+        println!("{} {}", b.bpm, b.offset);
+    }
+}
+
+/// `measure`, in this process.
+fn analyze(data_dir: &Path, size: Size, mono: &[f32], rate: u32) -> Option<Bars> {
+    let mut tracker = match BeatThis::new(&RtenRuntime, &path(data_dir, &MEL), &path(data_dir, &size.beat_model())) {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("beat-this: couldn't load the model: {e:#}");
+            return None;
+        }
+    };
+    match tracker.analyze_audio(mono, rate) {
         Ok(a) => {
             let (beats, downs): (Vec<f64>, Vec<f64>) = (a.beats.iter().map(|&t| f64::from(t)).collect(), a.downbeats.iter().map(|&t| f64::from(t)).collect());
             fit_grid(&beats, &downs)
@@ -265,6 +312,14 @@ mod tests {
     }
 
     #[test]
+    fn the_helpers_answer_is_read_back() {
+        assert_eq!(parse_answer("128.0009 0.5123\n"), Some(Bars { bpm: 128.0009, offset: 0.5123 }));
+        assert_eq!(parse_answer(""), None);
+        assert_eq!(parse_answer("NaN 1"), None);
+        assert_eq!(parse_answer("garbage"), None);
+    }
+
+    #[test]
     fn the_files_are_named_and_hashed() {
         for f in [MEL, Size::Small.beat_model(), Size::Large.beat_model()] {
             assert!(f.url.ends_with(f.name) && f.sha256.len() == 64, "{}", f.name);
@@ -298,8 +353,7 @@ mod tests {
         for size in Size::ALL {
             set_size(size);
             let t = std::time::Instant::now();
-            let _ = DIR.set(dir.clone());
-            let g = measure(&x, rate).expect("a grid");
+            let g = analyze(&dir, size, &x, rate).expect("a grid");
             eprintln!("{size:?}: {g:?} in {:?}", t.elapsed());
             assert!((g.bpm - bpm).abs() < 0.5, "{size:?} bpm {}", g.bpm);
             let bar = 240.0 / bpm;

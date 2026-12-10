@@ -206,6 +206,12 @@ impl App {
                     self.prefetch_next();
                 }
             }
+            Action::QueueRemoveMany(rows) => {
+                if let Some(saved) = self.queue.remove_many(&rows) {
+                    self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
+                    self.prefetch_next();
+                }
+            }
             Action::QueueNext(i) => {
                 if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
                     // The host's own order, which By listener would undo.
@@ -788,6 +794,9 @@ impl App {
                 } else {
                     self.settings_query.clear();
                 }
+            } else if self.queue.sel.on && self.queue_shown() {
+                // Picking in the queue: its Esc, not the panel behind the picks.
+                self.queue.sel.clear();
             } else {
                 self.np_open = false;
             }

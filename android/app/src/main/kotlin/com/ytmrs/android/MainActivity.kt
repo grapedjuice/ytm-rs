@@ -1,0 +1,186 @@
+package com.ytmrs.android
+
+import android.app.Activity
+import android.content.Intent
+import android.graphics.Color as AndroidColor
+import android.os.Bundle
+import android.view.KeyEvent
+import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.getValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.ytmrs.android.auth.WebViewLoginActivity
+import com.ytmrs.android.ui.DeviceFormFactor
+import com.ytmrs.android.ui.MainViewModel
+import com.ytmrs.android.ui.car.CarBoxApp
+import com.ytmrs.android.ui.phone.PhoneApp
+import com.ytmrs.android.ui.rememberDeviceDisplayProfile
+import com.ytmrs.android.ui.theme.KawarpBackdrop
+import com.ytmrs.android.ui.theme.YtmTheme
+import com.ytmrs.android.ui.theme.YtmTokens
+import com.ytmrs.android.ui.tv.TvApp
+
+class MainActivity : ComponentActivity() {
+    private val viewModel: MainViewModel by viewModels()
+
+    private val loginLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            val cookie = result.data?.getStringExtra(WebViewLoginActivity.EXTRA_COOKIE).orEmpty()
+            if (cookie.isNotBlank()) {
+                viewModel.onSignedInCookie(cookie)
+            }
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
+        )
+
+        setContent {
+            val ui by viewModel.ui.collectAsStateWithLifecycle()
+            val playback by viewModel.playback.collectAsStateWithLifecycle()
+            val profile = rememberDeviceDisplayProfile()
+
+            val targetAccent = playback.art?.accentArgb?.let { Color(it.toInt()) } ?: YtmTokens.AccentDefault
+            val accent by animateColorAsState(
+                targetValue = targetAccent,
+                animationSpec = tween(durationMillis = if (ui.reduceMotion) 0 else 450),
+                label = "ytm_accent",
+            )
+
+            BackHandler(
+                enabled = ui.nowPlayingOpen || ui.canGoBack || ui.actionTrack != null,
+            ) {
+                viewModel.popBack()
+            }
+
+            val launchWebViewSignIn = {
+                loginLauncher.launch(Intent(this@MainActivity, WebViewLoginActivity::class.java))
+            }
+
+            YtmTheme(accent = accent) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(YtmTokens.Bg),
+                ) {
+                    KawarpBackdrop(
+                        art = playback.art,
+                        isPlaying = playback.isPlaying && !playback.isShowingVideo,
+                        dim = if (ui.nowPlayingOpen) 0.85f else 0.48f,
+                        reduceMotion = ui.reduceMotion,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+
+                    when (profile.formFactor) {
+                        DeviceFormFactor.Phone -> PhoneApp(
+                            vm = viewModel,
+                            ui = ui,
+                            playback = playback,
+                            accent = accent,
+                            onRequestSignIn = launchWebViewSignIn,
+                        )
+                        DeviceFormFactor.CarBox -> CarBoxApp(
+                            vm = viewModel,
+                            ui = ui,
+                            playback = playback,
+                            profile = profile,
+                            accent = accent,
+                            onRequestSignIn = launchWebViewSignIn,
+                        )
+                        DeviceFormFactor.Tv -> TvApp(
+                            vm = viewModel,
+                            ui = ui,
+                            playback = playback,
+                            accent = accent,
+                            onRequestWebViewSignIn = launchWebViewSignIn,
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = ui.toastMessage != null,
+                        enter = fadeIn(tween(180)),
+                        exit = fadeOut(tween(180)),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .safeDrawingPadding()
+                            .padding(top = 12.dp),
+                    ) {
+                        ui.toastMessage?.let { msg ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(Color(0xE816121C))
+                                    .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(999.dp))
+                                    .padding(horizontal = 18.dp, vertical = 10.dp),
+                            ) {
+                                Text(
+                                    text = msg,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = YtmTokens.Text,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        val isDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_MEDIA_NEXT -> {
+                if (isDown) viewModel.player.skipNext()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS -> {
+                if (isDown) viewModel.player.skipPrevious()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
+                if (isDown) viewModel.player.togglePlayPause()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PLAY -> {
+                if (isDown) viewModel.player.play()
+                return true
+            }
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (isDown) viewModel.player.pause()
+                return true
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+}

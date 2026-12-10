@@ -1,0 +1,1110 @@
+package com.ytmrs.android.ui.components
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.SurfaceView
+import android.view.TextureView
+import android.view.WindowManager
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Album
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.HighQuality
+import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.PlaylistAdd
+import androidx.compose.material.icons.rounded.PlaylistPlay
+import androidx.compose.material.icons.rounded.Radio
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Videocam
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.Player
+import coil.compose.AsyncImage
+import com.ytmrs.android.media.MediaSourceMode
+import com.ytmrs.android.media.PlaybackState
+import com.ytmrs.android.ui.MainViewModel
+import com.ytmrs.android.ui.theme.YtmTokens
+import uniffi.ytm_android_ffi.FfiCard
+import uniffi.ytm_android_ffi.FfiChip
+import uniffi.ytm_android_ffi.FfiTrack
+
+fun formatDurationSeconds(secs: UInt?): String {
+    val total = secs?.toInt() ?: return ""
+    val m = total / 60
+    val s = total % 60
+    return "%d:%02d".format(m, s)
+}
+
+fun formatDurationMs(ms: Long): String {
+    val totalSec = (ms.coerceAtLeast(0L) / 1000L).toInt()
+    val m = totalSec / 60
+    val s = totalSec % 60
+    return "%d:%02d".format(m, s)
+}
+
+@Composable
+fun YtmMediaCard(
+    card: FfiCard,
+    cardWidth: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = if (card.isRound) CircleShape else YtmTokens.CardShape
+    Column(
+        modifier = modifier
+            .width(cardWidth)
+            .clip(YtmTokens.CardShape)
+            .clickable(onClick = onClick)
+            .padding(4.dp),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+                .clip(shape)
+                .background(YtmTokens.GlassPanel),
+        ) {
+            AsyncImage(
+                model = card.thumbUrl,
+                contentDescription = card.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (card.explicit) {
+                ExplicitBadge(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(6.dp),
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = card.title,
+            style = MaterialTheme.typography.titleMedium.copy(fontSize = 14.sp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (card.subtitle.isNotBlank()) {
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = card.subtitle,
+                style = MaterialTheme.typography.bodyMedium.copy(fontSize = 12.sp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun YtmTrackRow(
+    track: FfiTrack,
+    isPlayingThis: Boolean,
+    accent: Color,
+    rowColor: Color = Color.Transparent,
+    minHeight: Dp = 60.dp,
+    indexNumber: Int? = null,
+    onClick: () -> Unit,
+    onMoreClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val bg by animateColorAsState(
+        targetValue = if (isPlayingThis) accent.copy(alpha = 0.16f) else rowColor,
+        animationSpec = tween(180),
+        label = "rowBg",
+    )
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(YtmTokens.CardShape)
+            .background(bg)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onMoreClick,
+            )
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (indexNumber != null) {
+            Box(
+                modifier = Modifier.width(28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (isPlayingThis) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(18.dp),
+                    )
+                } else {
+                    Text(
+                        text = indexNumber.toString(),
+                        style = MaterialTheme.typography.labelMedium.copy(color = YtmTokens.TextDim),
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+
+        Box(
+            modifier = Modifier
+                .size(46.dp)
+                .clip(YtmTokens.ThumbShape)
+                .background(YtmTokens.GlassPanel),
+            contentAlignment = Alignment.Center,
+        ) {
+            AsyncImage(
+                model = track.thumbUrl,
+                contentDescription = track.title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+            if (isPlayingThis && indexNumber == null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = 0.48f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.GraphicEq,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+
+        Spacer(modifier = Modifier.width(12.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        fontSize = 15.sp,
+                        color = if (isPlayingThis) accent else YtmTokens.Text,
+                        fontWeight = if (isPlayingThis) FontWeight.SemiBold else FontWeight.Medium,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (track.explicit) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    ExplicitBadge()
+                }
+            }
+            if (track.artists.isNotBlank()) {
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = track.artists,
+                    style = MaterialTheme.typography.bodyMedium.copy(fontSize = 13.sp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        val durText = formatDurationSeconds(track.durationSecs)
+        if (durText.isNotEmpty()) {
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = durText,
+                style = MaterialTheme.typography.labelMedium,
+            )
+        }
+
+        IconButton(
+            onClick = onMoreClick,
+            modifier = Modifier.size(44.dp),
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.MoreVert,
+                contentDescription = "Track options",
+                tint = YtmTokens.TextDim,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+    }
+}
+
+@Composable
+fun ExplicitBadge(modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(3.dp))
+            .background(YtmTokens.TextDim.copy(alpha = 0.24f))
+            .padding(horizontal = 4.dp, vertical = 1.dp),
+    ) {
+        Text(
+            text = "E",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontSize = 10.sp,
+                fontWeight = FontWeight.Bold,
+                color = YtmTokens.Text,
+            ),
+        )
+    }
+}
+
+@Composable
+fun YtmMoodChipsRow(
+    chips: List<FfiChip>,
+    accent: Color,
+    onChipClick: (FfiChip) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    if (chips.isEmpty()) return
+    LazyRow(
+        modifier = modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        items(chips) { chip ->
+            val bg = if (chip.selected) YtmTokens.Text else YtmTokens.GlassBar
+            val fg = if (chip.selected) YtmTokens.Bg else YtmTokens.Text
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(bg)
+                    .border(
+                        1.dp,
+                        if (chip.selected) accent else YtmTokens.GlassBorder,
+                        RoundedCornerShape(18.dp),
+                    )
+                    .clickable { onChipClick(chip) }
+                    .padding(horizontal = 14.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = chip.title,
+                    style = MaterialTheme.typography.bodyMedium.copy(
+                        color = fg,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun YtmSearchPill(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    accent: Color,
+    placeholder: String = "Search songs, albums, artists...",
+    onFocusChanged: ((Boolean) -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val focusManager = LocalFocusManager.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    val doSubmit = {
+        focusManager.clearFocus(force = true)
+        keyboard?.hide()
+        onSubmit()
+    }
+
+    Row(
+        modifier = modifier
+            .height(44.dp)
+            .clip(YtmTokens.SearchPillShape)
+            .background(YtmTokens.GlassBar)
+            .border(1.dp, YtmTokens.GlassBorder, YtmTokens.SearchPillShape)
+            .padding(horizontal = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = Icons.Rounded.Search,
+            contentDescription = "Search",
+            tint = YtmTokens.TextDim,
+            modifier = Modifier
+                .size(20.dp)
+                .clickable(enabled = query.isNotBlank(), onClick = doSubmit),
+        )
+        Spacer(modifier = Modifier.width(10.dp))
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+            if (query.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    style = MaterialTheme.typography.bodyMedium.copy(color = YtmTokens.TextFaint),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            BasicTextField(
+                value = query,
+                onValueChange = onQueryChange,
+                singleLine = true,
+                textStyle = MaterialTheme.typography.bodyLarge.copy(color = YtmTokens.Text),
+                cursorBrush = SolidColor(accent),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(
+                    onSearch = { doSubmit() },
+                    onDone = { doSubmit() },
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onFocusChanged { onFocusChanged?.invoke(it.isFocused) },
+            )
+        }
+        if (query.isNotEmpty()) {
+            IconButton(
+                onClick = { onQueryChange("") },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Close,
+                    contentDescription = "Clear",
+                    tint = YtmTokens.TextDim,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun YtmTrackActionSheet(
+    track: FfiTrack,
+    accent: Color,
+    onDismiss: () -> Unit,
+    onPlayNow: () -> Unit,
+    onPlayNext: () -> Unit,
+    onAddToQueue: () -> Unit,
+    onStartRadio: () -> Unit,
+    onOpenAlbum: ((String, String) -> Unit)? = null,
+    onOpenArtist: ((String, String) -> Unit)? = null,
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color(0xFF1A1622),
+        contentColor = YtmTokens.Text,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(bottom = 28.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                AsyncImage(
+                    model = track.thumbUrl,
+                    contentDescription = track.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(YtmTokens.ThumbShape)
+                        .background(YtmTokens.GlassBar),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        style = MaterialTheme.typography.titleMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = track.artists,
+                        style = MaterialTheme.typography.bodyMedium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(16.dp))
+            SheetActionRow(Icons.Rounded.PlayArrow, "Play now", accent) {
+                onPlayNow(); onDismiss()
+            }
+            SheetActionRow(Icons.Rounded.PlaylistPlay, "Play next", YtmTokens.Text) {
+                onPlayNext(); onDismiss()
+            }
+            SheetActionRow(Icons.Rounded.PlaylistAdd, "Add to queue", YtmTokens.Text) {
+                onAddToQueue(); onDismiss()
+            }
+            SheetActionRow(Icons.Rounded.Radio, "Start radio", YtmTokens.Text) {
+                onStartRadio(); onDismiss()
+            }
+            val albumId = track.albumId
+            val albumName = track.album
+            if (!albumId.isNullOrBlank() && !albumName.isNullOrBlank() && onOpenAlbum != null) {
+                SheetActionRow(Icons.Rounded.Album, "Go to album", YtmTokens.Text) {
+                    onOpenAlbum(albumId, albumName); onDismiss()
+                }
+            }
+            val artistId = track.artistId
+            if (!artistId.isNullOrBlank() && onOpenArtist != null) {
+                SheetActionRow(Icons.Rounded.Person, "Go to artist", YtmTokens.Text) {
+                    onOpenArtist(artistId, track.artists); onDismiss()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SheetActionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(YtmTokens.CardShape)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(imageVector = icon, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge.copy(color = tint),
+        )
+    }
+}
+
+@Composable
+fun YtmLoadingCenter(accent: Color, modifier: Modifier = Modifier) {
+    Box(modifier = modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = accent)
+    }
+}
+
+@Composable
+fun YtmErrorRetry(
+    message: String,
+    accent: Color,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyLarge.copy(color = YtmTokens.TextDim),
+        )
+        Spacer(modifier = Modifier.height(14.dp))
+        Button(
+            onClick = onRetry,
+            colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = YtmTokens.Text),
+        ) {
+            Text("Retry")
+        }
+    }
+}
+
+@Composable
+fun KeepScreenOnEffect(enabled: Boolean) {
+    val context = LocalContext.current
+    DisposableEffect(context, enabled) {
+        val window = context.findActivity()?.window
+        if (enabled) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (enabled) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+}
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
+
+/**
+ * Song / Video segmented glass pill matching the desktop Now Playing switcher.
+ */
+@Composable
+fun YtmSourceTogglePill(
+    mode: MediaSourceMode,
+    loading: Boolean,
+    accent: Color,
+    onSelect: (MediaSourceMode) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .background(YtmTokens.GlassBar)
+            .border(1.dp, YtmTokens.GlassBorder, RoundedCornerShape(999.dp))
+            .padding(3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        listOf(
+            Triple(MediaSourceMode.Song, "Song", Icons.Rounded.MusicNote),
+            Triple(MediaSourceMode.Video, "Video", Icons.Rounded.Videocam),
+        ).forEach { (itemMode, label, icon) ->
+            val selected = mode == itemMode
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(if (selected) accent else Color.Transparent)
+                    .clickable(enabled = !loading) { onSelect(itemMode) }
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) Color.Black else YtmTokens.TextDim,
+                    modifier = Modifier.size(15.dp),
+                )
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        color = if (selected) Color.Black else YtmTokens.TextDim,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+        }
+        if (loading) {
+            Spacer(Modifier.width(4.dp))
+            CircularProgressIndicator(
+                color = accent,
+                strokeWidth = 2.dp,
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .size(14.dp),
+            )
+        }
+    }
+}
+
+/**
+ * Formats the current or preferred video resolution label (`Auto (1080p)`, `2160p (4K)`, etc.).
+ */
+fun formatVideoQualityLabel(preferredQuality: Int, currentHeight: Int): String = when {
+    preferredQuality <= 0 && currentHeight > 0 -> "Auto (${currentHeight}p)"
+    preferredQuality <= 0 -> "Auto"
+    preferredQuality >= 2160 -> "2160p (4K)"
+    preferredQuality >= 1440 -> "1440p (2K)"
+    else -> "${preferredQuality}p"
+}
+
+/**
+ * Modal video quality selector listing Auto (up to 1080p) and all detected stream resolutions.
+ */
+@Composable
+fun YtmVideoQualityDialog(
+    selectedQuality: Int,
+    currentHeight: Int,
+    availableHeights: List<Int>,
+    accent: Color,
+    onSelect: (Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val heights = (availableHeights.ifEmpty { listOf(1080, 720, 480, 360) })
+        .filter { it > 0 }
+        .distinct()
+        .sortedDescending()
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(YtmTokens.PanelShape)
+                .background(Color(0xF515121A))
+                .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PanelShape)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Video Quality",
+                style = MaterialTheme.typography.titleMedium,
+                color = YtmTokens.Text,
+                fontWeight = FontWeight.Bold,
+            )
+            if (currentHeight > 0) {
+                Text(
+                    text = "Playing at ${currentHeight}p",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = YtmTokens.TextDim,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+
+            val autoSelected = selectedQuality <= 0
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(YtmTokens.CardShape)
+                    .background(if (autoSelected) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
+                    .clickable {
+                        onSelect(0)
+                        onDismiss()
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text(
+                    text = if (currentHeight > 0) "Auto (up to 1080p • ${currentHeight}p)" else "Auto (up to 1080p)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = YtmTokens.Text,
+                    fontWeight = if (autoSelected) FontWeight.SemiBold else FontWeight.Normal,
+                )
+                if (autoSelected) {
+                    Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            heights.forEach { h ->
+                val sel = selectedQuality == h
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(YtmTokens.CardShape)
+                        .background(if (sel) accent.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.05f))
+                        .clickable {
+                            onSelect(h)
+                            onDismiss()
+                        }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(
+                        text = formatVideoQualityLabel(h, h),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = YtmTokens.Text,
+                        fontWeight = if (sel) FontWeight.SemiBold else FontWeight.Normal,
+                    )
+                    if (sel) {
+                        Icon(Icons.Rounded.Check, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal fun sanitizeVideoAspectRatio(aspectRatio: Float): Float =
+    if (aspectRatio.isFinite() && aspectRatio > 0f) aspectRatio.coerceIn(0.4f, 3.0f) else 16f / 9f
+
+internal fun computeContainedVideoSize(
+    maxWidth: Float,
+    maxHeight: Float,
+    videoAspectRatio: Float,
+): Pair<Float, Float> {
+    if (maxWidth <= 0f || maxHeight <= 0f) return 0f to 0f
+    val ratio = sanitizeVideoAspectRatio(videoAspectRatio)
+    val boxRatio = maxWidth / maxHeight
+    return if (boxRatio > ratio) {
+        (maxHeight * ratio).coerceAtMost(maxWidth) to maxHeight
+    } else {
+        maxWidth to (maxWidth / ratio).coerceAtMost(maxHeight)
+    }
+}
+
+/**
+ * Hardware-accelerated video surface bound to ExoPlayer's `SurfaceView` (zero-copy overlay,
+ * ideal for fullscreen) or `TextureView` (clipped safely inside rounded/animated containers).
+ */
+@Composable
+fun YtmVideoSurface(
+    player: Player?,
+    aspectRatio: Float,
+    modifier: Modifier = Modifier,
+    cornerShape: Shape = YtmTokens.CoverShape,
+    isFullscreen: Boolean = false,
+    useSurfaceView: Boolean = isFullscreen,
+    qualityLabel: String? = null,
+    onClickQuality: (() -> Unit)? = null,
+    onToggleFullscreen: (() -> Unit)? = null,
+) {
+    var surfaceViewRef by remember { mutableStateOf<SurfaceView?>(null) }
+    var textureViewRef by remember { mutableStateOf<TextureView?>(null) }
+
+    DisposableEffect(player, useSurfaceView, surfaceViewRef, textureViewRef) {
+        val sv = surfaceViewRef
+        val tv = textureViewRef
+        if (player != null) {
+            if (useSurfaceView && sv != null) {
+                player.setVideoSurfaceView(sv)
+            } else if (!useSurfaceView && tv != null) {
+                player.setVideoTextureView(tv)
+            }
+        }
+        onDispose {
+            if (player != null) {
+                if (useSurfaceView && sv != null) {
+                    player.clearVideoSurfaceView(sv)
+                } else if (!useSurfaceView && tv != null) {
+                    player.clearVideoTextureView(tv)
+                }
+            }
+        }
+    }
+
+    BoxWithConstraints(
+        modifier = modifier.clipToBounds(),
+        contentAlignment = Alignment.Center,
+    ) {
+        val safeRatio = sanitizeVideoAspectRatio(aspectRatio)
+        val maxW = maxWidth.value
+        val maxH = if (constraints.hasBoundedHeight) maxHeight.value else maxW / safeRatio
+        val (fitW, fitH) = computeContainedVideoSize(maxW, maxH, safeRatio)
+
+        Box(
+            modifier = Modifier
+                .size(fitW.dp, fitH.dp)
+                .clip(cornerShape)
+                .clipToBounds()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (useSurfaceView) {
+                AndroidView(
+                    factory = { ctx ->
+                        SurfaceView(ctx).also { sv -> surfaceViewRef = sv }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        TextureView(ctx).also { tv -> textureViewRef = tv }
+                    },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+            if (qualityLabel != null && onClickQuality != null) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(10.dp)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(Color(0xA6000000))
+                        .border(1.dp, YtmTokens.GlassBorder, RoundedCornerShape(999.dp))
+                        .clickable(onClick = onClickQuality)
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.HighQuality,
+                        contentDescription = "Video quality",
+                        tint = Color.White,
+                        modifier = Modifier.size(16.dp),
+                    )
+                    Text(
+                        text = qualityLabel,
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+            }
+            if (onToggleFullscreen != null) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(10.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xA6000000))
+                        .border(1.dp, YtmTokens.GlassBorder, CircleShape)
+                        .clickable(onClick = onToggleFullscreen)
+                        .padding(8.dp),
+                ) {
+                    Icon(
+                        imageVector = if (isFullscreen) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen,
+                        contentDescription = if (isFullscreen) "Exit fullscreen" else "Fullscreen video",
+                        tint = Color.White,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Full-screen video player overlay with tap-to-toggle transport HUD, Quality selector, and Song/Video switcher.
+ */
+@Composable
+fun YtmFullscreenVideoDialog(
+    vm: MainViewModel,
+    playback: PlaybackState,
+    accent: Color,
+    onDismiss: () -> Unit,
+) {
+    KeepScreenOnEffect(enabled = true)
+    var showHud by remember { mutableStateOf(true) }
+    var showQualityDialog by remember { mutableStateOf(false) }
+    val track = playback.currentTrack
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                ) { showHud = !showHud },
+            contentAlignment = Alignment.Center,
+        ) {
+            YtmVideoSurface(
+                player = vm.player.getVideoPlayer(),
+                aspectRatio = playback.videoAspectRatio,
+                cornerShape = RoundedCornerShape(0.dp),
+                isFullscreen = true,
+                modifier = Modifier.fillMaxSize(),
+            )
+
+            if (showHud) {
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .fillMaxWidth()
+                        .background(Color(0x99000000))
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = track?.title.orEmpty(),
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color.White,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        Text(
+                            text = track?.artists.orEmpty(),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = Color.White.copy(alpha = 0.72f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(YtmTokens.GlassBar)
+                            .border(1.dp, YtmTokens.GlassBorder, RoundedCornerShape(999.dp))
+                            .clickable { showQualityDialog = true }
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(Icons.Rounded.HighQuality, contentDescription = "Quality", tint = Color.White, modifier = Modifier.size(16.dp))
+                        Text(
+                            text = formatVideoQualityLabel(playback.preferredVideoQuality, playback.currentVideoHeight),
+                            style = MaterialTheme.typography.labelMedium.copy(color = Color.White, fontWeight = FontWeight.SemiBold),
+                        )
+                    }
+                    if (playback.canSwitchSource) {
+                        YtmSourceTogglePill(
+                            mode = playback.sourceMode,
+                            loading = playback.videoSwitching,
+                            accent = accent,
+                            onSelect = { mode ->
+                                vm.player.setSourceMode(mode)
+                                if (mode == MediaSourceMode.Song) onDismiss()
+                            },
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Rounded.FullscreenExit,
+                            contentDescription = "Exit fullscreen",
+                            tint = Color.White,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .background(Color(0xAA000000))
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                ) {
+                    FullscreenProgressBar(
+                        vm = vm,
+                        durationMs = playback.durationMs,
+                        isPlaying = playback.isPlaying,
+                        accent = accent,
+                    )
+                }
+            }
+
+            if (showQualityDialog) {
+                YtmVideoQualityDialog(
+                    selectedQuality = playback.preferredVideoQuality,
+                    currentHeight = playback.currentVideoHeight,
+                    availableHeights = playback.availableVideoHeights,
+                    accent = accent,
+                    onSelect = vm.player::setVideoQuality,
+                    onDismiss = { showQualityDialog = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun ScopedKaraokeLyricsView(
+    vm: MainViewModel,
+    playback: PlaybackState,
+    accent: Color,
+    isTvMode: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    val rawPositionMs by vm.positionMs.collectAsStateWithLifecycle()
+    KaraokeLyricsView(
+        lyrics = playback.lyrics,
+        loading = playback.lyricsLoading,
+        positionMs = playback.lyricsPositionFor(rawPositionMs),
+        accent = accent,
+        isTvMode = isTvMode,
+        onSeekMs = vm.player::seekTo,
+        modifier = modifier,
+    )
+}
+
+@Composable
+private fun FullscreenProgressBar(
+    vm: MainViewModel,
+    durationMs: Long,
+    isPlaying: Boolean,
+    accent: Color,
+) {
+    val positionMs by vm.positionMs.collectAsStateWithLifecycle()
+    val dur = durationMs.coerceAtLeast(1L).toFloat()
+    Slider(
+        value = (positionMs.toFloat() / dur).coerceIn(0f, 1f),
+        onValueChange = { frac -> vm.player.seekTo((frac * dur).toLong()) },
+        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "${formatDurationMs(positionMs)} / ${formatDurationMs(durationMs)}",
+            style = MaterialTheme.typography.labelMedium,
+            color = Color.White.copy(alpha = 0.85f),
+        )
+        IconButton(
+            onClick = vm.player::togglePlayPause,
+            modifier = Modifier
+                .size(46.dp)
+                .clip(CircleShape)
+                .background(Color.White),
+        ) {
+            Icon(
+                imageVector = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                contentDescription = "Play/Pause",
+                tint = Color.Black,
+            )
+        }
+    }
+}

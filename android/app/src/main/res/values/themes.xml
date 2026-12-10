@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.YTMusic" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF0C0A0E</item>
+    </style>
+</resources>

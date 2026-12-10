@@ -60,6 +60,7 @@ mod theme;
 mod transfer;
 mod translate;
 mod tray;
+mod trim;
 mod turnstile;
 mod ui;
 mod update;

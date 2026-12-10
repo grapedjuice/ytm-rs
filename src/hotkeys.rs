@@ -62,6 +62,8 @@ pub struct Bindings {
     open_settings: String,
     /// Off: none of them is registered, and each keeps its combination.
     pub enabled: bool,
+    /// On: they're let go while another app is in front, so it gets the keys.
+    pub focused_only: bool,
     /// The commands switched off one by one.
     off: Vec<Cmd>,
 }
@@ -81,6 +83,7 @@ impl Default for Bindings {
             // The Mac app menu already has Settings… on ⌘,.
             open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
+            focused_only: false,
             off: Vec::new(),
         }
     }
@@ -407,8 +410,8 @@ mod tests {
     #[test]
     fn switches_round_trip_and_an_old_file_has_them_on() {
         let old: Bindings = serde_json::from_str(r#"{ "next": "control+alt+KeyJ" }"#).unwrap();
-        assert!(old.enabled && Cmd::all().all(|c| old.is_on(c)));
-        let mut b = Bindings { enabled: false, ..Bindings::default() };
+        assert!(old.enabled && !old.focused_only && Cmd::all().all(|c| old.is_on(c)));
+        let mut b = Bindings { enabled: false, focused_only: true, ..Bindings::default() };
         b.set_on(Cmd::Next, false);
         b.set_on(Cmd::Prev, false);
         b.set_on(Cmd::Prev, true);

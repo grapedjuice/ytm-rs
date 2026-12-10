@@ -25,11 +25,13 @@ pub(super) struct State {
     /// `None` until started, and where shortcuts can't work.
     active: Option<GlobalHotkeys>,
     capture: Option<Capture>,
+    /// Another app is in front with "Only while this window is in front" on: the keys are let go.
+    away: bool,
 }
 
 impl State {
     pub(super) fn new(data_dir: &Path) -> Self {
-        Self { bindings: Bindings::load(data_dir), started: false, wayland: false, active: None, capture: None }
+        Self { bindings: Bindings::load(data_dir), started: false, wayland: false, active: None, capture: None, away: false }
     }
 
     /// Picking a combination: the player's own keys leave it alone.
@@ -60,6 +62,8 @@ fn take_shortcut(input: &mut egui::InputState, combo: &str) -> bool {
 
 /// Runs every frame, the hidden ones included.
 pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
+    let away = app.hotkeys.bindings.focused_only && ctx.input(|i| i.viewport().focused != Some(true));
+    let moved = std::mem::replace(&mut app.hotkeys.away, away) != away;
     // Waits for the first frame: it takes the window to know if this is Wayland, where
     // the X11 grab would "succeed" and only ever fire over other X11 windows. That goes
     // for an X11 window of ours in a Wayland session too (Close to tray opens one).
@@ -68,9 +72,9 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
         if !app.hotkeys.wayland {
             let wake = ctx.clone();
             match GlobalHotkeys::new(move || wake.request_repaint()) {
-                Ok(mut keys) => {
-                    keys.register(&app.hotkeys.bindings);
+                Ok(keys) => {
                     app.hotkeys.active = Some(keys);
+                    register(app);
                 }
                 Err(e) => log::warn!("system-wide shortcuts unavailable: {e}"),
             }
@@ -78,6 +82,10 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
     }
     // Ctrl + = would zoom instead of being picked. Otherwise, as ever.
     let capturing = app.hotkeys.capturing();
+    // Picking a combination holds them all off; the dialog puts them back.
+    if moved && !capturing {
+        register(app);
+    }
     ctx.options_mut(|o| o.zoom_with_keyboard = !capturing);
     let Some(keys) = &app.hotkeys.active else { return };
     for cmd in keys.pressed() {
@@ -97,7 +105,10 @@ pub(super) fn poll(app: &mut App, ctx: &egui::Context, frame: &eframe::Frame) {
 
 fn register(app: &mut App) {
     let App { hotkeys, .. } = app;
-    if let Some(keys) = &mut hotkeys.active {
+    let Some(keys) = &mut hotkeys.active else { return };
+    if hotkeys.away {
+        keys.unregister_all();
+    } else {
         keys.register(&hotkeys.bindings);
     }
 }
@@ -227,6 +238,14 @@ pub(super) fn settings_section(app: &mut App, ui: &mut Ui) {
         if !all_on {
             ui.disable();
         }
+        let mut focused_only = app.hotkeys.bindings.focused_only;
+        pages::setting_row(ui, crate::tr!("extra-shortcuts-focused"), Some(crate::tr!("extra-shortcuts-focused-desc")), |ui| {
+            if pages::toggle(ui, &mut focused_only, crate::tr!("extra-shortcuts-focused")).changed() {
+                app.hotkeys.bindings.focused_only = focused_only;
+                save(app);
+            }
+        });
+        pages::divider(ui);
         settings_rows(app, ui, &Cmd::GLOBAL);
     });
 }

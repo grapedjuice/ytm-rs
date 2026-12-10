@@ -1084,18 +1084,16 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
 }
 
 impl App {
-    /// Keep the audio thread's spectrum work tied to surfaces that currently show it.
-    fn sync_spectrum(&mut self, ctx: &egui::Context) {
-        let equalizer = widgets::equalizer_shown(ctx);
-        let now_playing_visualizer = self.np_open
-            && self.current().is_some()
-            && !self.mini.busy()
-            && self.visualizer
-            && self.shown_video().is_none();
+    /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
+    /// playing's visualizer. The playing row's bars are drawn without it.
+    fn sync_spectrum(&mut self) {
         let running = !self.window_hidden
             && !self.mini.busy()
             && self.playing()
-            && (equalizer || now_playing_visualizer);
+            && self.np_open
+            && self.current().is_some()
+            && self.visualizer
+            && self.shown_video().is_none();
         if running != self.spectrum_running || self.visualizer != self.spectrum_setting {
             self.audio.set_spectrum(running);
             self.spectrum_running = running;
@@ -2309,7 +2307,7 @@ impl eframe::App for App {
         self.mac_window(ctx);
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
-        self.sync_spectrum(ctx);
+        self.sync_spectrum();
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
         if self.window_hidden || self.mini.busy() {
             self.drop_cover_clip(now);
@@ -2415,7 +2413,7 @@ impl eframe::App for App {
         if self.window_hidden {
             return;
         }
-        self.sync_spectrum(&ctx);
+        self.sync_spectrum();
         let screen = ctx.content_rect();
 
         self.sync_look();

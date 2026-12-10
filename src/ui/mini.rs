@@ -15,6 +15,8 @@
 //! The card's top row has a lyrics button: its body then shows only the line being sung,
 //! with the same word-by-word look as Now playing. The cover is the card's play/pause.
 
+mod swipe;
+
 use std::time::Duration;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2};
@@ -271,12 +273,11 @@ pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
 }
 
-/// The pill `width` wide in the window `r`, set against its right edge so it grows to the
-/// left and stays in the corner it's placed in. `low`: at the window's bottom, which a card
-/// opening upwards has lifted.
-fn pill_rect(r: Rect, width: f32, low: bool) -> Rect {
+/// At either screen edge, the pill opens toward the middle of the screen.
+fn pill_rect(r: Rect, width: f32, low: bool, alignment: f32) -> Rect {
+    let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - width, alignment);
     let top = if low { r.bottom() - 1.0 - PILL_HEIGHT } else { r.top() + 1.0 };
-    Rect::from_min_size(pos2(r.right() - 1.0 - width, top), vec2(width, PILL_HEIGHT))
+    Rect::from_min_size(pos2(left, top), vec2(width, PILL_HEIGHT))
 }
 
 /// The card in the window `r` (the card's window).
@@ -491,6 +492,7 @@ pub struct Mini {
     /// Activation behavior of the full macOS window, saved while showing the mini player.
     #[cfg(target_os = "macos")]
     full_prevents_activation: Option<bool>,
+    swipe: swipe::Swipe,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
@@ -498,6 +500,8 @@ pub struct Mini {
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
     pub lyrics_autohide: bool,
+    /// A two-finger swipe over it moves it to a screen corner, instead of scrolling.
+    pub swipe_to_corner: bool,
     /// The card shows the song's cover art, dimmed, as its background.
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
@@ -596,10 +600,12 @@ impl Mini {
         Mini {
             #[cfg(target_os = "macos")]
             full_prevents_activation: None,
+            swipe: Default::default(),
             on: false,
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
+            swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
@@ -782,6 +788,7 @@ impl Mini {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
+        storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
@@ -1425,7 +1432,7 @@ fn play_glyph(app: &App, ui: &Ui, c: Pos2, k: f32, glyph: Color32, now: f64) {
 /// The pill: cover in a progress ring, title and artists; pointing at it slides out
 /// previous, play, next, the card's button and close. Drag to move, double-click for the
 /// full window. The card grows out of it with more of the song and its controls.
-pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
+pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let ctx = ui.ctx().clone();
     let r = ctx.content_rect();
     // Escape with the card's menu open closes just the menu.
@@ -1464,9 +1471,10 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
         app.mini.shrink(&ctx);
     }
     let low = app.mini.lifted;
+    let alignment = swipe::pill_alignment(&ctx, frame);
     let width_id = egui::Id::unique("pill-width");
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low).contains(p));
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low, alignment).contains(p));
     // The keyboard opens it too, or Tab would land on buttons nobody can see.
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
@@ -1484,7 +1492,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, now: f64) {
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
     let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, low), card_rect(r));
+    let (small, card) = (pill_rect(r, width, low, alignment), card_rect(r));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -2748,19 +2756,25 @@ mod tests {
     }
 
     #[test]
-    fn the_pill_grows_from_the_windows_right_edge() {
+    fn the_pill_keeps_its_screen_edge_through_hover_expansion() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
-        let shape = |w: f32| region(pill_rect(win, w, false), PILL_HEIGHT / 2.0, ppp);
-        let (rest, open) = (shape(PILL_REST), shape(PILL_OPEN));
-        assert_eq!(rest.2, open.2);
-        assert!(open.0 < rest.0);
-        // The open pill fills its window.
+        let shape = |width, alignment| region(pill_rect(win, width, false, alignment), PILL_HEIGHT / 2.0, ppp);
+        let open = shape(PILL_OPEN, 0.0);
+        assert_eq!(shape(PILL_OPEN, 1.0), open);
+        for width in [PILL_REST, (PILL_REST + PILL_OPEN) / 2.0] {
+            let left = shape(width, 0.0);
+            let right = shape(width, 1.0);
+            assert_eq!(left.0, open.0);
+            assert!(left.2 < open.2);
+            assert_eq!(right.2, open.2);
+            assert!(right.0 > open.0);
+        }
         assert_eq!(open, (0, 0, (PILL_WINDOW.x * ppp).ceil() as i32, (PILL_WINDOW.y * ppp).ceil() as i32, 87));
         // The card fills its window; the pill sits at either end of it.
         let tall = Rect::from_min_size(Pos2::ZERO, CARD_WINDOW);
         let c = region(card_rect(tall), CARD_RADIUS, ppp);
         assert_eq!(c, (0, 0, (CARD_WINDOW.x * ppp).ceil() as i32, (CARD_WINDOW.y * ppp).ceil() as i32, c.4));
-        let (top, low) = (pill_rect(tall, PILL_OPEN, false), pill_rect(tall, PILL_OPEN, true));
+        let (top, low) = (pill_rect(tall, PILL_OPEN, false, 1.0), pill_rect(tall, PILL_OPEN, true, 1.0));
         assert_eq!(low.top() - top.top(), CARD_TRAVEL);
     }
 
@@ -2851,6 +2865,9 @@ mod tests {
         // background starts slightly blurred and mostly visible.
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
+        // Two-finger scrolling over it changes the volume unless swiping is turned on.
+        assert!(!m.swipe_to_corner);
+        assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
         assert_eq!((m.cover_blur, m.cover_opacity), (3.0, 69.0));
         // The pill is solid unless made see-through, and never so far that it's gone.
         assert_eq!(m.pill_opacity, 100.0);

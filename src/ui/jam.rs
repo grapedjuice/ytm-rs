@@ -535,6 +535,8 @@ pub fn set_order(app: &mut App, order: Order) {
 /// By listener. New songs then go in as added (By listener would only put its turns back).
 pub fn shuffle_once(app: &mut App) {
     let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.entries.len());
+    // The songs to come come back in another order: nothing stays picked.
+    app.queue.sel.clear();
     let (done, rest) = app.queue.entries.split_at_mut(from);
     super::shuffle(rest, done, |e| &e.track);
     app.queue.clear_shuffle();
@@ -564,6 +566,8 @@ pub fn reorder(app: &mut App) {
     if order.iter().enumerate().all(|(i, &j)| i == j) {
         return;
     }
+    // The songs to come come back in turns: nothing stays picked.
+    q.sel.clear();
     let mut rest: Vec<Option<_>> = q.entries.drain(from..).map(Some).collect();
     q.entries.extend(order.into_iter().filter_map(|j| rest[j].take()));
     app.prefetch_next();
@@ -670,6 +674,8 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.fill = None;
     // The host's queue, in the host's order.
     app.queue.clear_shuffle();
+    // The host's rows replace the guest's: nothing of theirs stays picked.
+    app.queue.sel.clear();
     app.play_pending = None;
     app.queue_pending.clear();
     if state.queue.is_empty() {

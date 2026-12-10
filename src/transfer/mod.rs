@@ -103,6 +103,7 @@ pub enum Decision {
     Skip,
 }
 
+#[derive(Clone)]
 pub struct Summary {
     pub added: usize,
     /// Songs that matched the same YouTube Music song as an earlier one.

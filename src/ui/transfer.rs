@@ -1,6 +1,7 @@
 //! The Spotify transfer: its page (pick, running, review, done), the Settings section
 //! that opens it, and the sidebar card that follows it while you browse.
 
+use std::collections::VecDeque;
 use std::sync::atomic::Ordering;
 
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, pos2, vec2};
@@ -11,7 +12,7 @@ use super::{Action, App, LibTab, Page};
 use crate::model::{Target, Thumb, Track as YtTrack};
 use crate::theme::{self, icon};
 use crate::transfer::spotify::{Entry, Source, Track};
-use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, is_likes};
+use crate::transfer::{Account, Decision, Dest, Job, Phase, Search, Summary, is_likes};
 
 /// Spotify's green, for its badge.
 const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
@@ -19,8 +20,11 @@ const SPOTIFY: Color32 = Color32::from_rgb(30, 215, 96);
 /// What's being set up on the start screen (kept while browsing elsewhere).
 #[derive(Default)]
 pub struct Setup {
-    /// The chosen library entry, by source.
-    picked: Option<Source>,
+    /// Library entries in the order they were selected.
+    picked: Vec<Source>,
+    pending: VecDeque<(Source, Dest)>,
+    batch_epoch: u64,
+    completed: Vec<CompletedTransfer>,
     link: String,
     /// Playlist name; follows the picked source until edited.
     name: String,
@@ -271,11 +275,12 @@ fn setup(app: &mut App, ui: &mut Ui) {
         xfer.lookup.lock().unwrap().clone().filter(|(l, _)| *l == app.xfer.link.trim())
     };
     let pasted = link_entry.as_ref().and_then(|(_, r)| r.as_ref()?.as_ref().ok().cloned());
-    let chosen: Option<Entry> = match &app.xfer.picked {
-        Some(s) => library.iter().chain(pasted.iter()).find(|e| &e.source == s).cloned(),
-        None => None,
-    };
-    let chosen = chosen.or_else(|| pasted.clone());
+    let selected: Vec<&Entry> = app.xfer.picked.iter()
+        .filter_map(|source| library.iter().find(|entry| &entry.source == source))
+        .collect();
+    let chosen = selected.first().copied().or(pasted.as_ref());
+    let batch = selected.len() > 1;
+    let selected_sources: Vec<_> = selected.iter().map(|entry| entry.source.clone()).collect();
 
     let wide = ui.available_width() > 820.0;
     let gap = 18.0;
@@ -300,7 +305,9 @@ fn setup(app: &mut App, ui: &mut Ui) {
                             .max_height(h)
                             .show_rows(ui, 64.0, library.len(), |ui, range| {
                                 for e in &library[range] {
-                                    source_row(app, ui, e, chosen.as_ref().is_some_and(|c| c.source == e.source), accent);
+                                    if source_row(ui, e, selected_sources.contains(&e.source), true, accent) {
+                                        toggle_source(&mut app.xfer.picked, &e.source);
+                                    }
                                 }
                             });
                     }
@@ -330,7 +337,7 @@ fn setup(app: &mut App, ui: &mut Ui) {
                         .desired_width(inner.width()),
                 );
                 if edit.changed() {
-                    app.xfer.picked = None;
+                    app.xfer.picked.clear();
                 }
                 match &link_entry {
                     Some((_, None)) => {
@@ -346,7 +353,9 @@ fn setup(app: &mut App, ui: &mut Ui) {
                     }
                     Some((_, Some(Ok(e)))) => {
                         ui.add_space(8.0);
-                        source_row(app, ui, e, chosen.as_ref().is_some_and(|c| c.source == e.source), accent);
+                        if source_row(ui, e, selected.is_empty(), false, accent) {
+                            app.xfer.picked.clear();
+                        }
                     }
                     None => {}
                 }
@@ -362,18 +371,29 @@ fn setup(app: &mut App, ui: &mut Ui) {
             ui.add_space(gap);
             settings_card(ui, |ui| {
                 ui.add_space(14.0);
-                destination(app, ui, chosen.as_ref(), accent);
+                if batch {
+                    small_caps(ui, 3, crate::tr!("transfer-step-where"));
+                    dim(ui, crate::tr!("transfer-batch-destination"));
+                } else {
+                    destination(app, ui, chosen, accent);
+                }
                 ui.add_space(14.0);
             });
             ui.add_space(gap);
             // Liked Songs are only readable signed in.
             let needs_sign_in = chosen.as_ref().is_some_and(|c| c.source == Source::Liked) && !matches!(account, Account::SignedIn { .. });
             let ready = chosen.is_some() && !needs_sign_in;
-            if big_button(ui, crate::tr!("transfer-start"), accent, ready, ui.available_width()) {
+            let label = if batch {
+                crate::tr!("transfer-start-batch", count = fmt_n(selected.len())).to_owned()
+            } else {
+                crate::tr!("transfer-start").to_owned()
+            };
+            if big_button(ui, &label, accent, ready, ui.available_width()) {
                 start = true;
             }
             ui.add_space(8.0);
-            let estimate = match chosen.as_ref().and_then(|c| c.count) {
+            let estimate = match chosen.and_then(|c| c.count) {
+                _ if batch => crate::tr!("transfer-batch-sequence").to_owned(),
                 _ if needs_sign_in => crate::tr!("transfer-sign-in-liked").to_owned(),
                 Some(n) => {
                     let secs = (n as u64 / 20).max(5);
@@ -411,17 +431,50 @@ fn setup(app: &mut App, ui: &mut Ui) {
         app.xfer.to_liked = how == "liked";
         start = true;
     }
-    if start && let Some(c) = chosen {
+    if start && batch {
+        app.xfer.completed.clear();
+        app.xfer.pending = selected.into_iter().map(batch_transfer).collect();
+        app.xfer.batch_epoch = app.backend.api().epoch();
+        start_next(app);
+    } else if start && let Some(c) = chosen {
+        app.xfer.completed.clear();
         // (YTM_TRANSFER_START=liked tests Liked Music with any playlist.)
-        let liked = app.xfer.to_liked && (likes_like(&c) || super::dev_var("YTM_TRANSFER_START") == Some("liked"));
+        let liked = app.xfer.to_liked && (likes_like(c) || super::dev_var("YTM_TRANSFER_START") == Some("liked"));
         let dest = if liked { Dest::Liked } else { Dest::Playlist(app.xfer.name.trim().to_owned()) };
-        xfer.start(&app.backend, c.source.clone(), dest, false);
-        app.xfer.tab = Tab::All;
-        app.xfer.pick = None;
-        app.xfer.focus = None;
-        app.xfer.scrolled_to = None;
-        app.xfer.show_matched = false;
-        app.xfer.seen = None;
+        start_transfer(app, c.source.clone(), dest);
+    }
+}
+
+fn toggle_source(selection: &mut Vec<Source>, source: &Source) {
+    if let Some(index) = selection.iter().position(|entry| entry == source) {
+        selection.remove(index);
+    } else {
+        selection.push(source.clone());
+    }
+}
+
+fn batch_transfer(entry: &Entry) -> (Source, Dest) {
+    let dest = if entry.source == Source::Liked {
+        Dest::Liked
+    } else {
+        Dest::Playlist(crate::tr!("transfer-from-spotify", name = entry.name.as_str()))
+    };
+    (entry.source.clone(), dest)
+}
+
+fn start_transfer(app: &mut App, source: Source, dest: Dest) {
+    app.transfer.start(&app.backend, source, dest, false);
+    app.xfer.tab = Tab::All;
+    app.xfer.pick = None;
+    app.xfer.focus = None;
+    app.xfer.scrolled_to = None;
+    app.xfer.show_matched = false;
+    app.xfer.seen = None;
+}
+
+fn start_next(app: &mut App) {
+    if let Some((source, dest)) = app.xfer.pending.pop_front() {
+        start_transfer(app, source, dest);
     }
 }
 
@@ -430,12 +483,17 @@ fn likes_like(e: &Entry) -> bool {
     e.source == Source::Liked || is_likes(&e.name)
 }
 
-fn source_row(app: &mut App, ui: &mut Ui, e: &Entry, selected: bool, accent: Color32) {
+fn source_row(ui: &mut Ui, e: &Entry, selected: bool, multiple: bool, accent: Color32) -> bool {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 64.0), Sense::click());
     if !ui.is_rect_visible(rect) {
-        return;
+        return false;
     }
-    let resp = named(resp, &e.name).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = if multiple {
+        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::CheckBox, ui.is_enabled(), selected, &e.name));
+        resp
+    } else {
+        named(resp, &e.name)
+    }.on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
     let s = theme::anim_bool(ui.ctx(), resp.id.with("s"), selected, 0.15);
     ui.painter().rect_filled(rect, theme::corner(12.0), theme::glass(0.04 * h + 0.06 * s));
@@ -461,10 +519,18 @@ fn source_row(app: &mut App, ui: &mut Ui, e: &Entry, selected: bool, accent: Col
         _ => crate::tr!("transfer-playlist").to_owned(),
     };
     text_at(ui, pos2(x, rect.center().y + 2.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
-    radio(ui, pos2(rect.right() - 22.0, rect.center().y), s, accent);
-    if resp.clicked() {
-        app.xfer.picked = Some(e.source.clone());
+    let center = pos2(rect.right() - 22.0, rect.center().y);
+    if multiple {
+        let check = Rect::from_center_size(center, vec2(17.0, 17.0));
+        let stroke = egui::Stroke::new(1.0, if selected { accent } else { theme::text_faint() });
+        ui.painter().rect_stroke(check, theme::corner(4.0), stroke, egui::StrokeKind::Inside);
+        if selected {
+            icon_at(ui, center, icon::CHECK, 13.0, accent);
+        }
+    } else {
+        radio(ui, center, s, accent);
     }
+    resp.clicked()
 }
 
 fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: bool) {
@@ -525,8 +591,9 @@ fn spotify_account_row(app: &mut App, ui: &mut Ui, account: &Account, compact: b
         }
     }
     if sign_out {
+        app.xfer.pending.clear();
         xfer.set_cookie(None, &app.backend);
-        app.xfer.picked = None;
+        app.xfer.picked.clear();
         // "Change" signs straight in again.
         if compact {
             sign_in = true;
@@ -645,6 +712,10 @@ fn running(app: &mut App, ui: &mut Ui, _now: f64) {
         });
     });
     ui.add_space(16.0);
+    if !app.xfer.pending.is_empty() {
+        dim(ui, &crate::tr!("transfer-batch-pending", count = app.xfer.pending.len()));
+        ui.add_space(8.0);
+    }
 
     // ---- progress card
     let total = job.tracks.len();
@@ -809,6 +880,7 @@ fn apply_controls(app: &mut App, pause: bool, cancel: bool, paused: bool) {
         app.transfer.set_paused(!paused);
     }
     if cancel {
+        app.xfer.pending.clear();
         app.transfer.cancel();
         app.toast(crate::tr!("transfer-cancelled"));
     }
@@ -1285,108 +1357,78 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
 
 // ---------------------------------------------------------------------- 4. done
 
-fn done(app: &mut App, ui: &mut Ui) {
-    let xfer = app.transfer.clone();
-    let accent = app.accent_color();
-    let guard = xfer.job.lock().unwrap();
-    let Some(job) = guard.as_ref() else { return };
-    let Some(sum) = &job.summary else { return };
+/// Keep the completion details before the queue replaces the active job.
+struct CompletedTransfer {
+    name: String,
+    dest: Dest,
+    summary: Summary,
+    cover: Vec<Thumb>,
+    matched: usize,
+    missed: Vec<(Track, NotAdded)>,
+}
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum NotAdded {
+    Missing,
+    Skipped,
+}
+
+impl NotAdded {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Missing => crate::tr!("transfer-not-on-youtube"),
+            Self::Skipped => crate::tr!("transfer-skipped-review"),
+        }
+    }
+}
+
+impl CompletedTransfer {
+    fn from_job(job: &Job) -> Option<Self> {
+        Some(Self::new(&job.name, &job.dest, job.summary.as_ref()?, &job.tracks, &job.results))
+    }
+
+    fn new(name: &str, dest: &Dest, summary: &Summary, tracks: &[Track], results: &[Search]) -> Self {
+        Self {
+            name: name.to_owned(),
+            dest: dest.clone(),
+            summary: summary.clone(),
+            cover: results.iter().find_map(|r| r.track().map(|t| t.thumbs.clone())).unwrap_or_default(),
+            matched: results.iter().filter(|r| r.track().is_some()).count(),
+            missed: tracks
+                .iter()
+                .zip(results)
+                .filter_map(|(track, result)| match result {
+                    Search::Missing => Some((track.clone(), NotAdded::Missing)),
+                    Search::Skipped => Some((track.clone(), NotAdded::Skipped)),
+                    _ => None,
+                })
+                .collect(),
+        }
+    }
+
+    fn missing(&self) -> usize {
+        self.missed.iter().filter(|(_, reason)| *reason == NotAdded::Missing).count()
+    }
+}
+
+fn done(app: &mut App, ui: &mut Ui) {
+    let accent = app.accent_color();
+    if app.xfer.completed.is_empty() {
+        return;
+    }
     ui.add_space(6.0);
     breadcrumb(app, ui);
     ui.add_space(16.0);
-    let (mut open, mut another) = (false, false);
-    let cover: Vec<Thumb> = job.results.iter().find_map(|r| r.track().map(|t| t.thumbs.clone())).unwrap_or_default();
-    let title = match &job.dest {
-        Dest::Liked => crate::tr!("nav-liked-songs").to_owned(),
-        Dest::Playlist(t) => t.clone(),
+    let mut actions = Vec::new();
+    let (mut copy, mut search) = (None, None);
+    let another = if let [result] = app.xfer.completed.as_slice() {
+        let another = done_header(ui, result, accent, &mut actions);
+        done_missed(ui, &result.missed, &mut copy, &mut search);
+        another
+    } else {
+        done_batch(ui, &app.xfer.completed, &mut actions, &mut copy, &mut search)
     };
-    let secs = sum.elapsed.as_secs();
-    let time = crate::tr!("transfer-finished-time", time = fmt_secs(secs));
-    let line = match &job.dest {
-        Dest::Liked if sum.already > 0 => format!("{} · {} · {time}", numbered(crate::tr!("transfer-liked"), sum.added), numbered(crate::tr!("transfer-already-liked"), sum.already)),
-        Dest::Liked => format!("{} · {time}", numbered(crate::tr!("transfer-liked"), sum.added)),
-        Dest::Playlist(_) => format!("{} · {} · {time}", numbered(crate::tr!("transfer-private-playlists"), sum.playlists.len()), numbered(crate::tr!("nav-songs"), sum.added)),
-    };
-    ui.horizontal(|ui| {
-        let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
-        if job.dest == Dest::Liked {
-            ui.painter().rect_filled(img, theme::corner(10.0), Color32::from_rgb(80, 56, 200));
-            widgets::heart(ui, img.center(), 48.0, 1.0, Color32::WHITE, Color32::WHITE);
-        } else {
-            paint_cover(ui, img, &cover, 10.0, 1.0);
-        }
-        ui.add_space(18.0);
-        ui.vertical(|ui| {
-            ui.set_width((ui.available_width() - 330.0).max(200.0));
-            ui.add_space(22.0);
-            ui.label(RichText::new(crate::tr!("transfer-complete").to_uppercase()).font(theme::bold(13.0)).color(accent));
-            ui.add_space(2.0);
-            ui.label(RichText::new(&title).font(theme::bold(32.0)).color(theme::text()));
-            ui.add_space(2.0);
-            ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
-            ui.add_space(8.0);
-            open = pill(ui, if job.dest == Dest::Liked { crate::tr!("transfer-open-liked") } else { crate::tr!("transfer-open-playlist") }, Some(icon::PLAY), true).clicked();
-        });
-    });
-    ui.add_space(20.0);
-    let skipped = job.count(|r| *r == Search::Skipped);
-    let missing = job.count(|r| *r == Search::Missing);
-    let mut stats = vec![(fmt_n(sum.added), if job.dest == Dest::Liked { crate::tr!("transfer-liked") } else { crate::tr!("transfer-added") }, false)];
-    if job.dest == Dest::Liked {
-        stats.push((fmt_n(sum.already), crate::tr!("transfer-already-liked"), false));
-    }
-    stats.extend([(fmt_n(sum.duplicates), crate::tr!("transfer-duplicates"), false), (fmt_n(skipped), crate::tr!("transfer-skipped-review"), false), (fmt_n(missing), crate::tr!("transfer-not-on-youtube"), false)]);
-    stat_row(ui, &stats, accent);
-    ui.add_space(20.0);
-
-    let missed: Vec<(&Track, &str)> = job
-        .tracks
-        .iter()
-        .zip(&job.results)
-        .filter_map(|(t, r)| match r {
-            Search::Missing => Some((t, crate::tr!("transfer-not-on-youtube"))),
-            Search::Skipped => Some((t, crate::tr!("transfer-skipped-review"))),
-            _ => None,
-        })
-        .collect();
-    let mut copy = None;
-    let mut search = None;
-    if !missed.is_empty() {
-        egui::Frame::new().fill(theme::glass_panel(0.04)).corner_radius(theme::panel_radius()).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
-                ui.label(RichText::new(numbered(crate::tr!("transfer-not-added"), missed.len()).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
-                        copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));
-                    }
-                });
-            });
-            ui.add_space(6.0);
-            widgets::visible_rows(ui, missed.len(), |ui, k| {
-                let (t, why) = missed[k];
-                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
-                let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 18.0), vec2(36.0, 36.0));
-                paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
-                let tw = rect.width() - 340.0;
-                text_at(ui, pos2(img.right() + 12.0, rect.top() + 9.0), &t.name, theme::semibold(13.5), theme::text(), tw);
-                text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), tw);
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                if pill(&mut child, crate::tr!("settings-search"), Some(icon::SEARCH), false).clicked() {
-                    search = Some(format!("{} {}", t.name, t.artist_line()));
-                }
-                child.add_space(14.0);
-                child.label(RichText::new(why).font(theme::regular(13.0)).color(theme::text_dim()));
-            });
-        });
-    }
-    let first_playlist = sum.playlists.first().cloned();
-    let dest = job.dest.clone();
-    drop(guard);
+    app.actions.extend(actions);
     if let Some(text) = copy {
         ui.ctx().copy_text(text);
         app.toast(crate::tr!("transfer-list-copied"));
@@ -1395,18 +1437,148 @@ fn done(app: &mut App, ui: &mut Ui) {
         app.xfer.signed_out_query = Some(q.clone());
         app.actions.push(Action::Go(Page::Search(q)));
     }
-    if open {
-        match (dest, first_playlist) {
-            (Dest::Liked, _) => app.actions.push(Action::Go(Page::Library(LibTab::Songs))),
-            (_, Some(id)) => app.actions.push(Action::Open(Target::Playlist(id))),
-            _ => {}
-        }
-    }
     if another {
-        xfer.dismiss();
-        app.xfer.picked = None;
+        app.transfer.dismiss();
+        app.xfer.completed.clear();
+        app.xfer.picked.clear();
         app.xfer.link.clear();
         app.xfer.name_for = None;
+    }
+}
+
+fn done_batch(ui: &mut Ui, results: &[CompletedTransfer], actions: &mut Vec<Action>, copy: &mut Option<String>, search: &mut Option<String>) -> bool {
+    page_title(ui, crate::tr!("transfer-batch-complete"));
+    ui.add_space(12.0);
+    let another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
+    for (index, result) in results.iter().enumerate() {
+        ui.push_id(index, |ui| {
+            ui.add_space(18.0);
+            ui.label(RichText::new(&result.name).font(theme::bold(20.0)).color(theme::text()));
+            ui.horizontal_wrapped(|ui| {
+                dim(ui, &numbered(crate::tr!("transfer-matched"), result.matched));
+                let missing = result.missing();
+                dim(ui, &numbered(crate::tr!("transfer-not-found"), missing));
+                let skipped = result.missed.len() - missing;
+                if skipped > 0 {
+                    dim(ui, &numbered(crate::tr!("transfer-skipped-review"), skipped));
+                }
+            });
+            ui.horizontal_wrapped(|ui| done_links(ui, result, actions));
+            if !result.missed.is_empty() {
+                ui.add_space(8.0);
+                done_missed(ui, &result.missed, copy, search);
+            }
+        });
+    }
+    another
+}
+
+fn done_header(ui: &mut Ui, result: &CompletedTransfer, accent: Color32, actions: &mut Vec<Action>) -> bool {
+    let mut another = false;
+    let sum = &result.summary;
+    let title = match &result.dest {
+        Dest::Liked => crate::tr!("nav-liked-songs"),
+        Dest::Playlist(title) => title,
+    };
+    let secs = sum.elapsed.as_secs();
+    let time = crate::tr!("transfer-finished-time", time = fmt_secs(secs));
+    let line = match &result.dest {
+        Dest::Liked if sum.already > 0 => format!("{} · {} · {time}", numbered(crate::tr!("transfer-liked"), sum.added), numbered(crate::tr!("transfer-already-liked"), sum.already)),
+        Dest::Liked => format!("{} · {time}", numbered(crate::tr!("transfer-liked"), sum.added)),
+        Dest::Playlist(_) => format!("{} · {} · {time}", numbered(crate::tr!("transfer-private-playlists"), sum.playlists.len()), numbered(crate::tr!("nav-songs"), sum.added)),
+    };
+    ui.horizontal(|ui| {
+        let (img, _) = ui.allocate_exact_size(vec2(120.0, 120.0), Sense::hover());
+        if result.dest == Dest::Liked {
+            ui.painter().rect_filled(img, theme::corner(10.0), Color32::from_rgb(80, 56, 200));
+            widgets::heart(ui, img.center(), 48.0, 1.0, Color32::WHITE, Color32::WHITE);
+        } else {
+            paint_cover(ui, img, &result.cover, 10.0, 1.0);
+        }
+        ui.add_space(18.0);
+        ui.vertical(|ui| {
+            ui.set_width((ui.available_width() - 330.0).max(200.0));
+            ui.add_space(22.0);
+            ui.label(RichText::new(crate::tr!("transfer-complete").to_uppercase()).font(theme::bold(13.0)).color(accent));
+            ui.add_space(2.0);
+            ui.label(RichText::new(title).font(theme::bold(32.0)).color(theme::text()));
+            ui.add_space(2.0);
+            ui.label(RichText::new(&line).font(theme::regular(14.0)).color(theme::text_dim()));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            another = pill(ui, crate::tr!("transfer-another"), None, false).clicked();
+            ui.add_space(8.0);
+            if sum.playlists.len() <= 1 {
+                done_links(ui, result, actions);
+            }
+        });
+    });
+    if sum.playlists.len() > 1 {
+        ui.horizontal_wrapped(|ui| done_links(ui, result, actions));
+    }
+    ui.add_space(20.0);
+    let missing = result.missing();
+    let skipped = result.missed.len() - missing;
+    let mut stats = vec![(fmt_n(sum.added), if result.dest == Dest::Liked { crate::tr!("transfer-liked") } else { crate::tr!("transfer-added") }, false)];
+    if result.dest == Dest::Liked {
+        stats.push((fmt_n(sum.already), crate::tr!("transfer-already-liked"), false));
+    }
+    stats.extend([(fmt_n(sum.duplicates), crate::tr!("transfer-duplicates"), false), (fmt_n(skipped), crate::tr!("transfer-skipped-review"), false), (fmt_n(missing), crate::tr!("transfer-not-on-youtube"), false)]);
+    stat_row(ui, &stats, accent);
+    ui.add_space(20.0);
+
+    another
+}
+
+fn done_links(ui: &mut Ui, result: &CompletedTransfer, actions: &mut Vec<Action>) {
+    if result.dest == Dest::Liked {
+        if pill(ui, crate::tr!("transfer-open-liked"), Some(icon::PLAY), true).clicked() {
+            actions.push(Action::Go(Page::Library(LibTab::Songs)));
+        }
+    } else {
+        let playlists = &result.summary.playlists;
+        for (index, id) in playlists.iter().enumerate() {
+            let label = if playlists.len() > 1 {
+                crate::tr!("transfer-open-playlist-part", part = index + 1)
+            } else {
+                crate::tr!("transfer-open-playlist").to_owned()
+            };
+            if pill(ui, &label, Some(icon::PLAY), true).clicked() {
+                actions.push(Action::Open(Target::Playlist(id.clone())));
+            }
+        }
+    }
+}
+
+fn done_missed(ui: &mut Ui, missed: &[(Track, NotAdded)], copy: &mut Option<String>, search: &mut Option<String>) {
+    if !missed.is_empty() {
+        egui::Frame::new().fill(theme::glass_panel(0.04)).corner_radius(theme::panel_radius()).inner_margin(egui::Margin::symmetric(16, 12)).show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(numbered(crate::tr!("transfer-not-added"), missed.len()).to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if pill(ui, crate::tr!("transfer-copy-list"), None, false).clicked() {
+                        *copy = Some(missed.iter().map(|(t, _)| format!("{} - {}", t.name, t.artist_line())).collect::<Vec<_>>().join("\n"));
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            widgets::visible_rows(ui, missed.len(), |ui, k| {
+                let (t, why) = &missed[k];
+                let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::hover());
+                let img = Rect::from_min_size(pos2(rect.left() + 4.0, rect.center().y - 18.0), vec2(36.0, 36.0));
+                paint_cover(ui, img, &spotify_thumbs(&t.art), 4.0, 1.0);
+                let tw = rect.width() - 340.0;
+                text_at(ui, pos2(img.right() + 12.0, rect.top() + 9.0), &t.name, theme::semibold(13.5), theme::text(), tw);
+                text_at(ui, pos2(img.right() + 12.0, rect.top() + 29.0), &t.artist_line(), theme::regular(12.0), theme::text_dim(), tw);
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                if pill(&mut child, crate::tr!("settings-search"), Some(icon::SEARCH), false).clicked() {
+                    *search = Some(format!("{} {}", t.name, t.artist_line()));
+                }
+                child.add_space(14.0);
+                child.label(RichText::new(why.label()).font(theme::regular(13.0)).color(theme::text_dim()));
+            });
+        });
     }
 }
 
@@ -1432,7 +1604,10 @@ fn failed(app: &mut App, ui: &mut Ui, e: &str) {
     if retry && let Some(r) = resumable {
         xfer.dismiss();
         xfer.start(&app.backend, r.source, r.dest, true);
+        app.xfer.seen = None;
     } else if close {
+        app.xfer.pending.clear();
+        app.xfer.completed.clear();
         xfer.dismiss();
     }
 }
@@ -1541,11 +1716,18 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
     {
         app.xfer.link = l.to_owned();
     }
-    let (phase, name, doubts) = {
+    let (phase, name, doubts, completed) = {
         let guard = app.transfer.job.lock().unwrap();
         match guard.as_ref() {
-            Some(j) => (Some(j.phase.clone()), j.name.clone(), j.doubts.len()),
-            None => (None, String::new(), 0),
+            Some(j) => {
+                let completed = if j.phase == Phase::Done && app.xfer.seen != Some(Phase::Done) {
+                    CompletedTransfer::from_job(j)
+                } else {
+                    None
+                };
+                (Some(j.phase.clone()), j.name.clone(), j.doubts.len(), completed)
+            }
+            None => (None, String::new(), 0, None),
         }
     };
     if let Some(t) = app.xfer.done_at.filter(|_| phase == Some(Phase::Done)) {
@@ -1556,6 +1738,9 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
     }
     if phase == app.xfer.seen {
         return;
+    }
+    if let Some(result) = completed {
+        app.xfer.completed.push(result);
     }
     app.xfer.done_at = (phase == Some(Phase::Done)).then_some(now);
     if phase != Some(Phase::Review) {
@@ -1575,5 +1760,99 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
         Some(Phase::Failed(_)) if !on_page => app.toast(crate::tr!("transfer-failed-notice")),
         _ => {}
     }
+    if phase == Some(Phase::Done) && !app.xfer.pending.is_empty() {
+        if app.logged_in && app.backend.api().epoch() == app.xfer.batch_epoch {
+            if on_page {
+                app.toast(crate::tr!("transfer-complete-notice", name = name.as_str()));
+            }
+            start_next(app);
+            return;
+        }
+        app.xfer.pending.clear();
+    }
     app.xfer.seen = phase;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn batch_done_shows_the_previous_playlists_missing_songs() {
+        let mut tracks = vec![
+            Track { name: "Found song".into(), artists: vec![], local: false, art: None, duration: None },
+            Track { name: "Song from the first playlist".into(), artists: vec![], local: false, art: None, duration: None },
+        ];
+        let found = Search::Found(YtTrack::default());
+        let summary = Summary { added: 1, duplicates: 0, already: 0, playlists: vec!["first-id".into()], elapsed: std::time::Duration::ZERO };
+        let first = CompletedTransfer::new("First playlist", &Dest::Playlist("First destination".into()), &summary, &tracks, &[found.clone(), Search::Missing]);
+        tracks[1].name = "Song skipped in the last playlist".into();
+        let last = CompletedTransfer::new(
+            "Last playlist",
+            &Dest::Playlist("Last destination".into()),
+            &Summary { playlists: vec!["last-id".into(), "last-part-two".into()], ..summary },
+            &tracks,
+            &[found, Search::Skipped],
+        );
+        assert_eq!(first.summary.playlists, ["first-id"]);
+        assert_eq!(last.summary.playlists, ["last-id", "last-part-two"]);
+        assert_eq!(first.missed[0].1, NotAdded::Missing);
+        assert_eq!(last.missed[0].1, NotAdded::Skipped);
+
+        let results = [first, last];
+        let ctx = egui::Context::default();
+        theme::install_fonts(&ctx, "", &[]);
+        let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 800.0))), ..Default::default() };
+        let mut output = ctx.run_ui(input, |ui| {
+            done_batch(ui, &results, &mut Vec::new(), &mut None, &mut None);
+        });
+        output.textures_delta.clear();
+        let labels: Vec<_> = output.shapes.iter().filter_map(|shape| match &shape.shape {
+            egui::Shape::Text(text) => Some(text.galley.text()),
+            _ => None,
+        }).collect();
+        for label in [
+            "First playlist",
+            "Last playlist",
+            "Song from the first playlist",
+            "Song skipped in the last playlist",
+            "Open playlist",
+            "Open part 1",
+            "Open part 2",
+        ] {
+            assert!(labels.contains(&label), "missing {label:?} in {labels:?}");
+        }
+        for (label, count) in [(crate::tr!("transfer-matched"), 1), (crate::tr!("transfer-not-found"), 1), (crate::tr!("transfer-not-found"), 0)] {
+            let label = numbered(label, count);
+            assert!(labels.contains(&label.as_str()), "missing {label:?} in {labels:?}");
+        }
+    }
+
+    #[test]
+    fn selecting_again_removes_a_playlist_without_reordering_the_rest() {
+        let first = Source::Playlist("first".into());
+        let second = Source::Playlist("second".into());
+        let mut selection = Vec::new();
+        toggle_source(&mut selection, &second);
+        toggle_source(&mut selection, &first);
+        toggle_source(&mut selection, &Source::Liked);
+        toggle_source(&mut selection, &first);
+        toggle_source(&mut selection, &first);
+        assert_eq!(selection, vec![second, Source::Liked, first]);
+    }
+
+    #[test]
+    fn only_spotify_liked_songs_go_to_liked_music_in_a_batch() {
+        let entry = Entry {
+            source: Source::Liked,
+            name: "Liked Songs".into(),
+            owner: String::new(),
+            count: None,
+            art: None,
+        };
+        assert_eq!(batch_transfer(&entry), (Source::Liked, Dest::Liked));
+
+        let playlist = Entry { source: Source::Playlist("playlist".into()), ..entry };
+        assert!(matches!(batch_transfer(&playlist), (Source::Playlist(_), Dest::Playlist(_))));
+    }
 }

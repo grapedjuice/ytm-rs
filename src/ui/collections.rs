@@ -84,12 +84,11 @@ impl App {
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
     }
 
-    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
-    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
-    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
-    pub(super) fn untick(&mut self, id: String, track: &Track) {
-        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
-        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
+    /// Take `track` out of local playlist `id` and mark it removed until YouTube Music
+    /// lists it gone. Returns the removed rows (or a synthetic row if not loaded whole).
+    fn take_track_from_playlist(&mut self, id: &str, track: &Track) -> Vec<Taken> {
+        let whole = self.lists.get(id).is_some_and(|o| o.complete);
+        let taken = match self.lists.collection_mut(id).filter(|_| whole) {
             Some(c) => {
                 let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
                 let taken = super::lists::taken(c, &rows);
@@ -99,12 +98,62 @@ impl App {
             None => Vec::new(),
         };
         let taken = if taken.is_empty() { vec![Taken::song(track.clone())] } else { taken };
-        if self.page_list() == Some(id.as_str()) {
+        if self.page_list() == Some(id) {
             self.selection.clear();
         }
-        self.lists.edits.remove(&id, &super::undo::items(&taken));
-        self.sync_card_count(&id);
+        self.lists.edits.remove(id, &super::undo::items(&taken));
+        self.sync_card_count(id);
+        taken
+    }
+
+    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
+    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
+    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
+    pub(super) fn untick(&mut self, id: String, track: &Track) {
+        let taken = self.take_track_from_playlist(&id, track);
         self.toast_undo(crate::tr!("status-removed-playlist"), super::undo::Undo::Removal { id, rows: taken });
+    }
+
+    /// Apply the Add to playlist dialog's changes once Done is clicked, with one summary toast.
+    pub(super) fn commit_playlist_picks(&mut self, tracks: &[Track], added: Vec<String>, removed: Vec<String>) {
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        // Single removal with no additions keeps its Undo toast.
+        if added.is_empty() && removed.len() == 1 {
+            if let Some(id) = removed.into_iter().next() {
+                self.untick(id, &tracks[0]);
+            }
+            return;
+        }
+        for id in &added {
+            if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
+                self.undo();
+            } else {
+                *self.quiet_adds.entry(id.clone()).or_default() += 1;
+                self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
+            }
+        }
+        for id in &removed {
+            let taken = self.take_track_from_playlist(id, &tracks[0]);
+            self.backend.request(Req::RemoveFromPlaylist { items: super::undo::items(&taken), playlist_id: id.clone() });
+        }
+        let msg = match (added.len(), removed.len()) {
+            (a, 0) => crate::tr!("status-added-playlists", count = a),
+            (0, r) => crate::tr!("status-removed-playlists", count = r),
+            _ => crate::tr!("status-playlists-updated").to_owned(),
+        };
+        self.toast(msg);
+    }
+
+    /// Whether an acknowledged add to playlist `id` was already announced by Done's summary toast.
+    pub(super) fn take_quiet_add(&mut self, id: &str) -> bool {
+        let Some(n) = self.quiet_adds.get_mut(id) else { return false };
+        *n -= 1;
+        if *n == 0 {
+            self.quiet_adds.remove(id);
+        }
+        true
     }
 
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of

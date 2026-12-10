@@ -23,11 +23,12 @@ pub enum Cmd {
     VolumeUp,
     VolumeDown,
     Recognize,
+    ToggleWindow,
     OpenSettings,
 }
 
 impl Cmd {
-    pub const GLOBAL: [Cmd; 6] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize];
+    pub const GLOBAL: [Cmd; 7] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::ToggleWindow];
 
     fn all() -> impl Iterator<Item = Cmd> {
         Self::GLOBAL.into_iter().chain([Self::OpenSettings])
@@ -41,6 +42,7 @@ impl Cmd {
             Self::VolumeUp => crate::tr!("window-keyboard-volume-up"),
             Self::VolumeDown => crate::tr!("window-keyboard-volume-down"),
             Self::Recognize => crate::tr!("recognize-song"),
+            Self::ToggleWindow => crate::tr!("settings-shortcut-toggle-window"),
             Self::OpenSettings => crate::tr!("settings-shortcut-open-settings"),
         }
     }
@@ -56,6 +58,7 @@ pub struct Bindings {
     volume_up: String,
     volume_down: String,
     recognize: String,
+    toggle_window: String,
     open_settings: String,
     /// Off: none of them is registered, and each keeps its combination.
     pub enabled: bool,
@@ -74,6 +77,7 @@ impl Default for Bindings {
             volume_down: combo("Minus"),
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
+            toggle_window: String::new(),
             // The Mac app menu already has Settings… on ⌘,.
             open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
@@ -91,6 +95,7 @@ impl Bindings {
             Cmd::VolumeUp => &self.volume_up,
             Cmd::VolumeDown => &self.volume_down,
             Cmd::Recognize => &self.recognize,
+            Cmd::ToggleWindow => &self.toggle_window,
             Cmd::OpenSettings => &self.open_settings,
         }
     }
@@ -103,6 +108,7 @@ impl Bindings {
             Cmd::VolumeUp => &mut self.volume_up,
             Cmd::VolumeDown => &mut self.volume_down,
             Cmd::Recognize => &mut self.recognize,
+            Cmd::ToggleWindow => &mut self.toggle_window,
             Cmd::OpenSettings => &mut self.open_settings,
         };
         *slot = combo;
@@ -362,10 +368,12 @@ mod tests {
     #[test]
     fn every_default_is_a_distinct_valid_combination() {
         let d = Bindings::default();
-        // Recognize song starts unset.
-        assert_eq!(d.get(Cmd::Recognize), "");
-        assert!(keycaps(d.get(Cmd::Recognize)).is_empty());
-        for cmd in Cmd::all().filter(|c| *c != Cmd::Recognize && !d.get(*c).is_empty()) {
+        // Recognize song and showing or hiding the window start unset.
+        for cmd in [Cmd::Recognize, Cmd::ToggleWindow] {
+            assert_eq!(d.get(cmd), "");
+            assert!(keycaps(d.get(cmd)).is_empty());
+        }
+        for cmd in Cmd::all().filter(|c| !d.get(*c).is_empty()) {
             let hotkey: HotKey = d.get(cmd).parse().unwrap();
             assert!(safe_to_grab(hotkey.mods));
             assert_eq!(d.used_by(hotkey, cmd), None);

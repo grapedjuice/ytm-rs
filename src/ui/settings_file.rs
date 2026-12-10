@@ -29,7 +29,7 @@ pub const KEYS: &[&str] = &[
     "ratings_player_button", "ratings_list_icons", "ratings_dim_disliked", "ratings_skip_disliked", "ratings_confirm_unlike",
     "ratings_unlike_notices", "ratings_dislike_notices", "ratings_unlike_hold_ms",
     // Downloads
-    "download_liked", "download_folder_per_list", "download_lyrics", "download_format", "download_opus_only",
+    "download_liked", "kept_cleanup", "download_folder_per_list", "download_lyrics", "download_format", "download_opus_only",
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",

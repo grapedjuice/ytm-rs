@@ -405,20 +405,13 @@ impl App {
                     self.toast(crate::tr!("status-deleted", title = title.as_str()));
                 }
                 self.all_downloaded.clear();
-                if let Some(list) = &mut self.downloads
-                    && let Some(i) = list.iter().position(|t| t.id == id)
-                {
-                    list.remove(i);
-                    if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
-                        // Its row goes, so the picks below it move up a row with their songs.
-                        let shift = |r: usize| match r {
-                            r if r == i => None,
-                            r if r > i => Some(r - 1),
-                            r => Some(r),
-                        };
-                        self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
-                        self.selection.anchor = self.selection.anchor.and_then(shift);
-                    }
+                self.drop_download_row(&id);
+            }
+            Resp::KeptDeleted(ids) => {
+                self.toast(crate::tr!("status-kept-cleaned-up", count = ids.len()));
+                self.all_downloaded.clear();
+                for id in &ids {
+                    self.drop_download_row(id);
                 }
             }
             Resp::Downloads(runs) => self.on_download_runs(runs),
@@ -931,6 +924,23 @@ impl App {
                 self.set_liked(&[t], false);
                 self.lists.edits.confirm_likes(std::slice::from_ref(&id), &[]);
             }
+        }
+    }
+
+    /// A deleted song's row goes from Library › Downloads.
+    fn drop_download_row(&mut self, id: &str) {
+        let Some(list) = &mut self.downloads else { return };
+        let Some(i) = list.iter().position(|t| t.id == id) else { return };
+        list.remove(i);
+        if self.selection.page == Some(Page::Library(LibTab::Downloads)) {
+            // Its row goes, so the picks below it move up a row with their songs.
+            let shift = |r: usize| match r {
+                r if r == i => None,
+                r if r > i => Some(r - 1),
+                r => Some(r),
+            };
+            self.selection.rows = self.selection.rows.iter().filter_map(|&r| shift(r)).collect();
+            self.selection.anchor = self.selection.anchor.and_then(shift);
         }
     }
 

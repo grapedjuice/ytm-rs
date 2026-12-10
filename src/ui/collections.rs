@@ -374,6 +374,7 @@ impl App {
             self.download_all_kept(id);
         } else {
             self.forget_offline_playlist(id);
+            self.relist_kept();
             if was {
                 self.toast(crate::tr!("status-not-kept-downloaded"));
             }
@@ -415,11 +416,29 @@ impl App {
                 if self.keeps_downloaded(id) {
                     self.remember_offline_playlist(id);
                 }
+                self.relist_kept();
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),
             None => self.load_list(id, false, false),
         }
+    }
+
+    /// Tell the downloads which playlists are kept downloaded and, once every one is loaded
+    /// whole with no edit of it still on its way, the songs each lists: those downloaded
+    /// for them alone go once none lists them (with Settings › Downloads › Delete songs
+    /// that leave kept playlists on; see `downloads::relist`). One left out holds them all
+    /// back, as a song may have moved to it.
+    pub(super) fn relist_kept(&self) {
+        let kept: Vec<String> = self.kept_downloaded.iter().chain(&self.kept_asking).cloned().chain(self.download_liked.then(|| LIKED_MUSIC.to_owned())).collect();
+        let edits = &self.lists.edits;
+        let settled = |id: &String| {
+            let o = self.lists.get(id).filter(|o| o.complete && !self.receiving(id) && !edits.pending(id))?;
+            (id != LIKED_MUSIC || !edits.likes_pending()).then(|| (id.clone(), o.c.tracks.iter().map(|t| t.id.clone()).collect()))
+        };
+        // A removal that can still be undone isn't one yet.
+        let lists: Option<Vec<(String, Vec<String>)>> = if self.undo.is_none() && crate::downloads::cleanup() { kept.iter().map(settled).collect() } else { None };
+        self.backend.request(Req::KeptListed { kept, lists: lists.unwrap_or_default() });
     }
 
     pub(super) fn cancel_kept_request(&mut self, id: &str) {

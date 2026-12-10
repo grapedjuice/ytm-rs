@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 
 use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
 
-use super::pages::{divider, page_title, section_label, setting_row, settings_card, toggle};
+use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
 use super::queue::Entry;
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
@@ -647,6 +647,23 @@ fn by_listener(owners: &[Option<&str>], listeners: &[&str], after: Option<&str>)
     out
 }
 
+/// Room for the cap's four chips; a longer "Unlimited" in some language widens the row itself.
+const CAP_CHIPS_W: f32 = 300.0;
+
+/// Host: how many songs each guest may have waiting (#775). The next state sent carries it.
+fn guest_waiting_row(app: &mut App, ui: &mut Ui) {
+    let unlimited = crate::tr!("jam-guest-waiting-unlimited");
+    setting_row_wide(ui, crate::tr!("jam-guest-waiting"), Some(crate::tr!("jam-guest-waiting-desc")), CAP_CHIPS_W, |ui| {
+        // Right to left: the row reads 5, 10, 20, Unlimited.
+        for cap in [GuestCap::UNLIMITED, GuestCap::songs(20), GuestCap::songs(10), GuestCap::songs(5)] {
+            let label = cap.limit().map_or_else(|| unlimited.to_owned(), |n| n.to_string());
+            if super::widgets::chip(ui, &label, app.jam.guest_waiting == cap).clicked() {
+                app.jam.guest_waiting = cap;
+            }
+        }
+    });
+}
+
 /// Host, above the queue: how it's kept in order, and Shuffle once.
 pub fn order_row(app: &mut App, ui: &mut Ui, pad: f32) {
     ui.horizontal(|ui| {
@@ -989,6 +1006,10 @@ fn room(app: &mut App, ui: &mut Ui) {
                 }
             });
             divider(ui);
+            if app.jam.queue {
+                guest_waiting_row(app, ui);
+                divider(ui);
+            }
             setting_row(ui, crate::tr!("jam-allow-control"), Some(crate::tr!("jam-allow-control-desc")), |ui| {
                 if toggle(ui, &mut on, crate::tr!("jam-allow-control")).changed() {
                     set_control(app, on, queue);

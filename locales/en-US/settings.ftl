@@ -447,6 +447,7 @@ settings-tray-no-gtk = The tray icon needs GTK, which couldn't start ({ $error }
 settings-tray-no-appindicator = The tray icon needs the AppIndicator library, which isn't installed: libayatana-appindicator3-1 on Debian and Ubuntu, libayatana-appindicator-gtk3 on Fedora (on Bazzite, Silverblue and other atomic systems: rpm-ostree install libayatana-appindicator-gtk3, then restart the computer), libayatana-appindicator on Arch.
 settings-song-notifications-desc = When a new song starts while the window is minimized, in the tray or behind other windows, show its title, artist and cover in a notification.
 settings-song-notifications-unavailable = Needs the installed app: Windows only shows notifications from apps in the Start menu.
+settings-recognition-menu = Show song recognition in the menu bar
 settings-song-notifications = Song notifications
 settings-close-to-tray-restart-desc = On Wayland the window can only hide in the tray and come back after a restart. Until then × minimizes it.
 settings-title-bar = Title bar

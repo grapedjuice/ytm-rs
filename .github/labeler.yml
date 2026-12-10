@@ -62,6 +62,7 @@
           - "src/{deeplink,discord,jam,lastfm,link,listenbrainz,login,notify,open,remote,vault}.rs"
           - src/scrobble_*.rs
           - src/recognize/**
+          - src/mac_recognition.rs
           - "src/ui/{account,integrations,jam,presence,recognize}.rs"
 
 "area: packaging":

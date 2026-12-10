@@ -3725,6 +3725,16 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
                 ui.add_space(8.0);
             }
         }
+        #[cfg(target_os = "macos")]
+        {
+            divider(ui);
+            let label = tr!("settings-recognition-menu");
+            setting_row(ui, label, None, |ui| {
+                if toggle(ui, &mut app.recognition_menu_visible, label).changed() {
+                    crate::mac_recognition::set_menu_visible(app.recognition_menu_visible);
+                }
+            });
+        }
         if crate::notify::SUPPORTED {
             divider(ui);
             let ok = crate::notify::available();

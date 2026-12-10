@@ -34,6 +34,8 @@ const OVER_BAR: f32 = 104.0;
 
 #[derive(Default)]
 pub(super) struct Recognizing {
+    /// A macOS control reports the match through Notification Center.
+    pub(super) from_control: bool,
     /// Our playback, paused to listen past it.
     paused: Option<Paused>,
     /// When the answer came, in egui's time.
@@ -139,6 +141,17 @@ pub(super) fn tick(app: &mut App, ctx: &egui::Context) {
 fn answer(app: &mut App, phase: Phase, now: f64) {
     app.recognizing.answered = Some(now);
     let ours = app.recognizing.paused.take().is_some() && !app.jam.active();
+    #[cfg(target_os = "macos")]
+    if let Phase::Found(t) = &phase {
+        crate::mac_recognition::matched(&app.backend, t, app.recognizing.from_control);
+    }
+    if app.recognizing.from_control {
+        if ours {
+            app.audio.send(AudioCmd::Resume);
+        }
+        app.recognize.close();
+        return;
+    }
     let found = match phase {
         Phase::Found(t) => {
             app.actions.push(Action::Go(Page::Search(format!("{} {}", t.title, t.artist_line()))));
@@ -249,6 +262,9 @@ struct View {
 }
 
 fn view(app: &App) -> Option<View> {
+    if app.recognizing.from_control {
+        return None;
+    }
     let phase = app.recognize.phase()?;
     let track = match &phase {
         Phase::Found(t) => Some((**t).clone()),

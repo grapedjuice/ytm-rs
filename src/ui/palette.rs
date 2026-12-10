@@ -232,14 +232,15 @@ fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
     let text: Vec<char> = folded(text).chars().collect();
     folded(query).split_whitespace().try_fold(0, |sum, word| {
         let word: Vec<char> = word.chars().collect();
-        let score = word_score(&word, &text).or_else(|| acronym_score(&word, &text)).or_else(|| typo_score(&word, &text))?;
+        let score = word_score(&word, &text).or_else(|| typo_score(&word, &text))?;
         Some(sum + score)
     })
 }
 
 /// Lower case, and without the accents people don't type: "Björk" is searched for as "bjork".
+/// The marks go as in Find in list; `fold` takes the letters that have none to drop (ø, ł).
 fn folded(text: &str) -> String {
-    text.to_lowercase().chars().map(fold).collect()
+    super::find::fold(text).chars().map(fold).collect()
 }
 
 /// The plain letter `c` stands for.
@@ -294,13 +295,6 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
             Some(score)
         })
         .max()
-}
-
-/// The first letters of `text`'s words typed together: "np" is "Now playing".
-fn acronym_score(word: &[char], text: &[char]) -> Option<i32> {
-    let initials: Vec<char> = text.iter().enumerate().filter(|(i, c)| c.is_alphanumeric() && (*i == 0 || !text[i - 1].is_alphanumeric())).map(|(_, c)| *c).collect();
-    let fits = word.len() >= 2 && initials.len() >= word.len() && initials[..word.len()] == *word;
-    fits.then(|| 4 + 3 * word.len() as i32)
 }
 
 /// One letter typed instead of another, or two next to each other swapped, in a word long
@@ -668,6 +662,11 @@ mod tests {
         assert!(fuzzy_score("creme brulee", "Crème brûlée").is_some());
         assert!(fuzzy_score("bjork", "Björk").is_some());
         assert!(fuzzy_score("motley crue", "Mötley Crüe").is_some());
+        // The marks go as in Find in list, so a language's own letters need no listing: a
+        // word of the label's spelling and length is found, not just one that happens to be
+        // one key off.
+        assert_eq!(folded("Việt Nam"), folded("Viet Nam"));
+        assert!(fuzzy_score("viet", "Việt Nam").is_some());
     }
 
     #[test]

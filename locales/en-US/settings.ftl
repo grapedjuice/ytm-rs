@@ -568,6 +568,7 @@ settings-shortcut-seek = Back / forward 5 seconds in the song
 settings-shortcut-like = Like the song playing, or remove its like
 settings-shortcut-command-palette = Command palette: pages, settings, playlists and actions
 settings-shortcut-open-settings = Open Settings
+settings-shortcut-toggle-window = Show or hide the window
 settings-other-keyboard-shortcuts = Other in-app keyboard shortcuts
 settings-search = Search
 settings-shortcut-find-in-list = Find in a song list

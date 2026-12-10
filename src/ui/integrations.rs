@@ -588,6 +588,23 @@ impl App {
         }
     }
 
+    /// The system-wide shortcut for the window: in front, it goes to the tray (with the
+    /// tray icon on) or the taskbar; hidden, minimized or behind another app, it comes
+    /// to the front.
+    pub(super) fn toggle_window(&mut self, ctx: &egui::Context) {
+        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
+        if self.in_tray || minimized == Some(true) || focused != Some(true) {
+            return self.show_window(ctx);
+        }
+        if self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
+            self.tray_left_focus = false;
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
     /// Bring the window back (from the tray, or minimized) and to the front.
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;

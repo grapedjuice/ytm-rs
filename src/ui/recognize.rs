@@ -12,7 +12,7 @@ use super::widgets::{self, icon_at, named, paint_cover};
 use super::{Action, App, Page, mini, shell};
 use crate::audio::AudioCmd;
 use crate::model::Track;
-use crate::recognize::{BARS, Phase, Problem};
+use crate::recognize::{BARS, Inputs, Phase, Problem};
 use crate::theme::{self, icon};
 
 /// Our own pause fading out (200 ms), and the output's delay: not worth recording.
@@ -258,14 +258,24 @@ fn view(app: &App) -> Option<View> {
         // What Play and Add to playlist would take, not what Shazam named.
         (_, Some(t)) => (t.title.clone(), t.artist_line()),
         (Phase::Unsure(h), _) => (h.title.clone(), h.artist.clone()),
-        (Phase::Listening { hearing: false }, _) => (tr!("recognize-waiting").into(), tr!("recognize-waiting-line").into()),
-        (Phase::Listening { hearing: true }, _) => (tr!("recognize-listening").into(), tr!("recognize-listening-line").into()),
+        (Phase::Listening { hearing, inputs }, _) => {
+            let title = if *hearing { tr!("recognize-listening") } else { tr!("recognize-waiting") };
+            let line = match inputs {
+                Inputs::Both => tr!("recognize-both-inputs"),
+                Inputs::Output if *hearing => tr!("recognize-listening-line"),
+                Inputs::Output => tr!("recognize-waiting-line"),
+                Inputs::Microphone => tr!("recognize-microphone-only"),
+                Inputs::MicrophonePermission => tr!("recognize-allow-microphone"),
+                Inputs::Opening => tr!("recognize-opening-inputs"),
+            };
+            (title.into(), line.into())
+        }
         (Phase::Identifying, _) => (tr!("recognize-identifying").into(), tr!("recognize-identifying-line").into()),
         (Phase::Failed(p), _) => (tr!("recognize-failed").into(), problem(p)),
         _ => (tr!("recognize-no-match").into(), tr!("recognize-no-match-line").into()),
     };
     let pulse = match phase {
-        Phase::Listening { hearing: true } => Some(1.1),
+        Phase::Listening { hearing: true, .. } => Some(1.1),
         Phase::Identifying => Some(1.8),
         _ => None,
     };
@@ -451,6 +461,7 @@ fn problem(p: &Problem) -> String {
     match p {
         Problem::Unsupported => tr!("recognize-unsupported").into(),
         Problem::HeadsetOutput => tr!("recognize-headset-output").into(),
+        Problem::MicrophoneUnavailable => tr!("recognize-microphone-unavailable").into(),
         Problem::NoDevice => tr!("recognize-no-device").into(),
         Problem::NothingPlaying => tr!("recognize-nothing-playing").into(),
         Problem::DeviceChanged => tr!("recognize-device-changed").into(),

@@ -730,6 +730,10 @@ impl App {
             }
             Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
             Resp::PlaylistsWith { video_id, ids } => {
+                let ids = ids.map(|mut ids| {
+                    self.lists.correct_playlists_with(&video_id, &mut ids);
+                    ids
+                });
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && matches!(&tracks[..], [t] if t.id == video_id)
                 {

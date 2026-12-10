@@ -382,11 +382,11 @@ impl App {
                 self.loading = false;
             }
             Resp::UploadDeleted(t) => {
-                self.uploads = Some(t);
+                self.set_uploads(t);
                 self.toast(crate::tr!("status-upload-deleted"));
             }
             Resp::Uploads(t) => {
-                self.uploads = Some(t);
+                self.set_uploads(t);
                 if self.page == Page::Library(LibTab::Uploads) {
                     self.loading = false;
                 }
@@ -851,6 +851,15 @@ impl App {
             Resp::Reachable(_) => {}
             Resp::Offline => self.on_offline(None),
         }
+    }
+
+    /// A new Uploads list. Picks are row numbers, so they go when the rows change.
+    fn set_uploads(&mut self, t: Vec<Track>) {
+        let ids = |t: &[Track]| t.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        if self.selection.page == Some(Page::Library(LibTab::Uploads)) && self.uploads.as_deref().map(ids) != Some(ids(&t)) {
+            self.selection.clear();
+        }
+        self.uploads = Some(t);
     }
 
     fn on_offline(&mut self, load: Option<u64>) {

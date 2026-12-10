@@ -1820,8 +1820,12 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
                     app.pick_uploads(ui.ctx());
                 }
-                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                    }
+                    // Picked songs download together from the selection bar.
+                    select_pill(ui, &mut app.selection, &app.page);
                 }
                 if let Some(up) = &app.uploads {
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);

@@ -12,7 +12,7 @@ use super::queue::Entry;
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
-use crate::jam::{Cmd, Event, Jam, Member, QueueEntry, RoomState, Tick};
+use crate::jam::{Cmd, Event, GuestCap, Jam, Member, QueueEntry, RoomState, Tick};
 use crate::model::{Target, Track};
 use crate::theme::{self, icon};
 
@@ -48,6 +48,8 @@ pub struct Session {
     control: bool,
     /// Guests may add songs.
     queue: bool,
+    /// Songs one guest may have waiting: the host picks it, guests get it with the state.
+    guest_waiting: GuestCap,
     members: Vec<Member>,
     /// Host: how the queue is kept in order.
     pub order: Order,
@@ -195,7 +197,7 @@ pub fn dev_hooks(app: &mut App) {
 /// Dev hook: YTM_JAM_SCRIPT="<secs>:<action>,…" presses buttons at those app times, as
 /// whoever this instance is (a guest's go to the host as requests). Actions: skip, prev,
 /// toggle, seek=<secs>, add=<videoId> (titled with it), control=on|off, queue=on|off, and
-/// the host's order=added|listener and shuffle.
+/// the host's order=added|listener, shuffle and cap=<songs>|unlimited.
 pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
     let Some(script) = super::dev_var("YTM_JAM_SCRIPT") else { return };
     for (i, step) in script.split(',').enumerate() {
@@ -222,6 +224,12 @@ pub fn dev_script(app: &mut App, ctx: &egui::Context, now: f64) {
             "order=added" => set_order(app, Order::Added),
             "order=listener" => set_order(app, Order::ByListener),
             "shuffle" => shuffle_once(app),
+            "cap=unlimited" => app.jam.guest_waiting = GuestCap::UNLIMITED,
+            a if a.starts_with("cap=") => {
+                if let Ok(n) = a[4..].parse() {
+                    app.jam.guest_waiting = GuestCap::songs(n);
+                }
+            }
             a if a.starts_with("add=") => {
                 let track = crate::model::Track { id: a[4..].to_owned(), title: a[4..].to_owned(), artists: vec![], ..Default::default() };
                 app.apply(Action::Enqueue(track));
@@ -311,6 +319,8 @@ fn on_event(app: &mut App, e: Event) {
             if s.is_host() {
                 return;
             }
+            // Kept if we become host, so the room's cap stays as it was.
+            s.guest_waiting = state.guest_waiting;
             apply_state(app, state, at);
         }
         Event::Tick(t, at) => {
@@ -364,10 +374,11 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
     vid.hash(&mut h);
     playing.hash(&mut h);
     app.generation.hash(&mut h);
+    app.jam.guest_waiting.hash(&mut h);
     (from..to, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
 }
 
-fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
+fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap) -> RoomState {
     let queue = rows.iter().map(|e| e.track.clone()).collect();
     let by = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.by.clone()?))).collect();
     let owner = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.owner.clone()))).collect();
@@ -376,7 +387,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
     } else {
         Vec::new()
     };
-    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing }
+    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting }
 }
 
 fn host_send(app: &mut App) {
@@ -387,7 +398,7 @@ fn host_send(app: &mut App) {
     }
     let state = (sig != app.jam.sent_sig).then(|| {
         let index = app.queue.index.unwrap_or(0) - range.start;
-        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick)
+        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting)
     });
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
@@ -1017,7 +1028,7 @@ fn room(app: &mut App, ui: &mut Ui) {
 
 #[cfg(test)]
 mod order_tests {
-    use super::{Entry, QueueEntry, RoomState, Tick, Track, by_listener, host_state, room_entries, waiting_entries};
+    use super::{Entry, GuestCap, QueueEntry, RoomState, Tick, Track, by_listener, host_state, room_entries, waiting_entries};
 
     #[test]
     fn moving_and_playing_a_duplicate_only_changes_its_own_listener_count() {
@@ -1050,7 +1061,7 @@ mod order_tests {
             Entry::new(song.clone(), Some(b.clone())),
         ];
         let tick = Tick { vid: song.id.clone(), pos: 0, playing: true };
-        let state = host_state(&entries, 0, &tick);
+        let state = host_state(&entries, 0, &tick, GuestCap::default());
         assert_eq!(state.queue, vec![song; 3]);
         let wire = serde_json::to_vec(&state).unwrap();
         let queue = room_entries(serde_json::from_slice(&wire).unwrap());
@@ -1107,6 +1118,31 @@ mod order_tests {
         assert_eq!(turns(&[y, x, a], &["a", "b"], None), [a, x, y]);
         assert_eq!(turns(&[x, y, a], &["a", "b"], None), [a, x, y]);
         assert_eq!(turns(&[y, a, x], &["a", "b"], Some("x")), [y, a, x]);
+    }
+}
+
+#[cfg(test)]
+mod cap_tests {
+    use super::{GuestCap, RoomState, Tick, host_state};
+
+    fn read(extra: &str) -> RoomState {
+        serde_json::from_str(&format!(r#"{{"queue":[],"index":0,"vid":"","pos":0,"playing":false{extra}}}"#)).unwrap()
+    }
+
+    #[test]
+    fn the_cap_reads_as_five_from_older_hosts_and_null_as_unlimited() {
+        assert_eq!(read("").guest_waiting, GuestCap::songs(5));
+        assert_eq!(read(r#","guest_waiting":null"#).guest_waiting, GuestCap::UNLIMITED);
+        assert_eq!(read(r#","guest_waiting":20"#).guest_waiting, GuestCap::songs(20));
+    }
+
+    #[test]
+    fn the_hosts_cap_reaches_guests_including_unlimited() {
+        let tick = Tick { vid: "dQw4w9WgXcQ".into(), pos: 0, playing: true };
+        for cap in [GuestCap::songs(5), GuestCap::songs(20), GuestCap::UNLIMITED] {
+            let wire = serde_json::to_string(&host_state(&[], 0, &tick, cap)).unwrap();
+            assert_eq!(serde_json::from_str::<RoomState>(&wire).unwrap().guest_waiting, cap, "{wire}");
+        }
     }
 }
 

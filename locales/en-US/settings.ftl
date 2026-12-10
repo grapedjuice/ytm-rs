@@ -586,6 +586,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = Zoom in / out
 settings-shortcut-zoom-reset = Zoom back to 100%
 settings-shortcut-leave = Leave full screen, now playing or selecting
+settings-shortcut-undo = Undo what the last message offers to undo
+settings-shortcut-quit = Quit, even with Close to tray on
 settings-esc = Esc
 
 ## Updates

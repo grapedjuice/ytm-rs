@@ -21,8 +21,44 @@ pub(super) struct Palette {
     fresh: bool,
     /// Up, Down, Enter and Esc this frame, taken before anything else sees them.
     keys: (bool, bool, bool, bool, bool),
-    /// The commands run lately, most recent first: for this run of the app only.
-    recent: Vec<Command>,
+    /// What's been run from it, kept from one run of the app to the next.
+    pub(super) usage: Usage,
+}
+
+/// The commands run from it, most recent first: one entry per command, its key and how many
+/// times it's been run. Saved with the other settings as `palette_usage`.
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct Usage {
+    #[serde(default)]
+    used: Vec<(String, u32)>,
+}
+
+impl Usage {
+    /// How many it keeps: the handful that rank higher, and older ones for how often they ran.
+    const KEPT: usize = 32;
+
+    /// How much higher the command of its own key ranks above an equal match. Lately as it was
+    /// when only this run counted (16 down to 2); how often adds up to 12 more, so one run over
+    /// and over keeps its place above the ones run once.
+    fn score(&self, key: &str) -> i32 {
+        let Some(i) = self.used.iter().take(RECENT).position(|(k, _)| k == key) else { return 0 };
+        2 * (RECENT - i) as i32 + 3 * self.count(key).min(4) as i32
+    }
+
+    fn count(&self, key: &str) -> u32 {
+        self.used.iter().find(|(k, _)| k == key).map_or(0, |(_, c)| *c)
+    }
+
+    /// One more time, and first in line.
+    fn record(&mut self, key: &str) {
+        if key.is_empty() {
+            return;
+        }
+        let count = self.count(key).saturating_add(1);
+        self.used.retain(|(k, _)| k != key);
+        self.used.insert(0, (key.to_owned(), count));
+        self.used.truncate(Self::KEPT);
+    }
 }
 
 fn id() -> egui::Id {
@@ -80,6 +116,8 @@ impl Group {
 }
 
 struct Entry {
+    /// Its name in `palette_usage`, the same across runs and languages; empty for a search.
+    key: String,
     cmd: Command,
     group: Group,
     label: String,
@@ -157,7 +195,7 @@ pub(super) fn shortcut(app: &mut App, ctx: &egui::Context) {
 /// Everything it offers right now.
 fn entries(app: &App) -> Vec<Entry> {
     let mut out = Vec::new();
-    let mut add = |group, cmd, label: &str, detail, glyph| out.push(Entry { cmd, group, label: label.to_owned(), detail, glyph, cover: Vec::new() });
+    let mut add = |group, cmd, key: String, label: &str, detail, glyph| out.push(Entry { key, cmd, group, label: label.to_owned(), detail, glyph, cover: Vec::new() });
     for (_, page) in START_PAGES {
         // Not the account's Library signed out, nor Podcasts hidden.
         if start_page(&page, app.logged_in, app.show_podcasts) == page {
@@ -167,37 +205,41 @@ fn entries(app: &App) -> Vec<Entry> {
                 Page::Library(LibTab::Downloads) => icon::DOWNLOAD,
                 _ => icon::LIBRARY,
             };
+            let key = page_key(&page);
             let label = super::start_page_label(&page);
-            add(Group::Pages, Command::Go(page), &label, "", glyph);
+            add(Group::Pages, Command::Go(page), key, &label, "", glyph);
         }
     }
-    add(Group::Pages, Command::Go(Page::Jam), crate::tr!("nav-listen-together"), "", icon::USERS);
-    add(Group::Pages, Command::Go(Page::Transfer), crate::tr!("transfer-title"), "", icon::UPLOAD);
-    add(Group::Pages, Command::Go(Page::Settings), crate::tr!("settings-title"), "", icon::SETTINGS);
+    add(Group::Pages, Command::Go(Page::Jam), page_key(&Page::Jam), crate::tr!("nav-listen-together"), "", icon::USERS);
+    add(Group::Pages, Command::Go(Page::Transfer), page_key(&Page::Transfer), crate::tr!("transfer-title"), "", icon::UPLOAD);
+    add(Group::Pages, Command::Go(Page::Settings), page_key(&Page::Settings), crate::tr!("settings-title"), "", icon::SETTINGS);
     let song = app.current().is_some();
     if song {
-        add(Group::Pages, Command::NowPlaying, crate::tr!("ui-now-playing"), "", icon::MUSIC);
+        add(Group::Pages, Command::NowPlaying, "now-playing".to_owned(), crate::tr!("ui-now-playing"), "", icon::MUSIC);
     }
-    for (name, tab) in sections() {
-        add(Group::Settings, Command::Setting(tab, name), name, if name == tab.label() { "" } else { tab.label() }, icon::SETTINGS);
+    for (i, (name, tab)) in sections().into_iter().enumerate() {
+        // By its place in the list rather than its title: the same in every language.
+        let key = format!("setting:{i}");
+        add(Group::Settings, Command::Setting(tab, name), key, name, if name == tab.label() { "" } else { tab.label() }, icon::SETTINGS);
     }
     let cards = app.library.as_ref().map(|l| l.playlists.as_slice()).or(app.sidebar_cache.as_deref()).unwrap_or_default();
     // Pinned first, as in the sidebar.
     let lists: Vec<_> = super::collections::pinned_first(&app.pinned, cards, 0..cards.len()).into_iter().map(|i| &cards[i]).filter(|c| !matches!(c.target, Target::Song(_))).collect();
     for c in &lists {
-        add(Group::Playlists, Command::Open(c.target.clone()), &c.title, "", icon::LIST_MUSIC);
+        let key = target_key(&c.target);
+        add(Group::Playlists, Command::Open(c.target.clone()), key, &c.title, "", icon::LIST_MUSIC);
     }
     let act = |a| Command::Act(a);
     if song {
         let playing = app.playing();
-        add(Group::Actions, act(Act::TogglePlay), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, crate::tr!("settings-space"), if playing { icon::PAUSE } else { icon::PLAY });
-        add(Group::Actions, act(Act::Next), crate::tr!("player-next-song"), "Ctrl + →", icon::SKIP_FORWARD);
-        add(Group::Actions, act(Act::Prev), crate::tr!("player-previous-song"), "Ctrl + ←", icon::SKIP_BACK);
-        add(Group::Actions, act(Act::Shuffle), if app.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "", icon::SHUFFLE);
-        add(Group::Actions, act(Act::Like), if app.heard_liked() { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, "+", icon::HEART);
-        add(Group::Actions, act(Act::Lyrics), crate::tr!("settings-lyrics-and-now-playing"), "L", icon::MIC_VOCAL);
+        add(Group::Actions, act(Act::TogglePlay), "act:play-pause".to_owned(), if playing { crate::tr!("ui-pause") } else { crate::tr!("ui-play") }, crate::tr!("settings-space"), if playing { icon::PAUSE } else { icon::PLAY });
+        add(Group::Actions, act(Act::Next), "act:next".to_owned(), crate::tr!("player-next-song"), "Ctrl + →", icon::SKIP_FORWARD);
+        add(Group::Actions, act(Act::Prev), "act:prev".to_owned(), crate::tr!("player-previous-song"), "Ctrl + ←", icon::SKIP_BACK);
+        add(Group::Actions, act(Act::Shuffle), "act:shuffle".to_owned(), if app.queue.shuffled() { crate::tr!("player-shuffle-off") } else { crate::tr!("player-shuffle-on") }, "", icon::SHUFFLE);
+        add(Group::Actions, act(Act::Like), "act:like".to_owned(), if app.heard_liked() { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, "+", icon::HEART);
+        add(Group::Actions, act(Act::Lyrics), "act:lyrics".to_owned(), crate::tr!("settings-lyrics-and-now-playing"), "L", icon::MIC_VOCAL);
         let (label, glyph) = if app.fullscreen { (crate::tr!("player-exit-full-screen"), icon::SHRINK) } else { (crate::tr!("player-full-screen"), icon::EXPAND) };
-        add(Group::Actions, act(Act::FullScreen), label, "F", glyph);
+        add(Group::Actions, act(Act::FullScreen), "act:full-screen".to_owned(), label, "F", glyph);
     }
     // What it turns repeat to.
     let (label, glyph) = match app.queue.repeat.next() {
@@ -205,24 +247,51 @@ fn entries(app: &App) -> Vec<Entry> {
         Repeat::All => (crate::tr!("player-repeat-all"), icon::REPEAT),
         Repeat::One => (crate::tr!("player-repeat-one"), icon::REPEAT_1),
     };
-    add(Group::Actions, act(Act::Repeat), label, "", glyph);
-    add(Group::Actions, act(Act::Queue), if app.queue_shown() { crate::tr!("player-hide-queue") } else { crate::tr!("player-show-queue") }, "Q", icon::LIST_MUSIC);
-    add(Group::Actions, act(Act::Mini), crate::tr!("settings-mini-player"), "Ctrl + M", icon::PICTURE_IN_PICTURE);
+    add(Group::Actions, act(Act::Repeat), "act:repeat".to_owned(), label, "", glyph);
+    add(Group::Actions, act(Act::Queue), "act:queue".to_owned(), if app.queue_shown() { crate::tr!("player-hide-queue") } else { crate::tr!("player-show-queue") }, "Q", icon::LIST_MUSIC);
+    add(Group::Actions, act(Act::Mini), "act:mini".to_owned(), crate::tr!("settings-mini-player"), "Ctrl + M", icon::PICTURE_IN_PICTURE);
     let jam = match (app.jam.active(), app.jam.is_host()) {
         (false, _) => crate::tr!("jam-start"),
         (true, true) => crate::tr!("jam-end"),
         (true, false) => crate::tr!("jam-leave"),
     };
-    add(Group::Actions, act(Act::Jam), jam, "", icon::USERS);
-    add(Group::Actions, act(Act::Recognize), crate::tr!("recognize-song"), crate::tr!("recognize-experimental"), icon::HEADPHONES);
+    add(Group::Actions, act(Act::Jam), "act:jam".to_owned(), jam, "", icon::USERS);
+    add(Group::Actions, act(Act::Recognize), "act:recognize".to_owned(), crate::tr!("recognize-song"), crate::tr!("recognize-experimental"), icon::HEADPHONES);
     if app.logged_in {
-        add(Group::Actions, act(Act::NewPlaylist), crate::tr!("ui-new-playlist"), "", icon::LIST_PLUS);
+        add(Group::Actions, act(Act::NewPlaylist), "act:new-playlist".to_owned(), crate::tr!("ui-new-playlist"), "", icon::LIST_PLUS);
     }
     // The playlists' covers, as in the sidebar.
     for (e, c) in out.iter_mut().filter(|e| e.group == Group::Playlists).zip(lists) {
         e.cover = c.thumbs.clone();
     }
     out
+}
+
+/// A page's name in `palette_usage`: the same across runs, and languages.
+fn page_key(page: &Page) -> String {
+    match page {
+        Page::Home => "home".to_owned(),
+        Page::Explore => "explore".to_owned(),
+        Page::Mood(id) => format!("mood:{id}"),
+        Page::Library(tab) => format!("library:{tab:?}"),
+        Page::Search(q) => format!("search:{q}"),
+        Page::Album(id) => format!("album:{id}"),
+        Page::Playlist(id) => format!("playlist:{id}"),
+        Page::Artist(id) => format!("artist:{id}"),
+        Page::Settings => "settings".to_owned(),
+        Page::Transfer => "transfer".to_owned(),
+        Page::Jam => "jam".to_owned(),
+    }
+}
+
+/// A card's name in `palette_usage`.
+fn target_key(target: &Target) -> String {
+    match target {
+        Target::Playlist(id) => format!("playlist:{id}"),
+        Target::Album(id) => format!("album:{id}"),
+        Target::Artist(id) => format!("artist:{id}"),
+        Target::Song(track) => format!("song:{}", track.id),
+    }
 }
 
 /// How well `query` matches `text`, ignoring case: each of its words has its letters in
@@ -256,14 +325,13 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
 }
 
 /// The entries that match `query`, best first and kept together by group, the groups in
-/// the order of their best entries. Commands run lately rank higher.
-fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
+/// the order of their best entries. What's been run from it lately, and how often, ranks higher.
+fn rank(entries: Vec<Entry>, query: &str, usage: &Usage) -> Vec<Entry> {
     let mut scored: Vec<(i32, Entry)> = entries
         .into_iter()
         .filter_map(|e| {
             let score = fuzzy_score(query, &format!("{} {}", e.label, e.detail))?;
-            let lately = recent.iter().position(|c| *c == e.cmd).map_or(0, |i| 2 * (RECENT - i) as i32);
-            Some((score + lately, e))
+            Some((score + usage.score(&e.key), e))
         })
         .collect();
     // Stable: a tie keeps the order they're listed in.
@@ -279,12 +347,12 @@ fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
 }
 
 /// What it lists for `query`, with searching for it last.
-fn results(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
-    let mut list = rank(entries, query, recent);
+fn results(entries: Vec<Entry>, query: &str, usage: &Usage) -> Vec<Entry> {
+    let mut list = rank(entries, query, usage);
     let query = query.trim();
     if !query.is_empty() {
         let label = tr!("palette-search-for", query = query);
-        list.push(Entry { cmd: Command::Search(query.to_owned()), group: Group::Search, label, detail: "", glyph: icon::SEARCH, cover: Vec::new() });
+        list.push(Entry { key: String::new(), cmd: Command::Search(query.to_owned()), group: Group::Search, label, detail: "", glyph: icon::SEARCH, cover: Vec::new() });
     }
     list
 }
@@ -327,7 +395,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             p.selected = 0;
         }
         // Ranked after the text box takes this frame's typing: Enter runs what's shown.
-        let list = results(all, &p.query, &p.recent);
+        let list = results(all, &p.query, &p.usage);
         let n = list.len();
         p.selected = p.selected.min(n.saturating_sub(1));
         if n > 0 && down {
@@ -397,9 +465,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     let p = &mut app.palette;
     p.open = false;
     if !matches!(entry.cmd, Command::Search(_)) {
-        p.recent.retain(|c| *c != entry.cmd);
-        p.recent.insert(0, entry.cmd.clone());
-        p.recent.truncate(RECENT);
+        p.usage.record(&entry.key);
     }
     run_command(app, ctx, entry.cmd);
     ctx.request_repaint();
@@ -510,7 +576,11 @@ mod tests {
     use super::*;
 
     fn entry(group: Group, label: &str) -> Entry {
-        Entry { cmd: Command::Search(label.to_owned()), group, label: label.to_owned(), detail: "", glyph: icon::PLAY, cover: Vec::new() }
+        Entry { key: String::new(), cmd: Command::Search(label.to_owned()), group, label: label.to_owned(), detail: "", glyph: icon::PLAY, cover: Vec::new() }
+    }
+
+    fn keyed(group: Group, label: &str, key: &str) -> Entry {
+        Entry { key: key.to_owned(), ..entry(group, label) }
     }
 
     fn labels(list: &[Entry]) -> Vec<&str> {
@@ -568,21 +638,58 @@ mod tests {
     #[test]
     fn groups_go_by_their_best_match() {
         let list = vec![entry(Group::Pages, "Library › Liked songs"), entry(Group::Settings, "Lyrics"), entry(Group::Actions, "Like this song"), entry(Group::Pages, "Home")];
-        assert_eq!(labels(&rank(list, "like", &[])), ["Like this song", "Library › Liked songs"]);
+        assert_eq!(labels(&rank(list, "like", &Usage::default())), ["Like this song", "Library › Liked songs"]);
     }
 
     #[test]
     fn ties_keep_the_listed_order() {
         let list = vec![entry(Group::Pages, "Home"), entry(Group::Pages, "Explore"), entry(Group::Actions, "Play"), entry(Group::Pages, "Settings")];
-        assert_eq!(labels(&rank(list, "", &[])), ["Home", "Explore", "Settings", "Play"]);
+        assert_eq!(labels(&rank(list, "", &Usage::default())), ["Home", "Explore", "Settings", "Play"]);
     }
 
     #[test]
     fn recent_ones_rank_higher() {
-        let list = || vec![entry(Group::Pages, "Home"), entry(Group::Pages, "Explore"), entry(Group::Actions, "Play"), entry(Group::Actions, "Pause")];
-        let recent = [Command::Search("Pause".into()), Command::Search("Explore".into())];
-        assert_eq!(labels(&rank(list(), "", &recent)), ["Pause", "Play", "Explore", "Home"]);
+        let list = || vec![keyed(Group::Pages, "Home", "h"), keyed(Group::Pages, "Explore", "e"), keyed(Group::Actions, "Play", "p"), keyed(Group::Actions, "Pause", "s")];
+        let mut usage = Usage::default();
+        // Most recent last written: Pause ran after Explore.
+        usage.record("e");
+        usage.record("s");
+        assert_eq!(labels(&rank(list(), "", &usage)), ["Pause", "Play", "Explore", "Home"]);
         // A better match still beats one run lately.
-        assert_eq!(labels(&rank(list(), "pla", &recent))[0], "Play");
+        assert_eq!(labels(&rank(list(), "pla", &usage))[0], "Play");
+    }
+
+    #[test]
+    fn what_ran_before_survives_a_restart() {
+        let mut usage = Usage::default();
+        usage.record("page:home");
+        usage.record("page:home");
+        usage.record("act:play");
+        let kept: Usage = serde_json::from_str(&serde_json::to_string(&usage).unwrap()).unwrap();
+        assert_eq!(kept.count("page:home"), 2);
+        assert!(kept.score("page:home") > kept.score("act:play"), "run twice over run once");
+    }
+
+    #[test]
+    fn one_run_over_and_over_beats_one_run_lately() {
+        let mut usage = Usage::default();
+        for _ in 0..5 {
+            usage.record("act:pause");
+        }
+        usage.record("act:play");
+        assert!(usage.score("act:pause") > usage.score("act:play"), "five times over once");
+        // And only what it keeps counts, so the file stays small.
+        for i in 0..Usage::KEPT * 2 {
+            usage.record(&format!("act:{i}"));
+        }
+        assert_eq!(usage.used.len(), Usage::KEPT);
+    }
+
+    #[test]
+    fn only_what_it_can_name_is_kept() {
+        // A search isn't a command to offer again: nothing to remember it by.
+        let mut usage = Usage::default();
+        usage.record("");
+        assert!(usage.used.is_empty());
     }
 }

@@ -2341,6 +2341,10 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
+    if cards.is_some_and(|r| ui.rect_contains_pointer(r)) {
+        // A two-finger swipe across the shelf scrolls it, rather than going back a page.
+        super::trackpad::sideways_here(ui.ctx());
+    }
     if let Some(rect) = cards {
         let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
         match shelf_drag(ui, &resp, sid.with("axis")) {

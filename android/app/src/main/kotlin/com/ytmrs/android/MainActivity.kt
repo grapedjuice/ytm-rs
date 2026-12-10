@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -37,6 +38,7 @@ import com.ytmrs.android.auth.WebViewLoginActivity
 import com.ytmrs.android.ui.DeviceFormFactor
 import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.car.CarBoxApp
+import com.ytmrs.android.ui.components.YtmFullscreenVideoOverlay
 import com.ytmrs.android.ui.phone.PhoneApp
 import com.ytmrs.android.ui.rememberDeviceDisplayProfile
 import com.ytmrs.android.ui.theme.KawarpBackdrop
@@ -78,8 +80,14 @@ class MainActivity : ComponentActivity() {
                 label = "ytm_accent",
             )
 
+            LaunchedEffect(playback.isShowingVideo, ui.videoFullscreen) {
+                if (!playback.isShowingVideo && ui.videoFullscreen) {
+                    viewModel.setVideoFullscreen(false)
+                }
+            }
+
             BackHandler(
-                enabled = ui.nowPlayingOpen || ui.canGoBack || ui.actionTrack != null,
+                enabled = ui.videoFullscreen || ui.nowPlayingOpen || ui.canGoBack || ui.actionTrack != null,
             ) {
                 viewModel.popBack()
             }
@@ -124,6 +132,15 @@ class MainActivity : ComponentActivity() {
                             playback = playback,
                             accent = accent,
                             onRequestWebViewSignIn = launchWebViewSignIn,
+                        )
+                    }
+
+                    if (ui.videoFullscreen && playback.isShowingVideo && profile.formFactor != DeviceFormFactor.Tv) {
+                        YtmFullscreenVideoOverlay(
+                            vm = viewModel,
+                            playback = playback,
+                            accent = accent,
+                            onDismiss = { viewModel.setVideoFullscreen(false) },
                         )
                     }
 

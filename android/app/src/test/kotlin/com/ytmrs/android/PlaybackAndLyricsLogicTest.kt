@@ -19,6 +19,7 @@ import com.ytmrs.android.ui.components.computeContainedVideoSize
 import com.ytmrs.android.ui.components.computeLyricScrollOffset
 import com.ytmrs.android.ui.components.findActiveLineIndex
 import com.ytmrs.android.ui.components.sanitizeVideoAspectRatio
+import com.ytmrs.android.ui.components.shouldStackFullscreenTopHud
 import com.ytmrs.android.ui.mergeSearchSuggestions
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -290,5 +291,15 @@ class PlaybackAndLyricsLogicTest {
         assertEquals(16f / 9f, sanitizeVideoAspectRatio(Float.NaN), 0.001f)
         assertEquals(16f / 9f, sanitizeVideoAspectRatio(0f), 0.001f)
         assertEquals(16f / 9f, sanitizeVideoAspectRatio(-1f), 0.001f)
+    }
+
+    @Test
+    fun shouldStackFullscreenTopHud_stacksOnCompactWidthsOnly() {
+        assertTrue(shouldStackFullscreenTopHud(360f))
+        assertTrue(shouldStackFullscreenTopHud(412f))
+        assertTrue(shouldStackFullscreenTopHud(599f))
+        assertFalse(shouldStackFullscreenTopHud(600f))
+        assertFalse(shouldStackFullscreenTopHud(800f))
+        assertFalse(shouldStackFullscreenTopHud(1280f))
     }
 }

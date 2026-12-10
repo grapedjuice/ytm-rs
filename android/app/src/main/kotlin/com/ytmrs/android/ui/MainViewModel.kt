@@ -44,6 +44,7 @@ sealed interface AppRoute {
 data class UiState(
     val routeStack: List<AppRoute> = listOf(AppRoute.Home),
     val nowPlayingOpen: Boolean = false,
+    val videoFullscreen: Boolean = false,
     val queueDrawerOpen: Boolean = false,
     val homeFeed: FfiHomeFeed? = null,
     val homeLoading: Boolean = true,
@@ -115,6 +116,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 routeStack = listOf(route),
                 nowPlayingOpen = false,
+                videoFullscreen = false,
             )
         }
         when (route) {
@@ -130,6 +132,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             state.copy(
                 routeStack = state.routeStack + route,
                 nowPlayingOpen = false,
+                videoFullscreen = false,
             )
         }
         when (route) {
@@ -144,6 +147,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun popBack(): Boolean {
         val cur = _ui.value
+        if (cur.videoFullscreen) {
+            setVideoFullscreen(false)
+            return true
+        }
         if (cur.nowPlayingOpen) {
             setNowPlayingOpen(false)
             return true
@@ -160,7 +167,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun setNowPlayingOpen(open: Boolean) {
-        _ui.update { it.copy(nowPlayingOpen = open) }
+        _ui.update {
+            it.copy(
+                nowPlayingOpen = open,
+                videoFullscreen = if (open) it.videoFullscreen else false,
+            )
+        }
+    }
+
+    fun setVideoFullscreen(open: Boolean) {
+        _ui.update { it.copy(videoFullscreen = open) }
     }
 
     fun toggleQueueDrawer() {

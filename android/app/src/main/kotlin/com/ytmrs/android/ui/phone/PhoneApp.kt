@@ -87,7 +87,6 @@ import com.ytmrs.android.ui.UiState
 import com.ytmrs.android.ui.components.KaraokeLyricsView
 import com.ytmrs.android.ui.components.KeepScreenOnEffect
 import com.ytmrs.android.ui.components.ScopedKaraokeLyricsView
-import com.ytmrs.android.ui.components.YtmFullscreenVideoDialog
 import com.ytmrs.android.ui.components.YtmSourceTogglePill
 import com.ytmrs.android.ui.components.YtmTrackActionSheet
 import com.ytmrs.android.ui.components.YtmVideoQualityDialog
@@ -235,6 +234,8 @@ fun PhoneApp(
                 vm = vm,
                 playback = playback,
                 accent = accent,
+                videoFullscreen = ui.videoFullscreen,
+                onEnterVideoFullscreen = { vm.setVideoFullscreen(true) },
                 onDismiss = { vm.setNowPlayingOpen(false) },
             )
         }
@@ -439,13 +440,14 @@ private fun PhoneNowPlayingSheet(
     vm: MainViewModel,
     playback: PlaybackState,
     accent: Color,
+    videoFullscreen: Boolean,
+    onEnterVideoFullscreen: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     val track = playback.currentTrack ?: return
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val coroutineScope = rememberCoroutineScope()
     var dragDown by remember { mutableFloatStateOf(0f) }
-    var videoFullscreen by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
 
     KeepScreenOnEffect(enabled = playback.isShowingVideo)
@@ -550,7 +552,7 @@ private fun PhoneNowPlayingSheet(
                                         useSurfaceView = false,
                                         qualityLabel = formatVideoQualityLabel(playback.preferredVideoQuality, playback.currentVideoHeight),
                                         onClickQuality = { showQualityDialog = true },
-                                        onToggleFullscreen = { videoFullscreen = true },
+                                        onToggleFullscreen = onEnterVideoFullscreen,
                                         modifier = Modifier.fillMaxSize(),
                                     )
                                 } else {
@@ -746,15 +748,6 @@ private fun PhoneNowPlayingSheet(
                 }
             }
         }
-    }
-
-    if (videoFullscreen && playback.isShowingVideo) {
-        YtmFullscreenVideoDialog(
-            vm = vm,
-            playback = playback,
-            accent = accent,
-            onDismiss = { videoFullscreen = false },
-        )
     }
 
     if (showQualityDialog) {

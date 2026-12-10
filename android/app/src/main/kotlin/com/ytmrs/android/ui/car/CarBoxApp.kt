@@ -85,7 +85,6 @@ import com.ytmrs.android.ui.UiState
 import com.ytmrs.android.ui.components.KaraokeLyricsView
 import com.ytmrs.android.ui.components.KeepScreenOnEffect
 import com.ytmrs.android.ui.components.ScopedKaraokeLyricsView
-import com.ytmrs.android.ui.components.YtmFullscreenVideoDialog
 import com.ytmrs.android.ui.components.YtmSearchPill
 import com.ytmrs.android.ui.components.YtmSourceTogglePill
 import com.ytmrs.android.ui.components.YtmTrackActionSheet
@@ -307,6 +306,8 @@ fun CarBoxApp(
                         playback = playback,
                         accent = accent,
                         isUltraWideShort = profile.isUltraWideShort,
+                        videoFullscreen = ui.videoFullscreen,
+                        onEnterVideoFullscreen = { vm.setVideoFullscreen(true) },
                         onClose = { vm.setNowPlayingOpen(false) },
                     )
                 }
@@ -512,11 +513,12 @@ private fun CarNowPlayingOverlay(
     playback: PlaybackState,
     accent: Color,
     isUltraWideShort: Boolean,
+    videoFullscreen: Boolean,
+    onEnterVideoFullscreen: () -> Unit,
     onClose: () -> Unit,
 ) {
     val track = playback.currentTrack ?: return
     var rightTab by remember { mutableIntStateOf(0) } // 0 = Lyrics, 1 = Up Next
-    var videoFullscreen by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
 
     KeepScreenOnEffect(enabled = playback.isShowingVideo)
@@ -562,7 +564,7 @@ private fun CarNowPlayingOverlay(
                             useSurfaceView = false,
                             qualityLabel = formatVideoQualityLabel(playback.preferredVideoQuality, playback.currentVideoHeight),
                             onClickQuality = { showQualityDialog = true },
-                            onToggleFullscreen = { videoFullscreen = true },
+                            onToggleFullscreen = onEnterVideoFullscreen,
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
@@ -726,15 +728,6 @@ private fun CarNowPlayingOverlay(
                 }
             }
         }
-    }
-
-    if (videoFullscreen && playback.isShowingVideo) {
-        YtmFullscreenVideoDialog(
-            vm = vm,
-            playback = playback,
-            accent = accent,
-            onDismiss = { videoFullscreen = false },
-        )
     }
 
     if (showQualityDialog) {

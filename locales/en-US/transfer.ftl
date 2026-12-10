@@ -20,7 +20,14 @@ transfer-start = Start transfer
 transfer-sign-in-liked = Sign in to Spotify to copy your Liked Songs.
 transfer-estimate = Search time for { $count } tracks: about { $time }. You can keep listening.
 transfer-listen-while-running = You can keep listening while it runs.
-transfer-pick-playlist = Pick a playlist to copy.
+transfer-pick-playlist = Select playlists to copy, or paste a Spotify playlist link.
+transfer-start-batch = Start { $count } transfers
+transfer-batch-destination = Each playlist gets a separate private playlist. Spotify Liked Songs goes to YouTube Music Liked Music.
+transfer-batch-sequence = Transfers run one at a time and pause when a match needs review.
+transfer-batch-pending = { $count ->
+    [one] 1 transfer queued
+   *[other] { $count } transfers queued
+    }
 transfer-playlist = Playlist
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Liked Songs
@@ -36,6 +43,10 @@ transfer-credential-storage-system = The sign-in is saved in the system's keyrin
 transfer-checking-sign-in = Checking your sign-in…
 transfer-private-sign-in = Needed for Liked Songs and private playlists. Public playlists work without it.
 transfer-sign-in-spotify = Sign in to Spotify
+transfer-sp-dc-desc = Paste the sp_dc cookie from open.spotify.com in your browser.
+transfer-paste-sp-dc = Paste sp_dc cookie
+transfer-sp-dc-instructions = Open open.spotify.com in your browser and open the developer tools (F12, or ⌥⌘I on a Mac). Under Application (Storage in Firefox) › Cookies, copy the sp_dc value.
+transfer-sp-dc-hint = sp_dc cookie value
 transfer-dest-liked = Add to your Liked Music
 transfer-dest-liked-desc = Likes each song on YouTube Music, in Spotify's order. Songs you already like stay as they are.
 transfer-dest-new = Make a new playlist
@@ -83,6 +94,7 @@ transfer-back = Back to transfer
 transfer-another = Transfer another
 transfer-open-liked = Open Liked Music
 transfer-open-playlist = Open playlist
+transfer-open-playlist-part = Open part { $part }
 transfer-liked = Liked
 transfer-added = Added
 transfer-already-liked = Already liked
@@ -120,6 +132,7 @@ transfer-pick-youtube-match = Pick the right one on YouTube Music
 transfer-choosing-for = Choosing a match for
 transfer-views = Views: { $count }
 transfer-complete = Transfer complete
+transfer-batch-complete = Batch transfer complete
 transfer-finished-time = finished in { $time }
 transfer-not-added = Not added
 transfer-sidebar-status = Spotify transfer: { $status }

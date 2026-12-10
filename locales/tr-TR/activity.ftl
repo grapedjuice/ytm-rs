@@ -4,6 +4,8 @@ status-link-copied = Bağlantı kopyalandı
 status-starting-playback = Oynatma başlatılıyor…
 status-playing-next = Sıradaki oynatılıyor
 status-added-queue = Sıraya eklendi
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Müzik çalınıyor
 status-removed-queue = Sıradan kaldırıldı
 status-cleared-queue = Sıra temizlendi
 status-removed-playlist = Oynatma listesinden kaldırıldı
@@ -26,6 +28,7 @@ status-uploading = Parçalar yükleniyor: { $count }…
 status-liking = Parçaları beğenmek: { $count }…
 status-downloading = “{ $title }” indiriliyor
 status-downloaded = İndirilen “{ $title }”
+status-deleted = “{ $title }” silindi
 status-playlist-loading = Bu oynatma listesi hâlâ yükleniyor. Birazdan tekrar deneyin.
 status-playlist-reload = YouTube Music bu şarkıların çalma listesinin neresinde olduğunu söylemedi. Yeniden yükleyin ve tekrar deneyin.
 status-queue-changed = O zamandan beri sıra değişti, dolayısıyla bu işlem geri alınamaz

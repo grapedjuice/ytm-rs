@@ -178,6 +178,18 @@ pub fn http() -> reqwest::Client {
     HTTP.write().unwrap().get_or_insert_with(|| build_for(CIRCUIT.load(std::sync::atomic::Ordering::Relaxed))).clone()
 }
 
+/// How long finding and reaching YouTube's servers may take, proxy or not. On a slow
+/// line the first contact alone takes about 5 s, the name lookup included (#777).
+pub const CONNECT: Duration = Duration::from_secs(15);
+
+/// How long the client for YouTube Music waits.
+fn waits(b: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    b.connect_timeout(CONNECT)
+        .pool_idle_timeout(Duration::from_secs(30))
+        // A server that stops sending mid-response; streams have their own, tighter check.
+        .read_timeout(Duration::from_secs(30))
+}
+
 fn build_for(n: u32) -> reqwest::Client {
     let b = match (n, active().resolve()) {
         (1.., Some(mut p)) => {
@@ -187,10 +199,7 @@ fn build_for(n: u32) -> reqwest::Client {
         }
         _ => apply(reqwest::Client::builder()),
     };
-    b.connect_timeout(Duration::from_secs(if active().resolve().is_some() { 15 } else { 5 }))
-        .pool_idle_timeout(Duration::from_secs(30))
-        // A server that stops sending mid-response; streams have their own, tighter check.
-        .read_timeout(Duration::from_secs(30))
+    waits(b)
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36")
         .build()
         .unwrap_or_default()
@@ -557,7 +566,8 @@ pub async fn test(s: &Setting) -> anyhow::Result<Duration> {
     if let Setting::Custom(u) = s {
         parse(u)?;
     }
-    let http = apply_with(reqwest::Client::builder().connect_timeout(Duration::from_secs(8)).timeout(Duration::from_secs(12)), s).build()?;
+    // As long as the app itself would wait, so a slow line that works isn't failed here.
+    let http = apply_with(reqwest::Client::builder().connect_timeout(CONNECT).timeout(CONNECT + Duration::from_secs(5)), s).build()?;
     let t0 = Instant::now();
     if let Err(e) = http.get("https://music.youtube.com/generate_204").send().await.and_then(|r| r.error_for_status()) {
         anyhow::bail!(plain(e.without_url(), s.resolve().as_ref()));
@@ -598,6 +608,25 @@ fn plain(e: reqwest::Error, proxy: Option<&url::Url>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A line where finding YouTube's servers takes 6 s (#777): the client waits for it
+    /// rather than give up on the first contact. Time is paused, so the wait is instant.
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_first_contact_is_waited_for() {
+        struct Slow;
+        impl reqwest::dns::Resolve for Slow {
+            fn resolve(&self, _: reqwest::dns::Name) -> reqwest::dns::Resolving {
+                Box::pin(async {
+                    tokio::time::sleep(Duration::from_secs(6)).await;
+                    Err("looked up".into())
+                })
+            }
+        }
+        let http = waits(reqwest::Client::builder().no_proxy().dns_resolver(std::sync::Arc::new(Slow))).build().unwrap();
+        let e = http.get("http://music.youtube.test/").send().await.unwrap_err();
+        let chain = format!("{:?}", anyhow::Error::new(e));
+        assert!(chain.contains("looked up"), "{chain}");
+    }
 
     #[test]
     fn parses_proxy_addresses() {

@@ -4,6 +4,8 @@ status-link-copied = 链接已复制
 status-starting-playback = 开始播放...
 status-playing-next = 下一个播放
 status-added-queue = 已添加到队列
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = 正在播放音乐
 status-removed-queue = 已从队列中删除
 status-cleared-queue = 队列已清除
 status-removed-playlist = 已从播放列表中删除
@@ -25,6 +27,7 @@ status-uploading = 上传曲目：{ $count }…
 status-liking = 喜欢的曲目：{ $count }…
 status-downloading = 正在下载“{ $title }”
 status-downloaded = 已下载“{ $title }”
+status-deleted = 已删除“{ $title }”
 status-playlist-loading = 该播放列表仍在加载中。稍后再试一次。
 status-playlist-reload = YouTube Music 没有说明这些歌曲在播放列表中的位置。重新加载并重试。
 status-queue-changed = 队列自此发生更改，因此无法撤消

@@ -380,10 +380,6 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick) -> RoomState {
 }
 
 fn host_send(app: &mut App) {
-    // A song still loading has no real position yet: send once it plays.
-    if app.buffering {
-        return;
-    }
     let (range, tick, sig) = host_tick(app);
     let now = Instant::now();
     if app.jam.conn.is_none() {
@@ -408,6 +404,10 @@ fn host_send(app: &mut App) {
         s.sent_sig = sig;
         s.sent_from = app.queue.index.unwrap_or(0).saturating_sub(BEFORE);
         s.sent = Some((tick, now));
+        return;
+    }
+    // A song still loading has no real position yet: send once it plays.
+    if app.buffering {
         return;
     }
     let Some((sent, at)) = &s.sent else { return };
@@ -460,7 +460,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             // After the current song and the other songs people added, ahead of autoplay. In
             // By listener at the end, after their other songs, for the turns to place it.
             let mut at = if app.jam.order == Order::ByListener { app.queue.entries.len() } else { i + 1 };
-            while app.queue.entries.get(at).is_some_and(|e| e.jam.as_ref().is_some_and(|j| j.by.is_some())) {
+            while app.queue.entries.get(at).is_some_and(|e| e.jam.is_some()) {
                 at += 1;
             }
             app.queue.insert_at(at, entry);
@@ -505,6 +505,21 @@ pub fn host_entry(app: &mut App, track: Track, next: bool) -> Entry {
     Entry::new(track, Some(jam))
 }
 
+/// Host: the songs people queued, the host too, that haven't played yet, for `requeue`.
+pub fn to_come(app: &App) -> Vec<Entry> {
+    if app.jam.is_host() { app.queue.jam_to_come() } else { Vec::new() }
+}
+
+/// Host: a list played in the queue's place goes on after the songs people had queued,
+/// which stay next, as they do for a song clicked (#774).
+pub fn requeue(app: &mut App, queued: Vec<Entry>) {
+    if queued.is_empty() {
+        return;
+    }
+    app.queue.add_many(queued, true);
+    reorder(app);
+}
+
 /// Host: keep the queue in `order` from now on. As added keeps the order it has. By
 /// listener turns the player's Shuffle off (keeping the order), which would reshuffle
 /// the playlist's next pages and, turned off, put back the order from before.
@@ -520,6 +535,8 @@ pub fn set_order(app: &mut App, order: Order) {
 /// By listener. New songs then go in as added (By listener would only put its turns back).
 pub fn shuffle_once(app: &mut App) {
     let from = app.queue.index.map_or(0, |i| i + 1).min(app.queue.entries.len());
+    // The songs to come come back in another order: nothing stays picked.
+    app.queue.sel.clear();
     let (done, rest) = app.queue.entries.split_at_mut(from);
     super::shuffle(rest, done, |e| &e.track);
     app.queue.clear_shuffle();
@@ -549,6 +566,8 @@ pub fn reorder(app: &mut App) {
     if order.iter().enumerate().all(|(i, &j)| i == j) {
         return;
     }
+    // The songs to come come back in turns: nothing stays picked.
+    q.sel.clear();
     let mut rest: Vec<Option<_>> = q.entries.drain(from..).map(Some).collect();
     q.entries.extend(order.into_iter().filter_map(|j| rest[j].take()));
     app.prefetch_next();
@@ -655,6 +674,8 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.fill = None;
     // The host's queue, in the host's order.
     app.queue.clear_shuffle();
+    // The host's rows replace the guest's: nothing of theirs stays picked.
+    app.queue.sel.clear();
     app.play_pending = None;
     app.queue_pending.clear();
     if state.queue.is_empty() {

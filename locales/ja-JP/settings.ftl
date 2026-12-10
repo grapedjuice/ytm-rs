@@ -15,10 +15,24 @@ settings-account = アカウント
 settings-general = 一般
 settings-keyboard-shortcuts = キーボード ショートカット
 settings-about = アプリについて
+settings-content-and-ratings = コンテンツとレーティング
+settings-advanced = 詳細設定
+# The headings the categories are grouped under, down the side.
+settings-group-listening = リスニング
+settings-group-look = 外観
+settings-group-accounts = アカウント
+settings-group-app = アプリ
+# Above the settings a search finds, where a category's name goes otherwise.
+settings-search-results = 検索結果
+# Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
+settings-content = コンテンツ
+settings-colours = カラー
 settings-no-match = 「{ $query }」に一致する設定はありません
 settings-title = 設定
 settings-search-box = 設定を検索
 settings-clear = クリア
+# A button above the settings, there while one changed here waits for the next start.
+settings-restart-to-apply = 再起動して適用
 
 ## Account
 
@@ -40,6 +54,10 @@ settings-switching = 切り替え中…
 
 settings-autoplay = 自動再生
 settings-autoplay-desc = 再生キューが終わったら、似た曲を続けて再生します。
+settings-pick-up-queue = 他のデバイスのキューを引き継ぐ
+settings-pick-up-queue-desc = ここで何も再生していないとき、スマートフォンや他の場所で最後に再生していたキューを一時停止の状態で取り込みます。Premium が必要です。
+settings-resume-on-open = アプリを開いたときに再生を再開
+settings-resume-on-open-desc = 最後に再生していた曲を続きから再生します。サインイン時にアプリが通知領域で起動した場合も同様です。
 settings-smart-shuffle = スマートシャッフル
 settings-smart-shuffle-desc = シャッフル中は、再生中の曲に近い曲を3曲ごとに1曲混ぜます。シャッフルを切ると、それらは外れます。
 settings-gapless-playback = ギャップレス再生
@@ -51,6 +69,8 @@ settings-crossfade-when-skipping = スキップ時にクロスフェード
 settings-crossfade-when-skipping-desc = 次の曲へのスキップにもクロスフェードを使います。前の曲に戻るときや曲を選ぶときはすぐに切り替わります。
 settings-skip-silence = 末尾の無音をスキップ
 settings-skip-silence-desc = 曲の後半で数秒静かになると、次の曲へ進みます。長い無音の終わりと、そのあとの隠しトラックを飛ばします。
+settings-keep-screen-on = 音楽の再生中は画面をオンに保つ
+settings-keep-screen-on-desc = 曲の再生中、ミュージックビデオと同様に画面をオンに保つようシステムに要求します。いずれの場合も、再生中はコンピューターのスリープを防止します。
 settings-hide-explicit-songs = 露骨な表現を含む曲を非表示
 settings-hide-explicit-songs-desc = E マークの付いた曲を一覧、検索、再生キュー、自動再生から除外します。再生中の曲は最後まで流れます。
 settings-show-podcasts = ポッドキャストを表示
@@ -95,6 +115,8 @@ settings-output-device-desc-system = 音楽の出力先です。このパソコ�
 settings-this-computer = このパソコン
 settings-on-your-network = ネットワーク上
 settings-playing-on = { $name } で再生中
+# The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
+settings-play-on-picked = 再生先: { $name }
 settings-connecting-to = { $name } に接続しています…
 settings-couldnt-play-on = { $name } では再生できませんでした: このパソコンで再生しています
 settings-windows-default = Windows の既定
@@ -103,6 +125,11 @@ settings-not-connected = { $name }（未接続）
 settings-normalization-off-desc = 曲を元の音量で再生します。「ノーマル」で音量をそろえ、「静か」でさらに低い音量にそろえます。
 settings-normalization-normal-desc = 曲の音量をそろえます。YouTube Music と同様に大きな音は抑え、小さな音は最大 6 dB 上げます。
 settings-normalization-quiet-desc = 曲の音量を低いレベルでそろえます。大きな音をさらに抑えるので、小さな音を上げる必要がほとんどありません。
+# After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
+settings-normalization-song-no-figure = この曲: YouTube からラウドネス値が取得できないため、そのまま再生します。
+settings-normalization-song-level = この曲: すでに目標レベルです。
+settings-normalization-song-up = この曲: { $db } dB 上げました。
+settings-normalization-song-down = この曲: { $db } dB 下げました。
 settings-headphone-crossfeed = ヘッドホンのクロスフィード
 settings-headphone-crossfeed-desc = 正面にスピーカーがあるときのように、反対側の低音を少し混ぜます。左右どちらかに偏った曲をヘッドホンで聴きやすくします。
 settings-mono-audio = モノラル音声
@@ -118,19 +145,38 @@ settings-equalizer-desc = 低音から高音まで音質を調整します。効
 settings-preset = プリセット
 settings-custom = カスタム
 settings-equalizer-preset = イコライザーのプリセット
+# The equalizer's presets.
+settings-eq-flat = フラット
+settings-eq-bass-boost = 低音ブースト
+settings-eq-treble-boost = 高音ブースト
+settings-eq-vocal = ボーカル
+settings-eq-rock = ロック
+settings-eq-pop = ポップ
+settings-eq-electronic = エレクトロニック
+settings-eq-acoustic = アコースティック
+settings-eq-classical = クラシック
+settings-eq-late-night = レイトナイト
 # Not shown: words a search in Settings finds the equalizer by.
 settings-equalizer-search-words = イコライザー バンド 低音 中音 高音 周波数
 settings-prevent-clipping = クリッピングを防ぐ
 settings-prevent-clipping-desc = ブースト量に応じて全体の音量を下げ、大きな音の歪みを抑えます。
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = 再生速度
-settings-playback-speed-desc = 曲の再生速度を変えます。プレーヤーバーからも操作できます。レコードのように、速くすると音程が上がり、遅くすると下がります。歌詞は同期したままです。ytm-rs の起動時に 1× に戻ります。
+settings-playback-speed = 速度とエフェクト
+settings-playback-speed-desc = 曲を速くまたは遅く、別のキーで、またはリバーブ付きで再生します。プレーヤーバーのボタンからも操作できます。歌詞は同期したままです。ytm-rs を起動するたびに通常に戻ります。
 settings-speed = 速度
 settings-keep-pitch = 音程を保つ
 settings-keep-pitch-desc = 高くも低くもならずに速く、または遅くします。オフだとレコードのように速さと一緒に音程が変わります。
+settings-transpose = トランスポーズ
+settings-transpose-desc = 速度を変えずに半音単位で高くまたは低くします。12 で 1 オクターブです。
+settings-reverb = リバーブ
+settings-reverb-desc = 部屋やホールで演奏しているような響きになります。聞こえるのはあなただけで、ダウンロードには含まれません。
+settings-reverb-room-size = 部屋の大きさ
+settings-reverb-room = 部屋
+settings-reverb-hall = ホール
+settings-reverb-big-hall = 大きなホール
 settings-playback-speed-jam-note = 一緒に聴くセッション中は通常の速度に戻り、全員が同じ曲を同じ速度で聴きます。
 
 ## Music videos
@@ -194,6 +240,7 @@ settings-earlier = 早く
 
 ## Lyrics sources
 
+settings-netease-source-desc = タイトル、アーティスト、長さから NetEase Cloud Music で曲を検索します。中国語の曲に強く、中国語訳やローマ字表記があることも多いです。
 settings-lyrics-sources = 歌詞の配信元
 settings-lyrics-sources-note = 上から順に配信元を確認します。使わない配信元はオフにできます。曲ごとに選ぶには、歌詞の下のツールバーを使います。
 settings-lower = 下へ
@@ -214,6 +261,8 @@ settings-accent-coloured-controls = コントロールにアクセント カラ�
 settings-accent-coloured-controls-desc = 再生ボタンと音量スライダーを、進行バーと同じアクセント カラーで表示します。
 settings-always-show-seek-knob = シークバーのつまみを常に表示
 settings-always-show-seek-knob-desc = シークバーにつまみがあるテーマで、ポインターを合わせていなくてもつまみを表示します。
+settings-centered-search-bar = 検索バーを中央に配置
+settings-centered-search-bar-desc = 検索ボックスをナビゲーションボタンの横ではなく、上部バーの中央に配置します。
 settings-animated-background = アニメーション背景
 settings-animated-background-desc = 背景が動くテーマでは、アルバムカバーが後ろをゆっくり漂います。
 settings-background-speed = 背景の速さ
@@ -224,6 +273,10 @@ settings-background-brightness = 背景の明るさ
 settings-background-brightness-desc = 再生中の画面と各ページのうしろのジャケットを明るく、または暗くします。100% はテーマの明るさです。
 settings-brighter = 明るく
 settings-darker = 暗く
+settings-animation-speed = アニメーション速度
+settings-animation-speed-desc = ページ、メニュー、パネルの動きやフェードインの速さ。歌詞は曲に合わせて同期します。100% がテーマ本来の速度です。
+settings-smooth-scrolling = スムーズスクロール
+settings-smooth-scrolling-desc = マウスホイールの回転が滑らかにスクロールします。オフにすると 1 ノッチごとに即座にスクロールします。タッチパッドはどちらでも同じです。
 settings-flat-background = 単色の背景
 settings-flat-background-desc = ページと再生画面の背後を一色にする。ジャケットもグラデーションも出さない。
 settings-flat-background-colour = 背景色
@@ -280,6 +333,15 @@ settings-app-icon = アプリアイコン
 settings-preview = プレビュー
 settings-preview-desc = タスクバーと通知領域での表示です。
 settings-app-icon-named = アプリアイコン：{ $name }
+# The app icons' names. "YT Music" and "Fluent" stay as they are.
+settings-app-icon-classic = クラシック
+settings-app-icon-smile-ring = スマイルリング
+settings-app-icon-rust-gear = Rust ギア
+settings-app-icon-waveform = 波形
+settings-app-icon-record = レコード
+settings-app-icon-lit-line = ライトライン
+settings-app-icon-duet = デュエット
+settings-app-icon-warp = ワープ
 
 ## Connections
 
@@ -287,14 +349,31 @@ settings-stream-deck = Stream Deck
 settings-stream-deck-desc = この PC の Stream Deck プラグインから再生を操作できるようにします。
 settings-lastfm-connected = 再生履歴を { $name } のプロフィールに Scrobble しています。
 settings-lastfm-allow = ブラウザーで開いた Last.fm のページで ytm-rs を許可してください。
+# After "Last.fm: ", when signing in wasn't allowed on that page in time.
+settings-lastfm-not-allowed = Last.fm の承認が時間内に完了しませんでした
 settings-lastfm-desc = 再生履歴を Last.fm のプロフィールに Scrobble します。
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = この ytm-rs のビルドでは Last.fm を利用できません。
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm からサインアウトされました。スクロブルを続けるには、設定でもう一度接続してください。
 settings-disconnect = 接続を解除
 settings-connect = 接続
 settings-listenbrainz-connected = 再生履歴を { $name } のプロフィールに送信しています。
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = 再生履歴を { $server } 上の { $name } のプロフィールに送信しています。
 settings-listenbrainz-desc = 再生履歴を ListenBrainz のプロフィールに送信します。
 settings-user-token = ユーザー トークン
 settings-listenbrainz-token-hint = ListenBrainz のユーザー トークンを貼り付け
 settings-listenbrainz-token-link = listenbrainz.org でトークンを取得
+# After "ListenBrainz: ", when Connect is pressed.
+settings-listenbrainz-token-missing = 先にユーザートークンを貼り付けてください
+settings-listenbrainz-token-refused = ListenBrainz でそのトークンが拒否されました
+settings-listenbrainz-server = サーバー
+settings-listenbrainz-server-hint = ListenBrainz の場合は空のままにし、別サーバーの場合は API アドレスを貼り付けます
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = サーバーは https://music.example.com/apis/listenbrainz/1 のようなウェブアドレスにしてください
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = そのサーバーアドレスは ListenBrainz API のように応答しません
 
 ## Language
 
@@ -302,7 +381,6 @@ settings-listenbrainz-token-link = listenbrainz.org でトークンを取得
 settings-language-system = システム（{ $language }）
 settings-language = 言語
 settings-language-desc = アプリの表示言語です。曲名やアーティスト名、YouTube Musicのコンテンツは、下の曲情報の言語で表示されます。
-settings-restart-to-apply = 再起動して適用
 settings-language-restart-desc = 次回の起動時から選んだ言語に切り替わります。
 
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
@@ -322,6 +400,18 @@ settings-home = ホーム
 settings-close-to-tray-desc-linux = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンのメニューで表示、非表示、終了を選べます。システムのメディア コントロールで曲をクリックしても戻れます。Ctrl+Q で終了します。
 settings-close-to-tray-desc = 通知領域にアイコンを表示します。× を押すとウィンドウを隠し、再生は続きます。アイコンをクリックするとウィンドウが戻ります。右クリックで表示、非表示、終了を選べます。
 settings-close-to-tray = 閉じると通知領域に格納
+settings-autostart = サインイン時に開く
+settings-autostart-desc = コンピューターにサインインしたときにアプリを起動します。「トレイに格納」を選ぶと「トレイに閉じる」もオンになります。
+settings-autostart-off = オフ
+settings-autostart-window = ウィンドウで開く
+settings-autostart-minimized = 最小化
+settings-autostart-tray = トレイに格納
+settings-autostart-failed = 自動起動の設定を変更できませんでした: { $error }
+settings-tray-click-plays = トレイアイコンをクリックして再生または一時停止
+settings-tray-click-plays-desc = アイコンをクリックすると、ウィンドウを前面に出す代わりに少し遅れて再生または一時停止します。ダブルクリック、または再生中の曲がないときのクリックでウィンドウを前面に出します。
+# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
+settings-tray-no-gtk = トレイアイコンには GTK が必要ですが、起動できませんでした（{ $error }）。
+settings-tray-no-appindicator = トレイアイコンには AppIndicator ライブラリが必要ですがインストールされていません: Debian/Ubuntu では libayatana-appindicator3-1、Fedora では libayatana-appindicator-gtk3（Bazzite、Silverblue などのアトミック系では rpm-ostree install libayatana-appindicator-gtk3 を実行後に再起動）、Arch では libayatana-appindicator。
 settings-song-notifications-desc = ウィンドウが最小化されている、通知領域にある、またはほかのウィンドウの背後にあるとき、次の曲のタイトル、アーティスト、カバーを通知します。
 settings-song-notifications-unavailable = インストール版が必要です。Windows はスタート メニューにあるアプリの通知だけを表示します。
 settings-song-notifications = 曲の通知
@@ -333,6 +423,9 @@ settings-collapse-sidebar = サイドバーを折りたたむ
 settings-collapse-sidebar-desc = 狭いウィンドウ向けにサイドバーをアイコンだけにします。上部のメニュー ボタンでも切り替えられます。
 settings-draw-with = { $api } で描画
 settings-renderer-restart-desc = 次回の起動時から新しい描画方式を使います。
+settings-disable-rtss = RTSS オーバーレイを無効にする
+settings-disable-rtss-desc = このウィンドウの上に FPS やハードウェアのオーバーレイを表示しないよう RivaTuner Statistics Server に要求します。
+settings-rtss-restart-desc = RTSS オーバーレイの設定は次回の起動時から有効になります。
 
 ## Downloads
 
@@ -365,7 +458,7 @@ settings-network = ネットワーク
 settings-backup-stream = 曲が停止したときに代替ストリームを使用
 settings-backup-stream-desc = ログイン中にYouTubeがボット確認で曲を停止した場合（VPN使用時など）、動画付きのストリームで再生します。データ通信量が増えます。
 settings-local-network = ネットワーク上のスピーカーを探す
-settings-local-network-desc = ネットワーク上の AirPlay スピーカーを探し、そこで音楽を再生できるようにします。ファイアウォールが一度、アプリの通過を尋ねることがあります。
+settings-local-network-desc = ネットワーク上の AirPlay や Chromecast スピーカーを探して音楽を再生できるようにします。ファイアウォールが一度だけ許可を求める場合があります。
 settings-local-network-hint = ファイアウォールがアプリの通過を尋ねることがあります
 settings-airplay-searching = スピーカーを探しています…
 settings-speakers-searching-more = さらに探しています…
@@ -398,11 +491,25 @@ settings-test-connection = 接続をテスト
 settings-test = テスト
 settings-test-working = 接続できました。YouTube Music は { $ms } ミリ秒で応答しました。
 settings-test-failed = 接続できませんでした：{ $error }
+# Under the proxy address, when it isn't one.
+settings-proxy-not-an-address = http://127.0.0.1:8080 のようなプロキシアドレスではありません
+settings-proxy-scheme = http:// または socks5:// のアドレスを使用してください
+settings-proxy-no-host = アドレスにはホストが必要です
+settings-proxy-no-port = アドレスには :8080 のようなポートが必要です
+# After "Didn't connect: ", why the proxy didn't work. { $address } is its host and port.
+settings-proxy-not-answering = { $address } から応答がありません。プロキシは起動していますか？
+settings-proxy-timed-out = プロキシが時間内に応答しませんでした。
+settings-proxy-sign-in-refused = プロキシがユーザー名またはパスワードを受け入れませんでした。
+settings-proxy-not-found = そのプロキシのアドレスが見つかりませんでした。
 settings-proxy-restart-desc = 新しいプロキシ設定は次回の起動時から使われます。
 
 ## Storage
 
 settings-cache-cleared = キャッシュを削除し、{ $size } を解放しました。
+# How much the cache takes up, or a clear freed. { $size } is a number, such as 12 or 1.4.
+settings-size-mb = { $size } MB
+settings-size-gb = { $size } GB
+settings-size-under-mb = 1 MB 未満
 settings-storage = ストレージ
 settings-clearing = 削除中…
 settings-measuring = 計算中…
@@ -418,10 +525,13 @@ settings-ctrl = Ctrl
 settings-volume-up-down = 音量を上げる / 下げる
 settings-shortcut-seek = 曲を 5 秒戻す / 進める
 settings-shortcut-command-palette = コマンド パレット（ページ、設定、プレイリスト、操作）
+settings-shortcut-open-settings = 設定を開く
+settings-other-keyboard-shortcuts = その他のキーボード ショートカット
 settings-search = 検索
 settings-shortcut-find-in-list = 曲の一覧を検索
 settings-shift = Shift
 settings-lyrics-and-now-playing = 歌詞と再生中の画面
+settings-shortcut-queue = キューを表示 / 非表示
 settings-shortcut-full-screen = 歌詞または動画を全画面表示
 settings-shortcut-video-fill = 全画面の動画を拡大 / 画面内に収める
 settings-mini-player-on-off = ミニプレーヤーの切り替え
@@ -460,13 +570,22 @@ settings-download = ダウンロード
 settings-check-now = 今すぐ確認
 settings-another-copy = 別のインストール
 settings-another-copy-desc = ytm-rs は { $kind } からもインストールされています。削除コマンド：{ $cmd }
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
+settings-another-copy-deb = .deb パッケージ
+settings-another-copy-arch = Arch パッケージ
+settings-another-copy-rpm = .rpm パッケージ
 settings-whats-new = 新機能
 settings-whats-new-in = { $version } の新機能
 
 ## About
 
 settings-about-tagline = 高速なネイティブ YouTube Music クライアント。
-settings-about-lyrics-sources = Better Lyrics API：LRCLIB、QQ、KuGou、Better Lyrics TTML
+settings-copy = コピー
+settings-copy-version-tip = ダブルクリックでバージョンをコピー
+settings-version-copied = バージョンをコピーしました
+settings-log-files = ログファイル
+settings-log-files-desc = バグ報告に添付するための、今回の ytm-rs.log と前回の ytm-rs.prev.log。
+settings-about-lyrics-sources = Better Lyrics API: LRCLIB、QQ、KuGou、Better Lyrics TTML
 settings-about-themes-credit = Better Lyrics のテーマ ストアから移植。各カードに作者を記載しています。
 settings-background = 背景
 settings-about-background-credit = Kawarp の移植版、MIT © Better Lyrics

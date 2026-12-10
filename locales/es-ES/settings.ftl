@@ -15,10 +15,24 @@ settings-account = Cuenta
 settings-general = General
 settings-keyboard-shortcuts = Atajos de teclado
 settings-about = Acerca de
+settings-content-and-ratings = Contenido y clasificaciones
+settings-advanced = Avanzado
+# The headings the categories are grouped under, down the side.
+settings-group-listening = Escucha
+settings-group-look = Aspecto
+settings-group-accounts = Cuentas
+settings-group-app = Aplicación
+# Above the settings a search finds, where a category's name goes otherwise.
+settings-search-results = Resultados de búsqueda
+# Sections: what's shown (Content & ratings), and light or dark and the accent (Themes).
+settings-content = Contenido
+settings-colours = Colores
 settings-no-match = Ningún ajuste coincide con «{ $query }»
 settings-title = Ajustes
 settings-search-box = Buscar ajustes
 settings-clear = Borrar
+# A button above the settings, there while one changed here waits for the next start.
+settings-restart-to-apply = Reinicia para aplicar
 
 ## Account
 
@@ -40,6 +54,10 @@ settings-switching = Cambiando…
 
 settings-autoplay = Reproducción automática
 settings-autoplay-desc = Sigue reproduciendo canciones similares cuando la cola termina.
+settings-pick-up-queue = Recuperar la cola de otros dispositivos
+settings-pick-up-queue-desc = Cuando aquí no se reproduce nada, trae la cola que reproduciste por última vez en el teléfono o en otro sitio, en pausa. Requiere Premium.
+settings-resume-on-open = Reanudar la reproducción al abrir la aplicación
+settings-resume-on-open-desc = Reproduce la última canción desde donde la dejaste, también cuando la aplicación se inicia en la bandeja al iniciar sesión.
 settings-smart-shuffle = Aleatorio inteligente
 settings-smart-shuffle-desc = En aleatorio se intercalan canciones parecidas a la que suena, una cada tres. Vuelven a quitarse al desactivar el aleatorio.
 settings-gapless-playback = Reproducción sin pausas
@@ -51,6 +69,8 @@ settings-crossfade-when-skipping = Crossfade al saltar
 settings-crossfade-when-skipping-desc = También hace crossfade a la siguiente canción al saltar. Volver o elegir una canción sigue cambiando al instante.
 settings-skip-silence = Saltar el silencio del final
 settings-skip-silence-desc = Si una canción se queda en silencio unos segundos en su segunda mitad, pasa a la siguiente. Se salta finales largos en silencio y las pistas ocultas que van detrás.
+settings-keep-screen-on = Mantener la pantalla encendida mientras suena música
+settings-keep-screen-on-desc = Mientras suena una canción, la aplicación pide al sistema que mantenga la pantalla encendida, como con un vídeo musical. De todos modos, la música pide al equipo que no entre en suspensión.
 settings-hide-explicit-songs = Ocultar canciones explícitas
 settings-hide-explicit-songs-desc = Deja fuera de listas, búsqueda, cola y reproducción automática las canciones marcadas con E. Las que ya suenan terminan.
 settings-show-podcasts = Mostrar pódcasts
@@ -95,6 +115,8 @@ settings-output-device-desc-system = Dónde suena la música: los altavoces o lo
 settings-this-computer = Este equipo
 settings-on-your-network = En tu red
 settings-playing-on = Reproduciendo en { $name }
+# The player bar's "Play on" button, with speakers picked that aren't playing (not found yet, or let go of while nothing plays).
+settings-play-on-picked = Reproducir en: { $name }
 settings-connecting-to = Conectando con { $name }…
 settings-couldnt-play-on = No se pudo reproducir en { $name }: reproduciendo en este equipo
 settings-windows-default = Predeterminado de Windows
@@ -103,6 +125,11 @@ settings-not-connected = { $name } (no conectado)
 settings-normalization-off-desc = Las canciones suenan al volumen original. Normal las iguala, y Bajo las deja al mismo nivel, más bajo.
 settings-normalization-normal-desc = Las canciones suenan al mismo nivel: las altas bajan, como en YouTube Music, y las bajas suben hasta 6 dB.
 settings-normalization-quiet-desc = Las canciones suenan al mismo nivel, más bajo: las altas bajan más, para que las bajas casi nunca necesiten subir.
+# After the level's description, while a song plays: what normalization does to it. { $db } is a number of decibels, such as 3.2.
+settings-normalization-song-no-figure = Esta canción: sin dato de volumen de YouTube, así que se reproduce tal cual.
+settings-normalization-song-level = Esta canción: ya está en el nivel.
+settings-normalization-song-up = Esta canción: subida { $db } dB.
+settings-normalization-song-down = Esta canción: bajada { $db } dB.
 settings-headphone-crossfeed = Crossfeed de auriculares
 settings-headphone-crossfeed-desc = Deja que cada oído oiga un poco del grave del otro lado, como con altavoces delante, para que las canciones paneadas fuerte a un lado sean más cómodas con auriculares.
 settings-mono-audio = Audio mono
@@ -118,19 +145,38 @@ settings-equalizer-desc = Da forma al sonido desde el grave profundo hasta el ag
 settings-preset = Preajuste
 settings-custom = Personalizado
 settings-equalizer-preset = Preajuste del ecualizador
+# The equalizer's presets.
+settings-eq-flat = Plano
+settings-eq-bass-boost = Refuerzo de graves
+settings-eq-treble-boost = Refuerzo de agudos
+settings-eq-vocal = Vocal
+settings-eq-rock = Rock
+settings-eq-pop = Pop
+settings-eq-electronic = Electrónica
+settings-eq-acoustic = Acústica
+settings-eq-classical = Clásica
+settings-eq-late-night = Noche
 # Not shown: words a search in Settings finds the equalizer by.
 settings-equalizer-search-words = Ecualizador bandas graves medios agudos frecuencia
 settings-prevent-clipping = Evitar clipping
 settings-prevent-clipping-desc = Baja todo tanto como las bandas suben, para que las canciones fuertes tengan menos probabilidad de chirriar.
 settings-0-db = 0 dB
 
-## Playback speed
+## Speed and effects
 
-settings-playback-speed = Velocidad de reproducción
-settings-playback-speed-desc = Reproduce las canciones más rápido o más lento, también desde un botón en la barra del reproductor. Las letras siguen el tempo. Vuelve a 1× cada vez que arranca ytm-rs.
+settings-playback-speed = Velocidad y efectos
+settings-playback-speed-desc = Reproduce canciones más rápido o más despacio, en otra tonalidad o con reverberación, también desde un botón en la barra del reproductor. Las letras siguen sincronizadas. Vuelve a la normalidad cada vez que se inicia ytm-rs.
 settings-speed = Velocidad
 settings-keep-pitch = Mantener el tono
 settings-keep-pitch-desc = Más rápido o más lento sin sonar más agudo o más grave. Desactivado, el tono cambia con la velocidad, como un disco.
+settings-transpose = Transponer
+settings-transpose-desc = Más agudo o más grave por semitonos, a la misma velocidad. 12 es una octava.
+settings-reverb = Reverberación
+settings-reverb-desc = Las canciones suenan como si se tocaran en una habitación o una sala. Solo tú la oyes: las descargas no la incluyen.
+settings-reverb-room-size = Tamaño de la sala
+settings-reverb-room = Habitación
+settings-reverb-hall = Sala
+settings-reverb-big-hall = Sala grande
 settings-playback-speed-jam-note = Vuelve a lo normal mientras estás en un jam, para que todos oigan la misma canción.
 
 ## Music videos
@@ -194,6 +240,7 @@ settings-earlier = Más temprano
 
 ## Lyrics sources
 
+settings-netease-source-desc = Busca la canción en NetEase Cloud Music por título, artista y duración. Destaca en canciones chinas y suele incluir traducción al chino y romanización.
 settings-lyrics-sources = Fuentes de letras
 settings-lyrics-sources-note = Se prueban en este orden. Desactiva una para omitirla; la barra bajo las letras elige otra para una sola canción.
 settings-lower = Más bajo
@@ -214,6 +261,8 @@ settings-accent-coloured-controls = Controles con color de acento
 settings-accent-coloured-controls-desc = El botón de reproducción y el control de volumen en el color de acento, como la línea de progreso.
 settings-always-show-seek-knob = Mostrar siempre el control de seek
 settings-always-show-seek-knob-desc = El control de la línea de progreso se queda visible, no solo al señalarlo, en temas que lo tienen.
+settings-centered-search-bar = Barra de búsqueda centrada
+settings-centered-search-bar-desc = Coloca el cuadro de búsqueda en el centro de la barra superior, en lugar de junto a los botones de navegación.
 settings-animated-background = Fondo animado
 settings-animated-background-desc = La portada del álbum se mueve despacio detrás de todo, en temas cuyo fondo se mueve.
 settings-background-speed = Velocidad del fondo
@@ -224,6 +273,10 @@ settings-background-brightness = Brillo del fondo
 settings-background-brightness-desc = Hace más clara u oscura la carátula detrás de Reproducción en curso y de las páginas. 100 % es la del tema.
 settings-brighter = Más claro
 settings-darker = Más oscuro
+settings-animation-speed = Velocidad de animación
+settings-animation-speed-desc = Qué tan rápido se mueven y aparecen páginas, menús y paneles. Las letras siguen el ritmo de la canción. 100 % es la propia del tema.
+settings-smooth-scrolling = Desplazamiento suave
+settings-smooth-scrolling-desc = Los pasos de la rueda del ratón se deslizan suavemente. Desactivado, cada paso desplaza de golpe. Los paneles táctiles se desplazan igual en ambos casos.
 settings-flat-background = Fondo plano
 settings-flat-background-desc = Un solo color detrás de las páginas y de Sonando ahora, sin la portada y sin degradado.
 settings-flat-background-colour = Color de fondo
@@ -280,6 +333,15 @@ settings-app-icon = Icono de la app
 settings-preview = Vista previa
 settings-preview-desc = Cómo se ve en la barra de tareas y en la bandeja.
 settings-app-icon-named = Icono de la app: { $name }
+# The app icons' names. "YT Music" and "Fluent" stay as they are.
+settings-app-icon-classic = Clásico
+settings-app-icon-smile-ring = Anillo sonriente
+settings-app-icon-rust-gear = Engranaje Rust
+settings-app-icon-waveform = Forma de onda
+settings-app-icon-record = Disco
+settings-app-icon-lit-line = Línea iluminada
+settings-app-icon-duet = Dúo
+settings-app-icon-warp = Distorsión
 
 ## Connections
 
@@ -287,14 +349,31 @@ settings-stream-deck = Stream Deck
 settings-stream-deck-desc = Deja que un plugin de Stream Deck en este equipo controle la reproducción.
 settings-lastfm-connected = Haciendo scrobble de lo que reproduces al perfil de { $name }.
 settings-lastfm-allow = Autoriza ytm-rs en la página de Last.fm que se abrió en el navegador.
+# After "Last.fm: ", when signing in wasn't allowed on that page in time.
+settings-lastfm-not-allowed = Last.fm no recibió permiso a tiempo
 settings-lastfm-desc = Haz scrobble de lo que reproduces a tu perfil de Last.fm.
+# When this copy of ytm-rs was built without a Last.fm API key, as builds from source are.
+settings-lastfm-unavailable = Last.fm no está disponible en esta versión de ytm-rs.
+# A notice when Last.fm no longer accepts the saved sign-in, for example after an update.
+settings-lastfm-signed-out = Last.fm cerró tu sesión. Conéctalo de nuevo en Ajustes para seguir haciendo scrobbling.
 settings-disconnect = Desconectar
 settings-connect = Conectar
 settings-listenbrainz-connected = Enviando lo que reproduces al perfil de { $name }.
+# When connected to a server other than listenbrainz.org. { $server } is its host name, such as "music.example.com".
+settings-listenbrainz-connected-server = Enviando lo que reproduces al perfil de { $name } en { $server }.
 settings-listenbrainz-desc = Envía lo que reproduces a tu perfil de ListenBrainz.
 settings-user-token = Token de usuario
 settings-listenbrainz-token-hint = Pega tu token de usuario de ListenBrainz
 settings-listenbrainz-token-link = Obtén tu token en listenbrainz.org
+# After "ListenBrainz: ", when Connect is pressed.
+settings-listenbrainz-token-missing = pega primero tu token de usuario
+settings-listenbrainz-token-refused = ListenBrainz no aceptó ese token
+settings-listenbrainz-server = Servidor
+settings-listenbrainz-server-hint = Déjalo vacío para ListenBrainz, o pega la dirección API de otro servidor
+# After "ListenBrainz: ", when the Server field isn't a web address.
+settings-listenbrainz-server-invalid = el servidor debe ser una dirección web, como https://music.example.com/apis/listenbrainz/1
+# After "ListenBrainz: ", when the Server address answers, but not as a ListenBrainz API.
+settings-listenbrainz-not-a-server = esa dirección de servidor no responde como la API de ListenBrainz
 
 ## Language
 
@@ -302,7 +381,6 @@ settings-listenbrainz-token-link = Obtén tu token en listenbrainz.org
 settings-language-system = Sistema ({ $language })
 settings-language = Idioma
 settings-language-desc = Las palabras propias de la app. Títulos de canciones, nombres y secciones de YouTube Music llegan como YouTube Music los envía.
-settings-restart-to-apply = Reinicia para aplicar
 settings-language-restart-desc = La app cambia de idioma en el próximo inicio.
 
 ## Song info: the language and country YouTube Music answers in. Separate from Language above.
@@ -322,6 +400,18 @@ settings-home = Inicio
 settings-close-to-tray-desc-linux = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. El menú del icono la trae de vuelta, la oculta o cierra. Pulsar la canción en los controles multimedia del sistema también la trae, y Ctrl+Q cierra.
 settings-close-to-tray-desc = Mantiene un icono en la bandeja. Pulsar × oculta la ventana ahí y la música sigue. Pulsa el icono para traerla, o clic derecho para ocultar, mostrar o salir.
 settings-close-to-tray = Cerrar a la bandeja
+settings-autostart = Abrir al iniciar sesión
+settings-autostart-desc = Inicia la aplicación al iniciar sesión en el equipo. «En la bandeja» también activa «Cerrar a la bandeja».
+settings-autostart-off = Desactivado
+settings-autostart-window = En una ventana
+settings-autostart-minimized = Minimizado
+settings-autostart-tray = En la bandeja
+settings-autostart-failed = No se pudo cambiar lo que se inicia con tu equipo: { $error }
+settings-tray-click-plays = Clic en el icono de la bandeja para reproducir o pausar
+settings-tray-click-plays-desc = Un clic en el icono reproduce o pausa, un instante después, en lugar de traer la ventana al frente. Un doble clic la trae al frente, igual que un clic cuando no hay nada que reproducir.
+# Under Close to tray on Linux, when the tray icon can't work there. { $error } is what GTK said.
+settings-tray-no-gtk = El icono de la bandeja necesita GTK, que no pudo iniciarse ({ $error }).
+settings-tray-no-appindicator = El icono de la bandeja necesita la biblioteca AppIndicator, que no está instalada: libayatana-appindicator3-1 en Debian y Ubuntu, libayatana-appindicator-gtk3 en Fedora (en Bazzite, Silverblue y otros sistemas atómicos: rpm-ostree install libayatana-appindicator-gtk3 y reinicia el equipo), libayatana-appindicator en Arch.
 settings-song-notifications-desc = Cuando empieza una canción nueva con la ventana minimizada, en la bandeja o detrás de otras, muestra su título, artista y portada en una notificación.
 settings-song-notifications-unavailable = Necesita la app instalada: Windows solo muestra notificaciones de apps del menú Inicio.
 settings-song-notifications = Notificaciones de canciones
@@ -333,6 +423,9 @@ settings-collapse-sidebar = Contraer barra lateral
 settings-collapse-sidebar-desc = Muestra solo iconos en la barra lateral, para ventanas estrechas. El botón de menú de arriba hace lo mismo.
 settings-draw-with = Dibujar con { $api }
 settings-renderer-restart-desc = La app dibuja con el nuevo renderizador en el próximo inicio.
+settings-disable-rtss = Desactivar la superposición de RTSS
+settings-disable-rtss-desc = Pide a RivaTuner Statistics Server que no muestre su superposición de FPS y hardware sobre esta ventana.
+settings-rtss-restart-desc = El ajuste de superposición de RTSS surtirá efecto en el próximo inicio.
 
 ## Downloads
 
@@ -365,7 +458,7 @@ settings-network = Red
 settings-backup-stream = Flujo alternativo cuando se detiene la música
 settings-backup-stream-desc = Con la sesión iniciada, si YouTube detiene una canción para verificar que no eres un bot (puede ocurrir con una VPN), permite reproducirla mediante un flujo que incluye vídeo. Consume más datos.
 settings-local-network = Buscar altavoces en tu red
-settings-local-network-desc = Busca altavoces AirPlay en tu red para que la música pueda sonar en ellos. El cortafuegos puede pedir una vez que dejes pasar la app.
+settings-local-network-desc = Busca altavoces AirPlay y Chromecast en tu red para reproducir música en ellos. Es posible que tu cortafuegos pregunte una vez si permite la aplicación.
 settings-local-network-hint = El cortafuegos puede pedir que dejes pasar la app
 settings-airplay-searching = Buscando altavoces…
 settings-speakers-searching-more = Buscando más…
@@ -398,11 +491,25 @@ settings-test-connection = Probar conexión
 settings-test = Probar
 settings-test-working = Funciona: YouTube Music respondió en { $ms } ms.
 settings-test-failed = No conectó: { $error }
+# Under the proxy address, when it isn't one.
+settings-proxy-not-an-address = eso no es una dirección de proxy, como http://127.0.0.1:8080
+settings-proxy-scheme = usa una dirección http:// o socks5://
+settings-proxy-no-host = la dirección necesita un host
+settings-proxy-no-port = la dirección necesita un puerto, como :8080
+# After "Didn't connect: ", why the proxy didn't work. { $address } is its host and port.
+settings-proxy-not-answering = nada responde en { $address }. ¿Está en ejecución el proxy?
+settings-proxy-timed-out = el proxy no respondió a tiempo.
+settings-proxy-sign-in-refused = el proxy no aceptó el nombre de usuario o la contraseña.
+settings-proxy-not-found = no se pudo encontrar la dirección de ese proxy.
 settings-proxy-restart-desc = El nuevo ajuste de proxy se usa en el próximo inicio.
 
 ## Storage
 
 settings-cache-cleared = Caché borrada: { $size } liberados
+# How much the cache takes up, or a clear freed. { $size } is a number, such as 12 or 1.4.
+settings-size-mb = { $size } MB
+settings-size-gb = { $size } GB
+settings-size-under-mb = Menos de 1 MB
 settings-storage = Almacenamiento
 settings-clearing = Borrando…
 settings-measuring = Midiendo…
@@ -422,6 +529,7 @@ settings-search = Buscar
 settings-shortcut-find-in-list = Buscar en una lista de canciones
 settings-shift = Shift
 settings-lyrics-and-now-playing = Letras y reproduciendo ahora
+settings-shortcut-queue = Mostrar / ocultar la cola
 settings-shortcut-full-screen = Pantalla completa en reproduciendo ahora: las letras o un vídeo
 settings-shortcut-video-fill = Un vídeo a pantalla completa: llenar la pantalla o ajustarlo
 settings-mini-player-on-off = Mini reproductor activado / desactivado
@@ -463,12 +571,21 @@ settings-download = Descargar
 settings-check-now = Comprobar ahora
 settings-another-copy = Otra copia
 settings-another-copy-desc = ytm-rs también está instalado desde { $kind }. Para quitar esa copia, ejecuta { $cmd }
+# { $kind } above, for the copy from the .deb, the .rpm or the Arch package (install.sh stays as it is).
+settings-another-copy-deb = el .deb
+settings-another-copy-arch = el paquete de Arch
+settings-another-copy-rpm = el .rpm
 settings-whats-new = Novedades
 settings-whats-new-in = Novedades en { $version }
 
 ## About
 
 settings-about-tagline = Un cliente nativo y rápido de YouTube Music.
+settings-copy = Copiar
+settings-copy-version-tip = Haz doble clic para copiar la versión
+settings-version-copied = Versión copiada
+settings-log-files = Archivos de registro
+settings-log-files-desc = El ytm-rs.log de esta sesión y el ytm-rs.prev.log de la anterior, para adjuntar a un informe de error.
 settings-about-lyrics-sources = Better Lyrics API: LRCLIB, QQ, KuGou y Better Lyrics TTML
 settings-about-themes-credit = Adaptado de la tienda de temas Better Lyrics; cada tarjeta acredita a sus creadores
 settings-background = Fondo

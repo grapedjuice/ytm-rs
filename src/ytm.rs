@@ -819,6 +819,9 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
             .find_map(|e| e["playlistId"].as_str())
             .map(str::to_owned)
     });
+    if let Some(list) = &save_id {
+        remember_album_playlist(id, list);
+    }
     let a = Collection {
         id: id.to_owned(),
         is_album: true,
@@ -845,9 +848,25 @@ fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link) ->
     }
     if t.artists.is_empty() {
         t.artists = artists.to_vec();
+    } else {
+        fill_artist_profiles(&mut t.artists, artists);
     }
     t.album.get_or_insert_with(|| album.clone());
     t
+}
+
+fn fill_artist_profiles(artists: &mut [Link], profiles: &[Link]) {
+    for artist in artists.iter_mut().filter(|artist| artist.id.is_none()) {
+        let name = artist.name.trim().to_lowercase();
+        let mut ids = profiles.iter()
+            .filter(|profile| profile.name.trim().to_lowercase() == name)
+            .filter_map(|profile| profile.id.as_ref());
+        if let Some(first) = ids.next()
+            && ids.all(|id| id == first)
+        {
+            artist.id = Some(first.clone());
+        }
+    }
 }
 
 /// A playlist (including mixes and Liked Music), with up to `limit` tracks (`None`: all of them).
@@ -1116,6 +1135,7 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         id: id.to_owned(),
         banner: thumbs(&h["thumbnail"]["musicThumbnailRenderer"]),
         subscribers,
+        monthly_audience: text(&h["monthlyListenerCount"]).and_then(|t| count(&t)),
         subscribed: sub["subscribed"].as_bool().unwrap_or(false),
         channel_id: sub["channelId"].as_str().map(str::to_owned),
         mix: h["startRadioButton"]["buttonRenderer"]["navigationEndpoint"]["watchEndpoint"]["playlistId"].as_str().map(str::to_owned),
@@ -1915,6 +1935,7 @@ fn parse_upload_artist(v: &Value, id: &str) -> Option<(ArtistPage, Option<String
         name,
         banner: Vec::new(),
         subscribers: None,
+        monthly_audience: None,
         subscribed: false,
         channel_id: None,
         mix: None,
@@ -2312,6 +2333,33 @@ fn note_library_toggle(video_id: &str, menu: &Value) {
     }
 }
 
+/// An album's own playlist (`OLAK…`), by the album's browse id, as the cards and pages that
+/// showed it carried it. It's the album's same playlist on youtube.com, which Copy link
+/// turns into a plain link.
+static ALBUM_PLAYLISTS: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, String>>> = std::sync::LazyLock::new(Default::default);
+
+/// The album's playlist on youtube.com, as the last card or page that showed it said.
+pub fn album_playlist_id(album_id: &str) -> Option<String> {
+    ALBUM_PLAYLISTS.read().unwrap_or_else(|e| e.into_inner()).get(album_id).cloned()
+}
+
+/// Keep an album's playlist, which Copy link uses for its plain link.
+pub(crate) fn remember_album_playlist(album_id: &str, playlist_id: &str) {
+    ALBUM_PLAYLISTS.write().unwrap_or_else(|e| e.into_inner()).insert(album_id.to_owned(), playlist_id.to_owned());
+}
+
+/// Read an album card's playlist from its menu. The Shuffle row carries it; the mix row
+/// after it carries `RDAMPL` and the album's own id, which isn't it.
+fn note_album_playlist(album_id: &str, menu: &Value) {
+    let list = arr(&menu["menuRenderer"]["items"])
+        .iter()
+        .filter_map(|i| i["menuNavigationItemRenderer"]["navigationEndpoint"]["watchPlaylistEndpoint"]["playlistId"].as_str())
+        .find(|id| id.starts_with("OLAK"));
+    if let Some(list) = list {
+        remember_album_playlist(album_id, list);
+    }
+}
+
 /// A song menu's Save to library toggle. YouTube Music marks it with a bookmark now
 /// (`BOOKMARK_BORDER`, `isToggled` when saved; or `BOOKMARK`: saved, the default action
 /// removes it); older answers with `LIBRARY_ADD` and `LIBRARY_SAVED`/`LIBRARY_REMOVE`.
@@ -2354,6 +2402,99 @@ pub async fn save_song(api: &Api, video_id: &str, save: bool) -> anyhow::Result<
     // Only a toggle still kept: signing out or switching channel meanwhile forgot them all.
     if let Some(t) = library_toggles().get_mut(video_id) {
         t.saved = save;
+    }
+    Ok(())
+}
+
+/// A Listen again card's pin toggle, as its menu carries it: whether the item is pinned to
+/// Listen again, and the feedback tokens that pin it and unpin it.
+#[derive(Clone, Debug, PartialEq)]
+struct SpeedDial {
+    pinned: bool,
+    pin: String,
+    unpin: String,
+}
+
+/// The pin toggles of the cards listed so far, by target, for the account signed in now.
+/// Only a Listen again card carries one; another card of the item leaves what it said.
+static SPEED_DIAL: std::sync::LazyLock<std::sync::RwLock<std::collections::HashMap<String, SpeedDial>>> = std::sync::LazyLock::new(Default::default);
+
+fn speed_dials() -> std::sync::RwLockWriteGuard<'static, std::collections::HashMap<String, SpeedDial>> {
+    SPEED_DIAL.write().unwrap_or_else(|e| e.into_inner())
+}
+
+/// The key a card's pin toggle is kept under: its target, whose kind tells apart the ids
+/// that could repeat.
+fn speed_dial_key(target: &Target) -> String {
+    match target {
+        Target::Song(t) => format!("v:{}", t.id),
+        Target::Album(id) => format!("b:{id}"),
+        Target::Playlist(id) => format!("p:{id}"),
+        Target::Artist(id) => format!("a:{id}"),
+    }
+}
+
+/// Whether the item is pinned to the Speed dial, as the last Listen again card that showed
+/// it said; `None`: no card has carried a pin toggle for it, so its menu offers none.
+pub fn speed_dial(target: &Target) -> Option<bool> {
+    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&speed_dial_key(target)).map(|t| t.pinned)
+}
+
+/// [`speed_dial`] for a song's menu, which knows the song by its id.
+pub fn speed_dial_song(video_id: &str) -> Option<bool> {
+    SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner()).get(&format!("v:{video_id}")).map(|t| t.pinned)
+}
+
+/// Forget every pin: they're the account's, and another one (or none) is signed in.
+pub fn forget_speed_dial() {
+    speed_dials().clear();
+}
+
+/// Keep a card's pin toggle, if its menu carries one: only Listen again's do.
+fn note_speed_dial(target: &Target, menu: &Value) {
+    if let Some(t) = parse_speed_dial(menu) {
+        speed_dials().insert(speed_dial_key(target), t);
+    }
+}
+
+/// A card menu's Pin to Listen again toggle, which is the Speed dial's. YouTube Music marks
+/// it with `KEEP` (`KEEP_OFF` when the default action is Unpin), apart from the bookmark
+/// that saves a song or a list to the library.
+fn parse_speed_dial(menu: &Value) -> Option<SpeedDial> {
+    arr(&menu["menuRenderer"]["items"]).iter().find_map(|i| {
+        let t = &i["toggleMenuServiceItemRenderer"];
+        let token = |endpoint: &str| t[endpoint]["feedbackEndpoint"]["feedbackToken"].as_str().map(str::to_owned);
+        let (default, toggled) = (token("defaultServiceEndpoint")?, token("toggledServiceEndpoint")?);
+        match t["defaultIcon"]["iconType"].as_str()? {
+            // The default action pins it; `isToggled` says it's pinned already.
+            "KEEP" => Some(SpeedDial { pinned: t["isToggled"] == true, pin: default, unpin: toggled }),
+            // The default action unpins it.
+            "KEEP_OFF" => Some(SpeedDial { pinned: true, pin: toggled, unpin: default }),
+            _ => None,
+        }
+    })
+}
+
+/// Pin a Listen again item to the Speed dial, or unpin it, by the toggle its card's menu
+/// carried. Already as asked: nothing to do.
+pub async fn set_speed_dial(api: &Api, target: &Target, pinned: bool) -> anyhow::Result<()> {
+    let key = speed_dial_key(target);
+    let (toggle, token) = {
+        let toggles = SPEED_DIAL.read().unwrap_or_else(|e| e.into_inner());
+        let toggle = toggles.get(&key).ok_or_else(|| anyhow::anyhow!("YouTube Music offers no Speed dial pin for this item"))?;
+        if toggle.pinned == pinned {
+            return Ok(());
+        }
+        (toggle.clone(), if pinned { toggle.pin.clone() } else { toggle.unpin.clone() })
+    };
+    let v = api.call_signed_in("feedback", json!({ "feedbackTokens": [token] })).await?;
+    anyhow::ensure!(v["feedbackResponses"][0]["isProcessed"] == true, "YouTube Music didn't take the change");
+    // Only the very toggle that was sent: signing out or switching channel meanwhile cleared
+    // these, and another account's card of the same item may have taken its place since.
+    if let Some(t) = speed_dials().get_mut(&key)
+        && *t == toggle
+    {
+        t.pinned = pinned;
     }
     Ok(())
 }
@@ -2498,6 +2639,10 @@ fn shelf(s: &Value) -> Option<Shelf> {
     let strapline = text(&h["strapline"]);
     let strap_thumb = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]).into_iter().next().map(|t| t.url);
     let own = page_type(&h["thumbnail"]["musicThumbnailRenderer"]["onTap"]) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL");
+    // The speed dial opens Listen again from its More button, and sometimes from its title.
+    // The title is translated, so the id is what tells it apart.
+    let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
+    let speed_dial = listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
     let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).collect();
     let kind = if podcasts() && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
@@ -2514,7 +2659,9 @@ fn shelf(s: &Value) -> Option<Shelf> {
         ShelfKind::Cards(c) => c.is_empty(),
         ShelfKind::Songs { tracks, .. } => tracks.is_empty(),
     };
-    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, kind })
+    // Only a card shelf is drawn in two rows, so the flag says what is drawn.
+    let speed_dial = speed_dial && matches!(&kind, ShelfKind::Cards(_));
+    (!empty).then_some(Shelf { title, strapline, strap_thumb, own, speed_dial, kind })
 }
 
 /// The album a menu's Go to album opens: a song card's only mention of its album.
@@ -2556,6 +2703,10 @@ fn two_row(r: &Value) -> Option<Card> {
     };
     if let Target::Song(t) = &target {
         note_library_toggle(&t.id, &r["menu"]);
+    }
+    note_speed_dial(&target, &r["menu"]);
+    if let Target::Album(id) = &target {
+        note_album_playlist(id, &r["menu"]);
     }
     let round = matches!(target, Target::Artist(_));
     let album = matches!(target, Target::Song(_)).then(|| menu_album(&r["menu"])).flatten();
@@ -2718,7 +2869,7 @@ fn list_item(r: &Value) -> Option<Track> {
                     "•" => in_artists = false,
                     _ if joins_names(column, i) => {}
                     "Song" | "Video" | "Episode" if i == 0 => {}
-                    n if kind.is_none_or(|k| k == "MUSIC_PAGE_TYPE_ARTIST" || k == "MUSIC_PAGE_TYPE_USER_CHANNEL") && !looks_like_duration(n) && !n.ends_with(" plays") => {
+                    n if kind.is_none_or(|k| k == "MUSIC_PAGE_TYPE_ARTIST" || k == "MUSIC_PAGE_TYPE_USER_CHANNEL") && !looks_like_duration(n) && !ends_with_plays(n) => {
                         artists.push(Link { name: n.to_owned(), id: id.clone() })
                     }
                     _ => {}
@@ -2738,7 +2889,7 @@ fn list_item(r: &Value) -> Option<Track> {
                 Some("MUSIC_PAGE_TYPE_ALBUM") => album = Some(Link { name: name.to_owned(), id }),
                 // Search rows put the length in the text ("Artist • Album • 3:22").
                 _ if duration.is_none() && looks_like_duration(name) => duration = parse_duration(name),
-                _ if name.ends_with(" plays") => plays = count(name),
+                _ if ends_with_plays(name) => plays = count(name),
                 // In another language ("再生回数 966万 回"): an unlinked count in a column
                 // of its own, or after the artists on a song's row (a video's is its views).
                 // Not a date ("Dec 28, 2025", "2025/12/28"), which holds more than one number.
@@ -2823,7 +2974,18 @@ fn links(v: &Value) -> Vec<Link> {
 fn joins_names(all: &[Value], i: usize) -> bool {
     let linked = |j: usize| all.get(j).is_some_and(|r| !r["navigationEndpoint"].is_null());
     let text = all[i]["text"].as_str().unwrap_or_default();
-    !linked(i) && (!text.chars().any(char::is_alphanumeric) || i > 0 && linked(i - 1) && linked(i + 1))
+    // Italian album credits can send the final name as plain text, after a padded "e".
+    let italian = text.trim() == "e" && text.starts_with(char::is_whitespace) && text.ends_with(char::is_whitespace);
+    !linked(i) && (!text.chars().any(char::is_alphanumeric)
+        || i > 0 && (linked(i - 1) && linked(i + 1) || italian && i + 1 < all.len()))
+}
+
+fn ends_with_plays(s: &str) -> bool {
+    s.strip_suffix("plays").is_some_and(|head| head.ends_with(char::is_whitespace))
+}
+
+fn is_bidi(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
 }
 
 fn looks_like_duration(s: &str) -> bool {
@@ -2848,39 +3010,65 @@ fn lone_count(s: &str) -> Option<u64> {
 }
 
 /// [`count`], and the text after its number.
-fn count_and_rest(s: &str) -> Option<(u64, &str)> {
-    let s = &s[s.find(|c: char| c.is_ascii_digit())?..];
-    let b = s.as_bytes();
+fn count_and_rest(orig: &str) -> Option<(u64, &str)> {
+    let start = orig.find(|c: char| c.is_ascii_digit())?;
+    let (prefix, s) = orig.split_at(start);
     let (mut num, mut fraction, mut i) = (String::new(), false, 0);
-    while let Some(&c) = b.get(i) {
-        let digits_after = b[i + 1..].iter().take_while(|d| d.is_ascii_digit()).count();
+    while let Some(c) = s[i..].chars().next() {
+        let next = i + c.len_utf8();
+        let digits_after = s[next..].bytes().take_while(|d| d.is_ascii_digit()).count();
         match c {
-            b'0'..=b'9' => num.push(c as char),
-            b',' | b'.' if !fraction && digits_after == 3 => {}
-            b',' | b'.' if !fraction && digits_after > 0 => {
+            '0'..='9' => num.push(c),
+            ',' | '.' | '\u{a0}' | '\u{202f}' if !fraction && digits_after == 3 => {}
+            ',' | '.' if !fraction && digits_after > 0 => {
                 fraction = true;
                 num.push('.');
             }
             _ => break,
         }
-        i += 1;
+        i = next;
     }
-    let unit = s[i..].trim_start_matches([' ', '\u{a0}', '\u{202f}']);
-    let mut words = unit.split(|c: char| c.is_whitespace() || c == '.').filter(|w| !w.is_empty());
-    let word = words.next().unwrap_or_default();
+    let unit = s[i..].trim_start_matches(|c: char| c.is_whitespace() || is_bidi(c));
+    // Split on whitespace and bidi marks only so "mil." (1e6) stays distinct from "mil" (1e3).
+    let mut words = unit.split(|c: char| c.is_whitespace() || is_bidi(c)).filter(|w| !w.is_empty());
+    let raw_word = words.next().unwrap_or_default();
+    let next_word = words.next();
+    let word = raw_word.trim_end_matches(['.', '॰']);
     let mult = match unit.chars().next() {
         Some('万' | '萬' | '만') => 1e4,
         Some('億' | '亿' | '억') => 1e8,
+        _ if raw_word == "mil." => 1e6,
+        _ if raw_word == "t." => 1e3,
         _ => match word {
             // Spanish billions: "3,4 mil M".
-            "mil" if words.next() == Some("M") => 1e9,
+            "mil" if next_word == Some("M") => 1e9,
+            // Assamese billions: "3.7 শঃ কোঃ".
+            "শঃ" if next_word == Some("কোঃ") => 1e9,
             // Indonesian billions: "1,2 M pemutaran" / "1,2 M x ditonton" (M = miliar).
-            "M" if matches!(words.next(), Some("pemutaran" | "ditonton" | "kali" | "x" | "pendengar" | "subscriber")) => 1e9,
-            "K" | "k" | "Tsd" | "mil" | "mila" | "tys" | "тыс" | "rb" | "Rb" => 1e3,
-            "M" | "Mio" | "mi" | "Mln" | "mln" | "млн" | "jt" | "Jt" => 1e6,
-            "B" | "Mrd" | "Md" | "bi" | "Mld" | "mld" | "млрд" | "mlr" | "Mlr" => 1e9,
-            _ if fraction => return None,
-            _ => 1.0,
+            "M" if matches!(next_word, Some("pemutaran" | "ditonton" | "kali" | "x" | "pendengar" | "subscriber" | "audiens")) => 1e9,
+            // Turkish thousands: "221 B dinlenme", "3,89 B", "Aylık kitle: 254 B" (B = bin).
+            "B" if matches!(next_word, Some("dinlenme" | "görüntüleme" | "abone" | "izleyici")) || prefix.contains("kitle") || s[..i].contains(',') => 1e3,
+            "K" | "k" | "Tsd" | "mil" | "mila" | "tys" | "тыс" | "тис" | "rb" | "Rb" | "tis" | "hilj" | "хил" | "хиљ" | "илј" | "tuh" | "χιλ" | "E" | "հզր" | "þ" | "ათ" | "м" | "миң" | "tūkst" | "мян" | "mijë" | "ming" | "N" | "ሺ" | "ألف" | "هزار" | "ہزار" | "हज़ार" | "हजार" | "ह" | "হাজাৰ" | "হা" | "હજાર" | "ਹਜ਼ਾਰ" | "ពាន់" | "ພັນ" | "พัน" | "ହ" => 1e3,
+            "หมื่น" | "သောင်း" => 1e4,
+            "lakh" | "लाख" | "লাখ" | "লা" | "લાખ" | "ಲಕ್ಷ" | "ലക്ഷം" | "ਲੱਖ" | "லட்சம்" | "లక్షలు" | "لاکھ" | "แสน" | "သိန်း" => 1e5,
+            "M" | "m" | "Mio" | "mio" | "mi" | "Mln" | "mln" | "млн" | "jt" | "Jt" | "milj" | "mill" | "mn" | "Mn" | "мил" | "εκ" | "մլն" | "მლნ" | "сая" | "J" | "Tr" | "ሚ" | "مليون" | "میلیون" | "নিযুত" | "លាន" | "ລ້ານ" | "ล้าน" | "ନି" => 1e6,
+            "crore" | "क" | "करोड" | "कोटी" | "কো" | "કરોડ" | "ಕೋಟಿ" | "കോടി" | "ਕਰੋੜ" | "கோடி" | "కోట్లు" | "کروڑ" | "ကုဋေ" | "ဋေ" => 1e7,
+            "B" | "bn" | "Mrd" | "mrd" | "Md" | "md" | "bi" | "Mld" | "mld" | "млрд" | "mlr" | "Mlr" | "mjd" | "mlrd" | "mia" | "δισ" | "G" | "մլրդ" | "ma" | "მლრდ" | "млд" | "mljrd" | "милј" | "тэрбум" | "mM" | "Mr" | "T" | "ቢ" | "مليار" | "میلیارد" | "अ" | "અબજ" | "अब्ज" | "अरब" | "ਅਰਬ" | "ارب" | "ប៊ីលាន" | "ຕື້" | "พันล้าน" | "ବି" => 1e9,
+            _ => {
+                // Prefix units (Swahili "elfu 221", Sinhala "ද221ක්" / "මි55ක්" / "බි3.7ක්").
+                let pre = prefix.trim_end_matches(|c: char| c.is_whitespace() || is_bidi(c));
+                if pre.ends_with("elfu") || pre.ends_with('ද') {
+                    1e3
+                } else if pre.ends_with("මි") {
+                    1e6
+                } else if pre.ends_with("බි") {
+                    1e9
+                } else if fraction {
+                    return None;
+                } else {
+                    1.0
+                }
+            }
         },
     };
     Some(((num.parse::<f64>().ok()? * mult).round() as u64, &s[i..]))
@@ -3621,9 +3809,27 @@ mod tests {
         assert_eq!(a.subtitle, "Album • The Weeknd • 2020");
         assert_eq!(a.save_id.as_deref(), Some("OLAK5uy_x"));
         assert_eq!(a.mix.as_deref(), Some("RDAMPLOLAK5uy_x"));
+        // The page keeps its playlist for Copy link's plain link.
+        assert_eq!(album_playlist_id("MPREb_x").as_deref(), Some("OLAK5uy_x"));
         let t = &a.tracks[0];
         assert_eq!(t.artists[0].name, "The Weeknd");
         assert_eq!(t.album.as_ref().and_then(|l| l.id.as_deref()), Some("MPREb_x"));
+    }
+
+    #[test]
+    fn album_card_menu_names_its_youtube_playlist() {
+        let card = json!({"musicTwoRowItemRenderer": {
+            "title": {"runs": [{"text": "Even In Arcadia"}]},
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "MPREbMENU",
+                "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ALBUM"}}
+            }},
+            "menu": {"menuRenderer": {"items": [
+                {"menuNavigationItemRenderer": {"navigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": "RDAMPLOLAK5uy_mix"}}}},
+                {"menuNavigationItemRenderer": {"navigationEndpoint": {"watchPlaylistEndpoint": {"playlistId": "OLAK5uy_album"}}}}
+            ]}}
+        }});
+        assert_eq!(two_row(&card["musicTwoRowItemRenderer"]).unwrap().target, Target::Album("MPREbMENU".into()));
+        assert_eq!(album_playlist_id("MPREbMENU").as_deref(), Some("OLAK5uy_album"));
     }
 
     /// An album row as the web album page lists it (trimmed); `kind` is its musicVideoType.
@@ -3670,6 +3876,52 @@ mod tests {
             .map(|artist| (artist.name.as_str(), artist.id.as_deref()))
             .collect();
         assert_eq!(profiles, [("Lead", Some("UC_lead")), ("Guest", Some("UC_guest"))]);
+    }
+
+    #[test]
+    fn italian_album_credit_accepts_an_unlinked_guest_after_e() {
+        let mut item = album_row("song", "Collaboration", "MUSIC_VIDEO_TYPE_ATV");
+        let row = &mut item["musicResponsiveListItemRenderer"];
+        row["flexColumns"].as_array_mut().unwrap().push(json!({
+            "musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [
+                {"text": "Lead", "navigationEndpoint": {"browseEndpoint": {
+                    "browseId": "UC_lead", "browseEndpointContextSupportedConfigs": {
+                        "browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}
+                    }
+                }}},
+                {"text": " e "},
+                {"text": "Guest"}
+            ]}}
+        }));
+        let mut track = list_item(row).unwrap();
+        assert_eq!(track.artist_line(), "Lead, Guest");
+        assert_eq!(track.artists[1].id, None);
+        let profile = |name: &str, id: &str| Link { name: name.into(), id: Some(id.into()) };
+        fill_artist_profiles(&mut track.artists, &[profile("Guest", "UC_a"), profile("Guest", "UC_b")]);
+        assert_eq!(track.artists[1].id, None);
+        fill_artist_profiles(&mut track.artists, &[profile("LEAD", "UC_other"), profile("GUEST", "UC_guest")]);
+        assert_eq!(track.artists[0].id.as_deref(), Some("UC_lead"));
+        assert_eq!(track.artists[1].id.as_deref(), Some("UC_guest"));
+        assert_eq!(track.artist_line(), "Lead, Guest");
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public YouTube Music metadata"]
+    async fn italian_album_artist_links_live() {
+        let api = Api::new(&std::env::temp_dir().join("ytm-rs-italian-album-test"));
+        api.set_locale(crate::locale::Locale { hl: "it", gl: "IT" });
+        let album = album(&api, "MPREb_S3QMLFaNCP5").await.unwrap();
+        // Each song links the album's own artist; a guest after "e" is named, not dropped
+        // (it's only linked where the album sends a link for it).
+        for (title, guest) in [("Purosangue", None), ("Ti ricordi", Some("Ghali")), ("Victory Lap", Some("Geolier"))] {
+            let track = album.tracks.iter().find(|track| track.title == title).unwrap();
+            assert!(!track.artists.iter().any(|entry| entry.name == "e"), "{title}: {:?}", track.artists);
+            assert!(track.artists.iter().any(|entry| entry.name == "Sfera Ebbasta" && entry.id.as_deref() == Some("UC7-K3cpctiu-1pUllHQqkvg")),
+                "{title}: {:?}", track.artists);
+            if let Some(guest) = guest {
+                assert!(track.artists.iter().any(|entry| entry.name == guest), "{title}: {:?}", track.artists);
+            }
+        }
     }
 
     /// The Android VR client's album queue (trimmed from a real answer, November 2026).
@@ -4047,6 +4299,18 @@ mod tests {
     }
 
     #[test]
+    fn artist_numbers() {
+        let v = json!({"header": {"musicImmersiveHeaderRenderer": {
+            "title": {"runs": [{"text": "Daft Punk"}]},
+            "subscriptionButton": {"subscribeButtonRenderer": {"subscriberCountText": {"runs": [{"text": "7.23M"}]}}},
+            "monthlyListenerCount": {"runs": [{"text": "68.5M monthly audience"}]}
+        }}});
+        let page = parse_artist(&v, "UCa").unwrap();
+        assert_eq!(page.subscribers, Some(7_230_000));
+        assert_eq!(page.monthly_audience, Some(68_500_000));
+    }
+
+    #[test]
     fn artist_subscription() {
         let page = |button: Value| json!({"header": {"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Alex G"}]}, "subscriptionButton": button}}});
         let followed = parse_artist(&page(json!({"subscribeButtonRenderer": {"subscribed": true, "channelId": "UCx"}})), "UCa").unwrap();
@@ -4056,6 +4320,7 @@ mod tests {
         let none = parse_artist(&page(Value::Null), "UCa").unwrap();
         assert!(!none.subscribed);
         assert_eq!(none.channel_id, None);
+        assert_eq!(none.monthly_audience, None);
 
         // Asked signed in, answered signed out: whether it's followed isn't known.
         let signed_out = json!({"responseContext": {"serviceTrackingParams": [{"params": [{"key": "logged_in", "value": "0"}]}]}});
@@ -4131,6 +4396,131 @@ mod tests {
         assert_eq!(count("1,2\u{a0}M pemutaran"), Some(1_200_000_000));
         assert_eq!(count("1,8\u{a0}M x ditonton"), Some(1_800_000_000));
         assert_eq!(count("2,5 mlr kali ditonton"), Some(2_500_000_000));
+        // English (UK) and English (India)
+        assert_eq!(count("1.7k\u{a0}plays"), Some(1_700));
+        assert_eq!(count("10m\u{a0}plays"), Some(10_000_000));
+        assert_eq!(count("3.7m\u{a0}plays"), Some(3_700_000));
+        assert_eq!(count("1m"), Some(1_000_000));
+        assert_eq!(count("40.4m"), Some(40_400_000));
+        assert_eq!(count("254m monthly audience"), Some(254_000_000));
+        assert_eq!(count("1bn\u{a0}plays"), Some(1_000_000_000));
+        assert_eq!(count("3.7bn\u{a0}plays"), Some(3_700_000_000));
+        assert_eq!(count("10K\u{a0}plays"), Some(10_000));
+        assert_eq!(count("2.2\u{a0}lakh\u{a0}plays"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}crore\u{a0}plays"), Some(55_000_000));
+        assert_eq!(count("373\u{a0}crore\u{a0}plays"), Some(3_730_000_000));
+        // Disambiguations: mil vs mil., Turkish B vs English B, Kazakh Cyrillic м vs Latin m.
+        assert_eq!(count("55\u{a0}mil.\u{a0}přehrání"), Some(55_000_000));
+        assert_eq!(count("221\u{a0}mil reproduções"), Some(221_000));
+        assert_eq!(count("221\u{a0}B dinlenme"), Some(221_000));
+        assert_eq!(count("3,89\u{a0}B"), Some(3_890));
+        assert_eq!(count("Aylık kitle: 254\u{a0}B"), Some(254_000));
+        assert_eq!(count("55\u{a0}Mn dinlenme"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}Mr dinlenme"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}м. рет ойнатылды."), Some(221_000));
+        assert_eq!(count("55\u{a0}m. spilanir"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}mjd. kere gespeel"), Some(3_700_000_000));
+        assert_eq!(count("3,7\u{a0}ma. spilanir"), Some(3_700_000_000));
+        // Bidi marks (Hebrew, Urdu) and space-grouped thousands (Swedish, Galician).
+        assert_eq!(count("\u{202b}221K\u{200f}\u{202c} הפעלות"), Some(221_000));
+        assert_eq!(count("\u{202b}55M\u{200f}\u{202c} הפעלות"), Some(55_000_000));
+        assert_eq!(count("\u{202b}3.7B\u{200f}\u{202c} הפעלות"), Some(3_700_000_000));
+        assert_eq!(count("\u{202b}2.2\u{a0}لاکھ بار چلائے گئے"), Some(220_000));
+        assert_eq!(count("\u{202b}5.5\u{a0}کروڑ بار چلائے گئے"), Some(55_000_000));
+        assert_eq!(count("\u{202b}3.7\u{a0}ارب بار چلائے گئے"), Some(3_700_000_000));
+        assert_eq!(lone_count("221\u{a0}259 uppspelningar"), Some(221_259));
+        assert_eq!(lone_count("221\u{a0}259\u{a0}reproducións"), Some(221_259));
+        // Prefix units (Swahili, Sinhala) and multi-word / Devanagari abbreviation sign.
+        assert_eq!(count("Umechezwa mara elfu\u{a0}221"), Some(221_000));
+        assert_eq!(count("වාදන ද221ක්"), Some(221_000));
+        assert_eq!(count("වාදන මි55ක්"), Some(55_000_000));
+        assert_eq!(count("වාදන බි3.7ක්"), Some(3_700_000_000));
+        assert_eq!(count("3.7\u{a0}শঃ\u{a0}কোঃ বাৰ প্লে’ কৰা হৈছে"), Some(3_700_000_000));
+        assert_eq!(count("5.5\u{a0}क॰ बार चलाया गया"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}अ॰ बार चलाया गया"), Some(3_700_000_000));
+        // Additional locales across YouTube's content languages.
+        assert_eq!(count("3,7\u{a0}G\u{a0}écoutes"), Some(3_700_000_000));
+        assert_eq!(count("3,7\u{a0}mM reproduções"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}тис. відтворень"), Some(221_000));
+        assert_eq!(count("221\u{a0}ألف عملية تشغيل"), Some(221_000));
+        assert_eq!(count("55\u{a0}مليون عملية تشغيل"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}مليار عملية تشغيل"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}N lượt phát"), Some(221_000));
+        assert_eq!(count("55\u{a0}Tr lượt phát"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}T lượt phát"), Some(3_700_000_000));
+        assert_eq!(count("3.89 พัน"), Some(3_890));
+        assert_eq!(count("เล่น 1 หมื่น ครั้ง"), Some(10_000));
+        assert_eq!(count("เล่น 2.2 แสน ครั้ง"), Some(220_000));
+        assert_eq!(count("เล่น 55 ล้าน ครั้ง"), Some(55_000_000));
+        assert_eq!(count("เล่น 3.7 พันล้าน ครั้ง"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}t. toistoa"), Some(221_000));
+        assert_eq!(count("55\u{a0}milj. toistoa"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}mrd. toistoa"), Some(3_700_000_000));
+        assert_eq!(count("55\u{a0}mn uppspelningar"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}md uppspelningar"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}χιλ. αναπαραγωγές"), Some(221_000));
+        assert_eq!(count("55\u{a0}εκ. αναπαραγωγές"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}δισ. αναπαραγωγές"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}E lejátszás"), Some(221_000));
+        assert_eq!(count("Dimainkan 55J kali"), Some(55_000_000));
+        assert_eq!(count("55\u{a0}mio. afspilninger"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}mia. afspilninger"), Some(3_700_000_000));
+        assert_eq!(count("55\u{a0}mill. avspillinger"), Some(55_000_000));
+        assert_eq!(count("221\u{a0}хил. възпроизвеждания"), Some(221_000));
+        assert_eq!(count("221\u{a0}хиљ. пуштања"), Some(221_000));
+        assert_eq!(count("3,7\u{a0}милј. пуштања"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}هزار بار پخش"), Some(221_000));
+        assert_eq!(count("55\u{a0}میلیون بار پخش"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}میلیارد بار پخش"), Some(3_700_000_000));
+        assert_eq!(count("ការចាក់ 221\u{a0}ពាន់ ដង"), Some(221_000));
+        assert_eq!(count("ការចាក់ 55\u{a0}លាន ដង"), Some(55_000_000));
+        assert_eq!(count("ការចាក់ 3.7\u{a0}ប៊ីលាន ដង"), Some(3_700_000_000));
+        assert_eq!(count("ຫຼິ້ນ 221\u{a0}ພັນ ຄັ້ງ"), Some(221_000));
+        assert_eq!(count("ຫຼິ້ນ 55\u{a0}ລ້ານ ຄັ້ງ"), Some(55_000_000));
+        assert_eq!(count("ຫຼິ້ນ 3,7\u{a0}ຕື້ ຄັ້ງ"), Some(3_700_000_000));
+        assert_eq!(count("2.1\u{a0}သောင်း ကြိမ်ဖွင့်သည်"), Some(21_000));
+        assert_eq!(count("2.2\u{a0}သိန်း ကြိမ်ဖွင့်သည်"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}ကုဋေ ကြိမ်ဖွင့်သည်"), Some(55_000_000));
+        assert_eq!(count("373\u{a0}ဋေ ကြိမ်ဖွင့်သည်"), Some(3_730_000_000));
+        assert_eq!(count("221ହ ଥର ପ୍ଲେ କରାଯାଇଛି"), Some(221_000));
+        assert_eq!(count("55ନି ଥର ପ୍ଲେ କରାଯାଇଛି"), Some(55_000_000));
+        assert_eq!(count("3.7ବି ଥର ପ୍ଲେ କରାଯାଇଛି"), Some(3_700_000_000));
+        assert_eq!(count("2.2\u{a0}ലക്ഷം പ്ലേ ചെയ്യലുകൾ"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}കോടി പ്ലേ ചെയ്യലുകൾ"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}লা বার চালানো হয়েছে"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}কো বার চালানো হয়েছে"), Some(55_000_000));
+        assert_eq!(count("221\u{a0}հզր նվագարկում"), Some(221_000));
+        assert_eq!(count("55\u{a0}մլն նվագարկում"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}մլրդ նվագարկում"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}ათ. დაკვრა"), Some(221_000));
+        assert_eq!(count("55\u{a0}მლნ. დაკვრა"), Some(55_000_000));
+        assert_eq!(count("3,7\u{a0}მლრდ. დაკვრა"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}мян тоглуулсан"), Some(221_000));
+        assert_eq!(count("55\u{a0}сая тоглуулсан"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}тэрбум тоглуулсан"), Some(3_700_000_000));
+        assert_eq!(count("Paleista 221\u{a0}tūkst. kartų"), Some(221_000));
+        assert_eq!(count("3,7\u{a0}mljrd.\u{a0}atskaņošanas reizes"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}mijë luajtje"), Some(221_000));
+        assert_eq!(count("221\u{a0}ming marta"), Some(221_000));
+        assert_eq!(count("221\u{a0}миң жолу коюлду"), Some(221_000));
+        assert_eq!(count("3,7\u{a0}млд жолу коюлду"), Some(3_700_000_000));
+        assert_eq!(count("221\u{a0}tuh esituskorda"), Some(221_000));
+        assert_eq!(count("221\u{a0}ሺ ማጫወቶች"), Some(221_000));
+        assert_eq!(count("55\u{a0}ሚ ማጫወቶች"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}ቢ ማጫወቶች"), Some(3_700_000_000));
+        assert_eq!(count("55\u{a0}নিযুত বাৰ প্লে’ কৰা হৈছে"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}ಲಕ್ಷ ಪ್ಲೇಗಳು"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}ಕೋಟಿ ಪ್ಲೇಗಳು"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}લાખ વખત ચલાવ્યાં"), Some(220_000));
+        assert_eq!(count("3.7\u{a0}અબજ વખત ચલાવ્યાં"), Some(3_700_000_000));
+        assert_eq!(count("2.2\u{a0}ਲੱਖ ਵਾਰ ਚਲਾਇਆ ਗਿਆ"), Some(220_000));
+        assert_eq!(count("3.7\u{a0}ਅਰਬ ਵਾਰ ਚਲਾਇਆ ਗਿਆ"), Some(3_700_000_000));
+        assert_eq!(count("2.2\u{a0}லட்சம் முறை பிளே செய்யப்பட்டது"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}கோடி முறை பிளே செய்யப்பட்டது"), Some(55_000_000));
+        assert_eq!(count("2.2\u{a0}లక్షలు సార్లు ప్లే అయింది"), Some(220_000));
+        assert_eq!(count("5.5\u{a0}కోట్లు సార్లు ప్లే అయింది"), Some(55_000_000));
+        assert_eq!(count("3.7\u{a0}अब्ज वेळा प्ले केले आहे"), Some(3_700_000_000));
+        assert_eq!(count("3.7\u{a0}अरब पटक प्ले गरिएको"), Some(3_700_000_000));
         // A fraction with no unit is no count.
         assert_eq!(count("1.5"), None);
     }
@@ -4177,6 +4567,14 @@ mod tests {
     }
 
     #[test]
+    fn british_song_row_has_its_plays() {
+        for (raw, expected) in [("10m\u{a0}plays", 10_000_000), ("3.7bn\u{a0}plays", 3_700_000_000)] {
+            let r = row(&ALBUM_ROW.replace("54M plays", raw));
+            assert_eq!(list_item(&r).unwrap().plays, Some(expected), "{raw}");
+        }
+    }
+
+    #[test]
     fn japanese_song_row_has_its_plays() {
         let r = json!({
             "flexColumns": [
@@ -4208,6 +4606,27 @@ mod tests {
         let channel = json!({"browseEndpoint": {"browseId": "UCme", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
         assert!(shelf(&shelf_with(channel)).unwrap().own);
         assert!(!shelf(&shelf_with(Value::Null)).unwrap().own);
+    }
+
+    #[test]
+    fn speed_dial_is_told_by_its_more_button_or_title() {
+        let card = json!({"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Mellow"}]}, "navigationEndpoint": {"browseEndpoint": {"browseId": "VLRDCLAK5uy_x",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_PLAYLIST"}}}}}});
+        let shelf_with = |header: Value| json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": header}, "contents": [card.clone()]}});
+        let plain = json!({"title": {"runs": [{"text": "Listen again"}]}});
+        // More opens Listen again: its language-independent id.
+        let more = json!({"title": {"runs": [{"text": "Listen again"}]},
+            "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}}});
+        assert!(shelf(&shelf_with(more)).unwrap().speed_dial);
+        // So does the title when it is the one linked there.
+        let linked = json!({"title": {"runs": [{"text": "Listen again",
+            "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}]}});
+        assert!(shelf(&shelf_with(linked)).unwrap().speed_dial);
+        // A plain carousel, or one whose More goes elsewhere, keeps one row.
+        assert!(!shelf(&shelf_with(plain)).unwrap().speed_dial);
+        let elsewhere = json!({"title": {"runs": [{"text": "Listen again"}]},
+            "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_liked_playlists"}}}}});
+        assert!(!shelf(&shelf_with(elsewhere)).unwrap().speed_dial);
     }
 
     #[test]
@@ -4446,6 +4865,56 @@ mod tests {
         list_item(&signed_out);
         assert_eq!(in_library("togglerow01"), Some(true));
         assert_eq!(in_library("nevershown01"), None);
+    }
+
+    /// A Listen again card's menu, trimmed to what the pin is read from: the bookmark that
+    /// saves it, and the `KEEP` toggle that pins it (its own answer, November 2026).
+    fn pin_menu(icon: &str, is_toggled: Value) -> Value {
+        json!({"menuRenderer": {"items": [
+            {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "BOOKMARK_BORDER"},
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "save"}},
+                "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "remove"}}}},
+            {"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": icon}, "isToggled": is_toggled,
+                "defaultText": {"runs": [{"text": "Pin to Listen again"}]},
+                "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "pin"}},
+                "toggledText": {"runs": [{"text": "Unpin from Listen again"}]},
+                "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "unpin"}}}},
+        ]}})
+    }
+
+    #[test]
+    fn a_listen_again_cards_pin_toggle_is_read_from_its_menu() {
+        let toggle = |pinned: bool| Some(SpeedDial { pinned, pin: "pin".into(), unpin: "unpin".into() });
+        // Not pinned: the pin is the default action, and the menu doesn't say `isToggled`.
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP", Value::Null)), toggle(false));
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP", json!(false))), toggle(false));
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP", json!(true))), toggle(true));
+        // Pinned already, with Unpin as the default action.
+        assert_eq!(parse_speed_dial(&pin_menu("KEEP_OFF", Value::Null)), Some(SpeedDial { pinned: true, pin: "unpin".into(), unpin: "pin".into() }));
+        // The bookmark that saves it to the library isn't the pin.
+        let bookmark = json!({"menuRenderer": {"items": [{"toggleMenuServiceItemRenderer": {"defaultIcon": {"iconType": "BOOKMARK_BORDER"},
+            "defaultServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "save"}},
+            "toggledServiceEndpoint": {"feedbackEndpoint": {"feedbackToken": "remove"}}}}]}});
+        assert_eq!(parse_speed_dial(&bookmark), None);
+        assert_eq!(parse_speed_dial(&json!({"menuRenderer": {"items": []}})), None);
+    }
+
+    #[test]
+    fn only_a_card_whose_menu_carries_the_pin_toggle_offers_it() {
+        let card = |title: &str, nav: Value, menu: Value| json!({"title": {"runs": [{"text": title}]}, "navigationEndpoint": nav, "menu": menu});
+        let song = json!({"watchEndpoint": {"videoId": "speedpin001"}});
+        let artist = json!({"browseEndpoint": {"browseId": "UCspeedpin01",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_ARTIST"}}}});
+        two_row(&card("Pinned song", song.clone(), pin_menu("KEEP", Value::Null))).unwrap();
+        two_row(&card("Pinned artist", artist.clone(), pin_menu("KEEP", json!(true)))).unwrap();
+        assert_eq!(speed_dial(&Target::Song(Track { id: "speedpin001".into(), ..Default::default() })), Some(false));
+        assert_eq!(speed_dial(&Target::Artist("UCspeedpin01".into())), Some(true));
+        assert_eq!(speed_dial_song("speedpin001"), Some(false));
+        // A card without the toggle, or a song that never had one, offers no pin.
+        two_row(&card("No pin", song, pin_menu("BOOKMARK_BORDER", json!(true)))).unwrap();
+        assert_eq!(speed_dial(&Target::Artist("UCspeedpin02".into())), None);
+        assert_eq!(speed_dial_song("speedpin002"), None);
+        assert_eq!(speed_dial(&Target::Album("MPREb_nopin".into())), None);
     }
 
     #[test]

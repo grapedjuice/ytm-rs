@@ -10,6 +10,7 @@ use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 use super::arrive;
 use super::widgets::{self, HeaderButton, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
+use super::integrations::SCROBBLE_PERCENTS;
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
@@ -5096,6 +5097,25 @@ fn settings_connections(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-stream-deck"), Some(tr!("settings-stream-deck-desc")), |ui| {
             toggle(ui, &mut remote_enabled, tr!("settings-stream-deck"));
         });
+        // How much of a song has to play before either of them hears about it. Shown even
+        // while signed out, so it can be found and set first.
+        divider(ui);
+        let shown = app.scrobble_percent;
+        let mut picked = None;
+        setting_row(ui, tr!("settings-scrobble-after"), Some(tr!("settings-scrobble-after-desc")), |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                for percent in SCROBBLE_PERCENTS {
+                    let label = tr!("settings-scrobble-percent", percent = percent);
+                    if chip(ui, &label, percent == shown).clicked() {
+                        picked = Some(percent);
+                    }
+                }
+            });
+        });
+        if let Some(percent) = picked {
+            app.scrobble_percent = percent;
+        }
     });
     app.remote_enabled = remote_enabled;
     super::aerilink::settings(app, ui);

@@ -1516,7 +1516,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
     let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low, alignment).contains(p));
     // The keyboard opens it too, or Tab would land on buttons nobody can see.
-    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
+    let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["like", "prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
     // A toast takes the text's place, with the pill opened for the room, until it's pointed at.
     let toast = app.toast.as_ref().filter(|_| !active).map(|(msg, _)| msg.clone());
@@ -1668,8 +1668,9 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     // pill's mic takes one more button's room there (the card's capsule has its own).
     let shift = if CARD { 26.0 } else { 0.0 };
     let extra = if in_card { 0.0 } else { 26.0 };
+    let like_extra = if !in_card && track.is_some() { 26.0 } else { 0.0 };
     let x0 = c.x + 30.0;
-    let text_w = (rect.right() - 14.0 - (126.0 + shift + extra) * reveal - x0).max(10.0);
+    let text_w = (rect.right() - 14.0 - (126.0 + shift + extra + like_extra) * reveal - x0).max(10.0);
     let cy = rect.center().y;
     let (title, artists) = match &track {
         Some(t) => (t.title.clone(), t.artist_line()),
@@ -1760,6 +1761,29 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
                 "close" => close_window(app, &ctx),
                 _ => {}
             }
+        }
+    }
+    if !in_card && let Some(t) = &track {
+        // Like the player bar, rate the song being heard (including a song matched to a video).
+        let heard = app.playing_track().cloned().unwrap_or_else(|| t.clone());
+        let liked = app.heard_liked();
+        let center = pos2(right - (139.0 + shift + extra), cy);
+        let name = if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like") };
+        let resp = button(ui, center, "like", name);
+        let gesture = super::ratings::like_gesture(ui, &resp, (), liked, None);
+        let resp = if gesture.hint { resp } else { resp.on_hover_text(name) };
+        let hover = theme::anim_bool(&ctx, resp.id.with("h"), resp.hovered(), 0.15);
+        let pop = theme::anim_bool(&ctx, ("liked", &heard.id), liked, 0.3);
+        ui.painter().circle_filled(center, 13.0, theme::glass(0.12 * hover * reveal));
+        let size = 17.0 * (1.0 + 0.25 * (pop * std::f32::consts::PI).sin());
+        let idle = theme::lerp_color(theme::text_dim(), theme::text(), hover);
+        let outline = theme::with_alpha(theme::lerp_color(idle, theme::RED, pop), reveal);
+        super::ratings::unlike_heart(ui, center, size, pop, outline, theme::with_alpha(theme::RED, reveal), gesture.progress);
+        if gesture.hint {
+            super::ratings::unlike_hint(ui, &resp);
+        }
+        if gesture.activate && let Some(action) = app.heard_like_action(!liked) {
+            app.actions.push(action);
         }
     }
     let center = pos2(right - 80.0 - shift - extra, cy);

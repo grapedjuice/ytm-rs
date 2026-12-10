@@ -575,6 +575,8 @@ pub struct App {
     /// How long until the check after that, doubling each time up to [`ONLINE_WAIT_MOST`].
     online_wait: f64,
     search_text: String,
+    /// Searches made in this installation, independent of the signed-in account.
+    local_search_history: Vec<String>,
     /// What was typed, the search terms for it, and the songs, artists and albums it
     /// most likely means.
     suggestions: (String, Vec<crate::ytm::Suggestion>, Vec<Card>),
@@ -1066,6 +1068,59 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     parts.next().is_none().then_some(out)
 }
 
+const MAX_LOCAL_SEARCH_HISTORY: usize = 20;
+
+fn normalize_local_search_history(history: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::with_capacity(history.len().min(MAX_LOCAL_SEARCH_HISTORY));
+    for query in history.into_iter().rev() {
+        remember_local_search(&mut normalized, &query);
+    }
+    normalized
+}
+
+fn remember_local_search(history: &mut Vec<String>, query: &str) {
+    let Some(query) = (!query.trim().is_empty()).then(|| query.trim().to_owned()) else { return };
+    history.retain(|saved| saved != &query);
+    history.insert(0, query);
+    history.truncate(MAX_LOCAL_SEARCH_HISTORY);
+}
+
+fn remove_local_search(history: &mut Vec<String>, query: &str) {
+    history.retain(|saved| saved != query);
+}
+
+#[cfg(test)]
+mod local_search_history_tests {
+    use super::{MAX_LOCAL_SEARCH_HISTORY, normalize_local_search_history, remember_local_search, remove_local_search};
+
+    #[test]
+    fn remembers_trimmed_queries_most_recent_first() {
+        let mut history = Vec::new();
+        remember_local_search(&mut history, "  first ");
+        remember_local_search(&mut history, "second");
+        remember_local_search(&mut history, " first");
+        remember_local_search(&mut history, "   ");
+        assert_eq!(history, ["first", "second"]);
+    }
+
+    #[test]
+    fn normalizes_saved_history_without_reversing_it() {
+        assert_eq!(normalize_local_search_history(vec![" newest ".into(), "oldest".into(), "newest".into()]), ["newest", "oldest"]);
+    }
+
+    #[test]
+    fn keeps_history_bounded_and_removes_exact_entries() {
+        let mut history = Vec::new();
+        for i in 0..MAX_LOCAL_SEARCH_HISTORY + 1 {
+            remember_local_search(&mut history, &i.to_string());
+        }
+        assert_eq!(history.len(), MAX_LOCAL_SEARCH_HISTORY);
+        assert!(!history.contains(&"0".to_owned()));
+        remove_local_search(&mut history, "10");
+        assert!(!history.contains(&"10".to_owned()));
+    }
+}
+
 impl App {
     pub fn new(
         backend: Backend,
@@ -1195,6 +1250,10 @@ impl App {
             online_check: None,
             online_wait: ONLINE_WAIT_FIRST,
             search_text: String::new(),
+            local_search_history: get("local_search_history")
+                .and_then(|s| serde_json::from_str::<Vec<String>>(&s).ok())
+                .map(normalize_local_search_history)
+                .unwrap_or_default(),
             suggestions: Default::default(),
             suggest_sel: None,
             suggest_round: 0,
@@ -1608,6 +1667,9 @@ impl App {
     // ---------------------------------------------------------------- navigation
 
     fn go(&mut self, page: Page) {
+        if let Page::Search(query) = &page {
+            remember_local_search(&mut self.local_search_history, query);
+        }
         // An episode's show stands where a song's artist does; it opens as the playlist it is.
         let page = match page {
             Page::Artist(id) if crate::ytm::list_id(&id) != id => Page::Playlist(id),
@@ -2765,6 +2827,7 @@ impl eframe::App for App {
             playlists: self.library.as_ref().map(|l| l.playlists.clone()).or_else(|| self.sidebar_cache.clone()).unwrap_or_default(),
         });
         storage.set_string("account_cache", cache.and_then(|c| serde_json::to_string(&c).ok()).unwrap_or_default());
+        storage.set_string("local_search_history", serde_json::to_string(&self.local_search_history).unwrap_or_default());
         storage.set_string("normalize", self.normalize.key().to_owned());
         storage.set_string("log_volume", b(self.log_volume));
         storage.set_string("volume_step", self.volume_step.to_string());

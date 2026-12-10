@@ -372,7 +372,11 @@ fn main() -> eframe::Result {
             _ => log::error!("failed to start: {error}"),
         }
         log::logger().flush();
-        show_startup_error(&error.to_string(), background);
+        // Only when the window never came up: an error later on (a failed `swap_buffers`
+        // an hour in) isn't a start that failed.
+        if !started.get() {
+            show_startup_error(&error.to_string(), background);
+        }
     }
     run
 }

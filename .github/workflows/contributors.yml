@@ -1,0 +1,69 @@
+name: Update README contributors
+
+on:
+  schedule:
+    # Avoid the start of the hour, when GitHub's scheduled runs are busiest.
+    - cron: "23 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: write
+
+concurrency:
+  group: readme-contributors
+  cancel-in-progress: false
+
+jobs:
+  update:
+    if: github.repository == 'grapedjuice/ytm-rs' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Refresh the contributor grid
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/contributors?per_page=100" \
+            --jq '.[] | select(.type == "User" or .type == "Bot")' > "$RUNNER_TEMP/contributors.jsonl"
+          python3 .github/scripts/update-contributors.py < "$RUNNER_TEMP/contributors.jsonl"
+
+      - name: Check and publish a changed README
+        run: |
+          if git diff --quiet -- README.md; then
+            exit 0
+          fi
+
+          git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m 'README: Refresh contributor grid' -- README.md
+
+          # Main requires the Linux and Windows checks on the exact commit being pushed.
+          candidate="automation/contributors-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          commit=$(git rev-parse HEAD)
+          git push origin "HEAD:refs/heads/$candidate"
+          trap 'git push origin --delete "$candidate" || true' EXIT
+
+          # The workflow token's push does not start other workflows automatically.
+          gh workflow run tests.yml --ref "$candidate"
+          run_id=""
+          for attempt in {1..30}; do
+            run_id=$(gh run list --workflow tests.yml --branch "$candidate" \
+              --event workflow_dispatch --commit "$commit" --limit 1 \
+              --json databaseId --jq '.[0].databaseId // empty')
+            if [ -n "$run_id" ]; then
+              break
+            fi
+            sleep 10
+          done
+          if [ -z "$run_id" ]; then
+            echo "::error::Could not find the dispatched Tests run."
+            exit 1
+          fi
+
+          gh run watch "$run_id" --interval 20 --exit-status
+          # Let Git reject the update if main has advanced while the checks ran.
+          git push origin "HEAD:refs/heads/$DEFAULT_BRANCH"

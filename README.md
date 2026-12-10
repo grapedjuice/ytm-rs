@@ -287,49 +287,77 @@ ytm-rs is licensed under [GPL-3.0](LICENSE).
 
 Thanks to everyone who has sent code, features and fixes to ytm-rs.
 
+<!-- contributors:start -->
 <p>
   <a href="https://github.com/grapedjuice"><img src="https://github.com/grapedjuice.png?size=96" width="48" height="48" alt="grapedjuice" title="grapedjuice" /></a>
   <a href="https://github.com/Sukooo"><img src="https://github.com/Sukooo.png?size=96" width="48" height="48" alt="Sukooo" title="Sukooo" /></a>
-  <a href="https://github.com/Pelotrio"><img src="https://github.com/Pelotrio.png?size=96" width="48" height="48" alt="Pelotrio" title="Pelotrio" /></a>
   <a href="https://github.com/Ninso112"><img src="https://github.com/Ninso112.png?size=96" width="48" height="48" alt="Ninso112" title="Ninso112" /></a>
-  <a href="https://github.com/vaultboee"><img src="https://github.com/vaultboee.png?size=96" width="48" height="48" alt="vaultboee" title="vaultboee" /></a>
-  <a href="https://github.com/PTKDrake"><img src="https://github.com/PTKDrake.png?size=96" width="48" height="48" alt="PTKDrake" title="PTKDrake" /></a>
-  <a href="https://github.com/jasdeep-dhillon"><img src="https://github.com/jasdeep-dhillon.png?size=96" width="48" height="48" alt="jasdeep-dhillon" title="jasdeep-dhillon" /></a>
-  <a href="https://github.com/eldezaki"><img src="https://github.com/eldezaki.png?size=96" width="48" height="48" alt="eldezaki" title="eldezaki" /></a>
-  <a href="https://github.com/DaJokni"><img src="https://github.com/DaJokni.png?size=96" width="48" height="48" alt="DaJokni" title="DaJokni" /></a>
-  <a href="https://github.com/munitkala"><img src="https://github.com/munitkala.png?size=96" width="48" height="48" alt="munitkala" title="munitkala" /></a>
-  <a href="https://github.com/akrameh"><img src="https://github.com/akrameh.png?size=96" width="48" height="48" alt="akrameh" title="akrameh" /></a>
-  <a href="https://github.com/badwatt"><img src="https://github.com/badwatt.png?size=96" width="48" height="48" alt="badwatt" title="badwatt" /></a>
-  <a href="https://github.com/faruktinaz"><img src="https://github.com/faruktinaz.png?size=96" width="48" height="48" alt="faruktinaz" title="faruktinaz" /></a>
-  <a href="https://github.com/JoaoMarcosSampaio"><img src="https://github.com/JoaoMarcosSampaio.png?size=96" width="48" height="48" alt="JoaoMarcosSampaio" title="JoaoMarcosSampaio" /></a>
-  <a href="https://github.com/LoserDenji"><img src="https://github.com/LoserDenji.png?size=96" width="48" height="48" alt="LoserDenji" title="LoserDenji" /></a>
-  <a href="https://github.com/mkasjanowicz"><img src="https://github.com/mkasjanowicz.png?size=96" width="48" height="48" alt="mkasjanowicz" title="mkasjanowicz" /></a>
-  <a href="https://github.com/vshlapakov"><img src="https://github.com/vshlapakov.png?size=96" width="48" height="48" alt="vshlapakov" title="vshlapakov" /></a>
-  <a href="https://github.com/vipu18"><img src="https://github.com/vipu18.png?size=96" width="48" height="48" alt="vipu18" title="vipu18" /></a>
-  <a href="https://github.com/kevdevrev"><img src="https://github.com/kevdevrev.png?size=96" width="48" height="48" alt="kevdevrev" title="kevdevrev" /></a>
-  <a href="https://github.com/Azilone"><img src="https://github.com/Azilone.png?size=96" width="48" height="48" alt="Azilone" title="Azilone" /></a>
-  <a href="https://github.com/almarzn"><img src="https://github.com/almarzn.png?size=96" width="48" height="48" alt="almarzn" title="almarzn" /></a>
-  <a href="https://github.com/Genesfi"><img src="https://github.com/Genesfi.png?size=96" width="48" height="48" alt="Genesfi" title="Genesfi" /></a>
-  <a href="https://github.com/niyoko"><img src="https://github.com/niyoko.png?size=96" width="48" height="48" alt="niyoko" title="niyoko" /></a>
-  <a href="https://github.com/PaoloLucas"><img src="https://github.com/PaoloLucas.png?size=96" width="48" height="48" alt="PaoloLucas" title="PaoloLucas" /></a>
-  <a href="https://github.com/nxfu"><img src="https://github.com/nxfu.png?size=96" width="48" height="48" alt="nxfu" title="nxfu" /></a>
-  <a href="https://github.com/pragyancreates"><img src="https://github.com/pragyancreates.png?size=96" width="48" height="48" alt="pragyancreates" title="pragyancreates" /></a>
-  <a href="https://github.com/cwrau"><img src="https://github.com/cwrau.png?size=96" width="48" height="48" alt="cwrau" title="cwrau" /></a>
-  <a href="https://github.com/Caffa"><img src="https://github.com/Caffa.png?size=96" width="48" height="48" alt="Caffa" title="Caffa" /></a>
-  <a href="https://github.com/IQDevloper"><img src="https://github.com/IQDevloper.png?size=96" width="48" height="48" alt="IQDevloper" title="IQDevloper" /></a>
-  <a href="https://github.com/BouwerDev"><img src="https://github.com/BouwerDev.png?size=96" width="48" height="48" alt="BouwerDev" title="BouwerDev" /></a>
-  <a href="https://github.com/keiko233"><img src="https://github.com/keiko233.png?size=96" width="48" height="48" alt="keiko233" title="keiko233" /></a>
-  <a href="https://github.com/alfa-reza"><img src="https://github.com/alfa-reza.png?size=96" width="48" height="48" alt="alfa-reza" title="alfa-reza" /></a>
+  <a href="https://github.com/Pelotrio"><img src="https://github.com/Pelotrio.png?size=96" width="48" height="48" alt="Pelotrio" title="Pelotrio" /></a>
   <a href="https://github.com/Juanpalai"><img src="https://github.com/Juanpalai.png?size=96" width="48" height="48" alt="Juanpalai" title="Juanpalai" /></a>
   <a href="https://github.com/smolpupperino"><img src="https://github.com/smolpupperino.png?size=96" width="48" height="48" alt="smolpupperino" title="smolpupperino" /></a>
-  <a href="https://github.com/Martoxdlol"><img src="https://github.com/Martoxdlol.png?size=96" width="48" height="48" alt="Martoxdlol" title="Martoxdlol" /></a>
-  <a href="https://github.com/lacioris"><img src="https://github.com/lacioris.png?size=96" width="48" height="48" alt="lacioris" title="lacioris" /></a>
-  <a href="https://github.com/weizhuangzhe0817"><img src="https://github.com/weizhuangzhe0817.png?size=96" width="48" height="48" alt="weizhuangzhe0817" title="weizhuangzhe0817" /></a>
-  <a href="https://github.com/JTZ-2002"><img src="https://github.com/JTZ-2002.png?size=96" width="48" height="48" alt="JTZ-2002" title="JTZ-2002" /></a>
+  <a href="https://github.com/DaJokni"><img src="https://github.com/DaJokni.png?size=96" width="48" height="48" alt="DaJokni" title="DaJokni" /></a>
+  <a href="https://github.com/iNguyenQuocDoan"><img src="https://github.com/iNguyenQuocDoan.png?size=96" width="48" height="48" alt="iNguyenQuocDoan" title="iNguyenQuocDoan" /></a>
+  <a href="https://github.com/vaultboee"><img src="https://github.com/vaultboee.png?size=96" width="48" height="48" alt="vaultboee" title="vaultboee" /></a>
   <a href="https://github.com/anwarulislam"><img src="https://github.com/anwarulislam.png?size=96" width="48" height="48" alt="anwarulislam" title="anwarulislam" /></a>
-  <a href="https://github.com/NamekujiLSDs"><img src="https://github.com/NamekujiLSDs.png?size=96" width="48" height="48" alt="NamekujiLSDs" title="NamekujiLSDs" /></a>
+  <a href="https://github.com/Giuseppe-Compagnone"><img src="https://github.com/Giuseppe-Compagnone.png?size=96" width="48" height="48" alt="Giuseppe-Compagnone" title="Giuseppe-Compagnone" /></a>
+  <a href="https://github.com/JoaoMarcosSampaio"><img src="https://github.com/JoaoMarcosSampaio.png?size=96" width="48" height="48" alt="JoaoMarcosSampaio" title="JoaoMarcosSampaio" /></a>
+  <a href="https://github.com/lacioris"><img src="https://github.com/lacioris.png?size=96" width="48" height="48" alt="lacioris" title="lacioris" /></a>
+  <a href="https://github.com/LoserDenji"><img src="https://github.com/LoserDenji.png?size=96" width="48" height="48" alt="LoserDenji" title="LoserDenji" /></a>
+  <a href="https://github.com/Genesfi"><img src="https://github.com/Genesfi.png?size=96" width="48" height="48" alt="Genesfi" title="Genesfi" /></a>
+  <a href="https://github.com/Twil3akine"><img src="https://github.com/Twil3akine.png?size=96" width="48" height="48" alt="Twil3akine" title="Twil3akine" /></a>
+  <a href="https://github.com/BouwerDev"><img src="https://github.com/BouwerDev.png?size=96" width="48" height="48" alt="BouwerDev" title="BouwerDev" /></a>
+  <a href="https://github.com/Caffa"><img src="https://github.com/Caffa.png?size=96" width="48" height="48" alt="Caffa" title="Caffa" /></a>
+  <a href="https://github.com/cwrau"><img src="https://github.com/cwrau.png?size=96" width="48" height="48" alt="cwrau" title="cwrau" /></a>
+  <a href="https://github.com/eliau2005"><img src="https://github.com/eliau2005.png?size=96" width="48" height="48" alt="eliau2005" title="eliau2005" /></a>
+  <a href="https://github.com/niyoko"><img src="https://github.com/niyoko.png?size=96" width="48" height="48" alt="niyoko" title="niyoko" /></a>
+  <a href="https://github.com/PTKDrake"><img src="https://github.com/PTKDrake.png?size=96" width="48" height="48" alt="PTKDrake" title="PTKDrake" /></a>
+  <a href="https://github.com/akrameh"><img src="https://github.com/akrameh.png?size=96" width="48" height="48" alt="akrameh" title="akrameh" /></a>
+  <a href="https://github.com/alfa-reza"><img src="https://github.com/alfa-reza.png?size=96" width="48" height="48" alt="alfa-reza" title="alfa-reza" /></a>
+  <a href="https://github.com/almarzn"><img src="https://github.com/almarzn.png?size=96" width="48" height="48" alt="almarzn" title="almarzn" /></a>
+  <a href="https://github.com/Azilone"><img src="https://github.com/Azilone.png?size=96" width="48" height="48" alt="Azilone" title="Azilone" /></a>
   <a href="https://github.com/cramangako"><img src="https://github.com/cramangako.png?size=96" width="48" height="48" alt="cramangako" title="cramangako" /></a>
+  <a href="https://github.com/eldezaki"><img src="https://github.com/eldezaki.png?size=96" width="48" height="48" alt="eldezaki" title="eldezaki" /></a>
+  <a href="https://github.com/faisalalsalm"><img src="https://github.com/faisalalsalm.png?size=96" width="48" height="48" alt="faisalalsalm" title="faisalalsalm" /></a>
+  <a href="https://github.com/jasdeep-dhillon"><img src="https://github.com/jasdeep-dhillon.png?size=96" width="48" height="48" alt="jasdeep-dhillon" title="jasdeep-dhillon" /></a>
+  <a href="https://github.com/keiko233"><img src="https://github.com/keiko233.png?size=96" width="48" height="48" alt="keiko233" title="keiko233" /></a>
+  <a href="https://github.com/Mohamed-Moslem-Allouch"><img src="https://github.com/Mohamed-Moslem-Allouch.png?size=96" width="48" height="48" alt="Mohamed-Moslem-Allouch" title="Mohamed-Moslem-Allouch" /></a>
+  <a href="https://github.com/munitkala"><img src="https://github.com/munitkala.png?size=96" width="48" height="48" alt="munitkala" title="munitkala" /></a>
+  <a href="https://github.com/NamekujiLSDs"><img src="https://github.com/NamekujiLSDs.png?size=96" width="48" height="48" alt="NamekujiLSDs" title="NamekujiLSDs" /></a>
+  <a href="https://github.com/PaoloLucas"><img src="https://github.com/PaoloLucas.png?size=96" width="48" height="48" alt="PaoloLucas" title="PaoloLucas" /></a>
+  <a href="https://github.com/sensor0x0"><img src="https://github.com/sensor0x0.png?size=96" width="48" height="48" alt="sensor0x0" title="sensor0x0" /></a>
+  <a href="https://github.com/weizhuangzhe0817"><img src="https://github.com/weizhuangzhe0817.png?size=96" width="48" height="48" alt="weizhuangzhe0817" title="weizhuangzhe0817" /></a>
   <a href="https://github.com/Adiker"><img src="https://github.com/Adiker.png?size=96" width="48" height="48" alt="Adiker" title="Adiker" /></a>
+  <a href="https://github.com/Agfiras"><img src="https://github.com/Agfiras.png?size=96" width="48" height="48" alt="Agfiras" title="Agfiras" /></a>
+  <a href="https://github.com/Axel2222"><img src="https://github.com/Axel2222.png?size=96" width="48" height="48" alt="Axel2222" title="Axel2222" /></a>
+  <a href="https://github.com/badwatt"><img src="https://github.com/badwatt.png?size=96" width="48" height="48" alt="badwatt" title="badwatt" /></a>
+  <a href="https://github.com/Biki-dev"><img src="https://github.com/Biki-dev.png?size=96" width="48" height="48" alt="Biki-dev" title="Biki-dev" /></a>
+  <a href="https://github.com/apps/dependabot"><img src="https://avatars.githubusercontent.com/in/29110?v=4" width="48" height="48" alt="dependabot[bot]" title="dependabot[bot]" /></a>
+  <a href="https://github.com/faruktinaz"><img src="https://github.com/faruktinaz.png?size=96" width="48" height="48" alt="faruktinaz" title="faruktinaz" /></a>
+  <a href="https://github.com/fmajestic"><img src="https://github.com/fmajestic.png?size=96" width="48" height="48" alt="fmajestic" title="fmajestic" /></a>
+  <a href="https://github.com/IQDevloper"><img src="https://github.com/IQDevloper.png?size=96" width="48" height="48" alt="IQDevloper" title="IQDevloper" /></a>
+  <a href="https://github.com/ItzDerock"><img src="https://github.com/ItzDerock.png?size=96" width="48" height="48" alt="ItzDerock" title="ItzDerock" /></a>
+  <a href="https://github.com/JTZ-2002"><img src="https://github.com/JTZ-2002.png?size=96" width="48" height="48" alt="JTZ-2002" title="JTZ-2002" /></a>
+  <a href="https://github.com/kevdevrev"><img src="https://github.com/kevdevrev.png?size=96" width="48" height="48" alt="kevdevrev" title="kevdevrev" /></a>
+  <a href="https://github.com/lneeraj97"><img src="https://github.com/lneeraj97.png?size=96" width="48" height="48" alt="lneeraj97" title="lneeraj97" /></a>
+  <a href="https://github.com/Martoxdlol"><img src="https://github.com/Martoxdlol.png?size=96" width="48" height="48" alt="Martoxdlol" title="Martoxdlol" /></a>
+  <a href="https://github.com/mkasjanowicz"><img src="https://github.com/mkasjanowicz.png?size=96" width="48" height="48" alt="mkasjanowicz" title="mkasjanowicz" /></a>
+  <a href="https://github.com/Nick-800"><img src="https://github.com/Nick-800.png?size=96" width="48" height="48" alt="Nick-800" title="Nick-800" /></a>
+  <a href="https://github.com/nxfu"><img src="https://github.com/nxfu.png?size=96" width="48" height="48" alt="nxfu" title="nxfu" /></a>
+  <a href="https://github.com/patel-vansh"><img src="https://github.com/patel-vansh.png?size=96" width="48" height="48" alt="patel-vansh" title="patel-vansh" /></a>
+  <a href="https://github.com/pragyancreates"><img src="https://github.com/pragyancreates.png?size=96" width="48" height="48" alt="pragyancreates" title="pragyancreates" /></a>
+  <a href="https://github.com/re1sub"><img src="https://github.com/re1sub.png?size=96" width="48" height="48" alt="re1sub" title="re1sub" /></a>
+  <a href="https://github.com/TemiusIII"><img src="https://github.com/TemiusIII.png?size=96" width="48" height="48" alt="TemiusIII" title="TemiusIII" /></a>
+  <a href="https://github.com/TheBlackMini"><img src="https://github.com/TheBlackMini.png?size=96" width="48" height="48" alt="TheBlackMini" title="TheBlackMini" /></a>
+  <a href="https://github.com/TheDragoNax"><img src="https://github.com/TheDragoNax.png?size=96" width="48" height="48" alt="TheDragoNax" title="TheDragoNax" /></a>
+  <a href="https://github.com/Vanthys"><img src="https://github.com/Vanthys.png?size=96" width="48" height="48" alt="Vanthys" title="Vanthys" /></a>
+  <a href="https://github.com/vipu18"><img src="https://github.com/vipu18.png?size=96" width="48" height="48" alt="vipu18" title="vipu18" /></a>
+  <a href="https://github.com/vktt"><img src="https://github.com/vktt.png?size=96" width="48" height="48" alt="vktt" title="vktt" /></a>
+  <a href="https://github.com/vshlapakov"><img src="https://github.com/vshlapakov.png?size=96" width="48" height="48" alt="vshlapakov" title="vshlapakov" /></a>
+  <a href="https://github.com/will-laidon"><img src="https://github.com/will-laidon.png?size=96" width="48" height="48" alt="will-laidon" title="will-laidon" /></a>
+  <a href="https://github.com/xJesusJJ"><img src="https://github.com/xJesusJJ.png?size=96" width="48" height="48" alt="xJesusJJ" title="xJesusJJ" /></a>
+  <a href="https://github.com/YanaJeferson"><img src="https://github.com/YanaJeferson.png?size=96" width="48" height="48" alt="YanaJeferson" title="YanaJeferson" /></a>
+  <a href="https://github.com/Yashbhu"><img src="https://github.com/Yashbhu.png?size=96" width="48" height="48" alt="Yashbhu" title="Yashbhu" /></a>
 </p>
+<!-- contributors:end -->
 
 See everyone on the [contributors page](https://github.com/grapedjuice/ytm-rs/graphs/contributors).

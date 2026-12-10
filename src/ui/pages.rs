@@ -1430,6 +1430,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     }
                     // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
                     let own = app.logged_in && !auto && !is_album && c.owned;
+                    // In the sidebar (a playlist in the library), or left out of it.
+                    let in_sidebar = !is_album && app.library.as_ref().is_some_and(|l| l.playlists.iter().any(|card| card.target == target));
+                    let hidden = in_sidebar.then(|| app.hidden.iter().any(|h| h == id));
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
@@ -1453,6 +1456,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             && widgets::menu_action(ui, Some(if kept { icon::CHECK } else { icon::DOWNLOAD }), crate::tr!("ui-keep-downloaded"))
                         {
                             acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
+                        }
+                        if let Some(hidden) = hidden
+                            && widgets::menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") })
+                        {
+                            acts.push(Action::HideInSidebar(id.to_owned(), !hidden));
                         }
                         if own {
                             if widgets::menu_action(ui, Some(icon::SETTINGS), crate::tr!("ui-edit")) { acts.push(Action::EditPlaylist); }
@@ -1791,13 +1799,16 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         return;
     }
-    // `pinned`: on Library › Playlists, where playlists are pinned.
-    let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], pinned: Option<&[String]>, acts: &mut Vec<Action>| {
+    // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
+    let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
             for (k, &i) in order.iter().enumerate() {
-                let pin = pinned.map(|p| matches!(&cards[i].target, Target::Playlist(id) if p.contains(id)));
+                let pin = side.map(|(pinned, hidden)| {
+                    let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
+                    widgets::Side { pinned: has(pinned), hidden: has(hidden) }
+                });
                 arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
             }
         });
@@ -1820,8 +1831,12 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
                     app.pick_uploads(ui.ctx());
                 }
-                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                    }
+                    // Picked songs download together from the selection bar.
+                    select_pill(ui, &mut app.selection, &app.page);
                 }
                 if let Some(up) = &app.uploads {
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
@@ -1962,9 +1977,9 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
             }
-            let pinned = (tab == LibTab::Playlists).then_some(app.pinned.as_slice());
-            let order = super::collections::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));
-            grid(ui, cards, &order, pinned, &mut app.actions);
+            let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
+            let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
+            grid(ui, cards, &order, side, &mut app.actions);
         }
     }
 }
@@ -2983,6 +2998,15 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-kept-cleanup"), Some(tr!("settings-kept-cleanup-desc")), |ui| {
+            let mut on = crate::downloads::cleanup();
+            if toggle(ui, &mut on, tr!("settings-kept-cleanup")).changed() {
+                crate::downloads::set_cleanup(on);
+                // Off: what kept playlists downloaded is the listener's from now on.
+                app.relist_kept();
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-folder-per-list"), Some(tr!("settings-folder-per-list-desc")), |ui| {
             let mut on = crate::downloads::per_list();
             if toggle(ui, &mut on, tr!("settings-folder-per-list")).changed() {
@@ -3782,6 +3806,15 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
                 }
             });
         }
+        divider(ui);
+        setting_row(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), |ui| {
+            if pill(ui, tr!("settings-import-settings"), None, false).clicked() {
+                app.pick_settings_import(ui.ctx());
+            }
+            if pill(ui, tr!("settings-export-settings"), None, false).clicked() {
+                app.pick_settings_export(ui.ctx());
+            }
+        });
     });
 }
 

@@ -38,7 +38,7 @@
   - changed-files:
       - any-glob-to-any-file:
           - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,preset,renderer,rtss,shader,theme,tray}.rs"
-          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,shell,titlebar,vector,wheel}.rs"
+          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,titlebar,vector,wheel}.rs"
           - src/ui/mini/**
           - assets/themes/**
 

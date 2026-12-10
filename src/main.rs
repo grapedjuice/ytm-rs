@@ -271,14 +271,15 @@ fn main() -> eframe::Result {
             ctx.add_bytes_loader(Arc::new(images::HttpImages::new(backend.clone())));
 
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
-            // GL through Mesa's D3D12 layer), and for the title bar's driver workaround.
+            // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which
+            // has to tell one Intel chip's driver from another's.
             let gl_vendor = cc.gl.as_ref().map(|gl| {
                 use eframe::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
                 let (vendor, renderer, version) =
                     unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
                 log::info!("gl: {renderer} ({version}, {vendor})");
-                vendor
+                format!("{renderer} ({vendor})")
             });
 
             let (media_tx, media_rx) = unbounded();

@@ -1952,9 +1952,15 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 }
             });
             ui.add_space(14.0);
-            if tab == LibTab::Albums && cards.is_empty() {
+            // A part that didn't load is empty only for now, so it gets no message.
+            let failed = match tab {
+                LibTab::Albums => lib.albums_failed,
+                LibTab::Artists => lib.artists_failed,
+                _ => false,
+            };
+            if tab != LibTab::Playlists && cards.is_empty() && !failed {
                 ui.add_space(20.0);
-                ui.label(RichText::new(crate::tr!("nav-no-albums")).color(theme::text_dim()));
+                ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
             }
             let pinned = (tab == LibTab::Playlists).then_some(app.pinned.as_slice());
             let order = super::collections::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));

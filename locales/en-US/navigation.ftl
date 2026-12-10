@@ -23,7 +23,6 @@ nav-offline = You're offline
 # The same, when a proxy is set: the proxy may be what's down.
 nav-offline-proxy = Can't connect
 nav-empty = Nothing here yet
-nav-no-albums = No albums added yet
 nav-back = Back
 nav-forward = Forward
 nav-refresh = Refresh

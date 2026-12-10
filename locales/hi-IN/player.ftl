@@ -4,6 +4,8 @@
 # click switches to the time left ("-0:51 / 1:27") and back. { $time } is the time as shown.
 player-time-show-left = { $time }. बचा हुआ समय दिखाएँ
 player-time-show-length = { $time }. गाने की लंबाई दिखाएँ
+# For screen readers, a song marked E: { $title } is its title.
+player-song-explicit = { $title }, स्पष्ट
 
 # From the interface-wide catalog (#228).
 player-full-screen = पूर्ण स्क्रीन
@@ -13,11 +15,20 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = स्क्रीन पर फिट
 player-fill-video = स्क्रीन भरें
 player-comments = टिप्पणियाँ
+player-related = संबंधित
+player-loading-related = संबंधित संगीत लोड हो रहा है…
+player-no-related = इस गाने से संबंधित कुछ नहीं है
+player-related-load-failed = संबंधित संगीत लोड नहीं किया जा सका
 player-no-lyrics = इस गीत के लिए कोई गीत नहीं है
 player-video-lyrics = बोल गाने के समय पर हैं: गाने पर स्विच करें
 player-loading-lyrics = गीत लोड हो रहे हैं...
 player-resume-autoscroll = ऑटोस्क्रॉल फिर से शुरू करें
 player-lyrics-unsynced = ये गीत समन्वयित नहीं हैं
+# A lyric line's right-click menu, and the notices after.
+player-copy-lyric-line = पंक्ति कॉपी करें
+player-copy-lyrics = गीत कॉपी करें
+player-lyric-line-copied = पंक्ति कॉपी की गई
+player-lyrics-copied = गीत कॉपी किए गए
 player-sync-syllable = शब्दांश समन्वयित
 player-sync-word = शब्द समन्वयित
 player-sync-line = लाइन सिंक हो गई
@@ -25,8 +36,13 @@ player-sync-none = समन्वयित नहीं
 player-lyrics-source = गीत स्रोत
 player-only-lyrics-source = गीत स्रोत · केवल एक ही मिला
 player-lyrics-source-name = गीत स्रोत: { $name }
+player-lyrics-original-retimed = मूल से समयबद्ध
 player-lyrics-from-unison = Unison के बोल
 player-lyrics-submitted-by = { $name } ने भेजा
+# Under the lyrics, who wrote the song.
+player-lyrics-written-by = लेखक: { $name }
+# { $names } is all but the last of them, between commas.
+player-lyrics-written-by-several = लेखक: { $names } और { $last }
 player-timing = समय
 player-lyrics-later = गीत बाद में (+0.1 सेकेंड)
 player-lyrics-earlier = पहले के बोल (−0.1 सेकंड)
@@ -37,6 +53,12 @@ player-full-window = पूर्ण विंडो
 player-more = और अधिक
 player-less = कम
 player-volume-level = वॉल्यूम { $percent }%
+player-speed-pitch-details = { $name } · { $details }
+player-pitch-semitones = { $count ->
+    [one] { $pitch } सेमीटोन
+   *[other] { $pitch } सेमीटोन
+}
+player-reverb-amount = रिवर्ब { $percent }%
 player-playing-playlist = प्लेलिस्ट से चलाया जा रहा है
 player-playing-album = एल्बम से चलाया जा रहा है
 player-playing-artist = कलाकार से बजाना

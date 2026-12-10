@@ -3,6 +3,7 @@
 status-upload-complete = Tải lên hoàn tất ({ $count }). YouTube Music có thể mất một phút để xử lý các bản nhạc.
 status-upload-failed = Tải lên không thành công: { $details }
 status-upload-partial = Đã tải lên: { $count }. Không thành công: { $details }
+status-upload-duplicate = { $name } (đã có trong mục tải lên của bạn)
 status-waiting-transfer = Đang đợi quá trình thêm vào Nhạc đã thích hoàn tất…
 status-liking-progress = Thêm lượt thích: { $done } của { $total }…
 status-unliking-progress = Đang xóa lượt thích: { $done } của { $total }…
@@ -10,6 +11,7 @@ status-playlist-created = Đã tạo danh sách phát
 status-new-playlist-tracks = Các bản nhạc được thêm vào danh sách phát mới: { $count }
 status-playlist-added = Đã thêm vào danh sách phát
 status-playlist-updated = Đã cập nhật danh sách phát
+status-picture-unreadable = Không thể đọc hình ảnh đó. Hãy thử JPEG, PNG hoặc WebP.
 status-playlist-sorted = Danh sách phát được sắp xếp
 status-playlist-sort-failed = Không thể sắp xếp danh sách phát
 status-playlist-move-failed = YouTube Music đã không thực hiện động thái đó
@@ -35,6 +37,7 @@ status-play-sign-in = Đăng nhập để chơi “{ $title }”
 status-age-restricted = nó bị giới hạn độ tuổi
 status-songs = { $count } bài hát
 status-episodes = { $count } tập
+# { $shown } is { $count } written short: "1.2M".
 status-plays = { $shown } lượt phát
 status-subscribers = { $shown } người đăng ký
 status-download-quoted-title = “{ $title }”

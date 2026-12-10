@@ -25,6 +25,7 @@ backend-signed-out = YouTube Music signed this session out; sign in again
 backend-http-status = YouTube Music returned HTTP { $status }
 backend-http-status-message = YouTube Music returned HTTP { $status }: { $message }
 backend-session-expired = Your YouTube sign-in expired. Sign in again to get your library back.
+backend-cookie-no-sapisid = these cookies have no SAPISID cookie, so they aren't from a signed-in session; sign in again
 backend-empty-download = “{ $title }” has no songs to download
 backend-rating = Song rating
 backend-channel-switch = Switching channel

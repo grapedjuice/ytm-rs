@@ -342,10 +342,22 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     np_content(app, ui, content, &track, video.as_ref(), video_lyrics, no_lyrics, now);
     // A song gets the switch too once its music video is found (or is playing). Songs, not
     // music videos, with videos off: no switch on a song, and no music video looked up for
-    // it. A music video keeps its own: it's the only way from its song back to the video.
+    // it, unless this play already chose a side. A music video keeps its own: it's the only
+    // way from its song back to the video, and the switch's choice for this play keeps it
+    // there after Song.
     // A song standing in for a liked video is that video's too, as a music video is.
     let songs_only = app.play_songs && !app.show_video && track.stands_for.is_none();
-    if look.now_playing.show_video_switch && !app.jam.active() && (track.has_video() || (!songs_only && (app.playing_as().is_some() || app.song_video().is_some()))) {
+    // Looked up only where the switch could show because of it, as before.
+    let song_video_found = look.now_playing.show_video_switch
+        && !app.jam.active()
+        && !track.has_video()
+        && !songs_only
+        && app.video_choice().is_none()
+        && app.playing_as().is_none()
+        && app.song_video().is_some();
+    let switch = look.now_playing.show_video_switch
+        && super::playback::shows_video_switch(songs_only, app.video_choice(), track.has_video(), app.playing_as().is_some(), song_video_found, app.jam.active());
+    if switch {
         song_video_switch(app, ui, header);
     }
     // Its actions (like, download, share…) are for what's heard: a song version
@@ -1055,7 +1067,8 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     let over = on_art && ui.rect_contains_pointer(hit);
     let on_controls = pointer.is_some_and(|p| row.contains(p) || seek_hit.expand(8.0).contains(p) || bar.expand(8.0).contains(p) || p.distance(mute_at) < disc(17.0 * s) / 2.0 + 4.0);
     let dragging = ctx.is_being_dragged(vol_id) || app.seek_drag.is_some();
-    let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO || !i.events.is_empty());
+    // A held button counts, and a wheel turned for the volume, as for the pointer.
+    let moved = super::pointer_hide::stirred(&ctx) || ui.input(|i| !i.events.is_empty());
     let since = match ctx.data(|d| d.get_temp::<f64>(cover_still_id())) {
         Some(t) if !moved => t,
         _ => {
@@ -1064,7 +1077,11 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
         }
     };
     let busy = on_controls || dragging || egui::Popup::is_any_open(&ctx) || !app.playing();
-    let quiet = !busy && now - since > 2.5;
+    if on_controls || dragging {
+        // In full screen too, where the pointer otherwise goes once it's still.
+        super::pointer_hide::keep(&ctx);
+    }
+    let quiet = !busy && now - since > super::pointer_hide::STILL_SECS;
     // Eased in and out, the dimming and the controls together.
     let shown = theme::anim_bool_soft(&ctx, "np-cover-player", (over || dragging) && !quiet, 0.4);
     if over && !quiet {
@@ -1177,7 +1194,7 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     if vresp.hovered() || mute.hovered() {
         let scroll = super::autoscroll::wheel_y(ui);
         if scroll != 0.0 {
-            app.audio.set_volume((app.audio.volume() + scroll / 600.0).clamp(0.0, 1.0));
+            app.audio.set_volume((app.audio.volume() + scroll * app.volume_per_px()).clamp(0.0, 1.0));
         }
     }
 }
@@ -1559,8 +1576,8 @@ fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
         (widgets::chip(&mut row, crate::tr!("ui-song"), !picked).clicked(), widgets::chip(&mut row, crate::tr!("ui-video"), picked).clicked())
     };
     if (song && picked) || (video && !picked) {
-        let on_song = app.current().is_some_and(|t| !t.has_video());
-        app.actions.push(if on_song { Action::SongVideo(!picked) } else { Action::ToggleVideo });
+        // The switch is this play's choice: the "Show music videos" setting stays as it is.
+        app.actions.push(Action::SongVideo(!picked));
     }
 }
 
@@ -1701,7 +1718,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
         if let Some(p) = seek.hover_pos() {
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
             let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
-            let tip = Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0));
+            let tip = widgets::keep_in_window(ui, Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0)));
             ui.painter().rect_filled(tip, theme::menu_radius() as f32, theme::shade(0.75));
             ui.painter().galley(tip.min + vec2(6.0, 3.0), g, Color32::WHITE);
         }
@@ -1758,7 +1775,8 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let bar_h = 104.0;
     let pointer = ui.input(|i| i.pointer.hover_pos());
     let on_controls = pointer.is_some_and(|p| p.y >= rect.bottom() - bar_h || p.y <= rect.top() + 88.0);
-    let moved = ui.input(|i| i.pointer.delta() != Vec2::ZERO || !i.events.is_empty());
+    // A held button counts, and a wheel turned for the volume, as for the pointer.
+    let moved = super::pointer_hide::stirred(&ctx) || ui.input(|i| !i.events.is_empty());
     let since = ctx.data(|d| d.get_temp::<f64>(still_since_id()));
     let since = match since {
         Some(t) if !moved => t,
@@ -1768,13 +1786,15 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
         }
     };
     let busy = on_controls || app.seek_drag.is_some() || egui::Popup::is_any_open(&ctx) || !app.playing();
-    let quiet = !busy && now - since > 2.5;
+    let quiet = !busy && now - since > super::pointer_hide::STILL_SECS;
     let shown = theme::anim_bool(&ctx, "video-full-controls", !quiet, 0.25);
     if !quiet {
         // To see the pointer has been still long enough.
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
-    } else if pointer.is_some() {
-        ctx.set_cursor_icon(egui::CursorIcon::None);
+    }
+    // Full screen hides the pointer once it's still, but not on the controls kept up for it.
+    if on_controls {
+        super::pointer_hide::keep(&ctx);
     }
     if shown <= 0.02 {
         return;
@@ -2188,7 +2208,7 @@ fn lyrics_panel(app: &mut App, ui: &mut Ui, rect: Rect, now: f64, centered: bool
 
 /// Romanization and translation for each line, the way the extension picks them: what
 /// the lyrics ship (Apple-style TTML) first, then Unison/Google.
-fn decorations<'a>(
+pub(super) fn decorations<'a>(
     show_roman: bool,
     show_trans: bool,
     target: &'a str,
@@ -2228,6 +2248,18 @@ fn decorations<'a>(
     (roman, trans)
 }
 
+/// Feeds the romanization into a lyrics view's key, so the view is laid out again when
+/// it arrives or is switched off.
+pub(super) fn hash_roman(roman: &[Option<karaoke::Roman<'_>>], h: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    for r in roman {
+        match r {
+            Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(h),
+            None => 0u8.hash(h),
+        }
+    }
+}
+
 fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now: f64, narrow: bool) {
     let style = app.lyric_prefs.style(app.look());
     let accent = app.accent_color();
@@ -2246,12 +2278,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
-                for r in &roman {
-            match r {
-                Some(karaoke::Roman::Timed(_, s)) | Some(karaoke::Roman::Text(s)) => s.hash(&mut h),
-                None => 0u8.hash(&mut h),
-            }
-        }
+        hash_roman(&roman, &mut h);
         trans.hash(&mut h);
         h.finish()
     };
@@ -2420,7 +2447,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered() || open, 0.12);
     if compact {
         super::titlebar::notch_highlight(ui, rect, h, resp.is_pointer_button_down_on() || open);
-        widgets::focus_ring(ui, &resp, rect, 7.0);
+        widgets::focus_ring(ui, &resp, rect, super::titlebar::button_radius());
     } else {
         ui.painter().circle_filled(rect.center(), 17.0, theme::glass(0.09 + 0.07 * h));
     }
@@ -2446,7 +2473,7 @@ fn options_menu(app: &mut App, ui: &mut Ui, track: &crate::model::Track, lyrics:
             sleep_row(app, ui);
             menu_divider(ui);
         }
-        widgets::song_actions_rest(ui, track, None, &mut app.actions);
+        widgets::song_actions_rest(ui, track, None, None, &mut app.actions);
     });
     open
 }

@@ -188,6 +188,11 @@ impl Session {
         self.cookie.split(';').find_map(|kv| kv.trim().strip_prefix(name)?.strip_prefix('='))
     }
 
+    /// Whether the cookie header carries a first-party SAPISID cookie needed by music.youtube.com.
+    pub fn has_auth_cookie(&self) -> bool {
+        ["SAPISID", "__Secure-1PAPISID"].iter().any(|name| self.get(name).is_some_and(|v| !v.trim().is_empty()))
+    }
+
     /// `SAPISIDHASH` authorization, as the web clients send it.
     fn authorization(&self, origin: &str) -> anyhow::Result<String> {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH)?.as_secs();
@@ -518,6 +523,16 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_session_needs_a_sapisid_with_a_value() {
+        let has = |cookie: &str| Session::new(cookie.into(), 0, None).has_auth_cookie();
+        assert!(has("SID=x; SAPISID=abc"));
+        assert!(has("__Secure-1PAPISID=abc"));
+        assert!(!has("SID=x; SAPISID="));
+        assert!(!has("SAPISID= ; __Secure-1PAPISID="));
+        assert!(!has("__Secure-3PAPISID=abc"));
+    }
 
     #[test]
     fn an_rss_episode_is_its_feeds_file() {

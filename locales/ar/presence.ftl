@@ -8,6 +8,7 @@ discord-hide-details-desc = عرض أن هناك موسيقى قيد التشغ�
 discord-status = حالة Discord
 discord-status-text = نص الحالة
 discord-status-text-desc = اختر السطر الأول الذي يظهر تحت اسمك في قائمة الأعضاء. تعرض بطاقة الملف الشخصي اسم التطبيق دائماً.
+discord-status-both-desc = يعرض السطرين معاً تحت اسمك بصيغة «السطر 1 - السطر 2». وتعرضهما بطاقة الملف الشخصي معاً في سطرها الأول أيضاً.
 discord-app-name = اسم التطبيق
 discord-app-name-desc = يحل محل «{ $name }» في Discord. اتركه فارغاً للإبقاء على الاسم الأصلي.
 discord-card = بطاقة Discord

@@ -32,6 +32,11 @@ window-loading-notes = रिलीज नोट्स लोड हो रह�
 window-later = बाद में
 window-updated = { $version } में अपडेट किया गया
 window-what-changed = यहाँ क्या बदलाव हुआ है।
+# Last in the card shown after updating, for the changes it leaves out.
+window-more-changes = { $count ->
+    [one] + { $count } और बदलाव
+   *[other] + { $count } और बदलाव
+}
 window-dismiss = ख़ारिज करें
 window-all-notes = सभी नोट देखें
 window-got-it = समझ गया
@@ -39,6 +44,7 @@ window-installed-when-closed = संस्करण { $version } तैया�
 window-notes-status = आप { $version } पर हैं। { $step }
 window-package-instructions = नया पैकेज डाउनलोड करें और इसे sudo pacman -U के साथ इंस्टॉल करें।
 window-package-download = नया .deb डाउनलोड करें और इसे इस पर इंस्टॉल करने के लिए खोलें।
+window-package-rpm = नया .rpm डाउनलोड करें और इसे इस वाले के ऊपर इंस्टॉल करें: Fedora पर sudo dnf install, या openSUSE पर sudo zypper install --oldpackage --allow-unsigned-rpm।
 window-package-appimage = नया AppImage डाउनलोड करें और इसे उसकी जगह इस्तेमाल करें।
 window-package-flatpak = यह प्रति Flatpak से अपडेट होती है: flatpak update चलाएँ, या अपने सॉफ़्टवेयर स्टोर में देखें।
 window-keyboard-volume-up = वॉल्यूम बढ़ाएँ
@@ -46,6 +52,7 @@ window-keyboard-volume-down = आवाज़ कम
 widget-pin-playlist = प्लेलिस्ट पिन करें
 widget-unpin-playlist = प्लेलिस्ट को अनपिन करें
 widget-show-in-folder = फ़ोल्डर में दिखाएँ
+widget-delete-download = डाउनलोड फ़ोल्डर से हटाएँ
 palette-pages = पेज
 palette-actions = क्रियाएँ
 palette-title = कमांड पैलेट

@@ -4,6 +4,8 @@ status-link-copied = Enlace copiado
 status-starting-playback = Iniciando reproducción…
 status-playing-next = Se reproducirá a continuación
 status-added-queue = Añadido a la cola
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = Reproduciendo música
 status-removed-queue = Quitado de la cola
 status-cleared-queue = Cola vaciada
 status-removed-playlist = Quitado de la lista
@@ -26,6 +28,7 @@ status-uploading = Subiendo canciones: { $count }…
 status-liking = Guardando «Me gusta»: { $count }…
 status-downloading = Descargando «{ $title }»
 status-downloaded = «{ $title }» descargado
+status-deleted = Se eliminó «{ $title }»
 status-playlist-loading = Esta lista se está cargando. Vuelve a intentarlo en un momento.
 status-playlist-reload = YouTube Music no indicó dónde están las canciones en la lista. Recárgala y vuelve a intentarlo.
 status-queue-changed = La cola ha cambiado. No se puede deshacer.

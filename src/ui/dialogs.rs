@@ -142,6 +142,12 @@ impl App {
             }
             return;
         }
+        if let Some(Dialog::AlbumCover(cover)) = &mut self.dialog {
+            if cover.show(ctx) {
+                self.dialog = None;
+            }
+            return;
+        }
         let Some(mut dialog) = self.dialog.take() else { return };
         let accent = self.accent_color();
         let mut done = false;
@@ -155,7 +161,9 @@ impl App {
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
             Dialog::Collaborate { .. } => crate::tr!("ui-collaborate"),
             Dialog::SongInfo { .. } => crate::tr!("ui-song-info"),
-        };
+            Dialog::Description { title, .. } => title.as_str(),
+            Dialog::AlbumCover(_) => crate::tr!("ui-preview-album-cover"),
+        }.to_owned();
         // A distinct area id per dialog kind. egui keeps an area's previous size when its
         // content shrinks, so a small dialog opened after a big one (the duplicates
         // question after "Add to playlist") would otherwise get the stale, taller rect
@@ -165,6 +173,7 @@ impl App {
             "playlist-dialog",
             match &dialog {
                 Dialog::SongInfo { track, .. } => track.id.as_str(),
+                Dialog::Description { text, .. } => text.as_str(),
                 _ => "",
             },
             match &dialog {
@@ -174,7 +183,8 @@ impl App {
                 Dialog::ConfirmAddDuplicates { .. } => 3,
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
-                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => 6,
+                Dialog::Description { .. } => 8,
+                Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
         // The same modal card as "Delete playlist?" and the update dialog.
@@ -306,7 +316,7 @@ impl App {
                     }
                     Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
                         let body = duplicates_body(playlist_title, duplicates);
-                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
                         ui.add_space(22.0);
                         // Of several songs, adding just the new ones is the likely answer.
                         let (add, skip, cancel) = if tracks.len() > 1 {
@@ -323,7 +333,8 @@ impl App {
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
-                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache => unreachable!("drawn by confirm"),
+                    Dialog::Description { text, .. } => done = description_dialog(ui, text),
+                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
@@ -360,7 +371,7 @@ impl App {
                 ui.label(egui::RichText::new(tr!("settings-backup-stream-prompt-title")).font(theme::bold(22.0)).color(theme::text()));
                 ui.add_space(10.0);
                 let body = tr!("settings-backup-stream-prompt-body");
-                ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+                ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
                 ui.add_space(22.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.spacing_mut().item_spacing.x = 10.0;
@@ -455,7 +466,7 @@ impl App {
                     ui.label(egui::RichText::new(crate::tr!("dialog-no-collaborators")).font(theme::regular(13.5)).color(theme::text_dim()));
                 }
                 for name in &c.collaborators {
-                    ui.label(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text()));
+                    ui.add(egui::Label::new(egui::RichText::new(name).font(theme::regular(14.0)).color(theme::text())).selectable(true));
                     ui.add_space(4.0);
                 }
             }
@@ -625,6 +636,8 @@ fn dialog_buttons(ui: &mut Ui, primary: &str, middle: Option<&str>, enabled: boo
 
 /// Song info: the song, its length, then each credited role with its names, one per line.
 fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
+    // All of it is read-only, so it can be selected and copied: names are hard to type.
+    ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
         ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
     };
@@ -658,6 +671,16 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
         }
     }
     ui.add_space(24.0);
+    done_button(ui)
+}
+
+/// A description in full, selectable so it can be copied, scrolling when it's long.
+fn description_dialog(ui: &mut Ui, text: &str) -> bool {
+    let tall = (ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0);
+    egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
+        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+    });
+    ui.add_space(22.0);
     done_button(ui)
 }
 
@@ -788,7 +811,7 @@ fn download_confirmation(ctx: &egui::Context, prompt: &DownloadConfirmation, acc
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new(crate::tr!("settings-download")).font(theme::bold(22.0)).color(theme::text()));
             ui.add_space(18.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
             let (ok, _, cancel) = dialog_buttons(ui, &crate::tr!("dialog-download-count", count = *count), None, true, accent);
             (ok, cancel)
@@ -815,7 +838,7 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
             ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
             ui.label(egui::RichText::new(heading).font(theme::bold(22.0)).color(theme::text()));
             ui.add_space(10.0);
-            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap());
+            ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
             ui.add_space(22.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
@@ -839,6 +862,175 @@ fn confirm(ctx: &egui::Context, heading: &str, body: &str, label: &str, name: &s
         answer = Some(false);
     }
     answer
+}
+
+pub(super) struct AlbumCover {
+    thumbs: Vec<crate::model::Thumb>,
+    /// When the page behind was asked for, and when the preview first showed.
+    asked_at: Option<f64>,
+    opened_at: Option<f64>,
+    closing_at: Option<f64>,
+    /// Set once the page behind is taken, which is a frame after it's asked for.
+    taken: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    backdrop: Backdrop,
+}
+
+/// The page behind the preview, in gray.
+enum Backdrop {
+    /// On its way, made gray off the UI thread.
+    Coming(std::sync::mpsc::Receiver<egui::ColorImage>),
+    /// Shown, fading in from `since`, at the window's size then (in pixels).
+    Shown { texture: egui::TextureHandle, since: f64, size: [usize; 2] },
+    /// None to show: it didn't come, it would have the preview in it, or the window changed
+    /// size since. The live page is dimmed instead.
+    Live,
+}
+
+impl AlbumCover {
+    pub(super) fn new(thumbs: Vec<crate::model::Thumb>) -> Self {
+        Self { thumbs, asked_at: None, opened_at: None, closing_at: None, taken: Default::default(), backdrop: Backdrop::Live }
+    }
+
+    /// Draws the preview; true once it's closed.
+    fn show(&mut self, ctx: &egui::Context) -> bool {
+        use std::sync::atomic::Ordering;
+        let now = ctx.input(|i| i.time);
+        let Some(asked_at) = self.asked_at else {
+            let (send, image) = std::sync::mpsc::channel();
+            let (wake, taken) = (ctx.clone(), self.taken.clone());
+            // The page as drawn, album art and all. The integration takes it while painting
+            // the next frame, so until then the preview isn't drawn, or it would be in it.
+            ctx.request_screenshot(move |frame| {
+                taken.store(true, Ordering::Relaxed);
+                std::thread::spawn(move || {
+                    let mut gray = std::sync::Arc::unwrap_or_clone(frame);
+                    for pixel in &mut gray.pixels {
+                        let [r, g, b, _] = pixel.to_srgba_unmultiplied();
+                        let luma = (54 * u32::from(r) + 183 * u32::from(g) + 19 * u32::from(b)) / 256;
+                        *pixel = Color32::from_gray(luma as u8);
+                    }
+                    if send.send(gray).is_ok() {
+                        wake.request_repaint();
+                    }
+                });
+            });
+            self.asked_at = Some(now);
+            self.backdrop = Backdrop::Coming(image);
+            return false;
+        };
+        let opened_at = match self.opened_at {
+            Some(at) => at,
+            // A frame or two; past a tenth of a second the preview opens over the live page.
+            None if !self.taken.load(Ordering::Relaxed) && now - asked_at < 0.1 => {
+                ctx.request_repaint();
+                return ctx.input(|i| i.key_pressed(egui::Key::Escape));
+            }
+            None => {
+                if !self.taken.load(Ordering::Relaxed) {
+                    self.backdrop = Backdrop::Live;
+                }
+                *self.opened_at.insert(now)
+            }
+        };
+        if let Backdrop::Coming(image) = &self.backdrop {
+            match image.try_recv() {
+                Ok(image) => {
+                    let size = image.size;
+                    let texture = ctx.load_texture("album-cover-backdrop", image, egui::TextureOptions::LINEAR);
+                    self.backdrop = Backdrop::Shown { texture, since: now, size };
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.backdrop = Backdrop::Live,
+            }
+        }
+        // Stretched to a resized window it would no longer line up with the page.
+        if let Backdrop::Shown { size, .. } = &self.backdrop {
+            let window = (ctx.viewport_rect().size() * ctx.pixels_per_point()).round();
+            if (window.x - size[0] as f32).abs() > 1.0 || (window.y - size[1] as f32).abs() > 1.0 {
+                self.backdrop = Backdrop::Live;
+            }
+        }
+        let backdrop = match &self.backdrop {
+            Backdrop::Shown { texture, since, .. } => {
+                let seen = if theme::anim_off() { 1.0 } else { theme::ease_out(((now - since) / theme::secs(0.2)) as f32) };
+                if seen < 1.0 {
+                    ctx.request_repaint();
+                }
+                Some((texture, seen))
+            }
+            Backdrop::Coming(_) | Backdrop::Live => None,
+        };
+        draw_album_cover(ctx, &self.thumbs, now, opened_at, &mut self.closing_at, backdrop)
+    }
+}
+
+/// `background`: the gray page behind, and how far it has faded in over the live one.
+fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f64, opened_at: f64, closing_at: &mut Option<f64>, background: Option<(&egui::TextureHandle, f32)>) -> bool {
+    use egui::{Rect, Sense, Vec2, vec2};
+
+    let id = egui::Id::unique("album-cover-preview");
+    let screen = ctx.content_rect();
+    let side = (screen.width() - 72.0).min(screen.height() - 108.0).clamp(32.0, 800.0);
+    let animations = !theme::anim_off();
+    let elapsed = now - opened_at;
+    let progress = if animations { theme::ease_out((elapsed / theme::secs(0.32)) as f32) } else { 1.0 };
+    let backdrop_in = if animations {
+        theme::ease_in_out(((closing_at.unwrap_or(now) - opened_at) / theme::secs(0.48)) as f32)
+    } else {
+        1.0
+    };
+    let backdrop_out = closing_at.map_or(0.0, |closed| theme::ease_in_out(((now - closed) / theme::secs(0.28)) as f32));
+    if closing_at.is_some() && (!animations || backdrop_out >= 1.0) {
+        return true;
+    }
+    if closing_at.is_some() || progress < 1.0 || backdrop_in < 1.0 {
+        ctx.request_repaint();
+    }
+    let backdrop_opacity = backdrop_in * (1.0 - backdrop_out);
+    let modal = egui::Modal::new(id)
+        .frame(egui::Frame::NONE)
+        .backdrop_color(Color32::from_black_alpha((60.0 * backdrop_opacity * (1.0 - background.map_or(0.0, |(_, seen)| seen))) as u8))
+        .show(ctx, |ui| {
+            if let Some((texture, seen)) = background {
+                ctx.layer_painter(ui.layer_id()).with_clip_rect(screen).image(
+                    texture.id(),
+                    ctx.viewport_rect(),
+                    Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
+                    Color32::from_gray(205).gamma_multiply(backdrop_opacity * seen),
+                );
+            }
+            if closing_at.is_some() {
+                return false;
+            }
+            ui.set_opacity(progress);
+            ui.set_width(side);
+            let (slot, hover) = ui.allocate_exact_size(Vec2::splat(side), Sense::hover());
+            let art = Rect::from_center_size(slot.center(), slot.size() * egui::lerp(0.68..=1.0, progress));
+            let pointer = hover.hover_pos().filter(|pos| art.contains(*pos));
+            let normal = pointer.map_or(Vec2::ZERO, |pos| (pos - art.center()) / (side * 0.5));
+            let tilt = if !animations {
+                Vec2::ZERO
+            } else {
+                let time = theme::secs(0.14) as f32;
+                vec2(
+                    ctx.animate_value_with_time(id.with("tilt-x"), normal.x, time),
+                    ctx.animate_value_with_time(id.with("tilt-y"), normal.y, time),
+                ) * progress * 0.16
+            };
+            // Rounded like the album page's cover, scaled up with it.
+            let radius = (theme::card_radius() + 2.0) * art.width() / 232.0;
+            widgets::paint_preview_cover(ui, art, thumbs, side, radius, tilt);
+            ui.add_space(14.0);
+            ui.vertical_centered(|ui| widgets::default_chip(ui, crate::tr!("ui-close"), true).clicked()).inner
+        });
+    if closing_at.is_none() && (modal.inner || modal.should_close()) {
+        if !animations {
+            return true;
+        }
+        *closing_at = Some(now);
+        ctx.request_repaint();
+    }
+    false
 }
 
 #[cfg(test)]

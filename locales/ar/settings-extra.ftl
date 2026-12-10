@@ -19,3 +19,5 @@ extra-shortcuts-blocked = لم يسمح النظام لـ ytm-rs بإعداد ا
 extra-unavailable-here = غير متاح هنا
 extra-shortcut-app-conflict = قد يستخدم تطبيق آخر هذا الاختصار
 extra-reset = إعادة ضبط
+extra-shortcut-clear = مسح
+extra-shortcuts-on = استخدام اختصارات على مستوى النظام

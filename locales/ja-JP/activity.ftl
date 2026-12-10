@@ -4,6 +4,8 @@ status-link-copied = リンクをコピーしました
 status-starting-playback = 再生を開始中…
 status-playing-next = 次に再生します
 status-added-queue = 再生キューに追加しました
+# In the system's list of what keeps the computer awake, while music plays.
+status-keeping-awake = 音楽を再生中
 status-removed-queue = 再生キューから削除しました
 status-cleared-queue = 再生キューをクリアしました
 status-removed-playlist = プレイリストから削除しました
@@ -25,6 +27,7 @@ status-uploading = { $count } 曲をアップロード中…
 status-liking = { $count } 曲に高評価を付けています…
 status-downloading = 「{ $title }」をダウンロード中
 status-downloaded = 「{ $title }」をダウンロードしました
+status-deleted = 「{ $title }」を削除しました
 status-playlist-loading = プレイリストの読み込み中です。少し待ってから再試行してください。
 status-playlist-reload = YouTube Music から曲の並び順を取得できませんでした。プレイリストを更新して再試行してください。
 status-queue-changed = 再生キューが変わったため、元に戻せません

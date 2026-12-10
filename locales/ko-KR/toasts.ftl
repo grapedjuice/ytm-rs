@@ -3,8 +3,9 @@
 # After unliking several songs at once; Undo sits beside it.
 likes-removed = 좋아요 { $count }개를 취소했습니다
 
-# An AirPlay speaker picked as the output device wouldn't play; the music stays on this
-# computer. { $reason } is one of the airplay- lines below, starting in lower case.
+# An AirPlay or Chromecast speaker picked as the output device wouldn't play; the music
+# stays on this computer. { $reason } is one of the airplay- or cast- lines below,
+# starting in lower case.
 airplay-couldnt-play = { $name }에서 재생하지 못했습니다: { $reason }
 airplay-unreachable = 연결할 수 없었습니다
 airplay-busy = 다른 기기에서 재생 중이라 바쁩니다
@@ -17,6 +18,11 @@ airplay-clock-ports-linux = 시계가 UDP 포트 319와 320으로 오는데, Lin
 airplay-failed = 문제가 생겼습니다
 # The AirPlay speaker playing hung up (turned off, or another device took it over).
 airplay-lost = AirPlay 스피커와 연결이 끊겼습니다
+# Why a Chromecast (Google Cast) speaker wouldn't play, as the airplay- lines above.
+cast-refused = 재생을 시작하지 않습니다(스테레오 페어나 그룹에 속해 있다면 해당 그룹을 선택하세요)
+cast-unreachable = 이 컴퓨터에 연결할 수 없습니다(방화벽이 차단하고 있을 수 있습니다)
+# The Chromecast speaker playing hung up (turned off, or another device took it over).
+cast-lost = Chromecast 스피커와 연결이 끊겼습니다
 
 ## Recognize song: the card by the player bar while it listens to what the computer
 ## plays, and with what Shazam heard.

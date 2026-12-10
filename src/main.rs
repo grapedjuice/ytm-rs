@@ -23,6 +23,8 @@ mod canvas;
 mod deeplink;
 mod destination;
 mod discord;
+#[cfg(target_os = "macos")]
+mod dock_icon;
 mod downloads;
 mod hotkeys;
 mod images;
@@ -39,11 +41,14 @@ mod listenbrainz;
 mod locale;
 mod lyrics;
 mod lyrics_cache;
+#[cfg(target_os = "macos")]
+mod macos;
 mod m4a;
 mod media;
 mod model;
 mod node;
 mod notify;
+mod open;
 mod opus;
 mod preset;
 mod recognize;
@@ -207,7 +212,7 @@ fn main() -> eframe::Result {
             started.set(true);
             // The fallback drew: keep it, as a wgpu failure keeps OpenGL, so later launches
             // don't fail on OpenGL first and Settings shows what's in use.
-            if renderer::retrying() && cc.wgpu_render_state.is_some() {
+            if renderer::retry() == Some(renderer::Renderer::Wgpu) && cc.wgpu_render_state.is_some() {
                 log::info!("renderer: {} works where OpenGL didn't; keeping it", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::Wgpu);
             }
@@ -301,6 +306,9 @@ fn main() -> eframe::Result {
             {
                 ui::set_titlebar_view(h.ns_view.as_ptr());
             }
+            // Settings… (⌘,), Close (⌘W), Quit and the Dock icon (see `macos`).
+            #[cfg(target_os = "macos")]
+            macos::install(wake);
             let media = media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake);
 
             if let Some(rs) = &cc.wgpu_render_state {
@@ -330,31 +338,38 @@ fn main() -> eframe::Result {
             )))
         }),
     );
+    // Start a fresh process on the other renderer: eframe's event loop and GPU state
+    // cannot be reset after a failed start. Pass on this launch's arguments, such as a
+    // jam link waiting to be joined.
+    let relaunch_on = |on| {
+        let args = renderer::retry_args(std::env::args_os().skip(1), on);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        std::env::current_exe().is_ok_and(|exe| update::start_after_exit_with_args(&exe, &args))
+    };
     if let Err(error) = &run {
         match renderer {
-            renderer::Renderer::Wgpu if renderer::retrying() => {
+            renderer::Renderer::Wgpu if renderer::retry().is_some() => {
                 log::error!("renderer: {} fallback failed: {error}", renderer::api_name());
             }
-            // A wgpu window that won't open would fail the same way at every launch: go
-            // back to OpenGL for the next one.
-            renderer::Renderer::Wgpu => {
-                log::error!("renderer: {} failed to start; switching back to OpenGL", renderer::api_name());
+            // A wgpu window that won't open (no adapter, say) would fail the same way at
+            // every launch: go back to OpenGL for this one and the next.
+            renderer::Renderer::Wgpu if !started.get() && matches!(error, eframe::Error::Wgpu(_)) => {
+                log::error!("renderer: {} failed to start ({error}); switching back to OpenGL", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
+                if relaunch_on(renderer::Renderer::OpenGl) {
+                    return Ok(());
+                }
             }
-            // Start a fresh process: eframe's event loop and GPU state cannot be reset
-            // after a failed OpenGL startup.
+            renderer::Renderer::OpenGl if renderer::retry().is_some() => {
+                log::error!("renderer: OpenGL fallback failed: {error}");
+            }
             renderer::Renderer::OpenGl if !started.get()
-                && !renderer::retrying()
+                && renderer::retry().is_none()
                 && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
                 && renderer::available() =>
             {
                 log::warn!("renderer: OpenGL failed to start ({error}); trying {}", renderer::api_name());
-                // Pass on this launch's arguments, such as a jam link waiting to be joined.
-                let args = renderer::retry_args(std::env::args_os().skip(1));
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                if let Ok(exe) = std::env::current_exe()
-                    && update::start_after_exit_with_args(&exe, &args)
-                {
+                if relaunch_on(renderer::Renderer::Wgpu) {
                     return Ok(());
                 }
             }
@@ -512,9 +527,18 @@ fn settle_window_system() {
         // SAFETY: as below, nothing else is running yet.
         unsafe {
             std::env::set_var("WAYLAND_DISPLAY", d);
-            std::env::set_var("XDG_SESSION_TYPE", "wayland");
-            std::env::remove_var("GDK_BACKEND");
+            // What the session was before the last run's switch, when it kept that.
+            match std::env::var_os(open::ORIG_XDG_SESSION_TYPE) {
+                Some(v) => std::env::set_var("XDG_SESSION_TYPE", v),
+                None => std::env::set_var("XDG_SESSION_TYPE", "wayland"),
+            }
+            match std::env::var_os(open::ORIG_GDK_BACKEND) {
+                Some(v) => std::env::set_var("GDK_BACKEND", v),
+                None => std::env::remove_var("GDK_BACKEND"),
+            }
             std::env::remove_var("YTM_WAYLAND_DISPLAY");
+            std::env::remove_var(open::ORIG_XDG_SESSION_TYPE);
+            std::env::remove_var(open::ORIG_GDK_BACKEND);
         }
     }
     let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
@@ -530,6 +554,14 @@ fn settle_window_system() {
         unsafe {
             if let Some(d) = std::env::var_os("WAYLAND_DISPLAY") {
                 std::env::set_var("YTM_WAYLAND_DISPLAY", d);
+            }
+            // Kept for what we start to open a link or a file: the opener (a Flatpak browser)
+            // needs the session as it was, not ours. Unset stays unset (nothing kept).
+            for (key, kept) in [("XDG_SESSION_TYPE", open::ORIG_XDG_SESSION_TYPE), ("GDK_BACKEND", open::ORIG_GDK_BACKEND)] {
+                match std::env::var_os(key) {
+                    Some(v) => std::env::set_var(kept, v),
+                    None => std::env::remove_var(kept),
+                }
             }
             std::env::remove_var("WAYLAND_DISPLAY");
             std::env::remove_var("WAYLAND_SOCKET");

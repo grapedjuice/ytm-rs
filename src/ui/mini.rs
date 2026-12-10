@@ -890,7 +890,7 @@ impl Mini {
     }
 
     #[cfg(target_os = "macos")]
-    pub(super) fn sync_click_activation(&mut self, frame: &eframe::Frame) {
+    pub(super) fn sync_click_activation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         use objc2::runtime::NSObjectProtocol;
         use objc2::{msg_send, sel};
         use objc2_app_kit::NSView;
@@ -916,6 +916,11 @@ impl Mini {
                     true
                 });
                 let _: () = msg_send![&*window, _setPreventsActivation: value];
+            }
+            // A click on the mini player didn't make this the active app, so the full
+            // window would come back behind the one in front.
+            if !self.showing() {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
             }
         }
     }

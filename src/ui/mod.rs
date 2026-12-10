@@ -2248,7 +2248,7 @@ impl eframe::App for App {
         self.tray_window(ctx, frame);
         crate::tray::finish_interaction();
         #[cfg(target_os = "macos")]
-        self.mini.sync_click_activation(frame);
+        self.mini.sync_click_activation(ctx, frame);
         #[cfg(target_os = "macos")]
         self.mac_window(ctx);
         self.sync_title(ctx);

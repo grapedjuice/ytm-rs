@@ -97,6 +97,10 @@ pub struct RoomState {
     /// Position in ms at `ts`.
     pub pos: u64,
     pub playing: bool,
+    /// Songs guests play start right away instead of waiting their turn. Older hosts
+    /// don't send it: no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub play_now: bool,
 }
 
 /// Where playback is, without the queue (the host's periodic heartbeat).
@@ -120,8 +124,12 @@ impl Tick {
 #[serde(tag = "k", rename_all = "lowercase")]
 pub enum Cmd {
     Add { track: Track },
-    /// Play next.
-    Next { track: Track },
+    /// Play next, or right away (`now`) if the host lets guests.
+    Next {
+        track: Track,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        now: bool,
+    },
     Toggle,
     Skip,
     Prev,
@@ -278,7 +286,7 @@ impl In {
             }
             In::State(s) => In::State(Stamped { v: s.v.checked()?, ts: s.ts }),
             In::Req { from, name, cmd: Cmd::Add { track } } => In::Req { from, name, cmd: Cmd::Add { track: peer_track(track)? } },
-            In::Req { from, name, cmd: Cmd::Next { track } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)? } },
+            In::Req { from, name, cmd: Cmd::Next { track, now } } => In::Req { from, name, cmd: Cmd::Next { track: peer_track(track)?, now } },
             m => m,
         })
     }

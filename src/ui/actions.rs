@@ -206,6 +206,12 @@ impl App {
                     self.prefetch_next();
                 }
             }
+            Action::QueueRemoveMany(rows) => {
+                if let Some(saved) = self.queue.remove_many(&rows) {
+                    self.toast_undo(crate::tr!("status-removed-queue"), Undo::Queue(saved));
+                    self.prefetch_next();
+                }
+            }
             Action::QueueNext(i) => {
                 if self.queue.move_track(i, self.queue.index.map_or(0, |c| c + 1)) {
                     // The host's own order, which By listener would undo.
@@ -441,6 +447,7 @@ impl App {
                 self.dialog = Some(Dialog::SongInfo { track: t, credits });
             }
             Action::Description(title, text) => self.dialog = Some(Dialog::Description { title, text }),
+            Action::PreviewAlbumCover(thumbs) => self.dialog = Some(Dialog::AlbumCover(super::dialogs::AlbumCover::new(thumbs))),
             Action::DeleteUpload(t) => {
                 if let Some(entity) = crate::ytm::upload_entity(&t.id) {
                     self.dialog = Some(Dialog::ConfirmDeleteUpload { entity, title: t.title });
@@ -458,6 +465,7 @@ impl App {
                     self.backend.request(Req::SaveToLibrary { target, save });
                 }
             }
+            Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),
             Action::Subscribe(on) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-subscribe"));
@@ -487,7 +495,12 @@ impl App {
                     self.np_open = open;
                 }
             }
-            Action::Mini(on) => self.mini.request(on),
+            Action::Mini(on) => {
+                self.focus_mini_active = false;
+                self.focus_mini_interacted = false;
+                self.focus_mini_switch_at = None;
+                self.mini.request(on);
+            }
         }
     }
 
@@ -781,6 +794,9 @@ impl App {
                 } else {
                     self.settings_query.clear();
                 }
+            } else if self.queue.sel.on && self.queue_shown() {
+                // Picking in the queue: its Esc, not the panel behind the picks.
+                self.queue.sel.clear();
             } else {
                 self.np_open = false;
             }

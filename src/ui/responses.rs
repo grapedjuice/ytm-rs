@@ -292,6 +292,14 @@ impl App {
                     self.suggest_due = Some(now);
                 }
             }
+            Resp::SpeedDialChanged { pinned } => {
+                self.toast(if pinned { crate::tr!("status-speed-dial-pinned") } else { crate::tr!("status-speed-dial-unpinned") });
+                // The shelf is YouTube Music's to fill: ask for it again so a pinned item
+                // shows where it now belongs, and one unpinned that isn't played anymore goes.
+                if self.page == Page::Home && !self.home_mood {
+                    self.request_home(None);
+                }
+            }
             Resp::Suggest { query, round, terms, mut hits } => {
                 if round == self.suggest_round && self.search_text.trim() == query {
                     // Explicit songs stay out while those are hidden. (Episodes come only

@@ -862,6 +862,22 @@ pub fn set_anim_speed(ctx: &egui::Context, factor: f32) {
     }
 }
 
+/// Settings › Appearance › Rubber band scrolling (macOS).
+static RUBBER_BAND: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+
+/// Whether a page pulls past its ends and springs back: only on macOS, and only while the
+/// listener leaves it on.
+fn rubber_band() -> bool {
+    cfg!(target_os = "macos") && RUBBER_BAND.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Set whether pages pull past their ends on macOS.
+pub fn set_rubber_band(ctx: &egui::Context, on: bool) {
+    if RUBBER_BAND.swap(on, std::sync::atomic::Ordering::Relaxed) != on {
+        ctx.global_style_mut(|s| s.spacing.scroll.kinetic.rubber_band = rubber_band());
+    }
+}
+
 /// A transition timed by hand from when it started rather than through [`anim`] (a toast,
 /// a menu's items, a crossfade): its written length, shortened by the listener's animation
 /// speed. These already run at their own pace, so [`SPEED`] isn't applied on top.
@@ -1451,7 +1467,6 @@ fn windows_candidates() -> Vec<(&'static str, u32)> {
         ("C:\\Windows\\Fonts\\Nirmala.ttf", 0),
         ("C:\\Windows\\Fonts\\LeelawUI.ttf", 0), // Thai, Lao, Khmer
         ("C:\\Windows\\Fonts\\ebrima.ttf", 0),   // Ethiopic, N'Ko, etc.
-        ("C:\\Windows\\Fonts\\seguiemj.ttf", 0), // emoji (drawn monochrome)
     ]);
     out
 }
@@ -1490,6 +1505,21 @@ const CANDIDATES: &[(&str, u32)] = &[
     ("/usr/share/fonts/google-noto-cjk/NotoSansCJK-Regular.ttc", 0),
     ("/usr/share/fonts/truetype/noto/NotoSansSymbols2-Regular.ttf", 0),
     ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", 0),
+];
+
+// Native color emoji fonts, after the other fallbacks: these keep drawing the plain symbols
+// they share (♥ ▶ ✔), and epaint (vendor/epaint, family.rs) picks a color font only for
+// emoji (😀, ❤️, 1️⃣). egui's bundled monochrome emoji stay the last resort.
+#[cfg(windows)]
+const COLOR_EMOJI: &[&str] = &["C:\\Windows\\Fonts\\seguiemj.ttf"];
+#[cfg(target_os = "macos")]
+const COLOR_EMOJI: &[&str] = &["/System/Library/Fonts/Apple Color Emoji.ttc"];
+#[cfg(all(unix, not(target_os = "macos")))]
+const COLOR_EMOJI: &[&str] = &[
+    "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto-emoji/NotoColorEmoji.ttf",
+    "/usr/share/fonts/google-noto-color-emoji-fonts/NotoColorEmoji.ttf",
+    "/usr/share/fonts/noto/NotoColorEmoji.ttf",
 ];
 
 /// Ascent and line height in em, as egui lays text out (skrifa's metrics: OS/2 typo
@@ -1560,7 +1590,9 @@ pub fn install_fonts(ctx: &egui::Context, ui_font: &str, others: &[&str]) {
         std::array::from_fn(|w| {
             candidates
                 .iter()
-                .filter_map(|&(path, index)| {
+                .copied()
+                .chain(COLOR_EMOJI.iter().map(|&path| (path, 0)))
+                .filter_map(|(path, index)| {
                     let heavy = (w > 0).then(|| HEAVIER.iter().find(|(base, _)| *base == path)).flatten().map(|(_, v)| v[w - 1]);
                     let mapped = |(p, i): (&str, u32)| map(p).map(|bytes| (format!("sys:{p}#{i}"), Face { bytes, index: i, wght: None, opsz: None }));
                     heavy.and_then(mapped).or_else(|| mapped((path, index)))
@@ -1717,11 +1749,10 @@ pub fn install_style(ctx: &egui::Context) {
         // egui fades a scrolled list's edges in its own panel colour, square: over the app's
         // own backgrounds that's a dark band, showing at the corners of a rounded row.
         s.spacing.scroll.fade.strength = 0.0;
-        // A page stops at its ends under a finger, as it does under the wheel and the
-        // touchpad, instead of pulling past them and springing back (#190). Not on macOS:
-        // there the trackpad's scrolling reaches egui untouched, and egui stretches it
-        // past the ends as macOS itself does. Macs have no touch screens.
-        s.spacing.scroll.kinetic.rubber_band = cfg!(target_os = "macos");
+        // Outside macOS a page stops at its ends instead of pulling past them and springing
+        // back (#190). On macOS it springs back, as the system's scrolling does, while the
+        // listener's setting is on (#831).
+        s.spacing.scroll.kinetic.rubber_band = rubber_band();
         if crate::preset::active().app.hide_scrollbars {
             let bar = &mut s.spacing.scroll;
             (bar.dormant_handle_opacity, bar.active_handle_opacity, bar.interact_handle_opacity) = (0.0, 0.0, 0.0);
@@ -1884,6 +1915,22 @@ mod tests {
         assert!(pulled_past_top(false) > 10.0);
     }
 
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn rubber_band_scrolling_follows_its_setting() {
+        let ctx = egui::Context::default();
+        let stretches = |ctx: &egui::Context| ctx.global_style().spacing.scroll.kinetic.rubber_band;
+        install_style(&ctx);
+        assert!(stretches(&ctx));
+        set_rubber_band(&ctx, false);
+        assert!(!stretches(&ctx));
+        // A theme change installs the style again, and the setting holds through it.
+        install_style(&ctx);
+        assert!(!stretches(&ctx));
+        set_rubber_band(&ctx, true);
+        assert!(stretches(&ctx));
+    }
+
     #[cfg(target_os = "linux")]
     #[test]
     fn the_portals_color_scheme_reads_from_one_variant_or_two() {
@@ -1950,5 +1997,19 @@ mod tests {
         assert_eq!(cjk_order("ja-JP"), Some([WIN_JA, WIN_ZH_CN, WIN_ZH_TW, WIN_KO]));
         assert_eq!(cjk_order("ko-KR"), Some([WIN_KO, WIN_JA, WIN_ZH_CN, WIN_ZH_TW]));
         assert_eq!(cjk_order("en-US"), None);
+    }
+
+    /// The font atlas stays 4096 wide on a GPU that allows 16384, so it can't grow
+    /// toward ~860 MB before it's cleared (the vendored epaint's cap).
+    #[test]
+    fn the_font_atlas_is_at_most_4096_wide() {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput { max_texture_side: Some(16384), ..Default::default() };
+        ctx.run_ui(input, |ui| {
+            ui.label("x");
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(ctx.fonts(|f| f.font_image_size())[0], 4096);
     }
 }

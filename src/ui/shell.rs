@@ -3149,7 +3149,7 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     let age = (now - shown) as f32;
     let tl = app.look().app.toast_look.clone();
     let hold = app.toast_hold();
-    let undo = app.undo.is_some();
+    let undo = app.undo.as_ref().map(|u| u.action());
     // With animations off it's there from its first frame, not a frame later.
     let shown = if theme::anim_off() { 1.0 } else { theme::ease_out(age / theme::secs(0.25) as f32) };
     let t = shown * (1.0 - ((age - hold) / theme::secs(0.4) as f32).clamp(0.0, 1.0));
@@ -3185,11 +3185,11 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
                     let color = crate::preset::hex(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
-                        if undo {
+                        if let Some(label) = undo {
                             ui.add_space(10.0);
-                            let text = ui.painter().layout_no_wrap(crate::tr!("ui-undo").to_owned(), theme::semibold(14.0), color);
+                            let text = ui.painter().layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
                             let (r, resp) = ui.allocate_exact_size(text.size(), Sense::click());
-                            let resp = named(resp, crate::tr!("ui-undo")).on_hover_text(crate::tr!("ui-undo-shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let resp = named(resp, label).on_hover_text(crate::tr!("ui-undo-shortcut")).on_hover_cursor(egui::CursorIcon::PointingHand);
                             if resp.hovered() {
                                 ui.painter().hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0, color));
                             }

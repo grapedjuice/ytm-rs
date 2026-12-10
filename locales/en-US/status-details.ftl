@@ -10,6 +10,7 @@ status-unliking-progress = Removing likes: { $done } of { $total }…
 status-playlist-created = Playlist created
 status-new-playlist-tracks = Tracks added to new playlist: { $count }
 status-playlist-added = Added to playlist
+status-saved-to = Saved to { $playlist }
 status-playlist-updated = Playlist updated
 status-picture-unreadable = Couldn't read that picture. Try a JPEG, PNG or WebP.
 status-playlist-sorted = Playlist sorted

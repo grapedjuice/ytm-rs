@@ -678,6 +678,11 @@ pub struct App {
     pinned: Vec<String>,
     /// Playlists left out of the sidebar, still in Library › Playlists to show again.
     hidden: Vec<String>,
+    /// The playlist the last song went into: Add to playlist goes straight back into it.
+    last_add_playlist: Option<String>,
+    /// A quick add whose songs YouTube Music hasn't answered for yet, with the playlist's
+    /// name: its answer is "Saved to …" with Change, or the picker if they were in it.
+    quick_add: Option<(String, Vec<Track>, String)>,
 
     // playback
     /// Where long tracks (podcast episodes, mixes) were left, to pick up from there.
@@ -1258,6 +1263,8 @@ impl App {
             sidebar_cache: None,
             pinned: get("pinned_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             hidden: get("hidden_playlists").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            last_add_playlist: get("last_add_playlist").filter(|v| !v.is_empty()),
+            quick_add: None,
             resume: get("resume_points").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_lists: get("playlist_left_at").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             left_from: None,
@@ -2811,6 +2818,7 @@ impl eframe::App for App {
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());
         storage.set_string("hidden_playlists", serde_json::to_string(&self.hidden).unwrap_or_default());
+        storage.set_string("last_add_playlist", self.last_add_playlist.clone().unwrap_or_default());
         storage.set_string("podcasts", b(self.show_podcasts));
         storage.set_string("comments", b(self.show_comments));
         storage.set_string("restricted_mode", b(self.restricted_mode));

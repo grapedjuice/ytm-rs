@@ -719,7 +719,12 @@ impl App {
             }
             Resp::AddedToPlaylist { id, video_ids, error: None } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                self.on_playlist_changed(id, PlaylistChange::Added);
+                self.on_playlist_changed(id.clone(), PlaylistChange::Added);
+                // Straight into the playlist picked last: the toast names it, and Change
+                // opens the dialog to tick another and untick that one.
+                if let Some((_, tracks, title)) = self.quick_add.take().filter(|(quick, ..)| *quick == id) {
+                    self.toast_undo(crate::tr!("status-saved-to", playlist = title), super::undo::Undo::Added { tracks, playlist: id });
+                }
             }
             Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
             Resp::PlaylistsWith { video_id, ids } => {
@@ -730,6 +735,10 @@ impl App {
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+                // A quick add that failed leaves nothing waiting on its answer.
+                if self.quick_add.as_ref().is_some_and(|(quick, ..)| *quick == id) {
+                    self.quick_add = None;
+                }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))

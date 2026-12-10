@@ -31,6 +31,7 @@ mod pace;
 mod pages;
 mod palette;
 mod playback;
+mod pointer_hide;
 mod queue;
 mod ratings;
 mod responses;
@@ -2680,6 +2681,8 @@ impl eframe::App for App {
         }
         // Whether anything took the autoscroll's nudge, and its marker over everything.
         self.autoscroll.after_frame(&ctx);
+        // Last, so it wins over whatever pointer a hover asked for.
+        pointer_hide::after_frame(&ctx, self.fullscreen, self.autoscroll.active(), now);
         // Next frame's root starts from the pages' mode.
         theme::set_mode(&ctx, light);
     }
@@ -2693,6 +2696,7 @@ impl eframe::App for App {
             self.focus_mini_interacted = true;
         }
         row_drag::note_pointer(ctx, &raw.events);
+        pointer_hide::note_input(ctx, &raw.events);
         // Dev hook: YTM_LOG_WHEEL=1 logs the wheel events the window sends.
         if dev_var("YTM_LOG_WHEEL").is_some() {
             for e in raw.events.iter().filter(|e| matches!(e, egui::Event::MouseWheel { .. })) {

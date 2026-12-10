@@ -5,7 +5,7 @@
 //! can't drive the player. Any other program on this machine can. There is no auth.
 //!
 //! Position is whole seconds. Finer than that isn't shown on a key, and the UI would
-//! push an update every frame while a song plays. A seek may be any part of a second.
+//! push an update every frame while a song plays. A seek may include a fraction of a second.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -50,8 +50,7 @@ pub struct Snapshot {
     pub volume: f32,
     pub position: u64,
     pub duration: u64,
-    /// The songs after the current one (from the queue's start when none is), up to
-    /// [`UP_NEXT_SENT`], for a client's Up next list.
+    /// For a client's Up next list: see [`up_next`].
     pub up_next: Vec<QueueItem>,
 }
 
@@ -67,6 +66,20 @@ pub struct QueueItem {
     pub title: String,
     pub artist: String,
     pub cover_url: Option<String>,
+}
+
+/// The songs after `current` (from the start when nothing is current), up to
+/// [`UP_NEXT_SENT`]. It doesn't wrap around when repeat is on. `index` is each song's
+/// place in the whole queue, which a jump sends back.
+pub fn up_next<'a>(tracks: impl IntoIterator<Item = &'a crate::model::Track>, current: Option<usize>) -> Vec<QueueItem> {
+    let after = current.map_or(0, |i| i + 1);
+    tracks
+        .into_iter()
+        .enumerate()
+        .skip(after)
+        .take(UP_NEXT_SENT)
+        .map(|(index, t)| QueueItem { index, id: t.id.clone(), title: t.title.clone(), artist: t.artist_line(), cover_url: crate::backend::art_url(t) })
+        .collect()
 }
 
 impl Default for Snapshot {
@@ -428,8 +441,10 @@ mod tests {
             r#"{"cmd":"dislike","value":"no"}"#,
             r#"{"cmd":"set_volume"}"#,
             r#"{"cmd":"repeat","value":"two"}"#,
+            r#"{"cmd":"jump"}"#,
             r#"{"cmd":"jump","value":-1}"#,
             r#"{"cmd":"jump","value":1,"id":5}"#,
+            r#"{"cmd":"seek"}"#,
             r#"{"cmd":"seek","value":-3}"#,
             r#"{"cmd":"seek","value":1e300}"#,
         ] {
@@ -449,6 +464,18 @@ mod tests {
         let refused = reject_browser_origin(&browser, response()).unwrap_err();
         assert_eq!(refused.status(), http::StatusCode::FORBIDDEN);
         assert!(reject_browser_origin(&plain, response()).is_ok());
+    }
+
+    #[test]
+    fn up_next_starts_after_the_current_song_with_queue_indexes() {
+        let tracks: Vec<crate::model::Track> = (0..60).map(|i| crate::model::Track { id: format!("t{i}"), ..Default::default() }).collect();
+        let ids = |items: Vec<QueueItem>| items.into_iter().map(|q| (q.index, q.id)).collect::<Vec<_>>();
+        assert_eq!(ids(up_next(&tracks[..5], Some(2))), [(3, "t3".to_owned()), (4, "t4".to_owned())]);
+        assert_eq!(ids(up_next(&tracks[..2], None)), [(0, "t0".to_owned()), (1, "t1".to_owned())]);
+        assert!(up_next(&tracks[..5], Some(4)).is_empty());
+        let long = up_next(&tracks, Some(0));
+        assert_eq!(long.len(), UP_NEXT_SENT);
+        assert_eq!((long[0].index, long[UP_NEXT_SENT - 1].index), (1, UP_NEXT_SENT));
     }
 
     #[test]

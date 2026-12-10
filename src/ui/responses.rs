@@ -220,15 +220,20 @@ impl App {
             }
             Cmd::Jump { index, id } => {
                 // The client's list may be from before the queue changed: a different song
-                // there now is left alone.
-                if id.is_none_or(|id| self.queue.entries.get(index).is_some_and(|e| e.track.id == id)) {
+                // there now is left alone (a jam guest checks only its own copy of the queue).
+                // Nor is the playing song restarted, when the list was a moment behind.
+                let moved = id.is_some_and(|id| self.queue.entries.get(index).is_none_or(|e| e.track.id != id));
+                if !moved && Some(index) != self.queue.index {
                     self.apply(Action::QueueJump(index));
                 }
             }
             Cmd::Seek(at) => {
-                // Within the song, and as the seek bar does, so a jam guest's goes to the host.
-                let Some(end) = self.audio.status.duration() else { return };
-                self.apply(Action::Seek(at.min(end).as_secs_f32()));
+                // As the seek bar's: to the host in a jam, kept within the song (its listed
+                // length while it loads), and dropped while no length is known.
+                let len = self.seek_length();
+                if len > 0.0 {
+                    self.apply(Action::Seek(at.as_secs_f32().min(len)));
+                }
             }
         }
     }

@@ -1813,22 +1813,24 @@ impl Backend {
                         return Ok(None);
                     }
                     // Fetch the whole list even when the page is still filling or hiding rows.
-                    let mut playlist = crate::playlist_export::fetch(api, &id, me).await?;
+                    // Signed in as someone else meanwhile: neither this account's list nor
+                    // its error, nor the toast once saved, belongs to the other one.
+                    let playlist = crate::playlist_export::fetch(api, &id, me).await;
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
+                    let mut playlist = playlist?;
                     if playlist.title.is_empty() {
                         playlist.title = title;
                     }
-                    let (title, path) = tokio::task::spawn_blocking(move || {
+                    let saved = tokio::task::spawn_blocking(move || {
                         format.save(&path, &playlist)?;
                         Ok::<_, anyhow::Error>((playlist.title, path))
-                    }).await??;
-                    // Signed in as someone else meanwhile: the file is there, but the
-                    // other account's toast isn't.
+                    }).await?;
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
+                    let (title, path) = saved?;
                     Resp::PlaylistExported { title, path }
                 }
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), generation, at, report).await {

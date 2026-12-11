@@ -62,10 +62,10 @@ impl Format {
 /// The whole playlist, page by page, or as much of a mix as it plays. Unlike
 /// [`crate::ytm::playlist`], a page with no songs on it (only unavailable ones) doesn't end
 /// it while it points to another; a page that comes back a second time does, with an
-/// error, so it can't go on forever. Signed in as someone else meanwhile, it stops: the
-/// caller drops what it has.
-pub(crate) async fn fetch(api: &crate::ytmapi::Api, id: &str, auth: bool) -> anyhow::Result<Collection> {
-    let epoch = api.epoch();
+/// error, so it can't go on forever. Signed in as someone else since `epoch`, the account
+/// the export was asked for on, it stops: the caller drops what it has.
+pub(crate) async fn fetch(api: &crate::ytmapi::Api, id: &str, auth: bool, epoch: u64) -> anyhow::Result<Collection> {
+    anyhow::ensure!(api.epoch() == epoch, "signed in as someone else");
     let (mut playlist, mut token, limit) = crate::ytm::playlist_start(api, id, auth, None).await?;
     let mut seen = HashSet::new();
     while playlist.tracks.len() < limit

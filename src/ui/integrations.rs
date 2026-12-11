@@ -588,6 +588,60 @@ impl App {
         }
     }
 
+    /// The system-wide shortcut for the window: in front, it goes to the tray (with the
+    /// tray icon on) or the taskbar; hidden, minimized or behind another app, it comes
+    /// to the front.
+    pub(super) fn toggle_window(&mut self, ctx: &egui::Context) {
+        let (focused, minimized) = ctx.input(|i| (i.viewport().focused, i.viewport().minimized));
+        if self.in_tray || minimized == Some(true) || focused != Some(true) {
+            return self.show_window(ctx);
+        }
+        if self.tray.is_some() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+            self.in_tray = true;
+            self.tray_left_focus = false;
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    /// Hidden (minimized or in the tray) for a while: give back the memory that only
+    /// drawing needs. The pictures' textures and their downloaded copies go, the blur's
+    /// textures shrink, then Windows is asked to page out what's left unused. Shown again,
+    /// the covers come back from the disk cache. `YTM_TRIM_AFTER=<secs>` changes the wait.
+    /// Not while the song-recognition card is up: it's a window of its own, shown with the
+    /// app's hidden, and its cover would go blank.
+    pub(super) fn trim_hidden(&mut self, ctx: &egui::Context) {
+        if !self.window_hidden || self.recognize.phase().is_some() {
+            self.hidden_since = None;
+            self.trim = super::Trim::No;
+            return;
+        }
+        // Not the pass's time: no pass runs for a minimized window, so that one stands still.
+        let since = *self.hidden_since.get_or_insert_with(std::time::Instant::now);
+        match self.trim {
+            super::Trim::No => {
+                let after = dev_var("YTM_TRIM_AFTER").and_then(|v| v.parse().ok()).unwrap_or(crate::trim::AFTER.as_secs_f64());
+                let left = after - since.elapsed().as_secs_f64();
+                if left > 0.0 {
+                    ctx.request_repaint_after(Duration::from_secs_f64(left));
+                    return;
+                }
+                ctx.forget_all_images();
+                // eframe paints nothing for a minimized window, and the textures would only
+                // go with the next painted frame: when it's back.
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                ctx.request_repaint();
+                self.trim = super::Trim::Paint;
+            }
+            super::Trim::Page => {
+                crate::trim::working_set();
+                self.trim = super::Trim::Done;
+            }
+            super::Trim::Paint | super::Trim::Done => {}
+        }
+    }
+
     /// Bring the window back (from the tray, or minimized) and to the front.
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;

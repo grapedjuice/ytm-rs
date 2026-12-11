@@ -1192,8 +1192,7 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
 }
 
 /// Frosts behind an open popup and lets it pop in, as the theme has it.
-fn popup_extras(ctx: &egui::Context, id: egui::Id) {
-    let open = egui::Popup::is_id_open(ctx, id);
+fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let opened = id.with("opened");
     if !open {
         ctx.data_mut(|d| d.remove::<f64>(opened));
@@ -1252,7 +1251,8 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
 
 /// A button's menu, in the theme's look.
 pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
+    let id = egui::Popup::default_response_id(resp);
+    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
@@ -1273,7 +1273,8 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
 
 /// A right-click menu, in the theme's look.
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
+    let id = egui::Popup::default_response_id(resp);
+    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
@@ -1314,11 +1315,35 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// A menu row with only its label: no icon, and no arrow in its place.
+pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
+    menu_row(ui, None, label, false, None)
+}
+
 /// A menu row that opens `contents` beside the menu, on hover or click; an arrow at its
-/// end says so. Looks like [`menu_action`]'s rows.
+/// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
 pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::{MenuConfig, SubMenu};
     let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
-    egui::containers::menu::SubMenu::new().show(ui, &response, contents);
+    let id = SubMenu::id_from_widget_id(response.id);
+    // The menu's own rows below this one keep the time it opened, so they don't slide in
+    // again with the submenu's.
+    let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
+    popup_extras(ui.ctx(), id, submenu_open(ui, id));
+    // egui frames a submenu with the window's fill; the menu's frame differs from it only there.
+    let config = MenuConfig::find(ui).style(|s: &mut egui::Style| {
+        egui::containers::menu::menu_style(s);
+        s.visuals.window_fill = theme::menu_fill();
+    });
+    SubMenu::new().config(config).show(ui, &response, contents);
+    if let Some(since) = menu_opened {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
+    }
+}
+
+/// Whether the submenu `id` is open: egui keeps that in the menu, not with its popups.
+fn submenu_open(ui: &Ui, id: egui::Id) -> bool {
+    egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(id))
 }
 
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
@@ -1341,7 +1366,7 @@ fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlik
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    let lit = response.hovered() || (opens && egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    let lit = response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
     if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }

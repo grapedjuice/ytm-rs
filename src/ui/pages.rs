@@ -1449,7 +1449,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                                 widgets::menu_body(ui, 170.0);
                                 use crate::playlist_export::Format;
                                 for (format, label) in [(Format::Csv, tr!("dialog-export-csv")), (Format::Json, tr!("dialog-export-json"))] {
-                                    if widgets::menu_action(ui, None, label) {
+                                    if widgets::menu_plain(ui, label) {
                                         acts.push(Action::ExportPlaylist { id: id.to_owned(), title: c.title.clone(), format });
                                     }
                                 }

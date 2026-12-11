@@ -234,7 +234,11 @@ impl Remote {
         if c.first != first || !listed.clone().eq(c.tracks.iter()) {
             c.tracks = listed.cloned().collect();
             c.first = first;
-            c.items = Arc::new(items(&c.tracks, first));
+            // A change the rows don't show (a length, say) keeps the shared ones.
+            let fresh = items(&c.tracks, first);
+            if *c.items != fresh {
+                c.items = Arc::new(fresh);
+            }
         }
         c.items.clone()
     }
@@ -532,6 +536,9 @@ mod tests {
         assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
         // Nor does a change past the listed songs make new ones.
         tracks[70].title = "Changed far away".into();
+        assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
+        // Nor a change to a listed song the rows don't show.
+        tracks[10].duration = Some(200);
         assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
         // A listed song's title, the next song playing, or songs moving do.
         tracks[10].title = "Renamed".into();

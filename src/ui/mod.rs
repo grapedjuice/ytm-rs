@@ -2093,6 +2093,7 @@ fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
 struct FocusChange {
     lost: bool,
     regained: bool,
+    pointer_over: bool,
     now: f64,
 }
 
@@ -2166,10 +2167,13 @@ fn focus_mini_request(
         return None;
     }
     if change.regained {
-        *restore_at = Some(change.now + FOCUS_MINI_RESTORE_DELAY);
+        *restore_at = (!change.pointer_over).then_some(change.now + FOCUS_MINI_RESTORE_DELAY);
     }
     if restore_at.is_some_and(|at| change.now >= at) {
         *restore_at = None;
+        if change.pointer_over {
+            return None;
+        }
         let keep_mini = std::mem::take(interacted);
         if !keep_mini {
             *active = false;
@@ -2198,6 +2202,7 @@ impl eframe::App for App {
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
+        let pointer_over = ctx.input(|i| i.pointer.hover_pos()).is_some();
         let lost_focus = self.was_focused && !focused;
         let refocused = window_refocused(&mut self.was_focused, focused);
         let hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
@@ -2221,7 +2226,7 @@ impl eframe::App for App {
                 hidden,
                 fullscreen: self.fullscreen,
             },
-            FocusChange { lost: lost_focus, regained: refocused, now },
+            FocusChange { lost: lost_focus, regained: refocused, pointer_over, now },
         ) {
             self.mini.request(on);
         }
@@ -3629,6 +3634,18 @@ mod focus_mini_tests {
 
     impl Focus {
         fn frame(&mut self, enabled: bool, window: WindowAvailability, lost: bool, regained: bool, now: f64) -> Option<bool> {
+            self.frame_over(enabled, window, lost, regained, false, now)
+        }
+
+        fn frame_over(
+            &mut self,
+            enabled: bool,
+            window: WindowAvailability,
+            lost: bool,
+            regained: bool,
+            pointer_over: bool,
+            now: f64,
+        ) -> Option<bool> {
             focus_mini_request(
                 enabled,
                 &mut self.active,
@@ -3636,7 +3653,7 @@ mod focus_mini_tests {
                 &mut self.restore_at,
                 &mut self.switch_at,
                 window,
-                FocusChange { lost, regained, now },
+                FocusChange { lost, regained, pointer_over, now },
             )
         }
     }
@@ -3714,6 +3731,27 @@ mod focus_mini_tests {
         assert_eq!(f.frame(true, MINI, false, false, 1.05), None);
         assert!(f.active);
         assert!(!f.interacted);
+    }
+
+    #[test]
+    fn a_focus_that_follows_the_pointer_keeps_it_mini() {
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame_over(true, MINI, false, true, true, 1.0), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, true, 1.05), None);
+        assert!(f.active);
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame_over(true, MINI, false, true, false, 1.0), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, false, 1.05), Some(false));
+        assert!(!f.active);
+    }
+
+    #[test]
+    fn a_pointer_that_arrives_after_the_focus_still_keeps_it_mini() {
+        let mut f = Focus { active: true, ..Focus::default() };
+        assert_eq!(f.frame_over(true, MINI, false, true, false, 1.0), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, true, 1.05), None);
+        assert_eq!(f.frame_over(true, MINI, false, false, true, 1.1), None);
+        assert!(f.active);
     }
 
     #[test]

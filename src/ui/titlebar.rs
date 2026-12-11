@@ -926,7 +926,7 @@ mod mac {
         VIEW.store(ns_view, Ordering::Relaxed);
     }
 
-    fn main_window() -> Option<Retained<NSWindow>> {
+    pub(super) fn main_window() -> Option<Retained<NSWindow>> {
         let ptr = VIEW.load(Ordering::Relaxed);
         if ptr.is_null() || MainThreadMarker::new().is_none() {
             return None;
@@ -1132,6 +1132,12 @@ mod mac {
             None => DoubleClick::Zoom,
         }
     }
+}
+
+/// The app's own window, for the notch player. macOS only, on the main thread.
+#[cfg(target_os = "macos")]
+pub(crate) fn ns_window() -> Option<objc2::rc::Retained<objc2_app_kit::NSWindow>> {
+    mac::main_window()
 }
 
 #[cfg(windows)]

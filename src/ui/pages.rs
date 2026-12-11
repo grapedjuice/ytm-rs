@@ -2370,6 +2370,10 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if opengl && mini::pill_saved(dir) != mini::pill_active() {
         why.push(tr!("settings-pill-mini-player-restart-desc"));
     }
+    #[cfg(target_os = "macos")]
+    if !mini::notch_this_run() && app.mini.notch {
+        why.push(tr!("settings-notch-player-restart-desc"));
+    }
     if opengl && crate::backdrop::supported() && crate::backdrop::load(dir) != crate::backdrop::active() {
         why.push(tr!("settings-window-material-restart-desc"));
     }
@@ -3847,12 +3851,21 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
     } else {
         tr!("settings-pill-mini-player-desc-needs-opengl")
     };
+    // The notch player replaces the card, so the card's own options go dim while it's on.
+    let notch = app.mini.notch_active();
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
         setting_row(ui, tr!("settings-auto-mini-player"), Some(tr!("settings-auto-mini-player-desc")), |ui| {
             toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-player"));
         });
         divider(ui);
-        ui.add_enabled_ui(opengl, |ui| {
+        #[cfg(target_os = "macos")]
+        {
+            setting_row(ui, tr!("settings-mini-player-on-notch"), Some(tr!("settings-mini-player-on-notch-desc")), |ui| {
+                toggle(ui, &mut app.mini.notch, tr!("settings-mini-player-on-notch"));
+            });
+            divider(ui);
+        }
+        ui.add_enabled_ui(opengl && !notch, |ui| {
             setting_row(ui, tr!("settings-pill-mini-player"), Some(desc), |ui| {
                 let mut on = opengl && mini::pill_saved(&dir);
                 if toggle(ui, &mut on, tr!("settings-pill-mini-player")).changed()
@@ -3890,30 +3903,33 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
-        setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
-            let mut on = app.mini.pinned;
-            if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {
-                app.mini.set_pinned(ui.ctx(), on);
+        // The notch player replaces the card, so the card's own options go dim while it's on.
+        ui.add_enabled_ui(!notch, |ui| {
+            setting_row(ui, tr!("settings-keep-on-top"), Some(tr!("settings-keep-on-top-desc")), |ui| {
+                let mut on = app.mini.pinned;
+                if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {
+                    app.mini.set_pinned(ui.ctx(), on);
+                }
+            });
+            #[cfg(any(target_os = "macos", windows))]
+            ui.add_enabled_ui(app.mini.pinned, |ui| {
+                divider(ui);
+                setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {
+                    toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
+                });
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-swipe"), Some(tr!("settings-mini-swipe-desc")), |ui| {
+                toggle(ui, &mut app.mini.swipe_to_corner, tr!("settings-mini-swipe"));
+            });
+            // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
+            if crate::wayland_session() {
+                divider(ui);
+                setting_row(ui, tr!("settings-keep-on-top-wayland"), Some(tr!("settings-keep-on-top-wayland-desc")), |ui| {
+                    toggle(ui, &mut app.mini_x11, tr!("settings-keep-on-top-wayland"));
+                });
             }
         });
-        #[cfg(any(target_os = "macos", windows))]
-        ui.add_enabled_ui(app.mini.pinned, |ui| {
-            divider(ui);
-            setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {
-                toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
-            });
-        });
-        divider(ui);
-        setting_row(ui, tr!("settings-mini-swipe"), Some(tr!("settings-mini-swipe-desc")), |ui| {
-            toggle(ui, &mut app.mini.swipe_to_corner, tr!("settings-mini-swipe"));
-        });
-        // winit can't keep a Wayland window above others; an X11 one (XWayland) can.
-        if crate::wayland_session() {
-            divider(ui);
-            setting_row(ui, tr!("settings-keep-on-top-wayland"), Some(tr!("settings-keep-on-top-wayland-desc")), |ui| {
-                toggle(ui, &mut app.mini_x11, tr!("settings-keep-on-top-wayland"));
-            });
-        }
     });
 }
 

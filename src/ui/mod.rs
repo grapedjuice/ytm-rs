@@ -146,7 +146,7 @@ pub enum NpTab {
     Art,
 }
 
-pub use mini::{init_pill, set_hwnd as set_mini_hwnd};
+pub use mini::{init_notch, init_pill, set_hwnd as set_mini_hwnd};
 
 /// Settings › General › Window › Open on: the pages the app can start on, as saved and
 /// as listed.
@@ -2178,7 +2178,7 @@ fn focus_mini_request(
 impl eframe::App for App {
     /// With a window material, nothing under the pages but what they paint.
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        if self.mini.pill_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
+        if self.mini.pill_showing() || self.mini.notch_showing() || crate::backdrop::active() != crate::backdrop::Backdrop::None {
             return [0.0; 4];
         }
         // Opaque: a see-through window (made for the pill) mustn't show the desktop here.
@@ -2338,10 +2338,15 @@ impl eframe::App for App {
                 }
             }
         }
+        #[cfg(target_os = "macos")]
+        self.mini.reveal_notch_if_ready(now, hidden);
         if let Some(on) = self.mini.take_request() {
             self.set_mini(ctx, on, now);
         }
         self.mini.tick(ctx, now, self.fullscreen);
+        // The notch player's waveform needs the visualizer while it's up, even when the
+        // Now playing visualizer is off; switching it back off when the notch goes.
+        self.audio.set_spectrum(self.visualizer || self.mini.notch_showing());
         self.mini.snap_after_swipe(ctx, frame, now);
         #[cfg(target_os = "macos")]
         self.mini.sync_spaces(frame);
@@ -2526,12 +2531,24 @@ impl eframe::App for App {
             titlebar::resize_edges(&ctx);
             shell::toast(self, &ctx, now);
             self.mini.fade_in(&ctx, now, Color32::BLACK);
+            #[cfg(target_os = "macos")]
+            self.mini.mark_notch_painted(&ctx);
+            dev_screenshot(&ctx, now);
+            self.autoscroll.after_frame(&ctx);
+            return;
+        }
+        #[cfg(target_os = "macos")]
+        if layout == mini::Layout::Mini && self.mini.notch_showing() {
+            mini::notch::ui(self, ui, now);
+            self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
             mini::pill(self, ui, frame, now);
+            #[cfg(target_os = "macos")]
+            self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
@@ -2545,6 +2562,8 @@ impl eframe::App for App {
                 shell::toast(self, &ctx, now);
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
             }
+            #[cfg(target_os = "macos")]
+            self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             // The mini player's middle clicks too.
             self.autoscroll.after_frame(&ctx);
@@ -2814,6 +2833,8 @@ impl eframe::App for App {
         titlebar::resize_edges(&ctx);
         // Back from the mini player.
         self.mini.fade_in(&ctx, now, shell::base_color(self));
+        #[cfg(target_os = "macos")]
+        self.mini.mark_notch_painted(&ctx);
 
         if dev_var("YTM_THEME_TOUR").is_some() {
             self.theme_tour(&ctx, now);
@@ -3056,6 +3077,8 @@ impl eframe::App for App {
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
         self.settle_now();
+        #[cfg(target_os = "macos")]
+        mini::notch::restore();
         if let (Some(bg), Some(gl)) = (&self.bg, gl) {
             bg.destroy(gl);
             crate::shader::destroy_glass(gl);

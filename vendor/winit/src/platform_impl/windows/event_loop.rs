@@ -2446,15 +2446,12 @@ unsafe fn public_window_callback_inner(
             );
 
             let new_outer_rect: RECT;
-            // Windows 11 already supplies the correct rectangle during a DPI
-            // transition. Repositioning it can trigger repeated DPI changes
-            // when dragging between monitors with different scaling.
+            // Windows 11 already supplies the correct rectangle for a DPI
+            // transition, however the window got to the other monitor (a drag,
+            // Win+Shift+arrow, a snap). Repositioning it can put it back on the
+            // old monitor and trigger repeated DPI changes.
             // See rust-windowing/winit#4341.
-            if windows_11_or_later
-                && dragging_window
-                && allow_resize
-                && new_physical_inner_size == default_physical_inner_size
-            {
+            if windows_11_or_later && new_physical_inner_size == default_physical_inner_size {
                 new_outer_rect = suggested_rect;
             } else {
                 let suggested_ul =

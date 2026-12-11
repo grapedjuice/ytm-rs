@@ -311,7 +311,7 @@ fn paint_fullbleed(ui: &Ui, area: Rect, thumbs: &[crate::model::Thumb], tint: Co
 }
 
 fn body(app: &mut App, ui: &mut Ui, now: f64) {
-    let Some(track) = app.current().cloned() else { return };
+    let Some(track) = app.shown_track().cloned() else { return };
     let look = app.look();
     let area = ui.max_rect();
     let video = app.shown_video().cloned();
@@ -1465,10 +1465,15 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         if let Some([down, a]) = np.title_shadow {
             text_at(ui, pos2(title_x, title_y + down), &track.title, title_font.clone(), theme::shade(a), w);
         }
+        // Automix: "Mixing" at the other end of the title's row while a mix is on, the title
+        // kept clear of it.
+        let mixing = theme::anim_bool(ui.ctx(), "np-mixing", app.audio.status.mixing(), 0.4);
+        let mix_w = if mixing > 0.0 { mixing_label(ui, pos2(if np.title_align == crate::preset::Align::Right { art.left() + pad } else { art.right() - pad }, title_y), np.title_align != crate::preset::Align::Right, title_px, app.accent_color(), mixing, now) } else { 0.0 };
+        let title_w = if mix_w > 0.0 { w - mix_w - 12.0 } else { w };
         if np.title_edge_fade > 0.0 {
-            widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w, np.title_edge_fade);
+            widgets::faded_text_at(ui, pos2(title_x, title_y), &track.title, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), title_w, np.title_edge_fade);
         } else {
-            widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), w);
+            widgets::title_at(ui, pos2(title_x, title_y), &track.title, track.explicit, title_font, theme::with_alpha(Color32::WHITE, np.title_alpha), title_w);
         }
         // Each artist opens their own page (features included).
         widgets::linked_text(ui, pos2(artist_x, title_y + title_px * 1.4), &line, &track.artists, artist_font, theme::with_alpha(theme::text_dim(), np.artist_alpha), w, &mut app.actions);
@@ -1502,6 +1507,29 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
 }
 
 /// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
+/// "Mixing", shimmering: a bright band sweeping over it in the accent color, at `alpha`. Put
+/// against `at` (its right edge there when `from_right`, else its left), its middle level with a
+/// title `title_px` tall from `at.y`. Returns its width.
+fn mixing_label(ui: &Ui, at: egui::Pos2, from_right: bool, title_px: f32, accent: Color32, alpha: f32, now: f64) -> f32 {
+    let text = crate::tr!("player-mixing");
+    let font = theme::semibold((title_px * 0.55).clamp(12.0, 16.0));
+    let n = text.chars().count() as f64;
+    // The band's middle, in letters: across and a little past either end every 1.6 s.
+    let band = (now / 1.6).fract() * (n + 6.0) - 3.0;
+    let mut job = egui::text::LayoutJob::default();
+    for (i, c) in text.chars().enumerate() {
+        let k = (1.0 - (i as f64 - band).abs() / 2.5).clamp(0.0, 1.0) as f32;
+        let color = theme::lerp_color(theme::with_alpha(accent, 0.6 * alpha), theme::with_alpha(Color32::WHITE, alpha), k * k);
+        job.append(&c.to_string(), 0.0, egui::TextFormat { font_id: font.clone(), color, ..Default::default() });
+    }
+    let g = ui.fonts_mut(|f| f.layout_job(job));
+    let size = g.size();
+    let x = if from_right { at.x - size.x } else { at.x };
+    ui.painter().galley(pos2(x, at.y + (title_px * 1.2 - size.y) / 2.0), g, Color32::WHITE);
+    ui.ctx().request_repaint();
+    size.x
+}
+
 fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
     let look = app.look().now_playing.switch;
     // In the bottom corner, in some themes, rather than in the middle of the header.

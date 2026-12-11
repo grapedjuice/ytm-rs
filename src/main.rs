@@ -125,6 +125,10 @@ fn main() -> eframe::Result {
             turnstile::child_main(dir.into());
             return Ok(());
         }
+        if flag == audio::downbeat::FLAG {
+            audio::downbeat::child_main(dir.into(), args.next());
+            return Ok(());
+        }
     }
     // A link (a jam's, or a song, album, artist or playlist on YouTube Music or YouTube):
     // hand it to the running instance if there is one, else open it once this one is up.

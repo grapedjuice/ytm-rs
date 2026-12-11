@@ -91,9 +91,14 @@ impl Speed {
     /// What the song goes through: a stretch by the first (its tempo alone), then a
     /// resample by the second (tempo and pitch, like a record). Together they make the
     /// speed's tempo at the pitch asked for. Each is exactly 1 when it has nothing to do.
-    fn stages(&self) -> (f32, f32) {
-        let speed = self.get();
-        let resample = if self.keeps_pitch() { 1.0 } else { speed } * self.pitch();
+    /// The speed is taken `nudge` times faster: one song's own tempo, nudged to match
+    /// another's (Automix) without moving the listener's.
+    fn stages_by(&self, nudge: f32) -> (f32, f32) {
+        let own = self.get();
+        let speed = (own * nudge).clamp(MIN_SPEED, MAX_SPEED);
+        // Only the listener's own speed goes with the pitch (like a record): a nudge is the
+        // tempo alone, or two songs mixed would be in different keys.
+        let resample = if self.keeps_pitch() { 1.0 } else { own } * self.pitch();
         // The stretch skips over the song past the top speed: each window would come from
         // further on than the last one's end, dropping what's between (a drum hit, even).
         // Fast and transposed down, the tempo wins and the pitch drops only as far as that
@@ -214,6 +219,8 @@ const BLOCK: usize = 1024;
 pub struct Tempo<S> {
     inner: S,
     speed: Arc<Speed>,
+    /// A ratio on the speed for this song alone (f32 bits), moved by Automix: 1 leaves it.
+    nudge: Arc<AtomicU32>,
     /// The song's format when it started: one for its whole length.
     channels: rodio::ChannelCount,
     rate: rodio::SampleRate,
@@ -255,6 +262,7 @@ impl<S: rodio::Source> Tempo<S> {
         let mut t = Self {
             inner,
             speed,
+            nudge: Arc::new(AtomicU32::new(1f32.to_bits())),
             channels,
             rate,
             pos,
@@ -277,6 +285,22 @@ impl<S: rodio::Source> Tempo<S> {
         };
         t.reset(at);
         t
+    }
+
+    /// Plays the song at `nudge` times the speed (read as it goes), to match another's beat.
+    #[cfg(test)]
+    pub fn with_nudge(mut self, nudge: Arc<AtomicU32>) -> Self {
+        self.nudge = nudge;
+        self
+    }
+
+    /// The ratio on this song's speed, for Automix to move while it plays.
+    pub fn pace(&self) -> Arc<AtomicU32> {
+        self.nudge.clone()
+    }
+
+    fn stages(&self) -> (f32, f32) {
+        self.speed.stages_by(f32::from_bits(self.nudge.load(Ordering::Relaxed)))
     }
 
     fn ch(&self) -> usize {
@@ -330,7 +354,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The song's next frames, stretched as far as the resampler needs, onto `mid`.
     /// False once the song's over.
     fn stretched(&mut self) -> bool {
-        let (stretch, _) = self.speed.stages();
+        let (stretch, _) = self.stages();
         if stretch != 1.0 {
             return self.stretch_hop(stretch);
         }
@@ -474,7 +498,7 @@ impl<S: rodio::Source> Tempo<S> {
     /// The next frame, resampled to the pitch (and, not keeping it, the speed), onto
     /// `out`. False once the song's over.
     fn next_frame(&mut self) -> bool {
-        let (_, ratio) = self.speed.stages();
+        let (_, ratio) = self.stages();
         if ratio == 1.0 {
             self.mid_t = self.mid_t.round();
         } else if self.kernel.ratio != ratio {
@@ -624,6 +648,74 @@ mod tests {
     }
 
     #[test]
+    fn a_nudge_speeds_up_one_song_alone_and_keeps_its_pitch_and_clock() {
+        // Pitch kept: two seconds of song at 1.25x go by in 1.6 s, still at 440 Hz, and the
+        // listener's speed stays where it was.
+        let (t, speed, pos) = tempo_with(sine(440.0, 2.0), 1.0, true);
+        let out: Vec<f32> = t.with_nudge(Arc::new(AtomicU32::new(1.25f32.to_bits()))).collect();
+        assert!((out.len() as f32 / 2.0 / RATE as f32 - 2.0 / 1.25).abs() < 0.02, "{}", out.len());
+        assert!((hz(&left(&out)[4800..50000]) - 440.0).abs() < 4.0);
+        assert_eq!(speed.get(), 1.0);
+        assert!(pos.load(Ordering::Relaxed) >= 1990, "{}", pos.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn a_nudge_keeps_the_pitch_even_when_the_listener_plays_like_a_record() {
+        // Pitch not kept: the listener's 1.25x is higher, but a nudge on top is tempo alone.
+        let speed = Speed::default();
+        speed.set_keep_pitch(false);
+        speed.set(1.25);
+        let (stretch, resample) = speed.stages_by(1.04);
+        assert!((resample - 1.25).abs() < 1e-6, "{resample}");
+        assert!((stretch * resample - 1.25 * 1.04).abs() < 1e-5, "{stretch} {resample}");
+        // Heard: still 440 Hz at 1x, only quicker.
+        let (t, _, _) = tempo_with(sine(440.0, 2.0), 1.0, false);
+        let out: Vec<f32> = t.with_nudge(Arc::new(AtomicU32::new(1.08f32.to_bits()))).collect();
+        assert!((hz(&left(&out)[4800..50000]) - 440.0).abs() < 4.0, "{}", hz(&left(&out)[4800..50000]));
+        assert!((out.len() as f32 / 2.0 / RATE as f32 - 2.0 / 1.08).abs() < 0.02, "{}", out.len());
+    }
+
+    #[test]
+    fn a_nudge_eased_back_to_one_doesnt_click() {
+        let (mut t, _, _) = tempo_with(sine(440.0, 3.0), 1.0, true);
+        let nudge = Arc::new(AtomicU32::new(1.08f32.to_bits()));
+        t = t.with_nudge(nudge.clone());
+        let mut out: Vec<f32> = t.by_ref().take(RATE as usize).collect();
+        nudge.store(1.0f32.to_bits(), Ordering::Relaxed);
+        out.extend(t);
+        // Nothing over the level that went in, and a steady tone on both sides of the change.
+        assert!(out.iter().all(|s| s.abs() < 0.51));
+        let left = left(&out);
+        assert!((hz(&left[4800..40000]) - 440.0).abs() < 4.0);
+        assert!((hz(&left[60000..120000]) - 440.0).abs() < 4.0);
+    }
+
+    #[test]
+    fn a_pace_stepped_every_100_ms_stays_a_clean_tone() {
+        // What a glide does: the ratio moves in steps while the song plays.
+        let (mut t, _, _) = tempo_with(sine(440.0, 12.0), 1.0, true);
+        let pace = t.pace();
+        let mut out = Vec::new();
+        let mut step = 0;
+        loop {
+            let chunk: Vec<f32> = t.by_ref().take(RATE as usize / 10 * 2).collect();
+            if chunk.is_empty() {
+                break;
+            }
+            out.extend(chunk);
+            step += 1;
+            let x = (step as f32 / 80.0).min(1.0);
+            pace.store((1.0 + (1.0 / 0.9375 - 1.0) * x).to_bits(), Ordering::Relaxed);
+        }
+        let left = left(&out);
+        assert!(left.iter().all(|s| s.abs() < 0.52), "peak {}", left.iter().fold(0f32, |m, s| m.max(s.abs())));
+        for sec in 0..8 {
+            let w = &left[sec * RATE as usize..(sec + 1) * RATE as usize];
+            assert!((hz(w) - 440.0).abs() < 6.0, "second {sec}: {} Hz", hz(w));
+        }
+    }
+
+    #[test]
     fn slower_plays_lower() {
         let (t, _, _) = tempo(sine(440.0, 1.0), 0.5);
         let out: Vec<f32> = t.collect();
@@ -759,7 +851,7 @@ mod tests {
                     speed.set(at);
                     speed.set_keep_pitch(keep);
                     speed.set_pitch(semitones);
-                    let (stretch, resample) = speed.stages();
+                    let (stretch, resample) = speed.stages_by(1.0);
                     assert!(stretch <= MAX_SPEED + 1e-6, "{at}x {keep} {semitones:+}: {stretch}");
                     assert!((stretch * resample - at).abs() < 1e-5, "{at}x {keep} {semitones:+}");
                 }
@@ -769,7 +861,7 @@ mod tests {
         let speed = Speed::default();
         speed.set(2.0);
         speed.set_pitch(-12);
-        assert_eq!(speed.stages(), (2.0, 1.0));
+        assert_eq!(speed.stages_by(1.0), (2.0, 1.0));
     }
 
     #[test]
@@ -785,7 +877,7 @@ mod tests {
             speed.set(at);
             speed.set_pitch(lowest);
             // Within a few cents of what's asked; one lower wouldn't be.
-            let cents = |s: &Speed, semitones| 1200.0 * (s.stages().1 / pitch_ratio(semitones)).log2();
+            let cents = |s: &Speed, semitones| 1200.0 * (s.stages_by(1.0).1 / pitch_ratio(semitones)).log2();
             assert!(cents(&speed, lowest).abs() < 5.0, "{at}x {lowest}: {} cents", cents(&speed, lowest));
             if lowest > -MAX_SEMITONES {
                 speed.set_pitch(lowest - 1);

@@ -29,6 +29,13 @@ impl App {
         while let Ok(r) = self.ch.resp_rx.try_recv() {
             self.on_resp(r, now);
         }
+        // The mix reached its swap (or was cut short): the song mixed into is shown from here.
+        if self.mix_hold.as_ref().is_some_and(|h| h.since.elapsed() > Duration::from_secs(1) && !self.audio.status.holding())
+            && let Some(h) = self.mix_hold.take()
+        {
+            self.lyrics = h.next_lyrics;
+            self.request_art();
+        }
         while let Ok(ev) = self.ch.audio_rx.try_recv() {
             match ev {
                 AudioEvent::Started { generation } => self.queue.confirm_playback(generation),
@@ -65,13 +72,23 @@ impl App {
                 // Looping a stretch, `keep_looping` goes back at its end: a song whose music
                 // ends before its length asks for the next one before that end (and asks
                 // again after the seek back). Missed, `Finished` goes back.
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
-                AudioEvent::Ending { generation } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
+                AudioEvent::Ending { generation, .. } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) && self.ab_stretch().is_some() => {}
+                AudioEvent::Ending { generation, next } if generation == self.generation && !self.jam.guest() && self.sleep != Some(Sleep::SongEnd) => {
                     self.handoff = true;
                     if self.repeats_one() {
                         self.play_current();
                     } else {
+                        // Automix by the lyrics: the next song comes in at its own bar, if it's the one
+                        // the mix was placed for.
+                        self.mix_at = next.filter(|(id, _)| self.queue.upcoming().is_some_and(|t| t.id == *id)).map(|(_, at)| at);
+                        // The song mixed out stays the one shown till the swap.
+                        let hold = self.mix_at.and(self.playing_track().cloned()).map(|track| super::MixHold { track, lyrics: self.lyrics.clone(), next_lyrics: None, since: std::time::Instant::now() });
                         self.next();
+                        self.mix_at = None;
+                        if let Some(h) = hold {
+                            self.lyrics = h.lyrics.clone();
+                            self.mix_hold = Some(h);
+                        }
                     }
                     self.handoff = false;
                 }
@@ -454,6 +471,15 @@ impl App {
                 });
             }
             Resp::Lyrics { video_id, lyrics } => {
+                if self.automix
+                    && let Some(lines) = self.mix_lines(&video_id, &lyrics)
+                {
+                    if self.playing_id() == Some(video_id.as_str()) {
+                        self.audio.send(crate::audio::AudioCmd::CurrentLines { generation: self.generation, lines });
+                    } else if self.queue.upcoming().is_some_and(|t| t.id == video_id) {
+                        self.audio.send(crate::audio::AudioCmd::UpcomingLines { video_id: video_id.clone(), lines });
+                    }
+                }
                 if self.playing_id() == Some(video_id.as_str()) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
@@ -466,7 +492,11 @@ impl App {
                         available.iter().map(|p| p.key()).collect::<Vec<_>>().join(", "),
                         missing.join(", ")
                     );
-                    self.lyrics = Some((video_id, lyrics));
+                    // Mid-mix the song mixed out's lyrics are still shown: these wait for the swap.
+                    match &mut self.mix_hold {
+                        Some(h) => h.next_lyrics = Some((video_id, lyrics)),
+                        None => self.lyrics = Some((video_id, lyrics)),
+                    }
                 }
             }
             Resp::UnisonCredit { video_id, credits } => {

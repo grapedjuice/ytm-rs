@@ -11,6 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
+use crate::audio::downbeat::Size;
 use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
@@ -2765,12 +2766,16 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             });
         });
         divider(ui);
+        // Crossfade and Automix are two ways for songs to overlap: one at a time.
         setting_row(ui, tr!("settings-crossfade-songs"), Some(tr!("settings-crossfade-songs-desc")), |ui| {
-            if toggle(ui, &mut app.crossfade, tr!("settings-crossfade-songs")).changed() {
+            let mut on = app.crossfade && !app.automix;
+            if toggle(ui, &mut on, tr!("settings-crossfade-songs")).changed() {
+                app.crossfade = on;
+                app.automix = false;
                 app.set_crossfade();
             }
         });
-        if app.crossfade {
+        if app.crossfade && !app.automix {
             divider(ui);
             setting_row_wide(ui, tr!("settings-crossfade-length"), None, SLIDER_W, |ui| {
                 if seconds_slider(ui, &mut app.crossfade_secs, 1..=super::CROSSFADE_MAX, tr!("settings-crossfade-length")).changed() {
@@ -2795,6 +2800,67 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             divider(ui);
             setting_row(ui, tr!("settings-crossfade-when-skipping"), Some(tr!("settings-crossfade-when-skipping-desc")), |ui| {
                 toggle(ui, &mut app.crossfade_skips, tr!("settings-crossfade-when-skipping"));
+            });
+        }
+        divider(ui);
+        setting_row(ui, tr!("settings-automix"), Some(tr!("settings-automix-desc")), |ui| {
+            if toggle(ui, &mut app.automix, tr!("settings-automix")).changed() {
+                app.crossfade = app.automix;
+                app.set_crossfade();
+            }
+        });
+        if app.automix {
+            divider(ui);
+            let level = |l: crate::audio::beat::Level| match l {
+                crate::audio::beat::Level::Strict => tr!("settings-automix-strict"),
+                crate::audio::beat::Level::Balanced => tr!("settings-automix-balanced"),
+                crate::audio::beat::Level::Loose => tr!("settings-automix-loose"),
+            };
+            for gap in [true, false] {
+                let (title, desc, mut now) = if gap {
+                    (tr!("settings-automix-tempo-gap"), tr!("settings-automix-tempo-gap-desc"), app.automix_gap)
+                } else {
+                    (tr!("settings-automix-beat-clarity"), tr!("settings-automix-beat-clarity-desc"), app.automix_clarity)
+                };
+                let before = now;
+                setting_row(ui, title, Some(desc), |ui| {
+                    let btn = dropdown_button(ui, level(now), 160.0, title);
+                    widgets::menu_popup(&btn).show(|ui| {
+                        widgets::menu_body(ui, 160.0);
+                        for l in crate::audio::beat::Level::ALL {
+                            if option_row(ui, level(l), l == now).clicked() {
+                                now = l;
+                                ui.close();
+                            }
+                        }
+                    });
+                });
+                if now != before {
+                    *(if gap { &mut app.automix_gap } else { &mut app.automix_clarity }) = now;
+                    app.set_crossfade();
+                }
+                divider(ui);
+            }
+            setting_row(ui, tr!("settings-automix-always"), Some(tr!("settings-automix-always-desc")), |ui| {
+                if toggle(ui, &mut app.automix_always, tr!("settings-automix-always")).changed() {
+                    app.set_crossfade();
+                }
+            });
+            divider(ui);
+            setting_row(ui, tr!("settings-automix-model"), Some(tr!("settings-automix-model-desc")), |ui| {
+                let label = |s: Size| if s == Size::Large { tr!("settings-automix-model-large") } else { tr!("settings-automix-model-small") };
+                let now = if app.automix_large_model { Size::Large } else { Size::Small };
+                let btn = dropdown_button(ui, label(now), 160.0, tr!("settings-automix-model"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 160.0);
+                    for s in Size::ALL {
+                        if option_row(ui, label(s), s == now).clicked() {
+                            app.automix_large_model = s == Size::Large;
+                            app.set_crossfade();
+                            ui.close();
+                        }
+                    }
+                });
             });
         }
         divider(ui);

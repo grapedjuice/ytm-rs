@@ -481,6 +481,15 @@ pub struct Channels {
 type ProxyTest = Option<Option<(bool, String)>>;
 type PickedCover = (String, anyhow::Result<Vec<u8>>);
 
+/// The song an Automix mix by the lyrics is mixing out of, still shown (title, cover, lyrics,
+/// position) till the mix reaches its swap: the next song's lyrics wait meanwhile.
+pub(super) struct MixHold {
+    track: Track,
+    lyrics: Option<(String, LyricsSet)>,
+    next_lyrics: Option<(String, LyricsSet)>,
+    since: std::time::Instant,
+}
+
 pub struct App {
     backend: Backend,
     audio: AudioHandle,
@@ -867,9 +876,19 @@ pub struct App {
     sponsorblock: bool,
     /// Play consecutive songs without a pause between them (Settings › Playback).
     gapless: bool,
-    /// Crossfade between songs, and over how many seconds.
+    /// Songs overlap (a crossfade, or Automix), and a crossfade's seconds.
     crossfade: bool,
     crossfade_secs: u32,
+    /// The overlap is Automix: the next song comes in on the beat, at the playing one's
+    /// tempo, over `AUTOMIX_SECS` instead of a crossfade's length. Only with `crossfade` on.
+    automix: bool,
+    /// Automix reads bars with the large beat model, not the small one.
+    automix_large_model: bool,
+    /// How far apart in tempo two songs may be for Automix, and how clear a beat it wants.
+    automix_gap: crate::audio::beat::Level,
+    automix_clarity: crate::audio::beat::Level,
+    /// Automix mixes every song into the next, however poorly they fit.
+    automix_always: bool,
     crossfade_style: crate::audio::CrossfadeStyle,
     /// Also crossfade when skipping or picking a song.
     crossfade_skips: bool,
@@ -952,6 +971,12 @@ pub struct App {
     mini: mini::Mini,
     /// Every source's lyrics for the current song (by video ID).
     lyrics: Option<(String, LyricsSet)>,
+    /// The song whose lyrics were asked for ahead, for Automix to place a mix by.
+    next_lyrics_asked: std::cell::RefCell<Option<String>>,
+    /// The next song is to start here, in a mix by the lyrics: set only while it's being started.
+    mix_at: Option<Duration>,
+    /// In a mix by the lyrics, the song mixed out stays the one shown till the swap.
+    mix_hold: Option<MixHold>,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
@@ -1095,6 +1120,9 @@ pub struct App {
 
 /// Longest crossfade offered, in seconds.
 pub(super) const CROSSFADE_MAX: u32 = 12;
+/// How long Automix lets two songs overlap, at most, in seconds: cut to whole bars of the
+/// playing song's tempo (about 11.6 s at 124 BPM).
+pub(super) const AUTOMIX_SECS: u32 = 12;
 
 /// The equalizer's bands as saved: ten comma-separated dB values.
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
@@ -1462,10 +1490,15 @@ impl App {
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
-            crossfade: get("crossfade").is_some_and(|v| v == "1"),
+            crossfade: get("crossfade").is_some_and(|v| v == "1") || get("automix").is_some_and(|v| v == "1"),
             handoff: false,
             sleep: None,
             crossfade_skips: get("crossfade_skips").is_some_and(|v| v == "1"),
+            automix: get("automix").is_some_and(|v| v == "1"),
+            automix_large_model: get("automix_large_model").is_some_and(|v| v == "1"),
+            automix_gap: crate::audio::beat::Level::from_index(get("automix_gap").and_then(|v| v.parse().ok()).unwrap_or(1)),
+            automix_clarity: crate::audio::beat::Level::from_index(get("automix_clarity").and_then(|v| v.parse().ok()).unwrap_or(1)),
+            automix_always: get("automix_always").is_some_and(|v| v == "1"),
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
             crossfade_style: get("crossfade_style").as_deref().map(crate::audio::CrossfadeStyle::from_key).unwrap_or_default(),
             eq_on: get("eq").is_some_and(|v| v == "1"),
@@ -1515,6 +1548,9 @@ impl App {
             video_full: false,
             mini: mini::Mini::load(get),
             lyrics: None,
+            next_lyrics_asked: Default::default(),
+            mix_at: None,
+            mix_hold: None,
             lyrics_extras: None,
             extras_asked: None,
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
@@ -3013,10 +3049,16 @@ impl eframe::App for App {
         storage.set_string("kept_cleanup", b(crate::downloads::cleanup()));
         storage.set_string("kept_downloaded", serde_json::to_string(&self.kept_downloaded).unwrap_or_default());
         storage.set_string("gapless", b(self.gapless));
-        storage.set_string("crossfade", b(self.crossfade));
+        // Automix is saved on its own: a crossfade turned back on later is what it was.
+        storage.set_string("crossfade", b(self.crossfade && !self.automix));
         storage.set_string("crossfade_secs", self.crossfade_secs.to_string());
         storage.set_string("crossfade_style", self.crossfade_style.key().to_owned());
         storage.set_string("crossfade_skips", b(self.crossfade_skips));
+        storage.set_string("automix", b(self.automix));
+        storage.set_string("automix_large_model", b(self.automix_large_model));
+        storage.set_string("automix_gap", self.automix_gap.index().to_string());
+        storage.set_string("automix_clarity", self.automix_clarity.index().to_string());
+        storage.set_string("automix_always", b(self.automix_always));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));

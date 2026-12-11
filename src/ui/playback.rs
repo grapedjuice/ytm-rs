@@ -6,6 +6,7 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use crate::audio::AudioCmd;
+use crate::audio::downbeat::Size;
 use crate::backend::{self, Req};
 use crate::link::Link;
 use crate::lyrics::Lyrics;
@@ -57,6 +58,12 @@ pub(super) fn shows_video_switch(songs_only: bool, choice: Option<bool>, has_vid
 impl App {
     pub fn current(&self) -> Option<&Track> {
         self.queue.current()
+    }
+
+    /// The song shown in the bar and on the cover screen: the current one, or mid-mix by the
+    /// lyrics the one being mixed out of, till the swap.
+    pub(super) fn shown_track(&self) -> Option<&Track> {
+        self.mix_hold.as_ref().map(|h| &h.track).or(self.current())
     }
 
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
@@ -651,6 +658,13 @@ impl App {
 
     /// `Swap`: the same play going on as its song version or its music video, from `at`.
     fn start_current(&mut self, at: Duration, report: bool, start: Start) {
+        // In a mix by the lyrics the song starts at its bar, handed off to like any other.
+        let mixed = self.mix_at.take();
+        let at = mixed.unwrap_or(at);
+        // Anything else played ends what a mix was still showing.
+        if mixed.is_none() {
+            self.mix_hold = None;
+        }
         let kept = matches!(start, Start::Kept);
         let swap = (std::mem::take(&mut self.resume_as_song) && !kept) || matches!(start, Start::Swap);
         let picked = std::mem::take(&mut self.picked) && std::env::var_os("YTM_SMOKE").is_none();
@@ -668,7 +682,7 @@ impl App {
         // Picking up mid-song (a resume, a download that broke off): the position is the
         // song version's when one was playing, so that goes on; a music video stays one.
         // Likewise a song's music video.
-        let carried = if kept || (at.is_zero() && !swap) || self.jam.active() { None } else { self.playing_as().cloned() };
+        let carried = if kept || (at.is_zero() && !swap) || self.jam.active() || mixed.is_some() { None } else { self.playing_as().cloned() };
         // A link's time is a new play starting partway in: no picking up, as from 0:00.
         let from = linked.unwrap_or(at);
         self.queue.started();
@@ -692,21 +706,24 @@ impl App {
         self.audio.status.duration_ms.store(shown.duration.map_or(0, |d| d as u64 * 1000), Ordering::Relaxed);
         // A song running into the next crossfades (so does Next, when that's switched
         // on); going back or picking a song cuts over.
-        self.audio.send(if self.handoff && from.is_zero() { AudioCmd::Handoff } else { AudioCmd::Stop });
+        self.audio.send(if self.handoff && (from.is_zero() || mixed.is_some()) { AudioCmd::Handoff } else { AudioCmd::Stop });
         self.audio.send(AudioCmd::Warm);
         self.buffering = true;
         self.seek_drag = None;
         // A carried song version goes with its music video, which plays if the song won't.
         // A kept row uses the current preference even when its play starts partway in.
-        let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of_current(&track) } else { None };
+        let song_of = if carried.is_none() && (at.is_zero() || swap || kept || mixed.is_some()) { self.song_of_current(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
             m.start(from);
         }
-        // Background art follows the track; lyrics and segments, what plays.
-        self.request_art();
+        // Background art follows the track; lyrics and segments, what plays. (Mixed into by
+        // the lyrics, the art waits for the swap.)
+        if mixed.is_none() {
+            self.request_art();
+        }
         self.refresh_lyrics(shown);
         self.top_up();
         if let Some(at) = resumed {
@@ -798,7 +815,20 @@ impl App {
         if self.crossfade {
             self.clear_staged();
         }
-        self.audio.set_crossfade(if self.crossfade { self.crossfade_secs } else { 0 });
+        self.audio.set_crossfade(if self.crossfade { self.fade_secs() } else { 0 });
+        self.audio.set_automix(self.crossfade && self.automix);
+        if self.crossfade && self.automix {
+            crate::audio::beat::set_gap(self.automix_gap);
+            crate::audio::beat::set_clarity(self.automix_clarity);
+            crate::audio::beat::set_always(self.automix_always);
+            crate::audio::downbeat::set_size(if self.automix_large_model { Size::Large } else { Size::Small });
+            crate::audio::downbeat::fetch_later(&self.backend);
+        }
+    }
+
+    /// How long songs overlap, at most, with `crossfade` on: Automix's, or the crossfade's own.
+    pub(super) fn fade_secs(&self) -> u32 {
+        if self.automix { super::AUTOMIX_SECS } else { self.crossfade_secs }
     }
 
     pub(crate) fn set_gapless(&mut self) {
@@ -1084,6 +1114,23 @@ impl App {
         {
             self.backend.request(Req::Prefetch { video_id: t.id.clone(), song_of: self.song_of(t) });
         }
+        // Automix places a mix by the lyrics of both songs: the next one's are asked for now.
+        if self.automix
+            && self.crossfade
+            && let Some(t) = self.queue.upcoming()
+            && self.next_lyrics_asked.borrow().as_deref() != Some(t.id.as_str())
+        {
+            *self.next_lyrics_asked.borrow_mut() = Some(t.id.clone());
+            self.backend.request(Req::Lyrics(t.clone()));
+        }
+    }
+
+    /// What's sung in a song, by the lyrics the listener sees for it: line timed or better.
+    pub(super) fn mix_lines(&self, video_id: &str, lyrics: &crate::lyrics::LyricsSet) -> Option<Vec<crate::audio::mixplan::Sung>> {
+        let source = self.lyric_prefs.choose(video_id, lyrics)?;
+        let l = lyrics.get(source).filter(|l| l.sync != crate::lyrics::Sync::None)?;
+        let shift = (self.lyric_prefs.song_offset(video_id, source) * 1000.0).round() as i32;
+        Some(crate::audio::mixplan::sung(&l.lines, shift))
     }
 
     pub(super) fn next(&mut self) {
@@ -1094,7 +1141,8 @@ impl App {
             return;
         }
         let ending = self.handoff;
-        self.handoff = ending || self.crossfade_skips;
+        // (Not with Automix: it's for a song running into the next, and its overlap is long.)
+        self.handoff = ending || (self.crossfade_skips && !self.automix);
         self.play_current();
         self.handoff = ending;
     }

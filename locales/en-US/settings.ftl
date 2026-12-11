@@ -79,6 +79,8 @@ settings-crossfade-style-desc = Blend at a steady rate, ease into and out of the
 settings-crossfade-linear = Linear
 settings-crossfade-smooth = Smooth
 settings-crossfade-bass-swap = Bass swap
+settings-automix = Automix
+settings-automix-desc = Blend each song into the next one the way a DJ would: the next song comes in on the beat, a little faster or slower if need be, and the two play together for several bars. Songs without a clear beat get a short crossfade. Replaces Crossfade.
 settings-crossfade-when-skipping = Crossfade when skipping
 settings-crossfade-when-skipping-desc = Also fade into the next song when you skip ahead. Going back or picking a song still switches right away.
 settings-skip-silence = Skip silence at the end
@@ -649,3 +651,16 @@ settings-downloads-and-counting = { $count ->
    *[other] { $shown } downloads and counting
 }
 settings-counting-downloads = Counting downloads…
+settings-automix-model = Beat model
+settings-automix-model-desc = What Automix uses to find the bars of a song. The small one is about 10 MB and the large one about 83 MB, a little more sure of itself. Downloaded the first time it's needed.
+settings-automix-model-small = Small (10 MB)
+settings-automix-model-large = Large (83 MB)
+settings-automix-tempo-gap = Tempo gap
+settings-automix-tempo-gap-desc = How far apart in tempo two songs can be for Automix to mix them: up to 8% when strict, 15% when balanced, 25% when loose. The further apart, the more the stretching is heard.
+settings-automix-beat-clarity = Beat clarity
+settings-automix-beat-clarity-desc = How clear a song's beat has to be before Automix lines it up. Strict skips songs with a faint beat; loose tries more of them, and sometimes lands off the beat.
+settings-automix-strict = Strict
+settings-automix-balanced = Balanced
+settings-automix-loose = Loose
+settings-automix-always = Always mix
+settings-automix-always-desc = Mix every song into the next on the beat, even when their tempos are far apart, a beat is faint, or their vocals can't help overlapping. Overrides Tempo gap and Beat clarity. Songs with no beat at all still crossfade.

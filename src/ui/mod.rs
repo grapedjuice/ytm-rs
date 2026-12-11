@@ -2574,50 +2574,56 @@ impl eframe::App for App {
             ctx.set_sublayer(nowplaying::layer(), bar);
             bar
         });
-        if !self.fullscreen {
-            let pages = theme::set_mode(&ctx, bar_light);
-            let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
-            let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
-            let frame = if floating {
-                let [x, y] = look.chrome.bar_margin;
-                egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 })
-            } else {
-                let fill = match look.chrome.bar_np_alpha.filter(|_| self.np_open) {
-                    Some(a) => theme::shade(a),
-                    None => shell::bar_fill(shell::flat_bar_color(self), look, bar_alpha),
+        macro_rules! draw_player_panel {
+            () => {{
+                let pages = theme::set_mode(&ctx, bar_light);
+                let floating = look.chrome.player_bar == crate::preset::PlayerBar::Floating;
+                let bar_alpha = app_style.bar_alpha.clamp(0.0, 1.0);
+                let frame = if floating {
+                    let [x, y] = look.chrome.bar_margin;
+                    egui::Frame::new().inner_margin(egui::Margin { left: x as i8, right: x as i8, top: 0, bottom: y as i8 })
+                } else {
+                    let fill = match look.chrome.bar_np_alpha.filter(|_| self.np_open) {
+                        Some(a) => theme::shade(a),
+                        None => shell::bar_fill(shell::flat_bar_color(self), look, bar_alpha),
+                    };
+                    let mut f = egui::Frame::new().fill(fill);
+                    if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top {
+                        f = f.stroke(egui::Stroke::new(1.0, theme::glass(look.chrome.bar_border_alpha.unwrap_or(0.1))));
+                    }
+                    f
                 };
-                let mut f = egui::Frame::new().fill(fill);
-                if (app_style.bar_border || look.chrome.bar_border_alpha.is_some()) && (look.chrome.bar_np_border || !self.np_open) && !look.chrome.bar_edge_top {
-                    f = f.stroke(egui::Stroke::new(1.0, theme::glass(look.chrome.bar_border_alpha.unwrap_or(0.1))));
-                }
-                f
-            };
-            egui::Panel::bottom("player").resizable(false)
-                .exact_size(self.bar_height())
-                // Over now playing its fill goes on the bar's own layer, with the rest of it.
-                .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
-                .show_separator_line(false)
-                .show(ui, |ui| {
-                    if bar_light != light {
-                        ui.style_mut().visuals = ctx.global_style().visuals.clone();
-                    }
-                    if floating {
-                        // Drawn over the page once that's down, for it to frost.
-                        floating_slot = Some(ui.max_rect());
-                        return;
-                    }
-                    match over_np {
-                        Some(layer) => {
-                            let r = ui.max_rect();
-                            let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
-                            bar.painter().add(frame.paint(r));
-                            bar_layer_state(&ctx, layer, r);
-                            shell::player_bar(self, &mut bar, now)
+                egui::Panel::bottom("player").resizable(false)
+                    .exact_size(self.bar_height())
+                    // Over now playing its fill goes on the bar's own layer, with the rest of it.
+                    .frame(if over_np.is_some() && !floating { egui::Frame::new() } else { frame })
+                    .show_separator_line(false)
+                    .show(ui, |ui| {
+                        if bar_light != light {
+                            ui.style_mut().visuals = ctx.global_style().visuals.clone();
                         }
-                        None => shell::player_bar(self, ui, now),
-                    }
-                });
-            theme::set_mode(&ctx, pages);
+                        if floating {
+                            // Drawn over the page once that's down, for it to frost.
+                            floating_slot = Some(ui.max_rect());
+                            return;
+                        }
+                        match over_np {
+                            Some(layer) => {
+                                let r = ui.max_rect();
+                                let mut bar = ui.new_child(egui::UiBuilder::new().layer_id(layer).max_rect(r));
+                                bar.painter().add(frame.paint(r));
+                                bar_layer_state(&ctx, layer, r);
+                                shell::player_bar(self, &mut bar, now)
+                            }
+                            None => shell::player_bar(self, ui, now),
+                        }
+                    });
+                theme::set_mode(&ctx, pages);
+            }};
+        }
+        // Now playing covers the sidebar too, so keep its bar across the full window.
+        if covered {
+            draw_player_panel!();
         }
         self.queue_float = None;
         if self.fullscreen || covered {
@@ -2669,6 +2675,9 @@ impl eframe::App for App {
             } else {
                 shell::sidebar_resize_settle(self, &ctx);
             }
+            // The sidebar claims full height first; the bar then fits the content column
+            // beside it, growing or shrinking as the sidebar opens and collapses.
+            draw_player_panel!();
             let q = theme::anim_bool(&ctx, "queue-drawer", self.queue_open && !self.np_open, 0.25).min(1.0);
             if q > 0.01 && screen.width() < 1000.0 {
                 // No room to give it without crushing the page: it floats over that instead,

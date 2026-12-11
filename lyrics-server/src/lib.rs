@@ -12,7 +12,7 @@ use worker::*;
 
 const DEFAULT_UPSTREAM: &str = "https://lyrics.api.dacubeking.com";
 const DEFAULT_TTL_SECS: u64 = 30 * 24 * 60 * 60;
-/// How long a Cloudflare location keeps its own copy of a found answer in the edge cache
+/// How long a Cloudflare location keeps its own copy of found lyrics in the edge cache
 /// (`EDGE_TTL_SECS`). An `/invalidate` only reaches the location it lands on, so this is also
 /// how long other locations may keep serving an invalidated answer. 0 turns the edge cache off.
 const DEFAULT_EDGE_TTL_SECS: u64 = 60 * 60;
@@ -27,8 +27,10 @@ const MAX_MEM_TTL_SECS: u64 = 24 * 60 * 60;
 /// The most bytes (keys plus gzipped answers) one isolate's memory cache holds, well inside an
 /// isolate's 128 MiB.
 const MEM_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
-/// The longest a clean "no lyrics" is kept, in the memory and edge caches only (never in KV).
-const EMPTY_FREE_TTL_SECS: u64 = 30 * 60;
+/// The longest a clean "no lyrics" is kept. It is kept only in an isolate's memory: never in the
+/// edge cache, where `/invalidate` couldn't find it (it is never in KV, whose keys name the edge
+/// copies to delete), and never in KV.
+const EMPTY_MEM_TTL_SECS: u64 = 30 * 60;
 /// Stale entries the memory cache's use queue may hold beyond twice its live entries before it is
 /// compacted.
 const MEM_QUEUE_SLACK: usize = 64;
@@ -71,7 +73,7 @@ async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
     match (req.method(), path.as_str()) {
         (Method::Get, "/") => Response::ok("ytm-rs lyrics proxy"),
         (Method::Post, "/v2/lyrics") => lyrics(&mut req, &env, &ctx).await,
-        (Method::Post, "/invalidate") => invalidate(&mut req, &env, &ctx).await,
+        (Method::Post, "/invalidate") => invalidate(&mut req, &env).await,
         _ => Response::error("not found", 404),
     }
 }
@@ -109,6 +111,9 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     let mem_max = mem_ttl_var(env);
     let edge_max = edge_ttl_var(env);
     let edge_key = edge_url(&key);
+    // Taken before any lookup: if an `/invalidate` lands in this isolate while this request is
+    // looking things up, what it found may be what was invalidated, so it is not kept.
+    let generation = mem_generation();
 
     // This isolate's own memory first: free, and it works on `*.workers.dev`, where the edge
     // cache does nothing. Spicy expiry and Unison are checked exactly as on a KV hit.
@@ -133,14 +138,16 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     if edge_max > 0 {
         if let Some((stored, expires_at)) = edge_get(&edge_key).await {
             let now = now_secs();
-            if servable(&stored, now) {
+            // Only found lyrics are put there. A "no lyrics" copy left by an older build is
+            // dropped like an expired one: `/invalidate` couldn't find it.
+            if servable(&stored, now) && stream_has_lyrics(&stored) {
                 console_log!("lyrics: edge hit");
                 // Never kept in memory past the edge copy's own expiry.
-                remember(&key, &stored, now, within(mem_ttl(&stored, now, mem_max), expires_at, now));
+                remember(&key, &stored, now, within(mem_ttl(&stored, now, mem_max), expires_at, now), generation);
                 return sse(stored, "edge-hit");
             }
             edge_delete_later(ctx, vec![edge_key.clone()]);
-            console_log!("lyrics: edge copy past its expiry, dropped");
+            console_log!("lyrics: edge copy past its expiry or without lyrics, dropped");
         }
     }
 
@@ -152,10 +159,16 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
         Ok(Some(Some(stored))) => {
             let now = now_secs();
             if servable(&stored, now) {
-                console_log!("lyrics: hit");
-                remember(&key, &stored, now, mem_ttl(&stored, now, mem_max));
-                if let Some(ttl) = edge_ttl(&stored, now, edge_max) {
-                    edge_put_later(ctx, edge_key, stored.clone(), ttl);
+                if stream_has_lyrics(&stored) {
+                    console_log!("lyrics: hit");
+                    remember(&key, &stored, now, mem_ttl(&stored, now, mem_max), generation);
+                    if let Some(ttl) = edge_ttl(&stored, now, edge_max) {
+                        edge_put_later(ctx, edge_key, stored.clone(), ttl, generation);
+                    }
+                } else {
+                    // A "no lyrics" stored in KV by an older build. Served until its KV TTL
+                    // runs out, but never copied into memory or the edge, so it can't outlive it.
+                    console_log!("lyrics: hit, empty (old KV entry, not copied)");
                 }
                 return sse(stored, "hit");
             }
@@ -206,15 +219,21 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
         Keep::Store { kv_ttl, mem_ttl, edge_ttl } => (kv_ttl, mem_ttl, edge_ttl),
     };
     let packed = pack(&text);
-    remember_packed(&key, packed.clone(), now, mem_ttl);
+    remember_packed(&key, packed.clone(), now, mem_ttl, generation);
     if let Some(ttl) = edge_ttl {
-        edge_put_later(ctx, edge_key, text.clone(), ttl);
+        edge_put_later(ctx, edge_key, text.clone(), ttl, generation);
     }
-    // A clean "no lyrics": only in the free caches, never in KV.
+    // A clean "no lyrics": only in this isolate's memory, never in the edge cache or KV.
     let Some(kv_ttl) = kv_ttl else {
-        console_log!("lyrics: miss, empty (free cache)");
+        console_log!("lyrics: miss, empty (memory cache)");
         return sse(text, "miss");
     };
+    // An `/invalidate` landed here while the API was asked: the answer may be the old one, so it
+    // isn't stored (the next request asks again).
+    if mem_generation() != generation {
+        console_log!("lyrics: miss, not stored (invalidated meanwhile)");
+        return sse(text, "miss");
+    }
     // A failed write only costs the next request another miss.
     match kv.put_bytes(&key, &packed)?.expiration_ttl(kv_ttl).execute().await {
         Ok(()) => console_log!("lyrics: miss, stored"),
@@ -228,8 +247,8 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
 enum Keep {
     /// Return it with `x-cache: bypass` and store nothing. The text is the fixed log line.
     Bypass(&'static str),
-    /// Return it with `x-cache: miss` and store it, for each TTL that is set: in KV (found
-    /// lyrics only), in this isolate's memory, and in the edge cache.
+    /// Return it with `x-cache: miss` and store it, for each TTL that is set: in KV and the edge
+    /// cache (found lyrics only), and in this isolate's memory.
     Store { kv_ttl: Option<u64>, mem_ttl: Option<u64>, edge_ttl: Option<u64> },
 }
 
@@ -238,9 +257,10 @@ enum Keep {
 /// `mem_max` is `MEM_TTL_SECS` and `edge_max` is `EDGE_TTL_SECS`.
 ///
 /// A clean "no lyrics" answer never goes to KV: every app caches it on its own for 3 days, so a
-/// KV write (the costliest KV operation) would save other users very little. It is kept in the
-/// free caches only (memory and edge), for at most `EMPTY_FREE_TTL_SECS`, so repeats of it
-/// don't reach the API; with both of those off it is not stored at all.
+/// KV write (the costliest KV operation) would save other users very little. Nor does it go to
+/// the edge cache, where `/invalidate` couldn't find it. It is kept in this isolate's memory only,
+/// for at most `EMPTY_MEM_TTL_SECS`, so repeats of it don't reach the API; with the memory cache
+/// off it is not stored at all.
 fn keep(text: &str, storable: bool, now: u64, kv_ttl: u64, mem_max: u64, edge_max: u64) -> Keep {
     if !stream_clean(text) || !storable {
         return Keep::Bypass("lyrics: bypass, not stored");
@@ -254,22 +274,22 @@ fn keep(text: &str, storable: bool, now: u64, kv_ttl: u64, mem_max: u64, edge_ma
     if stream_has_lyrics(text) {
         return Keep::Store { kv_ttl: Some(kv_ttl), mem_ttl, edge_ttl };
     }
-    if mem_ttl.is_none() && edge_ttl.is_none() {
+    if mem_ttl.is_none() {
         return Keep::Bypass("lyrics: miss, empty (not stored)");
     }
-    Keep::Store { kv_ttl: None, mem_ttl, edge_ttl }
+    Keep::Store { kv_ttl: None, mem_ttl, edge_ttl: None }
 }
 
 /// How long a free cache (memory or edge) may keep this answer, or `None` to not put it there:
 /// the cache is off (`max` 0), or KV couldn't keep it either (Unison, or Spicy lyrics with
 /// under 60 seconds left or no usable `fetchedAt`). Otherwise `max`, at most
-/// `EMPTY_FREE_TTL_SECS` for an answer without lyrics, and cut to what is left of Spicy lyrics'
-/// 30 days.
+/// `EMPTY_MEM_TTL_SECS` for an answer without lyrics (only the memory cache keeps those), and cut
+/// to what is left of Spicy lyrics' 30 days.
 fn free_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
     if max == 0 {
         return None;
     }
-    let max = if stream_has_lyrics(body) { max } else { max.min(EMPTY_FREE_TTL_SECS) };
+    let max = if stream_has_lyrics(body) { max } else { max.min(EMPTY_MEM_TTL_SECS) };
     store_ttl(body, now, max)
 }
 
@@ -310,17 +330,23 @@ fn parse_mem_ttl(value: Option<&str>) -> u64 {
     parse_ttl_setting(value, DEFAULT_MEM_TTL_SECS, MAX_MEM_TTL_SECS)
 }
 
-/// Keeps `text` in this isolate's memory for `ttl` seconds, when set and not 0.
-fn remember(key: &str, text: &str, now: u64, ttl: Option<u64>) {
+/// This isolate's invalidation generation (`MemCache::generation`).
+fn mem_generation() -> u64 {
+    MEM_CACHE.with(|mem| mem.borrow().generation)
+}
+
+/// Keeps `text` in this isolate's memory for `ttl` seconds, when set and not 0, unless an
+/// `/invalidate` ran here since `generation` was taken.
+fn remember(key: &str, text: &str, now: u64, ttl: Option<u64>, generation: u64) {
     if ttl.is_some_and(|t| t > 0) {
-        remember_packed(key, pack(text), now, ttl);
+        remember_packed(key, pack(text), now, ttl, generation);
     }
 }
 
 /// `remember` for an answer already packed.
-fn remember_packed(key: &str, packed: Vec<u8>, now: u64, ttl: Option<u64>) {
+fn remember_packed(key: &str, packed: Vec<u8>, now: u64, ttl: Option<u64>, generation: u64) {
     if let Some(ttl) = ttl.filter(|t| *t > 0) {
-        MEM_CACHE.with(|mem| mem.borrow_mut().put(key, packed, now.saturating_add(ttl)));
+        MEM_CACHE.with(|mem| mem.borrow_mut().put_if_generation(key, packed, now.saturating_add(ttl), generation));
     }
 }
 
@@ -331,8 +357,9 @@ fn key_video(key: &str) -> Option<&str> {
 
 /// One answer in an isolate's memory.
 struct MemEntry {
-    /// The stream as `pack` makes it (about a fifth of the text).
-    packed: Vec<u8>,
+    /// The stream as `pack` makes it (about a fifth of the text). A boxed slice has no spare
+    /// capacity, so the heap it holds is exactly the `len()` the cache counts.
+    packed: Box<[u8]>,
     /// Unix seconds; from then on it is gone.
     expires_at: u64,
     /// The use number of its last put or hit. A queue pair with another number is stale.
@@ -350,11 +377,15 @@ struct MemCache {
     bytes: usize,
     max_bytes: usize,
     uses: u64,
+    /// Goes up on every invalidation (`forget_videos`). A request takes it before its lookups and
+    /// only keeps what it found if it is unchanged (`put_if_generation`), so a lookup that
+    /// overlapped an `/invalidate` can't put the invalidated answer back.
+    generation: u64,
 }
 
 impl MemCache {
     fn new(max_bytes: usize) -> MemCache {
-        MemCache { entries: HashMap::new(), queue: VecDeque::new(), bytes: 0, max_bytes, uses: 0 }
+        MemCache { entries: HashMap::new(), queue: VecDeque::new(), bytes: 0, max_bytes, uses: 0, generation: 0 }
     }
 
     /// The packed answer under `key`, if it hasn't expired; an expired one is dropped. A hit
@@ -370,7 +401,7 @@ impl MemCache {
         let uses = self.uses;
         let entry = self.entries.get_mut(key)?;
         entry.used = uses;
-        let packed = entry.packed.clone();
+        let packed = entry.packed.to_vec();
         self.mark_used(uses, name);
         Some(packed)
     }
@@ -379,6 +410,8 @@ impl MemCache {
     /// the least recently used entries to make room. An entry bigger than the whole cache is
     /// not stored (and the old one under its key is dropped). Returns whether it was stored.
     fn put(&mut self, key: &str, packed: Vec<u8>, expires_at: u64) -> bool {
+        // Drops any spare capacity, so what is kept is exactly what is counted.
+        let packed = packed.into_boxed_slice();
         self.remove(key);
         let size = key.len() + packed.len();
         if size > self.max_bytes {
@@ -393,6 +426,12 @@ impl MemCache {
         true
     }
 
+    /// `put`, unless an invalidation ran since `generation` was taken. Returns whether it was
+    /// stored.
+    fn put_if_generation(&mut self, key: &str, packed: Vec<u8>, expires_at: u64, generation: u64) -> bool {
+        generation == self.generation && self.put(key, packed, expires_at)
+    }
+
     /// Drops the entry under `key`. Returns whether there was one.
     fn remove(&mut self, key: &str) -> bool {
         match self.entries.remove_entry(key) {
@@ -405,8 +444,10 @@ impl MemCache {
         }
     }
 
-    /// Drops every entry of these videos (keys `v1:{videoId}:...`). Returns their keys.
+    /// Drops every entry of these videos (keys `v1:{videoId}:...`) and starts a new generation,
+    /// so lookups already under way don't put them back. Returns their keys.
     fn forget_videos(&mut self, video_ids: &[String]) -> Vec<String> {
+        self.generation += 1;
         let ids: HashSet<&str> = video_ids.iter().map(String::as_str).collect();
         let (mut gone_keys, mut freed) = (Vec::new(), 0);
         self.entries.retain(|name, entry| {
@@ -458,8 +499,12 @@ fn edge_url(key: &str) -> String {
     format!("{EDGE_CACHE_ORIGIN}/{}", key.replace(':', "/"))
 }
 
-/// How long the edge cache may keep this answer (see `free_ttl`), at most a day.
+/// How long the edge cache may keep this answer (see `free_ttl`), at most a day. `None` for an
+/// answer without lyrics: it is never in KV, so `/invalidate` couldn't find its edge copy.
 fn edge_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
+    if !stream_has_lyrics(body) {
+        return None;
+    }
     free_ttl(body, now, max.min(MAX_EDGE_TTL_SECS))
 }
 
@@ -507,10 +552,15 @@ async fn edge_get(url: &str) -> Option<(String, Option<u64>)> {
     }
 }
 
-/// Puts an edge copy after the answer has gone out. Failures are only logged.
-fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64) {
+/// Puts an edge copy after the answer has gone out, unless an `/invalidate` ran in this isolate
+/// since `generation` was taken; if one runs while the put is under way, the copy is deleted
+/// again. Failures are only logged.
+fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64, generation: u64) {
     let expires_at = now_secs().saturating_add(ttl);
     ctx.wait_until(async move {
+        if mem_generation() != generation {
+            return;
+        }
         let Some(cache) = edge_cache() else { return };
         let copy = Response::ok(text).and_then(|mut resp| {
             resp.headers_mut().set("content-type", "text/event-stream")?;
@@ -519,11 +569,13 @@ fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64) {
             Ok(resp)
         });
         let stored = match copy {
-            Ok(copy) => cache.put(url, copy).await,
+            Ok(copy) => cache.put(url.as_str(), copy).await,
             Err(e) => Err(e),
         };
         if stored.is_err() {
             console_log!("lyrics: edge cache write failed, ignored");
+        } else if mem_generation() != generation && cache.delete(url.as_str(), false).await.is_err() {
+            console_log!("edge cache: an invalidated copy's delete failed, ignored");
         }
     });
 }
@@ -531,19 +583,21 @@ fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64) {
 /// Deletes edge copies after the answer has gone out, in this location only. Failures are
 /// only logged.
 fn edge_delete_later(ctx: &Context, urls: Vec<String>) {
-    if urls.is_empty() {
-        return;
+    if !urls.is_empty() {
+        ctx.wait_until(edge_delete(urls));
     }
-    ctx.wait_until(async move {
-        let Some(cache) = edge_cache() else { return };
-        let mut failed = 0;
-        for batch in urls.chunks(DELETE_CHUNK) {
-            failed += join_all(batch.iter().map(|url| cache.delete(url, false))).await.iter().filter(|r| r.is_err()).count();
-        }
-        if failed > 0 {
-            console_log!("edge cache: {failed} deletes failed, ignored");
-        }
-    });
+}
+
+/// Deletes edge copies, in this location only. Failures are only logged.
+async fn edge_delete(urls: Vec<String>) {
+    let Some(cache) = edge_cache() else { return };
+    let mut failed = 0;
+    for batch in urls.chunks(DELETE_CHUNK) {
+        failed += join_all(batch.iter().map(|url| cache.delete(url, false))).await.iter().filter(|r| r.is_err()).count();
+    }
+    if failed > 0 {
+        console_log!("edge cache: {failed} deletes failed, ignored");
+    }
 }
 
 /// The first two bytes of a gzip stream. A stored answer is text that starts with `event:` or
@@ -731,7 +785,7 @@ fn invalidate_error(message: &str, status: u16) -> Result<Response> {
 /// Our cache holds several entries per video (one per set of song details), so every key
 /// under the video's prefix is deleted. A failed or cut-short batch answers 502 with
 /// `{"success": false, "invalidated": <ids fully done>}`; resend the whole batch.
-async fn invalidate(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response> {
+async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
     let secret = env.secret("INVALIDATE_SECRET").map(|s| s.to_string()).unwrap_or_default();
     let sent = req.headers().get("authorization")?.unwrap_or_default();
     let sent = sent.strip_prefix("Bearer ").map_or("", str::trim);
@@ -750,23 +804,33 @@ async fn invalidate(req: &mut Request, env: &Env, ctx: &Context) -> Result<Respo
         return invalidate_error(&format!("videoIds must be an array of at most {MAX_INVALIDATE_IDS} ids"), 400);
     };
     let kv = env.kv("LYRICS")?;
+    // This isolate's memory copies of every entry of the videos. Each `forget_videos` also starts
+    // a new generation, so a request whose lookups overlap any step below doesn't keep what it
+    // found: first so nothing here serves them any more, again after the KV deletes, and last
+    // after the edge deletes, so a request that read an edge copy before it was gone can't put
+    // it back. Other isolates keep theirs until `MEM_TTL_SECS` runs out.
+    let mut forgotten = forget_videos(&ids);
     let (done, complete, deleted) = delete_variants(&kv, &ids).await;
     console_log!("invalidate: {done} of {} ids done", ids.len());
-    // This isolate's memory copies of every entry of the videos, after the KV deletes so a
-    // request refilling it meanwhile is cleared too. Other isolates keep theirs until
-    // `MEM_TTL_SECS` runs out.
-    let forgotten = MEM_CACHE.with(|mem| mem.borrow_mut().forget_videos(&ids));
+    forgotten.extend(forget_videos(&ids));
     console_log!("invalidate: {} memory copies dropped", forgotten.len());
-    // The edge copies of the same entries, in this location only: the edge cache has no
-    // worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS` runs out. The
-    // memory's keys count too: a "no lyrics" is never in KV, so only they name its edge copy.
+    // The edge copies of the same entries, in this location only, awaited before the answer: the
+    // edge cache has no worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS`
+    // runs out. Only found lyrics go there, and those are in KV, but the memory's keys are added
+    // in case the KV list hasn't caught up with a recent write.
     let edge_keys: HashSet<String> = deleted.into_iter().chain(forgotten).collect();
-    edge_delete_later(ctx, edge_keys.iter().map(|key| edge_url(key)).collect());
+    edge_delete(edge_keys.iter().map(|key| edge_url(key)).collect()).await;
+    forget_videos(&ids);
     if complete {
         Ok(Response::from_json(&serde_json::json!({ "success": true, "invalidated": ids.len() }))?)
     } else {
         Ok(Response::from_json(&serde_json::json!({ "success": false, "invalidated": done }))?.with_status(502))
     }
+}
+
+/// `MemCache::forget_videos` on this isolate's memory cache.
+fn forget_videos(ids: &[String]) -> Vec<String> {
+    MEM_CACHE.with(|mem| mem.borrow_mut().forget_videos(ids))
 }
 
 /// Deletes every cache entry of the given videos. Returns how many ids are fully done, whether
@@ -1364,23 +1428,24 @@ mod tests {
     }
 
     #[test]
-    fn empty_answers_go_to_the_free_caches_only() {
+    fn empty_answers_go_to_memory_only() {
         assert!(stream_clean(EMPTY) && !stream_has_lyrics(EMPTY));
-        // Never KV, and never past EMPTY_FREE_TTL_SECS in the free caches.
-        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: Some(1800) });
-        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, DAY, DAY), Keep::Store { kv_ttl: None, mem_ttl: Some(EMPTY_FREE_TTL_SECS), edge_ttl: Some(EMPTY_FREE_TTL_SECS) });
+        // Never KV or the edge, and never past EMPTY_MEM_TTL_SECS in memory.
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: None });
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, DAY, DAY), Keep::Store { kv_ttl: None, mem_ttl: Some(EMPTY_MEM_TTL_SECS), edge_ttl: None });
         assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 600, 0), Keep::Store { kv_ttl: None, mem_ttl: Some(600), edge_ttl: None });
-        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 0, 120), Keep::Store { kv_ttl: None, mem_ttl: None, edge_ttl: Some(120) });
-        // Both free caches off: stored nowhere.
+        // The memory cache off: stored nowhere, even with the edge cache on.
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 0, 120), Keep::Bypass("lyrics: miss, empty (not stored)"));
         assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 0, 0), Keep::Bypass("lyrics: miss, empty (not stored)"));
         let metadata_only = "event: metadata\ndata: {}\n\nevent: done\ndata: {}\n\n";
-        assert_eq!(keep(metadata_only, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: Some(1800) });
+        assert_eq!(keep(metadata_only, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: None });
         // Spicy named but without lyrics is empty too, not an expiry case.
         let spicy_empty = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":null,\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
-        assert_eq!(keep(spicy_empty, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: Some(1800) });
-        // An old empty KV entry, copied on a hit, isn't kept past EMPTY_FREE_TTL_SECS either.
-        assert_eq!(mem_ttl(EMPTY, NOW, DAY), Some(EMPTY_FREE_TTL_SECS));
-        assert_eq!(edge_ttl(EMPTY, NOW, DAY), Some(EMPTY_FREE_TTL_SECS));
+        assert_eq!(keep(spicy_empty, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: None });
+        assert_eq!(mem_ttl(EMPTY, NOW, DAY), Some(EMPTY_MEM_TTL_SECS));
+        // `/invalidate` couldn't find an empty edge copy, so there never is one.
+        assert_eq!(edge_ttl(EMPTY, NOW, DAY), None);
+        assert_eq!(edge_ttl(metadata_only, NOW, 3600), None);
         assert!(servable(EMPTY, NOW));
     }
 
@@ -1500,6 +1565,53 @@ mod tests {
         assert_eq!(mem.get(&k, NOW), Some(vec![2; 30]));
         mem.put(&k, vec![3; 500], NOW + 60);
         assert_eq!(mem.bytes, k.len() + 500);
+        check_accounting(&mem);
+    }
+
+    #[test]
+    fn mem_cache_keeps_no_spare_capacity() {
+        // Very compressible text packs far below the capacity `pack` starts its buffer with.
+        let text = "event: done\ndata: {}\n\n".repeat(20_000);
+        let packed = pack(&text);
+        assert!(packed.capacity() > packed.len(), "the case this guards against");
+        let len = packed.len();
+        let k = mem_key("abc", 1);
+        let mut mem = MemCache::new(k.len() + len);
+        assert!(mem.put(&k, packed, NOW + 60));
+        let entry = &mem.entries[k.as_str()];
+        // The heap the entry holds is exactly what is counted.
+        assert_eq!(std::mem::size_of_val(&*entry.packed), len);
+        assert_eq!(mem.bytes, k.len() + len);
+        assert_eq!(mem.bytes, mem.max_bytes);
+        check_accounting(&mem);
+        // A spare-capacity Vec from a caller is trimmed too.
+        let mut roomy = Vec::with_capacity(4096);
+        roomy.extend_from_slice(&[7; 10]);
+        assert!(mem.put(&k, roomy, NOW + 60));
+        assert_eq!(std::mem::size_of_val(&*mem.entries[k.as_str()].packed), 10);
+        assert_eq!(mem.get(&k, NOW), Some(vec![7; 10]));
+        check_accounting(&mem);
+    }
+
+    #[test]
+    fn a_put_from_before_an_invalidation_is_ignored() {
+        let mut mem = MemCache::new(MEM_CACHE_MAX_BYTES);
+        let k = mem_key("abc", 1);
+        // A request takes the generation, then an `/invalidate` for the video runs meanwhile.
+        let before = mem.generation;
+        assert!(mem.put_if_generation(&k, pack(LRCLIB), NOW + 60, before));
+        mem.forget_videos(&["abc".to_owned()]);
+        assert!(!mem.put_if_generation(&k, pack(LRCLIB), NOW + 60, before));
+        assert_eq!(mem.get(&k, NOW), None);
+        assert_eq!((mem.bytes, mem.entries.len()), (0, 0));
+        // Every invalidation starts a new one, even of other videos or of nothing cached.
+        let after = mem.generation;
+        assert_ne!(after, before);
+        mem.forget_videos(&["other".to_owned()]);
+        assert!(!mem.put_if_generation(&k, pack(LRCLIB), NOW + 60, after));
+        // A request that starts after the invalidation keeps what it found.
+        assert!(mem.put_if_generation(&k, pack(LRCLIB), NOW + 60, mem.generation));
+        assert!(mem.get(&k, NOW).is_some());
         check_accounting(&mem);
     }
 
@@ -1643,15 +1755,21 @@ mod tests {
     #[test]
     fn remember_uses_this_isolates_cache() {
         let k = mem_key("remember", 1);
-        remember(&k, EMPTY, NOW, Some(0));
-        remember(&k, EMPTY, NOW, None);
+        let generation = mem_generation();
+        remember(&k, EMPTY, NOW, Some(0), generation);
+        remember(&k, EMPTY, NOW, None, generation);
         assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW)), None);
-        remember(&k, EMPTY, NOW, Some(60));
+        remember(&k, EMPTY, NOW, Some(60), generation);
         let stored = MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW + 59));
         assert_eq!(stored.and_then(|p| unpack(&p)).as_deref(), Some(EMPTY));
         assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW + 60)), None);
-        remember_packed(&k, pack(LRCLIB), NOW, Some(60));
-        assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().forget_videos(&["remember".to_owned()])), [k]);
+        remember_packed(&k, pack(LRCLIB), NOW, Some(60), generation);
+        assert_eq!(forget_videos(&["remember".to_owned()]), std::slice::from_ref(&k));
+        // A request that started before that invalidation doesn't put it back.
+        assert_ne!(mem_generation(), generation);
+        remember_packed(&k, pack(LRCLIB), NOW, Some(60), generation);
+        remember(&k, LRCLIB, NOW, Some(60), generation);
+        assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW)), None);
     }
 
     #[test]

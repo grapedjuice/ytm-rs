@@ -30,8 +30,8 @@ only logs it and goes on, so on a plan that is too small the caching would silen
   - `edge-hit`: served from this Cloudflare location's edge cache. Neither KV nor the API is
     called. See "Edge cache" below.
   - `hit`: served from KV. The API isn't called.
-  - `miss`: fetched from the API and stored: found lyrics in KV and the free caches, a clean
-    "no lyrics" in the free caches only (see below).
+  - `miss`: fetched from the API and stored: found lyrics in KV, the memory cache and the edge
+    cache, a clean "no lyrics" in the memory cache only (see below).
   - `bypass`: fetched from the API (or failed trying) and **not** stored anywhere, so asking
     again reaches the API again. See below.
   - `limited`: an IP over the all-requests limit, or a miss from an IP over the miss limit. This is a 429 with `Retry-After`.
@@ -82,14 +82,17 @@ video.
 A clean answer with lyrics is kept in KV for `CACHE_TTL_SECS`. A clean answer with no lyrics at
 all (a provider event with empty `synced`, `plain` and `lyrics`, or none) **never goes to KV**:
 the app already keeps a "no lyrics" for 3 days on its own (`src/lyrics_cache.rs`), and a KV write
-is the costliest KV operation. It is kept only in the two free caches (memory and edge, below), for
-at most 30 minutes (`EMPTY_FREE_TTL_SECS`, and never longer than `MEM_TTL_SECS` or
-`EDGE_TTL_SECS`), so a burst of requests for the same song without lyrics reaches the API once. It
-is returned with `x-cache: miss` and logged as "miss, empty (free cache)". With both free caches
-off it is stored nowhere, returned with `x-cache: bypass` and logged as "miss, empty (not stored)".
-Empty answers stored in KV before this are still served until their 3 days run out; copies taken
-from them into the free caches also last at most 30 minutes. The Spicy and Unison rules below
-apply to every cache, empty answers included.
+is the costliest KV operation. It never goes to the edge cache either: it isn't in KV, so
+`/invalidate` couldn't find its edge copy. It is kept only in the memory cache (below), for at most
+30 minutes (`EMPTY_MEM_TTL_SECS`, and never longer than `MEM_TTL_SECS`), so a burst of requests for
+the same song without lyrics reaches the API once per isolate. It is returned with `x-cache: miss`
+and logged as "miss, empty (memory cache)". With `MEM_TTL_SECS=0` it is stored nowhere, returned
+with `x-cache: bypass` and logged as "miss, empty (not stored)".
+Empty answers stored in KV by older builds are still served, as `x-cache: hit` (logged as "hit,
+empty (old KV entry, not copied)"), until their own 3-day KV TTL runs out, and are never copied
+into the memory or edge cache, so they can't outlive it. A "no lyrics" edge copy left by an older
+build is dropped on a read, not served. The Spicy and Unison rules below apply to every cache,
+empty answers included.
 
 **Spicy lyrics expire at `fetchedAt` + 30 days.** Spicy Lyrics' terms don't allow keeping its
 lyrics longer than that. The API's `spicy` provider event carries `results.fetchedAt`, the Unix
@@ -136,14 +139,16 @@ its own copy, starting empty.
 - A request looks there first. An entry is served (`x-cache: mem-hit`) only if it hasn't expired
   and passes the same check as a KV hit (Spicy lyrics within `fetchedAt` + 30 days, no Unison);
   otherwise it is dropped and the request goes on to the edge cache.
-- After an edge hit, a KV hit, or a miss that was stored, the answer is kept there for
+- After an edge hit, a KV hit with lyrics, or a miss that was stored, the answer is kept there for
   `MEM_TTL_SECS` (default 1800, at most 86400), cut to what is left of any Spicy lyrics' 30 days,
-  and for a "no lyrics" to at most 30 minutes. A copy taken from the edge cache never outlives the
-  edge copy (it carries its expiry in an `x-lyrics-expires-at` header). Answers KV wouldn't keep
-  (Unison, undatable or nearly expired Spicy) never go there.
-- Entries are kept gzipped like in KV, and the whole cache holds at most 16 MiB of keys and
-  answers per isolate (isolates have 128 MiB). Past that, the least recently used entries are
-  dropped. `MEM_TTL_SECS=0` turns it off.
+  and for a "no lyrics" from the API to at most 30 minutes. A copy taken from the edge cache never
+  outlives the edge copy (it carries its expiry in an `x-lyrics-expires-at` header). Answers KV
+  wouldn't keep (Unison, undatable or nearly expired Spicy) never go there.
+- A request that was still looking things up when an `/invalidate` ran in the same isolate doesn't
+  keep what it found (in memory, the edge cache or KV), since it may be the invalidated answer.
+- Entries are kept gzipped like in KV, with no spare buffer room, and the whole cache holds at most
+  16 MiB of keys and answers per isolate (isolates have 128 MiB). Past that, the least recently
+  used entries are dropped. `MEM_TTL_SECS=0` turns it off.
 
 ### Edge cache
 
@@ -155,11 +160,11 @@ never resolves, so it can't clash with a real site).
 - A request looks there after a memory miss. A copy is served (`x-cache: edge-hit`) only if it passes the same
   check as a KV hit (Spicy lyrics within `fetchedAt` + 30 days, no Unison); otherwise it is
   deleted and the request goes on to KV. An edge hit costs no KV read.
-- After a KV hit, or a miss that was stored, the answer is copied into the edge cache in
+- After a KV hit or a stored miss with lyrics, the answer is copied into the edge cache in
   the background, once the answer has gone out. The copy lives `EDGE_TTL_SECS` (default 3600,
-  at most 86400), cut to what is left of any Spicy lyrics' 30 days, and for a "no lyrics" to at
-  most 30 minutes. Answers KV wouldn't keep (Unison, undatable or nearly expired Spicy) never go
-  there.
+  at most 86400), cut to what is left of any Spicy lyrics' 30 days. A "no lyrics" never goes there
+  (see "What is cached"), and neither do answers KV wouldn't keep (Unison, undatable or nearly
+  expired Spicy).
 - The edge cache fails open: if it is missing, errors or doesn't store anything, the request
   goes on to KV as before. `EDGE_TTL_SECS=0` turns it off.
 - The body served from the edge is the same text as from KV, with the same headers.
@@ -220,11 +225,12 @@ Content-Type: application/json
 - Every entry of a video is deleted: for each id the worker lists the KV keys with the prefix
   `v1:{videoId}:` (following the list cursor to the end) and deletes them, 50 at a time. Every
   memory entry of the videos (keys starting `v1:{videoId}:`, "no lyrics" answers that never were
-  in KV included) is dropped too, but only in the isolate the call landed on. After the answer,
-  the edge copies of all those keys are deleted, but only in the location the call landed on.
-  A "no lyrics" edge copy whose key this isolate doesn't hold in memory isn't found (it was never
-  in KV), so it lasts until it expires, at most 30 minutes (see "Consistency"). These deletes
-  don't count against the KV budget below and never change the answer.
+  in KV included) is dropped too, but only in the isolate the call landed on. Before the answer,
+  the edge copies of all those keys are deleted, but only in the location the call landed on;
+  only found lyrics are ever in the edge cache, and those are in KV, so every one there is found.
+  The memory is cleared again after the KV and the edge deletes, and requests that were already
+  under way in this isolate don't store what they found, so they can't put an invalidated answer
+  back. The edge deletes don't count against the KV budget below and never change the answer.
 - If a list or delete fails, or the call runs out of KV operations (below), the answer is 502
   `{"success": false, "invalidated": <ids fully done>}`. Resend the whole batch: deletes are
   idempotent, and ids already done cost only one list call, so a retry gets further.
@@ -274,8 +280,8 @@ Variables (in `wrangler.jsonc`):
 | `EDGE_TTL_SECS` | `3600` (1 hour) | How long each location's edge cache keeps a copy of found lyrics, at most `86400`. `0` turns the edge cache off. It is also how long other locations may still serve an invalidated answer. |
 
 KV refuses a TTL under 60 seconds, so a smaller `CACHE_TTL_SECS` is raised to 60. A confirmed "no
-lyrics" is never stored in KV (`EMPTY_TTL_SECS` is gone); the free caches keep it for at most 30
-minutes.
+lyrics" is never stored in KV (`EMPTY_TTL_SECS` is gone) or the edge cache; the memory cache keeps
+it for at most 30 minutes.
 
 Secrets:
 
@@ -320,8 +326,8 @@ Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers
 ## Develop and test
 
 Unit tests cover the pure logic (cache key and the canonical details, video ids, clean and empty
-streams, which answers may be stored and that empty ones never reach KV, packing and unpacking, Spicy expiry, Unison, the
-memory cache (hits, expiry, byte accounting, least-recently-used eviction, per-video invalidation), the edge cache's URLs and
+streams, which answers may be stored and that empty ones reach neither KV nor the edge cache, packing and unpacking, Spicy expiry, Unison, the
+memory cache (hits, expiry, byte accounting with no spare capacity, least-recently-used eviction, per-video invalidation, and that a fill begun before an invalidation is ignored), the edge cache's URLs and
 lifetimes, the upstream User-Agent, the status mapping, the invalidate body, form re-encoding) and run
 natively. The edge cache and KV calls themselves only run in the Workers runtime, so try those with `wrangler dev` below:
 

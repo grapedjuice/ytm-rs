@@ -249,12 +249,15 @@ enum Fit {
 /// for more. `None` is no match.
 fn fuzzy_score(query: &str, text: &str) -> Option<(Fit, i32)> {
     let text: Vec<char> = folded(text).chars().collect();
-    folded(query).split_whitespace().try_fold((Fit::Close, 0), |(fit, sum), word| {
-        let word: Vec<char> = word.chars().collect();
-        let score = word_score(&word, &text);
+    let words: Vec<Vec<char>> = folded(query).split_whitespace().map(|w| w.chars().collect()).collect();
+    words.iter().enumerate().try_fold((Fit::Close, 0), |(fit, sum), (i, word)| {
+        // A word typed again is there again: "next next" isn't Next song.
+        let again = words[..i].iter().filter(|w| *w == word).count();
+        let close = again < occurrences(&text, word) || again == 0 && initials(word, &text);
+        let score = word_score(word, &text);
         let (this, score) = match score {
-            Some(score) if contains(&text, &word) || initials(&word, &text) => (Fit::Close, score),
-            _ => match typo_score(&word, &text) {
+            Some(score) if close => (Fit::Close, score),
+            _ => match typo_score(word, &text) {
                 Some(typo) => (Fit::Typo, typo),
                 None => (Fit::Spread, score?),
             },
@@ -263,8 +266,8 @@ fn fuzzy_score(query: &str, text: &str) -> Option<(Fit, i32)> {
     })
 }
 
-fn contains(text: &[char], word: &[char]) -> bool {
-    text.windows(word.len()).any(|w| w == word)
+fn occurrences(text: &[char], word: &[char]) -> usize {
+    text.windows(word.len()).filter(|w| *w == word).count()
 }
 
 /// Whether `word` is the first letters of words in `text`, in order: "np" for "Now playing".
@@ -792,6 +795,7 @@ mod tests {
         assert_eq!(first_two("qeueu")[0], "Search for “qeueu”", "two swaps is no match");
         assert_eq!(first_two("shwo")[0], "Show queue");
         assert_eq!(first_two("nexz"), ["Search for “nexz”"]);
+        assert_eq!(first_two("next next"), ["Search for “next next”", "Next song"], "one Next for two");
         // Letters spread out are as likely a song's name: "Muse", not Music videos.
         assert_eq!(first_two("muse"), ["Search for “muse”", "Music videos"]);
     }

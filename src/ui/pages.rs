@@ -3885,7 +3885,7 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
                 app.mini.set_pinned(ui.ctx(), on);
             }
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         ui.add_enabled_ui(app.mini.pinned, |ui| {
             divider(ui);
             setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {

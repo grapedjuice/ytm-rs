@@ -112,6 +112,27 @@ fn set_level(ctx: &egui::Context, on_top: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
 }
 
+#[cfg(windows)]
+const TOOL_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW.0 as i32;
+#[cfg(windows)]
+const APP_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_APPWINDOW.0 as i32;
+
+/// The extended style to set for the mini player to be on every desktop (`on`) or back on
+/// its own, given the window's `current` one; `None` when it already is. `saved` keeps the
+/// window's own taskbar bits meanwhile.
+#[cfg(windows)]
+fn spaces_ex_style(on: bool, current: i32, saved: &mut Option<i32>) -> Option<i32> {
+    let tool = current & TOOL_WINDOW != 0;
+    if on {
+        saved.get_or_insert(current & (APP_WINDOW | TOOL_WINDOW));
+        (!tool).then_some((current & !APP_WINDOW) | TOOL_WINDOW)
+    } else {
+        let own = saved.take()?;
+        // A style winit set again since is the window's own already.
+        tool.then_some((current & !(APP_WINDOW | TOOL_WINDOW)) | own)
+    }
+}
+
 /// Keeps picture in picture in the video's shape while it's resized (Windows; elsewhere it
 /// takes the shape once the resize is over), and a kept-on-top mini player on top.
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -496,11 +517,14 @@ pub struct Mini {
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
-    #[cfg(target_os = "macos")]
+    /// A pinned mini player is on every desktop (macOS Space).
+    #[cfg(any(target_os = "macos", windows))]
     pub all_spaces: bool,
     /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
     #[cfg(target_os = "macos")]
     full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
+    /// The window's own taskbar style bits, saved while the pinned mini player is a tool
+    /// window, which Windows shows on every desktop.
     #[cfg(windows)]
     full_ex_style: Option<i32>,
     /// The card's lyrics button is on: its body is the lyrics.
@@ -613,7 +637,7 @@ impl Mini {
             full_spaces: None,
             #[cfg(windows)]
             full_ex_style: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
@@ -799,7 +823,7 @@ impl Mini {
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
@@ -1003,19 +1027,21 @@ impl Mini {
         }
     }
 
+    /// While "Show on all desktops" is on, a pinned mini player is a tool window: Windows
+    /// keeps one on every desktop, without a taskbar button.
     #[cfg(windows)]
-    pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
+    pub(super) fn sync_spaces(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
         use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
         use windows::Win32::UI::WindowsAndMessaging::{
             GWL_EXSTYLE, GetWindowLongW, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE,
             SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
             SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, ShowWindow,
-            WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
         };
 
-        let all_spaces = self.on && self.switch.is_none() && self.pinned;
-        if all_spaces == self.full_ex_style.is_some() {
+        let entering = self.on && self.switch.is_none() && self.pinned && self.all_spaces;
+        if !entering && self.full_ex_style.is_none() {
             return;
         }
         let Ok(handle) = frame.window_handle() else { return };
@@ -1026,16 +1052,24 @@ impl Mini {
             if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
                 return;
             }
+            // The style the window has now, not the one set last: winit sets all of it again
+            // when it changes the window (shown from the tray, kept on top or not).
+            let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if entering && current & TOOL_WINDOW == 0 {
+                // A window on another desktop is hidden by the shell (it turned into the mini
+                // player as the desktops switched). Made a tool window then, the shell never
+                // shows it again: wait until it's on the desktop in view.
+                let mut cloaked = 0u32;
+                // SAFETY: the app's own window; the attribute is a u32, the size passed.
+                let read = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4);
+                if read.is_ok() && cloaked != 0 {
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                    return;
+                }
+            }
+            let Some(next) = spaces_ex_style(entering, current, &mut self.full_ex_style) else { return };
 
-            let entering = self.full_ex_style.is_none();
-            let next = if let Some(saved) = self.full_ex_style.take() {
-                saved
-            } else {
-                let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
-                self.full_ex_style = Some(current);
-                (current & !(WS_EX_APPWINDOW.0 as i32)) | (WS_EX_TOOLWINDOW.0 as i32)
-            };
-
+            // The taskbar and desktops take in the new style when the window is shown again.
             let _ = ShowWindow(hwnd, SW_HIDE);
             SetWindowLongW(hwnd, GWL_EXSTYLE, next);
             if entering {
@@ -2980,7 +3014,7 @@ mod tests {
         // background starts slightly blurred and mostly visible.
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         {
             assert!(m.all_spaces);
             assert!(!Mini::load(|k| (k == "mini_all_spaces").then(|| "0".to_owned())).all_spaces);
@@ -3003,6 +3037,27 @@ mod tests {
         });
         assert!(m.lyrics_autohide && m.cover_bg && m.pill_extended);
         assert_eq!((m.cover_blur, m.cover_opacity, m.pill_opacity), (6.0, 45.0, 60.0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_every_desktop_the_window_stays_a_tool_window_until_turned_back() {
+        const TOPMOST: i32 = 0x8;
+        let own = APP_WINDOW | TOPMOST;
+        let tool = TOOL_WINDOW | TOPMOST;
+        let mut saved = None;
+        assert_eq!(spaces_ex_style(true, own, &mut saved), Some(tool));
+        assert_eq!(spaces_ex_style(true, tool, &mut saved), None);
+        // winit set its own style again (shown from the tray): it's a tool window again,
+        // and the bits kept are still the window's own.
+        assert_eq!(spaces_ex_style(true, own, &mut saved), Some(tool));
+        assert_eq!(saved, Some(APP_WINDOW));
+        assert_eq!(spaces_ex_style(false, tool, &mut saved), Some(own));
+        assert_eq!((saved, spaces_ex_style(false, own, &mut saved)), (None, None));
+        // Turned off after winit already set its own style: nothing to put back.
+        spaces_ex_style(true, own, &mut saved);
+        assert_eq!(spaces_ex_style(false, own, &mut saved), None);
+        assert_eq!(saved, None);
     }
 
     #[test]

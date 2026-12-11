@@ -1430,6 +1430,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     }
                     // Only your own playlists can be edited or deleted (mixes and others' playlists can't).
                     let own = app.logged_in && !auto && !is_album && c.owned;
+                    // In the sidebar (a playlist in the library), or left out of it.
+                    let in_sidebar = !is_album && app.library.as_ref().is_some_and(|l| l.playlists.iter().any(|card| card.target == target));
+                    let hidden = in_sidebar.then(|| app.hidden.iter().any(|h| h == id));
                     let more = widgets::more_pill(ui, crate::tr!("ui-more-options"));
                     widgets::menu_popup(&more).show(|ui| {
                         widgets::menu_body(ui, 190.0);
@@ -1453,6 +1456,11 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                             && widgets::menu_action(ui, Some(if kept { icon::CHECK } else { icon::DOWNLOAD }), crate::tr!("ui-keep-downloaded"))
                         {
                             acts.push(Action::KeepDownloaded(id.to_owned(), !kept));
+                        }
+                        if let Some(hidden) = hidden
+                            && widgets::menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") })
+                        {
+                            acts.push(Action::HideInSidebar(id.to_owned(), !hidden));
                         }
                         if own {
                             if widgets::menu_action(ui, Some(icon::SETTINGS), crate::tr!("ui-edit")) { acts.push(Action::EditPlaylist); }
@@ -1791,13 +1799,16 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
         }
         return;
     }
-    // `pinned`: on Library › Playlists, where playlists are pinned.
-    let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], pinned: Option<&[String]>, acts: &mut Vec<Action>| {
+    // `side`: the pinned and the hidden, on Library › Playlists, where playlists are pinned or hidden.
+    let grid = |ui: &mut Ui, cards: &[Card], order: &[usize], side: Option<(&[String], &[String])>, acts: &mut Vec<Action>| {
         let g = arrive::group(ui, "library-grid");
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
             for (k, &i) in order.iter().enumerate() {
-                let pin = pinned.map(|p| matches!(&cards[i].target, Target::Playlist(id) if p.contains(id)));
+                let pin = side.map(|(pinned, hidden)| {
+                    let has = |list: &[String]| matches!(&cards[i].target, Target::Playlist(id) if list.contains(id));
+                    widgets::Side { pinned: has(pinned), hidden: has(hidden) }
+                });
                 arrive::item(ui, g, k, 16.0, |ui| card(ui, &cards[i], CARD, false, pin, acts));
             }
         });
@@ -1820,8 +1831,12 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 if pill(ui, crate::tr!("nav-upload-music"), Some(icon::UPLOAD), true).clicked() {
                     app.pick_uploads(ui.ctx());
                 }
-                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) && pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                if app.uploads.as_ref().is_some_and(|u| !u.is_empty()) {
+                    if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
+                        app.actions.push(Action::Shuffle(app.uploads.clone().unwrap_or_default()));
+                    }
+                    // Picked songs download together from the selection bar.
+                    select_pill(ui, &mut app.selection, &app.page);
                 }
                 if let Some(up) = &app.uploads {
                     find_box_right(ui, &mut app.find, &mut app.selection, &app.page, up);
@@ -1952,9 +1967,19 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 }
             });
             ui.add_space(14.0);
-            let pinned = (tab == LibTab::Playlists).then_some(app.pinned.as_slice());
-            let order = super::collections::pinned_first(pinned.unwrap_or_default(), cards, app.find.cards(page, cards));
-            grid(ui, cards, &order, pinned, &mut app.actions);
+            // A part that didn't load is empty only for now, so it gets no message.
+            let failed = match tab {
+                LibTab::Albums => lib.albums_failed,
+                LibTab::Artists => lib.artists_failed,
+                _ => false,
+            };
+            if tab != LibTab::Playlists && cards.is_empty() && !failed {
+                ui.add_space(20.0);
+                ui.label(RichText::new(crate::tr!("nav-empty")).color(theme::text_dim()));
+            }
+            let side = (tab == LibTab::Playlists).then_some((app.pinned.as_slice(), app.hidden.as_slice()));
+            let order = super::collections::pinned_first(side.map_or(&[][..], |s| s.0), cards, app.find.cards(page, cards));
+            grid(ui, cards, &order, side, &mut app.actions);
         }
     }
 }
@@ -2973,6 +2998,15 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-kept-cleanup"), Some(tr!("settings-kept-cleanup-desc")), |ui| {
+            let mut on = crate::downloads::cleanup();
+            if toggle(ui, &mut on, tr!("settings-kept-cleanup")).changed() {
+                crate::downloads::set_cleanup(on);
+                // Off: what kept playlists downloaded is the listener's from now on.
+                app.relist_kept();
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-folder-per-list"), Some(tr!("settings-folder-per-list-desc")), |ui| {
             let mut on = crate::downloads::per_list();
             if toggle(ui, &mut on, tr!("settings-folder-per-list")).changed() {
@@ -3715,6 +3749,14 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
+        setting_row(ui, tr!("settings-media-controls"), Some(tr!("settings-media-controls-desc")), |ui| {
+            if toggle(ui, &mut app.media_controls, tr!("settings-media-controls")).changed()
+                && let Some(m) = &mut app.media
+            {
+                m.set_enabled(app.media_controls);
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
             // What shows: a theme that starts as a rail turns the setting around.
             let mut collapsed = super::shell::is_rail(app);
@@ -3772,6 +3814,15 @@ fn settings_advanced(app: &mut App, ui: &mut Ui) {
                 }
             });
         }
+        divider(ui);
+        setting_row(ui, tr!("settings-settings-file"), Some(tr!("settings-settings-file-desc")), |ui| {
+            if pill(ui, tr!("settings-import-settings"), None, false).clicked() {
+                app.pick_settings_import(ui.ctx());
+            }
+            if pill(ui, tr!("settings-export-settings"), None, false).clicked() {
+                app.pick_settings_export(ui.ctx());
+            }
+        });
     });
 }
 
@@ -3833,6 +3884,13 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {
                 app.mini.set_pinned(ui.ctx(), on);
             }
+        });
+        #[cfg(target_os = "macos")]
+        ui.add_enabled_ui(app.mini.pinned, |ui| {
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {
+                toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-mini-swipe"), Some(tr!("settings-mini-swipe-desc")), |ui| {
@@ -4112,6 +4170,8 @@ fn settings_shortcuts(ui: &mut Ui) {
             (tr!("settings-zoom-in-out"), &[tr!("settings-ctrl"), "+ / −"]),
             (tr!("settings-shortcut-zoom-reset"), &[tr!("settings-ctrl"), "0"]),
             (tr!("settings-shortcut-leave"), &[tr!("settings-esc")]),
+            (tr!("settings-shortcut-undo"), &[tr!("settings-ctrl"), "Z"]),
+            (tr!("settings-shortcut-quit"), &[tr!("settings-ctrl"), "Q"]),
         ];
         for (i, (what, combo)) in keys.iter().enumerate() {
             if !filter_show(ui, &format!("{what} {}", combo.join(" "))) {
@@ -4589,7 +4649,8 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
         center + vec2(t.cos(), t.sin()) * radius
     });
     ui.painter().add(egui::Shape::line(points.collect(), egui::Stroke::new(1.5, color)));
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    // Fifteen updates per second keep the spinner legible without extra layout work.
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
 }
 
 /// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the

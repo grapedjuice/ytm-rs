@@ -1118,6 +1118,10 @@ static FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// a frame laid out before egui swaps fonts in never names a missing family.
 static CHOICE: std::sync::RwLock<Option<Chosen>> = std::sync::RwLock::new(None);
 
+/// The listener's lyrics font (Settings › Lyrics), for the lines themselves, over the
+/// font above. Empty: that one, or the theme's.
+static LYRIC_FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
 /// Other installed fonts the theme names (its lyrics, romanization, translation), through
 /// the same always-there families as the one above, "extra0-<weight>" and on.
 static EXTRAS: std::sync::RwLock<Vec<Chosen>> = std::sync::RwLock::new(Vec::new());
@@ -1162,6 +1166,16 @@ pub fn font_choice() -> String {
     FONT_CHOICE.read().unwrap().clone()
 }
 
+pub fn set_lyric_font_choice(name: &str) {
+    *LYRIC_FONT_CHOICE.write().unwrap() = name.to_owned();
+    // A bundled face installs nothing new, yet the lyrics laid out in the old one must go.
+    FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn lyric_font_choice() -> String {
+    LYRIC_FONT_CHOICE.read().unwrap().clone()
+}
+
 /// Whether the listener's font is `name`, without copying it.
 pub fn font_choice_is(name: &str) -> bool {
     *FONT_CHOICE.read().unwrap() == name
@@ -1176,11 +1190,14 @@ pub fn effective_font(theme_font: &str) -> String {
 /// The family key for a font name: a bundled face, "choice" for the installed font the
 /// listener picked (once loaded), else Inter.
 fn font_key(name: &str) -> &'static str {
-    let name = effective_font(name);
-    if let Some(k) = lyric_key(&name) {
+    key_of(&effective_font(name))
+}
+
+fn key_of(name: &str) -> &'static str {
+    if let Some(k) = lyric_key(name) {
         return k;
     }
-    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(&name);
+    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(name);
     if CHOICE.read().unwrap().as_ref().is_some_and(named) {
         return "choice";
     }
@@ -1209,7 +1226,18 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// Inter has them (Vietnamese, Greek or Cyrillic in DM Sans, Figtree, …), the whole
 /// text is set in Inter rather than mixing two typefaces letter by letter.
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
-    let key = font_key(name);
+    font_for_text(font_key(name), weight, size, text)
+}
+
+/// `lyric_font_for` for the lyric lines themselves, in the listener's lyrics font if
+/// they picked one. Romanization and translation keep `lyric_font_for`.
+pub fn lyric_line_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let lyric = LYRIC_FONT_CHOICE.read().unwrap();
+    let key = if lyric.is_empty() { font_key(name) } else { key_of(&lyric) };
+    font_for_text(key, weight, size, text)
+}
+
+fn font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
     let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
     family(key, weight, size)
 }
@@ -1240,6 +1268,8 @@ fn lacks_letters(key: &str, text: &str) -> bool {
 /// A font family installed on this PC, for the font setting.
 pub struct SysFamily {
     pub name: String,
+    /// Whether it has Latin letters. One without (a Bengali font) suits the lyrics only.
+    pub latin: bool,
     faces: Vec<SysFace>,
 }
 
@@ -1304,8 +1334,8 @@ fn font_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// Every upright, normal-width face of a text font (one that maps Latin letters), by
-/// family. Only names and attributes are read; nothing stays mapped.
+/// Every upright, normal-width face of a text font, by family. Only names and
+/// attributes are read; nothing stays mapped.
 fn scan_fonts() -> Vec<SysFamily> {
     use skrifa::{MetadataProvider, attribute::Style, string::StringId};
     let mut files = Vec::new();
@@ -1331,9 +1361,10 @@ fn scan_fonts() -> Vec<SysFamily> {
         for (index, font) in fonts.fonts().enumerate() {
             let Ok(font) = font else { continue };
             let cmap = font.charmap();
-            if cmap.is_symbol() || cmap.map('a').is_none() || cmap.map('Z').is_none() {
+            if cmap.is_symbol() {
                 continue;
             }
+            let latin = cmap.map('a').is_some() && cmap.map('Z').is_some();
             let attrs = font.attributes();
             if attrs.style != Style::Normal || (attrs.stretch.ratio() - 1.0).abs() > 0.01 {
                 continue;
@@ -1347,7 +1378,9 @@ fn scan_fonts() -> Vec<SysFamily> {
             let wght = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght")).map(|a| (a.min_value(), a.max_value()));
             let opsz = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"opsz")).map(|a| (a.min_value(), a.max_value()));
             let face = SysFace { path: path.clone(), index: index as u32, weight: attrs.weight.value(), wght, opsz };
-            families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, faces: Vec::new() }).faces.push(face);
+            let family = families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, latin, faces: Vec::new() });
+            family.latin |= latin;
+            family.faces.push(face);
         }
     }
     families.into_values().collect()
@@ -1393,6 +1426,10 @@ fn load_choice(ui_font: &str, others: &[&str]) {
         if wanted(&n) && !n.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&n)) {
             extras.push(n);
         }
+    }
+    let lyric = lyric_font_choice();
+    if wanted(&lyric) && !lyric.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&lyric)) {
+        extras.insert(0, lyric);
     }
     extras.truncate(EXTRA_KEYS.len());
     let name = wanted(&ui_name).then_some(ui_name);
@@ -1977,12 +2014,12 @@ mod tests {
 
     #[test]
     fn extra_bold_takes_the_nearest_face_to_800() {
-        let family = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
+        let family = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
         assert_eq!(closest_face(&family, 800.0).unwrap().weight, 800.0);
-        let lighter = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0)] };
+        let lighter = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0)] };
         assert_eq!(closest_face(&lighter, 800.0).unwrap().weight, 700.0);
         // A variable font that reaches it is as close as it gets.
-        let variable = SysFamily { name: "Test".into(), faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
+        let variable = SysFamily { name: "Test".into(), latin: true, faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
         assert_eq!(closest_face(&variable, 800.0).unwrap().wght, Some((100.0, 900.0)));
     }
 

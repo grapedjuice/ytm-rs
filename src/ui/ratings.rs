@@ -10,6 +10,7 @@ use crate::model::Track;
 use crate::theme;
 use crate::ytm::SongRating;
 
+use super::lists::LIKED_MUSIC;
 use super::{Action, App, widgets};
 
 const MAX_READS: usize = 3;
@@ -320,12 +321,14 @@ impl Ratings {
         }
     }
 
-    /// Whether `id` should show as liked: a known rating overrides the Liked Music cache,
-    /// which may not have finished loading or may list a different upload for the song.
+    /// Whether `id` should show as liked. A rating changed here, or a like or dislike read
+    /// back, overrides the Liked Music cache, which may not have finished loading. A read
+    /// with no rating doesn't: Liked Music lists a liked music video under its song
+    /// version, which itself reads as unrated.
     pub fn is_liked(&self, id: &str, liked: &HashSet<String>) -> bool {
-        match self.get(id) {
-            Some(rating) => rating == SongRating::Like,
-            None => liked.contains(id),
+        match self.entries.get(id) {
+            Some(Entry::Confirmed(rating) | Entry::Ready(Some(rating @ (SongRating::Like | SongRating::Dislike)))) => *rating == SongRating::Like,
+            _ => liked.contains(id),
         }
     }
 
@@ -475,23 +478,18 @@ impl App {
                 }
             }
         }
-        if let Some((id, _)) = &self.ratings.playing {
-            wanted.push(id.clone());
-        }
-        let has_listed = listed.is_some();
-        if let Some(id) = listed {
-            wanted.push(id);
-        }
+        let liked_whole = self.lists.get(LIKED_MUSIC).is_some_and(|o| o.complete);
+        let playing = self.ratings.playing.as_ref().map(|(id, _)| id.as_str());
+        let always = player_reads(&mut wanted, playing, listed.as_deref(), settings.player_button || self.remote_enabled, &self.liked, liked_whole);
         if enabled {
             wanted.extend(visible);
         }
         // A liked song can't also be disliked: its rating is known without asking, which
-        // spares a request for every row of Liked Music. What's playing is always asked.
-        let playing_count = usize::from(self.ratings.playing.is_some()) + usize::from(has_listed);
+        // spares a request for every row of Liked Music.
         let fetch: Vec<String> = wanted
             .iter()
             .enumerate()
-            .filter(|(i, id)| *i < playing_count || !self.liked.contains(*id))
+            .filter(|(i, id)| *i < always || !self.liked.contains(*id))
             .map(|(_, id)| id.clone())
             .collect();
         self.ratings.sync(&self.backend, ctx, now, &fetch);
@@ -506,6 +504,25 @@ impl App {
             visible: Vec::new(),
         }));
     }
+}
+
+/// The player's songs whose ratings are wanted, put first in `wanted`; returns how many of
+/// them are asked even when liked. What's playing always is, for the dislike button or a
+/// remote. Otherwise only a heart that Liked Music can't tell is asked for: a song not in
+/// it while not all of it is here, as when one resumes before it loads (#933).
+fn player_reads(wanted: &mut Vec<String>, playing: Option<&str>, listed: Option<&str>, button: bool, liked: &HashSet<String>, liked_whole: bool) -> usize {
+    let unknown = |id: &str| !liked_whole && !liked.contains(id);
+    let mut always = 0;
+    if let Some(id) = playing
+        && (button || unknown(id))
+    {
+        wanted.push(id.to_owned());
+        always = usize::from(button);
+    }
+    if let Some(id) = listed.filter(|id| unknown(id)) {
+        wanted.push(id.to_owned());
+    }
+    always
 }
 
 #[cfg(test)]
@@ -656,6 +673,54 @@ mod tests {
         assert!(!ratings.is_liked("cached", &liked));
         ratings.confirm("cached", SongRating::Dislike);
         assert!(!ratings.is_liked("cached", &liked));
+    }
+
+    #[test]
+    fn a_liked_video_read_as_unrated_stays_liked_through_its_song_version() {
+        // Liked Music lists a liked music video under its song version (stands_for), and the
+        // video's own read comes back unrated.
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["video".to_owned()]);
+        for read in [Some(SongRating::Indifferent), None] {
+            ratings.entries.insert("video".into(), Entry::Reading { round: 1, retry_on_failure: false });
+            ratings.finish("video".into(), 1, read, 0.0);
+            assert!(ratings.is_liked("video", &liked));
+        }
+        ratings.entries.insert("video".into(), Entry::Reading { round: 2, retry_on_failure: false });
+        ratings.finish("video".into(), 2, Some(SongRating::Dislike), 0.0);
+        assert!(!ratings.is_liked("video", &liked));
+    }
+
+    #[test]
+    fn a_failed_dislike_shows_what_it_was_again() {
+        // Disliking confirms at once; failing, the rating is read again and Liked Music shows
+        // meanwhile.
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["song".to_owned()]);
+        ratings.confirm("song", SongRating::Dislike);
+        assert!(!ratings.is_liked("song", &liked));
+        ratings.invalidate("song");
+        assert_eq!(ratings.get("song"), None);
+        assert!(ratings.is_liked("song", &liked));
+    }
+
+    #[test]
+    fn the_player_asks_for_a_heart_only_when_liked_music_cannot_tell() {
+        let liked = HashSet::from(["liked".to_owned()]);
+        let reads = |playing, listed, button, whole| {
+            let mut wanted = Vec::new();
+            let always = player_reads(&mut wanted, playing, listed, button, &liked, whole);
+            (wanted, always)
+        };
+        // The dislike button (or a remote) wants what's playing, liked or not.
+        assert_eq!(reads(Some("liked"), None, true, true), (vec!["liked".to_owned()], 1));
+        // Otherwise a liked song needs no read.
+        assert_eq!(reads(Some("liked"), Some("liked"), false, false), (vec![], 0));
+        // Nor does any song once all of Liked Music is here.
+        assert_eq!(reads(Some("other"), Some("other"), false, true), (vec![], 0));
+        // A song not (yet) in it is asked for: playing, or resumed with the queue.
+        assert_eq!(reads(Some("other"), Some("next"), false, false), (vec!["other".to_owned(), "next".to_owned()], 0));
+        assert_eq!(reads(None, Some("next"), true, false), (vec!["next".to_owned()], 0));
     }
 
     #[test]

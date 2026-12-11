@@ -4,6 +4,8 @@
 //! the toast goes, the next one comes or the app closes: until then it's all here, and
 //! Undo just puts it back as it was.
 
+use std::collections::HashMap;
+
 use crate::backend::{Req, UnlikeVersions};
 use crate::model::{Card, Target, Track};
 
@@ -30,6 +32,17 @@ impl Undo {
             Undo::Delete { id, .. } => Some(Req::DeletePlaylist(id)),
         }
     }
+}
+
+/// What an unlike's Undo likes again: the songs of `ids` liked before it, and the
+/// versions standing in for them that it takes away with them.
+fn liked_before<'a>(ids: impl IntoIterator<Item = &'a str>, stand_ins: Option<&HashMap<String, String>>, is_liked: impl Fn(&str) -> bool) -> Vec<String> {
+    let mut liked = Vec::new();
+    for id in ids.into_iter().filter(|id| is_liked(id)) {
+        liked.push(id.to_owned());
+        liked.extend(stand_ins.and_then(|s| s.get(id)).cloned());
+    }
+    liked
 }
 
 /// Rows taken out, as YouTube Music is told of them.
@@ -92,7 +105,11 @@ impl App {
             self.backend.request(send);
             return;
         }
-        let liked = tracks.iter().filter(|t| self.ratings.is_liked(&t.id, &self.liked)).map(|t| t.id.clone()).collect();
+        let stand_ins = match &send {
+            Req::LikeMany { versions, .. } => Some(&versions.stand_ins),
+            _ => None,
+        };
+        let liked = liked_before(tracks.iter().map(|t| t.id.as_str()), stand_ins, |id| self.ratings.is_liked(id, &self.liked));
         let was = self.lists.unliking(&tracks);
         self.set_liked(&tracks, false);
         self.confirm_unliked(&targets);
@@ -264,3 +281,15 @@ impl App {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn undoing_an_unlike_likes_again_the_versions_it_took_away() {
+        let stand_ins = HashMap::from([("audio".to_owned(), "video".to_owned()), ("other".to_owned(), "its-video".to_owned())]);
+        let liked = |id: &str| id != "other";
+        assert_eq!(liked_before(["audio", "other", "plain"], Some(&stand_ins), liked), ["audio", "video", "plain"]);
+        assert_eq!(liked_before(["audio", "plain"], None, liked), ["audio", "plain"]);
+    }
+}

@@ -74,6 +74,10 @@ liblzma = { version = "0.4.9", features = ["static"] }
 # AirPlay speakers (airplay.rs): finding them on the network (only with Settings ›
 # Network › Allow local network scan on).
 mdns-sd = "0.22.0"
+# Sonos speakers (sonos.rs): searching for them from each network the computer is on;
+# both already here for mdns-sd.
+if-addrs = "0.15.0"
+socket2 = "0.6"
 # Chromecast speakers' control channel is TLS (chromecast.rs); already here for reqwest.
 native-tls = "0.2"
 # AirPlay 2's transient pairing (SRP over RFC 5054's 3072-bit group) and its

@@ -225,12 +225,45 @@ fn entries(app: &App) -> Vec<Entry> {
     out
 }
 
-/// How well `query` matches `text`, ignoring case: each of its words has its letters in
-/// `text` in order, not always together. Higher is better; letters starting a word, and
-/// ones together, count for more. `None` is no match.
+/// How well `query` matches `text`, ignoring case and accents: each of its words has its
+/// letters in `text` in order, not always together. Higher is better; letters starting a
+/// word, and ones together, count for more. `None` is no match.
 fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
-    let text: Vec<char> = text.to_lowercase().chars().collect();
-    query.to_lowercase().split_whitespace().try_fold(0, |sum, word| Some(sum + word_score(&word.chars().collect::<Vec<_>>(), &text)?))
+    let text: Vec<char> = folded(text).chars().collect();
+    folded(query).split_whitespace().try_fold(0, |sum, word| {
+        let word: Vec<char> = word.chars().collect();
+        let score = word_score(&word, &text).or_else(|| typo_score(&word, &text))?;
+        Some(sum + score)
+    })
+}
+
+/// Lower case, and without the accents people don't type: "Björk" is searched for as "bjork".
+/// The marks go as in Find in list; `fold` takes the letters that have none to drop (ø, ł).
+fn folded(text: &str) -> String {
+    super::find::fold(text).chars().map(fold).collect()
+}
+
+/// The plain letter `c` stands for.
+fn fold(c: char) -> char {
+    match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
+        'ğ' => 'g',
+        'ì'..='ï' | 'ī' | 'į' => 'i',
+        'ł' => 'l',
+        'ñ' | 'ń' | 'ň' => 'n',
+        'ò'..='ö' | 'ō' | 'ő' | 'ơ' | 'ø' => 'o',
+        'ř' => 'r',
+        'ś' | 'š' | 'ş' => 's',
+        'ß' => 's',
+        'ť' | 'ţ' => 't',
+        'ù'..='ü' | 'ū' | 'ů' | 'ű' | 'ư' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
 }
 
 /// The best of the matches of `word` that start at each place its first letter is.
@@ -238,15 +271,24 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
     let starts = text.iter().enumerate().filter(|(_, c)| **c == word[0]).map(|(i, _)| i);
     starts
         .filter_map(|start| {
-            let (mut score, mut at, mut last) = (if start == 0 { 4 } else { 0 }, start, None);
+            // The whole text starting with it counts for more than a later word doing so.
+            let (mut score, mut at, mut last): (i32, usize, Option<usize>) =
+                (if start == 0 { 12 } else { 0 }, start, None);
             for &c in word {
                 let i = at + text[at..].iter().position(|&t| t == c)?;
                 score += 1;
                 if i == 0 || !text[i - 1].is_alphanumeric() {
                     score += 8;
                 }
-                if last.is_some_and(|l| l + 1 == i) {
-                    score += 6;
+                match last {
+                    Some(l) if l + 1 == i => score += 6,
+                    // Letters spread out lose to the same letters together: as fzf, a gap costs
+                    // more the longer it is, and little enough that a word start still wins.
+                    Some(l) => {
+                        let gap = i - l - 1;
+                        score -= gap.min(4) as i32;
+                    }
+                    None => {}
                 }
                 (last, at) = (Some(i), i + 1);
             }
@@ -255,13 +297,42 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
         .max()
 }
 
+/// One letter typed instead of another, or two next to each other swapped, in a word long
+/// enough that it isn't a guess. Only that much is forgiven: a letter too many or too few
+/// still means what it says.
+fn typo_score(word: &[char], text: &[char]) -> Option<i32> {
+    if word.len() < 4 {
+        return None;
+    }
+    let mut words = text.split(|c| !c.is_alphanumeric()).filter(|w| w.len() == word.len());
+    words.find(|w| one_key_off(word, w)).map(|_| 2 * word.len() as i32)
+}
+
+/// Whether `w` is `word` with one letter typed for another anywhere, or two next to each
+/// other swapped: "plai" and "paly" are both "play".
+fn one_key_off(word: &[char], w: &[char]) -> bool {
+    let off: Vec<usize> = (0..word.len()).filter(|&i| word[i] != w[i]).collect();
+    match off[..] {
+        [_] => true,
+        [a, b] => b == a + 1 && word[a] == w[b] && word[b] == w[a],
+        _ => false,
+    }
+}
+
 /// The entries that match `query`, best first and kept together by group, the groups in
 /// the order of their best entries. Commands run lately rank higher.
 fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
+    let typed = folded(query.trim());
     let mut scored: Vec<(i32, Entry)> = entries
         .into_iter()
         .filter_map(|e| {
-            let score = fuzzy_score(query, &format!("{} {}", e.label, e.detail))?;
+            let mut score = fuzzy_score(query, &format!("{} {}", e.label, e.detail))?;
+            // Typed in full, or from its first letter: what it is before what merely holds it.
+            // (fzf doubles the first letter, VS Code gives a typed-out label its own tier.)
+            let label = folded(&e.label);
+            if !typed.is_empty() && label.starts_with(&typed) {
+                score += if label == typed { 40 } else { 20 };
+            }
             let lately = recent.iter().position(|c| *c == e.cmd).map_or(0, |i| 2 * (RECENT - i) as i32);
             Some((score + lately, e))
         })
@@ -584,5 +655,41 @@ mod tests {
         assert_eq!(labels(&rank(list(), "", &recent)), ["Pause", "Play", "Explore", "Home"]);
         // A better match still beats one run lately.
         assert_eq!(labels(&rank(list(), "pla", &recent))[0], "Play");
+    }
+
+    #[test]
+    fn accents_are_not_typed() {
+        assert!(fuzzy_score("creme brulee", "Crème brûlée").is_some());
+        assert!(fuzzy_score("bjork", "Björk").is_some());
+        assert!(fuzzy_score("motley crue", "Mötley Crüe").is_some());
+        // The marks go as in Find in list, so a language's own letters need no listing: a
+        // word of the label's spelling and length is found, not just one that happens to be
+        // one key off.
+        assert_eq!(folded("Việt Nam"), folded("Viet Nam"));
+        assert!(fuzzy_score("viet", "Việt Nam").is_some());
+    }
+
+    #[test]
+    fn one_letter_wrong_still_finds_it() {
+        assert!(fuzzy_score("plai", "Play").is_some(), "a letter typed instead of another");
+        assert!(fuzzy_score("paly", "Play").is_some(), "two next to each other swapped");
+        assert_eq!(fuzzy_score("plai", "Stay"), None);
+        // A letter too many or too few is still no match.
+        assert_eq!(fuzzy_score("plaiy", "Play"), None);
+    }
+
+    #[test]
+    fn typed_in_full_it_comes_first() {
+        let list = vec![entry(Group::Pages, "Playlists"), entry(Group::Actions, "Play")];
+        assert_eq!(labels(&rank(list, "play", &[]))[0], "Play");
+    }
+
+    #[test]
+    fn word_starts_typed_together() {
+        assert!(fuzzy_score("np", "Now playing").is_some());
+        assert!(fuzzy_score("ls", "Liked songs").is_some());
+        // The starts typed together beat the same letters scattered through the words.
+        assert!(fuzzy_score("np", "Now playing") > fuzzy_score("pn", "Now playing"));
+        assert_eq!(fuzzy_score("npz", "Now playing"), None, "a letter it doesn't have");
     }
 }

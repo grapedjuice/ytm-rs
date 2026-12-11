@@ -364,7 +364,7 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        self.want_lyrics(shown);
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
@@ -428,7 +428,7 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        self.want_lyrics(track.clone());
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -750,13 +750,48 @@ impl App {
 
     /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
-        self.lyrics = None;
-        self.lyrics_extras = None;
-        self.extras_asked = None;
-        self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
+        self.want_lyrics(playing);
         self.segments = None;
         self.request_segments();
+    }
+
+    /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
+    /// song again keeps what it has, loaded or on its way.
+    fn want_lyrics(&mut self, playing: Track) {
+        self.lyric_view.reset();
+        let loaded = self.lyrics.as_ref().is_some_and(|(id, _)| *id == playing.id);
+        if self.lyrics_ask.want(playing, loaded, std::time::Instant::now()) {
+            self.lyrics = None;
+            self.lyrics_extras = None;
+            self.extras_asked = None;
+        }
+    }
+
+    /// Lyrics are on screen: now playing on them (or on a video, with its line), or the
+    /// mini player in its lyrics mode. The mini player is the window itself, so neither
+    /// shows while it's minimized or in the tray.
+    pub(super) fn lyrics_on_screen(&self) -> bool {
+        if self.window_hidden || self.current().is_none() {
+            return false;
+        }
+        if self.mini.busy() {
+            self.mini.lyrics_on()
+        } else {
+            self.np_open && (self.np_tab == super::NpTab::Lyrics || self.shown_video().is_some())
+        }
+    }
+
+    /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
+    pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
+        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: self.playing() || self.buffering };
+        match self.lyrics_ask.poll(std::time::Instant::now(), seen) {
+            super::lyrics_ask::Due::Now(track) => {
+                log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
+                self.backend.request(Req::Lyrics(track));
+            }
+            super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
+            super::lyrics_ask::Due::Wait => {}
+        }
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still

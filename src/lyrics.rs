@@ -38,6 +38,10 @@ pub fn set_netease_enabled(enabled: bool) {
     NETEASE_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+pub fn netease_enabled() -> bool {
+    NETEASE_ENABLED.load(Ordering::Relaxed)
+}
+
 /// One source of lyrics, in the extension's default priority order (its
 /// `PROVIDER_CONFIGS`, with YouTube Music's own plain lyrics last instead of its two
 /// YouTube sources).
@@ -413,8 +417,10 @@ const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
 const PROXY_RETRY_DIRECT: Duration = Duration::from_secs(5 * 60);
 const PROXY_RETRY_ALONE: Duration = Duration::from_secs(60);
 const RECENT: usize = 8;
-/// How long lyrics kept on disk are believed, and a confirmed "no lyrics" (seconds).
-const CACHE_TTL: u64 = 14 * 24 * 3600;
+/// How long lyrics kept on disk are believed, and a confirmed "no lyrics" (seconds). Kept
+/// under the 30 days Spicy Lyrics allows them to be kept.
+pub(crate) const CACHE_TTL: u64 = 28 * 24 * 3600;
+const _: () = assert!(CACHE_TTL < 30 * 24 * 3600);
 const CACHE_TTL_NONE: u64 = 3 * 24 * 3600;
 
 pub struct Query<'a> {
@@ -2147,6 +2153,14 @@ pub fn parse_ttml(text: &str, song_ms: i32) -> Ttml {
         dedup(n)
     };
     Ttml { lines: insert_instrumentals(lines, song), word_synced, language, songwriters }
+}
+
+#[cfg(test)]
+mod cache_ttl_tests {
+    #[test]
+    fn lyrics_are_kept_four_weeks_under_spicy_lyrics_thirty_days() {
+        assert_eq!(super::CACHE_TTL, 28 * 24 * 3600);
+    }
 }
 
 #[cfg(test)]

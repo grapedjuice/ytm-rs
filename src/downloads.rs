@@ -915,6 +915,12 @@ pub fn saved_lyrics(video_id: &str) -> Option<LyricsSet> {
     (!set.sources.is_empty()).then_some(set)
 }
 
+/// How long ago a downloaded song's lyrics were last saved.
+pub fn saved_lyrics_age(video_id: &str) -> Option<std::time::Duration> {
+    let saved = std::fs::metadata(lyrics_file(video_id)?).ok()?.modified().ok()?;
+    Some(std::time::SystemTime::now().duration_since(saved).unwrap_or_default())
+}
+
 /// Keep a downloaded song's lyrics for offline, and bring the file's lyrics tag (for
 /// other players) up to date. Nothing for a song that isn't downloaded, or lyrics that
 /// are empty.

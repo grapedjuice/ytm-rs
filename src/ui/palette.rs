@@ -257,6 +257,8 @@ fn fuzzy_score(query: &str, text: &str) -> Option<(Fit, i32)> {
         let score = word_score(word, &text);
         let (this, score) = match score {
             Some(score) if close => (Fit::Close, score),
+            // Nor is a typo of one it has once already: "setings setings" isn't Settings.
+            _ if again > 0 => (Fit::Spread, score?),
             _ => match typo_score(word, &text) {
                 Some(typo) => (Fit::Typo, typo),
                 None => (Fit::Spread, score?),
@@ -266,8 +268,18 @@ fn fuzzy_score(query: &str, text: &str) -> Option<(Fit, i32)> {
     })
 }
 
+/// How many times `word` is in `text`, each letter counted once: "ana" is in "Banana" once.
 fn occurrences(text: &[char], word: &[char]) -> usize {
-    text.windows(word.len()).filter(|w| *w == word).count()
+    let (mut n, mut i) = (0, 0);
+    while i + word.len() <= text.len() {
+        if text[i..i + word.len()] == *word {
+            n += 1;
+            i += word.len();
+        } else {
+            i += 1;
+        }
+    }
+    n
 }
 
 /// Whether `word` is the first letters of words in `text`, in order: "np" for "Now playing".
@@ -761,6 +773,7 @@ mod tests {
         assert_eq!(fit("np", "Now playing"), Some(Fit::Close), "its words' first letters");
         assert_eq!(fit("cafe", "Café Tacvba"), Some(Fit::Close), "without the accent");
         assert_eq!(fit("nxt", "Next song"), Some(Fit::Spread), "letters spread out");
+        assert_eq!(fit("ana ana", "Banana"), Some(Fit::Spread), "one letter for two words");
         assert_eq!(fit("lryics", "Lyrics timing"), Some(Fit::Typo), "a typo over letters spread out");
         assert!(fuzzy_score("next", "Next song") > fuzzy_score("nxet", "Next song"));
     }
@@ -796,6 +809,7 @@ mod tests {
         assert_eq!(first_two("shwo")[0], "Show queue");
         assert_eq!(first_two("nexz"), ["Search for “nexz”"]);
         assert_eq!(first_two("next next"), ["Search for “next next”", "Next song"], "one Next for two");
+        assert_eq!(first_two("setings setings")[0], "Search for “setings setings”", "one typo for two");
         // Letters spread out are as likely a song's name: "Muse", not Music videos.
         assert_eq!(first_two("muse"), ["Search for “muse”", "Music videos"]);
     }

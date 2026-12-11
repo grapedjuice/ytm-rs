@@ -6,6 +6,12 @@ import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.view.WindowManager
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -17,7 +23,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +30,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -37,6 +44,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Explore
@@ -45,15 +53,16 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
-import androidx.compose.material.icons.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Radio
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Repeat
@@ -70,6 +79,7 @@ import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -78,37 +88,50 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
@@ -120,6 +143,8 @@ import androidx.tv.material3.NavigationDrawerItemDefaults
 import androidx.tv.material3.Surface as TvSurface
 import androidx.tv.material3.rememberDrawerState
 import coil.compose.AsyncImage
+import coil.imageLoader
+import coil.request.ImageRequest
 import com.ytmrs.android.R
 import com.ytmrs.android.auth.TvLoginServer
 import com.ytmrs.android.media.MediaSourceMode
@@ -136,12 +161,35 @@ import com.ytmrs.android.ui.components.formatDurationMs
 import com.ytmrs.android.ui.components.formatDurationSeconds
 import com.ytmrs.android.ui.components.formatVideoQualityLabel
 import com.ytmrs.android.ui.theme.YtmTokens
+import com.ytmrs.android.ui.theme.YtmTvTypography
 import com.ytmrs.android.voice.VOICE_LANGUAGE_PRESETS
 import com.ytmrs.android.voice.VoiceLanguageOption
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiChip
 import uniffi.ytm_android_ffi.FfiShelf
 import uniffi.ytm_android_ffi.FfiTrack
+import kotlinx.coroutines.delay
+
+private val LocalTvReduceMotion = staticCompositionLocalOf { false }
+
+/** TV focus scale, disabled when the user asked for reduced motion. */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun tvFocusScale(focusedScale: Float) =
+    ClickableSurfaceDefaults.scale(
+        focusedScale = if (LocalTvReduceMotion.current) 1f else focusedScale,
+    )
+
+private fun AppRoute.stableKey(): String = when (this) {
+    AppRoute.Home -> "home"
+    AppRoute.Explore -> "explore"
+    AppRoute.Search -> "search"
+    AppRoute.Library -> "library"
+    AppRoute.Settings -> "settings"
+    is AppRoute.Mood -> "mood:$params"
+    is AppRoute.Collection -> "collection:$id:$isAlbum"
+    is AppRoute.Artist -> "artist:$id"
+}
 
 /**
  * Android TV (10-foot D-pad) shell:
@@ -161,10 +209,48 @@ fun TvApp(
     accent: Color,
     onRequestWebViewSignIn: () -> Unit,
     onRequestVoiceSearch: (() -> Unit)? = null,
+    onRequestRecognizeSong: (() -> Unit)? = null,
 ) {
     var showTvSignIn by remember { mutableStateOf(false) }
     var tvVideoFullscreen by remember { mutableStateOf(false) }
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val menuFocus = remember { FocusRequester() }
+    val drawerFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    val saveableStateHolder = rememberSaveableStateHolder()
+    var rootHasFocus by remember { mutableStateOf(false) }
+
+    val openDrawer: () -> Unit = { drawerState.setValue(DrawerValue.Open) }
+
+    // Always leave the remote somewhere; otherwise focus is lost after Back/navigation.
+    LaunchedEffect(ui.currentRoute) {
+        delay(120)
+        runCatching { menuFocus.requestFocus() }
+    }
+
+    LaunchedEffect(drawerState.currentValue) {
+        if (drawerState.currentValue == DrawerValue.Open) {
+            delay(80)
+            runCatching { drawerFocus.requestFocus() }
+        } else {
+            // The focused drawer item is gone; hand the remote back to the header.
+            delay(120)
+            runCatching { menuFocus.requestFocus() }
+        }
+    }
+
+    // Now Playing replaces the whole screen; its focused transport button is
+    // disposed on close, so park the remote on the header Menu pill again.
+    var wasNowPlayingOpen by remember { mutableStateOf(false) }
+    LaunchedEffect(ui.nowPlayingOpen) {
+        if (wasNowPlayingOpen && !ui.nowPlayingOpen) {
+            // Wait out the close transition and the focus system's own
+            // restoration, which otherwise wins the race back to the hero.
+            delay(500)
+            runCatching { menuFocus.requestFocus() }
+        }
+        wasNowPlayingOpen = ui.nowPlayingOpen
+    }
 
     LaunchedEffect(ui.nowPlayingOpen, playback.isShowingVideo) {
         if (!ui.nowPlayingOpen || !playback.isShowingVideo) {
@@ -193,6 +279,10 @@ fun TvApp(
                     vm.player.skipPrevious()
                     true
                 }
+                Key.Menu -> {
+                    openDrawer()
+                    true
+                }
                 Key.Back, Key.Escape -> {
                     when {
                         showTvSignIn -> {
@@ -203,127 +293,165 @@ fun TvApp(
                             tvVideoFullscreen = false
                             true
                         }
+                        drawerState.currentValue == DrawerValue.Open -> {
+                            drawerState.setValue(DrawerValue.Closed)
+                            true
+                        }
                         else -> vm.popBack()
                     }
                 }
                 else -> false
             }
         }
-
-    Box(modifier = rootModifier) {
-        if (ui.nowPlayingOpen && playback.currentTrack != null) {
-            TvNowPlayingScreen(
-                vm = vm,
-                playback = playback,
-                accent = accent,
-                videoFullscreen = tvVideoFullscreen,
-                onSetVideoFullscreen = { tvVideoFullscreen = it },
-                onClose = {
-                    tvVideoFullscreen = false
-                    vm.setNowPlayingOpen(false)
-                },
-            )
-        } else {
-            NavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = { drawerValue ->
-                    val expanded = drawerValue == DrawerValue.Open
-                    TvDrawerRail(
-                        expanded = expanded,
-                        ui = ui,
-                        playback = playback,
-                        accent = accent,
-                        onSelectRoute = { route ->
-                            vm.navigateTop(route)
-                            drawerState.setValue(DrawerValue.Closed)
-                        },
-                        onOpenNowPlaying = {
-                            vm.setNowPlayingOpen(true)
-                            drawerState.setValue(DrawerValue.Closed)
-                        },
-                    )
-                },
+        .onFocusChanged { rootHasFocus = it.hasFocus }
+        .onKeyEvent { event ->
+            if (
+                event.type != KeyEventType.KeyDown ||
+                event.key != Key.DirectionLeft ||
+                !rootHasFocus ||
+                ui.nowPlayingOpen ||
+                tvVideoFullscreen ||
+                drawerState.currentValue == DrawerValue.Open
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(horizontal = 48.dp, vertical = 27.dp),
-                ) {
-                    TvHeaderBar(
-                        ui = ui,
+                return@onKeyEvent false
+            }
+            // The usual 10-foot gesture: Left at the left edge opens the nav drawer.
+            if (!focusManager.moveFocus(FocusDirection.Left)) {
+                openDrawer()
+            }
+            true
+        }
+
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme,
+        typography = YtmTvTypography,
+    ) {
+        CompositionLocalProvider(
+            LocalTvReduceMotion provides ui.reduceMotion,
+        ) {
+            Box(modifier = rootModifier) {
+                if (ui.nowPlayingOpen && playback.currentTrack != null) {
+                    TvNowPlayingScreen(
+                        vm = vm,
                         playback = playback,
                         accent = accent,
-                        onBack = { vm.popBack() },
-                        onRefresh = { vm.refreshCurrent() },
-                        onOpenNowPlaying = { vm.setNowPlayingOpen(true) },
-                        onOpenSignIn = { showTvSignIn = true },
+                        videoFullscreen = tvVideoFullscreen,
+                        onSetVideoFullscreen = { tvVideoFullscreen = it },
+                        onClose = {
+                            tvVideoFullscreen = false
+                            vm.setNowPlayingOpen(false)
+                        },
                     )
-                    Spacer(Modifier.height(14.dp))
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                        TvRouteBody(
-                            vm = vm,
-                            ui = ui,
-                            playback = playback,
-                            accent = accent,
-                            onRequestSignIn = { showTvSignIn = true },
-                            onRequestVoiceSearch = onRequestVoiceSearch,
-                        )
+                } else {
+                    NavigationDrawer(
+                        drawerState = drawerState,
+                        drawerContent = { drawerValue ->
+                            val expanded = drawerValue == DrawerValue.Open
+                            TvDrawerRail(
+                                expanded = expanded,
+                                ui = ui,
+                                playback = playback,
+                                accent = accent,
+                                firstItemFocus = drawerFocus,
+                                onSelectRoute = { route ->
+                                    vm.navigateTop(route)
+                                    drawerState.setValue(DrawerValue.Closed)
+                                },
+                                onOpenNowPlaying = {
+                                    vm.setNowPlayingOpen(true)
+                                    drawerState.setValue(DrawerValue.Closed)
+                                },
+                            )
+                        },
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 48.dp, vertical = 27.dp),
+                        ) {
+                            TvHeaderBar(
+                                ui = ui,
+                                playback = playback,
+                                accent = accent,
+                                menuFocus = menuFocus,
+                                onOpenMenu = openDrawer,
+                                onBack = { vm.popBack() },
+                                onRefresh = { vm.refreshCurrent() },
+                                onOpenNowPlaying = { vm.setNowPlayingOpen(true) },
+                                onOpenSignIn = { showTvSignIn = true },
+                                onRequestRecognizeSong = onRequestRecognizeSong,
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                                saveableStateHolder.SaveableStateProvider(ui.currentRoute.stableKey()) {
+                                    TvRouteBody(
+                                        vm = vm,
+                                        ui = ui,
+                                        playback = playback,
+                                        accent = accent,
+                                        onRequestSignIn = { showTvSignIn = true },
+                                        onRequestVoiceSearch = onRequestVoiceSearch,
+                                        onRequestRecognizeSong = onRequestRecognizeSong,
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
+        
+                ui.actionTrack?.let { track ->
+                    TvTrackActionsDialog(
+                        track = track,
+                        accent = accent,
+                        onDismiss = { vm.dismissTrackMenu() },
+                        onPlay = {
+                            vm.player.playTracks(listOf(track), 0)
+                            vm.dismissTrackMenu()
+                        },
+                        onPlayNext = {
+                            vm.player.playNext(track)
+                            vm.showToast("Playing next: ${track.title}")
+                            vm.dismissTrackMenu()
+                        },
+                        onAddQueue = {
+                            vm.player.addToQueue(track)
+                            vm.showToast("Added to queue: ${track.title}")
+                            vm.dismissTrackMenu()
+                        },
+                        onStartRadio = {
+                            vm.startRadio(track)
+                            vm.dismissTrackMenu()
+                        },
+                        onOpenArtist = track.artistId?.let { aid ->
+                            {
+                                vm.dismissTrackMenu()
+                                vm.pushRoute(AppRoute.Artist(aid, track.artists))
+                            }
+                        },
+                        onOpenAlbum = track.albumId?.let { alid ->
+                            {
+                                vm.dismissTrackMenu()
+                                vm.pushRoute(AppRoute.Collection(alid, isAlbum = true, title = track.album ?: "Album"))
+                            }
+                        },
+                    )
+                }
+        
+                if (showTvSignIn) {
+                    TvQrSignInDialog(
+                        accent = accent,
+                        onCookieReceived = { cookie ->
+                            showTvSignIn = false
+                            vm.onSignedInCookie(cookie)
+                        },
+                        onFallbackWebView = {
+                            showTvSignIn = false
+                            onRequestWebViewSignIn()
+                        },
+                        onDismiss = { showTvSignIn = false },
+                    )
+                }
             }
-        }
-
-        ui.actionTrack?.let { track ->
-            TvTrackActionsDialog(
-                track = track,
-                accent = accent,
-                onDismiss = { vm.dismissTrackMenu() },
-                onPlay = {
-                    vm.player.playTracks(listOf(track), 0)
-                    vm.dismissTrackMenu()
-                },
-                onPlayNext = {
-                    vm.player.playNext(track)
-                    vm.showToast("Playing next: ${track.title}")
-                    vm.dismissTrackMenu()
-                },
-                onAddQueue = {
-                    vm.player.addToQueue(track)
-                    vm.showToast("Added to queue: ${track.title}")
-                    vm.dismissTrackMenu()
-                },
-                onStartRadio = {
-                    vm.startRadio(track)
-                    vm.dismissTrackMenu()
-                },
-                onOpenArtist = track.artistId?.let { aid ->
-                    {
-                        vm.dismissTrackMenu()
-                        vm.pushRoute(AppRoute.Artist(aid, track.artists))
-                    }
-                },
-                onOpenAlbum = track.albumId?.let { alid ->
-                    {
-                        vm.dismissTrackMenu()
-                        vm.pushRoute(AppRoute.Collection(alid, isAlbum = true, title = track.album ?: "Album"))
-                    }
-                },
-            )
-        }
-
-        if (showTvSignIn) {
-            TvQrSignInDialog(
-                accent = accent,
-                onCookieReceived = { cookie ->
-                    showTvSignIn = false
-                    vm.onSignedInCookie(cookie)
-                },
-                onFallbackWebView = {
-                    showTvSignIn = false
-                    onRequestWebViewSignIn()
-                },
-                onDismiss = { showTvSignIn = false },
-            )
         }
     }
 }
@@ -335,6 +463,7 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
     ui: UiState,
     playback: PlaybackState,
     accent: Color,
+    firstItemFocus: FocusRequester,
     onSelectRoute: (AppRoute) -> Unit,
     onOpenNowPlaying: () -> Unit,
 ) {
@@ -389,6 +518,7 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
                 selected = selected,
                 onClick = { onSelectRoute(route) },
                 colors = itemColors,
+                modifier = if (route == AppRoute.Home) Modifier.focusRequester(firstItemFocus) else Modifier,
                 leadingContent = {
                     Icon(
                         imageVector = icon,
@@ -397,7 +527,7 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
                     )
                 },
             ) {
-                Text(label, maxLines = 1)
+                Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             }
         }
 
@@ -409,18 +539,21 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
                 onClick = onOpenNowPlaying,
                 colors = itemColors,
                 leadingContent = {
-                    AsyncImage(
-                        model = cur.thumbUrl,
+                    TvThumb(
+                        url = cur.thumbUrl,
                         contentDescription = cur.title,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .size(28.dp)
-                            .clip(RoundedCornerShape(6.dp)),
+                        size = 28.dp,
+                        shape = RoundedCornerShape(6.dp),
                     )
                 },
             ) {
                 Column {
-                    Text("Now Playing", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        "Now Playing",
+                        style = MaterialTheme.typography.bodyLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                     Text(
                         text = cur.title,
                         style = MaterialTheme.typography.labelSmall,
@@ -440,16 +573,26 @@ private fun TvHeaderBar(
     ui: UiState,
     playback: PlaybackState,
     accent: Color,
+    menuFocus: FocusRequester,
+    onOpenMenu: () -> Unit,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSignIn: () -> Unit,
+    onRequestRecognizeSong: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        TvActionPill(
+            label = "Menu",
+            icon = Icons.Rounded.Menu,
+            accent = accent,
+            onClick = onOpenMenu,
+            modifier = Modifier.focusRequester(menuFocus),
+        )
         if (ui.canGoBack) {
             TvActionPill(
                 label = "Back",
@@ -492,7 +635,7 @@ private fun TvHeaderBar(
                     border = Border(BorderStroke(1.dp, YtmTokens.GlassBorder), shape = RoundedCornerShape(999.dp)),
                     focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
                 ),
-                scale = ClickableSurfaceDefaults.scale(focusedScale = 1.04f),
+                scale = tvFocusScale(1.04f),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -515,6 +658,15 @@ private fun TvHeaderBar(
                     )
                 }
             }
+        }
+
+        if (onRequestRecognizeSong != null) {
+            TvActionPill(
+                label = stringResource(R.string.recognize_song_label),
+                icon = Icons.Rounded.Headphones,
+                accent = accent,
+                onClick = onRequestRecognizeSong,
+            )
         }
 
         TvActionPill(
@@ -540,6 +692,7 @@ private fun TvActionPill(
     icon: ImageVector?,
     accent: Color,
     selected: Boolean = false,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     TvSurface(
@@ -558,7 +711,8 @@ private fun TvActionPill(
             ),
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.05f),
+        scale = tvFocusScale(1.05f),
+        modifier = modifier,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -585,12 +739,13 @@ private fun TvRouteBody(
     accent: Color,
     onRequestSignIn: () -> Unit,
     onRequestVoiceSearch: (() -> Unit)?,
+    onRequestRecognizeSong: (() -> Unit)?,
 ) {
     when (val route = ui.currentRoute) {
         AppRoute.Home -> TvHomeBody(vm, ui, playback, accent)
         AppRoute.Explore -> TvExploreBody(vm, ui, playback, accent)
         is AppRoute.Mood -> TvMoodBody(vm, ui, playback, accent, route.params)
-        AppRoute.Search -> TvSearchBody(vm, ui, playback, accent, onRequestVoiceSearch)
+        AppRoute.Search -> TvSearchBody(vm, ui, playback, accent, onRequestVoiceSearch, onRequestRecognizeSong)
         AppRoute.Library -> TvLibraryBody(vm, ui, playback, accent, onRequestSignIn)
         is AppRoute.Collection -> TvCollectionBody(vm, ui, playback, accent)
         is AppRoute.Artist -> TvArtistBody(vm, ui, playback, accent)
@@ -630,24 +785,354 @@ private fun TvHomeBody(
         return
     }
     val feed = ui.homeFeed ?: return
+    val heroes = remember(feed) { buildTvHeroes(feed.shelves) }
+    val heroPlayFocus = remember { FocusRequester() }
+    var heroFocusRequested by remember { mutableStateOf(false) }
+
+    // Landing on Home should put the remote straight on the banner's Play action.
+    LaunchedEffect(heroes.isNotEmpty()) {
+        if (heroes.isEmpty() || heroFocusRequested) return@LaunchedEffect
+        heroFocusRequested = true
+        delay(180)
+        runCatching { heroPlayFocus.requestFocus() }
+        // Focusing the pill makes the lazy list scroll the tall hero item to
+        // bring it into view, hiding the banner copy above the viewport.
+        // Land back at the very top so the whole banner stays in frame.
+        delay(150)
+        listState.scrollToItem(0, 0)
+    }
 
     LazyColumn(
         state = listState,
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
+        if (heroes.isNotEmpty()) {
+            item(key = "hero", contentType = "hero") {
+                TvHomeHero(
+                    heroes = heroes,
+                    accent = accent,
+                    playFocus = heroPlayFocus,
+                    onPlay = { hero ->
+                        val track = hero.track
+                        if (track != null) {
+                            vm.player.playTracks(listOf(track), 0)
+                        } else {
+                            hero.card?.let(vm::openCard)
+                        }
+                    },
+                    onOpen = { hero ->
+                        val card = hero.card
+                        val track = hero.track
+                        val albumId = track?.albumId
+                        val artistId = track?.artistId
+                        when {
+                            card != null -> vm.openCard(card)
+                            albumId != null -> vm.pushRoute(
+                                AppRoute.Collection(albumId, isAlbum = true, title = track.album ?: "Album"),
+                            )
+                            artistId != null -> vm.pushRoute(
+                                AppRoute.Artist(artistId, track.artists),
+                            )
+                        }
+                    },
+                )
+            }
+        }
         if (feed.chips.isNotEmpty()) {
-            item {
+            item(key = "chips", contentType = "chips") {
                 TvMoodChipsRow(feed.chips, accent) { chip -> vm.loadHome(chip.params) }
             }
         }
-        items(feed.shelves) { shelf ->
-            TvShelfSection(shelf, playback.currentTrack?.id, accent, vm)
-        }
+        tvShelfItems(feed.shelves, playback.currentTrack?.id, accent, vm, "home")
         if (ui.homeLoadingMore) {
-            item {
+            item(key = "loading-more", contentType = "loading") {
                 Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = accent, modifier = Modifier.size(26.dp))
+                }
+            }
+        }
+    }
+}
+
+private data class TvHeroItem(
+    val key: String,
+    val kicker: String,
+    val title: String,
+    val subtitle: String,
+    val imageUrl: String?,
+    val explicit: Boolean,
+    val card: FfiCard?,
+    val track: FfiTrack?,
+) {
+    val hasDetails: Boolean
+        get() = card != null || track?.albumId != null || track?.artistId != null
+}
+
+/**
+ * Picks a handful of things to feature from the top of Home. Shelf titles are
+ * localized, so this goes by position: the first cards from the first shelves
+ * (Listen again / mixes / new releases) plus the first songs shelf (Quick picks).
+ */
+private fun buildTvHeroes(shelves: List<FfiShelf>): List<TvHeroItem> {
+    val out = mutableListOf<TvHeroItem>()
+    shelves.filter { it.cards.isNotEmpty() }.take(3).forEach { shelf ->
+        shelf.cards.take(2).forEach { card ->
+            val key = "card:${card.targetKind}:${card.targetId}"
+            if (out.size < 6 && out.none { it.key == key }) {
+                // Some first-shelf cards carry no title, only a descriptive
+                // subtitle (or a playable song). Prefer a real title for the
+                // big hero text and drop the subtitle rather than repeating it.
+                val songTitle = card.songTrack?.title?.takeIf { it.isNotBlank() }
+                val heroTitle = card.title.ifBlank { songTitle ?: card.subtitle }
+                val heroSubtitle = if (card.title.isBlank()) "" else card.subtitle
+                out += TvHeroItem(
+                    key = key,
+                    kicker = shelf.title,
+                    title = heroTitle,
+                    subtitle = heroSubtitle,
+                    imageUrl = card.thumbUrl ?: card.songTrack?.thumbUrl,
+                    explicit = card.explicit,
+                    card = card,
+                    track = card.songTrack,
+                )
+            }
+        }
+    }
+    val trackShelf = shelves.firstOrNull { it.tracks.isNotEmpty() }
+    trackShelf?.tracks?.take(2)?.forEach { track ->
+        val duplicate = out.any { it.key == "track:${track.id}" || it.track?.id == track.id }
+        if (out.size < 6 && !duplicate) {
+            out += TvHeroItem(
+                key = "track:${track.id}",
+                kicker = trackShelf.title,
+                title = track.title,
+                subtitle = track.artists,
+                imageUrl = track.thumbUrl,
+                explicit = track.explicit,
+                card = null,
+                track = track,
+            )
+        }
+    }
+    return out
+}
+
+private fun heroImageUrl(url: String?): String? {
+    if (url == null) return null
+    if (!url.contains("googleusercontent.com") && !url.contains("ggpht.com")) return url
+    val cut = url.lastIndexOf('=')
+    if (cut <= 0) return url
+    return url.substring(0, cut) + "=w1280-h720-l90-rj"
+}
+
+@Composable
+private fun TvHomeHero(
+    heroes: List<TvHeroItem>,
+    accent: Color,
+    playFocus: FocusRequester,
+    onPlay: (TvHeroItem) -> Unit,
+    onOpen: (TvHeroItem) -> Unit,
+) {
+    if (heroes.isEmpty()) return
+    var index by remember(heroes) { mutableIntStateOf(0) }
+    var focusPaused by remember { mutableStateOf(false) }
+    var focusedAction by remember { mutableIntStateOf(0) }
+    val reduceMotion = LocalTvReduceMotion.current
+    val context = LocalContext.current
+    val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow
+        .collectAsStateWithLifecycle()
+    val canRotate = heroes.size > 1 && !reduceMotion && !focusPaused &&
+        lifecycleState == Lifecycle.State.RESUMED
+
+    LaunchedEffect(canRotate, heroes) {
+        if (!canRotate) return@LaunchedEffect
+        while (true) {
+            delay(7_000)
+            index = (index + 1) % heroes.size
+        }
+    }
+
+    val hero = heroes[index.coerceIn(0, heroes.lastIndex)]
+
+    // Fetch only the upcoming slide ahead of time, not the whole pool.
+    LaunchedEffect(index, heroes) {
+        if (heroes.size < 2) return@LaunchedEffect
+        val nextUrl = heroImageUrl(heroes[(index + 1) % heroes.size].imageUrl) ?: return@LaunchedEffect
+        context.imageLoader.enqueue(
+            ImageRequest.Builder(context).data(nextUrl).size(1280, 720).build(),
+        )
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(280.dp)
+            .clip(YtmTokens.PanelShape)
+            .onFocusChanged { focusPaused = it.hasFocus }
+            .onPreviewKeyEvent { event ->
+                if (event.type != KeyEventType.KeyDown || heroes.size < 2) {
+                    return@onPreviewKeyEvent false
+                }
+                val lastAction = if (hero.hasDetails) 1 else 0
+                val previous = event.key == Key.DirectionLeft && focusedAction == 0
+                val next = event.key == Key.DirectionRight && focusedAction == lastAction
+                if (!previous && !next) return@onPreviewKeyEvent false
+                index = if (previous) {
+                    (index - 1 + heroes.size) % heroes.size
+                } else {
+                    (index + 1) % heroes.size
+                }
+                // The Details action can disappear on the next slide; keep the
+                // remote on Play instead of dropping focus.
+                focusedAction = 0
+                runCatching { playFocus.requestFocus() }
+                true
+            },
+    ) {
+        // Only the artwork crossfades; copy and action buttons live outside
+        // the animation so a slide change can never clip them or destroy the
+        // focused node.
+        AnimatedContent(
+            targetState = index,
+            transitionSpec = {
+                fadeIn(tween(if (reduceMotion) 0 else 350)) togetherWith
+                    fadeOut(tween(if (reduceMotion) 0 else 350))
+            },
+            label = "tv_hero",
+        ) { shown ->
+            val item = heroes[shown.coerceIn(0, heroes.lastIndex)]
+            val request = remember(item.imageUrl) {
+                ImageRequest.Builder(context)
+                    .data(heroImageUrl(item.imageUrl))
+                    .size(1280, 720)
+                    .crossfade(false)
+                    .build()
+            }
+            Box(modifier = Modifier.fillMaxSize()) {
+                AsyncImage(
+                    model = request,
+                    contentDescription = item.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.horizontalGradient(
+                                0f to YtmTokens.Bg.copy(alpha = 0.96f),
+                                0.46f to YtmTokens.Bg.copy(alpha = 0.72f),
+                                1f to Color.Transparent,
+                            ),
+                        ),
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                0.55f to Color.Transparent,
+                                1f to YtmTokens.Bg.copy(alpha = 0.78f),
+                            ),
+                        ),
+                )
+            }
+        }
+
+        // Copy lives outside the artwork animation (like the action buttons)
+        // so a slide change can never clip it; it simply fades back in.
+        val textFade = remember { Animatable(1f) }
+        LaunchedEffect(index) {
+            textFade.snapTo(0f)
+            textFade.animateTo(1f, animationSpec = tween(if (reduceMotion) 0 else 350))
+        }
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(start = 30.dp, top = 22.dp, end = 30.dp)
+                .widthIn(max = 640.dp)
+                .alpha(textFade.value),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            if (hero.kicker.isNotBlank()) {
+                Text(
+                    text = hero.kicker.uppercase(),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = accent,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Text(
+                text = hero.title,
+                style = MaterialTheme.typography.headlineMedium,
+                color = YtmTokens.Text,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (hero.subtitle.isNotBlank()) {
+                Text(
+                    text = hero.subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = YtmTokens.TextDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Row(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 30.dp, bottom = 22.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TvActionPill(
+                label = if (hero.track != null) "Play" else "Open",
+                icon = if (hero.track != null) Icons.Rounded.PlayArrow else null,
+                accent = accent,
+                selected = true,
+                modifier = Modifier
+                    .focusRequester(playFocus)
+                    .onFocusChanged { if (it.isFocused) focusedAction = 0 },
+                onClick = { onPlay(hero) },
+            )
+            if (hero.hasDetails) {
+                TvActionPill(
+                    label = "Details",
+                    icon = null,
+                    accent = accent,
+                    modifier = Modifier.onFocusChanged { if (it.isFocused) focusedAction = 1 },
+                    onClick = { onOpen(hero) },
+                )
+            }
+            if (hero.explicit) {
+                Text(
+                    text = "Explicit",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = YtmTokens.TextFaint,
+                )
+            }
+        }
+
+        if (heroes.size > 1) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(horizontal = 24.dp, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(7.dp),
+            ) {
+                heroes.indices.forEach { i ->
+                    Box(
+                        modifier = Modifier
+                            .size(if (i == index) 9.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(if (i == index) accent else Color.White.copy(alpha = 0.35f)),
+                    )
                 }
             }
         }
@@ -688,21 +1173,22 @@ private fun TvExploreBody(
             }
         }
         if (exp.chartsSongs.isNotEmpty()) {
-            item {
+            item(key = "charts-header") {
                 Text("Charts", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
-                Spacer(Modifier.height(10.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    exp.chartsSongs.take(15).forEachIndexed { idx, track ->
-                        TvTrackRow(
-                            track = track,
-                            index = idx + 1,
-                            isPlaying = playback.currentTrack?.id == track.id,
-                            accent = accent,
-                            onClick = { vm.player.playTracks(exp.chartsSongs, idx) },
-                            onMore = { vm.openTrackMenu(track) },
-                        )
-                    }
-                }
+            }
+            itemsIndexed(
+                items = exp.chartsSongs.take(15),
+                key = { idx, track -> "chart-${track.id}-$idx" },
+                contentType = { _, _ -> "track-row" },
+            ) { idx, track ->
+                TvTrackRow(
+                    track = track,
+                    index = idx + 1,
+                    isPlaying = playback.currentTrack?.id == track.id,
+                    accent = accent,
+                    onClick = { vm.player.playTracks(exp.chartsSongs, idx) },
+                    onMore = { vm.openTrackMenu(track) },
+                )
             }
         }
         if (exp.chartsPlaylists.isNotEmpty()) {
@@ -730,12 +1216,10 @@ private fun TvMoodBody(
         return
     }
     LazyColumn(
-        verticalArrangement = Arrangement.spacedBy(20.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
     ) {
-        items(ui.moodShelves) { shelf ->
-            TvShelfSection(shelf, playback.currentTrack?.id, accent, vm)
-        }
+        tvShelfItems(ui.moodShelves, playback.currentTrack?.id, accent, vm, "mood")
     }
 }
 
@@ -746,6 +1230,7 @@ private fun TvSearchBody(
     playback: PlaybackState,
     accent: Color,
     onRequestVoiceSearch: (() -> Unit)?,
+    onRequestRecognizeSong: (() -> Unit)?,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -818,6 +1303,16 @@ private fun TvSearchBody(
                     onRequestVoiceSearch()
                 }
             }
+            if (onRequestRecognizeSong != null) {
+                if (onRequestVoiceSearch != null) {
+                    Spacer(Modifier.width(8.dp))
+                }
+                TvActionPill(stringResource(R.string.recognize_song_label), Icons.Rounded.Headphones, accent) {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                    onRequestRecognizeSong()
+                }
+            }
         }
 
         if (ui.searchLoading) {
@@ -844,7 +1339,11 @@ private fun TvSearchBody(
                             }
                         }
                     }
-                    items(mergedTerms) { item ->
+                    itemsIndexed(
+                        items = mergedTerms,
+                        key = { idx, item -> "suggest-${item.isHistory}-${item.text}-$idx" },
+                        contentType = { _, _ -> "icon-row" },
+                    ) { _, item ->
                         TvIconRow(
                             text = item.text,
                             accent = accent,
@@ -885,21 +1384,22 @@ private fun TvSearchBody(
                     contentPadding = PaddingValues(bottom = 32.dp),
                 ) {
                     if (res.songs.isNotEmpty()) {
-                        item {
+                        item(key = "search-songs-header") {
                             Text("Songs", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
-                            Spacer(Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                res.songs.forEachIndexed { idx, track ->
-                                    TvTrackRow(
-                                        track = track,
-                                        index = idx + 1,
-                                        isPlaying = playback.currentTrack?.id == track.id,
-                                        accent = accent,
-                                        onClick = { vm.player.playTracks(res.songs, idx) },
-                                        onMore = { vm.openTrackMenu(track) },
-                                    )
-                                }
-                            }
+                        }
+                        itemsIndexed(
+                            items = res.songs,
+                            key = { idx, track -> "search-song-${track.id}-$idx" },
+                            contentType = { _, _ -> "track-row" },
+                        ) { idx, track ->
+                            TvTrackRow(
+                                track = track,
+                                index = idx + 1,
+                                isPlaying = playback.currentTrack?.id == track.id,
+                                accent = accent,
+                                onClick = { vm.player.playTracks(res.songs, idx) },
+                                onMore = { vm.openTrackMenu(track) },
+                            )
                         }
                     }
                     if (res.albums.isNotEmpty()) {
@@ -912,21 +1412,22 @@ private fun TvSearchBody(
                         item { TvCardRowSection("Playlists", res.playlists, accent) { vm.openCard(it) } }
                     }
                     if (res.videos.isNotEmpty()) {
-                        item {
+                        item(key = "search-videos-header") {
                             Text("Videos", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
-                            Spacer(Modifier.height(8.dp))
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                res.videos.forEachIndexed { idx, track ->
-                                    TvTrackRow(
-                                        track = track,
-                                        index = idx + 1,
-                                        isPlaying = playback.currentTrack?.id == track.id,
-                                        accent = accent,
-                                        onClick = { vm.player.playTracks(res.videos, idx) },
-                                        onMore = { vm.openTrackMenu(track) },
-                                    )
-                                }
-                            }
+                        }
+                        itemsIndexed(
+                            items = res.videos,
+                            key = { idx, track -> "search-video-${track.id}-$idx" },
+                            contentType = { _, _ -> "track-row" },
+                        ) { idx, track ->
+                            TvTrackRow(
+                                track = track,
+                                index = idx + 1,
+                                isPlaying = playback.currentTrack?.id == track.id,
+                                accent = accent,
+                                onClick = { vm.player.playTracks(res.videos, idx) },
+                                onMore = { vm.openTrackMenu(track) },
+                            )
                         }
                     }
                 }
@@ -977,21 +1478,22 @@ private fun TvLibraryBody(
             item { TvCardRowSection("Artists", lib.artists, accent) { vm.openCard(it) } }
         }
         if (lib.history.isNotEmpty()) {
-            item {
+            item(key = "library-history-header") {
                 Text("Recent history", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    lib.history.forEachIndexed { idx, track ->
-                        TvTrackRow(
-                            track = track,
-                            index = idx + 1,
-                            isPlaying = playback.currentTrack?.id == track.id,
-                            accent = accent,
-                            onClick = { vm.player.playTracks(lib.history, idx) },
-                            onMore = { vm.openTrackMenu(track) },
-                        )
-                    }
-                }
+            }
+            itemsIndexed(
+                items = lib.history,
+                key = { idx, track -> "library-history-${track.id}-$idx" },
+                contentType = { _, _ -> "track-row" },
+            ) { idx, track ->
+                TvTrackRow(
+                    track = track,
+                    index = idx + 1,
+                    isPlaying = playback.currentTrack?.id == track.id,
+                    accent = accent,
+                    onClick = { vm.player.playTracks(lib.history, idx) },
+                    onMore = { vm.openTrackMenu(track) },
+                )
             }
         }
     }
@@ -1018,11 +1520,11 @@ private fun TvCollectionBody(
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AsyncImage(
-                    model = col.thumbUrl,
+                TvThumb(
+                    url = col.thumbUrl,
                     contentDescription = col.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(156.dp).clip(YtmTokens.CoverShape),
+                    size = 156.dp,
+                    shape = YtmTokens.CoverShape,
                 )
                 Spacer(Modifier.width(24.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1042,7 +1544,11 @@ private fun TvCollectionBody(
                 }
             }
         }
-        itemsIndexed(col.tracks) { idx, track ->
+        itemsIndexed(
+            items = col.tracks,
+            key = { idx, track -> "collection-${track.id}-$idx" },
+            contentType = { _, _ -> "track-row" },
+        ) { idx, track ->
             TvTrackRow(
                 track = track,
                 index = idx + 1,
@@ -1073,11 +1579,11 @@ private fun TvArtistBody(
     ) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                AsyncImage(
-                    model = artist.thumbUrl,
+                TvThumb(
+                    url = artist.thumbUrl,
                     contentDescription = artist.name,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(132.dp).clip(CircleShape),
+                    size = 132.dp,
+                    shape = CircleShape,
                 )
                 Spacer(Modifier.width(24.dp))
                 Column {
@@ -1095,26 +1601,25 @@ private fun TvArtistBody(
             }
         }
         if (artist.topSongs.isNotEmpty()) {
-            item {
+            item(key = "artist-top-header") {
                 Text("Top songs", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
-                Spacer(Modifier.height(8.dp))
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    artist.topSongs.forEachIndexed { idx, track ->
-                        TvTrackRow(
-                            track = track,
-                            index = idx + 1,
-                            isPlaying = playback.currentTrack?.id == track.id,
-                            accent = accent,
-                            onClick = { vm.player.playTracks(artist.topSongs, idx) },
-                            onMore = { vm.openTrackMenu(track) },
-                        )
-                    }
-                }
+            }
+            itemsIndexed(
+                items = artist.topSongs,
+                key = { idx, track -> "artist-top-${track.id}-$idx" },
+                contentType = { _, _ -> "track-row" },
+            ) { idx, track ->
+                TvTrackRow(
+                    track = track,
+                    index = idx + 1,
+                    isPlaying = playback.currentTrack?.id == track.id,
+                    accent = accent,
+                    onClick = { vm.player.playTracks(artist.topSongs, idx) },
+                    onMore = { vm.openTrackMenu(track) },
+                )
             }
         }
-        items(artist.shelves) { shelf ->
-            TvShelfSection(shelf, playback.currentTrack?.id, accent, vm)
-        }
+        tvShelfItems(artist.shelves, playback.currentTrack?.id, accent, vm, "artist")
     }
 }
 
@@ -1159,7 +1664,11 @@ private fun TvSettingsBody(
                 480 to "480p",
                 360 to "360p",
             )
-            items(presets) { (h, label) ->
+            items(
+                items = presets,
+                key = { "quality-${it.first}" },
+                contentType = { "pill" },
+            ) { (h, label) ->
                 TvActionPill(
                     label = label,
                     icon = null,
@@ -1181,7 +1690,11 @@ private fun TvSettingsBody(
             listOf(VoiceLanguageOption(null, autoLabel)) + VOICE_LANGUAGE_PRESETS
         }
         LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            items(voiceOptions) { option ->
+            items(
+                items = voiceOptions,
+                key = { "voice-${it.tag ?: "auto"}" },
+                contentType = { "pill" },
+            ) { option ->
                 TvActionPill(
                     label = option.label,
                     icon = null,
@@ -1211,7 +1724,11 @@ private fun TvMoodChipsRow(
     onClick: (FfiChip) -> Unit,
 ) {
     LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        items(chips) { chip ->
+        itemsIndexed(
+            items = chips,
+            key = { idx, chip -> "chip-${chip.title}-${chip.params}-$idx" },
+            contentType = { _, _ -> "pill" },
+        ) { _, chip ->
             TvActionPill(
                 label = chip.title,
                 icon = null,
@@ -1223,42 +1740,62 @@ private fun TvMoodChipsRow(
     }
 }
 
-@Composable
-private fun TvShelfSection(
-    shelf: FfiShelf,
+private fun LazyListScope.tvShelfItems(
+    shelves: List<FfiShelf>,
     playingTrackId: String?,
     accent: Color,
     vm: MainViewModel,
+    keyPrefix: String,
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    shelves.forEachIndexed { shelfIndex, shelf ->
+        val prefix = "$keyPrefix-$shelfIndex"
         if (shelf.title.isNotBlank()) {
-            Text(
-                text = shelf.title,
-                style = MaterialTheme.typography.titleLarge,
-                color = YtmTokens.Text,
-                fontWeight = FontWeight.Bold,
-            )
+            item(key = "$prefix-header", contentType = "shelf-header") {
+                Text(
+                    text = shelf.title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = YtmTokens.Text,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(top = 14.dp),
+                )
+            }
         }
         if (shelf.cards.isNotEmpty()) {
-            LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                items(shelf.cards) { card ->
-                    TvMediaCard(card = card, accent = accent) { vm.openCard(card) }
-                }
+            item(key = "$prefix-cards", contentType = "card-row") {
+                TvCardRow(shelf.cards, accent) { vm.openCard(it) }
             }
         }
-        if (shelf.tracks.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                shelf.tracks.forEachIndexed { idx, track ->
-                    TvTrackRow(
-                        track = track,
-                        index = idx + 1,
-                        isPlaying = playingTrackId == track.id,
-                        accent = accent,
-                        onClick = { vm.player.playTracks(shelf.tracks, idx) },
-                        onMore = { vm.openTrackMenu(track) },
-                    )
-                }
-            }
+        itemsIndexed(
+            items = shelf.tracks,
+            key = { idx, track -> "$prefix-track-${track.id}-$idx" },
+            contentType = { _, _ -> "track-row" },
+        ) { idx, track ->
+            TvTrackRow(
+                track = track,
+                index = idx + 1,
+                isPlaying = playingTrackId == track.id,
+                accent = accent,
+                onClick = { vm.player.playTracks(shelf.tracks, idx) },
+                onMore = { vm.openTrackMenu(track) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun TvCardRow(
+    cards: List<FfiCard>,
+    accent: Color,
+    onCardClick: (FfiCard) -> Unit,
+) {
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+        itemsIndexed(
+            items = cards,
+            // A shelf can repeat a target, so the position is part of the key.
+            key = { idx, card -> "${card.targetKind}:${card.targetId}:$idx" },
+            contentType = { _, _ -> "media-card" },
+        ) { _, card ->
+            TvMediaCard(card = card, accent = accent) { onCardClick(card) }
         }
     }
 }
@@ -1277,12 +1814,37 @@ private fun TvCardRowSection(
             color = YtmTokens.Text,
             fontWeight = FontWeight.Bold,
         )
-        LazyRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-            items(cards) { card ->
-                TvMediaCard(card = card, accent = accent) { onCardClick(card) }
-            }
-        }
+        TvCardRow(cards, accent, onCardClick)
     }
+}
+
+@Composable
+private fun TvThumb(
+    url: String?,
+    contentDescription: String?,
+    size: Dp,
+    shape: Shape = YtmTokens.ThumbShape,
+    background: Color? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val px = with(LocalDensity.current) { size.roundToPx() }
+    val request = remember(url, px) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .size(px)
+            .crossfade(false)
+            .build()
+    }
+    AsyncImage(
+        model = request,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .size(size)
+            .clip(shape)
+            .then(if (background != null) Modifier.background(background) else Modifier),
+    )
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -1306,19 +1868,16 @@ private fun TvMediaCard(
             border = Border(BorderStroke(1.dp, Color.Transparent), shape = YtmTokens.CardShape),
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = YtmTokens.CardShape),
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.06f),
+        scale = tvFocusScale(1.06f),
         modifier = Modifier.width(180.dp),
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
-            AsyncImage(
-                model = card.thumbUrl,
+            TvThumb(
+                url = card.thumbUrl,
                 contentDescription = card.title,
-                contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(1f)
-                    .clip(coverShape)
-                    .background(Color.White.copy(alpha = 0.06f)),
+                size = 160.dp,
+                shape = coverShape,
+                background = Color.White.copy(alpha = 0.06f),
             )
             Spacer(Modifier.height(10.dp))
             Text(
@@ -1372,7 +1931,7 @@ private fun TvTrackRow(
                 ),
                 focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = YtmTokens.CardShape),
             ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.015f),
+            scale = tvFocusScale(1.015f),
             modifier = Modifier.weight(1f),
         ) {
             Row(
@@ -1387,11 +1946,12 @@ private fun TvTrackRow(
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                AsyncImage(
-                    model = track.thumbUrl,
+                TvThumb(
+                    url = track.thumbUrl,
                     contentDescription = track.title,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.size(46.dp).clip(YtmTokens.ThumbShape),
+                    size = 46.dp,
+                    shape = YtmTokens.ThumbShape,
+                    background = YtmTokens.GlassPanel,
                 )
                 Spacer(Modifier.width(14.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -1429,7 +1989,7 @@ private fun TvTrackRow(
             border = ClickableSurfaceDefaults.border(
                 focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = CircleShape),
             ),
-            scale = ClickableSurfaceDefaults.scale(focusedScale = 1.08f),
+            scale = tvFocusScale(1.08f),
         ) {
             Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", modifier = Modifier.size(20.dp))
@@ -1509,6 +2069,16 @@ private fun TvNowPlayingScreen(
     val track = playback.currentTrack ?: return
     var rightTab by remember { mutableIntStateOf(0) } // 0 = Karaoke Lyrics, 1 = Up Next
     var showQualityDialog by remember { mutableStateOf(false) }
+    val playPauseFocus = remember { FocusRequester() }
+    val fullscreenFocus = remember { FocusRequester() }
+
+    // Now Playing replaces the whole screen, so the previous focus owner is gone.
+    LaunchedEffect(videoFullscreen, playback.isShowingVideo) {
+        delay(120)
+        runCatching {
+            if (videoFullscreen) fullscreenFocus.requestFocus() else playPauseFocus.requestFocus()
+        }
+    }
 
     if (videoFullscreen && playback.isShowingVideo) {
         Box(
@@ -1570,6 +2140,7 @@ private fun TvNowPlayingScreen(
                     icon = Icons.Rounded.FullscreenExit,
                     accent = accent,
                     selected = true,
+                    modifier = Modifier.focusRequester(fullscreenFocus),
                 ) { onSetVideoFullscreen(false) }
             }
         }
@@ -1618,13 +2189,11 @@ private fun TvNowPlayingScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         val coverSide = minOf(maxWidth, maxHeight, 270.dp)
-                        AsyncImage(
-                            model = track.thumbUrl,
+                        TvThumb(
+                            url = track.thumbUrl,
                             contentDescription = track.title,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier
-                                .size(coverSide)
-                                .clip(YtmTokens.CoverShape),
+                            size = coverSide,
+                            shape = YtmTokens.CoverShape,
                         )
                     }
                 }
@@ -1706,6 +2275,7 @@ private fun TvNowPlayingScreen(
                     accent = accent,
                     active = true,
                     sizeDp = 60,
+                    modifier = Modifier.focusRequester(playPauseFocus),
                 ) { vm.player.togglePlayPause() }
 
                 TvCircleIconBtn(
@@ -1739,7 +2309,7 @@ private fun TvNowPlayingScreen(
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvActionPill("Lyrics", null, accent, selected = rightTab == 0) { rightTab = 0 }
-                    TvActionPill("Up Next (${playback.queue.size})", Icons.Rounded.QueueMusic, accent, selected = rightTab == 1) { rightTab = 1 }
+                    TvActionPill("Up Next (${playback.queue.size})", Icons.AutoMirrored.Rounded.QueueMusic, accent, selected = rightTab == 1) { rightTab = 1 }
                     if (playback.canSwitchSource) {
                         TvActionPill(
                             label = "Song",
@@ -1791,7 +2361,11 @@ private fun TvNowPlayingScreen(
                         contentPadding = PaddingValues(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                     ) {
-                        itemsIndexed(playback.queue) { idx, qTrack ->
+                        itemsIndexed(
+                            items = playback.queue,
+                            key = { idx, track -> "queue-${track.id}-$idx" },
+                            contentType = { _, _ -> "track-row" },
+                        ) { idx, qTrack ->
                             TvTrackRow(
                                 track = qTrack,
                                 index = idx + 1,
@@ -1888,6 +2462,7 @@ private fun TvCircleIconBtn(
     accent: Color,
     active: Boolean = false,
     sizeDp: Int = 46,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
     TvSurface(
@@ -1902,7 +2477,8 @@ private fun TvCircleIconBtn(
         border = ClickableSurfaceDefaults.border(
             focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
         ),
-        scale = ClickableSurfaceDefaults.scale(focusedScale = 1.12f),
+        scale = tvFocusScale(1.12f),
+        modifier = modifier,
     ) {
         Box(modifier = Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = desc, modifier = Modifier.size((sizeDp / 2).dp))

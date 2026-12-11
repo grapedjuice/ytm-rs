@@ -81,6 +81,7 @@ fun KawarpBackdrop(
     dim: Float,
     reduceMotion: Boolean,
     modifier: Modifier = Modifier,
+    animate: Boolean = true,
 ) {
     val idleBitmap = remember { createIdleBitmap() }
     var prevBitmap by remember { mutableStateOf(idleBitmap) }
@@ -101,8 +102,8 @@ fun KawarpBackdrop(
         }
     }
 
-    LaunchedEffect(isPlaying, reduceMotion) {
-        if (!isPlaying || reduceMotion) return@LaunchedEffect
+    LaunchedEffect(isPlaying, reduceMotion, animate) {
+        if (!isPlaying || reduceMotion || !animate) return@LaunchedEffect
         val throttleCompat = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU
         var lastNs = 0L
         var accumDt = 0f
@@ -126,7 +127,7 @@ fun KawarpBackdrop(
     }
 
     Box(modifier = modifier.fillMaxSize().background(YtmTokens.Bg)) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !reduceMotion) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !reduceMotion && animate) {
             KawarpAgslLayer(
                 prevBitmap = prevBitmap,
                 currBitmap = currBitmap,
@@ -141,7 +142,7 @@ fun KawarpBackdrop(
                 blend = blendAnim.value,
                 time = bgTime,
                 dim = dim,
-                reduceMotion = reduceMotion,
+                reduceMotion = reduceMotion || !animate,
             )
         }
     }

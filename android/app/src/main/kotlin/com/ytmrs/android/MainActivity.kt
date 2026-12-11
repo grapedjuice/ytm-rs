@@ -53,10 +53,12 @@ import com.ytmrs.android.auth.WebViewLoginActivity
 import com.ytmrs.android.ui.AppRoute
 import com.ytmrs.android.ui.DeviceFormFactor
 import com.ytmrs.android.ui.MainViewModel
+import com.ytmrs.android.ui.RecognizeState
 import com.ytmrs.android.ui.car.CarBoxApp
 import com.ytmrs.android.ui.components.LocalSearchBarBounds
 import com.ytmrs.android.ui.components.SearchBarBoundsHolder
 import com.ytmrs.android.ui.components.YtmFullscreenVideoOverlay
+import com.ytmrs.android.ui.components.YtmRecognizeSongDialog
 import com.ytmrs.android.ui.phone.PhoneApp
 import com.ytmrs.android.ui.rememberDeviceDisplayProfile
 import com.ytmrs.android.ui.theme.KawarpBackdrop
@@ -94,6 +96,16 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission(),
     ) { }
 
+    private val recordAudioPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            viewModel.recognizeSong()
+        } else {
+            viewModel.showToast(getString(R.string.recognize_permission_denied))
+        }
+    }
+
     private var voiceAvailable = false
 
     private fun requestNotificationPermissionIfNeeded() {
@@ -117,6 +129,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun requestRecognizeSong() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            viewModel.recognizeSong()
+        } else {
+            recordAudioPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
     private fun handleIncomingIntent(intent: Intent?) {
         if (intent?.action == Intent.ACTION_SEARCH) {
             firstSpokenQuery(listOfNotNull(intent.getStringExtra(SearchManager.QUERY)))
@@ -134,6 +154,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         voiceAvailable = isVoiceSearchAvailable(this)
         val onRequestVoiceSearch: () -> Unit = ::launchVoiceSearch
+        val onRequestRecognizeSong: () -> Unit = ::requestRecognizeSong
         // A rotation re-creates the activity with the same intent; the search already ran.
         if (savedInstanceState == null) {
             handleIncomingIntent(intent)
@@ -149,11 +170,13 @@ class MainActivity : ComponentActivity() {
             val ui by viewModel.ui.collectAsStateWithLifecycle()
             val playback by viewModel.playback.collectAsStateWithLifecycle()
             val profile = rememberDeviceDisplayProfile()
+            val isTv = profile.formFactor == DeviceFormFactor.Tv
 
             val targetAccent = playback.art?.accentArgb?.let { Color(it.toInt()) } ?: YtmTokens.AccentDefault
             val accent by animateColorAsState(
                 targetValue = targetAccent,
-                animationSpec = tween(durationMillis = if (ui.reduceMotion) 0 else 450),
+                // A full-tree accent tween is too expensive on TV; snap instead.
+                animationSpec = tween(durationMillis = if (ui.reduceMotion || isTv) 0 else 450),
                 label = "ytm_accent",
             )
 
@@ -215,6 +238,7 @@ class MainActivity : ComponentActivity() {
                         isPlaying = playback.isPlaying && !playback.isShowingVideo,
                         dim = if (ui.nowPlayingOpen) 0.85f else 0.48f,
                         reduceMotion = ui.reduceMotion,
+                        animate = !isTv,
                         modifier = Modifier.fillMaxSize(),
                     )
 
@@ -226,6 +250,7 @@ class MainActivity : ComponentActivity() {
                             accent = accent,
                             onRequestSignIn = launchWebViewSignIn,
                             onRequestVoiceSearch = onRequestVoiceSearch,
+                            onRequestRecognizeSong = onRequestRecognizeSong,
                         )
                         DeviceFormFactor.CarBox -> CarBoxApp(
                             vm = viewModel,
@@ -235,6 +260,7 @@ class MainActivity : ComponentActivity() {
                             accent = accent,
                             onRequestSignIn = launchWebViewSignIn,
                             onRequestVoiceSearch = onRequestVoiceSearch,
+                            onRequestRecognizeSong = onRequestRecognizeSong,
                         )
                         DeviceFormFactor.Tv -> TvApp(
                             vm = viewModel,
@@ -243,6 +269,29 @@ class MainActivity : ComponentActivity() {
                             accent = accent,
                             onRequestWebViewSignIn = launchWebViewSignIn,
                             onRequestVoiceSearch = onRequestVoiceSearch,
+                            onRequestRecognizeSong = onRequestRecognizeSong,
+                        )
+                    }
+
+                    if (ui.recognize !is RecognizeState.Hidden) {
+                        YtmRecognizeSongDialog(
+                            state = ui.recognize,
+                            playback = playback,
+                            accent = accent,
+                            onDismiss = viewModel::dismissRecognize,
+                            onPlay = { track ->
+                                viewModel.player.playTracks(listOf(track), 0)
+                                viewModel.dismissRecognize()
+                            },
+                            onQueue = { track ->
+                                viewModel.player.addToQueue(track)
+                                viewModel.dismissRecognize()
+                            },
+                            onSearch = { query ->
+                                viewModel.dismissRecognize()
+                                viewModel.navigateTop(AppRoute.Search)
+                                viewModel.submitSearch(query)
+                            },
                         )
                     }
 

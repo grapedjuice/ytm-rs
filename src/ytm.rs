@@ -9,6 +9,7 @@ use serde_json::{Value, json};
 use crate::backend::{ArtistPage, ArtistReleaseLoad, ArtistReleasePage, ArtistReleaseShelf, ArtistReleaseSource, Collection};
 use crate::model::{Card, Chip, Link, Shelf, ShelfKind, Target, Thumb, Track};
 use crate::ytmapi::Api;
+use crate::webmusic::Session;
 
 pub struct HomePage {
     pub chips: Vec<Chip>,
@@ -908,17 +909,24 @@ impl std::error::Error for NoPlaylist {}
 /// A playlist's first page (about 100 songs), the next page's token, and how many
 /// songs to stop at: `limit` (`None`: all), or fewer when a mix's header says so.
 pub async fn playlist_start(api: &Api, id: &str, auth: bool, limit: Option<usize>) -> anyhow::Result<(Collection, Option<String>, usize)> {
+    playlist_start_as(api, id, api.account().as_deref(), auth, limit).await
+}
+
+/// Like [`playlist_start`], as `account`, the account signed in when it was asked for
+/// (`None`: signed out), not whoever is signed in by now.
+pub async fn playlist_start_as(api: &Api, id: &str, account: Option<&Session>, auth: bool, limit: Option<usize>) -> anyhow::Result<(Collection, Option<String>, usize)> {
     if id == LIBRARY_SONGS {
-        let v = api.call_signed_in("browse", json!({ "browseId": LIBRARY_SONGS })).await?;
+        let account = account.ok_or_else(|| anyhow::anyhow!("sign in first"))?;
+        let v = api.call_with("browse", json!({ "browseId": LIBRARY_SONGS }), Some(account)).await?;
         let (c, token) = parse_library_songs(&v);
         return Ok((c, token, limit.unwrap_or(usize::MAX)));
     }
     // A podcast show's own page lists its episodes; a playlist's is "VL" and its id.
     let browse = if id.starts_with(SHOW_PREFIX) { id.to_owned() } else { format!("VL{id}") };
-    let v = api.call("browse", json!({ "browseId": browse }), auth).await?;
+    let v = api.call_with("browse", json!({ "browseId": browse }), account.filter(|_| auth)).await?;
     let Some((mut pl, token, count)) = parse_playlist(&v, id) else {
         // A session Google has revoked still gets answers, just signed-out ones.
-        anyhow::ensure!(!(auth && api.account().is_some() && crate::ytmapi::logged_out(&v)), "Your YouTube sign-in has expired");
+        anyhow::ensure!(!(auth && account.is_some() && crate::ytmapi::logged_out(&v)), "Your YouTube sign-in has expired");
         if v["contents"].is_null() {
             return Err(NoPlaylist.into());
         }
@@ -963,7 +971,12 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
 /// The playlist page after `token`: its songs, their entry ids, and the next token.
 /// Each page names the next, so they can only be read one after another.
 pub async fn playlist_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<(Vec<Track>, Vec<Option<String>>, Option<String>)> {
-    let v = api.call("browse", json!({ "continuation": token }), auth).await?;
+    playlist_more_as(api, token, api.account().filter(|_| auth).as_deref()).await
+}
+
+/// Like [`playlist_more`], as `account` (`None`: anonymously).
+pub async fn playlist_more_as(api: &Api, token: &str, account: Option<&Session>) -> anyhow::Result<(Vec<Track>, Vec<Option<String>>, Option<String>)> {
+    let v = api.call_with("browse", json!({ "continuation": token }), account).await?;
     // Taken for the end, a page of another shape would cut the list short.
     playlist_continuation(&v).ok_or_else(|| anyhow::anyhow!("a playlist page with no songs list"))
 }
@@ -2026,7 +2039,8 @@ pub async fn set_like(api: &Api, video_id: &str, like: bool) -> anyhow::Result<(
 /// liked separately, but with Premium, Liked Music lists a liked music video as its song,
 /// so the song shown may not be the one holding the like. `epoch`: the account and channel
 /// when the like was taken away; after a change the other half isn't theirs to touch.
-/// Returns the other half when its like was taken away too.
+/// Only a liked other half loses its like (see [`takes_like_away`]). Returns the other
+/// half when its like was taken away too.
 pub async fn remove_other_half_like(api: &Api, video_id: &str, epoch: u64, keep: &HashSet<String>) -> anyhow::Result<Option<String>> {
     if api.epoch() != epoch {
         return Ok(None);
@@ -2034,12 +2048,23 @@ pub async fn remove_other_half_like(api: &Api, video_id: &str, epoch: u64, keep:
     let body = json!({"videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true});
     let v = api.call_signed_in("next", body).await?;
     let Some(other) = parse_other_half(&v, video_id, keep) else { return Ok(None) };
+    if !takes_like_away(&Ok(song_rating(api, &other).await?)) {
+        return Ok(None);
+    }
     tokio::time::sleep(crate::backend::LIKE_GAP).await;
     if api.epoch() != epoch {
         return Ok(None);
     }
     set_like(api, &other, false).await?;
     Ok(Some(other))
+}
+
+/// Whether another version's like is taken away along with one's, by its rating as read
+/// (`song_rating`): only when it's confirmed liked. Taking a like away takes a dislike
+/// with it, so a disliked one, one with no rating, and one that couldn't be read are all
+/// left as they are.
+pub fn takes_like_away(read: &anyhow::Result<Option<SongRating>>) -> bool {
+    matches!(read, Ok(Some(SongRating::Like)))
 }
 
 pub async fn dislike(api: &Api, video_id: &str) -> anyhow::Result<()> {
@@ -3149,6 +3174,16 @@ fn upload_page(run: &Value) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_like_goes_with_the_other_version() {
+        assert!(takes_like_away(&Ok(Some(SongRating::Like))));
+        // A dislike would go with it; nothing to take, or nothing known: left alone.
+        assert!(!takes_like_away(&Ok(Some(SongRating::Dislike))));
+        assert!(!takes_like_away(&Ok(Some(SongRating::Indifferent))));
+        assert!(!takes_like_away(&Ok(None)));
+        assert!(!takes_like_away(&Err(anyhow::anyhow!("couldn't read it"))));
+    }
 
     #[test]
     fn a_refused_add_offering_add_anyway_is_about_duplicates() {

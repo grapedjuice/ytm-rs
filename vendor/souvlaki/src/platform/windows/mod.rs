@@ -17,6 +17,9 @@ use crate::{
 pub struct MediaControls {
     controls: SystemMediaTransportControls,
     button_handler_token: Option<EventRegistrationToken>,
+    // ytm-rs note: kept so `detach` removes the seek handler too. The app turns the
+    // controls off and on again, and each `attach` would otherwise add one more (#884).
+    position_handler_token: Option<EventRegistrationToken>,
     display_updater: SystemMediaTransportControlsDisplayUpdater,
     timeline_properties: SystemMediaTransportControlsTimelineProperties,
 }
@@ -68,6 +71,7 @@ impl MediaControls {
             display_updater,
             timeline_properties,
             button_handler_token: None,
+            position_handler_token: None,
         })
     }
 
@@ -134,8 +138,10 @@ impl MediaControls {
                 Ok(())
             }
         });
-        self.controls
-            .PlaybackPositionChangeRequested(&position_handler)?;
+        self.position_handler_token = Some(
+            self.controls
+                .PlaybackPositionChangeRequested(&position_handler)?,
+        );
 
         Ok(())
     }
@@ -145,6 +151,10 @@ impl MediaControls {
         self.controls.SetIsEnabled(false)?;
         if let Some(button_handler_token) = self.button_handler_token {
             self.controls.RemoveButtonPressed(button_handler_token)?;
+        }
+        if let Some(position_handler_token) = self.position_handler_token.take() {
+            self.controls
+                .RemovePlaybackPositionChangeRequested(position_handler_token)?;
         }
         Ok(())
     }

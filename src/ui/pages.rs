@@ -1444,6 +1444,17 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                                 acts.push(Action::QueueCollection(target.clone(), false));
                             }
                         }
+                        if !is_album && !c.is_show() {
+                            widgets::menu_submenu(ui, None, tr!("ui-export-playlist"), |ui| {
+                                widgets::menu_body(ui, 170.0);
+                                use crate::playlist_export::Format;
+                                for (format, label) in [(Format::Csv, tr!("dialog-export-csv")), (Format::Json, tr!("dialog-export-json"))] {
+                                    if widgets::menu_plain(ui, label) {
+                                        acts.push(Action::ExportPlaylist { id: id.to_owned(), title: c.title.clone(), format });
+                                    }
+                                }
+                            });
+                        }
                         if super::actions::shareable(&target) && widgets::menu_action(ui, Some(icon::LINK), crate::tr!("ui-share")) {
                             acts.push(Action::Share(target.clone()));
                         }
@@ -3749,6 +3760,14 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
+        setting_row(ui, tr!("settings-media-controls"), Some(tr!("settings-media-controls-desc")), |ui| {
+            if toggle(ui, &mut app.media_controls, tr!("settings-media-controls")).changed()
+                && let Some(m) = &mut app.media
+            {
+                m.set_enabled(app.media_controls);
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
             // What shows: a theme that starts as a rail turns the setting around.
             let mut collapsed = super::shell::is_rail(app);
@@ -3876,6 +3895,13 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut on, tr!("settings-keep-on-top")).changed() {
                 app.mini.set_pinned(ui.ctx(), on);
             }
+        });
+        #[cfg(any(target_os = "macos", windows))]
+        ui.add_enabled_ui(app.mini.pinned, |ui| {
+            divider(ui);
+            setting_row(ui, tr!("settings-mini-all-spaces"), Some(tr!("settings-mini-all-spaces-desc")), |ui| {
+                toggle(ui, &mut app.mini.all_spaces, tr!("settings-mini-all-spaces"));
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-mini-swipe"), Some(tr!("settings-mini-swipe-desc")), |ui| {
@@ -4155,6 +4181,8 @@ fn settings_shortcuts(ui: &mut Ui) {
             (tr!("settings-zoom-in-out"), &[tr!("settings-ctrl"), "+ / −"]),
             (tr!("settings-shortcut-zoom-reset"), &[tr!("settings-ctrl"), "0"]),
             (tr!("settings-shortcut-leave"), &[tr!("settings-esc")]),
+            (tr!("settings-shortcut-undo"), &[tr!("settings-ctrl"), "Z"]),
+            (tr!("settings-shortcut-quit"), &[tr!("settings-ctrl"), "Q"]),
         ];
         for (i, (what, combo)) in keys.iter().enumerate() {
             if !filter_show(ui, &format!("{what} {}", combo.join(" "))) {
@@ -4632,7 +4660,8 @@ fn spinner(ui: &Ui, center: egui::Pos2, radius: f32, color: egui::Color32) {
         center + vec2(t.cos(), t.sin()) * radius
     });
     ui.painter().add(egui::Shape::line(points.collect(), egui::Stroke::new(1.5, color)));
-    ui.ctx().request_repaint_after(std::time::Duration::from_millis(33));
+    // Fifteen updates per second keep the spinner legible without extra layout work.
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
 }
 
 /// A speaker on the network in "Play on": its kind's icon, its name and kind, and on the

@@ -219,12 +219,11 @@ impl App {
                 };
             }
             Cmd::Jump { index, id } => {
-                // The client's list may be from before the queue changed: a different song
-                // there now is left alone (a jam guest checks only its own copy of the queue).
-                // Nor is the playing song restarted, when the list was a moment behind.
-                let moved = id.is_some_and(|id| self.queue.entries.get(index).is_none_or(|e| e.track.id != id));
-                if !moved && Some(index) != self.queue.index {
-                    self.apply(Action::QueueJump(index));
+                let guest = self.jam.guest();
+                match remote_jump(&self.queue.entries, self.queue.index, index, id.as_deref(), guest) {
+                    Some(i) => self.apply(Action::QueueJump(i)),
+                    None if guest => log::info!("remote: jump ignored, a jam guest can't jump from a remote"),
+                    None => {}
                 }
             }
             Cmd::Seek(at) => {
@@ -1371,5 +1370,54 @@ mod account_block_tests {
         assert!(account_block("sign in to play this song", true).is_none());
         assert!(account_block("This video is only available to Music Premium members", true).is_some());
         assert!(account_block("decode: end of stream", false).is_none());
+    }
+}
+
+/// Where a remote client's jump to `index` goes, if anywhere. The client's list may be
+/// from before the queue changed: with `id`, a different song there now is left alone.
+/// Nor is the playing song restarted when the list was a moment behind.
+///
+/// A jam guest's queue is a copy of the host's, and the host is sent only the place, so a
+/// song the host moves meanwhile would play instead: a guest's remote doesn't jump.
+fn remote_jump(
+    entries: &[super::queue::Entry],
+    playing: Option<usize>,
+    index: usize,
+    id: Option<&str>,
+    jam_guest: bool,
+) -> Option<usize> {
+    let there = entries.get(index)?;
+    let moved = id.is_some_and(|id| there.track.id != id);
+    (!jam_guest && !moved && Some(index) != playing).then_some(index)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::queue::Entry;
+    use super::*;
+
+    fn queue(ids: &[&str]) -> Vec<Entry> {
+        ids.iter().map(|id| Entry::new(Track { id: (*id).into(), ..Default::default() }, None)).collect()
+    }
+
+    #[test]
+    fn a_remote_jump_plays_the_song_only_while_it_is_still_there() {
+        let q = queue(&["a", "b", "c"]);
+        assert_eq!(remote_jump(&q, Some(0), 2, Some("c"), false), Some(2));
+        assert_eq!(remote_jump(&q, Some(0), 2, None, false), Some(2));
+        // The song moved, or the queue got shorter, since the client's list.
+        assert_eq!(remote_jump(&q, Some(0), 2, Some("b"), false), None);
+        assert_eq!(remote_jump(&q, Some(0), 3, Some("d"), false), None);
+        assert_eq!(remote_jump(&q, Some(0), 3, None, false), None);
+        // The playing song isn't started over.
+        assert_eq!(remote_jump(&q, Some(2), 2, Some("c"), false), None);
+    }
+
+    #[test]
+    fn a_jam_guests_remote_does_not_jump() {
+        // Its index is the guest's copy of the queue, and the host may have moved songs.
+        let q = queue(&["a", "b", "c"]);
+        assert_eq!(remote_jump(&q, Some(0), 2, Some("c"), true), None);
+        assert_eq!(remote_jump(&q, Some(0), 1, None, true), None);
     }
 }

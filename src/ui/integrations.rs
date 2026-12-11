@@ -175,8 +175,8 @@ impl App {
             let wake = ctx.clone();
             self.remote.start(move || wake.request_repaint());
         }
+        let up_next = self.remote.up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         let track = self.playing_track();
-        let up_next = crate::remote::up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         self.remote.publish(crate::remote::Snapshot {
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),

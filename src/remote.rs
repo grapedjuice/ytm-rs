@@ -50,8 +50,14 @@ pub struct Snapshot {
     pub volume: f32,
     pub position: u64,
     pub duration: u64,
-    /// For a client's Up next list: see [`up_next`].
-    pub up_next: Vec<QueueItem>,
+    /// For a client's Up next list: see [`Remote::up_next`]. Shared, so the snapshot made
+    /// every frame doesn't copy the rows, and comparing it with the last one is cheap.
+    #[serde(serialize_with = "serialize_items")]
+    pub up_next: Arc<Vec<QueueItem>>,
+}
+
+fn serialize_items<S: serde::Serializer>(items: &Arc<Vec<QueueItem>>, s: S) -> Result<S::Ok, S::Error> {
+    items.as_slice().serialize(s)
 }
 
 /// How many upcoming songs a snapshot carries.
@@ -59,7 +65,7 @@ pub const UP_NEXT_SENT: usize = 50;
 
 /// An upcoming song. `index` is its place in the queue when sent, which moves when the
 /// queue changes: `{"cmd":"jump","value":index,"id":id}` plays it only while it's still there.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct QueueItem {
     pub index: usize,
     pub id: String,
@@ -68,18 +74,28 @@ pub struct QueueItem {
     pub cover_url: Option<String>,
 }
 
-/// The songs after `current` (from the start when nothing is current), up to
-/// [`UP_NEXT_SENT`]. It doesn't wrap around when repeat is on. `index` is each song's
-/// place in the whole queue, which a jump sends back.
-pub fn up_next<'a>(tracks: impl IntoIterator<Item = &'a crate::model::Track>, current: Option<usize>) -> Vec<QueueItem> {
-    let after = current.map_or(0, |i| i + 1);
+/// The rows for `tracks`, the first of which sits at `first` in the queue.
+fn items(tracks: &[crate::model::Track], first: usize) -> Vec<QueueItem> {
     tracks
-        .into_iter()
+        .iter()
         .enumerate()
-        .skip(after)
-        .take(UP_NEXT_SENT)
-        .map(|(index, t)| QueueItem { index, id: t.id.clone(), title: t.title.clone(), artist: t.artist_line(), cover_url: crate::backend::art_url(t) })
+        .map(|(i, t)| QueueItem {
+            index: first + i,
+            id: t.id.clone(),
+            title: t.title.clone(),
+            artist: t.artist_line(),
+            cover_url: crate::backend::art_url(t),
+        })
         .collect()
+}
+
+/// The Up next rows last made, and the songs they were made from.
+#[derive(Default)]
+struct UpNext {
+    /// Where the first of `tracks` sits in the queue.
+    first: usize,
+    tracks: Vec<crate::model::Track>,
+    items: Arc<Vec<QueueItem>>,
 }
 
 impl Default for Snapshot {
@@ -97,7 +113,7 @@ impl Default for Snapshot {
             volume: 1.0,
             position: 0,
             duration: 0,
-            up_next: Vec::new(),
+            up_next: Arc::default(),
         }
     }
 }
@@ -130,6 +146,7 @@ pub struct Remote {
     state: watch::Sender<Snapshot>,
     /// Dropping it (or `stop`) ends the server thread.
     stop: Option<oneshot::Sender<()>>,
+    up_next: UpNext,
 }
 
 impl Remote {
@@ -142,6 +159,7 @@ impl Remote {
             cmd_tx,
             state,
             stop: None,
+            up_next: UpNext::default(),
         }
     }
 
@@ -197,6 +215,28 @@ impl Remote {
                 true
             }
         });
+    }
+
+    /// The songs after `current` (from the start when nothing is current), up to
+    /// [`UP_NEXT_SENT`]. It doesn't wrap around when repeat is on. `index` is each song's
+    /// place in the whole queue, which a jump sends back.
+    ///
+    /// The UI asks every frame, so the rows are made again only when those songs, or where
+    /// they sit, change; otherwise it's the same `Arc`.
+    pub fn up_next<'a, I>(&mut self, tracks: I, current: Option<usize>) -> Arc<Vec<QueueItem>>
+    where
+        I: IntoIterator<Item = &'a crate::model::Track>,
+        I::IntoIter: Clone,
+    {
+        let first = current.map_or(0, |i| i + 1);
+        let listed = tracks.into_iter().skip(first).take(UP_NEXT_SENT);
+        let c = &mut self.up_next;
+        if c.first != first || !listed.clone().eq(c.tracks.iter()) {
+            c.tracks = listed.cloned().collect();
+            c.first = first;
+            c.items = Arc::new(items(&c.tracks, first));
+        }
+        c.items.clone()
     }
 
     pub fn drain(&self) -> Vec<Cmd> {
@@ -466,16 +506,45 @@ mod tests {
         assert!(reject_browser_origin(&plain, response()).is_ok());
     }
 
+    fn tracks(n: usize) -> Vec<crate::model::Track> {
+        (0..n).map(|i| crate::model::Track { id: format!("t{i}"), title: format!("Song {i}"), ..Default::default() }).collect()
+    }
+
     #[test]
     fn up_next_starts_after_the_current_song_with_queue_indexes() {
-        let tracks: Vec<crate::model::Track> = (0..60).map(|i| crate::model::Track { id: format!("t{i}"), ..Default::default() }).collect();
-        let ids = |items: Vec<QueueItem>| items.into_iter().map(|q| (q.index, q.id)).collect::<Vec<_>>();
-        assert_eq!(ids(up_next(&tracks[..5], Some(2))), [(3, "t3".to_owned()), (4, "t4".to_owned())]);
-        assert_eq!(ids(up_next(&tracks[..2], None)), [(0, "t0".to_owned()), (1, "t1".to_owned())]);
-        assert!(up_next(&tracks[..5], Some(4)).is_empty());
-        let long = up_next(&tracks, Some(0));
+        let tracks = tracks(60);
+        let mut remote = Remote::new();
+        let ids = |items: Arc<Vec<QueueItem>>| items.iter().map(|q| (q.index, q.id.clone())).collect::<Vec<_>>();
+        assert_eq!(ids(remote.up_next(&tracks[..5], Some(2))), [(3, "t3".to_owned()), (4, "t4".to_owned())]);
+        assert_eq!(ids(remote.up_next(&tracks[..2], None)), [(0, "t0".to_owned()), (1, "t1".to_owned())]);
+        assert!(remote.up_next(&tracks[..5], Some(4)).is_empty());
+        let long = remote.up_next(&tracks, Some(0));
         assert_eq!(long.len(), UP_NEXT_SENT);
         assert_eq!((long[0].index, long[UP_NEXT_SENT - 1].index), (1, UP_NEXT_SENT));
+    }
+
+    #[test]
+    fn up_next_is_made_again_only_when_its_songs_change() {
+        let mut tracks = tracks(80);
+        let mut remote = Remote::new();
+        let first = remote.up_next(&tracks, Some(3));
+        // Asked again with nothing changed: the same rows, not new ones.
+        assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
+        // Nor does a change past the listed songs make new ones.
+        tracks[70].title = "Changed far away".into();
+        assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
+        // A listed song's title, the next song playing, or songs moving do.
+        tracks[10].title = "Renamed".into();
+        let renamed = remote.up_next(&tracks, Some(3));
+        assert!(!Arc::ptr_eq(&first, &renamed));
+        assert_eq!(renamed[6].title, "Renamed");
+        assert_eq!(remote.up_next(&tracks, Some(4))[0].index, 5);
+        tracks.swap(5, 6);
+        let swapped = remote.up_next(&tracks, Some(4));
+        assert_eq!((swapped[0].id.as_str(), swapped[0].index), ("t6", 5));
+        // A snapshot holding the same rows compares equal, so nothing is sent again.
+        let snap = |up_next| Snapshot { up_next, ..Snapshot::default() };
+        assert_eq!(snap(swapped.clone()), snap(remote.up_next(&tracks, Some(4))));
     }
 
     #[test]
@@ -484,7 +553,7 @@ mod tests {
             title: "Song".into(),
             artist: "Artist".into(),
             playing: true,
-            up_next: vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None }],
+            up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None }]),
             ..Snapshot::default()
         };
         let v: Value = serde_json::from_str(&snapshot_json(&snap)).unwrap();

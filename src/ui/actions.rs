@@ -24,6 +24,10 @@ impl App {
             return;
         }
         match unlike {
+            // Its music video, disliked since, keeps its dislike: the song goes on its own.
+            Unlike::Track(track) if track.stands_for.as_deref().is_some_and(|id| self.ratings.get(id) == Some(SongRating::Dislike)) => {
+                self.set_many_likes(vec![track], false);
+            }
             Unlike::Track(track) => {
                 if let Some(id) = track.stands_for.clone() {
                     let video = Track { id, video: true, stands_for: None, ..track.clone() };

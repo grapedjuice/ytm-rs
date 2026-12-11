@@ -145,7 +145,7 @@ impl App {
         if !self.pending_unlikes().iter().any(|id| rated(id)) {
             return;
         }
-        let Some(Undo::Unlike { targets, .. }) = self.undo.take() else { return };
+        let Some(Undo::Unlike { targets, send, .. }) = self.undo.take() else { return };
         // Its toast's Undo has nothing left to take back.
         self.toast = None;
         let (keep, rest): (Vec<_>, Vec<_>) = targets.into_iter().partition(|id| rated(id));
@@ -153,7 +153,13 @@ impl App {
             return;
         }
         self.confirm_unliked(&rest);
-        let versions = UnlikeVersions { keep: keep.into_iter().collect(), ..Default::default() };
+        // What it was leaving alone stays so, and the rest's music videos still go with them.
+        let mut versions = match *send {
+            Req::LikeMany { versions, .. } => versions,
+            _ => UnlikeVersions::default(),
+        };
+        versions.stand_ins.retain(|id, _| rest.contains(id));
+        versions.keep.extend(keep);
         self.backend.request(Req::LikeMany { video_ids: rest, like: false, versions });
     }
 

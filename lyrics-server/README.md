@@ -45,6 +45,12 @@ What a `bypass` answer is:
 
 ### What is cached
 
+The value is the answer's stream, gzipped (`pack` in `src/lib.rs`): lyrics markup shrinks to about a
+fifth, and KV storage is billed by size. The app gets the same bytes either way. Entries written
+before this were plain text; `unpack` tells the two apart by gzip's first two bytes and reads both.
+A build from before this can't read a gzipped entry and would serve it as garbage, so rolling back
+that far means emptying the namespace first.
+
 One KV entry per video and set of song details, under the key `v1:{videoId}:{digest}`. The
 stored answer is a function of exactly what the worker sent to the API, so the key and the
 request to the API are built from the same canonical values (`Details` in `src/lib.rs`):
@@ -237,7 +243,7 @@ Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers
 ## Develop and test
 
 Unit tests cover the pure logic (cache key and the canonical details, video ids, clean and empty
-streams, which answers may be stored, Spicy expiry, Unison, the upstream User-Agent, the status
+streams, which answers may be stored, packing and unpacking, Spicy expiry, Unison, the upstream User-Agent, the status
 mapping, the invalidate body, form re-encoding) and run natively:
 
 ```sh

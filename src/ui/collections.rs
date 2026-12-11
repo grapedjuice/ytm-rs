@@ -201,6 +201,7 @@ impl App {
         for t in tracks {
             if like {
                 self.liked.insert(t.id.clone());
+                self.ratings.confirm(&t.id, crate::ytm::SongRating::Like);
             } else {
                 self.liked.remove(&t.id);
             }
@@ -276,7 +277,7 @@ impl App {
         if id == LIKED_MUSIC
             && let Some(o) = self.lists.get(LIKED_MUSIC)
         {
-            self.liked = o.c.tracks.iter().map(|t| t.id.clone()).collect();
+            self.liked = o.c.tracks.iter().flat_map(track_liked_ids).collect();
             log::debug!("hearts: {} liked (from Liked Music's first page or whole copy)", self.liked.len());
         }
         if let Arrival::Done(done) = arrival {
@@ -306,7 +307,7 @@ impl App {
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
         if id == LIKED_MUSIC {
             if page.kept {
-                self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
+                self.liked.extend(page.tracks.iter().flat_map(track_liked_ids));
             }
             log::debug!("hearts: {} liked", self.liked.len());
         }
@@ -557,6 +558,11 @@ impl App {
     }
 }
 
+/// Both the listed track id and any liked video id it stands in for.
+fn track_liked_ids(track: &Track) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(track.id.clone()).chain(track.stands_for.clone())
+}
+
 /// A card's subtitle ("Suko • 4 tracks") counting `n` instead, when it has a count and
 /// that's another one.
 fn with_count(subtitle: &str, n: u64) -> Option<String> {
@@ -776,5 +782,14 @@ mod tests {
         assert!(same_rows(&c, &c.tracks));
         assert!(!same_rows(&c, &c.tracks[1..]));
         assert!(!same_rows(&c, &[track("y"), track("x"), track("x")]));
+    }
+
+    #[test]
+    fn liked_ids_include_stand_in_video() {
+        let mut t = track("song");
+        t.stands_for = Some("video".into());
+        let ids: Vec<_> = super::track_liked_ids(&t).collect();
+        assert_eq!(ids, ["song", "video"]);
+        assert_eq!(super::track_liked_ids(&track("plain")).collect::<Vec<_>>(), ["plain"]);
     }
 }

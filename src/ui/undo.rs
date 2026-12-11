@@ -92,9 +92,10 @@ impl App {
             self.backend.request(send);
             return;
         }
-        let liked = tracks.iter().filter(|t| self.liked.contains(&t.id)).map(|t| t.id.clone()).collect();
+        let liked = tracks.iter().filter(|t| self.ratings.is_liked(&t.id, &self.liked)).map(|t| t.id.clone()).collect();
         let was = self.lists.unliking(&tracks);
         self.set_liked(&tracks, false);
+        self.confirm_unliked(&targets);
         let msg = match send {
             Req::LikeMany { .. } => tr!("likes-removed", count = tracks.len()),
             _ => crate::tr!("status-removed-liked").to_owned(),
@@ -220,6 +221,9 @@ impl App {
             }
             Undo::Unlike { liked, was, .. } => {
                 self.toast = None;
+                for id in &liked {
+                    self.ratings.confirm(id, crate::ytm::SongRating::Like);
+                }
                 self.liked.extend(liked);
                 self.lists.unlike_undone(was);
                 self.after_put_back(LIKED_MUSIC);

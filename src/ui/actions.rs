@@ -55,7 +55,7 @@ impl App {
         if like && tracks.iter().any(|t| self.unliking_soon(&t.id)) {
             self.undo();
         }
-        let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.liked.contains(&t.id) != like).collect();
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.ratings.is_liked(&t.id, &self.liked) != like).collect();
         if tracks.is_empty() { return; }
         let stand_ins = tracks.iter().filter(|_| !like).filter_map(|t| Some((t.id.clone(), t.stands_for.clone()?))).collect();
         let versions = UnlikeVersions { stand_ins, ..Default::default() };
@@ -320,12 +320,14 @@ impl App {
                 let id = Some(t.id.as_str());
                 let skip_generation = (!self.jam.guest() && (self.current_id() == id || self.playing_id() == id)).then_some(self.generation);
                 self.rating(|id| id == t.id);
+                self.ratings.confirm(&t.id, crate::ytm::SongRating::Dislike);
                 self.set_liked(std::slice::from_ref(&t), false);
                 self.backend.request(Req::Dislike { video_id: t.id, skip_generation });
             }
             Action::RemoveDislike(video_id) => {
                 if !self.logged_in { self.toast(crate::tr!("status-sign-in-rate")); return; }
                 self.rating(|id| id == video_id);
+                self.ratings.confirm(&video_id, crate::ytm::SongRating::Indifferent);
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),

@@ -320,6 +320,15 @@ impl Ratings {
         }
     }
 
+    /// Whether `id` should show as liked: a known rating overrides the Liked Music cache,
+    /// which may not have finished loading or may list a different upload for the song.
+    pub fn is_liked(&self, id: &str, liked: &HashSet<String>) -> bool {
+        match self.get(id) {
+            Some(rating) => rating == SongRating::Like,
+            None => liked.contains(id),
+        }
+    }
+
     pub fn finish(&mut self, video_id: String, round: u64, rating: Option<SongRating>, now: f64) {
         self.in_flight.remove(&round);
         if let Some(&Entry::Reading { round: current, retry_on_failure }) = self.entries.get(&video_id)
@@ -455,28 +464,34 @@ impl App {
         let visible = ctx.data_mut(|d| std::mem::take(&mut d.get_temp_mut_or_default::<Rows>(rows_id()).visible));
         let enabled = self.logged_in && (settings.list_icons || settings.dim_disliked);
         let mut wanted = Vec::new();
-        let playing = self.playing_id().filter(|id| self.logged_in && (settings.player_button || self.remote_enabled) && !id.is_empty());
-        let changed = playing.map(|id| (id, self.generation)) != self.ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
+        let playing = self.playing_id().filter(|id| self.logged_in && !id.is_empty()).map(str::to_owned);
+        let listed = self.current_id().filter(|id| self.logged_in && !id.is_empty() && Some(*id) != playing.as_deref()).map(str::to_owned);
+        let changed = playing.as_deref().map(|id| (id, self.generation)) != self.ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
         if changed {
-            self.ratings.playing = playing.map(|id| (id.to_owned(), self.generation));
-            if let Some((id, _)) = &self.ratings.playing
-                && !matches!(self.ratings.entries.get(id), Some(Entry::Confirmed(_)))
-            {
-                self.ratings.entries.remove(id);
+            self.ratings.playing = playing.clone().map(|id| (id, self.generation));
+            for id in [&playing, &listed].into_iter().flatten() {
+                if !matches!(self.ratings.entries.get(id), Some(Entry::Confirmed(_))) {
+                    self.ratings.entries.remove(id);
+                }
             }
         }
         if let Some((id, _)) = &self.ratings.playing {
             wanted.push(id.clone());
+        }
+        let has_listed = listed.is_some();
+        if let Some(id) = listed {
+            wanted.push(id);
         }
         if enabled {
             wanted.extend(visible);
         }
         // A liked song can't also be disliked: its rating is known without asking, which
         // spares a request for every row of Liked Music. What's playing is always asked.
+        let playing_count = usize::from(self.ratings.playing.is_some()) + usize::from(has_listed);
         let fetch: Vec<String> = wanted
             .iter()
             .enumerate()
-            .filter(|(i, id)| (*i == 0 && self.ratings.playing.is_some()) || !self.liked.contains(*id))
+            .filter(|(i, id)| *i < playing_count || !self.liked.contains(*id))
             .map(|(_, id)| id.clone())
             .collect();
         self.ratings.sync(&self.backend, ctx, now, &fetch);
@@ -622,6 +637,25 @@ mod tests {
         assert_eq!(rows.rating("song", true), Some(SongRating::Dislike));
         rows.ratings.insert("song".into(), SongRating::Indifferent);
         assert_eq!(rows.rating("song", true), Some(SongRating::Indifferent));
+    }
+
+    #[test]
+    fn ratings_is_liked_prefers_known_rating_over_liked_set() {
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["cached".to_owned()]);
+        assert!(ratings.is_liked("cached", &liked));
+        assert!(!ratings.is_liked("resumed", &liked));
+
+        // Resumed song whose rating comes back as Like before or without Liked Music loading.
+        ratings.entries.insert("resumed".into(), Entry::Reading { round: 1, retry_on_failure: true });
+        ratings.finish("resumed".into(), 1, Some(SongRating::Like), 0.0);
+        assert!(ratings.is_liked("resumed", &liked));
+
+        // A confirmed unlike or dislike overrides a stale entry in the Liked Music set.
+        ratings.confirm("cached", SongRating::Indifferent);
+        assert!(!ratings.is_liked("cached", &liked));
+        ratings.confirm("cached", SongRating::Dislike);
+        assert!(!ratings.is_liked("cached", &liked));
     }
 
     #[test]

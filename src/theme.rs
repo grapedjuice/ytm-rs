@@ -1118,6 +1118,10 @@ static FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::n
 /// a frame laid out before egui swaps fonts in never names a missing family.
 static CHOICE: std::sync::RwLock<Option<Chosen>> = std::sync::RwLock::new(None);
 
+/// The listener's lyrics font (Settings › Lyrics), for the lines themselves, over the
+/// font above. Empty: that one, or the theme's.
+static LYRIC_FONT_CHOICE: std::sync::RwLock<String> = std::sync::RwLock::new(String::new());
+
 /// Other installed fonts the theme names (its lyrics, romanization, translation), through
 /// the same always-there families as the one above, "extra0-<weight>" and on.
 static EXTRAS: std::sync::RwLock<Vec<Chosen>> = std::sync::RwLock::new(Vec::new());
@@ -1160,6 +1164,16 @@ pub fn set_font_choice(name: &str) {
 
 pub fn font_choice() -> String {
     FONT_CHOICE.read().unwrap().clone()
+}
+
+pub fn set_lyric_font_choice(name: &str) {
+    *LYRIC_FONT_CHOICE.write().unwrap() = name.to_owned();
+    // A bundled face installs nothing new, yet the lyrics laid out in the old one must go.
+    FONTS_GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub fn lyric_font_choice() -> String {
+    LYRIC_FONT_CHOICE.read().unwrap().clone()
 }
 
 /// Whether the listener's font is `name`, without copying it.
@@ -1213,6 +1227,14 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// text is set in Inter rather than mixing two typefaces letter by letter.
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
     font_for_text(font_key(name), weight, size, text)
+}
+
+/// `lyric_font_for` for the lyric lines themselves, in the listener's lyrics font if
+/// they picked one. Romanization and translation keep `lyric_font_for`.
+pub fn lyric_line_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let lyric = LYRIC_FONT_CHOICE.read().unwrap();
+    let key = if lyric.is_empty() { font_key(name) } else { key_of(&lyric) };
+    font_for_text(key, weight, size, text)
 }
 
 fn font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
@@ -1404,6 +1426,10 @@ fn load_choice(ui_font: &str, others: &[&str]) {
         if wanted(&n) && !n.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&n)) {
             extras.push(n);
         }
+    }
+    let lyric = lyric_font_choice();
+    if wanted(&lyric) && !lyric.eq_ignore_ascii_case(&ui_name) && !extras.iter().any(|e| e.eq_ignore_ascii_case(&lyric)) {
+        extras.insert(0, lyric);
     }
     extras.truncate(EXTRA_KEYS.len());
     let name = wanted(&ui_name).then_some(ui_name);

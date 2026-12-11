@@ -513,10 +513,10 @@ impl Cfg {
     }
     // Each takes the text it sets, so a line in a script the font lacks is all Inter.
     fn main_font(&self, text: &str) -> FontId {
-        theme::lyric_font_for(&self.font, self.weight, self.size, text)
+        theme::lyric_line_font_for(&self.font, self.weight, self.size, text)
     }
     fn bg_font(&self, text: &str) -> FontId {
-        theme::lyric_font_for(&self.font, self.bg_weight, self.size * self.bg_em, text)
+        theme::lyric_line_font_for(&self.font, self.bg_weight, self.size * self.bg_em, text)
     }
     fn roman_font(&self, text: &str) -> FontId {
         theme::lyric_font_for(&self.font, Weight::Semibold, self.deco_rem() * ROMAN_REM, text)

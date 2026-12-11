@@ -2340,7 +2340,12 @@ impl Backend {
             });
         }
         let saved = match saved {
-            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => return saved,
+            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => {
+                // The file's lyrics tag follows a source order changed since (no lookup).
+                let id = t.id.clone();
+                tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
+                return saved;
+            }
             saved => saved,
         };
         let video_id = t.id.clone();
@@ -2398,7 +2403,7 @@ impl Backend {
         };
         let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
-            LyricsSet::default()
+            LyricsSet { incomplete: true, ..Default::default() }
         });
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
@@ -3839,9 +3844,11 @@ pub fn art_url(t: &Track) -> Option<String> {
 
 /// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
 /// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
-/// in while that source is on (it may just have been switched on).
+/// in while that source is on (it may just have been switched on). Lyrics saved while a
+/// source failed to answer are looked up again, to fill in what it missed.
 fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
     age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
+        && !saved.incomplete
         && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
         && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
 }
@@ -3854,7 +3861,7 @@ mod saved_lyrics_tests {
 
     fn set(provider: Provider, unison: Option<UnisonCredit>) -> LyricsSet {
         let l = Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison };
-        LyricsSet { sources: vec![l] }
+        LyricsSet { sources: vec![l], ..Default::default() }
     }
 
     const DAY: Duration = Duration::from_secs(24 * 3600);
@@ -3877,6 +3884,13 @@ mod saved_lyrics_tests {
         // Unison's lyrics without its credit wait for the fresh look to name the submitter.
         let unison = Provider::UnisonSynced;
         assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+    }
+
+    #[test]
+    fn lyrics_saved_while_a_source_failed_are_looked_up_again() {
+        // Still saved (and shown offline), but a fresh look fills in what the source missed.
+        let partial = LyricsSet { incomplete: true, ..set(Provider::LrclibSynced, None) };
+        assert!(!saved_lyrics_current(&partial, Some(DAY), false));
     }
 }
 

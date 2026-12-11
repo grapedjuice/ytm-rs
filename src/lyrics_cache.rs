@@ -197,7 +197,7 @@ mod tests {
 
     fn set(text: &str) -> LyricsSet {
         let line = Line { start: 1000, dur: 2000, text: text.to_owned(), ..Default::default() };
-        LyricsSet { sources: vec![Lyrics { lines: vec![line], sync: Sync::Line, provider: Provider::BLyricsSynced, language: None, songwriters: vec![], unison: None }] }
+        LyricsSet { sources: vec![Lyrics { lines: vec![line], sync: Sync::Line, provider: Provider::BLyricsSynced, language: None, songwriters: vec![], unison: None }], ..Default::default() }
     }
 
     fn text(s: &LyricsSet) -> &str {

@@ -756,11 +756,18 @@ impl App {
     }
 
     /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
-    /// song again keeps what it has, loaded or on its way.
+    /// song again keeps what it has, loaded or on its way; an empty answer (no lyrics, or
+    /// a lookup that failed offline) is asked for again.
     fn want_lyrics(&mut self, playing: Track) {
+        use super::lyrics_ask::Held;
         self.lyric_view.reset();
-        let loaded = self.lyrics.as_ref().is_some_and(|(id, _)| *id == playing.id);
-        if self.lyrics_ask.want(playing, loaded, std::time::Instant::now()) {
+        let held = match &self.lyrics {
+            Some((id, set)) if *id == playing.id => {
+                if set.sources.is_empty() { Held::Empty } else { Held::Lyrics }
+            }
+            _ => Held::Nothing,
+        };
+        if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
             self.lyrics = None;
             self.lyrics_extras = None;
             self.extras_asked = None;
@@ -783,7 +790,7 @@ impl App {
 
     /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
     pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
-        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: self.playing() || self.buffering };
+        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: self.playing() && !self.buffering };
         match self.lyrics_ask.poll(std::time::Instant::now(), seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
@@ -792,6 +799,13 @@ impl App {
             super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
             super::lyrics_ask::Due::Wait => {}
         }
+    }
+
+    /// Ask for `track`'s lyrics now, outside the usual wait (Settings, as a source is
+    /// switched on): it isn't asked for a second time when it's due or wanted again.
+    pub(super) fn ask_lyrics_now(&mut self, track: Track) {
+        self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+        self.backend.request(Req::Lyrics(track));
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still

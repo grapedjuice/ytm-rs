@@ -3278,7 +3278,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             app.lyric_prefs.share();
         }
         if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
-            app.backend.request(crate::backend::Req::Lyrics(track));
+            app.ask_lyrics_now(track);
         }
         ui.add_space(6.0);
     });

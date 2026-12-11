@@ -281,6 +281,10 @@ fn derive_sync(lines: &[Line]) -> Sync {
 pub struct LyricsSet {
     #[serde(deserialize_with = "known_sources")]
     pub sources: Vec<Lyrics>,
+    /// A source failed to answer (offline, timed out, refused), so a later look may find
+    /// more: a download's lyrics saved from it are looked up again, not believed for weeks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
 }
 
 /// A downloaded song's saved lyrics without any source the app can't read: the rest of
@@ -535,7 +539,7 @@ impl Client {
             }
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
-        let set = LyricsSet { sources };
+        let set = LyricsSet { sources, incomplete: !all_ok };
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
@@ -2156,6 +2160,21 @@ pub fn parse_ttml(text: &str, song_ms: i32) -> Ttml {
 }
 
 #[cfg(test)]
+mod incomplete_tests {
+    use super::LyricsSet;
+
+    #[test]
+    fn a_set_a_source_failed_to_add_to_says_so_when_saved_and_read() {
+        let partial = LyricsSet { incomplete: true, ..Default::default() };
+        let json = serde_json::to_string(&partial).unwrap();
+        assert!(serde_json::from_str::<LyricsSet>(&json).unwrap().incomplete);
+        // A complete one is saved as before, and lyrics saved before the flag read as complete.
+        assert_eq!(serde_json::to_string(&LyricsSet::default()).unwrap(), r#"{"sources":[]}"#);
+        assert!(!serde_json::from_str::<LyricsSet>(r#"{"sources":[]}"#).unwrap().incomplete);
+    }
+}
+
+#[cfg(test)]
 mod cache_ttl_tests {
     #[test]
     fn lyrics_are_kept_four_weeks_under_spicy_lyrics_thirty_days() {
@@ -2758,7 +2777,7 @@ Two");
     fn unison_lyrics_saved_without_a_credit_credit_unison_alone() {
         let lyrics = |provider, unison| Lyrics { lines: vec![], sync: Sync::None, provider, language: None, songwriters: vec![], unison };
         let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())) };
-        let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)] };
+        let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)], ..Default::default() };
         set.credit_unison("v");
         assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None }));
         // One that has its credit keeps it, and other sources get none.

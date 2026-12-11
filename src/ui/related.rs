@@ -112,7 +112,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 continue;
                             }
                             widgets::shelf_header(ui, title, s.strapline.as_deref(), None, None);
-                            egui::ScrollArea::horizontal().id_salt(("np-related-cards", &video, i, &s.title)).auto_shrink([false, true]).show(ui, |ui| {
+                            let cards_out = egui::ScrollArea::horizontal().id_salt(("np-related-cards", &video, i, &s.title)).auto_shrink([false, true]).show(ui, |ui| {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 14.0;
                                     for c in cards {
@@ -122,6 +122,11 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                                 });
                                 ui.add_space(4.0);
                             });
+                            // A two-finger swipe across the row scrolls it, as a shelf's does,
+                            // rather than going back a page.
+                            if ui.rect_contains_pointer(cards_out.inner_rect) {
+                                super::trackpad::sideways_here(ui.ctx());
+                            }
                             ui.add_space(16.0);
                         }
                     }

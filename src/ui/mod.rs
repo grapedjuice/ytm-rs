@@ -43,6 +43,7 @@ mod seek_wheel;
 mod shell;
 mod shuffle;
 mod titlebar;
+mod trackpad;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
 #[cfg(target_os = "macos")]
@@ -923,6 +924,10 @@ pub struct App {
     forgetting: Option<(String, f64)>,
     /// Smooth scrolling: wheel distance still to be scrolled, or a touchpad coast.
     wheel: wheel::Glide,
+    /// Two-finger swipes on a trackpad: back and forward, and Now playing up and down.
+    trackpad: trackpad::Trackpad,
+    /// Where the player bar and Now playing were drawn last frame: what a swipe over them is.
+    zones: trackpad::Zones,
     /// Middle-click autoscroll (#478).
     autoscroll: autoscroll::Autoscroll,
 
@@ -1499,6 +1504,8 @@ impl App {
             search_menu: false,
             forgetting: None,
             wheel: wheel::Glide::default(),
+            trackpad: trackpad::Trackpad::default(),
+            zones: trackpad::Zones::default(),
             autoscroll: autoscroll::Autoscroll::default(),
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
@@ -2441,6 +2448,8 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        // Last frame's are read before this one draws its own.
+        self.zones.clear();
         // Linux: links asked for this frame are opened with the session's own environment (see `open`).
         let _links = crate::open::DrainLinks(ctx.clone());
         self.shortcuts(&ctx);
@@ -2849,6 +2858,8 @@ impl eframe::App for App {
         // Ahead of smooth scrolling: the wheel over a cover sets the volume, and over a seek
         // bar seeks, rather than scrolls. Not while autoscroll is on, which drops the wheel.
         let bars = std::mem::take(&mut self.seek_wheel.drawn);
+        // Two-finger swipes on the trackpad, before the wheel turns them into scrolls.
+        self.trackpad_by_swipe(ctx, &mut raw.events, raw.time.unwrap_or(0.0), &bars);
         if !self.autoscroll.active() {
             self.volume_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0), &bars);
             self.seek_by_wheel(ctx, &mut raw.events, raw.time.unwrap_or(0.0));

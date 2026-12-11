@@ -45,6 +45,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Explore
@@ -88,6 +89,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
@@ -164,6 +166,7 @@ import com.ytmrs.android.ui.theme.YtmTokens
 import com.ytmrs.android.ui.theme.YtmTvTypography
 import com.ytmrs.android.voice.VOICE_LANGUAGE_PRESETS
 import com.ytmrs.android.voice.VoiceLanguageOption
+import uniffi.ytm_android_ffi.FfiAccountInfo
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiChip
 import uniffi.ytm_android_ffi.FfiShelf
@@ -171,6 +174,36 @@ import uniffi.ytm_android_ffi.FfiTrack
 import kotlinx.coroutines.delay
 
 private val LocalTvReduceMotion = staticCompositionLocalOf { false }
+
+/**
+ * Remembers the last focused browse item so closing Now Playing can put the
+ * remote back where it was instead of jumping to the top. A [FocusRequester]
+ * itself does not survive the browse tree being disposed while the player is
+ * open (`remember` recreates it on return), so items register their *current*
+ * requester under a stable key here, and the key is what gets restored.
+ * Lives in `TvApp`, so the map itself survives disposal.
+ */
+private class TvFocusMemory {
+    var targetKey: String? = null
+    val requesters = mutableMapOf<String, FocusRequester>()
+}
+
+private val LocalTvFocusMemory = staticCompositionLocalOf<TvFocusMemory?> { null }
+
+/** Registers [requester] under [key] for [TvFocusMemory] restore while composed. */
+@Composable
+private fun TvFocusKey(requester: FocusRequester, key: String?) {
+    val memory = LocalTvFocusMemory.current ?: return
+    if (key == null) return
+    DisposableEffect(key, requester) {
+        memory.requesters[key] = requester
+        onDispose {
+            if (memory.requesters[key] == requester) {
+                memory.requesters.remove(key)
+            }
+        }
+    }
+}
 
 /** TV focus scale, disabled when the user asked for reduced motion. */
 @OptIn(ExperimentalTvMaterial3Api::class)
@@ -216,6 +249,7 @@ fun TvApp(
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val menuFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
+    val browseFocusMemory = remember { TvFocusMemory() }
     val focusManager = LocalFocusManager.current
     val saveableStateHolder = rememberSaveableStateHolder()
     var rootHasFocus by remember { mutableStateOf(false) }
@@ -240,14 +274,27 @@ fun TvApp(
     }
 
     // Now Playing replaces the whole screen; its focused transport button is
-    // disposed on close, so park the remote on the header Menu pill again.
+    // disposed on close. Snapshot the browse item that was focused when the
+    // player opened and put the remote back on it, so the user resumes
+    // browsing where they left off instead of jumping to the top.
     var wasNowPlayingOpen by remember { mutableStateOf(false) }
+    var focusToRestoreKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(ui.nowPlayingOpen) {
-        if (wasNowPlayingOpen && !ui.nowPlayingOpen) {
+        if (ui.nowPlayingOpen) {
+            focusToRestoreKey = browseFocusMemory.targetKey
+        } else if (wasNowPlayingOpen) {
             // Wait out the close transition and the focus system's own
             // restoration, which otherwise wins the race back to the hero.
+            // By now the browse tree has recomposed and re-registered its
+            // requesters under their stable keys.
             delay(500)
-            runCatching { menuFocus.requestFocus() }
+            val target = focusToRestoreKey?.let { browseFocusMemory.requesters[it] }
+            val restored = target?.let {
+                runCatching { it.requestFocus(); true }.getOrDefault(false)
+            } ?: false
+            if (!restored) {
+                runCatching { menuFocus.requestFocus() }
+            }
         }
         wasNowPlayingOpen = ui.nowPlayingOpen
     }
@@ -328,6 +375,7 @@ fun TvApp(
     ) {
         CompositionLocalProvider(
             LocalTvReduceMotion provides ui.reduceMotion,
+            LocalTvFocusMemory provides browseFocusMemory,
         ) {
             Box(modifier = rootModifier) {
                 if (ui.nowPlayingOpen && playback.currentTrack != null) {
@@ -590,8 +638,9 @@ private fun TvHeaderBar(
             label = "Menu",
             icon = Icons.Rounded.Menu,
             accent = accent,
+            focusRequester = menuFocus,
+            memoryKey = "header:menu",
             onClick = onOpenMenu,
-            modifier = Modifier.focusRequester(menuFocus),
         )
         if (ui.canGoBack) {
             TvActionPill(
@@ -616,7 +665,7 @@ private fun TvHeaderBar(
             style = MaterialTheme.typography.headlineSmall,
             color = YtmTokens.Text,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f).widthIn(min = 72.dp),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
@@ -654,34 +703,123 @@ private fun TvHeaderBar(
                         color = YtmTokens.Text,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.width(220.dp),
+                        modifier = Modifier.widthIn(max = 150.dp),
                     )
                 }
             }
         }
 
+        // Recognize and Refresh are icon-only on TV so the now-playing chip
+        // and the account chip always fit on screen; their labels would
+        // push the account name off the right edge.
         if (onRequestRecognizeSong != null) {
-            TvActionPill(
-                label = stringResource(R.string.recognize_song_label),
+            TvCircleIconBtn(
                 icon = Icons.Rounded.Headphones,
+                desc = stringResource(R.string.recognize_song_label),
                 accent = accent,
+                sizeDp = 44,
                 onClick = onRequestRecognizeSong,
             )
         }
 
-        TvActionPill(
-            label = "Refresh",
+        TvCircleIconBtn(
             icon = Icons.Rounded.Refresh,
+            desc = "Refresh",
             accent = accent,
+            sizeDp = 44,
             onClick = onRefresh,
         )
 
-        TvActionPill(
-            label = if (ui.account.signedIn) ui.account.name.ifBlank { "Account" } else "Sign in",
-            icon = null,
+        TvAccountPill(
+            account = ui.account,
             accent = accent,
             onClick = onOpenSignIn,
         )
+    }
+}
+
+/**
+ * Account chip for the TV header: avatar (photo or initial) plus the account
+ * name ellipsized inside a fixed budget, so long names shorten gracefully
+ * instead of being pushed off screen by the other header items.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvAccountPill(
+    account: FfiAccountInfo,
+    accent: Color,
+    onClick: () -> Unit,
+) {
+    val focusMemory = LocalTvFocusMemory.current
+    val pillFocus = remember { FocusRequester() }
+    TvFocusKey(pillFocus, "header:account")
+    val signedIn = account.signedIn
+    val name = account.name.ifBlank { if (signedIn) "Account" else "Sign in" }
+    TvSurface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = Color.White.copy(alpha = 0.08f),
+            focusedContainerColor = accent.copy(alpha = 0.34f),
+            contentColor = YtmTokens.Text,
+            focusedContentColor = YtmTokens.Text,
+        ),
+        border = ClickableSurfaceDefaults.border(
+            border = Border(BorderStroke(1.dp, YtmTokens.GlassBorder), shape = RoundedCornerShape(999.dp)),
+            focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
+        ),
+        scale = tvFocusScale(1.05f),
+        modifier = Modifier
+            .focusRequester(pillFocus)
+            .onFocusChanged {
+                if (it.isFocused) focusMemory?.targetKey = "header:account"
+            },
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val avatarUrl = account.avatarUrl
+            if (signedIn && !avatarUrl.isNullOrBlank()) {
+                TvThumb(
+                    url = avatarUrl,
+                    contentDescription = name,
+                    size = 30.dp,
+                    shape = CircleShape,
+                )
+            } else if (signedIn) {
+                Box(
+                    modifier = Modifier
+                        .size(30.dp)
+                        .clip(CircleShape)
+                        .background(accent),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = name.firstOrNull()?.uppercase() ?: "A",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.Black,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                Icon(
+                    imageVector = Icons.Rounded.AccountCircle,
+                    contentDescription = null,
+                    tint = YtmTokens.TextDim,
+                    modifier = Modifier.size(26.dp),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = name,
+                style = MaterialTheme.typography.labelLarge,
+                color = YtmTokens.Text,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.widthIn(max = 140.dp),
+            )
+        }
     }
 }
 
@@ -693,8 +831,14 @@ private fun TvActionPill(
     accent: Color,
     selected: Boolean = false,
     modifier: Modifier = Modifier,
+    focusRequester: FocusRequester? = null,
+    memoryKey: String? = null,
     onClick: () -> Unit,
 ) {
+    val focusMemory = LocalTvFocusMemory.current
+    val defaultFocus = remember { FocusRequester() }
+    val pillFocus = focusRequester ?: defaultFocus
+    TvFocusKey(pillFocus, memoryKey)
     TvSurface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
@@ -712,7 +856,11 @@ private fun TvActionPill(
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
         ),
         scale = tvFocusScale(1.05f),
-        modifier = modifier,
+        modifier = modifier
+            .focusRequester(pillFocus)
+            .onFocusChanged {
+                if (it.isFocused && memoryKey != null) focusMemory?.targetKey = memoryKey
+            },
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
@@ -761,6 +909,7 @@ private fun TvHomeBody(
     accent: Color,
 ) {
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val shouldLoadMore by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -787,19 +936,19 @@ private fun TvHomeBody(
     val feed = ui.homeFeed ?: return
     val heroes = remember(feed) { buildTvHeroes(feed.shelves) }
     val heroPlayFocus = remember { FocusRequester() }
-    var heroFocusRequested by remember { mutableStateOf(false) }
+    // Saveable so returning from Now Playing (which disposes this tree) does
+    // not re-run the landing effect, steal focus to the hero, and scroll the
+    // feed back to the very top.
+    var heroFocusRequested by rememberSaveable { mutableStateOf(false) }
 
-    // Landing on Home should put the remote straight on the banner's Play action.
+    // Landing on Home should put the remote straight on the banner's Play
+    // action. The hero's own focus handling scrolls the feed to the very
+    // top so the whole banner stays in frame (see TvHomeHero).
     LaunchedEffect(heroes.isNotEmpty()) {
         if (heroes.isEmpty() || heroFocusRequested) return@LaunchedEffect
         heroFocusRequested = true
         delay(180)
         runCatching { heroPlayFocus.requestFocus() }
-        // Focusing the pill makes the lazy list scroll the tall hero item to
-        // bring it into view, hiding the banner copy above the viewport.
-        // Land back at the very top so the whole banner stays in frame.
-        delay(150)
-        listState.scrollToItem(0, 0)
     }
 
     LazyColumn(
@@ -813,6 +962,9 @@ private fun TvHomeBody(
                     heroes = heroes,
                     accent = accent,
                     playFocus = heroPlayFocus,
+                    onActionFocused = {
+                        scope.launch { listState.scrollToItem(0, 0) }
+                    },
                     onPlay = { hero ->
                         val track = hero.track
                         if (track != null) {
@@ -931,6 +1083,7 @@ private fun TvHomeHero(
     heroes: List<TvHeroItem>,
     accent: Color,
     playFocus: FocusRequester,
+    onActionFocused: () -> Unit = {},
     onPlay: (TvHeroItem) -> Unit,
     onOpen: (TvHeroItem) -> Unit,
 ) {
@@ -1096,9 +1249,17 @@ private fun TvHomeHero(
                 icon = if (hero.track != null) Icons.Rounded.PlayArrow else null,
                 accent = accent,
                 selected = true,
-                modifier = Modifier
-                    .focusRequester(playFocus)
-                    .onFocusChanged { if (it.isFocused) focusedAction = 0 },
+                focusRequester = playFocus,
+                memoryKey = "hero:play",
+                modifier = Modifier.onFocusChanged {
+                    if (it.isFocused) {
+                        focusedAction = 0
+                        // Keep the whole banner in frame: without this the
+                        // lazy list scrolls just enough to show the pill,
+                        // cropping the copy at the top under the header.
+                        onActionFocused()
+                    }
+                },
                 onClick = { onPlay(hero) },
             )
             if (hero.hasDetails) {
@@ -1106,7 +1267,13 @@ private fun TvHomeHero(
                     label = "Details",
                     icon = null,
                     accent = accent,
-                    modifier = Modifier.onFocusChanged { if (it.isFocused) focusedAction = 1 },
+                    memoryKey = "hero:details",
+                    modifier = Modifier.onFocusChanged {
+                        if (it.isFocused) {
+                            focusedAction = 1
+                            onActionFocused()
+                        }
+                    },
                     onClick = { onOpen(hero) },
                 )
             }
@@ -1534,12 +1701,12 @@ private fun TvCollectionBody(
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvActionPill("Play all", Icons.Rounded.PlayArrow, accent, selected = true) {
+                        TvActionPill("Play all", Icons.Rounded.PlayArrow, accent, selected = true, memoryKey = "collection:play-all") {
                             if (col.tracks.isNotEmpty()) {
                                 playTrackAndOpenPlayer(vm, col.tracks, 0, playback.currentTrack?.id)
                             }
                         }
-                        TvActionPill("Shuffle", Icons.Rounded.Shuffle, accent) {
+                        TvActionPill("Shuffle", Icons.Rounded.Shuffle, accent, memoryKey = "collection:shuffle") {
                             if (col.tracks.isNotEmpty()) {
                                 vm.player.playTracks(col.tracks.shuffled(), 0)
                                 vm.setNowPlayingOpen(true)
@@ -1598,7 +1765,7 @@ private fun TvArtistBody(
                     }
                     Spacer(Modifier.height(12.dp))
                     if (artist.topSongs.isNotEmpty()) {
-                        TvActionPill("Play top songs", Icons.Rounded.PlayArrow, accent, selected = true) {
+                        TvActionPill("Play top songs", Icons.Rounded.PlayArrow, accent, selected = true, memoryKey = "artist:play-top") {
                             playTrackAndOpenPlayer(vm, artist.topSongs, 0, playback.currentTrack?.id)
                         }
                     }
@@ -1860,6 +2027,10 @@ private fun TvMediaCard(
     onClick: () -> Unit,
 ) {
     val coverShape = if (card.isRound) CircleShape else YtmTokens.CardShape
+    val focusMemory = LocalTvFocusMemory.current
+    val cardFocus = remember { FocusRequester() }
+    val cardKey = "card:${card.targetKind}:${card.targetId}"
+    TvFocusKey(cardFocus, cardKey)
     TvSurface(
         onClick = onClick,
         shape = ClickableSurfaceDefaults.shape(YtmTokens.CardShape),
@@ -1874,7 +2045,12 @@ private fun TvMediaCard(
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = YtmTokens.CardShape),
         ),
         scale = tvFocusScale(1.06f),
-        modifier = Modifier.width(180.dp),
+        modifier = Modifier
+            .width(180.dp)
+            .focusRequester(cardFocus)
+            .onFocusChanged {
+                if (it.isFocused) focusMemory?.targetKey = cardKey
+            },
     ) {
         Column(modifier = Modifier.padding(10.dp)) {
             TvThumb(
@@ -1934,6 +2110,13 @@ private fun TvTrackRow(
     onClick: () -> Unit,
     onMore: () -> Unit,
 ) {
+    val focusMemory = LocalTvFocusMemory.current
+    val rowFocus = remember(track.id) { FocusRequester() }
+    val moreFocus = remember(track.id) { FocusRequester() }
+    val rowKey = "track:${track.id}:$index"
+    val moreKey = "$rowKey:more"
+    TvFocusKey(rowFocus, rowKey)
+    TvFocusKey(moreFocus, moreKey)
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
@@ -1956,7 +2139,12 @@ private fun TvTrackRow(
                 focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = YtmTokens.CardShape),
             ),
             scale = tvFocusScale(1.015f),
-            modifier = Modifier.weight(1f),
+            modifier = Modifier
+                .weight(1f)
+                .focusRequester(rowFocus)
+                .onFocusChanged {
+                    if (it.isFocused) focusMemory?.targetKey = rowKey
+                },
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -2014,6 +2202,11 @@ private fun TvTrackRow(
                 focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = CircleShape),
             ),
             scale = tvFocusScale(1.08f),
+            modifier = Modifier
+                .focusRequester(moreFocus)
+                .onFocusChanged {
+                    if (it.isFocused) focusMemory?.targetKey = moreKey
+                },
         ) {
             Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
                 Icon(Icons.Rounded.MoreVert, contentDescription = "Track options", modifier = Modifier.size(20.dp))

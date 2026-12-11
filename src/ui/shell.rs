@@ -1599,7 +1599,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
                 Link::Song { .. } | Link::Page(Target::Song(_)) => (icon::MUSIC, crate::tr!("link-play-song")),
                 Link::Page(Target::Album(_)) => (icon::DISC_3, crate::tr!("link-open-album")),
                 Link::Page(Target::Playlist(_)) => (icon::LIST_MUSIC, crate::tr!("link-open-playlist")),
-                Link::Page(Target::Artist(_)) => (icon::USER, crate::tr!("link-open-artist")),
+                Link::Page(Target::Artist(_)) | Link::SongArtist { .. } => (icon::USER, crate::tr!("link-open-artist")),
                 Link::Resolve(_) => (icon::LINK, crate::tr!("link-open")),
                 Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
             };

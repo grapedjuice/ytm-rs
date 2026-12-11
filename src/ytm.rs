@@ -765,7 +765,9 @@ fn swap_songs(a: &mut Collection, videos: &[usize], songs: &[AlbumSong], english
         let (Some(t), Some(s)) = (a.tracks.get_mut(i), songs.get(i)) else { continue };
         let title = english.and_then(|e| e.get(i)).unwrap_or(&t.title);
         if t.id != s.id && same_title(title, &s.title) {
-            (t.id, t.duration) = (s.id.clone(), s.duration.or(t.duration));
+            let original_video = std::mem::replace(&mut t.id, s.id.clone());
+            a.album_credit_videos.push((t.id.clone(), original_video));
+            t.duration = s.duration.or(t.duration);
             (t.music_video, t.video) = (false, false);
             swapped += 1;
         }
@@ -833,6 +835,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         description: text(&h["description"]["musicDescriptionShelfRenderer"]["description"]),
         thumbs,
         tracks,
+        album_credit_videos: Vec::new(),
         set_ids: Vec::new(),
         count: None,
         owned: false,
@@ -857,16 +860,18 @@ fn album_song(mut t: Track, thumbs: &[Thumb], artists: &[Link], album: &Link) ->
 
 fn fill_artist_profiles(artists: &mut [Link], profiles: &[Link]) {
     for artist in artists.iter_mut().filter(|artist| artist.id.is_none()) {
-        let name = artist.name.trim().to_lowercase();
-        let mut ids = profiles.iter()
-            .filter(|profile| profile.name.trim().to_lowercase() == name)
-            .filter_map(|profile| profile.id.as_ref());
-        if let Some(first) = ids.next()
-            && ids.all(|id| id == first)
-        {
-            artist.id = Some(first.clone());
-        }
+        artist.id = artist_profile(&artist.name, profiles).map(str::to_owned);
     }
+}
+
+/// A name only takes a link when the available linked credits agree on the artist.
+fn artist_profile<'a>(name: &str, profiles: &'a [Link]) -> Option<&'a str> {
+    let name = name.trim().to_lowercase();
+    let mut ids = profiles.iter()
+        .filter(|profile| profile.name.trim().to_lowercase() == name)
+        .filter_map(|profile| profile.id.as_deref());
+    let first = ids.next()?;
+    ids.all(|id| id == first).then_some(first)
 }
 
 /// A playlist (including mixes and Liked Music), with up to `limit` tracks (`None`: all of them).
@@ -952,6 +957,7 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
         description: None,
         thumbs: Vec::new(),
         tracks,
+        album_credit_videos: Vec::new(),
         set_ids,
         count: None,
         owned: false,
@@ -1001,6 +1007,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
             description: text(&h["description"]["musicDescriptionShelfRenderer"]["description"]),
             thumbs: thumbs(thumb),
             tracks,
+            album_credit_videos: Vec::new(),
             set_ids,
             owned: owned(two),
             sorts: sorts(shelf),
@@ -1373,6 +1380,12 @@ pub async fn song(api: &Api, video_id: &str, auth: bool) -> anyhow::Result<Optio
     let panel = &v["contents"]["singleColumnMusicWatchNextResultsRenderer"]["tabbedRenderer"]["watchNextTabbedResultsRenderer"]["tabs"][0]
         ["tabRenderer"]["content"]["musicQueueRenderer"]["content"]["playlistPanelRenderer"];
     Ok(panel_page(panel).0.into_iter().map(|(t, _)| t).find(|t| t.id == video_id))
+}
+
+/// Resolve an unlinked credit when the listener clicks it. The song's own credits
+/// can link an artist the album only names, without looking up artists by name alone.
+pub async fn song_artist(api: &Api, video_id: &str, name: &str, auth: bool) -> anyhow::Result<Option<String>> {
+    Ok(song(api, video_id, auth).await?.and_then(|track| artist_profile(name, &track.artists).map(str::to_owned)))
 }
 
 /// The page a music.youtube.com address stands for: an artist's `@handle`, an album's list.
@@ -1919,6 +1932,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         description: text(&h["description"]).or_else(|| text(&h["description"]["musicDescriptionShelfRenderer"]["description"])),
         thumbs,
         tracks,
+        album_credit_videos: Vec::new(),
         set_ids: Vec::new(),
         count: None,
         owned: false,
@@ -3941,6 +3955,28 @@ mod tests {
             .map(|(id, t, len)| json!({"playlistPanelVideoRenderer": {"videoId": id, "title": {"runs": [{"text": t}]}, "lengthText": {"runs": [{"text": len}]}}}))
             .collect();
         json!({"contents": {"singleColumnWatchNextResults": {"playlist": {"playlist": {"title": title, "contents": contents}}}}})
+    }
+
+    #[tokio::test]
+    #[ignore = "queries public YouTube Music metadata"]
+    async fn gnx_artist_links_live() {
+        let api = Api::new(&std::env::temp_dir().join("ytm-rs-gnx-album-test"));
+        let album = album(&api, "MPREb_wCND3crJyDP").await.unwrap();
+        let solo = album.tracks.iter().find(|track| track.title.eq_ignore_ascii_case("squabble up")).unwrap();
+        assert_eq!(solo.artist_line(), "Kendrick Lamar");
+
+        let sza = "UCeKDV9JgivrXehVluw5bKFA";
+        for title in ["luther", "gloria"] {
+            let track = album.tracks.iter().find(|track| track.title.eq_ignore_ascii_case(title)).unwrap();
+            let credit = track.artists.iter().find(|artist| artist.name == "SZA").unwrap();
+            assert!(credit.id.as_deref().is_none_or(|id| id == sza), "{title}: album credit");
+
+            // Exercise the on-click lookup even when the album already links the credit.
+            let video_id = album.artist_credit_video(&track.id);
+            let resolved = song_artist(&api, video_id, "SZA", false).await.unwrap();
+            assert_eq!(resolved.as_deref(), Some(sza), "{title}: song credit");
+        }
+        assert_eq!(artist(&api, sza, false).await.unwrap().name, "SZA");
     }
 
     const RICK_ROWS: [(&str, &str, &str); 3] = [

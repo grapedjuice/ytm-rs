@@ -569,6 +569,9 @@ impl App {
     }
 
     fn open_link(&mut self, link: Link, queue: bool) {
+        if matches!(link, Link::SongArtist { .. }) && self.link_pending.as_ref() == Some(&link) {
+            return;
+        }
         let known = self.link_preview.take().filter(|(l, _)| *l == link).and_then(|(_, song)| song.ok());
         if crate::link::parse(&self.search_text).is_some() {
             self.reset_search();
@@ -591,7 +594,7 @@ impl App {
                 }
                 self.drop_pending_play();
             }
-            (Link::Resolve(_), _) => {}
+            (Link::Resolve(_) | Link::SongArtist { .. }, _) => {}
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });

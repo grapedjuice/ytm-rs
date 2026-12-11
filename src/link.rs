@@ -7,6 +7,8 @@ pub enum Link {
     /// A song or video, perhaps as one of a playlist's; `start`: the seconds in it starts at.
     Song { id: String, list: Option<String>, start: Option<u32> },
     Page(Target),
+    /// An artist credited without a profile on an album row. Resolve it from that song.
+    SongArtist { video_id: String, name: String },
     /// Only YouTube Music knows what this address stands for (`ytm::resolve`).
     Resolve(String),
     /// A jam's code.

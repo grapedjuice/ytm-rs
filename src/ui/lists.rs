@@ -761,6 +761,7 @@ mod tests {
             description: None,
             thumbs: vec![],
             tracks: songs.iter().map(|s| track(s)).collect(),
+            album_credit_videos: Vec::new(),
             set_ids: songs.iter().map(|s| Some(format!("set-{s}"))).collect(),
             count: Some(songs.len() as u64),
             owned: true,

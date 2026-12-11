@@ -314,6 +314,8 @@ pub struct Collection {
     pub description: Option<String>,
     pub thumbs: Vec<Thumb>,
     pub tracks: Vec<Track>,
+    /// Playback ID and original row ID for album videos replaced by their audio tracks.
+    pub album_credit_videos: Vec<(String, String)>,
     /// Each track's playlist entry id (`setVideoId`), for removing it; empty for albums.
     pub set_ids: Vec<Option<String>>,
     /// How many songs the playlist's header counts (unplayable ones too, so it can be more
@@ -339,6 +341,11 @@ pub struct PlaylistSort {
 }
 
 impl Collection {
+    pub fn artist_credit_video<'a>(&'a self, playback_id: &'a str) -> &'a str {
+        self.album_credit_videos.iter().find(|(id, _)| id == playback_id)
+            .map_or(playback_id, |(_, original)| original.as_str())
+    }
+
     /// A podcast show: its page lists episodes.
     pub fn is_show(&self) -> bool {
         ytm::list_id(&self.id) != self.id
@@ -1555,6 +1562,10 @@ impl Backend {
                 Ok(ytm::song(api, id, me).await?.map(LinkTo::Song))
             }
             Link::Resolve(url) => Ok(ytm::resolve(api, url).await?.map(LinkTo::Page)),
+            Link::SongArtist { video_id, name } => {
+                let id = ytm::song_artist(api, video_id, name, me).await?;
+                Ok(id.map(|id| LinkTo::Page(Target::Artist(id))))
+            }
             Link::Page(_) | Link::Jam(_) => Ok(None),
         }
     }
@@ -1749,7 +1760,11 @@ impl Backend {
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {
                         Ok(Some(to)) => Ok(to),
-                        Ok(None) => Err(crate::tr!("link-not-found").to_owned()),
+                        Ok(None) => Err(if let Link::SongArtist { name, .. } = &link {
+                            crate::tr!("link-artist-not-found", artist = name.as_str())
+                        } else {
+                            crate::tr!("link-not-found").to_owned()
+                        }),
                         Err(e) => {
                             log::warn!("{what} failed: {e:#}");
                             Err(if !unreachable(&e) {

@@ -371,6 +371,21 @@ pub fn linked_text(
     width: f32,
     acts: &mut Vec<Action>,
 ) -> Rect {
+    artist_text(ui, pos, text, links, None, font, color, width, acts)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn artist_text(
+    ui: &Ui,
+    pos: Pos2,
+    text: &str,
+    links: &[Link],
+    video_id: Option<&str>,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+    acts: &mut Vec<Action>,
+) -> Rect {
     let g = galley(ui, text, font, color, width);
     let rect = Rect::from_min_size(pos, g.size());
     // Names are found in the text as shown: right-to-left text is reordered, its names
@@ -386,7 +401,9 @@ pub fn linked_text(
         let end = start + name.len();
         // A shorter linked name can also occur inside a preceding unlinked name.
         search_from = end;
-        let Some(id) = &l.id else { continue };
+        if l.id.is_none() && video_id.is_none() {
+            continue;
+        }
         let c0 = shown[..start].chars().count();
         let c1 = shown[..end].chars().count();
         let x0 = g.pos_from_cursor(egui::text::CCursor::new(c0)).min.x;
@@ -401,7 +418,12 @@ pub fn linked_text(
             ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color));
         }
         if resp.clicked() {
-            acts.push(Action::Open(Target::Artist(id.clone())));
+            if let Some(id) = &l.id {
+                acts.push(Action::Open(Target::Artist(id.clone())));
+            } else if let Some(video_id) = video_id {
+                let link = crate::link::Link::SongArtist { video_id: video_id.to_owned(), name: l.name.clone() };
+                acts.push(Action::OpenLink(link, false));
+            }
         }
     }
     ui.painter().galley(pos, g.clone(), color);
@@ -1767,6 +1789,10 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
+    track_row_with_artist_links(ui, t, o, None, acts)
+}
+
+pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -1915,7 +1941,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     }
     title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
     if let Some(sub) = &sub {
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, theme::regular(13.0), dim, title_w - mark_w, acts);
+        artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, &t.artists, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);

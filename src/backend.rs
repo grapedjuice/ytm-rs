@@ -1210,6 +1210,8 @@ pub struct Backend {
     /// High quality: with Premium, every song goes through the signed-in web player
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
+    surround: Arc<std::sync::atomic::AtomicBool>,
+    probing_51: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
     backup_stream: Arc<std::sync::atomic::AtomicBool>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
@@ -1252,7 +1254,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), surround: Default::default(), probing_51: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -2798,7 +2800,7 @@ impl Backend {
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));
         }
-        let (source, s) = self.resolve(video_id, Want::Play).await?;
+        let (source, s) = self.resolve(video_id, self.play_want()).await?;
         Ok(Found::Url(source, s))
     }
 
@@ -2856,12 +2858,18 @@ impl Backend {
     /// Resolves a fresh URL from the same source and format, for a download that got a 403.
     fn refresher(&self, source: Source, video_id: &str, stream: &ResolvedStream) -> stream::Refresh {
         let (this, id) = (self.clone(), video_id.to_owned());
-        let (opus, size) = (stream.opus, stream.size);
+        let (opus, has_51, size) = (stream.opus, stream.has_51, stream.size);
         let starts = stream.starts.as_deref().map(Arc::<[f64]>::from);
         Arc::new(move || {
             let (this, id, starts) = (this.clone(), id.clone(), starts.clone());
             Box::pin(async move {
-                let want = if opus { Want::Opus } else { Want::Aac };
+                let want = if has_51 {
+                    Want::PlaySurround
+                } else if opus {
+                    Want::Opus
+                } else {
+                    Want::Aac
+                };
                 let s = this.resolve_from(source, &id, want).await?;
                 // The buffer is laid out for the format it started with.
                 anyhow::ensure!(s.opus == opus, "the stream changed format");
@@ -3104,7 +3112,7 @@ impl Backend {
     /// waits for the solver it needs. Playback takes Opus where there is one (Premium's
     /// 774 at ~256 kbps, else 251); a download takes the format it's saved in.
     async fn resolve(&self, video_id: &str, want: Want) -> anyhow::Result<(Source, ResolvedStream)> {
-        let best = want != Want::Play;
+        let best = matches!(want, Want::Aac | Want::Opus);
         let hq = best || self.hq.load(Ordering::Relaxed);
         if best
             && !self.jsc.ready()
@@ -3146,6 +3154,15 @@ impl Backend {
                     log::warn!("high quality stream failed for {video_id} ({e:#}); using standard quality");
                 }
             }
+        }
+        // When 5.1 surround is enabled and we didn't take Premium's WebMusic stream above,
+        // try Android's discrete 5.1 AAC (itag 258) stream before falling back to visionOS stereo.
+        if want == Want::PlaySurround
+            && crate::audio::surround::known_true_51(video_id) != Some(false)
+            && !self.refused(video_id, Source::Android51)
+            && let Ok(s) = self.resolve_from(Source::Android51, video_id, want).await
+        {
+            return Ok((Source::Android51, s));
         }
         // Downloads stay on the file stream: they're saved as the file it is.
         if !best && self.visionos_hls.load(Ordering::Relaxed) && !self.refused(video_id, Source::VisionOsHls) {
@@ -3232,7 +3249,7 @@ impl Backend {
     async fn signed_in(&self, session: &webmusic::Session, video_id: &str, want: Want, blocked: bool) -> anyhow::Result<(Source, ResolvedStream)> {
         let premium = self.is_premium(session).await;
         // Downloads stay on the file stream: they're saved as the file it is.
-        let safari = want == Want::Play && self.backup_stream.load(Ordering::Relaxed);
+        let safari = matches!(want, Want::Play | Want::PlaySurround) && self.backup_stream.load(Ordering::Relaxed);
         let mut last = None;
         let mut feed_asked = false;
         for source in signed_in_order(premium, safari, blocked, |s| self.refused(video_id, s)) {
@@ -3278,17 +3295,41 @@ impl Backend {
     /// The stream `want` takes from `source`: Opus can come from visionOS (251), the web
     /// player (Premium's 774 too) or, for a download, yt-dlp (251); HLS is AAC.
     async fn resolve_from(&self, source: Source, video_id: &str, want: Want) -> anyhow::Result<ResolvedStream> {
-        let plain = |s: innertube::Stream, ua: &str| ResolvedStream {
-            media: stream::Media::File(s.url),
-            starts: None,
-            size: s.size,
-            duration_ms: s.duration_ms,
-            user_agent: ua.to_owned(),
-            loudness_db: s.loudness_db,
-            opus: s.opus,
+        let plain = |s: innertube::Stream, ua: &str| {
+            // Only record positive 5.1 hits here: stereo-only clients (visionOS, iOS Producer,
+            // WEB_REMIX) omit itag 258 even on true 5.1 videos and must never erase the badge.
+            if s.has_51 {
+                crate::audio::surround::mark_true_51(video_id, true);
+                self.wake();
+            }
+            ResolvedStream {
+                media: stream::Media::File(s.url),
+                starts: None,
+                size: s.size,
+                duration_ms: s.duration_ms,
+                user_agent: ua.to_owned(),
+                loudness_db: s.loudness_db,
+                opus: s.opus,
+                has_51: s.has_51,
+            }
         };
         Ok(match source {
             Source::VisionOs => plain(self.visionos_stream(video_id, want).await?, innertube::UA),
+            Source::Android51 => {
+                let vd = self.api.visitor_data(false).await?;
+                match innertube::android_51_stream(&self.http(), video_id, &vd).await? {
+                    innertube::Android51::Stream(s) => plain(s, innertube::ANDROID_UA),
+                    innertube::Android51::Unavailable => {
+                        crate::audio::surround::mark_true_51(video_id, true);
+                        self.wake();
+                        anyhow::bail!("discrete 5.1 stream for {video_id} has no direct Android URL");
+                    }
+                    innertube::Android51::StereoOnly => {
+                        crate::audio::surround::mark_true_51(video_id, false);
+                        anyhow::bail!("no discrete 5.1 stream for {video_id}");
+                    }
+                }
+            }
             Source::IosProducer => {
                 let vd = self.api.visitor_data(false).await?;
                 plain(innertube::ios_producer_audio_stream(&self.http(), video_id, &vd).await?, innertube::IOS_PRODUCER_UA)
@@ -3296,7 +3337,7 @@ impl Backend {
             Source::VisionOsHls => {
                 let s = self.visionos_hls(video_id).await?;
                 let (starts, urls) = s.segments.into_iter().unzip();
-                ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false }
+                ResolvedStream { media: stream::Media::Segments(urls), starts: Some(starts), size: 0, duration_ms: s.duration_ms, user_agent: innertube::UA.to_owned(), loudness_db: s.loudness_db, opus: false, has_51: false }
             }
             Source::WebMusic => {
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("signed out"))?;
@@ -3323,10 +3364,10 @@ impl Backend {
                 if format == ytdlp::Format::SafariHls {
                     let (segments, duration_ms) = crate::hls::safari_playlist(&self.http(), &s.url, &s.user_agent).await?;
                     let (starts, urls) = segments.into_iter().unzip();
-                    ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false }
+                    ResolvedStream { media: stream::Media::TransportStream(urls), starts: Some(starts), size: 0, duration_ms, user_agent: s.user_agent, loudness_db: None, opus: false, has_51: false }
                 } else {
                     // yt-dlp's JSON doesn't carry YouTube's loudness figure.
-                    ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus }
+                    ResolvedStream { media: stream::Media::File(s.url), starts: None, size: s.size, duration_ms: s.duration_ms, user_agent: s.user_agent, loudness_db: None, opus: s.opus, has_51: false }
                 }
             }
         })
@@ -3345,6 +3386,7 @@ impl Backend {
             user_agent: webmusic::UA.to_owned(),
             loudness_db: None,
             opus: false,
+            has_51: false,
         })
     }
 
@@ -3438,6 +3480,77 @@ impl Backend {
         self.hq.store(on, Ordering::Relaxed);
     }
 
+    pub fn set_surround(&self, on: bool) {
+        let mut prefetched = self.prefetched.lock().unwrap();
+        if self.surround.swap(on, Ordering::Relaxed) != on {
+            if let Some((_, stream)) = prefetched.take() {
+                stream.cancel();
+            }
+            drop(prefetched);
+            self.audio.status.staged_gen.store(0, Ordering::Release);
+            self.audio.send(AudioCmd::ClearNext);
+            self.clear_staged();
+        }
+    }
+
+    fn play_want(&self) -> Want {
+        if self.surround.load(Ordering::Relaxed) { Want::PlaySurround } else { Want::Play }
+    }
+
+    /// Background check for discrete 5.1 (itag 258) availability on up to 50 uncached tracks
+    /// (search results, playlists, albums, or pasted links). Runs up to 6 probes concurrently
+    /// and wakes the UI immediately on each 5.1 match so badges appear fast.
+    pub fn probe_surround(&self, ids: Vec<String>) {
+        if !self.surround.load(Ordering::Relaxed) || ids.is_empty() {
+            return;
+        }
+        const MAX_PER_BATCH: usize = 50;
+        const CONCURRENCY: usize = 6;
+        let mut todo = Vec::new();
+        {
+            let mut active = self.probing_51.lock().unwrap();
+            for id in ids {
+                if todo.len() >= MAX_PER_BATCH {
+                    break;
+                }
+                if crate::audio::surround::known_true_51(&id).is_some() || !active.insert(id.clone()) {
+                    continue;
+                }
+                todo.push(id);
+            }
+        }
+        if todo.is_empty() {
+            return;
+        }
+        let this = self.clone();
+        self.rt.spawn(async move {
+            let Ok(vd) = this.api.visitor_data(false).await else {
+                let mut active = this.probing_51.lock().unwrap();
+                for id in todo {
+                    active.remove(&id);
+                }
+                return;
+            };
+            let http = this.http();
+            let sem = Arc::new(tokio::sync::Semaphore::new(CONCURRENCY));
+            for id in todo {
+                let (this, http, vd, sem) = (this.clone(), http.clone(), vd.clone(), sem.clone());
+                tokio::spawn(async move {
+                    let _permit = sem.acquire_owned().await;
+                    if this.surround.load(Ordering::Relaxed)
+                        && let Ok(has_51) = innertube::has_51_audio(&http, &id, &vd).await
+                    {
+                        crate::audio::surround::mark_true_51(&id, has_51);
+                        if has_51 {
+                            this.wake();
+                        }
+                    }
+                    this.probing_51.lock().unwrap().remove(&id);
+                });
+            }
+        });
+    }
+
     pub fn set_backup_stream(&self, on: bool) {
         let mut prefetched = self.prefetched.lock().unwrap();
         if self.backup_stream.swap(on, Ordering::Relaxed) != on {
@@ -3515,6 +3628,8 @@ fn reports_plays() -> bool {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Source {
     VisionOs,
+    /// Android client's discrete 6-channel 5.1 AAC (itag 258) when surround is enabled.
+    Android51,
     /// The visionOS player's HLS segments: where its file URLs are cut off at 1 MiB.
     VisionOsHls,
     /// iOS Producer's file, for a Made for Kids song visionOS refuses (#497).
@@ -3600,6 +3715,8 @@ struct ResolvedStream {
     loudness_db: Option<f32>,
     /// Opus in WebM; otherwise AAC in MP4, or a podcast feed's file.
     opus: bool,
+    /// Discrete 6-channel 5.1 AAC (itag 258).
+    has_51: bool,
 }
 
 impl ResolvedStream {

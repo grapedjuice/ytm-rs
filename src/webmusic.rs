@@ -412,12 +412,43 @@ impl Session {
         feed_of(&self.player(http, video_id, player.sts).await?)
     }
 
+    /// The youtube.com WEB player's answer for `video_id`, used when 5.1 surround is
+    /// enabled and WEB_REMIX omitted itag 258.
+    async fn web_player(&self, http: &reqwest::Client, video_id: &str, sts: u32) -> anyhow::Result<Value> {
+        const WEB: &str = "2.20260708.00.00";
+        let body = json!({
+            "context": {"client": {"clientName": "WEB", "clientVersion": WEB, "hl": ENGLISH.hl, "gl": ENGLISH.gl}},
+            "videoId": video_id,
+            "playbackContext": {"contentPlaybackContext": {"html5Preference": "HTML5_PREF_WANTS", "signatureTimestamp": sts}},
+            "contentCheckOk": true,
+            "racyCheckOk": true,
+        });
+        let resp = self.post(http, "https://www.youtube.com", "player", ("1", WEB, UA), body).await?;
+        anyhow::ensure!(resp["playabilityStatus"]["status"] == "OK", "WEB player not OK");
+        Ok(resp)
+    }
+
     /// The stream `pick_format` takes for `want`.
     pub async fn audio_stream(&self, http: &reqwest::Client, solver: &Solver, video_id: &str, want: Want) -> anyhow::Result<Audio> {
         let player = solver.player(http).await?;
-        let resp = self.player(http, video_id, player.sts).await?;
+        let mut resp = self.player(http, video_id, player.sts).await?;
         if let Some(feed) = feed_of(&resp)? {
             return Ok(Audio::Feed(feed));
+        }
+        // WEB_REMIX often omits 5.1 streams that youtube.com's WEB client serves; check WEB
+        // when 5.1 is requested and we haven't already confirmed this video is stereo-only.
+        if want == Want::PlaySurround
+            && crate::audio::surround::known_true_51(video_id) != Some(false)
+            && !resp["streamingData"]["adaptiveFormats"]
+                .as_array()
+                .is_some_and(|fs| crate::innertube::audio_format(fs, 258).is_some())
+            && let Ok(web_resp) = self.web_player(http, video_id, player.sts).await
+            && web_resp["streamingData"]["adaptiveFormats"]
+                .as_array()
+                .and_then(|fs| crate::innertube::audio_format(fs, 258))
+                .is_some_and(|f| f["url"].is_string() || f["signatureCipher"].is_string())
+        {
+            resp = web_resp;
         }
         let formats = resp["streamingData"]["adaptiveFormats"].as_array().map(Vec::as_slice).unwrap_or_default();
         let f = pick_format(formats, want).ok_or_else(|| anyhow::anyhow!("no audio stream in web player response"))?;
@@ -449,7 +480,8 @@ impl Session {
             pairs.push((sp, sig));
         }
         url.query_pairs_mut().clear().extend_pairs(pairs);
-        Ok(Audio::YouTube(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f) }))
+        let has_51 = crate::innertube::audio_format(formats, 258).is_some();
+        Ok(Audio::YouTube(Stream { url: url.into(), size, duration_ms, loudness_db, opus: is_opus(f), has_51 }))
     }
 }
 
@@ -496,12 +528,14 @@ fn feed_of(resp: &Value) -> anyhow::Result<Option<Feed>> {
     Ok(Some(Feed { url: url.to_owned(), duration_ms }))
 }
 
-/// The audio format to play, best first. Premium has 774 (Opus, ~256 kbps) and 141
+/// The audio format to play, best first. With 5.1 surround enabled, discrete 5.1 AAC
+/// (258, ~384 kbps) comes first when offered. Premium has 774 (Opus, ~256 kbps) and 141
 /// (AAC-LC, ~256 kbps); 251 and 140 are the ~128 kbps pair. Opus sounds better at the
 /// same bitrate, but 256 kbps of either beats 128 of the other, to play. A download
 /// takes the format it's saved in first: AAC only for an .m4a, Opus first for an .opus.
 fn pick_format(formats: &[Value], want: Want) -> Option<&Value> {
     let itags: &[u64] = match want {
+        Want::PlaySurround => &[258, 774, 141, 251, 140, 139],
         Want::Play => &[774, 141, 251, 140, 139],
         Want::Aac => &[141, 140, 139],
         Want::Opus => &[774, 251, 141, 140, 139],
@@ -579,6 +613,11 @@ mod tests {
         // takes AAC when that's all there is.
         assert_eq!(picked(&[f(251, opus)], Want::Aac), None);
         assert_eq!(picked(&[f(141, aac)], Want::Opus), Some((141, false)));
+        // With 5.1 surround enabled, discrete 5.1 AAC (258) is preferred over stereo streams.
+        let with_51 = [f(140, aac), f(141, aac), f(251, opus), f(774, opus), f(258, aac)];
+        assert_eq!(picked(&with_51, Want::PlaySurround), Some((258, false)));
+        assert_eq!(picked(&with_51, Want::Play), Some((774, true)));
+        assert_eq!(picked(&all, Want::PlaySurround), Some((774, true)));
     }
 
     #[test]

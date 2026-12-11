@@ -2915,6 +2915,8 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
         divider(ui);
         stereo_settings(app, ui);
         divider(ui);
+        surround_settings(app, ui);
+        divider(ui);
         let desc = if cfg!(windows) { tr!("settings-output-device-desc") } else { tr!("settings-output-device-desc-system") };
         setting_row(ui, tr!("settings-output-device"), Some(desc), |ui| {
             play_on_picker(app, ui);
@@ -4991,6 +4993,42 @@ fn stereo_settings(app: &mut App, ui: &mut Ui) {
     });
     if app.stereo != before {
         app.audio.set_stereo(app.stereo);
+    }
+}
+
+/// Settings › Sound: optional 5.1 surround output and stereo upmix mode.
+fn surround_settings(app: &mut App, ui: &mut Ui) {
+    use crate::audio::surround::UpmixMode;
+    let before = (app.surround_51, app.surround_mode);
+    setting_row(ui, tr!("settings-surround-51"), Some(tr!("settings-surround-51-desc")), |ui| {
+        toggle(ui, &mut app.surround_51, tr!("settings-surround-51"));
+    });
+    ui.add_enabled_ui(app.surround_51, |ui| {
+        divider(ui);
+        setting_row(ui, tr!("settings-surround-upmix-mode"), Some(tr!("settings-surround-upmix-mode-desc")), |ui| {
+            let btn = dropdown_button(ui, app.surround_mode.label(), 180.0, tr!("settings-surround-upmix-mode"));
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 180.0);
+                for mode in UpmixMode::ALL {
+                    if option_row(ui, mode.label(), mode == app.surround_mode).clicked() {
+                        app.surround_mode = mode;
+                        ui.close();
+                    }
+                }
+            });
+        });
+    });
+    if (app.surround_51, app.surround_mode) != before {
+        app.audio.set_surround(app.surround_51, app.surround_mode);
+        if app.surround_51 != before.0 {
+            if app.surround_51 {
+                app.surround_prompt_dismissed = true;
+            }
+            app.backend.set_surround(app.surround_51);
+            if app.surround_51 {
+                app.probe_visible_surround();
+            }
+        }
     }
 }
 

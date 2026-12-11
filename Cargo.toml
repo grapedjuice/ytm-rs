@@ -167,7 +167,11 @@ winresource = "0.1.31"
 # full window's size doesn't constrain where the mini player can go.
 # It also hears the X11 settings that come after it connects, and takes the cursor size
 # from them (#326): see the ytm-rs notes in vendor/winit/src/platform_impl/linux/x11/xdisplay.rs.
+# symphonia-codec-aac with 5.1 (6-channel) AAC-LC decoding and Windows/SMPTE channel
+# ordering for YouTube's discrete 5.1 streams (itag 258): see the ytm-rs notes in
+# vendor/symphonia-codec-aac/src/aac/mod.rs.
 [patch.crates-io]
 epaint = { path = "vendor/epaint" }
 souvlaki = { path = "vendor/souvlaki" }
+symphonia-codec-aac = { path = "vendor/symphonia-codec-aac" }
 winit = { path = "vendor/winit" }

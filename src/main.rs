@@ -258,11 +258,17 @@ fn main() -> eframe::Result {
             let volume = if std::env::var_os("YTM_MUTE").is_some() { 0.0 } else { volume };
 
             let device = destination::Destination::parse(&cc.storage.and_then(|s| s.get_string("output_device")).unwrap_or_default());
+            let surround_51 = cc.storage.and_then(|s| s.get_string("surround_51")).is_some_and(|v| v == "1");
+            let surround_mode = cc
+                .storage
+                .and_then(|s| s.get_string("surround_upmix_mode"))
+                .map(|v| audio::surround::UpmixMode::from_key(&v))
+                .unwrap_or_default();
             // Before the audio engine, which looks for picked network speakers if it may.
             destination::set_allowed(cc.storage.and_then(|s| s.get_string("local_network")).is_some_and(|v| v == "1"));
 
             let (audio_tx, audio_rx) = unbounded();
-            let audio = audio::spawn(volume, log_volume, device, audio_tx, wake);
+            let audio = audio::spawn(volume, log_volume, device, surround_51, surround_mode, audio_tx, wake);
 
             let data_dir = data_dir();
             let (resp_tx, resp_rx) = unbounded();

@@ -1916,7 +1916,24 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if marked {
         download_mark(ui, x, if sub.is_some() { cy + 10.0 } else { cy }, opacity);
     }
-    title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, title_room);
+    let has_51 = crate::audio::surround::is_true_51_badged(&t.id);
+    let badge_51_w = if has_51 { 32.0 } else { 0.0 };
+    let title_rect = title_at(ui, pos2(title_x, title_y), &t.title, t.explicit, theme::semibold(14.5), title_col, (title_room - badge_51_w).max(0.0));
+    if has_51 && title_room > badge_51_w {
+        let badge = Rect::from_min_size(pos2(title_rect.right() + 6.0, title_rect.center().y - 7.5), vec2(26.0, 15.0));
+        let fg = if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { o.accent };
+        ui.painter().rect(
+            badge,
+            4.0,
+            theme::with_alpha(o.accent, 0.16 * opacity),
+            egui::Stroke::new(1.0, theme::with_alpha(o.accent, 0.42 * opacity)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(badge.center(), Align2::CENTER_CENTER, "5.1", theme::semibold(10.0), theme::with_alpha(fg, opacity));
+        if ui.rect_contains_pointer(badge) {
+            ui.interact(badge, base.id.with("badge-51"), Sense::hover()).on_hover_text(crate::tr!("player-true-51-badge-tip"));
+        }
+    }
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };

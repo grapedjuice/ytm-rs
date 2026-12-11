@@ -22,6 +22,7 @@ pub mod limiter;
 pub mod reverb;
 pub mod spectrum;
 pub mod stereo;
+pub mod surround;
 pub mod tempo;
 
 pub enum AudioCmd {
@@ -36,6 +37,10 @@ pub enum AudioCmd {
     GaplessStarted(u64),
     /// A decoder positioned at `at`, replacing the current one; only the latest seek's lands.
     Replace { generation: u64, seek: u64, decoder: TrackDecoder, at: Duration, seekable: bool },
+    /// The off-thread seek/rebuild decoder failed; clears any pending rebuild guard.
+    ReplaceFailed { generation: u64, seek: u64 },
+    /// Rebuild the mixer and reopen the output sink (e.g. when 5.1 surround is toggled).
+    RebuildOutput,
     Pause,
     Resume,
     Stop,
@@ -172,6 +177,14 @@ pub struct AudioStatus {
     eq: Arc<eq::EqParams>,
     /// Crossfeed, mono and balance, after the equalizer.
     stereo: Arc<stereo::StereoParams>,
+    /// Optional 5.1 surround output and stereo upmix mode.
+    surround: Arc<surround::SurroundParams>,
+    /// Native decoded channel count of the active track (6 = discrete true 5.1, 2 = stereo, 0 = none).
+    source_channels: AtomicU8,
+    /// Channel count the active output mixer/device is running at (6 = 5.1, 2 = stereo, 1 = mono).
+    output_channels: AtomicU8,
+    /// Native channel count reported by the active output device before any 2ch cap (6+ = 5.1 capable).
+    device_max_channels: AtomicU8,
     /// The reverb, between the equalizer and those.
     reverb: Arc<reverb::ReverbParams>,
     /// Playback speed, applied to each song as it plays.
@@ -194,6 +207,26 @@ impl AudioStatus {
 
     pub fn speed_arc(&self) -> Arc<tempo::Speed> {
         self.speed.clone()
+    }
+
+    /// Native decoded channel count of the playing song (6 for discrete true 5.1, 2 for stereo, 0 when stopped).
+    pub fn source_channels(&self) -> u16 {
+        self.source_channels.load(Ordering::Relaxed) as u16
+    }
+
+    /// Active output mixer/device channel count (6 for 5.1, 2 for stereo, 1 for mono).
+    pub fn output_channels(&self) -> u16 {
+        self.output_channels.load(Ordering::Relaxed) as u16
+    }
+
+    /// True when the currently playing song is a native discrete 6-channel (5.1) stream.
+    pub fn is_true_surround(&self) -> bool {
+        self.source_channels.load(Ordering::Relaxed) >= 6
+    }
+
+    /// True when the system's active output device natively supports 5.1 (6+ channels).
+    pub fn device_supports_51(&self) -> bool {
+        self.device_max_channels.load(Ordering::Relaxed) >= 6
     }
 
     pub fn position(&self) -> Duration {
@@ -746,6 +779,18 @@ impl AudioHandle {
         self.status.stereo.set(s);
     }
 
+    /// Enable or disable native 5.1 output and pick how stereo tracks are upmixed.
+    /// Toggling 5.1 rebuilds the mixer and output device; changing only the upmix
+    /// mode glides smoothly without interrupting playback.
+    pub fn set_surround(&self, enabled: bool, mode: surround::UpmixMode) {
+        let was_enabled = self.status.surround.enabled();
+        self.status.surround.set(enabled, mode);
+        surround::set_badges_enabled(enabled);
+        if was_enabled != enabled {
+            self.send(AudioCmd::RebuildOutput);
+        }
+    }
+
     /// The reverb's amount, 0 (off) to 100, and its room. Takes effect at once, gliding
     /// there.
     pub fn set_reverb(&self, amount: u8, room: reverb::RoomSize) {
@@ -813,14 +858,17 @@ fn build_seek(mut j: SeekJob, pending: &std::sync::Mutex<Option<SeekJob>>, tx: &
         Ok((decoder, pos)) => {
             let _ = tx.send(AudioCmd::Replace { generation, seek, decoder, at: pos, seekable });
         }
-        Err(e) => match shared.failure() {
-            Some(failure) => {
-                let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
+        Err(e) => {
+            let _ = tx.send(AudioCmd::ReplaceFailed { generation, seek });
+            match shared.failure() {
+                Some(failure) => {
+                    let _ = events.send(AudioEvent::Interrupted { generation, at: pos, failure });
+                }
+                None => {
+                    let _ = events.send(AudioEvent::Error(crate::tr!("audio-seek-failed", error = e)));
+                }
             }
-            None => {
-                let _ = events.send(AudioEvent::Error(crate::tr!("audio-seek-failed", error = e)));
-            }
-        },
+        }
     }
 }
 
@@ -842,6 +890,7 @@ struct Queued {
     generation: u64,
     shared: Arc<Shared>,
     fallback_duration_ms: u64,
+    channels: u8,
     fade_out: Arc<AtomicU32>,
     song_ms: Arc<AtomicU64>,
     norm: Arc<AtomicU32>,
@@ -1115,6 +1164,8 @@ fn show_norm(status: &AudioStatus, shared: Option<&Shared>) {
 /// without touching the players or the songs in them.
 struct Output {
     mixer: Mixer,
+    /// Channel count the current `mixer` was built for (2 for stereo, 6 for 5.1, 1 for mono).
+    mixer_channels: u16,
     /// Our mixer's output while no device has it; the device's `Bridge` holds it.
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     sink: Option<MixerDeviceSink>,
@@ -1145,20 +1196,31 @@ struct Output {
     checked: Instant,
 }
 
-/// How many channels to open an output device with, given what it defaults to: stereo at
-/// most, since the system mixer spreads that across a surround device's speakers.
-fn output_channels(default: u16) -> u16 {
-    default.min(2)
+/// How many channels to open an output device with, given what it defaults to.
+/// Stereo at most by default, since the system mixer spreads that across a surround
+/// device's speakers (#498). With 5.1 surround enabled, devices with 6 or more channels
+/// open natively in 6-channel (5.1) mode.
+fn output_channels(default: u16, surround_51: bool) -> u16 {
+    if surround_51 && default >= 6 {
+        6
+    } else {
+        default.min(2)
+    }
 }
 
 impl Output {
     /// Doesn't open the device: the first song does. Also whether there's one to open.
-    fn new(destination: Destination) -> (Self, bool) {
+    fn new(destination: Destination, surround_51: bool) -> (Self, bool) {
         // Mix at the device's own format, so the usual case needs no conversion.
         let device = target(card(&destination));
         let found = device.is_some();
         let config = device.and_then(|d| d.default_output_config().ok());
-        let channels = config.as_ref().and_then(|c| std::num::NonZero::new(output_channels(c.channels()))).unwrap_or(std::num::NonZero::new(2).unwrap());
+        let target_ch = if destination.is_remote() {
+            2
+        } else {
+            config.as_ref().map_or(2, |c| output_channels(c.channels(), surround_51))
+        };
+        let channels = std::num::NonZero::new(target_ch).unwrap_or(std::num::NonZero::new(2).unwrap());
         let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
         let (mixer, source) = rodio::mixer::mixer(channels, rate);
         let lost = Arc::new(AtomicBool::new(false));
@@ -1167,6 +1229,7 @@ impl Output {
         }
         let output = Self {
             mixer,
+            mixer_channels: channels.get(),
             slot: Arc::new(std::sync::Mutex::new(Some(source))),
             sink: None,
             remote: None,
@@ -1181,6 +1244,52 @@ impl Output {
             checked: Instant::now(),
         };
         (output, found)
+    }
+
+    fn channels(&self) -> u16 {
+        self.mixer_channels
+    }
+
+    /// Native default channel count of the current destination before any stereo cap.
+    fn device_max_channels(&self) -> u8 {
+        if self.destination.is_remote() && self.remote_target().is_some() {
+            return 2;
+        }
+        target(card(&self.destination))
+            .and_then(|d| d.default_output_config().ok())
+            .map_or(2, |c| c.channels().min(u8::MAX as u16) as u8)
+    }
+
+    /// Channel count the mixer should have for the current destination and 5.1 setting.
+    fn wanted_channels(&self, surround_51: bool) -> u16 {
+        if self.destination.is_remote() && self.remote_target().is_some() {
+            return 2;
+        }
+        let default_ch = target(card(&self.destination))
+            .and_then(|d| d.default_output_config().ok())
+            .map_or(2, |c| c.channels());
+        output_channels(default_ch, surround_51).max(1)
+    }
+
+    /// Close any open device and rebuild our mixer at the channel count and sample rate
+    /// the current destination and 5.1 setting want.
+    fn rebuild_mixer(&mut self, surround_51: bool) {
+        self.close();
+        self.device = None;
+        let device = target(card(&self.destination));
+        let config = device.and_then(|d| d.default_output_config().ok());
+        let target_ch = if self.destination.is_remote() && self.remote_target().is_some() {
+            2
+        } else {
+            config.as_ref().map_or(2, |c| output_channels(c.channels(), surround_51))
+        };
+        let channels = std::num::NonZero::new(target_ch).unwrap_or(std::num::NonZero::new(2).unwrap());
+        let rate = config.as_ref().and_then(|c| std::num::NonZero::new(c.sample_rate())).unwrap_or(std::num::NonZero::new(48_000).unwrap());
+        let (mixer, source) = rodio::mixer::mixer(channels, rate);
+        self.mixer = mixer;
+        self.mixer_channels = channels.get();
+        self.slot = Arc::new(std::sync::Mutex::new(Some(source)));
+        log::info!("audio: rebuilt mixer at {} Hz, {} channels", rate, self.mixer_channels);
     }
 
     /// Whether a device (or speaker) has the mixer, or a speaker's about to.
@@ -1285,6 +1394,8 @@ impl Output {
             Ok(stream) => {
                 self.speaker_level = volume;
                 status.latency_ms.store(kind.latency().as_millis() as u32 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
+                status.output_channels.store(2, Ordering::Relaxed);
+                status.device_max_channels.store(2, Ordering::Relaxed);
                 status.cast_clock.store(kind == Kind::Chromecast, Ordering::Relaxed);
                 log::info!("audio: playing on {} speaker {name:?}", kind.label());
                 *status.remote.lock().unwrap() = RemoteState::Playing;
@@ -1353,12 +1464,14 @@ impl Output {
             report();
         };
         // A device that defaults to more than two channels (a headset's virtual surround
-        // output, say) is opened as stereo: the system mixer spreads it across the speakers
-        // (#498). If that doesn't open, the device's own format does.
+        // output, say) is opened as stereo when 5.1 is off: the system mixer spreads it
+        // across the speakers (#498). With 5.1 on, 6+ channel devices open in 6-channel
+        // mode. If the requested channel count fails, the device's own format is used.
         let default_channels = device.default_output_config().map(|c| c.channels()).unwrap_or(2);
-        let wanted = output_channels(default_channels);
+        status.device_max_channels.store(default_channels.min(u8::MAX as u16) as u8, Ordering::Relaxed);
+        let wanted = output_channels(default_channels, status.surround.enabled());
         let capped = wanted != default_channels;
-        let stereo_sink = if capped {
+        let custom_sink = if capped {
             std::num::NonZero::new(wanted)
                 .and_then(|n| DeviceSinkBuilder::from_device(device.clone()).ok().map(|b| b.with_channels(n)))
                 .and_then(|b| b.with_error_callback(on_error.clone()).open_sink_or_fallback().ok())
@@ -1366,10 +1479,10 @@ impl Output {
         } else {
             None
         };
-        if stereo_sink.is_some() {
-            log::info!("audio: {default_channels}-channel output device opened as stereo");
+        if custom_sink.is_some() {
+            log::info!("audio: {default_channels}-channel output device opened as {wanted} channels");
         }
-        let opened = match stereo_sink {
+        let opened = match custom_sink {
             Some(s) => Ok(s),
             None => DeviceSinkBuilder::from_device(device).and_then(|b| b.with_error_callback(on_error).open_sink_or_fallback()),
         };
@@ -1401,6 +1514,7 @@ impl Output {
         status.cast_clock.store(false, Ordering::Relaxed);
         // The channels and sample format say what the device got, should it sound wrong on one (#498).
         let config = sink.config();
+        status.output_channels.store(config.channel_count().get().min(u8::MAX as u16) as u8, Ordering::Relaxed);
         log::info!("audio: output device {:?} at {} Hz, {} channels, {}", id, rate, config.channel_count(), config.sample_format());
         self.sink = Some(sink);
         self.device = id;
@@ -1455,7 +1569,7 @@ fn clear(player: &mut Player, output: &Output) {
 /// Puts `song`, the playing song at another spot (a seek's new decoder), in place of what
 /// `player` has. `heard`: the old spot is still going out, so it crossfades into the new one.
 #[allow(clippy::too_many_arguments)]
-fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, heard: bool) {
+fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer, mixer_channels: u16, fading: &mut Vec<Fading>, fade_out: &mut Arc<AtomicU32>, norm: &Arc<AtomicU32>, status: &Arc<AudioStatus>, song: S, heard: bool) {
     let paused = player.is_paused();
     let fade = heard && !paused;
     // The song in before the mixer gets it: the mixer takes the format it starts with.
@@ -1465,7 +1579,11 @@ fn put_in<S: rodio::Source + Send + 'static>(player: &mut Player, mixer: &Mixer,
         fresh.pause();
     }
     let old_out = std::mem::replace(fade_out, Arc::new(AtomicU32::new(0)));
-    fresh.append(Meter::new(song, status.clone(), if fade { SEEK_FADE_MS } else { 0 }, fade_out.clone()).with_norm(norm.clone()));
+    fresh.append(surround::Upmixer::new(
+        Meter::new(song, status.clone(), if fade { SEEK_FADE_MS } else { 0 }, fade_out.clone()).with_norm(norm.clone()),
+        status.surround.clone(),
+        mixer_channels,
+    ));
     let old = std::mem::replace(player, fresh);
     mixer.add(out);
     if fade {
@@ -1839,11 +1957,13 @@ const DEVICE_CHECK: Duration = Duration::from_secs(1);
 /// audio playing to the OS (on Windows it keeps the computer from sleeping), even paused.
 const IDLE_CLOSE: Duration = Duration::from_secs(30);
 
-pub fn spawn(volume: f32, log_volume: bool, device: Destination, events: Sender<AudioEvent>, wake: impl Fn() + Send + 'static) -> AudioHandle {
+pub fn spawn(volume: f32, log_volume: bool, device: Destination, surround_51: bool, surround_mode: surround::UpmixMode, events: Sender<AudioEvent>, wake: impl Fn() + Send + 'static) -> AudioHandle {
     let (tx, rx) = unbounded();
     let status = Arc::new(AudioStatus::default());
     status.volume.store(volume.to_bits(), Ordering::Relaxed);
     status.log_volume.store(log_volume, Ordering::Relaxed);
+    status.surround.set(surround_51, surround_mode);
+    surround::set_badges_enabled(surround_51);
     let st = status.clone();
     std::thread::Builder::new()
         .name("audio".into())
@@ -1866,7 +1986,13 @@ fn run(
 ) {
     // An open device costs CPU even while silent, and keeps Windows awake: it waits for
     // the first song, as after `IDLE_CLOSE`.
-    let (mut output, found) = Output::new(device);
+    let (mut output, found) = Output::new(device, status.surround.enabled());
+    status.output_channels.store(output.channels().min(u8::MAX as u16) as u8, Ordering::Relaxed);
+    let max_ch = output.device_max_channels();
+    status.device_max_channels.store(max_ch, Ordering::Relaxed);
+    if max_ch >= 6 {
+        wake();
+    }
     if !found {
         let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
         wake();
@@ -1935,8 +2061,31 @@ fn run(
     let mut prepared_seek = Prepared::default();
     // Latest seek; a slower, older seek's decoder must not land after a newer one.
     let mut seek_seq: u64 = 0;
+    // Set while rebuilding the mixer/sink mid-song so an empty player isn't mistaken for track end.
+    let mut pending_rebuild: Option<u64> = None;
     let seek_job: Arc<std::sync::Mutex<Option<SeekJob>>> = Default::default();
     let seek_busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let dispatch_seek = |job_spec: SeekJob| {
+        *seek_job.lock().unwrap() = Some(job_spec);
+        if !seek_busy.swap(true, Ordering::AcqRel) {
+            let (job, busy, tx, events) = (seek_job.clone(), seek_busy.clone(), tx.clone(), events.clone());
+            std::thread::spawn(move || {
+                loop {
+                    let next = job.lock().unwrap().take();
+                    match next {
+                        Some(j) => build_seek(j, &job, &tx, &events),
+                        None => {
+                            busy.store(false, Ordering::Release);
+                            // A seek that came in just now finds `busy` already false, or is taken here.
+                            if job.lock().unwrap().is_none() || busy.swap(true, Ordering::AcqRel) {
+                                break;
+                            }
+                        }
+                    }
+                }
+            });
+        }
+    };
     // Dev hook: YTM_DEVICE_LOST=<secs> acts as if the output device disconnected that
     // long into the first song (the error callback firing for a device that's gone).
     let mut dev_lost = std::env::var("YTM_DEVICE_LOST").ok().and_then(|v| v.parse::<f32>().ok()).map(Duration::from_secs_f32);
@@ -1980,10 +2129,16 @@ fn run(
                 if !output.is_open() {
                     output.remote_retry = true;
                 }
+                if output.wanted_channels(status.surround.enabled()) != output.channels() {
+                    output.rebuild_mixer(status.surround.enabled());
+                status.output_channels.store(output.channels().min(u8::MAX as u16) as u8, Ordering::Relaxed);
+                    fading.clear();
+                }
                 if (!output.is_open() || output.default_changed()) && !output.open(tx.clone(), &status) {
                     let _ = events.send(AudioEvent::Error(crate::tr!("audio-no-device").to_owned()));
                     wake();
                 }
+                pending_rebuild = None;
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 clear(&mut player, &output);
                 // A song asked for while paused plays. What was fading out under the paused
@@ -2032,7 +2187,13 @@ fn run(
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at + lead;
-                player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
+                let src_ch = rodio::Source::channels(&decoder).get().min(u8::MAX as u16) as u8;
+                status.source_channels.store(src_ch, Ordering::Relaxed);
+                player.append(surround::Upmixer::new(
+                    Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()),
+                    status.surround.clone(),
+                    output.channels(),
+                ));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
                     cast.track_ready();
@@ -2080,9 +2241,14 @@ fn run(
                 let (next_fade_out, next_norm) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(gain.to_bits())));
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
-                player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
+                let next_ch = rodio::Source::channels(&*next_tempo).get().min(u8::MAX as u16) as u8;
+                player.append(surround::Upmixer::new(
+                    Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate),
+                    status.surround.clone(),
+                    output.channels(),
+                ));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
-                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started });
+                queued = Some(Queued { generation, shared: s, fallback_duration_ms, channels: next_ch, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started });
             }
             Ok(AudioCmd::ClearNext) => {
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
@@ -2128,12 +2294,16 @@ fn run(
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.duration_ms, Ordering::Relaxed);
                 status.started_gen.store(q.generation, Ordering::Release);
+                status.source_channels.store(q.channels, Ordering::Relaxed);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::GaplessAdvanced { generation: q.generation });
                 wake();
             }
             Ok(AudioCmd::Replace { generation, seek, decoder, at, seekable: s }) => {
+                if pending_rebuild == Some(seek) {
+                    pending_rebuild = None;
+                }
                 if generation != current || seek != seek_seq {
                     continue;
                 }
@@ -2152,15 +2322,45 @@ fn run(
                 }
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at;
+                let src_ch = rodio::Source::channels(&decoder).get().min(u8::MAX as u16) as u8;
+                status.source_channels.store(src_ch, Ordering::Relaxed);
                 let song = tempo(decoder, at, &song_ms);
                 if casting {
                     output.flush();
                 }
                 let heard = output.pulled();
-                put_in(&mut player, &output.mixer, &mut fading, &mut fade_out, &norm, &status, song, heard);
+                put_in(&mut player, &output.mixer, output.channels(), &mut fading, &mut fade_out, &norm, &status, song, heard);
                 // Paused, nothing else tells the UI (and the system media controls) where it is now.
                 status.set_position(at.as_millis() as u64);
                 wake();
+            }
+            Ok(AudioCmd::ReplaceFailed { generation, seek }) => {
+                if generation == current && pending_rebuild == Some(seek) {
+                    pending_rebuild = None;
+                }
+            }
+            Ok(AudioCmd::RebuildOutput) => {
+                let was_open = output.is_open() || idle_since.is_none();
+                let was_paused = player.is_paused();
+                let vol = player.volume();
+                let pos = song_pos(&song_ms);
+                clear_queued(&mut queued, &mut prepare_sent, true);
+                fading.clear();
+                output.rebuild_mixer(status.surround.enabled());
+                status.output_channels.store(output.channels().min(u8::MAX as u16) as u8, Ordering::Relaxed);
+                player = Player::connect_new(&output.mixer);
+                player.set_volume(vol);
+                if was_paused {
+                    player.pause();
+                }
+                if was_open {
+                    output.open(tx.clone(), &status);
+                }
+                if current != 0 && let Some(s) = shared.clone() {
+                    seek_seq += 1;
+                    pending_rebuild = Some(seek_seq);
+                    dispatch_seek(SeekJob { shared: s, prepared: prepared_seek.clone(), pos, live: None, generation: current, seek: seek_seq });
+                }
             }
             Ok(AudioCmd::SleepAt(at)) => sleep = at.map(|at| SleepTimer::new(at, Instant::now())),
             Ok(AudioCmd::Pause) if output.pauses() && !player.is_paused() => {
@@ -2238,6 +2438,7 @@ fn run(
                     && !player.empty()
                     && fading.iter().all(|f| f.player.empty()) =>
             {
+                pending_rebuild = None;
                 // Cancel any staged gapless track before handing the old player over to fade out.
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // Keeps playing at full volume until the next song starts (see `Start`).
@@ -2252,9 +2453,11 @@ fn run(
                 current = 0;
                 prepared_seek = Prepared::default();
                 status.playing.store(false, Ordering::Relaxed);
+                status.source_channels.store(0, Ordering::Relaxed);
                 status.set_position(0);
             }
             Ok(cmd @ (AudioCmd::Stop | AudioCmd::Handoff)) => {
+                pending_rebuild = None;
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 let cast = match &output.remote {
                     Some(destination::Stream::Chromecast(cast)) => Some(cast),
@@ -2299,6 +2502,7 @@ fn run(
                     old.cancel();
                 }
                 status.playing.store(false, Ordering::Relaxed);
+                status.source_channels.store(0, Ordering::Relaxed);
                 status.set_position(0);
             }
             Ok(cmd @ (AudioCmd::Seek(_) | AudioCmd::SeekLive { .. })) => {
@@ -2353,25 +2557,7 @@ fn run(
                 if let Some(s) = shared.clone() {
                     // One builder at a time, always for the latest seek: a burst of seeks
                     // (a jam catching up) mustn't pile up threads waiting on the download.
-                    *seek_job.lock().unwrap() = Some(SeekJob { shared: s, prepared: prepared_seek.clone(), pos, live, generation: current, seek: seek_seq });
-                    if !seek_busy.swap(true, Ordering::AcqRel) {
-                        let (job, busy, tx, events) = (seek_job.clone(), seek_busy.clone(), tx.clone(), events.clone());
-                        std::thread::spawn(move || {
-                            loop {
-                                let next = job.lock().unwrap().take();
-                                match next {
-                                    Some(j) => build_seek(j, &job, &tx, &events),
-                                    None => {
-                                        busy.store(false, Ordering::Release);
-                                        // A seek that came in just now finds `busy` already false, or is taken here.
-                                        if job.lock().unwrap().is_none() || busy.swap(true, Ordering::AcqRel) {
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }
+                    dispatch_seek(SeekJob { shared: s, prepared: prepared_seek.clone(), pos, live, generation: current, seek: seek_seq });
                 }
             }
             // Failing here is `Start`'s to report. Opened while idle, the device gets the
@@ -2398,7 +2584,11 @@ fn run(
                     *status.remote.lock().unwrap() = RemoteState::Failed(reason.to_owned());
                 }
                 let heard = left_cast(&output, &status, &song_ms, position_start, current);
-                output.open(tx.clone(), &status);
+                if output.wanted_channels(status.surround.enabled()) != output.channels() {
+                    let _ = tx.send(AudioCmd::RebuildOutput);
+                } else {
+                    output.open(tx.clone(), &status);
+                }
                 if let Some(at) = heard {
                     let _ = tx.send(AudioCmd::Seek(at));
                 }
@@ -2429,6 +2619,11 @@ fn run(
                 }
                 output.destination = to;
                 output.remote_retry = true;
+                let max_ch = output.device_max_channels();
+                status.device_max_channels.store(max_ch, Ordering::Relaxed);
+                if max_ch >= 6 {
+                    wake();
+                }
                 // Speakers no longer picked aren't to be played on once they're connected,
                 // even with no sound card to open in their place.
                 if output.connecting.as_ref().is_some_and(|(k, _)| *k != output.destination.key()) {
@@ -2437,7 +2632,11 @@ fn run(
                 // A device let go while idle opens again with the next song.
                 if (output.is_open() || idle_since.is_none()) && (!output.is_open() || output.default_changed()) {
                     let heard = left_cast(&output, &status, &song_ms, position_start, current);
-                    output.open(tx.clone(), &status);
+                    if output.wanted_channels(status.surround.enabled()) != output.channels() {
+                        let _ = tx.send(AudioCmd::RebuildOutput);
+                    } else {
+                        output.open(tx.clone(), &status);
+                    }
                     if let Some(at) = heard.filter(|_| !output.casting()) {
                         let _ = tx.send(AudioCmd::Seek(at));
                     }
@@ -2543,7 +2742,11 @@ fn run(
             && !output.lost.load(Ordering::Relaxed)
             && (!output.is_open() || output.default_changed())
         {
-            output.open(tx.clone(), &status);
+            if output.wanted_channels(status.surround.enabled()) != output.channels() {
+                let _ = tx.send(AudioCmd::RebuildOutput);
+            } else {
+                output.open(tx.clone(), &status);
+            }
         }
         // A speaker that held a pause gone (let go after a while, or another device picked):
         // what it held is lost, so playing again goes back to what it last played.
@@ -2683,7 +2886,7 @@ fn run(
             }
             // Paused just before the end, the song's over only once it's played again:
             // the next one mustn't start playing.
-            if player.empty() && !status.hushed.load(Ordering::Relaxed) {
+            if pending_rebuild.is_none() && player.empty() && !status.hushed.load(Ordering::Relaxed) {
                 clear_queued(&mut queued, &mut prepare_sent, true);
                 // A failed download ends the decoder early: that's not the song ending.
                 let event = match shared.as_ref().and_then(|s| s.failure()) {
@@ -2694,6 +2897,7 @@ fn run(
                 current = 0;
                 shared = None;
                 status.playing.store(false, Ordering::Relaxed);
+                status.source_channels.store(0, Ordering::Relaxed);
                 wake();
             }
         }
@@ -2705,11 +2909,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn surround_outputs_open_as_stereo() {
-        assert_eq!(output_channels(1), 1);
-        assert_eq!(output_channels(2), 2);
-        assert_eq!(output_channels(6), 2);
-        assert_eq!(output_channels(8), 2);
+    fn surround_outputs_open_as_stereo_by_default_and_51_when_enabled() {
+        assert_eq!(output_channels(1, false), 1);
+        assert_eq!(output_channels(2, false), 2);
+        assert_eq!(output_channels(6, false), 2);
+        assert_eq!(output_channels(8, false), 2);
+        assert_eq!(output_channels(1, true), 1);
+        assert_eq!(output_channels(2, true), 2);
+        assert_eq!(output_channels(4, true), 2);
+        assert_eq!(output_channels(6, true), 6);
+        assert_eq!(output_channels(8, true), 6);
     }
 
     #[test]
@@ -2920,7 +3129,7 @@ mod tests {
     #[test]
     fn the_sleep_timer_pauses_when_it_runs_out_and_not_once_called_off() {
         let (events, _rx) = unbounded();
-        let audio = spawn(1.0, false, Destination::default(), events, || {});
+        let audio = spawn(1.0, false, Destination::default(), false, surround::UpmixMode::default(), events, || {});
         // The engine finds the output device before it reads a command, which can take
         // longer than the timer on a slow machine: wait until it has taken one.
         audio.send(AudioCmd::SleepAt(None));
@@ -3324,7 +3533,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Let go of while paused: nothing pulls the mixer.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, mixer_channels: 2, slot: Arc::new(std::sync::Mutex::new(Some(source))), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.5);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.0; 96_000]));
@@ -3342,7 +3551,7 @@ mod tests {
         use std::num::NonZero;
         let (mixer, source) = rodio::mixer::mixer(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap());
         // Playing, through a device that stopped pulling before it reported itself gone.
-        let output = Output { mixer, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
+        let output = Output { mixer, mixer_channels: 2, slot: Arc::new(std::sync::Mutex::new(None)), sink: None, remote: None, connecting: None, handshake: None, remote_retry: true, notice: None, speaker_level: None, device: None, destination: Destination::default(), lost: Default::default(), checked: Instant::now() };
         let mut player = Player::connect_new(&output.mixer);
         player.set_volume(0.25);
         player.append(rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), vec![0.5; 96_000]));
@@ -3588,10 +3797,69 @@ mod tests {
         let mut out: Vec<f32> = source.by_ref().take(48_000).collect();
         let mut later = sine();
         rodio::Source::try_seek(&mut later, Duration::from_millis(213)).unwrap();
-        put_in(&mut player, &mixer, &mut fading, &mut fade_out, &norm, &status, later, true);
+        put_in(&mut player, &mixer, 2, &mut fading, &mut fade_out, &norm, &status, later, true);
         out.extend(source.by_ref().take(9_600));
         assert!(largest_step(&out) < 0.03, "{}", largest_step(&out));
         // The old spot has faded out and is done.
         assert!(fading.iter().all(|f| f.player.empty()));
+    }
+
+    #[test]
+    fn six_channel_dsp_chain_is_channel_safe() {
+        use std::num::NonZero;
+        let status = Arc::new(AudioStatus::default());
+        status.eq.set(true, &eq::PRESETS[1].1, true);
+        status.reverb.set(40, reverb::RoomSize::Hall);
+        status.stereo.set(stereo::Settings { crossfeed: stereo::Crossfeed::Medium, mono: false, balance: 20 });
+        status.surround.set(true, surround::UpmixMode::SurroundMatrix);
+        status.limit.store(true, Ordering::Relaxed);
+        status.spectrum_on.store(true, Ordering::Relaxed);
+        status.speed.set(1.25);
+
+        // 1. Stereo source through Tempo -> Meter -> Upmixer -> 6ch Mixer -> Bridge (Eq+Reverb+Stereo+Limiter).
+        let (mixer, source) = rodio::mixer::mixer(NonZero::new(6).unwrap(), NonZero::new(48_000).unwrap());
+        let song_ms = Arc::new(AtomicU64::new(0));
+        let stereo_wave: Vec<f32> = (0..4_800)
+            .flat_map(|i| {
+                let t = i as f32 * std::f32::consts::TAU / 48_000.0;
+                // Mix 60 Hz bass + 1 kHz stereo content so LFE, C, and SL/SR are all excited.
+                let bass = (t * 60.0).sin() * 0.4;
+                let l = bass + (t * 1_000.0).sin() * 0.4;
+                let r = bass + (t * 1_000.0).cos() * 0.4;
+                [l, r]
+            })
+            .collect();
+        let src = rodio::buffer::SamplesBuffer::new(NonZero::new(2).unwrap(), NonZero::new(48_000).unwrap(), stereo_wave);
+        let t = tempo::Tempo::new(src, status.speed.clone(), Duration::ZERO, song_ms);
+        let m = Meter::new(t, status.clone(), 0, Arc::new(AtomicU32::new(0)));
+        mixer.add(surround::Upmixer::new(m, status.surround.clone(), 6));
+
+        let slot = Arc::new(std::sync::Mutex::new(None));
+        let bridge = Bridge::new(source, slot, &status, true);
+        assert_eq!(rodio::Source::channels(&bridge).get(), 6);
+        let out: Vec<f32> = bridge.take(3_000 * 6).collect();
+        assert_eq!(out.len(), 3_000 * 6);
+        assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 1.0));
+        // Every channel (FL, FR, C, LFE, SL, SR) should carry signal.
+        for ch in 0..6 {
+            let energy: f32 = out.iter().skip(ch).step_by(6).map(|s| s * s).sum();
+            assert!(energy > 0.01, "channel {ch} had no signal: energy={energy}");
+        }
+
+        // 2. Discrete 6-channel source through Tempo -> Meter -> Upmixer (passthrough) -> 6ch Bridge.
+        let discrete: Vec<f32> = (0..4_800)
+            .flat_map(|i| {
+                let s = (i as f32 * std::f32::consts::TAU * 440.0 / 48_000.0).sin() * 0.4;
+                [s, -s, s * 0.8, s * 0.5, s * 0.6, -s * 0.6]
+            })
+            .collect();
+        let src6 = rodio::buffer::SamplesBuffer::new(NonZero::new(6).unwrap(), NonZero::new(48_000).unwrap(), discrete);
+        let t6 = tempo::Tempo::new(src6, status.speed.clone(), Duration::ZERO, Arc::new(AtomicU64::new(0)));
+        let m6 = Meter::new(t6, status.clone(), 0, Arc::new(AtomicU32::new(0)));
+        let up6 = surround::Upmixer::new(m6, status.surround.clone(), 6);
+        assert_eq!(rodio::Source::channels(&up6).get(), 6);
+        let out6: Vec<f32> = up6.take(2_000 * 6).collect();
+        assert_eq!(out6.len(), 2_000 * 6);
+        assert!(out6.iter().all(|s| s.is_finite()));
     }
 }

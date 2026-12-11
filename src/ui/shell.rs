@@ -1591,7 +1591,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
     let resp = match app.link_preview.as_ref().filter(|(l, _)| *l == link).map(|(_, song)| song.as_ref()) {
         Some(Ok(t)) if !(app.hide_explicit && t.explicit) => {
             let c = Card { title: t.title.clone(), subtitle: String::new(), thumbs: t.thumbs.clone(), target: Target::Song(t.clone()), round: false, links: Vec::new(), album: None };
-            hit_row(ui, item_radius, &c, &format!("{} • {hint}", t.artist_line()), true)
+            hit_row(ui, item_radius, app.accent_color(), &c, &format!("{} • {hint}", t.artist_line()), true)
         }
         // Not looked up yet, or nothing to show for it.
         preview => {
@@ -1629,7 +1629,7 @@ fn pick(resp: &egui::Response) -> bool {
 }
 
 /// A row of the dropdown: a card's art and title, with `line` under it.
-fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> egui::Response {
+fn hit_row(ui: &mut Ui, item_radius: f32, accent: egui::Color32, c: &Card, line: &str, lit: bool) -> egui::Response {
     let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 56.0), Sense::click());
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.contains_pointer() || lit, 0.1);
@@ -1640,7 +1640,20 @@ fn hit_row(ui: &mut Ui, item_radius: f32, c: &Card, line: &str, lit: bool) -> eg
     let x = art.right() + 12.0;
     let width = r.right() - x - 12.0;
     let explicit = matches!(&c.target, Target::Song(t) if t.explicit);
-    widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), width);
+    let has_51 = matches!(&c.target, Target::Song(t) if crate::audio::surround::is_true_51_badged(&t.id));
+    let badge_w = if has_51 { 32.0 } else { 0.0 };
+    let title_rect = widgets::title_at(ui, pos2(x, r.center().y - 19.0), &c.title, explicit, theme::semibold(14.5), theme::text(), (width - badge_w).max(0.0));
+    if has_51 && width > badge_w {
+        let badge = Rect::from_min_size(pos2(title_rect.right() + 6.0, title_rect.center().y - 7.5), vec2(26.0, 15.0));
+        ui.painter().rect(
+            badge,
+            4.0,
+            theme::with_alpha(accent, 0.16),
+            egui::Stroke::new(1.0, theme::with_alpha(accent, 0.42)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(badge.center(), Align2::CENTER_CENTER, "5.1", theme::semibold(10.0), accent);
+    }
     text_at(ui, pos2(x, r.center().y + 2.0), line, theme::regular(13.0), theme::text_dim(), width);
     resp
 }
@@ -1662,8 +1675,9 @@ fn suggested_hits(ui: &mut Ui, app: &mut App, follow: Option<usize>) {
     }
     // Whether a pick from a row's menu opens a page or a dialog.
     let mut acted = None;
+    let accent = app.accent_color();
     for (j, c) in hits.into_iter().enumerate() {
-        let resp = hit_row(ui, item_radius, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
+        let resp = hit_row(ui, item_radius, accent, &c, &hit_line(&c), app.suggest_sel == Some(first + j));
         if follow == Some(first + j) {
             resp.scroll_to_me(None);
         }
@@ -1845,6 +1859,110 @@ fn tempo_button(app: &mut App, ui: &mut Ui, r: Rect, size: f32, rest: f32, accen
                 }
             });
         });
+        ui.add_space(4.0);
+    });
+}
+
+/// The player bar's 5.1 surround button (shown when 5.1 is enabled in Settings):
+/// highlights in the accent color when playing true discrete 5.1, and opens a quick
+/// popover to see the live detected stream format and switch stereo upmix modes.
+fn surround_button(app: &mut App, ui: &mut Ui, r: Rect, rest: f32, accent: Color32, dot_floor: f32) {
+    use crate::audio::surround::UpmixMode;
+    let true_51 = app.audio.status.is_true_surround();
+    let out_ch = app.audio.status.output_channels();
+    let src_ch = app.audio.status.source_channels();
+    let name = crate::tr!("settings-surround-51");
+    let tip = if true_51 {
+        crate::tr!("player-surround-true-51-tip").to_owned()
+    } else if out_ch > 0 && out_ch < 6 {
+        crate::tr!("player-surround-stereo-output-tip").to_owned()
+    } else {
+        crate::tr!("player-surround-upmix-tip", mode = app.surround_mode.label())
+    };
+    let resp = named(ui.interact(r, ui.scope_id().with("surround-51"), Sense::click()), name)
+        .on_hover_text(tip)
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    if h > 0.0 {
+        ui.painter().rect_filled(r, r.height() / 2.0, theme::glass(0.10 * h));
+    }
+    widgets::focus_ring(ui, &resp, r, r.height() / 2.0);
+    let pill = Rect::from_center_size(r.center(), vec2(28.0, 17.0));
+    let (fill, stroke, text_col) = if true_51 {
+        (
+            theme::with_alpha(accent, 0.22 * rest),
+            theme::with_alpha(accent, 0.65 * rest),
+            theme::with_alpha(accent, rest),
+        )
+    } else if out_ch >= 6 {
+        (
+            theme::glass((0.08 + 0.06 * h) * rest),
+            theme::glass((0.24 + 0.12 * h) * rest),
+            theme::with_alpha(theme::text(), rest),
+        )
+    } else {
+        (
+            theme::glass((0.05 + 0.05 * h) * rest),
+            theme::glass((0.16 + 0.10 * h) * rest),
+            theme::with_alpha(theme::lerp_color(theme::text_dim(), theme::text(), h), rest),
+        )
+    };
+    ui.painter().rect(pill, 4.5, fill, egui::Stroke::new(1.0, stroke), egui::StrokeKind::Inside);
+    ui.painter().text(pill.center(), Align2::CENTER_CENTER, "5.1", theme::semibold(10.5), text_col);
+    if true_51 {
+        ui.painter().circle_filled(pos2(r.center().x, (r.bottom() + 3.0).min(dot_floor)), 2.0, accent);
+    }
+
+    let popup = widgets::menu_popup(&resp).align(egui::RectAlign::TOP_END).align_alternatives(&[egui::RectAlign::BOTTOM_END]);
+    popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        let pad = 10.0;
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            ui.label(egui::RichText::new(name).font(theme::semibold(13.5)).color(theme::text()));
+        });
+        ui.add_space(2.0);
+        let (status_text, status_color) = if true_51 {
+            (crate::tr!("player-surround-status-true-51").to_owned(), accent)
+        } else if out_ch > 0 && out_ch < 6 {
+            (crate::tr!("player-surround-status-stereo-device").to_owned(), theme::text_dim())
+        } else if src_ch > 0 {
+            (crate::tr!("player-surround-status-upmix", mode = app.surround_mode.label()), theme::text_dim())
+        } else {
+            (crate::tr!("player-surround-status-ready").to_owned(), theme::text_dim())
+        };
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            ui.add(egui::Label::new(egui::RichText::new(status_text).font(theme::regular(12.5)).color(status_color)).wrap());
+        });
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            ui.label(egui::RichText::new(crate::tr!("settings-surround-upmix-mode")).font(theme::semibold(12.5)).color(theme::text_dim()));
+        });
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            ui.add_space(pad);
+            let modes = UpmixMode::ALL;
+            let gap = 6.0;
+            ui.spacing_mut().item_spacing.x = gap;
+            let each = (ui.available_width() - pad - gap * (modes.len() - 1) as f32) / modes.len() as f32;
+            for mode in modes {
+                if widgets::chip_at_least(ui, mode.label(), mode == app.surround_mode, each).clicked() {
+                    app.surround_mode = mode;
+                    app.audio.set_surround(app.surround_51, app.surround_mode);
+                }
+            }
+        });
+        ui.add_space(6.0);
+        widgets::menu_divider(ui);
+        if widgets::menu_action(ui, Some(icon::MONITOR_SPEAKER), crate::tr!("player-surround-turn-off")) {
+            app.surround_51 = false;
+            app.audio.set_surround(false, app.surround_mode);
+            app.backend.set_surround(false);
+            ui.close();
+        }
         ui.add_space(4.0);
     });
 }
@@ -2139,8 +2257,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         (plain, album)
     });
     let right_button_step = 40.0;
-    let speed_w = if app.tempo_on { right_button_step } else { 0.0 };
-    // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed too.
+    let speed_w = (if app.tempo_on { right_button_step } else { 0.0 })
+        + (if app.surround_51 { right_button_step } else { 0.0 });
+    // The right-hand buttons left with `fold` of them folded away (see `song_left_fold`), speed and 5.1 too.
     let right_buttons = |fold: usize| bar_right_buttons(fold) + speed_w;
     // How the theme spreads and scales the transport's buttons.
     let spread = [chrome.transport_gap.clamp(0.7, 1.5), bar_scale * chrome.transport_scale.clamp(0.75, 1.5)];
@@ -2614,6 +2733,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     if app.tempo_on {
         tempo_button(app, ui, button_rect(rx), size, bar_rest, accent, dot_floor);
+        rx -= right_button_step;
+    }
+    if app.surround_51 {
+        surround_button(app, ui, button_rect(rx), bar_rest, accent, dot_floor);
         rx -= right_button_step;
     }
     // Volume: a slider beside its icon, or in a narrow window the icon alone with the
@@ -3208,6 +3331,108 @@ pub fn toast(app: &mut App, ctx: &egui::Context, now: f64) {
     if (theme::secs(0.25) as f32..hold).contains(&age) {
         ctx.request_repaint_after(std::time::Duration::from_secs_f32(hold - age));
     } else if age < hold + theme::secs(0.4) as f32 {
+        ctx.request_repaint();
+    }
+}
+
+/// Cute floating notification shown when a 5.1-capable audio setup is detected and
+/// 5.1 surround sound isn't enabled yet. Dismissed permanently on either choice.
+pub fn surround_prompt(app: &mut App, ctx: &egui::Context, now: f64) {
+    if app.surround_51
+        || app.surround_prompt_dismissed
+        || app.settings_open
+        || app.fullscreen
+        || !app.audio.status.device_supports_51()
+    {
+        return;
+    }
+    let screen = ctx.content_rect();
+    if screen.height() < 300.0 || screen.width() < 420.0 {
+        return;
+    }
+    let shown = *app.surround_prompt_at.get_or_insert(now);
+    let age = (now - shown) as f32;
+    let dur = theme::secs(0.3) as f32;
+    let t = if theme::anim_off() || dur <= 0.0 { 1.0 } else { theme::ease_out((age / dur).clamp(0.0, 1.0)) };
+    let accent = app.accent_color();
+    let mut enable = false;
+    let mut dismiss = false;
+    let id = egui::Id::unique("surround-prompt");
+    egui::Area::new(id)
+        .order(egui::Order::Foreground)
+        .pivot(Align2::RIGHT_BOTTOM)
+        .fixed_pos(Pos2::new(screen.right() - 20.0, screen.bottom() - 104.0 + 18.0 * (1.0 - t)))
+        .show(ctx, |ui| {
+            ui.set_opacity(t);
+            let glass = app.look().app.glass.toast.filter(|_| crate::shader::glass_ready());
+            let radius = 16.0f32;
+            if let (Some(g), Some(last)) = (glass, ctx.memory(|m| m.area_rect(id))) {
+                crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
+            }
+            egui::Frame::new()
+                .fill(if glass.is_some() { theme::menu_fill() } else { theme::menu_fill_solid() })
+                .stroke(egui::Stroke::new(1.0, theme::with_alpha(accent, 0.32)))
+                .corner_radius(radius as u8)
+                .inner_margin(egui::Margin::symmetric(16, 14))
+                .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 28, spread: 0, color: theme::shade(0.45) })
+                .show(ui, |ui| {
+                    ui.set_width(316.0);
+                    ui.horizontal(|ui| {
+                        let (badge_rect, _) = ui.allocate_exact_size(vec2(30.0, 19.0), Sense::hover());
+                        ui.painter().rect(
+                            badge_rect,
+                            5.0,
+                            theme::with_alpha(accent, 0.20),
+                            egui::Stroke::new(1.0, theme::with_alpha(accent, 0.55)),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().text(badge_rect.center(), Align2::CENTER_CENTER, "5.1", theme::semibold(11.0), accent);
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(crate::tr!("player-surround-detected-title")).font(theme::semibold(14.0)).color(theme::text()));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (cr, resp) = ui.allocate_exact_size(Vec2::splat(22.0), Sense::click());
+                            let resp = named(resp, crate::tr!("player-surround-detected-dismiss")).on_hover_cursor(egui::CursorIcon::PointingHand);
+                            if resp.hovered() {
+                                ui.painter().circle_filled(cr.center(), 11.0, theme::glass(0.10));
+                            }
+                            icon_at(ui, cr.center(), icon::X, 13.0, if resp.hovered() { theme::text() } else { theme::text_dim() });
+                            if resp.clicked() {
+                                dismiss = true;
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(crate::tr!("player-surround-detected-body"))
+                                .font(theme::regular(13.0))
+                                .color(theme::text_dim()),
+                        )
+                        .wrap(),
+                    );
+                    ui.add_space(10.0);
+                    ui.horizontal(|ui| {
+                        if widgets::pill(ui, crate::tr!("player-surround-detected-enable"), None, true).clicked() {
+                            enable = true;
+                        }
+                        ui.add_space(6.0);
+                        if widgets::pill(ui, crate::tr!("player-surround-detected-dismiss"), None, false).clicked() {
+                            dismiss = true;
+                        }
+                    });
+                });
+        });
+    if enable {
+        app.surround_51 = true;
+        app.surround_prompt_dismissed = true;
+        app.audio.set_surround(true, app.surround_mode);
+        app.backend.set_surround(true);
+        app.probe_visible_surround();
+        app.toast(crate::tr!("player-surround-enabled-toast"));
+    } else if dismiss {
+        app.surround_prompt_dismissed = true;
+    }
+    if t < 1.0 {
         ctx.request_repaint();
     }
 }

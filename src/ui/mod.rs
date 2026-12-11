@@ -316,6 +316,8 @@ pub enum Action {
     /// Download an album or playlist (fetched whole when the songs are `None`), or a
     /// selection (no target), by its name.
     DownloadMany(Option<Target>, String, Option<Vec<Track>>),
+    /// Save a playlist's songs to a file, picked in the Save dialog first.
+    ExportPlaylist { id: String, title: String, format: crate::playlist_export::Format },
     /// Take a song's file out of the downloads folder.
     DeleteDownload(Track),
     /// Stop a download of many songs, by its `DownloadRun::key`.
@@ -986,6 +988,8 @@ pub struct App {
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
     undo: Option<undo::Undo>,
+    /// The folder a toast's Open folder opens, with the toast it's for (an export's).
+    toast_folder: Option<(String, std::path::PathBuf)>,
 
     // updates
     updater: Option<crate::update::Updater>,
@@ -1539,6 +1543,7 @@ impl App {
             toast: None,
             toast_after_unlike: None,
             undo: None,
+            toast_folder: None,
             actions: Vec::new(),
             dialog: None,
             download_confirmations: Default::default(),
@@ -2039,10 +2044,24 @@ impl App {
         self.toast = Some((msg, -1.0));
     }
 
-    /// How long the toast stays before it fades: long enough to reach its Undo, if it has one.
+    /// A toast with an Open folder button that opens `dir`.
+    fn toast_folder(&mut self, msg: impl Into<String>, dir: std::path::PathBuf) {
+        let msg = msg.into();
+        self.toast_folder = Some((without_urls(msg.clone()), dir));
+        self.toast(msg);
+    }
+
+    /// The folder the toast up now opens, if it has an Open folder button.
+    fn shown_folder(&self) -> Option<&std::path::PathBuf> {
+        let (msg, _) = self.toast.as_ref()?;
+        self.toast_folder.as_ref().filter(|(m, _)| m == msg).map(|(_, dir)| dir)
+    }
+
+    /// How long the toast stays before it fades: long enough to reach its Undo or Open
+    /// folder, if it has one.
     fn toast_hold(&self) -> f32 {
         let secs = self.look().app.toast_look.secs.max(1.5);
-        if self.undo.is_some() { secs.max(7.0) } else { secs }
+        if self.undo.is_some() || self.shown_folder().is_some() { secs.max(7.0) } else { secs }
     }
 
     /// Settings › Storage's Clear cache, once asked. An update that's downloading or

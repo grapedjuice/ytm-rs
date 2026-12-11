@@ -407,6 +407,14 @@ impl App {
                     self.loading = false;
                 }
             }
+            Resp::PlaylistExported { title, path } => {
+                log::info!("exported to {}", path.display());
+                let msg = crate::tr!("status-playlist-exported", title = title.as_str());
+                match path.parent() {
+                    Some(dir) => self.toast_folder(msg, dir.to_owned()),
+                    None => self.toast(msg),
+                }
+            }
             Resp::Downloaded { title, path } => {
                 log::info!("downloaded to {}", path.display());
                 self.toast(crate::tr!("status-downloaded", title = title.as_str()));

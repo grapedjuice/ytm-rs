@@ -628,6 +628,8 @@ impl App {
                         self.skip_disliked();
                     }
                 } else {
+                    // Shown as disliked when asked for: read again.
+                    self.ratings.invalidate(&video_id);
                     self.lists.edits.confirm_likes(&[], id);
                     self.request_liked(true);
                     self.toast(crate::tr!("status-dislike-failed"));
@@ -647,8 +649,9 @@ impl App {
                         self.request_liked(true);
                     }
                 } else {
+                    // Shown as unrated when asked for: read again.
+                    self.ratings.invalidate(&video_id);
                     if !was_disliked {
-                        self.ratings.invalidate(&video_id);
                         self.lists.edits.confirm_likes(&[], std::slice::from_ref(&video_id));
                         self.request_liked(true);
                     }
@@ -656,6 +659,7 @@ impl App {
                 }
             }
             Resp::SongRating { video_id, round, rating } => self.ratings.finish(video_id, round, rating, now),
+            Resp::RatingRead { video_id, rating } => self.ratings.read_back(&video_id, rating),
             Resp::QuickPicksMore { seed, tracks } => {
                 if let Some(h) = &mut self.home {
                     h.picks_loading = false;

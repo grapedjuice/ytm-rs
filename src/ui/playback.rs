@@ -124,7 +124,7 @@ impl App {
     /// The heart for what's playing. YouTube Music keeps a music video's like and its
     /// song's apart, so a liked music video keeps its heart while its song version plays.
     pub(super) fn heard_liked(&self) -> bool {
-        [self.playing_as(), self.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id))
+        [self.playing_as(), self.current()].into_iter().flatten().any(|t| self.ratings.is_liked(&t.id, &self.liked))
     }
 
     pub(super) fn playing_id(&self) -> Option<&str> {

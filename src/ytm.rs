@@ -2039,7 +2039,8 @@ pub async fn set_like(api: &Api, video_id: &str, like: bool) -> anyhow::Result<(
 /// liked separately, but with Premium, Liked Music lists a liked music video as its song,
 /// so the song shown may not be the one holding the like. `epoch`: the account and channel
 /// when the like was taken away; after a change the other half isn't theirs to touch.
-/// Returns the other half when its like was taken away too.
+/// Only a liked other half loses its like (see [`takes_like_away`]). Returns the other
+/// half when its like was taken away too.
 pub async fn remove_other_half_like(api: &Api, video_id: &str, epoch: u64, keep: &HashSet<String>) -> anyhow::Result<Option<String>> {
     if api.epoch() != epoch {
         return Ok(None);
@@ -2047,12 +2048,23 @@ pub async fn remove_other_half_like(api: &Api, video_id: &str, epoch: u64, keep:
     let body = json!({"videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true});
     let v = api.call_signed_in("next", body).await?;
     let Some(other) = parse_other_half(&v, video_id, keep) else { return Ok(None) };
+    if !takes_like_away(&Ok(song_rating(api, &other).await?)) {
+        return Ok(None);
+    }
     tokio::time::sleep(crate::backend::LIKE_GAP).await;
     if api.epoch() != epoch {
         return Ok(None);
     }
     set_like(api, &other, false).await?;
     Ok(Some(other))
+}
+
+/// Whether another version's like is taken away along with one's, by its rating as read
+/// (`song_rating`): only when it's confirmed liked. Taking a like away takes a dislike
+/// with it, so a disliked one, one with no rating, and one that couldn't be read are all
+/// left as they are.
+pub fn takes_like_away(read: &anyhow::Result<Option<SongRating>>) -> bool {
+    matches!(read, Ok(Some(SongRating::Like)))
 }
 
 pub async fn dislike(api: &Api, video_id: &str) -> anyhow::Result<()> {
@@ -3162,6 +3174,16 @@ fn upload_page(run: &Value) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_confirmed_like_goes_with_the_other_version() {
+        assert!(takes_like_away(&Ok(Some(SongRating::Like))));
+        // A dislike would go with it; nothing to take, or nothing known: left alone.
+        assert!(!takes_like_away(&Ok(Some(SongRating::Dislike))));
+        assert!(!takes_like_away(&Ok(Some(SongRating::Indifferent))));
+        assert!(!takes_like_away(&Ok(None)));
+        assert!(!takes_like_away(&Err(anyhow::anyhow!("couldn't read it"))));
+    }
 
     #[test]
     fn a_refused_add_offering_add_anyway_is_about_duplicates() {

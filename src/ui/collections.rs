@@ -168,19 +168,20 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
-        // Another dialog opened meanwhile stays, and the mini player shows none: the answer
-        // is a toast instead, or for Done's, the question once that's closed. The Add to
-        // playlist dialog gives way to the question for several songs, which ones are there
-        // being the question; for one, it's ticked, and that says it's there.
+        // Another dialog opened meanwhile stays, and the mini player shows none: Done's
+        // question waits for it to close (even the Add to playlist dialog opened again, with
+        // picks not made yet), and any other answer is a toast. Otherwise the Add to playlist
+        // dialog gives way to the question for several songs, which ones are there being the
+        // question; for one, it's ticked, and that says it's there.
         match &self.dialog {
             None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            _ if from_done => {
+                self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
+            }
             Some(Dialog::PickPlaylist { tracks: picked, .. })
                 if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
             {
                 self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
-            }
-            _ if from_done => {
-                self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
             }
             _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
         }

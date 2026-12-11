@@ -236,6 +236,14 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     }
     // A failed write only costs the next request another miss.
     match kv.put_bytes(&key, &packed)?.expiration_ttl(kv_ttl).execute().await {
+        // An `/invalidate` ran here while the write was under way, so it may have landed after
+        // the invalidation's delete: deleted again rather than kept for `CACHE_TTL_SECS`. If a
+        // newer request stored a fresh answer meanwhile, that goes too, which only costs one
+        // more miss.
+        Ok(()) if mem_generation() != generation => {
+            let _ = kv.delete(&key).await;
+            console_log!("lyrics: miss, dropped after late invalidation");
+        }
         Ok(()) => console_log!("lyrics: miss, stored"),
         Err(_) => console_log!("lyrics: miss, not stored"),
     }
@@ -521,6 +529,41 @@ fn parse_edge_ttl(value: Option<&str>) -> u64 {
 /// memory never outlives it.
 const EDGE_EXPIRES_HEADER: &str = "x-lyrics-expires-at";
 
+/// The header an edge copy carries its writer in, `{isolate}:{generation}` (see `edge_writer`),
+/// so a late cleanup can tell its own copy from a newer one. Like `EDGE_EXPIRES_HEADER` it never
+/// reaches a client: `sse` builds a new response.
+const EDGE_GEN_HEADER: &str = "x-lyrics-gen";
+
+thread_local! {
+    /// A random id for this isolate. Generations count per isolate while the edge cache is
+    /// shared by every isolate of the location, so a generation only means something next to it.
+    static ISOLATE_ID: u64 = (js_sys::Math::random() * (1u64 << 53) as f64) as u64;
+}
+
+/// `EDGE_GEN_HEADER` for a copy this isolate writes at `generation`.
+fn edge_writer(generation: u64) -> String {
+    format!("{}:{generation}", ISOLATE_ID.with(|id| *id))
+}
+
+/// The generation in an `EDGE_GEN_HEADER` value, if `isolate` wrote it. A copy from another
+/// isolate (or without a readable value) gives `None`: its generation can't be compared.
+fn edge_writer_generation(value: Option<&str>, isolate: u64) -> Option<u64> {
+    let (writer, generation) = value?.trim().split_once(':')?;
+    if writer.parse::<u64>().ok()? != isolate {
+        return None;
+    }
+    generation.parse().ok()
+}
+
+/// Whether a late cleanup deletes the edge copy now stored, after this isolate wrote one at
+/// `written` and an `/invalidate` ran meanwhile. `stored` is the stored copy's generation from
+/// `edge_writer_generation`. Only a copy this isolate wrote after a later invalidation is
+/// known to be fresh and kept; anything else may be the stale one and goes, which at worst
+/// costs one more miss.
+fn should_drop_edge_copy(stored: Option<u64>, written: u64) -> bool {
+    !matches!(stored, Some(stored) if stored > written)
+}
+
 /// The `Cache-Control` an edge copy is stored with: the edge cache drops it after `ttl` seconds.
 fn edge_cache_control(ttl: u64) -> String {
     format!("public, max-age={ttl}")
@@ -554,7 +597,8 @@ async fn edge_get(url: &str) -> Option<(String, Option<u64>)> {
 
 /// Puts an edge copy after the answer has gone out, unless an `/invalidate` ran in this isolate
 /// since `generation` was taken; if one runs while the put is under way, the copy is deleted
-/// again. Failures are only logged.
+/// again, unless a newer request of this isolate has already replaced it
+/// (`should_drop_edge_copy`). Failures are only logged.
 fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64, generation: u64) {
     let expires_at = now_secs().saturating_add(ttl);
     ctx.wait_until(async move {
@@ -566,6 +610,7 @@ fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64, generation
             resp.headers_mut().set("content-type", "text/event-stream")?;
             resp.headers_mut().set("cache-control", &edge_cache_control(ttl))?;
             resp.headers_mut().set(EDGE_EXPIRES_HEADER, &expires_at.to_string())?;
+            resp.headers_mut().set(EDGE_GEN_HEADER, &edge_writer(generation))?;
             Ok(resp)
         });
         let stored = match copy {
@@ -574,10 +619,21 @@ fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64, generation
         };
         if stored.is_err() {
             console_log!("lyrics: edge cache write failed, ignored");
-        } else if mem_generation() != generation && cache.delete(url.as_str(), false).await.is_err() {
+        } else if mem_generation() != generation
+            && should_drop_edge_copy(edge_stored_generation(&cache, &url).await, generation)
+            && cache.delete(url.as_str(), false).await.is_err()
+        {
             console_log!("edge cache: an invalidated copy's delete failed, ignored");
         }
     });
+}
+
+/// The generation of the edge copy at `url` if this isolate wrote it (`edge_writer_generation`);
+/// `None` for none, another isolate's, or a failed read.
+async fn edge_stored_generation(cache: &Cache, url: &str) -> Option<u64> {
+    let resp = cache.get(url, false).await.ok().flatten()?;
+    let value = resp.headers().get(EDGE_GEN_HEADER).ok().flatten();
+    edge_writer_generation(value.as_deref(), ISOLATE_ID.with(|id| *id))
 }
 
 /// Deletes edge copies after the answer has gone out, in this location only. Failures are
@@ -1801,6 +1857,27 @@ mod tests {
             assert_eq!(parse_edge_ttl(Some(bad)), DEFAULT_EDGE_TTL_SECS, "{bad}");
         }
         assert_eq!(edge_cache_control(3600), "public, max-age=3600");
+    }
+
+    #[test]
+    fn late_edge_cleanup_keeps_only_a_newer_copy() {
+        // Our own stale copy, or an older one: dropped.
+        assert!(should_drop_edge_copy(Some(4), 4));
+        assert!(should_drop_edge_copy(Some(3), 4));
+        // Nothing readable, or another isolate's copy: can't be told fresh, dropped.
+        assert!(should_drop_edge_copy(None, 4));
+        // A newer request of this isolate replaced it after the invalidation: kept.
+        assert!(!should_drop_edge_copy(Some(5), 4));
+    }
+
+    #[test]
+    fn edge_writer_generation_is_only_read_for_this_isolate() {
+        assert_eq!(edge_writer_generation(Some("42:7"), 42), Some(7));
+        assert_eq!(edge_writer_generation(Some(" 42:7 "), 42), Some(7));
+        assert_eq!(edge_writer_generation(Some("41:7"), 42), None);
+        for bad in [None, Some(""), Some("7"), Some("42:"), Some(":7"), Some("42:x"), Some("42:-1")] {
+            assert_eq!(edge_writer_generation(bad, 42), None, "{bad:?}");
+        }
     }
 
     #[test]

@@ -1011,9 +1011,16 @@ fn tag_text(set: &LyricsSet, source: Option<Provider>, mode: FileLyrics, shift_m
 }
 
 /// A downloaded song's audio, as a complete stream buffer for playback.
+/// Memory-maps the file so a large song stays paged by the OS instead of sitting whole on the heap.
 pub fn open(video_id: &str) -> Option<Arc<Shared>> {
     let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
-    let data = std::fs::read(&file.path).ok()?;
+    let f = std::fs::File::open(&file.path).ok()?;
+    // SAFETY: completed downloads are never modified in place (re-downloads write a `.part`
+    // and atomically rename over, keeping the mapped file intact).
+    let data = match unsafe { memmap2::Mmap::map(&f) } {
+        Ok(mmap) => bytes::Bytes::from_owner(mmap),
+        Err(_) => std::fs::read(&file.path).ok()?.into(),
+    };
     log::info!("{video_id}: playing the downloaded file");
     Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
 }

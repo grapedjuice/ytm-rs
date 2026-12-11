@@ -204,14 +204,14 @@ impl BytesLoader for HttpImages {
 }
 
 /// GPU memory the thumbnails may keep before the least recently drawn are dropped.
-const TEXTURE_BUDGET: usize = 64 * 1024 * 1024;
+const TEXTURE_BUDGET: usize = 32 * 1024 * 1024;
 /// A big picture (now playing's cover, a banner: 3.5 MB at 960 px) not drawn for this
 /// long is dropped even under the budget: one per song played would otherwise pile up
 /// until it. It comes back from the disk cache when it's next shown.
 const BIG: usize = 1024 * 1024;
-const BIG_UNUSED: Duration = Duration::from_secs(30);
-/// Small covers also become stale after a few minutes without being drawn.
-const UNUSED: Duration = Duration::from_secs(4 * 60);
+const BIG_UNUSED: Duration = Duration::from_secs(20);
+/// Small covers also become stale after a minute without being drawn.
+const UNUSED: Duration = Duration::from_secs(60);
 
 struct Texture {
     handle: TextureHandle,

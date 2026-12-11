@@ -210,9 +210,9 @@ impl Shared {
     }
 
     /// A buffer that already holds the whole file (a downloaded song).
-    pub fn from_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
+    pub fn from_bytes(data: impl Into<Bytes>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
+        let data: Bytes = data.into();
         let total = data.len() as u64;
-        let data = Bytes::from(data);
         // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
         let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
         let shared = Self::new(total, duration_ms, loudness_db, opus, false);

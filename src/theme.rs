@@ -1240,6 +1240,8 @@ fn lacks_letters(key: &str, text: &str) -> bool {
 /// A font family installed on this PC, for the font setting.
 pub struct SysFamily {
     pub name: String,
+    /// Whether it has Latin letters. One without (a Bengali font) suits the lyrics only.
+    pub latin: bool,
     faces: Vec<SysFace>,
 }
 
@@ -1304,8 +1306,8 @@ fn font_dirs() -> Vec<std::path::PathBuf> {
     dirs
 }
 
-/// Every upright, normal-width face of a text font (one that maps Latin letters), by
-/// family. Only names and attributes are read; nothing stays mapped.
+/// Every upright, normal-width face of a text font, by family. Only names and
+/// attributes are read; nothing stays mapped.
 fn scan_fonts() -> Vec<SysFamily> {
     use skrifa::{MetadataProvider, attribute::Style, string::StringId};
     let mut files = Vec::new();
@@ -1331,9 +1333,10 @@ fn scan_fonts() -> Vec<SysFamily> {
         for (index, font) in fonts.fonts().enumerate() {
             let Ok(font) = font else { continue };
             let cmap = font.charmap();
-            if cmap.is_symbol() || cmap.map('a').is_none() || cmap.map('Z').is_none() {
+            if cmap.is_symbol() {
                 continue;
             }
+            let latin = cmap.map('a').is_some() && cmap.map('Z').is_some();
             let attrs = font.attributes();
             if attrs.style != Style::Normal || (attrs.stretch.ratio() - 1.0).abs() > 0.01 {
                 continue;
@@ -1347,7 +1350,9 @@ fn scan_fonts() -> Vec<SysFamily> {
             let wght = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"wght")).map(|a| (a.min_value(), a.max_value()));
             let opsz = font.axes().iter().find(|a| a.tag() == skrifa::Tag::new(b"opsz")).map(|a| (a.min_value(), a.max_value()));
             let face = SysFace { path: path.clone(), index: index as u32, weight: attrs.weight.value(), wght, opsz };
-            families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, faces: Vec::new() }).faces.push(face);
+            let family = families.entry(name.to_lowercase()).or_insert_with(|| SysFamily { name, latin, faces: Vec::new() });
+            family.latin |= latin;
+            family.faces.push(face);
         }
     }
     families.into_values().collect()
@@ -1977,12 +1982,12 @@ mod tests {
 
     #[test]
     fn extra_bold_takes_the_nearest_face_to_800() {
-        let family = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
+        let family = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0), fixed(800.0), fixed(900.0)] };
         assert_eq!(closest_face(&family, 800.0).unwrap().weight, 800.0);
-        let lighter = SysFamily { name: "Test".into(), faces: vec![fixed(400.0), fixed(700.0)] };
+        let lighter = SysFamily { name: "Test".into(), latin: true, faces: vec![fixed(400.0), fixed(700.0)] };
         assert_eq!(closest_face(&lighter, 800.0).unwrap().weight, 700.0);
         // A variable font that reaches it is as close as it gets.
-        let variable = SysFamily { name: "Test".into(), faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
+        let variable = SysFamily { name: "Test".into(), latin: true, faces: vec![SysFace { wght: Some((100.0, 900.0)), ..fixed(400.0) }] };
         assert_eq!(closest_face(&variable, 800.0).unwrap().wght, Some((100.0, 900.0)));
     }
 

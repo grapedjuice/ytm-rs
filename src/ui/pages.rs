@@ -4515,7 +4515,8 @@ fn font_picker(ui: &mut Ui) -> Option<String> {
             let ctx = ui.ctx().clone();
             match theme::installed_fonts(move || ctx.request_repaint()) {
                 Some(fonts) => {
-                    for f in fonts {
+                    // Interface text needs Latin letters.
+                    for f in fonts.iter().filter(|f| f.latin) {
                         row(ui, &f.name, &f.name);
                     }
                 }

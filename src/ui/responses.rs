@@ -719,12 +719,14 @@ impl App {
             }
             Resp::AddedToPlaylist { id, video_ids, error: None } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                let quiet = self.take_quiet_add(&id);
+                // Done's toast told of it already.
+                let quiet = self.done_adds.answered(&id, &video_ids);
                 self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
             }
             Resp::AlreadyInPlaylist { id, tracks } => {
-                self.take_quiet_add(&id);
-                self.already_in_playlist(id, tracks);
+                let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                let from_done = self.done_adds.answered(&id, &video_ids);
+                self.already_in_playlist(id, tracks, from_done);
             }
             Resp::PlaylistsWith { video_id, ids } => {
                 let ids = ids.map(|mut ids| {
@@ -739,7 +741,7 @@ impl App {
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
-                self.take_quiet_add(&id);
+                self.done_adds.answered(&id, &video_ids);
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))
@@ -1147,10 +1149,8 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
-        // So is a question about adding to its playlist.
-        if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
-            self.dialog = None;
-        }
+        // So are picks of its playlists, and questions about adding to them.
+        super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
@@ -1189,7 +1189,6 @@ impl App {
         }
         self.kept_asking.clear();
         self.kept_followup.clear();
-        self.quiet_adds.clear();
         self.download_confirmations.clear_kept();
         self.queue.fill = None;
         // What the queue was started from was the last account's: its Liked Music isn't

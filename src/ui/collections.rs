@@ -130,7 +130,7 @@ impl App {
             if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
                 self.undo();
             } else {
-                *self.quiet_adds.entry(id.clone()).or_default() += 1;
+                self.done_adds.sent(id, tracks);
                 self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
             }
         }
@@ -146,19 +146,10 @@ impl App {
         self.toast(msg);
     }
 
-    /// Whether an acknowledged add to playlist `id` was already announced by Done's summary toast.
-    pub(super) fn take_quiet_add(&mut self, id: &str) -> bool {
-        let Some(n) = self.quiet_adds.get_mut(id) else { return false };
-        *n -= 1;
-        if *n == 0 {
-            self.quiet_adds.remove(id);
-        }
-        true
-    }
-
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of
-    /// it here again, and the listener chooses.
-    pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>) {
+    /// it here again, and the listener chooses. `from_done`: the Add to playlist dialog's
+    /// Done sent it, maybe with adds to other playlists, whose questions come one by one.
+    pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
         self.lists.add_failed(&playlist_id, &video_ids);
         self.sync_card_count(&playlist_id);
@@ -186,6 +177,9 @@ impl App {
                 if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
             {
                 self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
+            }
+            Some(Dialog::ConfirmAddDuplicates { .. }) if from_done => {
+                self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
             }
             _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),
         }

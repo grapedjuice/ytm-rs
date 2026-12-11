@@ -330,6 +330,11 @@ impl App {
             self.dialog = Some(dialog);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
+        } else if let Dialog::ConfirmAddDuplicates { .. } = &dialog
+            && self.dialog.is_none()
+        {
+            // Done added to several playlists that had some of the songs: the next one's.
+            self.dialog = self.done_adds.next_question();
         }
     }
 
@@ -776,6 +781,47 @@ impl Ticks {
     }
 }
 
+/// What the Add to playlist dialog's Done sent: the adds its toast already told of, and
+/// the playlists that had some of the songs already, asked about one after another.
+#[derive(Default)]
+pub(super) struct DoneAdds {
+    /// Each add sent, by playlist and songs, until YouTube Music answers it.
+    quiet: Vec<(String, Vec<String>)>,
+    /// Duplicates questions waiting for the one showing to be answered.
+    questions: VecDeque<Dialog>,
+}
+
+impl DoneAdds {
+    pub fn sent(&mut self, id: &str, tracks: &[Track]) {
+        self.quiet.push((id.to_owned(), tracks.iter().map(|t| t.id.clone()).collect()));
+    }
+
+    /// YouTube Music answered an add of `video_ids` to playlist `id`: whether Done sent it.
+    /// Another add, to the same playlist or not, isn't one.
+    pub fn answered(&mut self, id: &str, video_ids: &[String]) -> bool {
+        let Some(i) = self.quiet.iter().position(|(p, v)| p == id && v == video_ids) else { return false };
+        self.quiet.remove(i);
+        true
+    }
+
+    pub fn ask_later(&mut self, question: Dialog) {
+        self.questions.push_back(question);
+    }
+
+    pub fn next_question(&mut self) -> Option<Dialog> {
+        self.questions.pop_front()
+    }
+}
+
+/// Signed in or out: picks made and questions asked about the last account's playlists
+/// go, so none is sent as this one.
+pub(super) fn forget_account(dialog: &mut Option<Dialog>, done_adds: &mut DoneAdds) {
+    if matches!(dialog, Some(Dialog::PickPlaylist { .. } | Dialog::ConfirmAddDuplicates { .. })) {
+        *dialog = None;
+    }
+    *done_adds = DoneAdds::default();
+}
+
 /// A playlist (or "New playlist") row in the Add to playlist dialog, with its box
 /// (`tick`) for a playlist.
 fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str, tick: Option<Tick>) -> bool {
@@ -1055,7 +1101,69 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 mod tests {
     use std::collections::HashSet;
 
-    use super::{DownloadConfirmation, DownloadConfirmations, Membership, Target, Tick, Ticks};
+    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, Membership, Target, Tick, Ticks, Track, forget_account};
+
+    fn songs(ids: &[&str]) -> Vec<Track> {
+        ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
+    }
+
+    fn question(playlist: &str) -> Dialog {
+        Dialog::ConfirmAddDuplicates { playlist_id: playlist.into(), playlist_title: playlist.into(), tracks: songs(&["a", "b"]), duplicates: Vec::new() }
+    }
+
+    fn asked_about(dialog: Option<Dialog>) -> Option<String> {
+        match dialog {
+            Some(Dialog::ConfirmAddDuplicates { playlist_id, .. }) => Some(playlist_id),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn only_dones_own_adds_go_without_their_toast() {
+        let mut adds = DoneAdds::default();
+        let picked = songs(&["a", "b"]);
+        let ids: Vec<String> = picked.iter().map(|t| t.id.clone()).collect();
+        adds.sent("PL1", &picked);
+        adds.sent("PL2", &picked);
+        // Another add to the same playlist, answered first, isn't Done's.
+        assert!(!adds.answered("PL1", &["c".to_owned()]));
+        assert!(adds.answered("PL1", &ids));
+        assert!(!adds.answered("PL1", &ids));
+        assert!(adds.answered("PL2", &ids));
+    }
+
+    #[test]
+    fn done_asks_about_duplicates_in_every_playlist_in_turn() {
+        // Done added the same songs to three playlists; each already had some of them. The
+        // first question shows, and the others wait for it.
+        let mut adds = DoneAdds::default();
+        adds.ask_later(question("PL2"));
+        adds.ask_later(question("PL3"));
+        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL2"));
+        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL3"));
+        assert!(adds.next_question().is_none());
+    }
+
+    #[test]
+    fn switching_accounts_forgets_picks_and_questions() {
+        for open in [
+            Dialog::PickPlaylist { tracks: songs(&["a"]), query: String::new(), ticks: Ticks::new(Membership::AddOnly) },
+            question("PL1"),
+        ] {
+            let mut dialog = Some(open);
+            let mut adds = DoneAdds::default();
+            adds.sent("PL1", &songs(&["a"]));
+            adds.ask_later(question("PL2"));
+            forget_account(&mut dialog, &mut adds);
+            assert!(dialog.is_none());
+            assert!(!adds.answered("PL1", &["a".to_owned()]));
+            assert!(adds.next_question().is_none());
+        }
+        // A dialog not about its playlists stays.
+        let mut dialog = Some(Dialog::Description { title: "t".into(), text: "x".into() });
+        forget_account(&mut dialog, &mut DoneAdds::default());
+        assert!(dialog.is_some());
+    }
 
     #[test]
     fn ticks_diff_tracks_added_and_removed_when_known() {

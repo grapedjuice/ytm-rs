@@ -552,7 +552,8 @@ pub enum Resp {
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
-    PlaylistExported(String),
+    /// A playlist saved to a file (`Req::ExportPlaylist`), at `path`.
+    PlaylistExported { title: String, path: PathBuf },
     /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
     Deleted { id: String, title: String, path: Option<PathBuf> },
     /// Songs deleted as no playlist kept downloaded lists them any more.
@@ -1812,17 +1813,23 @@ impl Backend {
                         return Ok(None);
                     }
                     // Fetch the whole list even when the page is still filling or hiding rows.
-                    let mut playlist = ytm::playlist(api, &id, me, None).await?;
+                    let mut playlist = crate::playlist_export::fetch(api, &id, me).await?;
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
                     if playlist.title.is_empty() {
                         playlist.title = title;
                     }
-                    Resp::PlaylistExported(tokio::task::spawn_blocking(move || {
+                    let (title, path) = tokio::task::spawn_blocking(move || {
                         format.save(&path, &playlist)?;
-                        Ok::<_, anyhow::Error>(playlist.title)
-                    }).await??)
+                        Ok::<_, anyhow::Error>((playlist.title, path))
+                    }).await??;
+                    // Signed in as someone else meanwhile: the file is there, but the
+                    // other account's toast isn't.
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    Resp::PlaylistExported { title, path }
                 }
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), generation, at, report).await {
                     Ok(()) => return Ok(None),

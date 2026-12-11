@@ -156,7 +156,6 @@ impl App {
             Dialog::NewPlaylist { .. } => crate::tr!("ui-new-playlist"),
             Dialog::EditPlaylist { .. } => crate::tr!("dialog-edit-playlist"),
             Dialog::ConfirmDelete { .. } => crate::tr!("dialog-delete-playlist"),
-            Dialog::ExportPlaylist { .. } => crate::tr!("dialog-export-playlist"),
             Dialog::ConfirmDeleteUpload { .. } => crate::tr!("dialog-delete-upload"),
             Dialog::ConfirmClearCache => crate::tr!("settings-clear-cache"),
             Dialog::ConfirmAddDuplicates { .. } => crate::tr!("dialog-add-duplicates-title"),
@@ -185,7 +184,6 @@ impl App {
                 Dialog::Collaborate { .. } => 5,
                 Dialog::SongInfo { .. } => 7,
                 Dialog::Description { .. } => 8,
-                Dialog::ExportPlaylist { .. } => 9,
                 Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => 6,
             },
         ));
@@ -315,15 +313,6 @@ impl App {
                             done = true;
                         }
                         done |= cancel;
-                    }
-                    Dialog::ExportPlaylist { id, title } => {
-                        let (csv, json, cancel) = dialog_buttons(ui, crate::tr!("dialog-export-csv"), Some(crate::tr!("dialog-export-json")), true, accent);
-                        if csv || json {
-                            use crate::playlist_export::Format;
-                            let format = if csv { Format::Csv } else { Format::Json };
-                            self.backend.request(Req::ExportPlaylist { id: id.clone(), title: title.clone(), format });
-                        }
-                        done = csv || json || cancel;
                     }
                     Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates } => {
                         let body = duplicates_body(playlist_title, duplicates);

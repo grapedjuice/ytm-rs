@@ -1314,13 +1314,26 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// A menu row that opens `contents` beside the menu, on hover or click; an arrow at its
+/// end says so. Looks like [`menu_action`]'s rows.
+pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
+    let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
+    egui::containers::menu::SubMenu::new().show(ui, &response, contents);
+}
+
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
 fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
+    menu_row_at(ui, glyph, label, arrow, unlike, false).1
+}
+
+/// [`menu_row`], with whether it was picked; one that `opens` a submenu stays lit while
+/// that's open, has a chevron at its end, and isn't picked itself.
+fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
     // The label after its icon (or before it, on the right), with room at the end, and as
     // far as the slides below move it: what the menu must be wide enough for.
-    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
     let (id, pass) = (widest_id(ui), ui.ctx().cumulative_pass_nr());
     ui.ctx().data_mut(|d| {
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
@@ -1328,13 +1341,14 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() {
+    let lit = response.hovered() || (opens && egui::Popup::is_id_open(ui.ctx(), egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
     }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    let color = if lit { theme::text() } else { theme::text_dim() };
     // Rows slide in as the menu opens.
     let slide = if m.item_slide > 0.0 && !theme::anim_off() {
         let since = ui.ctx().input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened"))).unwrap_or(0.0);
@@ -1352,13 +1366,17 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
         }
     } else if let Some(glyph) = glyph {
         icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
-    } else if arrow {
+    } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
     ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
+    if opens {
+        icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
+        return (response, false);
+    }
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
     if activate { ui.close(); }
-    activate
+    (response, activate)
 }
 
 /// Where `Remove from playlist` in a song menu takes the song out from.

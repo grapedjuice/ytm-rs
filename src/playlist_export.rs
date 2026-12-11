@@ -1,5 +1,6 @@
 //! Save a playlist's track metadata in its original order.
 
+use std::collections::HashSet;
 use std::io::{BufWriter, Write};
 use std::path::{Path, PathBuf};
 
@@ -58,6 +59,22 @@ impl Format {
     }
 }
 
+/// The whole playlist, page by page. Unlike [`crate::ytm::playlist`], a page with no
+/// songs on it (only unavailable ones) doesn't end it while it points to another; a page
+/// that comes back a second time does, with an error, so it can't go on forever.
+pub(crate) async fn fetch(api: &crate::ytmapi::Api, id: &str, auth: bool) -> anyhow::Result<Collection> {
+    let (mut playlist, mut token, _) = crate::ytm::playlist_start(api, id, auth, None).await?;
+    let mut seen = HashSet::new();
+    while let Some(t) = token.take() {
+        anyhow::ensure!(seen.insert(t.clone()), crate::tr!("status-export-repeated-page"));
+        let (more, ids, next) = crate::ytm::playlist_more(api, &t, auth).await?;
+        playlist.tracks.extend(more);
+        playlist.set_ids.extend(ids);
+        token = next;
+    }
+    Ok(playlist)
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Row<'a> {
@@ -110,7 +127,7 @@ fn write_csv(mut out: impl Write, tracks: &[Track]) -> std::io::Result<()> {
     for row in rows(tracks) {
         write!(out, "{}", row.position)?;
         for field in [row.title, &row.artists.join(", "), row.album.unwrap_or("")] {
-            write!(out, ",\"{}\"", field.replace('"', "\"\""))?;
+            write!(out, ",\"{}{}\"", if formula_like(field) { "'" } else { "" }, field.replace('"', "\"\""))?;
         }
         write!(out, ",")?;
         if let Some(seconds) = row.duration_seconds {
@@ -119,6 +136,13 @@ fn write_csv(mut out: impl Write, tracks: &[Track]) -> std::io::Result<()> {
         write!(out, ",\"{}\",\"{}\"\r\n", row.video_id.replace('"', "\"\""), row.url.replace('"', "\"\""))?;
     }
     Ok(())
+}
+
+/// Whether a spreadsheet would read the cell as a formula (`=SUM(…)`, `+1`, `-2`, `@x`, or
+/// one after a tab or line break). A `'` before it keeps it text. The video id and link
+/// stay as they are: an id can start with `-`, but holds only letters, digits, `-` and `_`.
+fn formula_like(cell: &str) -> bool {
+    cell.starts_with(['=', '+', '-', '@', '\t', '\r'])
 }
 
 #[cfg(test)]
@@ -145,6 +169,25 @@ mod tests {
                 "\"https://music.youtube.com/watch?v=abc\"\r\n"
             )
         );
+    }
+
+    #[test]
+    fn csv_keeps_formulas_as_text() {
+        let tracks = [Track {
+            id: "-x".into(),
+            title: "=HYPERLINK(\"http://x\")".into(),
+            artists: ["+1", "Plain"].map(|name| Link { name: name.into(), id: None }).to_vec(),
+            album: Some(Link { name: "@me".into(), id: None }),
+            ..Track::default()
+        }];
+        let mut bytes = Vec::new();
+        write_csv(&mut bytes, &tracks).unwrap();
+        let csv = String::from_utf8(bytes).unwrap();
+        assert_eq!(
+            csv.lines().nth(1).unwrap(),
+            "1,\"'=HYPERLINK(\"\"http://x\"\")\",\"'+1, Plain\",\"'@me\",,\"-x\",\"https://music.youtube.com/watch?v=-x\""
+        );
+        assert!(!formula_like("Song - Remix") && formula_like("-2") && formula_like("\tx"));
     }
 
     #[test]

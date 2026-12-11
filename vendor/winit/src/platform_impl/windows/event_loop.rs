@@ -2413,6 +2413,7 @@ unsafe fn public_window_callback_inner(
                 false => old_physical_inner_size,
             };
 
+            let default_physical_inner_size = new_physical_inner_size;
             let new_inner_size = Arc::new(Mutex::new(new_physical_inner_size));
             userdata.send_event(Event::WindowEvent {
                 window_id: RootWindowId(WindowId(window)),
@@ -2439,8 +2440,20 @@ unsafe fn public_window_callback_inner(
                 }
             }
 
+            let windows_11_or_later = matches!(
+                *super::dark_mode::WIN10_BUILD_VERSION,
+                Some(build) if build >= 22000
+            );
+
             let new_outer_rect: RECT;
-            {
+            // Windows 11 already supplies the correct rectangle for a DPI
+            // transition, however the window got to the other monitor (a drag,
+            // Win+Shift+arrow, a snap). Repositioning it can put it back on the
+            // old monitor and trigger repeated DPI changes.
+            // See rust-windowing/winit#4341.
+            if windows_11_or_later && new_physical_inner_size == default_physical_inner_size {
+                new_outer_rect = suggested_rect;
+            } else {
                 let suggested_ul =
                     (suggested_rect.left + margin_left, suggested_rect.top + margin_top);
 

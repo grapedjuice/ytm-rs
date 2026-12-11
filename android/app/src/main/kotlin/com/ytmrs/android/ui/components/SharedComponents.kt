@@ -91,17 +91,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -391,6 +395,12 @@ fun YtmMoodChipsRow(
     }
 }
 
+class SearchBarBoundsHolder {
+    var boundsInRoot: Rect = Rect.Zero
+}
+
+val LocalSearchBarBounds = staticCompositionLocalOf<SearchBarBoundsHolder?> { null }
+
 @Composable
 fun YtmSearchPill(
     query: String,
@@ -404,14 +414,20 @@ fun YtmSearchPill(
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val boundsHolder = LocalSearchBarBounds.current
     val doSubmit = {
         focusManager.clearFocus(force = true)
         keyboard?.hide()
         onSubmit()
     }
 
+    DisposableEffect(boundsHolder) {
+        onDispose { boundsHolder?.boundsInRoot = Rect.Zero }
+    }
+
     Row(
         modifier = modifier
+            .onGloballyPositioned { boundsHolder?.boundsInRoot = it.boundsInRoot() }
             .height(44.dp)
             .clip(YtmTokens.SearchPillShape)
             .background(YtmTokens.GlassBar)
@@ -465,9 +481,14 @@ fun YtmSearchPill(
                     modifier = Modifier.size(18.dp),
                 )
             }
-        } else if (onRequestVoiceSearch != null) {
+        }
+        if (onRequestVoiceSearch != null) {
             IconButton(
-                onClick = onRequestVoiceSearch,
+                onClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                    onRequestVoiceSearch()
+                },
                 modifier = Modifier.size(32.dp),
             ) {
                 Icon(

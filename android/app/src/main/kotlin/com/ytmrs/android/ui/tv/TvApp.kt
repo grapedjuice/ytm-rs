@@ -85,6 +85,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -95,6 +96,8 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -126,6 +129,7 @@ import com.ytmrs.android.ui.AppRoute
 import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.UiState
 import com.ytmrs.android.ui.mergeSearchSuggestions
+import com.ytmrs.android.ui.components.LocalSearchBarBounds
 import com.ytmrs.android.ui.components.ScopedKaraokeLyricsView
 import com.ytmrs.android.ui.components.YtmVideoSurface
 import com.ytmrs.android.ui.components.formatDurationMs
@@ -745,10 +749,14 @@ private fun TvSearchBody(
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
+    val boundsHolder = LocalSearchBarBounds.current
     val submitAndUnfocus: (String?) -> Unit = { overrideQuery ->
         focusManager.clearFocus(force = true)
         keyboard?.hide()
         if (overrideQuery != null) vm.submitSearch(overrideQuery) else vm.submitSearch()
+    }
+    DisposableEffect(boundsHolder) {
+        onDispose { boundsHolder?.boundsInRoot = Rect.Zero }
     }
     val mergedTerms = remember(ui.searchQuery, ui.recentSearches, ui.suggestions) {
         mergeSearchSuggestions(
@@ -763,6 +771,7 @@ private fun TvSearchBody(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .onGloballyPositioned { boundsHolder?.boundsInRoot = it.boundsInRoot() }
                 .height(48.dp)
                 .clip(YtmTokens.SearchPillShape)
                 .background(Color.White.copy(alpha = 0.08f))
@@ -798,7 +807,11 @@ private fun TvSearchBody(
             }
             if (ui.searchQuery.isNotEmpty()) {
                 TvActionPill("Go", null, accent) { submitAndUnfocus(null) }
-            } else if (onRequestVoiceSearch != null) {
+                if (onRequestVoiceSearch != null) {
+                    Spacer(Modifier.width(8.dp))
+                }
+            }
+            if (onRequestVoiceSearch != null) {
                 TvActionPill(stringResource(R.string.voice_search_label), Icons.Rounded.Mic, accent) {
                     focusManager.clearFocus(force = true)
                     keyboard?.hide()

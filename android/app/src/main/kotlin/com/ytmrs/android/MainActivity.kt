@@ -22,6 +22,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -29,12 +31,18 @@ import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ytmrs.android.auth.WebViewLoginActivity
@@ -42,6 +50,8 @@ import com.ytmrs.android.ui.AppRoute
 import com.ytmrs.android.ui.DeviceFormFactor
 import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.car.CarBoxApp
+import com.ytmrs.android.ui.components.LocalSearchBarBounds
+import com.ytmrs.android.ui.components.SearchBarBoundsHolder
 import com.ytmrs.android.ui.components.YtmFullscreenVideoOverlay
 import com.ytmrs.android.ui.phone.PhoneApp
 import com.ytmrs.android.ui.rememberDeviceDisplayProfile
@@ -106,7 +116,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         voiceAvailable = isVoiceSearchAvailable(this)
-        val onRequestVoiceSearch: (() -> Unit)? = if (voiceAvailable) ::launchVoiceSearch else null
+        val onRequestVoiceSearch: () -> Unit = ::launchVoiceSearch
         // A rotation re-creates the activity with the same intent; the search already ran.
         if (savedInstanceState == null) handleIncomingIntent(intent)
 
@@ -142,13 +152,44 @@ class MainActivity : ComponentActivity() {
             val launchWebViewSignIn = {
                 loginLauncher.launch(Intent(this@MainActivity, WebViewLoginActivity::class.java))
             }
+            val searchBarBounds = remember { SearchBarBoundsHolder() }
+            val focusManager = LocalFocusManager.current
+            val keyboard = LocalSoftwareKeyboardController.current
 
-            YtmTheme(accent = accent) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(YtmTokens.Bg),
-                ) {
+            LaunchedEffect(ui.currentRoute) {
+                if (ui.currentRoute != AppRoute.Search && ui.searchFocused) {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                }
+            }
+
+            val dismissSearchOnOutsideTap = if (ui.searchFocused) {
+                Modifier.pointerInput(searchBarBounds) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                        if (searchBarBounds.boundsInRoot.contains(down.position)) return@awaitEachGesture
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            if (event.changes.none { it.pressed }) {
+                                focusManager.clearFocus(force = true)
+                                keyboard?.hide()
+                                break
+                            }
+                        }
+                    }
+                }
+            } else {
+                Modifier
+            }
+
+            CompositionLocalProvider(LocalSearchBarBounds provides searchBarBounds) {
+                YtmTheme(accent = accent) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(YtmTokens.Bg)
+                            .then(dismissSearchOnOutsideTap),
+                    ) {
                     KawarpBackdrop(
                         art = playback.art,
                         isPlaying = playback.isPlaying && !playback.isShowingVideo,
@@ -220,6 +261,7 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                 }
+            }
             }
         }
     }

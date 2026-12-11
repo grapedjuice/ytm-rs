@@ -1,8 +1,8 @@
 //! The mini player on the notch, drawn the way native notch apps do it: the window is
 //! laid once over the whole screen, see-through and letting clicks pass, and never
 //! changes size again while the player is up. The black shape, the cover and the
-//! waveform all move inside it, so opening on hover and being sucked into the notch
-//! are just drawing: nothing waits on AppKit to resize a window.
+//! waveform all move inside it, so opening on hover is just drawing: nothing waits on
+//! AppKit to resize a window.
 //!
 //! AppKit's real notch is a hole in the panel, so nothing can be drawn over it: the
 //! player fills the two areas beside it and the band under it, which reads as one shape
@@ -40,8 +40,8 @@ const PILL_H: f32 = 34.0;
 /// How far past the open card the pointer may stray before it closes, so a click near
 /// the edge doesn't close it (egui points).
 const KEEP_OPEN: f32 = 28.0;
-/// Being sucked into the notch, or growing back out of it (written seconds).
-const MORPH_SECS: f64 = 0.42;
+/// How far past its end the Up next list may be pulled before it springs back (egui points).
+const PULL_MAX: f32 = 64.0;
 /// Opening into the card on hover, and closing (written seconds).
 const HOVER_SECS: f64 = 0.34;
 
@@ -158,9 +158,9 @@ fn mouse(ppp: f32) -> Option<Pos2> {
     Some(pos2(p.x as f32 * scale / ppp, (primary_h - p.y as f32) * scale / ppp))
 }
 
-/// How long being sucked in (or growing out) takes, in real seconds.
-pub fn morph_secs() -> f64 {
-    theme::secs(MORPH_SECS)
+/// Whether the pointer is on the collapsed strip, the handle that opens the card.
+pub fn over_strip(ppp: f32, g: &Geometry) -> bool {
+    mouse(ppp).is_some_and(|p| g.idle.expand(2.0).contains(p))
 }
 
 /// Whether the pointer is on the player, and how far the card has opened, 0 to 1. Once
@@ -200,8 +200,8 @@ fn dismiss(ctx: &egui::Context) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("notch-dismissed"), true));
 }
 
-/// The card starts closed again: after being sucked in or grown out it must not still
-/// be as open as it was when the player last left the screen.
+/// The card starts closed again: it must not still be as open as it was when the player
+/// last left the screen.
 pub fn reset_hover() {
     HOVER_GEN.set(HOVER_GEN.get().wrapping_add(1));
 }
@@ -497,8 +497,8 @@ fn dominant(rgba: &[u8]) -> Option<Color32> {
     (n > 0).then(|| Color32::from_rgb((r / u64::from(n)) as u8, (g / u64::from(n)) as u8, (b / u64::from(n)) as u8))
 }
 
-/// Draw the notch player: being sucked in or growing out, else the strip opening into
-/// its card. Everything is placed in screen points, then shifted to the window's corner.
+/// Draw the notch player: the strip opening into its card. Everything is placed in
+/// screen points, then shifted to the window's corner.
 pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
     let ctx = ui.ctx().clone();
     let Some(g) = geometry(ctx.pixels_per_point()) else { return };
@@ -506,21 +506,6 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
     // back from the window, whose reports can lag a frame and make everything jump.
     let origin = g.screen.min.to_vec2();
     let local = |r: Rect| r.translate(-origin);
-
-    // Sucked in (or grown out): one shape between the full window's place and the strip,
-    // taking the window's background colour at the window's end and black at the notch's.
-    if let Some(anim) = app.mini.notch_anim {
-        let t = anim.since.map_or(0.0, |s| ((now - s) / morph_secs()).clamp(0.0, 1.0)) as f32;
-        let e = theme::ease_in_out(t);
-        let base = crate::ui::shell::base_color(app);
-        let at_notch = if anim.out.is_some() { 1.0 - e } else { e };
-        let r = local(lerp_rect(anim.from, anim.to, e));
-        let top = (10.0 * (1.0 - at_notch)).round() as u8;
-        let shape = CornerRadius { nw: top, ne: top, sw: 12, se: 12 };
-        ui.painter().rect_filled(r, shape, theme::lerp_color(base, Color32::BLACK, at_notch));
-        ctx.request_repaint();
-        return;
-    }
 
     let l = list_t(&ctx);
     let pass = ctx.cumulative_pass_nr();
@@ -758,8 +743,13 @@ fn up_next(app: &mut App, ui: &mut Ui, area: Rect, a: f32, live: bool) {
     if ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| list.contains(p)) {
         offset -= ctx.input(|i| i.smooth_scroll_delta.y);
     }
+    // Pulled past either end, it gives and springs back, as the big lists do; the bar
+    // stays at the end it is held against.
+    let pull = bounce(&ctx, offset, max, fresh);
     offset = offset.clamp(0.0, max);
+    let settled = offset;
     ctx.data_mut(|d| d.insert_temp(scroll_id, offset));
+    offset += pull;
 
     let mut picked = None;
     let saved = ui.clip_rect();
@@ -802,12 +792,82 @@ fn up_next(app: &mut App, ui: &mut Ui, area: Rect, a: f32, live: bool) {
             picked = Some(i);
         }
     }
+    scrollbar(ui, list, entries.len() as f32 * ROW_H, settled);
     ui.set_clip_rect(saved);
     if let Some(i) = picked {
         app.actions.push(Action::QueueJump(i));
         set_list(&ctx, false);
         dismiss(&ctx);
     }
+}
+
+/// How far the list gives past its end this frame: `offset` asks for more than `0..=max`
+/// has. The spring's place and speed are kept between frames; with no pull (or no rubber
+/// band) it is 0.
+fn bounce(ctx: &egui::Context, offset: f32, max: f32, reset: bool) -> f32 {
+    let id = egui::Id::unique("notch-list-pull");
+    let speed_id = egui::Id::unique("notch-list-pull-speed");
+    let (mut pull, mut speed) = if reset {
+        (0.0, 0.0)
+    } else {
+        (ctx.data(|d| d.get_temp::<f32>(id)).unwrap_or(0.0), ctx.data(|d| d.get_temp::<f32>(speed_id)).unwrap_or(0.0))
+    };
+    let excess = if offset < 0.0 { offset } else if offset > max { offset - max } else { 0.0 };
+    // Only where the big lists bounce too: macOS, with its setting on.
+    if ctx.global_style().spacing.scroll.kinetic.rubber_band {
+        let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.05);
+        (pull, speed) = stretch(pull, speed, excess, dt);
+    } else {
+        (pull, speed) = (0.0, 0.0);
+    }
+    if pull != 0.0 || speed != 0.0 {
+        ctx.request_repaint();
+    }
+    ctx.data_mut(|d| {
+        d.insert_temp(id, pull);
+        d.insert_temp(speed_id, speed);
+    });
+    pull
+}
+
+/// One frame of the rubber band: `excess` is how far past the end the wheel asked to go,
+/// `pull` how far the list has given so far and `speed` how fast it is going. Further out
+/// it stretches less and less; let go (`excess` 0), it springs back.
+fn stretch(pull: f32, speed: f32, excess: f32, dt: f32) -> (f32, f32) {
+    if excess != 0.0 {
+        let k = 0.5 * (1.0 - (pull.abs() / PULL_MAX).min(1.0));
+        ((pull + excess * k).clamp(-PULL_MAX, PULL_MAX), (excess * 0.6).clamp(-600.0, 600.0))
+    } else if pull != 0.0 || speed != 0.0 {
+        let speed = speed + (-pull * 220.0 - speed * 24.0) * dt;
+        let pull = (pull + speed * dt).clamp(-PULL_MAX * 1.5, PULL_MAX * 1.5);
+        if pull.abs() < 0.3 && speed.abs() < 6.0 { (0.0, 0.0) } else { (pull, speed) }
+    } else {
+        (0.0, 0.0)
+    }
+}
+
+/// The list's own bar, at its right: as thin as the big lists', fading in while pointed
+/// at, and gone with Hide scrollbars.
+fn scrollbar(ui: &Ui, list: Rect, total: f32, offset: f32) {
+    let style = ui.style();
+    let bar = &style.spacing.scroll;
+    let max = (total - list.height()).max(0.0);
+    if max <= 0.5 || list.height() < 24.0 {
+        return;
+    }
+    let over = ui.ctx().input(|i| i.pointer.hover_pos()).is_some_and(|p| list.contains(p));
+    let t = theme::anim_bool_soft(ui.ctx(), "notch-list-bar", over, 0.18);
+    let opacity = egui::lerp(bar.dormant_handle_opacity..=bar.active_handle_opacity, t);
+    if opacity <= 0.01 {
+        return;
+    }
+    let width = egui::lerp(bar.floating_width..=bar.bar_width, t);
+    let x = list.right() - bar.bar_outer_margin - width;
+    let height = (list.height() * (list.height() / total)).clamp(bar.handle_min_length.max(18.0), list.height());
+    let y = list.top() + (list.height() - height) * (offset / max).clamp(0.0, 1.0);
+    let handle = Rect::from_min_size(pos2(x + bar.bar_inner_margin, y), vec2((width - 2.0 * bar.bar_inner_margin).max(2.0), height));
+    let color = if bar.foreground_color { style.visuals.widgets.noninteractive.fg_stroke.color } else { style.visuals.widgets.inactive.bg_fill };
+    ui.painter().rect_filled(handle, handle.width() / 2.0, color.gamma_multiply(opacity));
 }
 
 /// A short text such as `1:23` that changes by cross-fading, the way the Flutter player's
@@ -1040,6 +1100,24 @@ fn seek(app: &mut App, ui: &mut Ui, bar: Rect, track: Option<&crate::model::Trac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pulled_list_springs_back_to_its_end() {
+        // Let go past the top: it gives, then comes back to 0 without ringing.
+        let (mut pull, mut speed) = stretch(0.0, 0.0, -40.0, 1.0 / 60.0);
+        assert!(pull < 0.0 && pull > -40.0);
+        let mut last = pull;
+        for _ in 0..240 {
+            (pull, speed) = stretch(pull, speed, 0.0, 1.0 / 60.0);
+            assert!(pull.abs() <= last.abs());
+            last = pull;
+        }
+        assert_eq!((pull, speed), (0.0, 0.0));
+        // Never past the pull's own limit, and still at rest stays at rest.
+        let (pull, _) = stretch(0.0, 0.0, -10_000.0, 1.0 / 60.0);
+        assert_eq!(pull, -PULL_MAX);
+        assert_eq!(stretch(0.0, 0.0, 0.0, 1.0 / 60.0), (0.0, 0.0));
+    }
 
     #[test]
     fn card_rect_scales_list_height_with_hover_geometry() {

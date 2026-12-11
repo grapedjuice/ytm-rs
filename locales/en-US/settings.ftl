@@ -344,6 +344,7 @@ settings-mini-pill-opacity = Pill opacity
 settings-mini-pill-opacity-desc = How solid the pill's background is, and the card's without cover art. The text, cover and buttons stay solid.
 settings-mini-player-on-notch = Player on notch
 settings-mini-player-on-notch-desc = The player shows in the notch at the top of the screen instead of the floating card, and on screens without a notch as a pill at the top edge. The card's own options stay off while it's on.
+settings-mini-player-on-notch-desc-needs-opengl = The player shows in the notch instead of the floating card. Needs OpenGL, not Vulkan.
 settings-keep-on-top = Keep on top
 settings-keep-on-top-desc = The mini player stays above other windows.
 settings-mini-all-spaces = Show on all desktops

@@ -2371,7 +2371,7 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
         why.push(tr!("settings-pill-mini-player-restart-desc"));
     }
     #[cfg(target_os = "macos")]
-    if !mini::notch_this_run() && app.mini.notch {
+    if opengl && !mini::notch_this_run() && app.mini.notch {
         why.push(tr!("settings-notch-player-restart-desc"));
     }
     if opengl && crate::backdrop::supported() && crate::backdrop::load(dir) != crate::backdrop::active() {
@@ -3851,17 +3851,22 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
     } else {
         tr!("settings-pill-mini-player-desc-needs-opengl")
     };
-    // The notch player replaces the card, so the card's own options go dim while it's on.
-    let notch = app.mini.notch_active();
+    // The notch player replaces the card, so the card's own options go dim while it's on
+    // (this run: turning it on takes the next start).
+    let notch = app.mini.notch_in_use();
     settings_section(ui, tr!("settings-mini-player"), None, None, |ui| {
         setting_row(ui, tr!("settings-auto-mini-player"), Some(tr!("settings-auto-mini-player-desc")), |ui| {
             toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-player"));
         });
         divider(ui);
+        // Like the pill, it needs the see-through window only OpenGL makes one of.
         #[cfg(target_os = "macos")]
         {
-            setting_row(ui, tr!("settings-mini-player-on-notch"), Some(tr!("settings-mini-player-on-notch-desc")), |ui| {
-                toggle(ui, &mut app.mini.notch, tr!("settings-mini-player-on-notch"));
+            let desc = if opengl { tr!("settings-mini-player-on-notch-desc") } else { tr!("settings-mini-player-on-notch-desc-needs-opengl") };
+            ui.add_enabled_ui(opengl, |ui| {
+                setting_row(ui, tr!("settings-mini-player-on-notch"), Some(desc), |ui| {
+                    toggle(ui, &mut app.mini.notch, tr!("settings-mini-player-on-notch"));
+                });
             });
             divider(ui);
         }

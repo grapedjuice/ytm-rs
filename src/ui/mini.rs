@@ -408,6 +408,9 @@ enum CloseButton {
     Expand,
 }
 
+/// The notch's reveal, in two steps: the window is hidden (`alpha = 0.0`) while its style
+/// and geometry change, then shown once a clean frame at the target layout has been
+/// painted and swapped.
 #[cfg(target_os = "macos")]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum NotchReveal {
@@ -417,21 +420,6 @@ enum NotchReveal {
     /// A clean frame was painted (and will be swapped before the next `logic`), so the
     /// next `logic` can safely reveal the window with `set_alpha(1.0)`.
     ReadyToShow,
-}
-
-/// The notch's shape moving between the full window's place and the strip, in screen
-/// points: sucked in, or grown back out.
-#[cfg(target_os = "macos")]
-#[derive(Clone, Copy, Debug)]
-struct NotchAnim {
-    /// When the window was asked to cover the screen; the shape waits for it, hidden.
-    queued: f64,
-    /// When the shape started moving: none until the window covers the screen.
-    since: Option<f64>,
-    from: Rect,
-    to: Rect,
-    /// Growing back out to the full window, at this place.
-    out: Option<Place>,
 }
 
 /// Where a window was: its outer corner in physical pixels, its inner size in points,
@@ -617,9 +605,6 @@ pub struct Mini {
     /// The window has been taken over for the notch and its original state saved.
     #[cfg(target_os = "macos")]
     notch_entered: bool,
-    /// Being sucked into the notch, or growing back out of it.
-    #[cfg(target_os = "macos")]
-    notch_anim: Option<NotchAnim>,
     /// Screen rect last applied to the notch window, so `set_frame` only runs on display/scale changes.
     #[cfg(target_os = "macos")]
     notch_screen: Option<Rect>,
@@ -750,8 +735,6 @@ impl Mini {
             notch: get("mini_notch").is_some_and(|v| v == "1"),
             #[cfg(target_os = "macos")]
             notch_entered: false,
-            #[cfg(target_os = "macos")]
-            notch_anim: None,
             #[cfg(target_os = "macos")]
             notch_screen: None,
             #[cfg(target_os = "macos")]
@@ -1058,6 +1041,20 @@ impl Mini {
         }
     }
 
+    /// The notch player is what this run uses: the setting is on and the window was made
+    /// for it. The card's own options don't apply then; turning the setting on waits for
+    /// the restart, so they stay until it.
+    pub fn notch_in_use(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        {
+            self.notch_active() && notch_this_run()
+        }
+        #[cfg(not(target_os = "macos"))]
+        {
+            false
+        }
+    }
+
     /// This mini player's last place.
     fn place(&self) -> Option<Place> {
         if video_active() { self.video_place } else { self.place }
@@ -1308,16 +1305,10 @@ impl Mini {
     }
 
     /// Take the window over for the notch: hidden, laid over the whole screen once, then
-    /// shown with the full window's shape being sucked into the strip (`step_notch_anim`).
-    /// The size the window ends at, once AppKit has a window to style.
+    /// shown at the strip. The size the window ends at, once AppKit has a window to style.
     #[cfg(target_os = "macos")]
-    fn enter_notch(&mut self, ctx: &egui::Context, now_place: Option<Place>, full_frame: Vec2, now: f64) -> Option<Vec2> {
+    fn enter_notch(&mut self, ctx: &egui::Context) -> Option<Vec2> {
         let ppp = ctx.pixels_per_point();
-        // Where the window is now, before anything about it changes.
-        let from = now_place.map(|p| {
-            let r = p.rect_px(full_frame);
-            Rect::from_min_max(r.min / ppp, r.max / ppp)
-        });
         let geometry = notch::enter(ppp)?;
         notch::reset_hover();
         self.notch_entered = true;
@@ -1328,9 +1319,6 @@ impl Mini {
         crate::fullscreen::set_window_shape(None);
         // Placed directly via AppKit in one atomic call so winit doesn't split position/size.
         notch::set_frame(ppp, geometry.screen);
-        // No shape moving between the two places: the window fades in at the strip.
-        let _ = (from, now);
-        self.notch_anim = None;
         Some(geometry.screen.size())
     }
 
@@ -1344,15 +1332,10 @@ impl Mini {
                 // Fades in from the clock (`tick`), a frame at a time.
                 self.fade_in = Some(now);
                 self.notch_reveal = None;
-                if let Some(anim) = &mut self.notch_anim
-                    && anim.out.is_none()
-                {
-                    anim.since = Some(now);
-                }
             }
             // If hidden in tray / minimized after leaving notch, `ui()` won't run: don't
             // leave the window at alpha 0.0 for when it is shown again.
-            Some(NotchReveal::WaitGeometry) if hidden && !self.notch_entered && self.switch.is_none() && self.notch_anim.is_none() => {
+            Some(NotchReveal::WaitGeometry) if hidden && !self.notch_entered && self.switch.is_none() => {
                 self.faded = false;
                 notch::set_alpha(1.0);
                 self.notch_reveal = None;
@@ -1368,52 +1351,10 @@ impl Mini {
         if self.notch_reveal != Some(NotchReveal::WaitGeometry) {
             return;
         }
-        let ready = if self.notch_entered {
-            self.notch_anim.is_none_or(|a| a.since.is_some())
-        } else {
-            self.switch.is_none()
-        };
+        let ready = self.notch_entered || self.switch.is_none();
         if ready {
             self.notch_reveal = Some(NotchReveal::ReadyToShow);
             ctx.request_repaint();
-        }
-    }
-
-    /// Drive being sucked in or growing out: mark the animation ready once the window
-    /// covers the screen, and at the end of growing out, restore the window while hidden
-    /// and move it atomically to `target`.
-    #[cfg(target_os = "macos")]
-    fn step_notch_anim(&mut self, ctx: &egui::Context, now: f64) {
-        let Some(mut anim) = self.notch_anim else { return };
-        ctx.request_repaint();
-        let Some(since) = anim.since else {
-            let covers = notch::geometry(ctx.pixels_per_point()).is_some_and(|g| {
-                let at = ctx.input(|i| i.viewport().outer_rect).map_or(Pos2::ZERO, |r| r.min);
-                (ctx.content_rect().size() - g.screen.size()).length() < 2.0 && (at - g.screen.min).length() < 2.0
-            });
-            if covers || now - anim.queued > 0.4 {
-                anim.since = Some(now);
-                self.notch_anim = Some(anim);
-            }
-            return;
-        };
-        if now - since < notch::morph_secs() {
-            return;
-        }
-        self.notch_anim = None;
-        let Some(target) = anim.out else { return };
-        self.notch_entered = false;
-        self.notch_screen = None;
-        self.notch_hover = None;
-        self.notch_reveal = Some(NotchReveal::WaitGeometry);
-        notch::restore_hidden();
-        let size = go_size(target, ctx.zoom_factor(), false);
-        self.limits(ctx, false);
-        set_level(ctx, false);
-        notch::set_place_frame(ctx.pixels_per_point(), target, size);
-        if let Some(sw) = &mut self.switch {
-            sw.step = Step::Settle(Some(size));
-            sw.since = now;
         }
     }
 
@@ -1434,6 +1375,11 @@ impl Mini {
         let (over, h) = notch::hover(ctx, &geometry);
         self.notch_hover = Some((ctx.cumulative_pass_nr(), over, h));
         notch::set_click_through(!over);
+        // The strip is the handle that opens the card: a hand says so, where the pointer
+        // is over the window at all (off the player, clicks go through and it can't tell).
+        if notch::over_strip(ctx.pixels_per_point(), &geometry) {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
         // The pointer is read from the system, so it is looked at often enough to open
         // at once; faster while the card moves.
         let moving = h > 0.001 && h < 0.999;
@@ -1444,15 +1390,11 @@ impl Mini {
     /// without a full switch.
     #[cfg(target_os = "macos")]
     fn notch_when_idle(&mut self, ctx: &egui::Context, now: f64) {
-        if self.notch_anim.is_some() {
-            // Growing in or out of the notch: its own steps move the window.
-            return;
-        }
         if self.notch_wanted() && self.on {
             if self.notch_entered {
                 self.keep_notch(ctx);
             } else {
-                let _ = self.enter_notch(ctx, Place::current(ctx), frame(ctx), now);
+                let _ = self.enter_notch(ctx);
             }
         } else if self.notch_entered {
             self.leave_notch(ctx, now);
@@ -1466,7 +1408,6 @@ impl Mini {
             return;
         }
         self.notch_entered = false;
-        self.notch_anim = None;
         self.notch_screen = None;
         self.notch_hover = None;
         self.notch_reveal = Some(NotchReveal::WaitGeometry);
@@ -1540,10 +1481,6 @@ impl Mini {
             self.cloaked = false;
             crate::fullscreen::set_cloaked(false);
         }
-        // Growing into the notch (or back out of it) moves the window by hand, since
-        // there is no frame around a borderless one to resize with.
-        #[cfg(target_os = "macos")]
-        self.step_notch_anim(ctx, now);
         if let Some(since) = self.fade_in {
             let t = if theme::anim_off() { 1.0 } else { ((now - since) / notch::FADE_IN_SECS).clamp(0.0, 1.0) };
             notch::set_alpha(f64::from(theme::ease_in_out(t as f32)));
@@ -1596,15 +1533,13 @@ impl Mini {
                 notch::set_alpha(1.0 - f64::from(theme::ease_in_out(t as f32)));
                 (t >= 1.0).then_some(Step::Resize)
             }
-            Step::Resize => Some(self.resize(ctx, to_mini, now)),
+            Step::Resize => Some(self.resize(ctx, to_mini)),
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
                 self.limits(ctx, to_mini);
                 let size = go_size(target, ctx.zoom_factor(), to_mini);
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(size));
                 Step::Settle(Some(size))
             }),
-            #[cfg(target_os = "macos")]
-            Step::Settle(_) if self.notch_anim.is_some_and(|a| a.out.is_some()) => None,
             Step::Settle(size) => {
                 let done = match size {
                     Some(size) => (ctx.content_rect().size() - size).length() < 2.0,
@@ -1721,7 +1656,7 @@ impl Mini {
     }
 
     /// Move and size the window for the new mode; the step to wait in after.
-    fn resize(&mut self, ctx: &egui::Context, to_mini: bool, now: f64) -> Step {
+    fn resize(&mut self, ctx: &egui::Context, to_mini: bool) -> Step {
         #[cfg(target_os = "macos")]
         let now_place = Place::current(ctx);
         let full_frame = frame(ctx);
@@ -1739,7 +1674,6 @@ impl Mini {
             // Back from the notch: keep the window hidden until restored, resized, and
             // painted cleanly at the full window's size.
             self.notch_entered = false;
-            self.notch_anim = None;
             self.notch_screen = None;
             self.notch_hover = None;
             self.notch_reveal = Some(NotchReveal::WaitGeometry);
@@ -1764,8 +1698,8 @@ impl Mini {
             #[cfg(target_os = "macos")]
             if self.notch_wanted() {
                 // Entering the notch: the full window's frame is gone at once, so the
-                // strip's place is its own; the animation grows the window into it.
-                if let Some(size) = self.enter_notch(ctx, now_place, full_frame, now) {
+                // strip's place is its own.
+                if let Some(size) = self.enter_notch(ctx) {
                     return Step::Settle(Some(size));
                 }
             }

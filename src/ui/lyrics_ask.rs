@@ -35,16 +35,12 @@ pub struct LyricsAsk {
 
 struct Asked {
     id: String,
+    /// When it was last asked for.
     at: Instant,
-    /// Its answer came (`got`). Until then an empty answer held is an older one: the
-    /// new one is still on its way.
-    answered: bool,
-}
-
-impl Asked {
-    fn new(id: String, at: Instant) -> Self {
-        Self { id, at, answered: false }
-    }
+    /// Its answers still to come (`got` counts one off): asked again before an earlier
+    /// answer came, it waits for both. While one is out an empty answer held is an older
+    /// one: the new one is still on its way.
+    in_flight: u32,
 }
 
 struct Pending {
@@ -104,7 +100,7 @@ impl LyricsAsk {
             let on_its_way = now.duration_since(a.at) < ON_THE_WAY;
             match held {
                 Held::Lyrics => true,
-                Held::Empty => !a.answered && on_its_way,
+                Held::Empty => a.in_flight > 0 && on_its_way,
                 Held::Nothing => on_its_way,
             }
         };
@@ -122,14 +118,25 @@ impl LyricsAsk {
         if self.pending.as_ref().is_some_and(|p| p.track.id == video_id) {
             self.pending = None;
         }
-        self.asked = Some(Asked::new(video_id.to_owned(), now));
+        self.ask(video_id, now);
     }
 
-    /// `video_id`'s lyrics came: an empty answer held from now on is this one, asked for
-    /// again when the song's wanted again.
+    /// `video_id`'s lyrics are asked for now: one more answer on its way.
+    fn ask(&mut self, video_id: &str, now: Instant) {
+        match &mut self.asked {
+            Some(a) if a.id == video_id => {
+                a.at = now;
+                a.in_flight += 1;
+            }
+            asked => *asked = Some(Asked { id: video_id.to_owned(), at: now, in_flight: 1 }),
+        }
+    }
+
+    /// An answer for `video_id`'s lyrics came: once none is still out, an empty answer
+    /// held from now on is the last one, asked for again when the song's wanted again.
     pub fn got(&mut self, video_id: &str) {
         if let Some(a) = self.asked.as_mut().filter(|a| a.id == video_id) {
-            a.answered = true;
+            a.in_flight = a.in_flight.saturating_sub(1);
         }
     }
 
@@ -173,7 +180,7 @@ impl LyricsAsk {
         }
         if seen.on_screen || (seen.playing && (p.back || p.heard >= SETTLE)) {
             let track = self.pending.take().expect("pending was checked above").track;
-            self.asked = Some(Asked::new(track.id.clone(), now));
+            self.ask(&track.id, now);
             return Due::Now(track);
         }
         if seen.playing { Due::After(SETTLE - p.heard) } else { Due::Wait }
@@ -381,5 +388,21 @@ mod tests {
         // Another song's answer doesn't count as this one's.
         ask.got("b");
         assert!(!ask.want(track("a"), Held::Empty, t0 + ms(2100)));
+    }
+
+    #[test]
+    fn overlapping_asks_wait_for_the_last_answer() {
+        let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
+        ask.want(track("a"), Held::Nothing, t0);
+        assert_eq!(ask.poll(t0, ON_SCREEN), Due::Now(track("a")));
+        // Settings asks again before the first answer came: two on their way.
+        ask.asked_elsewhere("a", t0 + ms(500));
+        // The first came back empty; the second is still out, so it isn't asked a third time.
+        ask.got("a");
+        assert!(!ask.want(track("a"), Held::Empty, t0 + ms(1000)), "second still on its way");
+        assert_eq!(ask.poll(t0 + ms(1100), ON_SCREEN), Due::Wait);
+        // The second came back empty too: wanted again, it's asked again.
+        ask.got("a");
+        assert!(ask.want(track("a"), Held::Empty, t0 + ms(2000)));
     }
 }

@@ -954,7 +954,7 @@ pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
     // back what they replace. A tag that couldn't be written isn't noted: it's tried again
     // the next time the song plays.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
-    let tagged = tag_lyrics_locked(&audio, video_id, set).then(|| tag_key(chosen_source(video_id, set)));
+    let tagged = tag_lyrics_locked(&audio, video_id, set, chosen_source).map(tag_key);
     let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged }).unwrap_or_default();
     let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, json));
     if let Err(e) = saved {
@@ -986,15 +986,14 @@ fn sync_tag(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &Ly
     // Read once it's this one's turn, so lyrics saved meanwhile aren't written over.
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut saved) = read_saved(file) else { return false };
-    let key = tag_key(chosen(video_id, &saved.set));
-    let behind = saved.tagged.as_deref() != Some(key.as_str());
-    if !always && !behind {
+    let behind = |saved: &SavedLyrics, key: &str| saved.tagged.as_deref() != Some(key);
+    if !always && !behind(&saved, &tag_key(chosen(video_id, &saved.set))) {
         return false;
     }
-    if !tag_lyrics_locked(audio, video_id, &saved.set) {
-        return false;
-    }
-    if behind {
+    // What's noted is the source the tag was just written from.
+    let Some(source) = tag_lyrics_locked(audio, video_id, &saved.set, chosen) else { return false };
+    let key = tag_key(source);
+    if behind(&saved, &key) {
         saved.tagged = Some(key);
         let modified = std::fs::metadata(file).and_then(|m| m.modified());
         let kept = std::fs::write(file, serde_json::to_vec(&saved).unwrap_or_default())
@@ -1019,23 +1018,24 @@ fn tag_key(source: Option<Provider>) -> String {
 /// Write the lyrics tag `video_id`'s file should have, when it has something else. Call
 /// with `WRITING` held: what it should hold is worked out once it's this one's turn, so a
 /// write that waited can't put back a pick or setting that a write before it replaced.
-/// False when the tag couldn't be written; true when it was, or the file has none.
-fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet) -> bool {
+/// The source (`chosen` picks it) the tag was written from, or that it would be for a
+/// file that has none; None when the tag couldn't be written.
+fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<Option<Provider>> {
+    let source = chosen(video_id, set);
     // Only .m4a and .opus files are tagged (title, cover and all).
     if !audio.extension().is_some_and(|e| e == "m4a" || e == "opus") {
-        return true;
+        return Some(source);
     }
     let want = {
         let c = CHOICE.read().unwrap();
-        let source = crate::lyrics::choose(&c.order, &c.pins, video_id, set);
         let shift = source.and_then(|p| c.offsets.get(&format!("{video_id}|{}", p.key()))).map_or(0, |s| (s * 1000.0).round() as i32);
         tag_text(set, source, file_lyrics(), shift)
     };
     match write_lyrics(audio, want.as_deref()) {
-        Ok(()) => true,
+        Ok(()) => Some(source),
         Err(e) => {
             log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
-            false
+            None
         }
     }
 }

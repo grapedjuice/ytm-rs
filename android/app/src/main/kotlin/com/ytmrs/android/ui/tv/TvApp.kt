@@ -132,6 +132,8 @@ import com.ytmrs.android.ui.components.formatDurationMs
 import com.ytmrs.android.ui.components.formatDurationSeconds
 import com.ytmrs.android.ui.components.formatVideoQualityLabel
 import com.ytmrs.android.ui.theme.YtmTokens
+import com.ytmrs.android.voice.VOICE_LANGUAGE_PRESETS
+import com.ytmrs.android.voice.VoiceLanguageOption
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiChip
 import uniffi.ytm_android_ffi.FfiShelf
@@ -1152,6 +1154,28 @@ private fun TvSettingsBody(
                     selected = playback.preferredVideoQuality == h,
                 ) {
                     vm.setVideoQuality(h)
+                }
+            }
+        }
+
+        Text(
+            text = stringResource(R.string.voice_search_language_title),
+            style = MaterialTheme.typography.titleMedium,
+            color = YtmTokens.Text,
+        )
+        val autoLabel = stringResource(R.string.voice_search_language_auto)
+        val voiceOptions = remember(autoLabel) {
+            listOf(VoiceLanguageOption(null, autoLabel)) + VOICE_LANGUAGE_PRESETS
+        }
+        LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            items(voiceOptions) { option ->
+                TvActionPill(
+                    label = option.label,
+                    icon = null,
+                    accent = accent,
+                    selected = ui.voiceSearchLanguage == option.tag,
+                ) {
+                    vm.setVoiceSearchLanguage(option.tag)
                 }
             }
         }

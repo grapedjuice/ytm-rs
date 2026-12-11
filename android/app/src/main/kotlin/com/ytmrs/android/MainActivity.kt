@@ -80,7 +80,11 @@ class MainActivity : ComponentActivity() {
 
     private fun launchVoiceSearch() {
         try {
-            voiceLauncher.launch(voiceSearchIntent(getString(R.string.voice_search_prompt)))
+            val intent = voiceSearchIntent(
+                prompt = getString(R.string.voice_search_prompt),
+                languageTag = viewModel.ui.value.voiceSearchLanguage,
+            )
+            voiceLauncher.launch(intent)
         } catch (_: ActivityNotFoundException) {
             viewModel.showToast(getString(R.string.voice_search_unavailable))
         }

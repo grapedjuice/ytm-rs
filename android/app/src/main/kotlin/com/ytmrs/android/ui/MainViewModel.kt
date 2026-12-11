@@ -70,6 +70,7 @@ data class UiState(
     val account: FfiAccountInfo = FfiAccountInfo(name = "", avatarUrl = null, signedIn = false),
     val highContrastCarMode: Boolean = false,
     val reduceMotion: Boolean = false,
+    val voiceSearchLanguage: String? = null,
     val actionTrack: FfiTrack? = null,
     val toastMessage: String? = null,
     val coreInfo: AndroidCoreInfo? = null,
@@ -87,6 +88,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             recentSearches = repository.sessionStore.getRecentSearches(),
             highContrastCarMode = repository.sessionStore.getHighContrastCar(),
             reduceMotion = repository.sessionStore.getReduceMotion(),
+            voiceSearchLanguage = repository.sessionStore.getVoiceSearchLanguage(),
             coreInfo = repository.coreInfo,
         ),
     )
@@ -425,6 +427,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setVideoQuality(height: Int) {
         player.setVideoQuality(height)
+    }
+
+    fun setVoiceSearchLanguage(languageTag: String?) {
+        val normalized = languageTag?.trim()?.takeIf { it.isNotEmpty() }
+        repository.sessionStore.setVoiceSearchLanguage(normalized)
+        _ui.update { it.copy(voiceSearchLanguage = normalized) }
     }
 
     fun openTrackMenu(track: FfiTrack) {

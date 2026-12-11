@@ -47,6 +47,17 @@ class SessionStore(context: Context) {
         prefs.edit().putBoolean(KEY_PREFER_VIDEO_MODE, preferVideo).apply()
     }
 
+    fun getVoiceSearchLanguage(): String? =
+        prefs.getString(KEY_VOICE_SEARCH_LANGUAGE, null)?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun setVoiceSearchLanguage(languageTag: String?) {
+        val normalized = languageTag?.trim()?.takeIf { it.isNotEmpty() }
+        prefs.edit().apply {
+            if (normalized == null) remove(KEY_VOICE_SEARCH_LANGUAGE)
+            else putString(KEY_VOICE_SEARCH_LANGUAGE, normalized)
+        }.apply()
+    }
+
     fun getRecentSearches(): List<String> {
         val raw = prefs.getString(KEY_RECENT_SEARCHES, null) ?: return emptyList()
         return try {
@@ -96,6 +107,7 @@ class SessionStore(context: Context) {
         const val KEY_REDUCE_MOTION = "reduce_motion"
         const val KEY_VIDEO_QUALITY = "video_quality"
         const val KEY_PREFER_VIDEO_MODE = "prefer_video_mode"
+        const val KEY_VOICE_SEARCH_LANGUAGE = "voice_search_language"
         const val KEY_RECENT_SEARCHES = "recent_searches"
         const val MAX_RECENT_SEARCHES = 20
 

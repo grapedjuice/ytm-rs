@@ -1,5 +1,6 @@
 package com.ytmrs.android.ui.screens
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,11 +52,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import com.ytmrs.android.R
 import com.ytmrs.android.media.PlaybackState
 import com.ytmrs.android.ui.AppRoute
 import com.ytmrs.android.ui.MainViewModel
@@ -68,6 +71,8 @@ import com.ytmrs.android.ui.components.YtmMoodChipsRow
 import com.ytmrs.android.ui.components.YtmSearchPill
 import com.ytmrs.android.ui.components.YtmTrackRow
 import com.ytmrs.android.ui.theme.YtmTokens
+import com.ytmrs.android.voice.VOICE_LANGUAGE_PRESETS
+import com.ytmrs.android.voice.VoiceLanguageOption
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiShelf
 import uniffi.ytm_android_ffi.FfiTrack
@@ -1102,6 +1107,52 @@ private fun SettingsScreenBody(
                         ) {
                             Text(
                                 text = label,
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    color = if (selected) Color.Black else YtmTokens.Text,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                ),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
+            SettingsCard {
+                Text(
+                    text = stringResource(R.string.voice_search_language_title),
+                    style = MaterialTheme.typography.titleMedium,
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = stringResource(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                            R.string.voice_search_language_subtitle_auto
+                        } else {
+                            R.string.voice_search_language_subtitle_legacy
+                        },
+                    ),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+                val autoLabel = stringResource(R.string.voice_search_language_auto)
+                val options = remember(autoLabel) {
+                    listOf(VoiceLanguageOption(null, autoLabel)) + VOICE_LANGUAGE_PRESETS
+                }
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(options) { option ->
+                        val selected = ui.voiceSearchLanguage == option.tag
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(if (selected) accent else Color.White.copy(alpha = 0.08f))
+                                .border(1.dp, if (selected) accent else YtmTokens.GlassBorder, RoundedCornerShape(999.dp))
+                                .clickable { vm.setVoiceSearchLanguage(option.tag) }
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                        ) {
+                            Text(
+                                text = option.label,
                                 style = MaterialTheme.typography.labelLarge.copy(
                                     color = if (selected) Color.Black else YtmTokens.Text,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,

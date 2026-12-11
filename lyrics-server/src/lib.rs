@@ -5,11 +5,21 @@ use futures_util::future::join_all;
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
 use worker::url::form_urlencoded;
+use worker::wasm_bindgen::JsCast;
 use worker::*;
 
 const DEFAULT_UPSTREAM: &str = "https://lyrics.api.dacubeking.com";
 const DEFAULT_TTL_SECS: u64 = 30 * 24 * 60 * 60;
-const DEFAULT_EMPTY_TTL_SECS: u64 = 3 * 24 * 60 * 60;
+/// How long a Cloudflare location keeps its own copy of a found answer in the edge cache
+/// (`EDGE_TTL_SECS`). An `/invalidate` only reaches the location it lands on, so this is also
+/// how long other locations may keep serving an invalidated answer. 0 turns the edge cache off.
+const DEFAULT_EDGE_TTL_SECS: u64 = 60 * 60;
+/// The longest `EDGE_TTL_SECS` honored.
+const MAX_EDGE_TTL_SECS: u64 = 24 * 60 * 60;
+/// The edge cache only takes GET URLs, and `/v2/lyrics` is a POST, so each KV key gets a
+/// made-up URL of its own under this origin (`edge_url`). `.internal` is reserved and never
+/// resolves, so no real site's cache entry can match it.
+const EDGE_CACHE_ORIGIN: &str = "https://lyrics-cache.internal";
 /// KV refuses an expiration under 60 seconds.
 const MIN_TTL_SECS: u64 = 60;
 const MAX_LYRICS_BODY: usize = 4 * 1024;
@@ -40,19 +50,19 @@ const MAX_USER_AGENT_LEN: usize = 200;
 const SPICY_MAX_AGE_SECS: u64 = 30 * 24 * 60 * 60;
 
 #[event(fetch)]
-async fn fetch(mut req: Request, env: Env, _ctx: Context) -> Result<Response> {
+async fn fetch(mut req: Request, env: Env, ctx: Context) -> Result<Response> {
     let path = req.url()?.path().to_owned();
     match (req.method(), path.as_str()) {
         (Method::Get, "/") => Response::ok("ytm-rs lyrics proxy"),
-        (Method::Post, "/v2/lyrics") => lyrics(&mut req, &env).await,
-        (Method::Post, "/invalidate") => invalidate(&mut req, &env).await,
+        (Method::Post, "/v2/lyrics") => lyrics(&mut req, &env, &ctx).await,
+        (Method::Post, "/invalidate") => invalidate(&mut req, &env, &ctx).await,
         _ => Response::error("not found", 404),
     }
 }
 
 // ------------------------------------------------------------------------- /v2/lyrics
 
-async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
+async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response> {
     // First, before the body is read or KV is touched, so a limited request costs nothing but
     // this check. It counts every request (hits too), unlike `MISS_LIMIT` below, which only
     // counts what reaches the upstream. `/invalidate` is deliberately not limited: only the
@@ -80,6 +90,22 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
     // What is keyed, stored and sent upstream is this one canonical form.
     let details = Details::from_fields(&fields);
     let key = cache_key(video_id, &details);
+    let edge_max = edge_ttl_var(env);
+    let edge_key = edge_url(&key);
+
+    // The location's own edge cache first: it is free, and a hit there costs no KV read. Spicy
+    // expiry and Unison are checked exactly as on a KV hit. Anything wrong with the edge cache
+    // is a miss there and the request goes on to KV.
+    if edge_max > 0 {
+        if let Some(stored) = edge_get(&edge_key).await {
+            if servable(&stored, now_secs()) {
+                console_log!("lyrics: edge hit");
+                return sse(stored, "edge-hit");
+            }
+            edge_delete_later(ctx, vec![edge_key.clone()]);
+            console_log!("lyrics: edge copy past its expiry, dropped");
+        }
+    }
 
     // A failed read is a miss: the request still gets its answer from the API. Logs a fixed
     // string only, never the key or the id.
@@ -87,8 +113,12 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
         // Not readable as an answer (it should not happen): the fresh answer below replaces it.
         Ok(Some(None)) => console_log!("lyrics: stored answer unreadable, treated as a miss"),
         Ok(Some(Some(stored))) => {
-            if servable(&stored, now_secs()) {
+            let now = now_secs();
+            if servable(&stored, now) {
                 console_log!("lyrics: hit");
+                if let Some(ttl) = edge_ttl(&stored, now, edge_max) {
+                    edge_put_later(ctx, edge_key, stored.clone(), ttl);
+                }
                 return sse(stored, "hit");
             }
             // Spicy lyrics past their 30 days (the TTL should have removed them already).
@@ -128,26 +158,144 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
         return failed_upstream(answer);
     }
     let text = answer.body;
-    if !stream_clean(&text) || !details.storable() {
-        console_log!("lyrics: bypass, not stored");
-        return sse(text, "bypass");
+    let kv_ttl = ttl_var(env, "CACHE_TTL_SECS", DEFAULT_TTL_SECS);
+    let (kv_ttl, edge_ttl) = match keep(&text, details.storable(), now_secs(), kv_ttl, edge_max) {
+        Keep::Bypass(why) => {
+            console_log!("{why}");
+            return sse(text, "bypass");
+        }
+        Keep::Store { kv_ttl, edge_ttl } => (kv_ttl, edge_ttl),
+    };
+    if let Some(ttl) = edge_ttl {
+        edge_put_later(ctx, edge_key, text.clone(), ttl);
     }
-    let normal_ttl = if stream_has_lyrics(&text) {
-        ttl_var(env, "CACHE_TTL_SECS", DEFAULT_TTL_SECS)
-    } else {
-        ttl_var(env, "EMPTY_TTL_SECS", DEFAULT_EMPTY_TTL_SECS)
-    };
-    // Spicy lyrics may be kept only until fetchedAt + 30 days; Unison events are never kept.
-    let Some(ttl) = store_ttl(&text, now_secs(), normal_ttl) else {
-        console_log!("lyrics: bypass, not stored (spicy expiry or unison)");
-        return sse(text, "bypass");
-    };
     // A failed write only costs the next request another miss.
-    match kv.put_bytes(&key, &pack(&text))?.expiration_ttl(ttl).execute().await {
+    match kv.put_bytes(&key, &pack(&text))?.expiration_ttl(kv_ttl).execute().await {
         Ok(()) => console_log!("lyrics: miss, stored"),
         Err(_) => console_log!("lyrics: miss, not stored"),
     }
     sse(text, "miss")
+}
+
+/// What to do with a 200 answer from the API.
+#[derive(Debug, PartialEq)]
+enum Keep {
+    /// Return it with `x-cache: bypass` and store nothing. The text is the fixed log line.
+    Bypass(&'static str),
+    /// Store it in KV for `kv_ttl` seconds, and in the edge cache for `edge_ttl` when set.
+    Store { kv_ttl: u64, edge_ttl: Option<u64> },
+}
+
+/// Whether, and for how long, an answer from the API is kept. `storable` is whether the request
+/// carried the details the API needs (`Details::storable`); `kv_ttl` is `CACHE_TTL_SECS` and
+/// `edge_max` is `EDGE_TTL_SECS`.
+///
+/// A clean "no lyrics" answer is not stored: every app caches it on its own for 3 days, so a
+/// KV write (the costliest KV operation) would save other users very little.
+fn keep(text: &str, storable: bool, now: u64, kv_ttl: u64, edge_max: u64) -> Keep {
+    if !stream_clean(text) || !storable {
+        return Keep::Bypass("lyrics: bypass, not stored");
+    }
+    if !stream_has_lyrics(text) {
+        return Keep::Bypass("lyrics: miss, empty (not stored)");
+    }
+    // Spicy lyrics may be kept only until fetchedAt + 30 days; Unison events are never kept.
+    match store_ttl(text, now, kv_ttl) {
+        None => Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"),
+        Some(kv_ttl) => Keep::Store { kv_ttl, edge_ttl: edge_ttl(text, now, edge_max) },
+    }
+}
+
+// ------------------------------------------------------------------------- edge cache
+
+/// The made-up GET URL a KV key is kept under in the edge cache. Keys are `v1:{videoId}:{hex}`,
+/// all URL-safe, so the colons become path separators and nothing needs escaping.
+fn edge_url(key: &str) -> String {
+    format!("{EDGE_CACHE_ORIGIN}/{}", key.replace(':', "/"))
+}
+
+/// How long the edge cache may keep this answer, or `None` to not put it there: the edge cache
+/// is off (`max` 0), the answer has no lyrics, or KV couldn't keep it either (Unison, or Spicy
+/// lyrics with under 60 seconds left or no usable `fetchedAt`). Otherwise `max` (at most a day),
+/// cut to what is left of Spicy lyrics' 30 days.
+fn edge_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
+    if max == 0 || !stream_has_lyrics(body) {
+        return None;
+    }
+    store_ttl(body, now, max.min(MAX_EDGE_TTL_SECS))
+}
+
+/// `EDGE_TTL_SECS`: the default when missing or not a whole number, at most a day, 0 for off.
+fn edge_ttl_var(env: &Env) -> u64 {
+    parse_edge_ttl(env.var("EDGE_TTL_SECS").ok().map(|v| v.to_string()).as_deref())
+}
+
+fn parse_edge_ttl(value: Option<&str>) -> u64 {
+    value.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_EDGE_TTL_SECS).min(MAX_EDGE_TTL_SECS)
+}
+
+/// The `Cache-Control` an edge copy is stored with: the edge cache drops it after `ttl` seconds.
+fn edge_cache_control(ttl: u64) -> String {
+    format!("public, max-age={ttl}")
+}
+
+/// The location's default cache, or `None` where the runtime has none. `Cache::default()`
+/// panics without `caches.default`, which would trap the whole worker, so it is checked first.
+fn edge_cache() -> Option<Cache> {
+    let get = |target: &js_sys::Object, name: &str| js_sys::Reflect::get(target, &name.into()).ok().filter(|v| v.is_object());
+    let caches = get(&js_sys::global(), "caches")?;
+    get(caches.unchecked_ref(), "default")?;
+    Some(Cache::default())
+}
+
+/// The edge copy at `url`, if there is a readable one. Any failure counts as none.
+async fn edge_get(url: &str) -> Option<String> {
+    let cache = edge_cache()?;
+    match cache.get(url, false).await {
+        Ok(Some(mut resp)) if resp.status_code() == 200 => resp.text().await.ok(),
+        Ok(_) => None,
+        Err(_) => {
+            console_log!("lyrics: edge cache read failed, treated as a miss");
+            None
+        }
+    }
+}
+
+/// Puts an edge copy after the answer has gone out. Failures are only logged.
+fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64) {
+    ctx.wait_until(async move {
+        let Some(cache) = edge_cache() else { return };
+        let copy = Response::ok(text).and_then(|mut resp| {
+            resp.headers_mut().set("content-type", "text/event-stream")?;
+            resp.headers_mut().set("cache-control", &edge_cache_control(ttl))?;
+            Ok(resp)
+        });
+        let stored = match copy {
+            Ok(copy) => cache.put(url, copy).await,
+            Err(e) => Err(e),
+        };
+        if stored.is_err() {
+            console_log!("lyrics: edge cache write failed, ignored");
+        }
+    });
+}
+
+/// Deletes edge copies after the answer has gone out, in this location only. Failures are
+/// only logged.
+fn edge_delete_later(ctx: &Context, urls: Vec<String>) {
+    if urls.is_empty() {
+        return;
+    }
+    ctx.wait_until(async move {
+        let Some(cache) = edge_cache() else { return };
+        let mut failed = 0;
+        for batch in urls.chunks(DELETE_CHUNK) {
+            failed += join_all(batch.iter().map(|url| cache.delete(url, false))).await.iter().filter(|r| r.is_err()).count();
+        }
+        if failed > 0 {
+            console_log!("edge cache: {failed} deletes failed, ignored");
+        }
+    });
 }
 
 /// The first two bytes of a gzip stream. A stored answer is text that starts with `event:` or
@@ -335,7 +483,7 @@ fn invalidate_error(message: &str, status: u16) -> Result<Response> {
 /// Our cache holds several entries per video (one per set of song details), so every key
 /// under the video's prefix is deleted. A failed or cut-short batch answers 502 with
 /// `{"success": false, "invalidated": <ids fully done>}`; resend the whole batch.
-async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
+async fn invalidate(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response> {
     let secret = env.secret("INVALIDATE_SECRET").map(|s| s.to_string()).unwrap_or_default();
     let sent = req.headers().get("authorization")?.unwrap_or_default();
     let sent = sent.strip_prefix("Bearer ").map_or("", str::trim);
@@ -354,8 +502,11 @@ async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
         return invalidate_error(&format!("videoIds must be an array of at most {MAX_INVALIDATE_IDS} ids"), 400);
     };
     let kv = env.kv("LYRICS")?;
-    let (done, complete) = delete_variants(&kv, &ids).await;
+    let (done, complete, deleted) = delete_variants(&kv, &ids).await;
     console_log!("invalidate: {done} of {} ids done", ids.len());
+    // The edge copies of the same entries, in this location only: the edge cache has no
+    // worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS` runs out.
+    edge_delete_later(ctx, deleted.iter().map(|key| edge_url(key)).collect());
     if complete {
         Ok(Response::from_json(&serde_json::json!({ "success": true, "invalidated": ids.len() }))?)
     } else {
@@ -363,15 +514,16 @@ async fn invalidate(req: &mut Request, env: &Env) -> Result<Response> {
     }
 }
 
-/// Deletes every cache entry of the given videos. Returns how many ids are fully done and
-/// whether all of them are. Stops at the first failed list or delete, or when the KV
-/// operation budget of one invocation runs out; the caller retries the batch.
-async fn delete_variants(kv: &kv::KvStore, ids: &[String]) -> (usize, bool) {
+/// Deletes every cache entry of the given videos. Returns how many ids are fully done, whether
+/// all of them are, and the keys it sent deletes for. Stops at the first failed list or delete,
+/// or when the KV operation budget of one invocation runs out; the caller retries the batch.
+async fn delete_variants(kv: &kv::KvStore, ids: &[String]) -> (usize, bool, Vec<String>) {
     let (mut ops, mut done) = (0, 0);
+    let mut deleted = Vec::new();
     for chunk in ids.chunks(DELETE_CHUNK) {
         // At least one list call per id.
         if ops + chunk.len() > KV_OPS_PER_CALL {
-            return (done, false);
+            return (done, false, deleted);
         }
         let list_ops = Cell::new(0);
         let listed = join_all(chunk.iter().map(|id| list_keys(kv, id, ops, &list_ops))).await;
@@ -396,12 +548,13 @@ async fn delete_variants(kv: &kv::KvStore, ids: &[String]) -> (usize, bool) {
                 chunk_ok = false;
             }
         }
+        deleted.extend(keys);
         if !chunk_ok {
-            return (done, false);
+            return (done, false, deleted);
         }
         done += chunk.len();
     }
-    (done, true)
+    (done, true, deleted)
 }
 
 /// Every KV key of one video, following the list cursor to the end. `spent` is the number of
@@ -943,6 +1096,99 @@ mod tests {
         assert!(!stream_has_lyrics(blank));
         let crlf = LRCLIB.replace('\n', "\r\n");
         assert!(stream_has_lyrics(&crlf));
+    }
+
+    const EMPTY: &str = "event: metadata\ndata: {\"song\":\"a\"}\n\nevent: provider\ndata: {\"provider\":\"lrclib\",\"results\":{\"synced\":\"\",\"plain\":\"\"}}\n\nevent: done\ndata: {}\n\n";
+
+    #[test]
+    fn found_lyrics_are_stored_for_the_full_ttl() {
+        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 3600), Keep::Store { kv_ttl: 30 * DAY, edge_ttl: Some(3600) });
+        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 0), Keep::Store { kv_ttl: 30 * DAY, edge_ttl: None });
+    }
+
+    #[test]
+    fn empty_answers_are_not_stored() {
+        assert!(stream_clean(EMPTY) && !stream_has_lyrics(EMPTY));
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: miss, empty (not stored)"));
+        let metadata_only = "event: metadata\ndata: {}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(keep(metadata_only, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: miss, empty (not stored)"));
+        // Spicy named but without lyrics is empty too, not an expiry case.
+        let spicy_empty = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":null,\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
+        assert_eq!(keep(spicy_empty, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: miss, empty (not stored)"));
+        // Nor do they go to the edge cache, even from an entry stored before this rule.
+        assert_eq!(edge_ttl(EMPTY, NOW, 3600), None);
+    }
+
+    #[test]
+    fn unclean_or_unstorable_answers_are_not_stored() {
+        assert_eq!(keep(LRCLIB, false, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+        assert_eq!(keep(EMPTY, false, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+        let error = format!("{LRCLIB}event: error\ndata: {{}}\n\n");
+        assert_eq!(keep(&error, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+    }
+
+    #[test]
+    fn spicy_and_unison_rules_hold_for_both_caches() {
+        // 10 days left: KV keeps them 10 days, the edge its usual hour.
+        let fresh = spicy_stream(&(NOW - 20 * DAY).to_string());
+        assert_eq!(keep(&fresh, true, NOW, 30 * DAY, 3600), Keep::Store { kv_ttl: 10 * DAY, edge_ttl: Some(3600) });
+        // 10 minutes left: neither keeps them past that.
+        let nearly = spicy_stream(&(NOW - 30 * DAY + 600).to_string());
+        assert_eq!(keep(&nearly, true, NOW, 30 * DAY, 3600), Keep::Store { kv_ttl: 600, edge_ttl: Some(600) });
+        for gone in [spicy_stream(&(NOW - 30 * DAY).to_string()), spicy_stream("null")] {
+            assert_eq!(keep(&gone, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+            assert_eq!(edge_ttl(&gone, NOW, 3600), None);
+        }
+        let unison = format!("{LRCLIB}event: provider\ndata: {{\"provider\":\"unison\",\"results\":{{\"synced\":\"[00:01.00]x\"}}}}\n\n");
+        assert_eq!(keep(&unison, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+        assert_eq!(edge_ttl(&unison, NOW, 3600), None);
+    }
+
+    #[test]
+    fn edge_ttl_is_capped_at_a_day_and_by_spicy_expiry() {
+        assert_eq!(edge_ttl(LRCLIB, NOW, 3600), Some(3600));
+        assert_eq!(edge_ttl(LRCLIB, NOW, 10 * DAY), Some(DAY));
+        assert_eq!(edge_ttl(LRCLIB, NOW, 0), None);
+        // Under KV's 60-second minimum is fine for the edge, which has none.
+        assert_eq!(edge_ttl(LRCLIB, NOW, 30), Some(30));
+        // Spicy with 2 hours left: never past fetchedAt + 30 days.
+        let two_hours = spicy_stream(&(NOW - 30 * DAY + 7200).to_string());
+        assert_eq!(edge_ttl(&two_hours, NOW, DAY), Some(7200));
+        assert_eq!(edge_ttl(&two_hours, NOW, 3600), Some(3600));
+        // An edge copy taken from a KV hit expires with the Spicy lyrics too.
+        let at_hit = NOW + 2 * 3600 - 90;
+        assert!(servable(&two_hours, at_hit));
+        assert_eq!(edge_ttl(&two_hours, at_hit, DAY), Some(90));
+        assert!(!servable(&two_hours, NOW + 2 * 3600));
+    }
+
+    #[test]
+    fn edge_ttl_setting() {
+        assert_eq!(parse_edge_ttl(None), DEFAULT_EDGE_TTL_SECS);
+        assert_eq!(parse_edge_ttl(Some("21600")), 21600);
+        assert_eq!(parse_edge_ttl(Some(" 600 ")), 600);
+        assert_eq!(parse_edge_ttl(Some("0")), 0);
+        assert_eq!(parse_edge_ttl(Some("999999")), MAX_EDGE_TTL_SECS);
+        for bad in ["", "-1", "1h", "3600.0"] {
+            assert_eq!(parse_edge_ttl(Some(bad)), DEFAULT_EDGE_TTL_SECS, "{bad}");
+        }
+        assert_eq!(edge_cache_control(3600), "public, max-age=3600");
+    }
+
+    #[test]
+    fn edge_urls_are_one_per_kv_key() {
+        let k = key("dQw4w9WgXcQ", "Song", "Artist", "Album", "215");
+        let url = edge_url(&k);
+        let (_, digest) = k.rsplit_once(':').unwrap();
+        assert_eq!(url, format!("https://lyrics-cache.internal/v1/dQw4w9WgXcQ/{digest}"));
+        let parsed = Url::parse(&url).unwrap();
+        assert_eq!(parsed.as_str(), url, "already in canonical form");
+        assert_eq!((parsed.host_str(), parsed.query(), parsed.fragment()), (Some("lyrics-cache.internal"), None, None));
+        // Different details, different URL; the same canonical details, the same one.
+        assert_ne!(url, edge_url(&key("dQw4w9WgXcQ", "Song", "Artist", "Album", "216")));
+        assert_eq!(url, edge_url(&key("dQw4w9WgXcQ", " Song ", "Artist", "Album", "0215")));
+        // Ids with `-` and `_` stay as they are.
+        assert!(edge_url("v1:a_b-C:00").ends_with("/v1/a_b-C/00"));
     }
 
     #[test]

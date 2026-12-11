@@ -704,7 +704,7 @@ impl App {
                 });
                 self.go(Page::Playlist(id));
             }
-            Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change),
+            Resp::PlaylistChanged { id, change } => self.on_playlist_changed(id, change, true),
             Resp::Subscribed { channel_id, on, ok } => {
                 // As it now stands, over a reload fetched before the change.
                 let now = self.subscriptions.finish(&channel_id, on, ok);
@@ -741,14 +741,21 @@ impl App {
                 }
                 self.toast(error);
             }
-            Resp::AddedToPlaylist { id, video_ids, error: None } => {
+            Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                self.on_playlist_changed(id, PlaylistChange::Added);
+                // Done's toast told of it already.
+                let quiet = done && self.done_adds.answered(&id, &video_ids);
+                self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
             }
-            Resp::AlreadyInPlaylist { id, tracks } => self.already_in_playlist(id, tracks),
+            Resp::AlreadyInPlaylist { id, tracks, done } => {
+                let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
+                let from_done = done && self.done_adds.answered(&id, &video_ids);
+                self.already_in_playlist(id, tracks, from_done);
+            }
             Resp::PlaylistsWith { video_id, ids } => {
                 let ids = ids.map(|mut ids| {
                     self.lists.correct_playlists_with(&video_id, &mut ids);
+                    ids.retain(|id| !self.removal_pending(id, &video_id));
                     ids
                 });
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
@@ -757,12 +764,15 @@ impl App {
                     ticks.answered(ids);
                 }
             }
-            Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
+            Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                if done {
+                    self.done_adds.answered(&id, &video_ids);
+                }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))
                 {
-                    ticks.on.remove(&id);
+                    ticks.take_out(&id);
                 }
                 // Shown as added: out again, and a reload makes sure of the rest.
                 self.lists.add_failed(&id, &video_ids);
@@ -1078,7 +1088,7 @@ impl App {
     }
 
     /// Apply an acknowledged playlist change.
-    fn on_playlist_changed(&mut self, id: String, change: PlaylistChange) {
+    fn on_playlist_changed(&mut self, id: String, change: PlaylistChange, show_toast: bool) {
         self.request_library();
         // A sort taken waits on, for the reload in its order; anything else ends it.
         match self.sorting.get_mut(&id) {
@@ -1108,6 +1118,9 @@ impl App {
             if self.lists.known(&id) {
                 self.load_list(&id, false, true);
             }
+        }
+        if !show_toast {
+            return;
         }
         let message = match change {
             // Their earlier toasts offer Undo.
@@ -1162,10 +1175,8 @@ impl App {
     fn on_logged_in(&mut self, v: bool, now: f64) {
         // An Undo made meanwhile was the last account's: it isn't sent as this one.
         self.undo = None;
-        // So is a question about adding to its playlist.
-        if matches!(self.dialog, Some(Dialog::ConfirmAddDuplicates { .. })) {
-            self.dialog = None;
-        }
+        // So are picks of its playlists, and questions about adding to them.
+        super::dialogs::forget_account(&mut self.dialog, &mut self.done_adds);
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());

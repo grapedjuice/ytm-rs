@@ -1081,6 +1081,8 @@ pub struct App {
     sidebar_collapsed: bool,
     actions: Vec<Action>,
     dialog: Option<Dialog>,
+    /// What the Add to playlist dialog's Done sent, until YouTube Music answers.
+    done_adds: dialogs::DoneAdds,
     download_confirmations: dialogs::DownloadConfirmations,
     /// Settings › General › Sharing: copy and share links as youtube.com rather than
     /// music.youtube.com.
@@ -1546,6 +1548,7 @@ impl App {
             toast_folder: None,
             actions: Vec::new(),
             dialog: None,
+            done_adds: Default::default(),
             download_confirmations: Default::default(),
             youtube_links: get("youtube_links").is_some_and(|v| v == "1"),
             hidden_home: get("hidden_home_sections").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),

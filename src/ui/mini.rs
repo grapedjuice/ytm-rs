@@ -2455,7 +2455,7 @@ fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query:
             let crate::model::Target::Playlist(id) = &card.target else { continue };
             // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
             if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
-                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask);
+                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
                 added = true;
             }
         }

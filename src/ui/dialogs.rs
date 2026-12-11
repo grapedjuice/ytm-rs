@@ -82,6 +82,11 @@ impl DownloadConfirmations {
 
 impl App {
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        // Done added to playlists that had some of the songs: their questions, one by one,
+        // once nothing else is open.
+        if self.dialog.is_none() && !self.mini.busy() {
+            self.dialog = self.done_adds.next_question();
+        }
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
                 self.draw_download_confirmation(ctx);
@@ -95,7 +100,7 @@ impl App {
             return;
         }
         self.draw_active_dialog(ctx);
-        if self.dialog.is_none() && !self.download_confirmations.is_empty() {
+        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting()) {
             ctx.request_repaint();
         }
     }
@@ -314,7 +319,7 @@ impl App {
                         };
                         if add || skip {
                             let how = if add { Duplicates::Add } else { Duplicates::Skip };
-                            self.add_to_playlist(playlist_id.clone(), tracks, how);
+                            self.add_to_playlist(playlist_id.clone(), tracks, how, false);
                         }
                         done = add || skip || cancel;
                     }
@@ -330,11 +335,6 @@ impl App {
             self.dialog = Some(dialog);
         } else if let Dialog::EditPlaylist { cover: Some(NewCover::Picked(uri, _)), .. } = &dialog {
             ctx.forget_image(uri);
-        } else if let Dialog::ConfirmAddDuplicates { .. } = &dialog
-            && self.dialog.is_none()
-        {
-            // Done added to several playlists that had some of the songs: the next one's.
-            self.dialog = self.done_adds.next_question();
         }
     }
 
@@ -796,8 +796,8 @@ impl DoneAdds {
         self.quiet.push((id.to_owned(), tracks.iter().map(|t| t.id.clone()).collect()));
     }
 
-    /// YouTube Music answered an add of `video_ids` to playlist `id`: whether Done sent it.
-    /// Another add, to the same playlist or not, isn't one.
+    /// YouTube Music answered an add of `video_ids` to playlist `id` that Done sent: whether
+    /// it's still waited for (not after signing in as someone else).
     pub fn answered(&mut self, id: &str, video_ids: &[String]) -> bool {
         let Some(i) = self.quiet.iter().position(|(p, v)| p == id && v == video_ids) else { return false };
         self.quiet.remove(i);
@@ -806,6 +806,10 @@ impl DoneAdds {
 
     pub fn ask_later(&mut self, question: Dialog) {
         self.questions.push_back(question);
+    }
+
+    pub fn waiting(&self) -> bool {
+        !self.questions.is_empty()
     }
 
     pub fn next_question(&mut self) -> Option<Dialog> {

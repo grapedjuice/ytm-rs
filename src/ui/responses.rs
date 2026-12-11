@@ -717,15 +717,15 @@ impl App {
                 }
                 self.toast(error);
             }
-            Resp::AddedToPlaylist { id, video_ids, error: None } => {
+            Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
                 // Done's toast told of it already.
-                let quiet = self.done_adds.answered(&id, &video_ids);
+                let quiet = done && self.done_adds.answered(&id, &video_ids);
                 self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
             }
-            Resp::AlreadyInPlaylist { id, tracks } => {
+            Resp::AlreadyInPlaylist { id, tracks, done } => {
                 let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
-                let from_done = self.done_adds.answered(&id, &video_ids);
+                let from_done = done && self.done_adds.answered(&id, &video_ids);
                 self.already_in_playlist(id, tracks, from_done);
             }
             Resp::PlaylistsWith { video_id, ids } => {
@@ -740,8 +740,10 @@ impl App {
                     ticks.answered(ids);
                 }
             }
-            Resp::AddedToPlaylist { id, video_ids, error: Some(e) } => {
-                self.done_adds.answered(&id, &video_ids);
+            Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                if done {
+                    self.done_adds.answered(&id, &video_ids);
+                }
                 // Ticked in the Add to playlist dialog: not after all.
                 if let Some(Dialog::PickPlaylist { tracks, ticks, .. }) = &mut self.dialog
                     && tracks.iter().any(|t| video_ids.contains(&t.id))

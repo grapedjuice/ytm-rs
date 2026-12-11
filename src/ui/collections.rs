@@ -71,7 +71,8 @@ impl App {
     /// Add songs to one of the account's playlists. They show in it at once, even while
     /// YouTube Music goes on listing it without them. With [`Duplicates::Ask`], YouTube
     /// Music adds none if it has some already, and the listener is asked (issue #339).
-    pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates) {
+    /// `done`: the Add to playlist dialog's Done adds them.
+    pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -81,7 +82,7 @@ impl App {
         } else {
             self.download_kept(&playlist_id, tracks);
         }
-        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
+        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
     }
 
     /// Take `track` out of local playlist `id` and mark it removed until YouTube Music
@@ -131,7 +132,7 @@ impl App {
                 self.undo();
             } else {
                 self.done_adds.sent(id, tracks);
-                self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
+                self.add_to_playlist(id.clone(), tracks, Duplicates::Ask, true);
             }
         }
         for id in &removed {
@@ -168,9 +169,9 @@ impl App {
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
         // Another dialog opened meanwhile stays, and the mini player shows none: the answer
-        // is a toast instead. The Add to playlist dialog gives way to the question for
-        // several songs, which ones are there being the question; for one, it's ticked,
-        // and that says it's there.
+        // is a toast instead, or for Done's, the question once that's closed. The Add to
+        // playlist dialog gives way to the question for several songs, which ones are there
+        // being the question; for one, it's ticked, and that says it's there.
         match &self.dialog {
             None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
             Some(Dialog::PickPlaylist { tracks: picked, .. })
@@ -178,7 +179,7 @@ impl App {
             {
                 self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
             }
-            Some(Dialog::ConfirmAddDuplicates { .. }) if from_done => {
+            _ if from_done => {
                 self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
             }
             _ => self.toast(crate::tr!("status-not-added-duplicates", title = playlist_title.as_str(), count = tracks.len())),

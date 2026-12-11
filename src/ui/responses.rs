@@ -635,6 +635,7 @@ impl App {
                 }
             }
             Resp::SongRating { video_id, round, rating } => self.ratings.finish(video_id, round, rating, now),
+            Resp::RatingRead { video_id, rating } => self.ratings.read_back(&video_id, rating),
             Resp::QuickPicksMore { seed, tracks } => {
                 if let Some(h) = &mut self.home {
                     h.picks_loading = false;

@@ -594,6 +594,9 @@ pub enum Resp {
     Disliked { video_id: String, skip_generation: Option<u64>, ok: bool },
     RatingRemoved { video_id: String, was_disliked: bool, ok: bool },
     SongRating { video_id: String, round: u64, rating: Option<ytm::SongRating> },
+    /// A song's rating, read while rating another and left as it was (see
+    /// `Req::UnlikeBoth`): shown over the one assumed for it.
+    RatingRead { video_id: String, rating: Option<ytm::SongRating> },
     /// A run of likes or unlikes: `taken` just went through, `done` of `total` tried.
     LikeProgress { taken: Vec<String>, done: usize, total: usize, like: bool },
     /// The songs YouTube Music took, and the ones it refused.
@@ -664,6 +667,7 @@ impl Resp {
                 | Resp::Disliked { .. }
                 | Resp::RatingRemoved { .. }
                 | Resp::SongRating { .. }
+                | Resp::RatingRead { .. }
                 | Resp::LikeProgress { .. }
                 | Resp::LikedMany { .. }
                 | Resp::AddedToPlaylist { .. }
@@ -1845,17 +1849,37 @@ impl Backend {
                 Req::UnlikeBoth { song, video } => {
                     let epoch = api.epoch();
                     let song_went = ytm::set_like(api, &song, false).await;
-                    // A music video disliked since (here or elsewhere) keeps its dislike.
-                    if ytm::disliked(api, &video, epoch).await.unwrap_or(false) {
-                        if api.epoch() != epoch {
-                            return Ok(None);
-                        }
-                        return Ok(Some(match song_went {
-                            Ok(()) => Resp::Liked { video_id: song, like: false, other: None },
+                    // The music video loses its like only when it's still liked: one disliked
+                    // since (here or elsewhere) keeps its dislike, and one that couldn't be
+                    // read stays as it is.
+                    let read = ytm::song_rating(api, &video).await;
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    if !ytm::takes_like_away(&read) {
+                        let mut failed = Vec::new();
+                        let went = match song_went {
+                            Ok(()) => Some(song),
                             Err(e) => {
                                 log::warn!("unliking {song}: {e:#}");
-                                Resp::LikedMany { video_ids: Vec::new(), failed: vec![song], like: false, others: Vec::new() }
+                                failed.push(song);
+                                None
                             }
+                        };
+                        match read {
+                            // Shown as unrated with the song: as it was read instead.
+                            Ok(rating) => {
+                                let _ = self.tx.send(Resp::RatingRead { video_id: video, rating });
+                            }
+                            // Maybe still liked: told apart, so it comes back with a reload.
+                            Err(e) => {
+                                log::warn!("rating of {video}: {e:#}");
+                                failed.push(video);
+                            }
+                        }
+                        return Ok(Some(match (went, failed.is_empty()) {
+                            (Some(song), true) => Resp::Liked { video_id: song, like: false, other: None },
+                            (song, _) => Resp::LikedMany { video_ids: song.into_iter().collect(), failed, like: false, others: Vec::new() },
                         }));
                     }
                     tokio::time::sleep(LIKE_GAP).await;

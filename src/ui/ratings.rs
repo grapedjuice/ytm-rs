@@ -313,6 +313,16 @@ impl Ratings {
         self.entries.clear();
     }
 
+    /// `id`'s rating, read back after a change shown for it didn't go (a music video left
+    /// as it was by an unlike of both versions): over what was shown. No rating read: read
+    /// again when shown.
+    pub fn read_back(&mut self, id: &str, rating: Option<SongRating>) {
+        match rating {
+            Some(rating) => self.confirm(id, rating),
+            None => self.invalidate(id),
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<SongRating> {
         match self.entries.get(id) {
             Some(Entry::Ready(rating)) => *rating,
@@ -617,6 +627,23 @@ mod tests {
             let settings = Settings::load(|key| (key == "ratings_skip_disliked").then(|| value.to_owned()));
             assert_eq!(settings.skip_disliked, value == "1");
         }
+    }
+
+    #[test]
+    fn a_music_video_left_alone_by_an_unlike_shows_as_it_was_read() {
+        let liked: HashSet<String> = ["video".to_owned()].into();
+        let mut ratings = Ratings::default();
+        // Unliking both versions shows both unrated at once.
+        ratings.confirm("video", SongRating::Indifferent);
+        ratings.read_back("video", Some(SongRating::Dislike));
+        assert_eq!(ratings.get("video"), Some(SongRating::Dislike));
+        assert_eq!(ratings.shown("video", &liked), Some(SongRating::Dislike));
+        assert!(!ratings.is_liked("video", &liked));
+        // Read with no rating: nothing assumed for it any more, so it's read again.
+        ratings.confirm("video", SongRating::Indifferent);
+        ratings.read_back("video", None);
+        assert!(!ratings.entries.contains_key("video"));
+        assert!(ratings.is_liked("video", &liked), "Liked Music's word until it's read");
     }
 
     #[test]

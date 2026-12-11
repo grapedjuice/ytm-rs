@@ -1323,7 +1323,7 @@ fn same_dir(a: &Path, b: &Path) -> bool {
 /// `name` safe as a Windows file or folder name, of at most `max` characters (and 200
 /// bytes, for Linux's 255 with room for " (2).webm.part"): none that Windows refuses, no dot or space at the end, and not a name it keeps for devices
 /// (`CON`, `NUL`, `COM1`, …). Empty when nothing's left.
-fn safe_name(name: &str, max: usize) -> String {
+pub(crate) fn safe_name(name: &str, max: usize) -> String {
     let clean: String = name.chars().map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
     let mut bytes = 0;
     let clean: String = clean.trim().chars().take(max).take_while(|c| {

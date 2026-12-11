@@ -90,7 +90,7 @@ settings-ratings-list-icons-desc = Sürenin yanında derecelendirmeleri göster.
 settings-ratings-dim-disliked = Dim'in beğenmediği şarkılar
 settings-ratings-dim-disliked-desc = Beğenilmeyen şarkıları şarkı listelerinde sessiz renklerde gösterin.
 settings-ratings-skip-disliked = Beğenmeme sonraki parçaya atlar
-settings-ratings-skip-disliked-desc = YouTube Music beğenmemeyi onayladıktan sonra ilerleyin. Birlikte Dinle'deki konuklar toplantı sahibinin oynatmasını takip eder.
+settings-ratings-skip-disliked-desc = YouTube Music beğenmemeyi onaylayınca sonraki şarkıya geçer. Birlikte dinlemede misafirler oda sahibinin oynatmasını takip eder.
 settings-ratings-dislike-notices = Bildirimleri beğenmedim
 settings-ratings-dislike-notices-desc = Beğenmediğiniz bir şey kaydedildiğinde veya kaldırıldığında bir mesaj göster.
 settings-ratings-unlike-notices = Kaldırma bildirimlerini beğen
@@ -141,7 +141,7 @@ settings-centre = Merkez
 ## Equalizer
 
 settings-equalizer = Ekolayzer
-settings-equalizer-desc = Sesi derin bastan tize doğru şekillendirin. Yalnızca duyduklarınız değişir: indirmeler veya başkalarının duydukları değil.
+settings-equalizer-desc = Sesi derin bastan tize kadar şekillendirin. Yalnızca sizin duyduğunuz değişir: indirmeler ya da Jam'deki diğer kişilerin duyduğu değişmez.
 settings-preset = Ön Ayar
 settings-custom = Özel
 settings-equalizer-preset = Ekolayzer ön ayarı
@@ -177,7 +177,7 @@ settings-reverb-room-size = Oda boyutu
 settings-reverb-room = Oda
 settings-reverb-hall = Salon
 settings-reverb-big-hall = Büyük salon
-settings-playback-speed-jam-note = Sıkışıklık içindeyken normale dönün, böylece herkes aynı şarkıyı duyar.
+settings-playback-speed-jam-note = Jam'deyken normale döner, böylece herkes aynı şarkıyı duyar.
 
 ## Music videos
 

@@ -1,11 +1,14 @@
 package com.ytmrs.android.media
 
+import android.app.ForegroundServiceStartNotAllowedException
+import android.app.PendingIntent
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
@@ -46,6 +49,7 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import com.ytmrs.android.MainActivity
 import com.ytmrs.android.core.YtmRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -72,8 +76,8 @@ class PlaybackService : MediaLibraryService() {
 
         val httpFactory = DefaultHttpDataSource.Factory()
             .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(8_000)
-            .setReadTimeoutMs(10_000)
+            .setConnectTimeoutMs(12_000)
+            .setReadTimeoutMs(15_000)
 
         val chunkedHttpFactory = GooglevideoRangeDataSource.Factory(httpFactory)
         val upstreamFactory = DefaultDataSource.Factory(this, chunkedHttpFactory)
@@ -96,8 +100,8 @@ class PlaybackService : MediaLibraryService() {
 
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(
-                15_000, // minBufferMs
-                30_000, // maxBufferMs
+                20_000, // minBufferMs
+                60_000, // maxBufferMs
                 1_200,  // bufferForPlaybackMs (fast startup)
                 2_500,  // bufferForPlaybackAfterRebufferMs
             )
@@ -109,16 +113,27 @@ class PlaybackService : MediaLibraryService() {
             .setLoadControl(loadControl)
             .setAudioAttributes(audioAttributes, true)
             .setHandleAudioBecomingNoisy(true)
+            .setWakeMode(C.WAKE_MODE_NETWORK)
             .build()
 
         player = exoPlayer
         currentExoPlayer = exoPlayer
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
         val sessionPlayer = QueueAwareForwardingPlayer(exoPlayer)
         mediaLibrarySession = MediaLibrarySession.Builder(
             this,
             sessionPlayer,
             LibraryCallback(),
-        ).build()
+        )
+            .setSessionActivity(sessionActivityIntent)
+            .build()
     }
 
     private fun dispatchSkipNext() {
@@ -140,7 +155,34 @@ class PlaybackService : MediaLibraryService() {
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaLibrarySession? =
         mediaLibrarySession
 
+    override fun onUpdateNotification(session: MediaSession, startInForegroundRequired: Boolean) {
+        try {
+            super.onUpdateNotification(session, startInForegroundRequired)
+        } catch (e: IllegalStateException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && e is ForegroundServiceStartNotAllowedException) {
+                Log.w(TAG, "Foreground service start blocked while app is backgrounded", e)
+            } else {
+                throw e
+            }
+        }
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        val exo = player
+        val keepAlive = exo != null && shouldKeepServiceAliveOnTaskRemoved(
+            playWhenReady = exo.playWhenReady,
+            playbackState = exo.playbackState,
+            mediaItemCount = exo.mediaItemCount,
+            trackTransitionInProgress = isTrackTransitionInProgress,
+        )
+        if (!keepAlive) {
+            stopSelf()
+        }
+        super.onTaskRemoved(rootIntent)
+    }
+
     override fun onDestroy() {
+        isTrackTransitionInProgress = false
         serviceScope.cancel()
         currentExoPlayer = null
         mediaLibrarySession?.run {
@@ -421,6 +463,10 @@ class PlaybackService : MediaLibraryService() {
         @Volatile
         var transportBridge: TransportBridge? = null
 
+        @Volatile
+        var isTrackTransitionInProgress: Boolean = false
+
+        private const val TAG = "PlaybackService"
         private const val ROOT_ID = "ytmrs_root"
         private const val HOME_ID = "ytmrs_home"
         private const val LIBRARY_ID = "ytmrs_library"
@@ -553,4 +599,15 @@ internal class CommandAugmentedPlayerListener(
 
     override fun onMetadata(metadata: Metadata) =
         delegate.onMetadata(metadata)
+}
+
+internal fun shouldKeepServiceAliveOnTaskRemoved(
+    playWhenReady: Boolean,
+    playbackState: Int,
+    mediaItemCount: Int,
+    trackTransitionInProgress: Boolean,
+): Boolean {
+    if (trackTransitionInProgress) return true
+    if (!playWhenReady || mediaItemCount <= 0) return false
+    return playbackState == Player.STATE_READY || playbackState == Player.STATE_BUFFERING
 }

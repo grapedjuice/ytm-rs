@@ -6,14 +6,17 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import com.ytmrs.android.media.CommandAugmentedPlayerListener
 import com.ytmrs.android.media.MediaSourceMode
+import com.ytmrs.android.media.RepeatMode
 import com.ytmrs.android.media.SkipPreviousAction
 import com.ytmrs.android.media.appendRangeParam
 import com.ytmrs.android.media.computeVideoHardwareProfile
 import com.ytmrs.android.media.decideInitialSourceMode
+import com.ytmrs.android.media.decideNextPrequeueIndex
 import com.ytmrs.android.media.decideSkipPreviousAction
 import com.ytmrs.android.media.parseContentLengthParam
 import com.ytmrs.android.media.secondGoogleVideoHost
 import com.ytmrs.android.media.shouldChunkGoogleVideo
+import com.ytmrs.android.media.shouldKeepServiceAliveOnTaskRemoved
 import com.ytmrs.android.ui.SearchSuggestionItem
 import com.ytmrs.android.ui.components.computeContainedVideoSize
 import com.ytmrs.android.ui.components.computeLyricScrollOffset
@@ -301,5 +304,70 @@ class PlaybackAndLyricsLogicTest {
         assertFalse(shouldStackFullscreenTopHud(600f))
         assertFalse(shouldStackFullscreenTopHud(800f))
         assertFalse(shouldStackFullscreenTopHud(1280f))
+    }
+
+    @Test
+    fun shouldKeepServiceAliveOnTaskRemoved_guardsActivePlaybackAndTransitions() {
+        // Playing or buffering with items stays alive
+        assertTrue(
+            shouldKeepServiceAliveOnTaskRemoved(
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                trackTransitionInProgress = false,
+            ),
+        )
+        assertTrue(
+            shouldKeepServiceAliveOnTaskRemoved(
+                playWhenReady = true,
+                playbackState = Player.STATE_BUFFERING,
+                mediaItemCount = 1,
+                trackTransitionInProgress = false,
+            ),
+        )
+        // Brief STATE_ENDED window during async track transition stays alive
+        assertTrue(
+            shouldKeepServiceAliveOnTaskRemoved(
+                playWhenReady = true,
+                playbackState = Player.STATE_ENDED,
+                mediaItemCount = 1,
+                trackTransitionInProgress = true,
+            ),
+        )
+        // Paused, ended without transition, or empty playlist stops cleanly
+        assertFalse(
+            shouldKeepServiceAliveOnTaskRemoved(
+                playWhenReady = false,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 1,
+                trackTransitionInProgress = false,
+            ),
+        )
+        assertFalse(
+            shouldKeepServiceAliveOnTaskRemoved(
+                playWhenReady = true,
+                playbackState = Player.STATE_ENDED,
+                mediaItemCount = 1,
+                trackTransitionInProgress = false,
+            ),
+        )
+        assertFalse(
+            shouldKeepServiceAliveOnTaskRemoved(
+                playWhenReady = true,
+                playbackState = Player.STATE_READY,
+                mediaItemCount = 0,
+                trackTransitionInProgress = false,
+            ),
+        )
+    }
+
+    @Test
+    fun decideNextPrequeueIndex_handlesRepeatModesAndBounds() {
+        assertEquals(1, decideNextPrequeueIndex(queueSize = 3, currentIndex = 0, repeatMode = RepeatMode.Off))
+        assertNull(decideNextPrequeueIndex(queueSize = 3, currentIndex = 2, repeatMode = RepeatMode.Off))
+        assertEquals(0, decideNextPrequeueIndex(queueSize = 3, currentIndex = 2, repeatMode = RepeatMode.All))
+        assertNull(decideNextPrequeueIndex(queueSize = 3, currentIndex = 0, repeatMode = RepeatMode.One))
+        assertNull(decideNextPrequeueIndex(queueSize = 0, currentIndex = 0, repeatMode = RepeatMode.All))
+        assertNull(decideNextPrequeueIndex(queueSize = 3, currentIndex = -1, repeatMode = RepeatMode.Off))
     }
 }

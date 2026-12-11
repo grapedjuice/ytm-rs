@@ -81,7 +81,7 @@ data class UiState(
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repository = YtmRepository.get(application)
-    val player = PlayerController(application, repository)
+    val player = PlayerController.get(application)
 
     private val _ui = MutableStateFlow(
         UiState(
@@ -465,7 +465,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
-        player.release()
         super.onCleared()
     }
 }

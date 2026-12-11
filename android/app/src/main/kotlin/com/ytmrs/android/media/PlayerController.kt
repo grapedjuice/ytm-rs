@@ -16,7 +16,9 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import com.ytmrs.android.core.YtmRepository
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,6 +27,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -95,12 +99,14 @@ data class PlaybackState(
  * stream resolution, prefetch, radio autofill, cover art processing, lyrics fetching,
  * and 30fps progress clock ticks.
  */
-class PlayerController(
-    private val context: Context,
+class PlayerController private constructor(
+    context: Context,
     private val repository: YtmRepository,
 ) {
+    private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    private val hardwareProfile = detectVideoHardwareProfile(context)
+    private val hardwareProfile = detectVideoHardwareProfile(appContext)
+    private val transitionWakeLock = PlaybackWakeLock(appContext)
     private val _state = MutableStateFlow(
         PlaybackState(
             preferredVideoQuality = repository.sessionStore.getVideoQuality(),
@@ -117,9 +123,12 @@ class PlayerController(
     val positionMs: StateFlow<Long> = _positionMs.asStateFlow()
 
     private var controller: MediaController? = null
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private var controllerDeferred: CompletableDeferred<MediaController>? = null
     private var playJob: Job? = null
     private var switchJob: Job? = null
     private var radioJob: Job? = null
+    private var prefetchJob: Job? = null
     private var tickerJob: Job? = null
     private var artLyricsJob: Job? = null
     private val streamCache = ConcurrentHashMap<String, Pair<Long, FfiResolvedStream>>()
@@ -128,10 +137,27 @@ class PlayerController(
     private var currentVideoIsHls: Boolean = false
     private var currentHlsHeights: Set<Int> = emptySet()
     private var lastPreviousPressAtMs: Long = 0L
+    private var uiObservingPosition: Boolean = false
+    private var queuedNextIndex: Int? = null
+    private var queuedNextSourceMode: MediaSourceMode = MediaSourceMode.Song
+    private var queuedNextVideoStream: FfiResolvedVideoStream? = null
 
     private val transportBridge = object : PlaybackService.TransportBridge {
         override fun onSkipNext() = skipNext()
         override fun onSkipPrevious() = skipPrevious()
+    }
+
+    private val controllerListener = object : MediaController.Listener {
+        override fun onDisconnected(controller: MediaController) {
+            controller.removeListener(playerListener)
+            if (this@PlayerController.controller === controller) {
+                this@PlayerController.controller = null
+            }
+            queuedNextIndex = null
+            queuedNextVideoStream = null
+            tickerJob?.cancel()
+            _state.update { it.copy(isPlaying = false, isBuffering = false) }
+        }
     }
 
     private val playerListener = object : Player.Listener {
@@ -152,6 +178,73 @@ class PlayerController(
             if (playbackState == Player.STATE_ENDED) {
                 handleTrackEnded()
             }
+        }
+
+        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+                _positionMs.value = 0L
+                return
+            }
+            if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) return
+
+            val nextIdx = queuedNextIndex ?: return
+            queuedNextIndex = null
+            val nextMode = queuedNextSourceMode
+            val nextVideoStream = queuedNextVideoStream
+            queuedNextVideoStream = null
+
+            val nextTrack = _state.value.queue.getOrNull(nextIdx) ?: return
+            val generation = ++playGeneration
+            playJob?.cancel()
+            switchJob?.cancel()
+            radioJob?.cancel()
+            artLyricsJob?.cancel()
+            lastPreviousPressAtMs = 0L
+
+            controller?.takeIf { it.isConnected }?.let { mc ->
+                while (mc.currentMediaItemIndex > 0) {
+                    mc.removeMediaItem(0)
+                }
+            }
+
+            currentVideoIsHls = nextVideoStream?.isHls ?: false
+            val streamHeights = nextVideoStream?.availableHeights
+                ?.map { it.toInt() }
+                ?.filter { it > 0 }
+                ?.distinct()
+                ?.sortedDescending()
+                .orEmpty()
+            currentHlsHeights = if (currentVideoIsHls) streamHeights.toSet() else emptySet()
+
+            val cachedAudio = streamCache[nextTrack.id]?.second
+            val durMs = when {
+                nextVideoStream != null && nextVideoStream.durationMs > 0uL -> nextVideoStream.durationMs.toLong()
+                cachedAudio != null && cachedAudio.durationMs > 0uL -> cachedAudio.durationMs.toLong()
+                else -> (nextTrack.durationSecs ?: 0u).toLong() * 1000L
+            }
+
+            _state.update { state ->
+                state.copy(
+                    currentIndex = nextIdx,
+                    durationMs = durMs,
+                    sourceMode = nextMode,
+                    videoCounterpart = null,
+                    songCounterpart = null,
+                    videoLookupDone = false,
+                    videoSwitching = false,
+                    videoAspectRatio = if (nextVideoStream != null) aspectOf(nextVideoStream, 16f / 9f) else 16f / 9f,
+                    currentVideoHeight = nextVideoStream?.height?.toInt() ?: 0,
+                    availableVideoHeights = streamHeights,
+                    activeMediaId = nextTrack.id,
+                    lyrics = null,
+                    lyricsLoading = true,
+                    error = null,
+                )
+            }
+            _positionMs.value = 0L
+
+            launchArtAndLyrics(generation, nextTrack)
+            scheduleNextTrackPrequeue(generation)
         }
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
@@ -204,18 +297,82 @@ class PlayerController(
 
     init {
         PlaybackService.transportBridge = transportBridge
-        val token = SessionToken(context, ComponentName(context, PlaybackService::class.java))
-        val future = MediaController.Builder(context, token).buildAsync()
+        connectController()
+        scope.launch {
+            _positionMs.subscriptionCount
+                .map { it > 0 }
+                .distinctUntilChanged()
+                .collect { observing ->
+                    uiObservingPosition = observing
+                    if (observing) {
+                        controller?.takeIf { it.isConnected }?.let { mc ->
+                            _positionMs.value = mc.currentPosition.coerceAtLeast(0L)
+                        }
+                    }
+                    syncTicker(_state.value.isPlaying)
+                }
+        }
+    }
+
+    private fun connectController(): CompletableDeferred<MediaController> {
+        controller?.takeIf { it.isConnected }?.let { connected ->
+            return CompletableDeferred(connected)
+        }
+        controllerDeferred?.takeIf { it.isActive }?.let { active ->
+            return active
+        }
+
+        PlaybackService.transportBridge = transportBridge
+        val deferred = CompletableDeferred<MediaController>()
+        controllerDeferred = deferred
+
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        val future = MediaController.Builder(appContext, token)
+            .setListener(controllerListener)
+            .buildAsync()
+        controllerFuture = future
+
         future.addListener(
             {
-                runCatching { future.get() }.onSuccess { mc ->
-                    controller = mc
-                    mc.addListener(playerListener)
-                    applyVideoTrackConstraints(mc, _state.value.preferredVideoQuality)
+                if (controllerFuture === future) {
+                    controllerFuture = null
                 }
+                if (controllerDeferred === deferred) {
+                    controllerDeferred = null
+                }
+                runCatching { future.get() }.fold(
+                    onSuccess = { mc ->
+                        controller = mc
+                        mc.addListener(playerListener)
+                        applyVideoTrackConstraints(mc, _state.value.preferredVideoQuality)
+                        syncPlayerRepeatMode(mc, _state.value.repeatMode)
+                        _state.update {
+                            it.copy(
+                                isPlaying = mc.isPlaying,
+                                isBuffering = mc.playbackState == Player.STATE_BUFFERING,
+                                durationMs = mc.duration.takeIf { dur -> dur > 0L } ?: it.durationMs,
+                            )
+                        }
+                        syncTicker(mc.isPlaying)
+                        deferred.complete(mc)
+                    },
+                    onFailure = { err ->
+                        deferred.completeExceptionally(err)
+                    },
+                )
             },
-            ContextCompat.getMainExecutor(context),
+            ContextCompat.getMainExecutor(appContext),
         )
+        return deferred
+    }
+
+    private suspend fun awaitController(): MediaController? {
+        controller?.takeIf { it.isConnected }?.let { return it }
+        return runCatching { connectController().await() }.getOrNull()
+    }
+
+    private fun syncPlayerRepeatMode(player: Player, repeatMode: RepeatMode) {
+        player.repeatMode = if (repeatMode == RepeatMode.One) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
     }
 
     private fun applyVideoTrackConstraints(player: Player, quality: Int) {
@@ -242,7 +399,13 @@ class PlayerController(
         repository.sessionStore.setVideoQuality(normalized)
         _state.update { it.copy(preferredVideoQuality = normalized) }
 
-        val mc = controller ?: return
+        val mc = controller?.takeIf { it.isConnected }
+        if (mc == null) {
+            scope.launch {
+                awaitController()?.let { applyVideoTrackConstraints(it, normalized) }
+            }
+            return
+        }
         applyVideoTrackConstraints(mc, normalized)
 
         val cur = _state.value
@@ -267,21 +430,24 @@ class PlayerController(
         _state.update { it.copy(videoSwitching = true, error = null) }
 
         switchJob = scope.launch {
-            val res = resolveVideoCachedOrFetch(targetVideoId, effectiveCapHeight(normalized))
-            if (generation != playGeneration) return@launch
-            res.fold(
-                onSuccess = { stream ->
-                    startResolvedVideo(mc, targetVideoId, track, stream, startPosMs = posMs, playNow = wasPlaying)
-                },
-                onFailure = { err ->
-                    _state.update {
-                        it.copy(
-                            videoSwitching = false,
-                            error = err.localizedMessage ?: "Failed to switch video quality",
-                        )
-                    }
-                },
-            )
+            transitionWakeLock.withLock {
+                val res = resolveVideoCachedOrFetch(targetVideoId, effectiveCapHeight(normalized))
+                if (generation != playGeneration) return@withLock
+                res.fold(
+                    onSuccess = { stream ->
+                        startResolvedVideo(mc, targetVideoId, track, stream, startPosMs = posMs, playNow = wasPlaying)
+                        scheduleNextTrackPrequeue(generation)
+                    },
+                    onFailure = { err ->
+                        _state.update {
+                            it.copy(
+                                videoSwitching = false,
+                                error = err.localizedMessage ?: "Failed to switch video quality",
+                            )
+                        }
+                    },
+                )
+            }
         }
     }
 
@@ -310,6 +476,7 @@ class PlayerController(
         val insertAt = (cur.currentIndex + 1).coerceAtMost(mutable.size)
         mutable.add(insertAt, track)
         _state.update { it.copy(queue = mutable) }
+        refreshPrequeuedNextTrack()
     }
 
     fun addToQueue(track: FfiTrack) {
@@ -319,6 +486,7 @@ class PlayerController(
             return
         }
         _state.update { it.copy(queue = cur.queue + track) }
+        refreshPrequeuedNextTrack()
     }
 
     fun jumpToQueueIndex(index: Int) {
@@ -335,10 +503,19 @@ class PlayerController(
         mutable.removeAt(index)
         val newCurrent = if (index < cur.currentIndex) cur.currentIndex - 1 else cur.currentIndex
         _state.update { it.copy(queue = mutable, currentIndex = newCurrent) }
+        refreshPrequeuedNextTrack()
     }
 
     fun play() {
-        val mc = controller ?: return
+        val mc = controller?.takeIf { it.isConnected }
+        if (mc == null) {
+            if (_state.value.currentTrack != null) {
+                startTrackAt(_state.value.currentIndex)
+            } else {
+                scope.launch { awaitController()?.play() }
+            }
+            return
+        }
         if (mc.playbackState == Player.STATE_IDLE && _state.value.currentTrack != null) {
             startTrackAt(_state.value.currentIndex)
         } else {
@@ -392,16 +569,18 @@ class PlayerController(
             if (radioJob?.isActive == true) return
             _state.update { it.copy(isBuffering = true) }
             radioJob = scope.launch {
-                val radio = repository.fetchRadio(seed.id).getOrNull().orEmpty()
-                val latest = _state.value
-                val filtered = radio.filter { r -> latest.queue.none { q -> q.id == r.id } }
-                if (filtered.isNotEmpty()) {
-                    val targetIdx = latest.queue.size
-                    val newQueue = latest.queue + filtered
-                    _state.update { it.copy(queue = newQueue, currentIndex = targetIdx) }
-                    startTrackAt(targetIdx)
-                } else {
-                    _state.update { it.copy(isBuffering = false) }
+                transitionWakeLock.withLock {
+                    val radio = repository.fetchRadio(seed.id).getOrNull().orEmpty()
+                    val latest = _state.value
+                    val filtered = radio.filter { r -> latest.queue.none { q -> q.id == r.id } }
+                    if (filtered.isNotEmpty()) {
+                        val targetIdx = latest.queue.size
+                        val newQueue = latest.queue + filtered
+                        _state.update { it.copy(queue = newQueue, currentIndex = targetIdx) }
+                        startTrackAt(targetIdx)
+                    } else {
+                        _state.update { it.copy(isBuffering = false) }
+                    }
                 }
             }
         }
@@ -437,17 +616,21 @@ class PlayerController(
 
     fun toggleShuffle() {
         _state.update { it.copy(shuffle = !it.shuffle) }
+        refreshPrequeuedNextTrack()
     }
 
     fun cycleRepeatMode() {
+        var updatedRepeat = RepeatMode.Off
         _state.update {
-            val next = when (it.repeatMode) {
+            updatedRepeat = when (it.repeatMode) {
                 RepeatMode.Off -> RepeatMode.All
                 RepeatMode.All -> RepeatMode.One
                 RepeatMode.One -> RepeatMode.Off
             }
-            it.copy(repeatMode = next)
+            it.copy(repeatMode = updatedRepeat)
         }
+        controller?.takeIf { it.isConnected }?.let { syncPlayerRepeatMode(it, updatedRepeat) }
+        refreshPrequeuedNextTrack()
     }
 
     fun toggleCurrentLike() {
@@ -482,12 +665,9 @@ class PlayerController(
         if (cur.sourceMode == mode || cur.videoSwitching) return
 
         val generation = playGeneration
-        val mc = controller ?: run {
-            _state.update { it.copy(error = "Audio service not ready") }
-            return
-        }
-        val posMs = mc.currentPosition.coerceAtLeast(0L)
-        val wasPlaying = mc.isPlaying || cur.isPlaying
+        val existingMc = controller?.takeIf { it.isConnected }
+        val posMs = existingMc?.currentPosition?.coerceAtLeast(0L) ?: _positionMs.value
+        val wasPlaying = (existingMc?.isPlaying ?: false) || cur.isPlaying
 
         if (mode == MediaSourceMode.Video) {
             val targetVideoId: String
@@ -506,21 +686,31 @@ class PlayerController(
             _state.update { it.copy(videoSwitching = true, error = null) }
 
             switchJob = scope.launch {
-                val res = resolveVideoCachedOrFetch(targetVideoId, effectiveCapHeight())
-                if (generation != playGeneration) return@launch
-                res.fold(
-                    onSuccess = { stream ->
-                        startResolvedVideo(mc, targetVideoId, track, stream, startPosMs = startPosMs, playNow = wasPlaying)
-                    },
-                    onFailure = { err ->
-                        _state.update {
-                            it.copy(
-                                videoSwitching = false,
-                                error = err.localizedMessage ?: "Failed to load video stream",
-                            )
+                transitionWakeLock.withLock {
+                    val mc = existingMc ?: awaitController()
+                    if (mc == null) {
+                        if (generation == playGeneration) {
+                            _state.update { it.copy(videoSwitching = false, error = "Audio service not ready") }
                         }
-                    },
-                )
+                        return@withLock
+                    }
+                    val res = resolveVideoCachedOrFetch(targetVideoId, effectiveCapHeight())
+                    if (generation != playGeneration) return@withLock
+                    res.fold(
+                        onSuccess = { stream ->
+                            startResolvedVideo(mc, targetVideoId, track, stream, startPosMs = startPosMs, playNow = wasPlaying)
+                            scheduleNextTrackPrequeue(generation)
+                        },
+                        onFailure = { err ->
+                            _state.update {
+                                it.copy(
+                                    videoSwitching = false,
+                                    error = err.localizedMessage ?: "Failed to load video stream",
+                                )
+                            }
+                        },
+                    )
+                }
             }
         } else {
             val targetSongId: String
@@ -543,36 +733,50 @@ class PlayerController(
             _state.update { it.copy(videoSwitching = true, error = null) }
 
             switchJob = scope.launch {
-                val res = resolveCachedOrFetch(targetSongId)
-                if (generation != playGeneration) return@launch
-                res.fold(
-                    onSuccess = { stream ->
-                        StreamHeaders.put(stream.url, stream.userAgent)
-                        val item = buildAudioMediaItem(targetSongId, track, stream)
-                        val durMs = if (stream.durationMs > 0uL) stream.durationMs.toLong() else cur.durationMs
-                        _state.update {
-                            it.copy(
-                                sourceMode = MediaSourceMode.Song,
-                                activeMediaId = targetSongId,
-                                durationMs = durMs,
-                                videoSwitching = false,
-                                error = null,
-                            )
+                transitionWakeLock.withLock {
+                    val mc = existingMc ?: awaitController()
+                    if (mc == null) {
+                        if (generation == playGeneration) {
+                            _state.update { it.copy(videoSwitching = false, error = "Audio service not ready") }
                         }
-                        _positionMs.value = startPosMs
-                        mc.setMediaItem(item, startPosMs)
-                        mc.prepare()
-                        if (wasPlaying) mc.play()
-                    },
-                    onFailure = { err ->
-                        _state.update {
-                            it.copy(
-                                videoSwitching = false,
-                                error = err.localizedMessage ?: "Failed to load song stream",
-                            )
-                        }
-                    },
-                )
+                        return@withLock
+                    }
+                    val res = resolveCachedOrFetch(targetSongId)
+                    if (generation != playGeneration) return@withLock
+                    res.fold(
+                        onSuccess = { stream ->
+                            StreamHeaders.put(stream.url, stream.userAgent)
+                            val item = buildAudioMediaItem(targetSongId, track, stream)
+                            val durMs = if (stream.durationMs > 0uL) stream.durationMs.toLong() else cur.durationMs
+                            _state.update {
+                                it.copy(
+                                    sourceMode = MediaSourceMode.Song,
+                                    activeMediaId = targetSongId,
+                                    durationMs = durMs,
+                                    videoSwitching = false,
+                                    error = null,
+                                )
+                            }
+                            _positionMs.value = startPosMs
+                            prefetchJob?.cancel()
+                            queuedNextIndex = null
+                            queuedNextVideoStream = null
+                            mc.setMediaItem(item, startPosMs)
+                            syncPlayerRepeatMode(mc, _state.value.repeatMode)
+                            mc.prepare()
+                            if (wasPlaying) mc.play()
+                            scheduleNextTrackPrequeue(generation)
+                        },
+                        onFailure = { err ->
+                            _state.update {
+                                it.copy(
+                                    videoSwitching = false,
+                                    error = err.localizedMessage ?: "Failed to load song stream",
+                                )
+                            }
+                        },
+                    )
+                }
             }
         }
     }
@@ -593,7 +797,10 @@ class PlayerController(
         playJob?.cancel()
         switchJob?.cancel()
         radioJob?.cancel()
+        prefetchJob?.cancel()
         artLyricsJob?.cancel()
+        queuedNextIndex = null
+        queuedNextVideoStream = null
         lastPreviousPressAtMs = 0L
 
         val initialMode = decideInitialSourceMode(track.hasVideo, _state.value.preferredSourceMode)
@@ -620,6 +827,66 @@ class PlayerController(
         currentVideoIsHls = false
         currentHlsHeights = emptySet()
 
+        launchArtAndLyrics(generation, track)
+
+        playJob = scope.launch {
+            transitionWakeLock.withLock {
+                val mc = awaitController()
+                if (mc == null) {
+                    if (generation == playGeneration) {
+                        _state.update { it.copy(isBuffering = false, error = "Audio service not ready") }
+                    }
+                    return@withLock
+                }
+
+                if (initialMode == MediaSourceMode.Video) {
+                    val videoResult = resolveVideoCachedOrFetch(track.id, effectiveCapHeight())
+                    if (generation != playGeneration) return@withLock
+                    if (videoResult.isSuccess) {
+                        val stream = videoResult.getOrThrow()
+                        startResolvedVideo(mc, track.id, track, stream, startPosMs = 0L, playNow = true)
+                        scheduleNextTrackPrequeue(generation)
+                        return@withLock
+                    }
+                    // Fallback to audio-only if video stream resolution failed
+                    if (generation == playGeneration) {
+                        _state.update { it.copy(sourceMode = MediaSourceMode.Song) }
+                    }
+                }
+
+                val streamResult = resolveCachedOrFetch(track.id)
+                if (generation != playGeneration) return@withLock
+
+                streamResult.fold(
+                    onSuccess = { stream ->
+                        StreamHeaders.put(stream.url, stream.userAgent)
+                        val item = buildAudioMediaItem(track.id, track, stream)
+                        val durMs = if (stream.durationMs > 0uL) stream.durationMs.toLong()
+                        else (track.durationSecs ?: 0u).toLong() * 1000L
+                        _state.update { it.copy(durationMs = durMs) }
+
+                        mc.setMediaItem(item)
+                        syncPlayerRepeatMode(mc, _state.value.repeatMode)
+                        mc.prepare()
+                        mc.play()
+                        scheduleNextTrackPrequeue(generation)
+                    },
+                    onFailure = { err ->
+                        _state.update {
+                            it.copy(
+                                isBuffering = false,
+                                isPlaying = false,
+                                error = err.localizedMessage ?: "Failed to resolve audio stream",
+                            )
+                        }
+                    },
+                )
+            }
+        }
+    }
+
+    private fun launchArtAndLyrics(generation: Long, track: FfiTrack) {
+        artLyricsJob?.cancel()
         artLyricsJob = scope.launch {
             launch {
                 val thumb = track.thumbUrl
@@ -660,61 +927,91 @@ class PlayerController(
                 }
             }
         }
+    }
 
-        playJob = scope.launch {
-            val mc = controller
-            if (mc == null) {
-                _state.update { it.copy(isBuffering = false, error = "Audio service not ready") }
-                return@launch
-            }
-
-            if (initialMode == MediaSourceMode.Video) {
-                val videoResult = resolveVideoCachedOrFetch(track.id, effectiveCapHeight())
-                if (generation != playGeneration) return@launch
-                if (videoResult.isSuccess) {
-                    val stream = videoResult.getOrThrow()
-                    startResolvedVideo(mc, track.id, track, stream, startPosMs = 0L, playNow = true)
-                    prefetchNext(index)
-                    return@launch
-                }
-                // Fallback to audio-only if video stream resolution failed
-                if (generation == playGeneration) {
-                    _state.update { it.copy(sourceMode = MediaSourceMode.Song) }
-                }
-            }
-
-            val streamResult = resolveCachedOrFetch(track.id)
-            if (generation != playGeneration) return@launch
-
-            streamResult.fold(
-                onSuccess = { stream ->
-                    StreamHeaders.put(stream.url, stream.userAgent)
-                    val item = buildAudioMediaItem(track.id, track, stream)
-                    val durMs = if (stream.durationMs > 0uL) stream.durationMs.toLong()
-                    else (track.durationSecs ?: 0u).toLong() * 1000L
-                    _state.update { it.copy(durationMs = durMs) }
-
-                    mc.setMediaItem(item)
-                    mc.prepare()
-                    mc.play()
-                    prefetchNext(index)
-                },
-                onFailure = { err ->
-                    _state.update {
-                        it.copy(
-                            isBuffering = false,
-                            isPlaying = false,
-                            error = err.localizedMessage ?: "Failed to resolve audio stream",
-                        )
-                    }
-                },
-            )
+    private fun trimTrailingMediaItems(mc: MediaController) {
+        val keepUntil = (mc.currentMediaItemIndex + 1).coerceAtLeast(1)
+        while (mc.mediaItemCount > keepUntil) {
+            mc.removeMediaItem(mc.mediaItemCount - 1)
         }
     }
 
-    private fun CoroutineScope.prefetchNext(index: Int) {
-        val nextTrack = _state.value.queue.getOrNull(index + 1) ?: return
-        launch { resolveCachedOrFetch(nextTrack.id) }
+    private fun refreshPrequeuedNextTrack() {
+        if (_state.value.currentTrack == null) return
+        if (playJob?.isActive == true) return
+        scheduleNextTrackPrequeue(playGeneration)
+    }
+
+    private fun scheduleNextTrackPrequeue(generation: Long) {
+        prefetchJob?.cancel()
+        queuedNextIndex = null
+        queuedNextVideoStream = null
+        controller?.takeIf { it.isConnected }?.let(::trimTrailingMediaItems)
+
+        val snapshot = _state.value
+        val currentTrack = snapshot.currentTrack ?: return
+        if (snapshot.repeatMode == RepeatMode.One) return
+
+        prefetchJob = scope.launch {
+            val targetIdx: Int = if (snapshot.shuffle && snapshot.queue.size > 1) {
+                snapshot.queue.indices.filter { it != snapshot.currentIndex }.random()
+            } else {
+                val sequentialIdx = decideNextPrequeueIndex(
+                    queueSize = snapshot.queue.size,
+                    currentIndex = snapshot.currentIndex,
+                    repeatMode = snapshot.repeatMode,
+                )
+                if (sequentialIdx != null) {
+                    sequentialIdx
+                } else {
+                    val radio = repository.fetchRadio(currentTrack.id).getOrNull().orEmpty()
+                    if (generation != playGeneration) return@launch
+                    val latest = _state.value
+                    val filtered = radio.filter { r -> latest.queue.none { q -> q.id == r.id } }
+                    if (filtered.isEmpty()) return@launch
+                    val appendedIdx = latest.queue.size
+                    _state.update { it.copy(queue = latest.queue + filtered) }
+                    appendedIdx
+                }
+            }
+
+            val nextTrack = _state.value.queue.getOrNull(targetIdx) ?: return@launch
+            val desiredMode = decideInitialSourceMode(nextTrack.hasVideo, _state.value.preferredSourceMode)
+
+            var actualMode = MediaSourceMode.Song
+            var resolvedVideoStream: FfiResolvedVideoStream? = null
+            val nextItem: MediaItem = if (desiredMode == MediaSourceMode.Video) {
+                val videoResult = resolveVideoCachedOrFetch(nextTrack.id, effectiveCapHeight())
+                if (generation != playGeneration) return@launch
+                if (videoResult.isSuccess) {
+                    val stream = videoResult.getOrThrow()
+                    registerVideoHeaders(stream)
+                    actualMode = MediaSourceMode.Video
+                    resolvedVideoStream = stream
+                    buildVideoMediaItem(nextTrack.id, nextTrack, stream)
+                } else {
+                    val audioStream = resolveCachedOrFetch(nextTrack.id).getOrNull() ?: return@launch
+                    if (generation != playGeneration) return@launch
+                    StreamHeaders.put(audioStream.url, audioStream.userAgent)
+                    buildAudioMediaItem(nextTrack.id, nextTrack, audioStream)
+                }
+            } else {
+                val audioStream = resolveCachedOrFetch(nextTrack.id).getOrNull() ?: return@launch
+                if (generation != playGeneration) return@launch
+                StreamHeaders.put(audioStream.url, audioStream.userAgent)
+                buildAudioMediaItem(nextTrack.id, nextTrack, audioStream)
+            }
+
+            val mc = controller?.takeIf { it.isConnected } ?: return@launch
+            if (generation != playGeneration || mc.mediaItemCount == 0) return@launch
+            if (_state.value.queue.getOrNull(targetIdx)?.id != nextTrack.id) return@launch
+
+            trimTrailingMediaItems(mc)
+            queuedNextIndex = targetIdx
+            queuedNextSourceMode = actualMode
+            queuedNextVideoStream = resolvedVideoStream
+            mc.addMediaItem(nextItem)
+        }
     }
 
     private fun buildAudioMediaItem(mediaId: String, track: FfiTrack, stream: FfiResolvedStream): MediaItem =
@@ -798,11 +1095,15 @@ class PlayerController(
             )
         }
         _positionMs.value = startPosMs
+        prefetchJob?.cancel()
+        queuedNextIndex = null
+        queuedNextVideoStream = null
         if (startPosMs > 0L) {
             mc.setMediaItem(item, startPosMs)
         } else {
             mc.setMediaItem(item)
         }
+        syncPlayerRepeatMode(mc, _state.value.repeatMode)
         mc.prepare()
         if (playNow) mc.play()
     }
@@ -839,7 +1140,7 @@ class PlayerController(
 
     private fun syncTicker(playing: Boolean) {
         tickerJob?.cancel()
-        if (!playing) return
+        if (!playing || !uiObservingPosition) return
         tickerJob = scope.launch {
             while (isActive) {
                 val mc = controller
@@ -863,12 +1164,43 @@ class PlayerController(
         playJob?.cancel()
         switchJob?.cancel()
         radioJob?.cancel()
+        prefetchJob?.cancel()
         tickerJob?.cancel()
         artLyricsJob?.cancel()
+        queuedNextIndex = null
+        queuedNextVideoStream = null
+        transitionWakeLock.releaseAll()
         controller?.removeListener(playerListener)
         controller?.release()
         controller = null
+        controllerFuture?.let { MediaController.releaseFuture(it) }
+        controllerFuture = null
+        controllerDeferred?.cancel()
+        controllerDeferred = null
     }
+
+    companion object {
+        @Volatile
+        private var instance: PlayerController? = null
+
+        fun get(context: Context): PlayerController =
+            instance ?: synchronized(this) {
+                val appCtx = context.applicationContext
+                instance ?: PlayerController(appCtx, YtmRepository.get(appCtx)).also { instance = it }
+            }
+    }
+}
+
+internal fun decideNextPrequeueIndex(
+    queueSize: Int,
+    currentIndex: Int,
+    repeatMode: RepeatMode,
+): Int? = when {
+    queueSize <= 0 || currentIndex !in 0 until queueSize -> null
+    repeatMode == RepeatMode.One -> null
+    currentIndex + 1 < queueSize -> currentIndex + 1
+    repeatMode == RepeatMode.All -> 0
+    else -> null
 }
 
 internal enum class SkipPreviousAction {

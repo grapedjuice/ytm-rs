@@ -3922,11 +3922,15 @@ mod tests {
             in_ms: 0,
             duration_ms: 1_000,
             b_start_speed: 1.04,
-            tempo_ramp_delay_ms: 800,
+            tempo_ramp_delay_ms: 1_000,
             tempo_ramp_ms: 400,
             bass_handoff_pos: 0.5,
-            a_hpf_hz_end: 360.0,
-            b_lpf_hz_start: 3200.0,
+            a_hpf_hz_end: 780.0,
+            b_lpf_hz_start: 920.0,
+            a_hold_frac: 0.45,
+            b_rise_frac: 0.25,
+            vocal_duck_a: 0.2,
+            harm_match: 0.9,
             beat_matched: true,
         };
         let trim = Arc::new(AtomicU32::new(plan.b_start_speed.to_bits()));

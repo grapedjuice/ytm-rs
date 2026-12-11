@@ -110,7 +110,14 @@ impl AutomixEngine {
             analysis_b.bpm,
             analysis_b.beat_confidence,
             t0.elapsed(),
-            plan.as_ref().map(|p| (p.out_ms, p.in_ms, p.duration_ms, p.b_start_speed))
+            plan.as_ref().map(|p| (
+                p.out_ms,
+                p.in_ms,
+                p.duration_ms,
+                p.b_start_speed,
+                p.harm_match,
+                p.vocal_duck_a
+            ))
         );
         plan
     }

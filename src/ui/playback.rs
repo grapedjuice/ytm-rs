@@ -674,6 +674,7 @@ impl App {
         self.queue.started();
         self.clear_staged();
         self.clear_automix();
+        self.art_transition = None;
         self.resume_at = None;
         self.resume_counts = false;
         self.ended = false;
@@ -909,10 +910,53 @@ impl App {
     /// Clear any pending Automix plan, schedule, or pre-staged track.
     pub(super) fn clear_automix(&mut self) {
         self.automix_plan_requested = None;
+        self.automix_plan = None;
+        self.art_transition = None;
         if self.automix_staged.take().is_some() {
             self.audio.status.automix_staged_gen.store(0, Ordering::Release);
         }
         self.audio.send(AudioCmd::ClearAutomix);
+    }
+
+    /// Active calculated Automix transition plan for the currently playing track.
+    pub(super) fn automix_window(&self) -> Option<&crate::audio::automix::planner::MixPlan> {
+        self.automix_active()
+            .then_some(&self.automix_plan)
+            .and_then(|slot| slot.as_ref())
+            .filter(|(g, _)| *g == self.generation)
+            .map(|(_, plan)| plan)
+    }
+
+    /// Frame-by-frame artwork dissolve progress (`0.0..1.0`) synchronized with the live audio clock.
+    pub(super) fn art_transition_progress(&self) -> Option<f32> {
+        if !self.automix_art_transition {
+            return None;
+        }
+        let tr = self.art_transition.as_ref()?;
+        if tr.generation != self.generation || self.current_id() != Some(tr.to_id.as_str()) {
+            return None;
+        }
+        let pos_ms = self.audio.status.position_smooth().as_secs_f64() * 1000.0;
+        art_dissolve_alpha(pos_ms, tr.in_ms, tr.duration_ms)
+    }
+
+    /// Pre-fetch and decode the upcoming track's cover into the texture cache ahead of a transition.
+    pub(super) fn prepare_automix_art(&self, ctx: &egui::Context) {
+        if !self.automix_art_transition || !self.automix_active() {
+            return;
+        }
+        let thumbs = self
+            .automix_staged
+            .as_ref()
+            .map(|s| s.track.thumbs.as_slice())
+            .or_else(|| {
+                self.automix_window()
+                    .and_then(|_| self.gapless_next(self.repeats_one()))
+                    .map(|t| t.thumbs.as_slice())
+            });
+        if let Some(thumbs) = thumbs.filter(|t| !t.is_empty()) {
+            super::widgets::warm_cover(ctx, thumbs);
+        }
     }
 
     /// Keep local Automix planning and staging synchronized with queue/playback state.
@@ -1000,7 +1044,10 @@ impl App {
             return;
         }
         if let Some(plan) = plan {
+            self.automix_plan = Some((gen_a, plan.clone()));
             self.audio.send(AudioCmd::ScheduleAutomix { generation: gen_a, plan });
+        } else {
+            self.automix_plan = None;
         }
     }
 
@@ -1040,6 +1087,7 @@ impl App {
 
     /// Stop an already-started gapless track that has no queue slot to advance into.
     fn stop_untracked_gapless(&mut self) {
+        self.art_transition = None;
         self.generation = self.alloc_generation();
         self.audio.status.wanted_gen.store(self.generation, Ordering::Relaxed);
         self.audio.send(AudioCmd::Stop);
@@ -1061,9 +1109,30 @@ impl App {
 
     /// The pre-staged Automix track `generation` transitioned seamlessly at `in_ms`.
     pub(super) fn on_automix_advanced(&mut self, generation: u64, in_ms: u64) {
+        let from_thumbs = self.current().map(|t| t.thumbs.clone()).unwrap_or_default();
+        let duration_ms = self
+            .automix_plan
+            .as_ref()
+            .filter(|(g, _)| *g == self.generation)
+            .map_or(0, |(_, p)| p.duration_ms);
         self.automix_plan_requested = None;
+        self.automix_plan = None;
         let staged = self.automix_staged.take().filter(|s| s.generation == generation);
         self.finish_staged_advance(staged, generation, in_ms, true);
+        if self.automix_art_transition
+            && !from_thumbs.is_empty()
+            && duration_ms > 0
+            && self.generation == generation
+            && let Some(to_id) = self.current_id().map(str::to_owned)
+        {
+            self.art_transition = Some(super::ArtTransition {
+                from_thumbs,
+                to_id,
+                generation,
+                in_ms,
+                duration_ms,
+            });
+        }
     }
 
     fn finish_staged_advance(&mut self, staged: Option<StagedNext>, generation: u64, in_ms: u64, is_automix: bool) {
@@ -1396,11 +1465,24 @@ fn automix_ready_to_plan(
     pos_ms >= gate_ms
 }
 
+/// Synchronize artwork dissolve alpha (`0.0..1.0`) with the live audio playback clock.
+/// Returns `None` once the timed reveal finishes (`raw >= 1.0`) or if `duration_ms == 0`.
+pub(super) fn art_dissolve_alpha(pos_ms: f64, in_ms: u64, duration_ms: u32) -> Option<f32> {
+    if duration_ms == 0 {
+        return None;
+    }
+    let raw = ((pos_ms - in_ms as f64) / f64::from(duration_ms)).clamp(0.0, 1.0) as f32;
+    if raw >= 1.0 {
+        return None;
+    }
+    Some(raw * raw * (3.0 - 2.0 * raw))
+}
+
 #[cfg(test)]
 mod tests {
     use super::{
-        as_song_version, automix_ready_to_plan, has_song_version, has_stand_in,
-        shows_video_switch, video_on,
+        art_dissolve_alpha, as_song_version, automix_ready_to_plan, has_song_version,
+        has_stand_in, shows_video_switch, video_on,
     };
 
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video
@@ -1492,5 +1574,17 @@ mod tests {
         // Song context waits until ~80s before the end (120s on a 200s track).
         assert!(!automix_ready_to_plan(MixMode::SongContext, 90_000, dur));
         assert!(automix_ready_to_plan(MixMode::SongContext, 122_000, dur));
+    }
+
+    #[test]
+    fn art_dissolve_alpha_tracks_audio_clock() {
+        assert_eq!(art_dissolve_alpha(10_000.0, 10_000, 0), None);
+        assert_eq!(art_dissolve_alpha(9_000.0, 10_000, 8_000), Some(0.0));
+        let mid = art_dissolve_alpha(14_000.0, 10_000, 8_000).unwrap();
+        assert!((mid - 0.5).abs() < 1e-6);
+        let q = art_dissolve_alpha(12_000.0, 10_000, 8_000).unwrap();
+        assert!(q > 0.0 && q < 0.5);
+        assert_eq!(art_dissolve_alpha(18_000.0, 10_000, 8_000), None);
+        assert_eq!(art_dissolve_alpha(20_000.0, 10_000, 8_000), None);
     }
 }

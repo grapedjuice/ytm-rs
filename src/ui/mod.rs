@@ -671,8 +671,12 @@ pub struct App {
     staged: Option<StagedNext>,
     /// Next song pre-staged for an upcoming Automix transition.
     automix_staged: Option<StagedNext>,
+    /// Active audio-clock-synchronized album artwork dissolve during an Automix transition.
+    art_transition: Option<ArtTransition>,
     /// `(generation, id_a, next_id, mix_mode)` already sent to `Req::PlanAutomix` to avoid re-asking every frame.
     automix_plan_requested: Option<(u64, String, String, crate::audio::automix::models::MixMode)>,
+    /// Calculated Automix transition plan for `generation`, shown on playback sliders.
+    automix_plan: Option<(u64, crate::audio::automix::planner::MixPlan)>,
     buffering: bool,
     /// Unplayable songs skipped in a row; a run of them stops playback instead of
     /// racing through the queue.
@@ -832,6 +836,8 @@ pub struct App {
     automix_pipeline: crate::audio::automix::models::PipelineMode,
     automix_threads: u32,
     automix_hw_accel: bool,
+    /// Frame-by-frame artwork dissolve synchronized with the audio clock during Automix.
+    automix_art_transition: bool,
     automix_model_state: crate::audio::automix::models::ModelState,
     automix_hw_state: crate::audio::automix::models::HwRuntimeState,
     /// The equalizer: whether it's on, its bands (dB) and whether it keeps clear of clipping.
@@ -1243,7 +1249,9 @@ impl App {
             gen_counter: 0,
             staged: None,
             automix_staged: None,
+            art_transition: None,
             automix_plan_requested: None,
+            automix_plan: None,
             buffering: false,
             skip_streak: 0,
             recoveries: 0,
@@ -1398,6 +1406,7 @@ impl App {
                 .unwrap_or(0)
                 .min(crate::audio::automix::models::max_threads()),
             automix_hw_accel: get("automix_hw_accel").is_some_and(|v| v == "1"),
+            automix_art_transition: get("automix_art_transition").is_none_or(|v| v == "1"),
             automix_model_state: crate::audio::automix::models::ModelState::Missing,
             automix_hw_state: crate::audio::automix::models::HwRuntimeState::Missing,
             crossfade_secs: get("crossfade_secs").and_then(|v| v.parse().ok()).unwrap_or(5).clamp(1, CROSSFADE_MAX),
@@ -2025,6 +2034,12 @@ impl eframe::App for App {
         self.sync_sleep();
         self.sync_staged();
         self.sync_automix();
+        self.prepare_automix_art(ctx);
+        if self.art_transition_progress().is_some() {
+            ctx.request_repaint();
+        } else if self.art_transition.is_some() {
+            self.art_transition = None;
+        }
         // A sorted playlist that loads again in a while, for its new order.
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
@@ -2753,6 +2768,7 @@ impl eframe::App for App {
         storage.set_string("automix_pipeline", self.automix_pipeline.key().to_owned());
         storage.set_string("automix_threads", self.automix_threads.to_string());
         storage.set_string("automix_hw_accel", b(self.automix_hw_accel));
+        storage.set_string("automix_art_transition", b(self.automix_art_transition));
         storage.set_string("eq", b(self.eq_on));
         storage.set_string("eq_gains", self.eq_gains.map(|g| g.to_string()).join(","));
         storage.set_string("eq_no_clip", b(self.eq_no_clip));
@@ -2955,6 +2971,16 @@ struct StagedNext {
     want_song: bool,
     track: Track,
     song: Option<Track>,
+}
+
+/// Active frame-by-frame artwork dissolve synchronized with the audio playback clock.
+#[derive(Clone, Debug)]
+pub(super) struct ArtTransition {
+    pub(super) from_thumbs: Vec<crate::model::Thumb>,
+    pub(super) to_id: String,
+    pub(super) generation: u64,
+    pub(super) in_ms: u64,
+    pub(super) duration_ms: u32,
 }
 
 /// A restored window size can exceed the monitor (e.g. saved after maximizing),

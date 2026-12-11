@@ -2357,6 +2357,7 @@ fn card_seek(app: &mut App, ui: &mut Ui, line: Rect, track: Option<&crate::model
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let fill = Rect::from_min_size(bar.min, vec2(bar.width() * frac, thick));
     ui.painter().rect_filled(fill, thick / 2.0, app.accent_color());
+    super::ab_loop::paint_automix(app, ui, bar, total, thick / 2.0);
     super::ab_loop::paint_loop(app, ui, bar, total, pos, thick / 2.0, theme::text());
     super::ab_loop::loop_menu(app, ui, &resp, bar, total, pos);
     if h > 0.0 {
@@ -2520,6 +2521,7 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
     ui.painter().rect_filled(line, 0.0, theme::glass(0.2));
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * frac, thick)), 0.0, app.accent_color());
+    super::ab_loop::paint_automix(app, ui, line, total, 0.0);
     super::ab_loop::paint_loop(app, ui, line, total, pos, 0.0, theme::text());
     super::ab_loop::loop_menu(app, ui, &resp, line, total, pos);
     let at = |p: Pos2| ((p.x - r.left()) / r.width()).clamp(0.0, 1.0) * total;
@@ -2527,7 +2529,13 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
         && let Some(p) = resp.hover_pos().or(resp.interact_pointer_pos())
     {
         // With the time left on, what would be left from there.
-        let txt = super::fmt_running(at(p), total, app.time_left);
+        let t = at(p);
+        let txt = super::ab_loop::with_automix_tip(
+            app,
+            t,
+            total,
+            super::fmt_running(t, total, app.time_left),
+        );
         let g = widgets::time_galley(ui, &txt, theme::semibold(11.5), Color32::WHITE);
         let half = g.size().x / 2.0 + 6.0;
         let x = p.x.clamp(r.left() + half + 2.0, r.right() - half - 2.0);

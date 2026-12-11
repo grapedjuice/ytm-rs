@@ -1890,6 +1890,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
 #[derive(Clone, Copy, PartialEq, Eq, Default)]
 pub(super) enum SettingsTab {
     Playback,
+    Automix,
     Sound,
     Equalizer,
     Lyrics,
@@ -1929,12 +1930,15 @@ mod tab_icons {
     pub const KEYBOARD: &str = "M10 8h.01M12 12h.01M14 8h.01M16 12h.01M18 8h.01M6 8h.01M7 16h10M8 12h.01M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z";
     pub const WRENCH: &str = "M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z";
     pub const INFO: &str = "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0M12 16v-4M12 8h.01";
+    pub const AUDIO_LINES: &str = "M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3";
+    pub const ALERT_TRIANGLE: &str = "M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0ZM12 9v4M12 17h.01";
 }
 
 impl SettingsTab {
     /// In the order they're listed.
-    pub(super) const ALL: [Self; 18] = [
+    pub(super) const ALL: [Self; 19] = [
         Self::Playback,
+        Self::Automix,
         Self::Sound,
         Self::Equalizer,
         Self::Lyrics,
@@ -1958,16 +1962,21 @@ impl SettingsTab {
     fn groups() -> [(&'static str, &'static [Self]); 4] {
         use SettingsTab::*;
         [
-            (tr!("settings-group-listening"), &[Playback, Sound, Equalizer, Lyrics, Videos, Content]),
+            (tr!("settings-group-listening"), &[Playback, Automix, Sound, Equalizer, Lyrics, Videos, Content]),
             (tr!("settings-group-look"), &[Themes, Appearance, Mini, AppIcon]),
             (tr!("settings-group-accounts"), &[Account, Connections, Discord]),
             (tr!("settings-group-app"), &[General, Downloads, Shortcuts, Advanced, About]),
         ]
     }
 
+    pub(super) fn is_beta(self) -> bool {
+        matches!(self, Self::Automix)
+    }
+
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::Playback => tr!("settings-playback"),
+            Self::Automix => tr!("settings-automix"),
             Self::Sound => tr!("settings-sound"),
             Self::Equalizer => tr!("settings-equalizer"),
             Self::Lyrics => tr!("settings-lyrics"),
@@ -1993,6 +2002,7 @@ impl SettingsTab {
         use TabIcon::{Glyph, Path};
         match self {
             Self::Playback => Glyph(icon::PLAY),
+            Self::Automix => Path(tab_icons::AUDIO_LINES),
             Self::Sound => Glyph(icon::VOLUME_2),
             Self::Equalizer => Path(tab_icons::SLIDERS),
             Self::Lyrics => Glyph(icon::MIC_VOCAL),
@@ -2201,11 +2211,19 @@ fn settings_header(app: &mut App, ui: &mut Ui, rect: Rect, narrow: bool) {
         widgets::icon_at(&row, pos2(row.cursor().left() + 11.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, theme::text_faint());
         row.add_space(22.0);
         row.label(RichText::new(page).font(theme::semibold(14.5)).color(theme::text()));
+        if !filtering() && app.settings_tab.is_beta() {
+            row.add_space(8.0);
+            paint_beta_badge(&mut row, app.accent_color());
+        }
     } else if app.settings_page && !filtering() {
         if widgets::icon_button(&mut row, icon::CHEVRON_LEFT, 18.0, crate::tr!("nav-back"), false).clicked() {
             app.settings_page = false;
         }
         row.label(RichText::new(page).font(theme::bold(17.0)).color(theme::text()));
+        if app.settings_tab.is_beta() {
+            row.add_space(8.0);
+            paint_beta_badge(&mut row, app.accent_color());
+        }
     } else {
         row.add_space(6.0);
         row.label(RichText::new(tr!("settings-title")).font(theme::bold(19.0)).color(theme::text()));
@@ -2361,6 +2379,7 @@ fn settings_tab(app: &mut App, ui: &mut Ui, tab: SettingsTab) {
             settings_playback(app, ui);
             settings_tempo(app, ui);
         }
+        SettingsTab::Automix => settings_automix(app, ui),
         SettingsTab::Sound => settings_sound(app, ui),
         SettingsTab::Equalizer => settings_equalizer(app, ui),
         SettingsTab::Lyrics => settings_lyrics(app, ui),
@@ -2433,8 +2452,9 @@ fn settings_nav(app: &mut App, ui: &mut Ui, chevrons: bool) {
 fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool, accent: Color32) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if chevron { 44.0 } else { 32.0 }), Sense::click());
     let resp = named(resp, tab.label()).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let badge_w = if tab.is_beta() { 42.0 } else { 0.0 };
     // Too long for the column, it ends in "…", in full on hover.
-    let room = rect.width() - 40.0 - if chevron { 32.0 } else { 10.0 };
+    let room = rect.width() - 40.0 - badge_w - if chevron { 32.0 } else { 10.0 };
     let text = widgets::galley_based(ui, tab.label(), theme::semibold(13.5), Color32::PLACEHOLDER, room, widgets::ui_base());
     let resp = if widgets::is_elided(&text, tab.label()) { resp.on_hover_text(tab.label()) } else { resp };
     let h = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.12);
@@ -2444,7 +2464,15 @@ fn settings_nav_row(ui: &mut Ui, tab: SettingsTab, selected: bool, chevron: bool
     }
     let color = theme::lerp_color(theme::text_dim(), theme::text(), h.max(s));
     tab.paint_icon(ui, pos2(rect.left() + 20.0, rect.center().y), 16.0, theme::lerp_color(color, accent, s));
-    ui.painter().galley(pos2(rect.left() + 40.0, rect.center().y - text.size().y / 2.0), text, color);
+    let label_pos = pos2(rect.left() + 40.0, rect.center().y - text.size().y / 2.0);
+    ui.painter().galley(label_pos, text.clone(), color);
+    if tab.is_beta() {
+        let bx = (label_pos.x + text.size().x + 6.0).min(rect.right() - badge_w - if chevron { 24.0 } else { 4.0 });
+        let tag_r = Rect::from_center_size(pos2(bx + 17.0, rect.center().y), vec2(34.0, 16.0));
+        ui.painter().rect_filled(tag_r, 4.0, theme::with_alpha(accent, 0.22));
+        ui.painter().rect_stroke(tag_r, 4.0, egui::Stroke::new(1.0, theme::with_alpha(accent, 0.45)), egui::StrokeKind::Inside);
+        ui.painter().text(tag_r.center(), Align2::CENTER_CENTER, tr!("settings-automix-beta"), theme::semibold(9.5), accent);
+    }
     if chevron {
         widgets::icon_at(ui, pos2(rect.right() - 16.0, rect.center().y), icon::CHEVRON_RIGHT, 15.0, theme::text_faint());
     }
@@ -2686,178 +2714,6 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
-        setting_row(ui, tr!("settings-automix"), Some(tr!("settings-automix-desc")), |ui| {
-            if toggle(ui, &mut app.automix, tr!("settings-automix")).changed() {
-                app.set_automix();
-            }
-        });
-        if app.automix || !matches!(app.automix_model_state, crate::audio::automix::models::ModelState::Missing) {
-            use crate::audio::automix::models::{
-                HwRuntimeState, MixMode, ModelState, PipelineMode, TOTAL_BYTES,
-                hw_runtime_provider_name, hw_runtime_total_bytes, max_threads,
-            };
-            divider(ui);
-            let total_mb = (TOTAL_BYTES as f64 / (1024.0 * 1024.0)).round() as u64;
-            let state = app.automix_model_state.clone();
-            let desc = match &state {
-                ModelState::Missing => tr!("settings-automix-models-missing", mb = total_mb),
-                ModelState::Downloading { downloaded, total } => {
-                    let done_mb = (*downloaded as f64 / (1024.0 * 1024.0)).round() as u64;
-                    let tot_mb = ((*total).max(TOTAL_BYTES) as f64 / (1024.0 * 1024.0)).round() as u64;
-                    tr!("settings-automix-models-downloading", done = done_mb, total = tot_mb)
-                }
-                ModelState::Ready => tr!("settings-automix-models-ready", mb = total_mb),
-                ModelState::Failed(err) => tr!("settings-automix-models-failed", error = err.as_str()),
-            };
-            setting_row(ui, tr!("settings-automix-models"), Some(&desc), |ui| match &state {
-                ModelState::Missing => {
-                    if pill(ui, tr!("settings-automix-download"), Some(icon::DOWNLOAD), true).clicked() {
-                        app.backend.request(crate::backend::Req::AutomixModelsDownload);
-                    }
-                }
-                ModelState::Downloading { .. } => {
-                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.spacing_mut().item_spacing.x = 8.0;
-                        widgets::loader(ui);
-                        if pill(ui, tr!("settings-automix-cancel"), Some(icon::X), false).clicked() {
-                            app.backend.request(crate::backend::Req::AutomixModelsCancel);
-                        }
-                    });
-                }
-                ModelState::Ready => {
-                    if pill(ui, tr!("settings-automix-remove"), Some(icon::TRASH_2), false).clicked() {
-                        app.backend.request(crate::backend::Req::AutomixModelsDelete);
-                    }
-                }
-                ModelState::Failed(_) => {
-                    if pill(ui, tr!("settings-automix-retry"), Some(icon::DOWNLOAD), true).clicked() {
-                        app.backend.request(crate::backend::Req::AutomixModelsDownload);
-                    }
-                }
-            });
-
-            if app.automix {
-                divider(ui);
-                let mix_title = tr!("settings-automix-mix-mode");
-                setting_row(ui, mix_title, Some(tr!("settings-automix-mix-mode-desc")), |ui| {
-                    let label = mix_mode_label(app.automix_mode);
-                    let btn = dropdown_button(ui, label, 160.0, mix_title);
-                    widgets::menu_popup(&btn).show(|ui| {
-                        widgets::menu_body(ui, 160.0);
-                        for mode in MixMode::ALL {
-                            if option_row(ui, mix_mode_label(mode), mode == app.automix_mode).clicked() {
-                                app.automix_mode = mode;
-                                app.sync_automix_pipeline(true);
-                                ui.close();
-                            }
-                        }
-                    });
-                });
-
-                divider(ui);
-                let pipe_title = tr!("settings-automix-pipeline");
-                setting_row(ui, pipe_title, Some(tr!("settings-automix-pipeline-desc")), |ui| {
-                    let label = pipeline_mode_label(app.automix_pipeline);
-                    let btn = dropdown_button(ui, label, 160.0, pipe_title);
-                    widgets::menu_popup(&btn).show(|ui| {
-                        widgets::menu_body(ui, 160.0);
-                        for mode in PipelineMode::ALL {
-                            if option_row(ui, pipeline_mode_label(mode), mode == app.automix_pipeline).clicked() {
-                                app.automix_pipeline = mode;
-                                app.sync_automix_pipeline(false);
-                                ui.close();
-                            }
-                        }
-                    });
-                });
-
-                divider(ui);
-                let threads_title = tr!("settings-automix-threads");
-                let cap_threads = max_threads();
-                let auto_threads = app.automix_pipeline.default_threads(cap_threads);
-                let cur_threads_label = if app.automix_threads == 0 {
-                    tr!("settings-automix-threads-auto", count = auto_threads)
-                } else {
-                    tr!("settings-automix-threads-count", count = app.automix_threads)
-                };
-                setting_row(ui, threads_title, Some(tr!("settings-automix-threads-desc")), |ui| {
-                    let btn = dropdown_button(ui, &cur_threads_label, 160.0, threads_title);
-                    widgets::menu_popup(&btn).show(|ui| {
-                        widgets::menu_body(ui, 160.0);
-                        egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
-                            let auto_text = tr!("settings-automix-threads-auto", count = auto_threads);
-                            if option_row(ui, &auto_text, app.automix_threads == 0).clicked() {
-                                app.automix_threads = 0;
-                                app.sync_automix_pipeline(false);
-                                ui.close();
-                            }
-                            for n in 1..=cap_threads {
-                                let label = tr!("settings-automix-threads-count", count = n);
-                                if option_row(ui, &label, app.automix_threads == n).clicked() {
-                                    app.automix_threads = n;
-                                    app.sync_automix_pipeline(false);
-                                    ui.close();
-                                }
-                            }
-                        });
-                    });
-                });
-
-                divider(ui);
-                setting_row(ui, tr!("settings-automix-hw"), Some(tr!("settings-automix-hw-desc")), |ui| {
-                    if toggle(ui, &mut app.automix_hw_accel, tr!("settings-automix-hw")).changed() {
-                        app.sync_automix_pipeline(false);
-                    }
-                });
-
-                if app.automix_hw_accel || !matches!(app.automix_hw_state, HwRuntimeState::Missing | HwRuntimeState::Unsupported) {
-                    divider(ui);
-                    let rt_total = hw_runtime_total_bytes();
-                    let rt_mb = (rt_total as f64 / (1024.0 * 1024.0)).round() as u64;
-                    let provider = hw_runtime_provider_name();
-                    let hw_state = app.automix_hw_state.clone();
-                    let rt_desc = match &hw_state {
-                        HwRuntimeState::Missing => tr!("settings-automix-runtime-missing", provider = provider, mb = rt_mb),
-                        HwRuntimeState::Downloading { downloaded, total } => {
-                            let done_mb = (*downloaded as f64 / (1024.0 * 1024.0)).round() as u64;
-                            let tot_mb = ((*total).max(rt_total) as f64 / (1024.0 * 1024.0)).round() as u64;
-                            tr!("settings-automix-runtime-downloading", done = done_mb, total = tot_mb)
-                        }
-                        HwRuntimeState::Ready => tr!("settings-automix-runtime-ready", provider = provider, mb = rt_mb),
-                        HwRuntimeState::Failed(err) => tr!("settings-automix-runtime-failed", error = err.as_str()),
-                        HwRuntimeState::Unsupported => tr!("settings-automix-runtime-unsupported").to_owned(),
-                    };
-                    setting_row(ui, tr!("settings-automix-runtime"), Some(&rt_desc), |ui| match &hw_state {
-                        HwRuntimeState::Missing => {
-                            if pill(ui, tr!("settings-automix-runtime-download"), Some(icon::DOWNLOAD), true).clicked() {
-                                app.backend.request(crate::backend::Req::AutomixRuntimeDownload);
-                            }
-                        }
-                        HwRuntimeState::Downloading { .. } => {
-                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                widgets::loader(ui);
-                                if pill(ui, tr!("settings-automix-cancel"), Some(icon::X), false).clicked() {
-                                    app.backend.request(crate::backend::Req::AutomixRuntimeCancel);
-                                }
-                            });
-                        }
-                        HwRuntimeState::Ready => {
-                            if pill(ui, tr!("settings-automix-runtime-remove"), Some(icon::TRASH_2), false).clicked() {
-                                app.backend.request(crate::backend::Req::AutomixRuntimeDelete);
-                            }
-                        }
-                        HwRuntimeState::Failed(_) => {
-                            if pill(ui, tr!("settings-automix-retry"), Some(icon::DOWNLOAD), true).clicked() {
-                                app.backend.request(crate::backend::Req::AutomixRuntimeDownload);
-                            }
-                        }
-                        HwRuntimeState::Unsupported => {}
-                    });
-                }
-            }
-        }
-        divider(ui);
         setting_row(ui, tr!("settings-skip-silence"), Some(tr!("settings-skip-silence-desc")), |ui| {
             if toggle(ui, &mut app.skip_silence, tr!("settings-skip-silence")).changed() {
                 app.audio.set_skip_silence(app.skip_silence);
@@ -2868,6 +2724,268 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));
         });
     });
+}
+
+fn paint_beta_badge(ui: &mut Ui, accent: Color32) {
+    let text = tr!("settings-automix-beta");
+    let font = theme::semibold(10.0);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, accent);
+    let pad = vec2(6.0, 2.0);
+    let (rect, _) = ui.allocate_exact_size(galley.size() + pad * 2.0, Sense::hover());
+    ui.painter().rect_filled(rect, 4.0, theme::with_alpha(accent, 0.18));
+    ui.painter().rect_stroke(
+        rect,
+        4.0,
+        egui::Stroke::new(1.0, theme::with_alpha(accent, 0.42)),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().galley(rect.min + pad, galley, accent);
+}
+
+fn automix_warning_banner(ui: &mut Ui) {
+    let cpu_title = tr!("settings-automix-cpu-warning-title");
+    let cpu_desc = tr!("settings-automix-cpu-warning");
+    let gpu_title = tr!("settings-automix-gpu-warning-title");
+    let gpu_desc = tr!("settings-automix-gpu-warning");
+    if !filter_show(ui, &format!("{cpu_title} {cpu_desc} {gpu_title} {gpu_desc}")) {
+        return;
+    }
+    let warn_color = if theme::light() {
+        Color32::from_rgb(176, 102, 0)
+    } else {
+        Color32::from_rgb(245, 180, 66)
+    };
+    let bg = theme::with_alpha(warn_color, if theme::light() { 0.08 } else { 0.10 });
+    let stroke = egui::Stroke::new(1.0, theme::with_alpha(warn_color, 0.35));
+
+    if !filtering() {
+        ui.add_space(16.0);
+    }
+    egui::Frame::new()
+        .fill(bg)
+        .stroke(stroke)
+        .corner_radius(theme::corner(12.0))
+        .inner_margin(egui::Margin::symmetric(18, 14))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            let base = widgets::ui_base();
+            for (i, (title, body)) in [(cpu_title, cpu_desc), (gpu_title, gpu_desc)]
+                .into_iter()
+                .enumerate()
+            {
+                if i > 0 {
+                    ui.add_space(10.0);
+                    let (line_r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+                    ui.painter().rect_filled(line_r, 0.0, theme::with_alpha(warn_color, 0.22));
+                    ui.add_space(10.0);
+                }
+                let text_w = (ui.available_width() - 28.0).max(120.0);
+                let tg = widgets::galley_based(ui, title, theme::semibold(13.5), warn_color, text_w, base);
+                let dg = widgets::galley_wrapped_based(
+                    ui,
+                    body,
+                    theme::regular(12.5),
+                    theme::text_dim(),
+                    text_w,
+                    5,
+                    base,
+                );
+                let row_h = tg.size().y + dg.size().y + 3.0;
+                let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), row_h), Sense::hover());
+                let icon_center = pos2(r.left() + 8.0, r.top() + tg.size().y / 2.0);
+                super::vector::lucide(ui, tab_icons::ALERT_TRIANGLE, icon_center, 15.0, warn_color);
+                ui.painter().galley(pos2(r.left() + 26.0, r.top()), tg.clone(), warn_color);
+                ui.painter().galley(
+                    pos2(r.left() + 26.0, r.top() + tg.size().y + 3.0),
+                    dg,
+                    theme::text_dim(),
+                );
+            }
+        });
+}
+
+/// Settings › Automix [BETA]: DJ phrase/beat matching, hardware acceleration, pipeline cores, and warnings.
+fn settings_automix(app: &mut App, ui: &mut Ui) {
+    use crate::audio::automix::models::{
+        HwRuntimeState, MixMode, ModelState, PipelineMode, TOTAL_BYTES,
+        hw_runtime_provider_name, hw_runtime_total_bytes, max_threads,
+    };
+
+    settings_section(ui, tr!("settings-automix"), None, None, |ui| {
+        setting_row(ui, tr!("settings-automix"), Some(tr!("settings-automix-desc")), |ui| {
+            if toggle(ui, &mut app.automix, tr!("settings-automix")).changed() {
+                app.set_automix();
+            }
+        });
+
+        divider(ui);
+        let total_mb = (TOTAL_BYTES as f64 / (1024.0 * 1024.0)).round() as u64;
+        let state = app.automix_model_state.clone();
+        let desc = match &state {
+            ModelState::Missing => tr!("settings-automix-models-missing", mb = total_mb),
+            ModelState::Downloading { downloaded, total } => {
+                let done_mb = (*downloaded as f64 / (1024.0 * 1024.0)).round() as u64;
+                let tot_mb = ((*total).max(TOTAL_BYTES) as f64 / (1024.0 * 1024.0)).round() as u64;
+                tr!("settings-automix-models-downloading", done = done_mb, total = tot_mb)
+            }
+            ModelState::Ready => tr!("settings-automix-models-ready", mb = total_mb),
+            ModelState::Failed(err) => tr!("settings-automix-models-failed", error = err.as_str()),
+        };
+        setting_row(ui, tr!("settings-automix-models"), Some(&desc), |ui| match &state {
+            ModelState::Missing => {
+                if pill(ui, tr!("settings-automix-download"), Some(icon::DOWNLOAD), true).clicked() {
+                    app.backend.request(crate::backend::Req::AutomixModelsDownload);
+                }
+            }
+            ModelState::Downloading { .. } => {
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 8.0;
+                    widgets::loader(ui);
+                    if pill(ui, tr!("settings-automix-cancel"), Some(icon::X), false).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixModelsCancel);
+                    }
+                });
+            }
+            ModelState::Ready => {
+                if pill(ui, tr!("settings-automix-remove"), Some(icon::TRASH_2), false).clicked() {
+                    app.backend.request(crate::backend::Req::AutomixModelsDelete);
+                }
+            }
+            ModelState::Failed(_) => {
+                if pill(ui, tr!("settings-automix-retry"), Some(icon::DOWNLOAD), true).clicked() {
+                    app.backend.request(crate::backend::Req::AutomixModelsDownload);
+                }
+            }
+        });
+
+        divider(ui);
+        let mix_title = tr!("settings-automix-mix-mode");
+        setting_row(ui, mix_title, Some(tr!("settings-automix-mix-mode-desc")), |ui| {
+            let label = mix_mode_label(app.automix_mode);
+            let btn = dropdown_button(ui, label, 160.0, mix_title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for mode in MixMode::ALL {
+                    if option_row(ui, mix_mode_label(mode), mode == app.automix_mode).clicked() {
+                        app.automix_mode = mode;
+                        app.sync_automix_pipeline(true);
+                        ui.close();
+                    }
+                }
+            });
+        });
+
+        divider(ui);
+        let pipe_title = tr!("settings-automix-pipeline");
+        setting_row(ui, pipe_title, Some(tr!("settings-automix-pipeline-desc")), |ui| {
+            let label = pipeline_mode_label(app.automix_pipeline);
+            let btn = dropdown_button(ui, label, 160.0, pipe_title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                for mode in PipelineMode::ALL {
+                    if option_row(ui, pipeline_mode_label(mode), mode == app.automix_pipeline).clicked() {
+                        app.automix_pipeline = mode;
+                        app.sync_automix_pipeline(false);
+                        ui.close();
+                    }
+                }
+            });
+        });
+
+        divider(ui);
+        let threads_title = tr!("settings-automix-threads");
+        let cap_threads = max_threads();
+        let auto_threads = app.automix_pipeline.default_threads(cap_threads);
+        let cur_threads_label = if app.automix_threads == 0 {
+            tr!("settings-automix-threads-auto", count = auto_threads)
+        } else {
+            tr!("settings-automix-threads-count", count = app.automix_threads)
+        };
+        setting_row(ui, threads_title, Some(tr!("settings-automix-threads-desc")), |ui| {
+            let btn = dropdown_button(ui, &cur_threads_label, 160.0, threads_title);
+            widgets::menu_popup(&btn).show(|ui| {
+                widgets::menu_body(ui, 160.0);
+                egui::ScrollArea::vertical().max_height(220.0).show(ui, |ui| {
+                    let auto_text = tr!("settings-automix-threads-auto", count = auto_threads);
+                    if option_row(ui, &auto_text, app.automix_threads == 0).clicked() {
+                        app.automix_threads = 0;
+                        app.sync_automix_pipeline(false);
+                        ui.close();
+                    }
+                    for n in 1..=cap_threads {
+                        let label = tr!("settings-automix-threads-count", count = n);
+                        if option_row(ui, &label, app.automix_threads == n).clicked() {
+                            app.automix_threads = n;
+                            app.sync_automix_pipeline(false);
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
+
+        divider(ui);
+        setting_row(ui, tr!("settings-automix-art-transition"), Some(tr!("settings-automix-art-transition-desc")), |ui| {
+            if toggle(ui, &mut app.automix_art_transition, tr!("settings-automix-art-transition")).changed() && !app.automix_art_transition {
+                app.art_transition = None;
+            }
+        });
+
+        divider(ui);
+        setting_row(ui, tr!("settings-automix-hw"), Some(tr!("settings-automix-hw-desc")), |ui| {
+            if toggle(ui, &mut app.automix_hw_accel, tr!("settings-automix-hw")).changed() {
+                app.sync_automix_pipeline(false);
+            }
+        });
+
+        if app.automix_hw_accel || !matches!(app.automix_hw_state, HwRuntimeState::Missing | HwRuntimeState::Unsupported) {
+            divider(ui);
+            let rt_total = hw_runtime_total_bytes();
+            let rt_mb = (rt_total as f64 / (1024.0 * 1024.0)).round() as u64;
+            let provider = hw_runtime_provider_name();
+            let hw_state = app.automix_hw_state.clone();
+            let rt_desc = match &hw_state {
+                HwRuntimeState::Missing => tr!("settings-automix-runtime-missing", provider = provider, mb = rt_mb),
+                HwRuntimeState::Downloading { downloaded, total } => {
+                    let done_mb = (*downloaded as f64 / (1024.0 * 1024.0)).round() as u64;
+                    let tot_mb = ((*total).max(rt_total) as f64 / (1024.0 * 1024.0)).round() as u64;
+                    tr!("settings-automix-runtime-downloading", done = done_mb, total = tot_mb)
+                }
+                HwRuntimeState::Ready => tr!("settings-automix-runtime-ready", provider = provider, mb = rt_mb),
+                HwRuntimeState::Failed(err) => tr!("settings-automix-runtime-failed", error = err.as_str()),
+                HwRuntimeState::Unsupported => tr!("settings-automix-runtime-unsupported").to_owned(),
+            };
+            setting_row(ui, tr!("settings-automix-runtime"), Some(&rt_desc), |ui| match &hw_state {
+                HwRuntimeState::Missing => {
+                    if pill(ui, tr!("settings-automix-runtime-download"), Some(icon::DOWNLOAD), true).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixRuntimeDownload);
+                    }
+                }
+                HwRuntimeState::Downloading { .. } => {
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.spacing_mut().item_spacing.x = 8.0;
+                        widgets::loader(ui);
+                        if pill(ui, tr!("settings-automix-cancel"), Some(icon::X), false).clicked() {
+                            app.backend.request(crate::backend::Req::AutomixRuntimeCancel);
+                        }
+                    });
+                }
+                HwRuntimeState::Ready => {
+                    if pill(ui, tr!("settings-automix-runtime-remove"), Some(icon::TRASH_2), false).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixRuntimeDelete);
+                    }
+                }
+                HwRuntimeState::Failed(_) => {
+                    if pill(ui, tr!("settings-automix-retry"), Some(icon::DOWNLOAD), true).clicked() {
+                        app.backend.request(crate::backend::Req::AutomixRuntimeDownload);
+                    }
+                }
+                HwRuntimeState::Unsupported => {}
+            });
+        }
+    });
+
+    automix_warning_banner(ui);
 }
 
 /// Settings › Content & ratings: what's shown, and what a like or dislike does.
@@ -5509,7 +5627,12 @@ mod eq_preset_tests {
     fn automix_settings_messages_resolve() {
         for key in [
             crate::tr!("settings-automix"),
+            crate::tr!("settings-automix-beta"),
             crate::tr!("settings-automix-desc"),
+            crate::tr!("settings-automix-cpu-warning-title"),
+            crate::tr!("settings-automix-cpu-warning"),
+            crate::tr!("settings-automix-gpu-warning-title"),
+            crate::tr!("settings-automix-gpu-warning"),
             crate::tr!("settings-automix-mix-mode"),
             crate::tr!("settings-automix-mix-mode-desc"),
             crate::tr!("settings-automix-mode-full-dj"),
@@ -5522,6 +5645,8 @@ mod eq_preset_tests {
             crate::tr!("settings-automix-pipeline-performance"),
             crate::tr!("settings-automix-threads"),
             crate::tr!("settings-automix-threads-desc"),
+            crate::tr!("settings-automix-art-transition"),
+            crate::tr!("settings-automix-art-transition-desc"),
             crate::tr!("settings-automix-hw"),
             crate::tr!("settings-automix-hw-desc"),
             crate::tr!("settings-automix-runtime"),
@@ -5547,6 +5672,7 @@ mod eq_preset_tests {
         assert!(!crate::tr!("settings-automix-models-ready", mb = 44u64).is_empty());
         assert!(!crate::tr!("settings-automix-models-downloading", done = 12u64, total = 44u64).is_empty());
         assert!(!crate::tr!("settings-automix-models-failed", error = "offline").is_empty());
+        assert!(!crate::tr!("settings-automix-window-tip", start = "3:37", end = "3:49", dur = 12u32).is_empty());
     }
 }
 

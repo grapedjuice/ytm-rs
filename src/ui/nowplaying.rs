@@ -839,6 +839,7 @@ fn fullscreen_progress(app: &mut App, ui: &mut Ui, screen: Rect, px: f32) {
     if total > 0.0 {
         let filled = Rect::from_min_size(r.min, vec2(r.width() * pos / total, r.height()));
         ui.painter().rect_filled(filled, bar_r, theme::with_alpha(Color32::WHITE, 0.32));
+        super::ab_loop::paint_automix(app, ui, r, total, bar_r);
         super::ab_loop::paint_loop(app, ui, r, total, pos, bar_r, Color32::WHITE);
         super::ab_loop::loop_menu(app, ui, &resp, r, total, pos);
         let font = theme::semibold((px * 0.55).clamp(10.0, 14.0));
@@ -1293,7 +1294,12 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             }
         }
         let angle = if cs.shape == Shape::Record { app.record_angle as f32 } else { 0.0 };
-        widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
+        if let Some((alpha, from_thumbs)) = app.art_transition_progress().zip(app.art_transition.as_ref().map(|tr| &tr.from_thumbs)) {
+            widgets::paint_disc(ui, art.center(), side / 2.0, from_thumbs, angle, tint, px);
+            widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint.gamma_multiply(alpha), px);
+        } else {
+            widgets::paint_disc(ui, art.center(), side / 2.0, &track.thumbs, angle, tint, px);
+        }
         if cs.shape == Shape::Record && cs.record_details {
             // Vinyl: faint grooves and a spindle hole.
             let p = ui.painter();
@@ -1304,7 +1310,13 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
             p.circle_filled(art.center(), side * 0.022, Color32::from_rgb(10, 10, 12));
         }
     } else {
-        if top_only {
+        if let Some((alpha, from_thumbs)) = app.art_transition_progress().zip(app.art_transition.as_ref().map(|tr| &tr.from_thumbs)) {
+            if top_only {
+                widgets::paint_cover_dissolve_corners(ui, art, from_thumbs, &track.thumbs, cr, px, alpha);
+            } else {
+                widgets::paint_cover_dissolve(ui, art, from_thumbs, &track.thumbs, radius, px, alpha);
+            }
+        } else if top_only {
             widgets::paint_cover_corners(ui, art, &track.thumbs, cr, px);
         } else {
             widgets::paint_cover_px(ui, art, &track.thumbs, radius, 1.0, px);
@@ -1381,6 +1393,7 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
         ui.painter().rect_filled(line, 2.0, theme::with_alpha(Color32::WHITE, 0.25));
         if total > 0.0 {
             ui.painter().rect_filled(Rect::from_min_size(line.min, vec2(line.width() * pos / total, 4.0)), 2.0, Color32::WHITE);
+            super::ab_loop::paint_automix(app, ui, line, total, 2.0);
             super::ab_loop::paint_loop(app, ui, line, total, pos, 2.0, Color32::WHITE);
             super::ab_loop::loop_menu(app, ui, &seek, line, total, pos);
             if seek.clicked()
@@ -1678,13 +1691,15 @@ fn seek_line(app: &mut App, ui: &mut Ui, hit: Rect, id: egui::Id, (pos, total): 
     let frac = if total > 0.0 { pos / total } else { 0.0 };
     let filled = Rect::from_min_size(track_r.min, vec2(track_r.width() * frac, thick));
     ui.painter().rect_filled(filled, thick / 2.0, fill);
+    super::ab_loop::paint_automix(app, ui, track_r, total, thick / 2.0);
     super::ab_loop::paint_loop(app, ui, track_r, total, pos, thick / 2.0, Color32::WHITE);
     super::ab_loop::loop_menu(app, ui, &seek, track_r, total, pos);
     if lit > 0.0 && total > 0.0 {
         ui.painter().circle_filled(pos2(filled.right(), line_y), 6.5 * lit, fill);
         if let Some(p) = seek.hover_pos() {
             let t = ((p.x - track_r.left()) / track_r.width()).clamp(0.0, 1.0) * total;
-            let g = widgets::time_galley(ui, &super::fmt_time(t as u32), theme::semibold(12.0), Color32::WHITE);
+            let label = super::ab_loop::with_automix_tip(app, t, total, super::fmt_time(t as u32));
+            let g = widgets::time_galley(ui, &label, theme::semibold(12.0), Color32::WHITE);
             let tip = Rect::from_center_size(pos2(p.x, line_y - 22.0), g.size() + vec2(12.0, 6.0));
             ui.painter().rect_filled(tip, theme::menu_radius() as f32, theme::shade(0.75));
             ui.painter().galley(tip.min + vec2(6.0, 3.0), g, Color32::WHITE);

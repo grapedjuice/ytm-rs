@@ -807,6 +807,70 @@ pub fn paint_cover_corners(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: Corne
     }
 }
 
+/// Pre-fetch and decode `thumbs` at common cover sizes into egui's texture cache ahead of a transition.
+pub fn warm_cover(ctx: &egui::Context, thumbs: &[Thumb]) {
+    for px in [60u32, 120, 360, 544, 720] {
+        let Some(t) = pick_thumb(thumbs, px.min(544)) else { continue };
+        let url = sized(&t.url, px);
+        if matches!(egui::Image::new(url.as_str()).load_for_size(ctx, Vec2::splat(px as f32)), Ok(egui::load::TexturePoll::Ready { .. })) {
+            ctx.data_mut(|d| d.insert_temp(egui::Id::unique(("cover-shown", t.url.as_str())), px));
+        }
+    }
+}
+
+/// Paint a prepared `from_thumbs -> to_thumbs` dissolve at `alpha` (`0.0..=1.0`) without mid-fade dip.
+pub fn paint_cover_dissolve(ui: &Ui, rect: Rect, from_thumbs: &[Thumb], to_thumbs: &[Thumb], radius: f32, px: u32, alpha: f32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let alpha = alpha.clamp(0.0, 1.0);
+    if from_thumbs.is_empty() || alpha >= 1.0 {
+        paint_cover_px(ui, rect, to_thumbs, radius, 1.0, px);
+        return;
+    }
+    paint_cover_px(ui, rect, from_thumbs, radius, 1.0, px);
+    if alpha <= 0.0 {
+        return;
+    }
+    let fetch = fetch_px(px);
+    let Some(t) = pick_thumb(to_thumbs, fetch.min(544)) else { return };
+    let url = steady_url(ui.ctx(), &t.url, fetch);
+    if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
+        let tint = Color32::WHITE.gamma_multiply(alpha);
+        if crate::preset::active().app.squircle && radius >= 6.0 {
+            paint_squircle_image(ui.painter(), texture.id, rect, radius, t.square_uv(), tint);
+        } else {
+            egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(CornerRadius::same(radius as u8)).tint(tint).paint_at(ui, rect);
+        }
+    }
+}
+
+/// [`paint_cover_dissolve`] with custom corner radii.
+pub fn paint_cover_dissolve_corners(ui: &Ui, rect: Rect, from_thumbs: &[Thumb], to_thumbs: &[Thumb], corners: CornerRadius, px: u32, alpha: f32) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    let alpha = alpha.clamp(0.0, 1.0);
+    if from_thumbs.is_empty() || alpha >= 1.0 {
+        paint_cover_corners(ui, rect, to_thumbs, corners, px);
+        return;
+    }
+    paint_cover_corners(ui, rect, from_thumbs, corners, px);
+    if alpha <= 0.0 {
+        return;
+    }
+    let fetch = fetch_px(px);
+    let Some(t) = pick_thumb(to_thumbs, fetch.min(544)) else { return };
+    let url = steady_url(ui.ctx(), &t.url, fetch);
+    if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
+        egui::Image::from_texture(texture)
+            .uv(t.square_uv())
+            .corner_radius(corners)
+            .tint(Color32::WHITE.gamma_multiply(alpha))
+            .paint_at(ui, rect);
+    }
+}
+
 /// Paint the cover cropped to fill `rect` (any aspect), tinted, for full-bleed backdrops.
 pub fn paint_cover_fill(ui: &Ui, rect: Rect, thumbs: &[Thumb], tint: Color32) {
     let ppp = ui.ctx().pixels_per_point();

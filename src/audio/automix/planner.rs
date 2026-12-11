@@ -25,12 +25,20 @@ pub struct MixPlan {
     pub tempo_ramp_delay_ms: u32,
     /// Duration (ms) of the smooth tempo ease back to 1.0x.
     pub tempo_ramp_ms: u32,
-    /// Normalized transition progress `[0.35..0.65]` centered for the bass handoff crossover.
+    /// Normalized transition progress `[0.30..0.70]` centered for the bass handoff crossover.
     pub bass_handoff_pos: f32,
     /// Final high-pass cutoff (Hz) swept on outgoing Track A mids/highs by transition end.
     pub a_hpf_hz_end: f32,
     /// Initial low-pass cutoff (Hz) on incoming Track B that opens smoothly to full band.
     pub b_lpf_hz_start: f32,
+    /// Normalized progress `[0.25..0.55]` where outgoing Track A holds rhythmic presence before filtering out.
+    pub a_hold_frac: f32,
+    /// Normalized progress `[0.18..0.38]` over which incoming Track B highs/percussion bloom to full presence.
+    pub b_rise_frac: f32,
+    /// Mid-band (`~1.25 kHz`) vocal presence ducking depth `[0.0..0.45]` on Track A during early Track B vocals.
+    pub vocal_duck_a: f32,
+    /// Tonal/harmonic chroma compatibility `[0.0..1.0]` across the overlap window.
+    pub harm_match: f32,
     /// True when Beat This! beat grids aligned and tempos matched musically.
     pub beat_matched: bool,
 }
@@ -40,6 +48,7 @@ struct TempoMatch {
     beat_matched: bool,
     b_start_speed: f32,
     bpm_a: Option<f64>,
+    mult: f64,
 }
 
 /// Plan a DJ-style transition between Track A and Track B according to `mix_mode`.
@@ -119,6 +128,7 @@ fn select_tempo_match(a: &TrackAnalysis, b: &TrackAnalysis) -> TempoMatch {
             beat_matched: false,
             b_start_speed: 1.0,
             bpm_a: None,
+            mult: 1.0,
         };
     };
     if a.beat_confidence < 0.35 || b.beat_confidence < 0.35 || bpm_b <= 0.0 {
@@ -126,11 +136,13 @@ fn select_tempo_match(a: &TrackAnalysis, b: &TrackAnalysis) -> TempoMatch {
             beat_matched: false,
             b_start_speed: 1.0,
             bpm_a: None,
+            mult: 1.0,
         };
     }
 
     // Check 0.5x, 1.0x, and 2.0x metrical multipliers so half-time / double-time grooves pair.
     let mut best_ratio = 1.0f64;
+    let mut best_mult = 1.0f64;
     let mut best_err = f64::INFINITY;
     for mult in [1.0, 0.5, 2.0] {
         let eff_b = bpm_b * mult;
@@ -139,6 +151,7 @@ fn select_tempo_match(a: &TrackAnalysis, b: &TrackAnalysis) -> TempoMatch {
         if err < best_err {
             best_err = err;
             best_ratio = ratio;
+            best_mult = mult;
         }
     }
 
@@ -147,12 +160,14 @@ fn select_tempo_match(a: &TrackAnalysis, b: &TrackAnalysis) -> TempoMatch {
             beat_matched: true,
             b_start_speed: best_ratio as f32,
             bpm_a: Some(bpm_a),
+            mult: best_mult,
         }
     } else {
         TempoMatch {
             beat_matched: false,
             b_start_speed: 1.0,
             bpm_a: None,
+            mult: 1.0,
         }
     }
 }
@@ -353,11 +368,27 @@ fn score_pair(
     let breakdown_drop = ((rms_before_a - rms_after_a) / rms_p90_a).clamp(0.0, 0.5);
     score += breakdown_drop * 1.1 + (1.0 - mean_voc_a).max(0.0) * 0.7;
 
-    // 2. Reward snapping both transition ends to Beat This! downbeats / beats.
+    // 2. Reward snapping both transition ends to Beat This! downbeats / phrase boundaries
+    //    plus harmonic key/timbre compatibility across the blend.
+    let a_db = near_any(&a.downbeats, out_a, 0.06);
+    let b_db = near_any(&b.downbeats, in_b, 0.06);
     score += grid_alignment_bonus(a, out_a);
     score += grid_alignment_bonus(b, in_b);
+    if a_db && b_db {
+        score += 0.9;
+    }
+    let phrase_a = a.phrase_boundary_strength(out_a);
+    let phrase_b = b.phrase_boundary_strength(in_b);
+    score += phrase_a * 1.6 + phrase_b * 1.0;
+
+    let harm = chroma_cosine(
+        a.mean_chroma_in(out_a, out_a + dur),
+        b.mean_chroma_in(in_b, in_b + dur * speed_b),
+    ) as f64;
+    score += harm * 1.35;
+
     if tempo.beat_matched {
-        score += 1.1 - ((tempo.b_start_speed - 1.0).abs() as f64) * 3.0;
+        score += 1.2 - ((tempo.b_start_speed - 1.0).abs() as f64) * 3.0;
     }
 
     // 3. Mode-specific placement balance so Full DJ targets >=50% A -> <=25% B while
@@ -443,6 +474,11 @@ fn near_any(pts: &[f64], target: f64, tol: f64) -> bool {
     prev || next
 }
 
+fn chroma_cosine(a: [f32; 12], b: [f32; 12]) -> f32 {
+    let dot: f32 = a.iter().zip(b.iter()).map(|(&x, &y)| x * y).sum();
+    dot.clamp(0.0, 1.0)
+}
+
 fn build_plan(
     a: &TrackAnalysis,
     b: &TrackAnalysis,
@@ -451,19 +487,67 @@ fn build_plan(
     dur: f64,
     tempo: TempoMatch,
 ) -> MixPlan {
-    let speed_b = tempo.b_start_speed as f64;
+    // Refine local tempo speed ratio over the specific transition window to avoid bar-8 drift.
+    let b_start_speed = if tempo.beat_matched {
+        if let (Some(loc_a), Some(loc_b)) = (
+            a.local_bpm_near(out_a, out_a + dur),
+            b.local_bpm_near(in_b, in_b + dur * tempo.b_start_speed as f64),
+        ) {
+            let ratio = loc_a / (loc_b * tempo.mult).max(1.0);
+            if (ratio - 1.0).abs() <= MAX_TEMPO_WARP {
+                ratio as f32
+            } else {
+                tempo.b_start_speed
+            }
+        } else {
+            tempo.b_start_speed
+        }
+    } else {
+        1.0
+    };
+    let speed_b = b_start_speed as f64;
     let dur_ms = (dur * 1000.0).round().clamp(3000.0, 20_000.0) as u32;
 
-    // Shift bass crossover earlier if Track B enters with stronger bass early on.
+    // Shift bass crossover earlier if Track B enters with strong early kick/bass.
     let a_bass = a.mean_bass_in(out_a, out_a + dur).max(1e-5);
     let b_bass_early = b.mean_bass_in(in_b, in_b + dur * 0.5 * speed_b);
     let b_bass_late = b.mean_bass_in(in_b + dur * 0.5 * speed_b, in_b + dur * speed_b);
     let bass_ratio = (b_bass_early / (b_bass_early + b_bass_late + 1e-5)).clamp(0.25, 0.75);
     let a_hold_bias = (a.mean_bass_in(out_a + dur * 0.5, out_a + dur) / a_bass).clamp(0.2, 0.8);
-    let bass_handoff_pos = (0.50 + 0.12 * a_hold_bias - 0.12 * bass_ratio).clamp(0.35, 0.65);
+    let bass_handoff_pos = (0.50 + 0.14 * a_hold_bias - 0.14 * bass_ratio).clamp(0.32, 0.68);
 
-    let (tempo_ramp_delay_ms, tempo_ramp_ms) = if (tempo.b_start_speed - 1.0).abs() > 0.002 {
-        ((dur_ms as f32 * 0.85) as u32, 4500)
+    // Vocal-aware shaping: when Track B brings vocals early, clear Track A's mid-band space sooner.
+    let b_early_voc = b.mean_vocal_in(in_b, in_b + dur * 0.45 * speed_b);
+    let a_late_voc = a.mean_vocal_in(out_a + dur * 0.30, out_a + dur);
+    let overlap_risk = (b_early_voc * (0.45 + 0.55 * a_late_voc)).clamp(0.0, 1.0);
+
+    let a_hold_frac = if overlap_risk > 0.25 {
+        (0.42 - overlap_risk * 0.15).clamp(0.25, 0.42)
+    } else {
+        (0.45 + 0.08 * a_hold_bias).clamp(0.42, 0.54)
+    };
+    let b_rise_frac = if b_early_voc > 0.30 { 0.30 } else { 0.22 };
+    let vocal_duck_a = (overlap_risk * 0.55).clamp(0.0, 0.45);
+    let harm_match = chroma_cosine(
+        a.mean_chroma_in(out_a, out_a + dur),
+        b.mean_chroma_in(in_b, in_b + dur * speed_b),
+    );
+
+    // Sweeps tuned strongly enough to sculpt a genuine club blend instead of a flat fade.
+    let a_hpf_hz_end = if tempo.beat_matched {
+        760.0 + vocal_duck_a * 480.0
+    } else {
+        480.0 + vocal_duck_a * 320.0
+    };
+    let b_lpf_hz_start = if tempo.beat_matched {
+        if b_early_voc > 0.35 { 1350.0 } else { 880.0 }
+    } else {
+        1650.0
+    };
+
+    // Hold locked match throughout the entire overlap, then smoothly ease Track B back to 1.0x.
+    let (tempo_ramp_delay_ms, tempo_ramp_ms) = if (b_start_speed - 1.0).abs() > 0.002 {
+        (dur_ms, 5500)
     } else {
         (0, 0)
     };
@@ -472,12 +556,16 @@ fn build_plan(
         out_ms: (out_a * 1000.0).round().max(0.0) as u64,
         in_ms: (in_b * 1000.0).round().max(0.0) as u64,
         duration_ms: dur_ms,
-        b_start_speed: tempo.b_start_speed,
+        b_start_speed,
         tempo_ramp_delay_ms,
         tempo_ramp_ms,
         bass_handoff_pos,
-        a_hpf_hz_end: if tempo.beat_matched { 360.0 } else { 240.0 },
-        b_lpf_hz_start: if tempo.beat_matched { 3200.0 } else { 4200.0 },
+        a_hpf_hz_end,
+        b_lpf_hz_start,
+        a_hold_frac,
+        b_rise_frac,
+        vocal_duck_a,
+        harm_match,
         beat_matched: tempo.beat_matched,
     }
 }
@@ -526,8 +614,39 @@ mod tests {
             beats_per_bar: 4,
             rms_50hz: vec![0.5; n_50],
             bass_50hz: vec![0.25; n_50],
+            chroma_5hz: Vec::new(),
             vocal_activity,
         }
+    }
+
+    #[test]
+    fn prefers_harmonic_and_phrase_boundary_alignments() {
+        let mut a = synthetic_track(50.0, 150.0, 200.0, 120.0, &[]);
+        // Phrase breakdown drop right around 120s (60%)
+        for i in (70 * 50)..a.rms_50hz.len() {
+            a.rms_50hz[i] = 0.28;
+            a.bass_50hz[i] = 0.10;
+        }
+        a.chroma_5hz = (0..(150 * 5)).flat_map(|_| {
+            let mut c = [0.0f32; 12];
+            c[0] = 1.0;
+            c
+        }).collect();
+
+        let mut b = synthetic_track(0.0, 150.0, 200.0, 125.0, &[(36.0, 150.0)]);
+        b.chroma_5hz = (0..(150 * 5)).flat_map(|_| {
+            let mut c = [0.0f32; 12];
+            c[0] = 1.0;
+            c
+        }).collect();
+
+        let plan = plan_transition(&a, &b, MixMode::FullDj).unwrap();
+        assert!(plan.beat_matched);
+        assert!((plan.b_start_speed - (120.0 / 125.0)).abs() < 0.01);
+        assert_eq!(plan.tempo_ramp_delay_ms, plan.duration_ms);
+        assert!(plan.harm_match > 0.9);
+        assert!(plan.a_hpf_hz_end >= 700.0);
+        assert!(plan.b_lpf_hz_start <= 1500.0);
     }
 
     #[test]

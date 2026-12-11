@@ -1,4 +1,5 @@
-//! Real-time DJ transition DSP: bass handoff crossover, filter sweeps, fade curves, and tempo ease.
+//! Real-time DJ transition DSP: 12 dB/oct bass handoff crossover, resonant filter sweeps,
+//! mid-band vocal carve, phrase-aware envelopes, and sample-locked tempo ease.
 
 use std::f32::consts::{FRAC_PI_2, PI};
 use std::sync::Arc;
@@ -6,7 +7,8 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use super::planner::MixPlan;
 
-const BASS_CROSSOVER_HZ: f32 = 160.0;
+const BASS_CROSSOVER_HZ: f32 = 165.0;
+const FILTER_Q: f32 = 0.85;
 /// Number of samples between filter coefficient / atomic speed updates to avoid per-sample trig.
 const CTRL_INTERVAL_FRAMES: u64 = 64;
 const MIN_SILENCE_DENORM: f32 = 1e-24;
@@ -26,7 +28,7 @@ fn flush_denorm(x: f32) -> f32 {
     }
 }
 
-/// 2nd-order Butterworth Transposed Direct Form II biquad per channel.
+/// 2nd-order Transposed Direct Form II biquad per channel.
 #[derive(Clone, Debug)]
 struct BiquadState {
     z1: f32,
@@ -67,11 +69,11 @@ impl BiquadCoeffs {
         }
     }
 
-    fn butterworth_hpf(cutoff_hz: f32, sample_rate: f32) -> Self {
+    fn hpf_q(cutoff_hz: f32, sample_rate: f32, q: f32) -> Self {
         let fc = cutoff_hz.clamp(15.0, (sample_rate * 0.44).max(20.0));
         let w0 = std::f32::consts::TAU * fc / sample_rate;
         let cos_w0 = w0.cos();
-        let alpha = w0.sin() * std::f32::consts::FRAC_1_SQRT_2;
+        let alpha = w0.sin() / (2.0 * q.max(0.5));
         let inv_a0 = 1.0 / (1.0 + alpha);
         Self {
             b0: ((1.0 + cos_w0) * 0.5) * inv_a0,
@@ -82,11 +84,11 @@ impl BiquadCoeffs {
         }
     }
 
-    fn butterworth_lpf(cutoff_hz: f32, sample_rate: f32) -> Self {
+    fn lpf_q(cutoff_hz: f32, sample_rate: f32, q: f32) -> Self {
         let fc = cutoff_hz.clamp(80.0, (sample_rate * 0.45).max(100.0));
         let w0 = std::f32::consts::TAU * fc / sample_rate;
         let cos_w0 = w0.cos();
-        let alpha = w0.sin() * std::f32::consts::FRAC_1_SQRT_2;
+        let alpha = w0.sin() / (2.0 * q.max(0.5));
         let inv_a0 = 1.0 / (1.0 + alpha);
         Self {
             b0: ((1.0 - cos_w0) * 0.5) * inv_a0,
@@ -96,13 +98,38 @@ impl BiquadCoeffs {
             a2: (1.0 - alpha) * inv_a0,
         }
     }
+
+    fn peaking_eq(center_hz: f32, sample_rate: f32, q: f32, gain_db: f32) -> Self {
+        if gain_db.abs() < 0.05 {
+            return Self::bypass();
+        }
+        let fc = center_hz.clamp(200.0, (sample_rate * 0.40).max(400.0));
+        let a = 10.0f32.powf(gain_db / 40.0);
+        let w0 = std::f32::consts::TAU * fc / sample_rate;
+        let cos_w0 = w0.cos();
+        let alpha = w0.sin() / (2.0 * q.max(0.4));
+        let a0 = 1.0 + alpha / a;
+        let inv_a0 = 1.0 / a0;
+        Self {
+            b0: (1.0 + alpha * a) * inv_a0,
+            b1: (-2.0 * cos_w0) * inv_a0,
+            b2: (1.0 - alpha * a) * inv_a0,
+            a1: (-2.0 * cos_w0) * inv_a0,
+            a2: (1.0 - alpha / a) * inv_a0,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
 enum Direction {
-    Outgoing { hpf_end_hz: f32 },
+    Outgoing {
+        hpf_end_hz: f32,
+        hold_frac: f32,
+        vocal_duck: f32,
+    },
     Incoming {
         lpf_start_hz: f32,
+        rise_frac: f32,
         b_start_speed: f32,
         tempo_ramp_delay_frames: u64,
         tempo_ramp_frames: u64,
@@ -119,9 +146,13 @@ pub struct AutomixFx {
     ctrl_countdown: u64,
     bass_handoff: f32,
     bass_alpha: f32,
-    bass_lp: Vec<f32>,
+    /// Two cascaded 1-pole stages per channel -> 12 dB/oct low split whose complement (`s - lp2`) sums cleanly to unity.
+    bass_lp1: Vec<f32>,
+    bass_lp2: Vec<f32>,
     biquad: Vec<BiquadState>,
     coeffs: BiquadCoeffs,
+    vocal_bq: Vec<BiquadState>,
+    vocal_coeffs: BiquadCoeffs,
     trim: Option<Arc<AtomicU32>>,
     done: bool,
 }
@@ -131,6 +162,8 @@ impl AutomixFx {
         Self::new(
             Direction::Outgoing {
                 hpf_end_hz: plan.a_hpf_hz_end,
+                hold_frac: plan.a_hold_frac.clamp(0.20, 0.60),
+                vocal_duck: plan.vocal_duck_a.clamp(0.0, 0.50),
             },
             plan,
             None,
@@ -151,6 +184,7 @@ impl AutomixFx {
         Self::new(
             Direction::Incoming {
                 lpf_start_hz: plan.b_lpf_hz_start,
+                rise_frac: plan.b_rise_frac.clamp(0.15, 0.45),
                 b_start_speed: plan.b_start_speed,
                 tempo_ramp_delay_frames: delay_frames,
                 tempo_ramp_frames: ramp_frames,
@@ -180,11 +214,14 @@ impl AutomixFx {
             dur_frames,
             frame: 0,
             ctrl_countdown: 0,
-            bass_handoff: plan.bass_handoff_pos.clamp(0.30, 0.70),
+            bass_handoff: plan.bass_handoff_pos.clamp(0.28, 0.72),
             bass_alpha,
-            bass_lp: vec![0.0; ch],
+            bass_lp1: vec![0.0; ch],
+            bass_lp2: vec![0.0; ch],
             biquad: (0..ch).map(|_| BiquadState::new()).collect(),
             coeffs: BiquadCoeffs::bypass(),
+            vocal_bq: (0..ch).map(|_| BiquadState::new()).collect(),
+            vocal_coeffs: BiquadCoeffs::bypass(),
             trim,
             done: false,
         };
@@ -215,17 +252,17 @@ impl AutomixFx {
 
         let t = (self.frame as f32 / self.dur_frames as f32).clamp(0.0, 1.0);
         let out = match self.direction {
-            Direction::Outgoing { .. } => {
+            Direction::Outgoing { hold_frac, .. } => {
                 if self.frame >= self.dur_frames {
                     self.done = true;
                     return None;
                 }
-                let gains = self.outgoing_gains(t);
+                let gains = self.outgoing_gains(t, hold_frac);
                 self.apply_bands(sample, channel, gains)
             }
-            Direction::Incoming { .. } => {
+            Direction::Incoming { rise_frac, .. } => {
                 if t < 1.0 {
-                    let gains = self.incoming_gains(t);
+                    let gains = self.incoming_gains(t, rise_frac);
                     self.apply_bands(sample, channel, gains)
                 } else {
                     sample
@@ -243,9 +280,12 @@ impl AutomixFx {
     #[inline]
     fn apply_bands(&mut self, s: f32, channel: usize, gains: (f32, f32)) -> f32 {
         let (bass_gain, high_gain) = gains;
-        let low = if let Some(lp) = self.bass_lp.get_mut(channel) {
-            *lp = flush_denorm(*lp + self.bass_alpha * (s - *lp));
-            *lp
+        let low = if let (Some(lp1), Some(lp2)) =
+            (self.bass_lp1.get_mut(channel), self.bass_lp2.get_mut(channel))
+        {
+            *lp1 = flush_denorm(*lp1 + self.bass_alpha * (s - *lp1));
+            *lp2 = flush_denorm(*lp2 + self.bass_alpha * (*lp1 - *lp2));
+            *lp2
         } else {
             0.0
         };
@@ -255,36 +295,69 @@ impl AutomixFx {
         } else {
             high
         };
-        low * bass_gain + swept * high_gain
+        let shaped = if let Some(vbq) = self.vocal_bq.get_mut(channel) {
+            vbq.process(swept, &self.vocal_coeffs)
+        } else {
+            swept
+        };
+        low * bass_gain + shaped * high_gain
     }
 
     #[inline]
-    fn outgoing_gains(&self, t: f32) -> (f32, f32) {
-        let full = (t * FRAC_PI_2).cos().max(0.0);
-        // Duck low frequencies crisply across a 0.28 window around `bass_handoff`.
-        let swap = 1.0 - smoothstep((t - (self.bass_handoff - 0.14)) / 0.28);
-        let bass = full * (0.25 + 0.75 * swap);
-        (bass, full)
+    fn outgoing_gains(&self, t: f32, hold_frac: f32) -> (f32, f32) {
+        // Hold rhythmic mids through the incoming bloom, then glide smoothly out.
+        let highs = if t <= hold_frac {
+            1.0 - 0.12 * smoothstep(t / hold_frac.max(0.05))
+        } else {
+            let u = ((t - hold_frac) / (1.0 - hold_frac).max(0.05)).clamp(0.0, 1.0);
+            0.88 * (u * FRAC_PI_2).cos().max(0.0)
+        };
+        // Hold strong punchy bass up to `bass_handoff - 0.10`, then swap cleanly in ~2 beats.
+        let swap = 1.0 - smoothstep((t - (self.bass_handoff - 0.10)) / 0.20);
+        let tail_taper = 1.0 - smoothstep((t - 0.85) / 0.15);
+        let bass = (0.94 * swap * tail_taper + 0.06 * highs).clamp(0.0, 1.0);
+        (bass, highs)
     }
 
     #[inline]
-    fn incoming_gains(&self, t: f32) -> (f32, f32) {
-        let full = (t * FRAC_PI_2).sin().min(1.0);
-        let swap = smoothstep((t - (self.bass_handoff - 0.14)) / 0.28);
-        let bass = full * (0.25 + 0.75 * swap);
-        (bass, full)
+    fn incoming_gains(&self, t: f32, rise_frac: f32) -> (f32, f32) {
+        // Brisk musical bloom on Beat 1 so the incoming groove enters cleanly, then rise to unity.
+        let highs = if t <= rise_frac {
+            0.88 * (t / rise_frac.max(0.05) * FRAC_PI_2).sin()
+        } else {
+            let u = ((t - rise_frac) / (1.0 - rise_frac).max(0.05)).clamp(0.0, 1.0);
+            0.88 + 0.12 * smoothstep(u)
+        };
+        // Tucked smoothly at sample #0 (zero click), then punches cleanly onto the drop beat.
+        let entry_soft = smoothstep(t / 0.04);
+        let swap = smoothstep((t - (self.bass_handoff - 0.10)) / 0.20);
+        let bass = entry_soft * (0.08 + 0.92 * swap);
+        (bass, highs)
     }
 
     fn update_controls(&mut self) {
         let t = (self.frame as f32 / self.dur_frames as f32).clamp(0.0, 1.0);
         match self.direction {
-            Direction::Outgoing { hpf_end_hz } => {
-                if t <= 0.20 {
+            Direction::Outgoing {
+                hpf_end_hz,
+                vocal_duck,
+                ..
+            } => {
+                if t <= 0.12 {
                     self.coeffs = BiquadCoeffs::bypass();
                 } else {
-                    let s = ((t - 0.20) / 0.80).clamp(0.0, 1.0);
-                    let fc = 22.0 * (hpf_end_hz / 22.0).powf(s);
-                    self.coeffs = BiquadCoeffs::butterworth_hpf(fc, self.sample_rate);
+                    let s = ((t - 0.12) / 0.88).clamp(0.0, 1.0);
+                    let fc = 28.0 * (hpf_end_hz / 28.0).powf(s);
+                    self.coeffs = BiquadCoeffs::hpf_q(fc, self.sample_rate, FILTER_Q);
+                }
+
+                if vocal_duck > 0.01 && t >= 0.08 {
+                    let duck_env = smoothstep((t - 0.08) / 0.22);
+                    let db = -9.0 * vocal_duck * duck_env;
+                    self.vocal_coeffs =
+                        BiquadCoeffs::peaking_eq(1250.0, self.sample_rate, 0.80, db);
+                } else {
+                    self.vocal_coeffs = BiquadCoeffs::bypass();
                 }
             }
             Direction::Incoming {
@@ -292,12 +365,13 @@ impl AutomixFx {
                 b_start_speed,
                 tempo_ramp_delay_frames,
                 tempo_ramp_frames,
+                ..
             } => {
-                if t < 0.45 {
-                    let s = (t / 0.45).clamp(0.0, 1.0);
+                if t < 0.60 {
+                    let s = (t / 0.60).clamp(0.0, 1.0);
                     let top = (self.sample_rate * 0.44).max(lpf_start_hz);
                     let fc = lpf_start_hz * (top / lpf_start_hz).powf(s);
-                    self.coeffs = BiquadCoeffs::butterworth_lpf(fc, self.sample_rate);
+                    self.coeffs = BiquadCoeffs::lpf_q(fc, self.sample_rate, FILTER_Q);
                 } else {
                     self.coeffs = BiquadCoeffs::bypass();
                 }
@@ -355,11 +429,15 @@ mod tests {
             in_ms: 1_000,
             duration_ms: 4_000,
             b_start_speed: 1.05,
-            tempo_ramp_delay_ms: 3_000,
+            tempo_ramp_delay_ms: 4_000,
             tempo_ramp_ms: 2_000,
             bass_handoff_pos: 0.5,
-            a_hpf_hz_end: 360.0,
-            b_lpf_hz_start: 3200.0,
+            a_hpf_hz_end: 820.0,
+            b_lpf_hz_start: 920.0,
+            a_hold_frac: 0.45,
+            b_rise_frac: 0.25,
+            vocal_duck_a: 0.25,
+            harm_match: 0.85,
             beat_matched: true,
         }
     }
@@ -389,5 +467,28 @@ mod tests {
         assert!(fx.can_bypass());
         let final_trim = f32::from_bits(trim.load(Ordering::Relaxed));
         assert!((final_trim - 1.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn bass_handoff_conserves_punch_across_swap() {
+        let plan = sample_plan();
+        let out_fx = AutomixFx::outgoing(&plan, 48_000, 2);
+        let in_fx = AutomixFx::incoming(&plan, None, 48_000, 2);
+        let (out_early_bass, _) = out_fx.outgoing_gains(0.25, plan.a_hold_frac);
+        let (in_early_bass, _) = in_fx.incoming_gains(0.25, plan.b_rise_frac);
+        assert!(out_early_bass > 0.80 && in_early_bass < 0.15);
+
+        let (out_mid_bass, _) = out_fx.outgoing_gains(0.50, plan.a_hold_frac);
+        let (in_mid_bass, _) = in_fx.incoming_gains(0.50, plan.b_rise_frac);
+        assert!(
+            out_mid_bass + in_mid_bass > 0.85,
+            "bass energy dipped excessively: {} + {}",
+            out_mid_bass,
+            in_mid_bass
+        );
+
+        let (out_late_bass, _) = out_fx.outgoing_gains(0.75, plan.a_hold_frac);
+        let (in_late_bass, _) = in_fx.incoming_gains(0.75, plan.b_rise_frac);
+        assert!(in_late_bass > 0.95 && out_late_bass < 0.15);
     }
 }

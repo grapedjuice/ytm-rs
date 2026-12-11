@@ -198,6 +198,72 @@ pub(super) fn paint_loop(app: &App, ui: &Ui, line: Rect, total: f32, pos: f32, r
     tick(x(l.start));
 }
 
+/// Paint the calculated Automix transition window `[out .. out + duration]` on a seek bar so
+/// the listener can see ahead of time where the next track mixes in.
+pub(super) fn paint_automix(app: &App, ui: &Ui, line: Rect, total: f32, radius: f32) {
+    let Some(plan) = app.automix_window() else { return };
+    if total <= 0.0 || line.width() <= 0.0 {
+        return;
+    }
+    let start_s = (plan.out_ms as f32 / 1000.0).clamp(0.0, total);
+    let end_s = ((plan.out_ms + plan.duration_ms as u64) as f32 / 1000.0).clamp(start_s, total);
+    if end_s <= start_s {
+        return;
+    }
+
+    let x_at = |s: f32| line.left() + line.width() * (s / total).clamp(0.0, 1.0);
+    let x0 = x_at(start_s);
+    let x1 = x_at(end_s).max(x0 + 2.0).min(line.right());
+
+    let raw_color = Color32::from_rgb(45, 212, 191);
+    let mark = if theme::light() {
+        theme::deepen(raw_color, theme::bg(), 3.2)
+    } else {
+        raw_color
+    };
+
+    let band = Rect::from_min_max(pos2(x0, line.top()), pos2(x1, line.bottom()));
+    ui.painter().rect_filled(band, radius, theme::with_alpha(mark, 0.52));
+
+    let paint_tick = |x: f32, alpha: f32| {
+        let tick = Rect::from_center_size(pos2(x, line.center().y), vec2(2.0, line.height() + 6.0));
+        ui.painter().rect_filled(tick, 1.0, theme::with_alpha(mark, alpha));
+        ui.painter().rect_stroke(
+            tick,
+            1.0,
+            egui::Stroke::new(0.8, theme::shade(0.35)),
+            egui::StrokeKind::Outside,
+        );
+    };
+    paint_tick(x1, 0.70);
+    paint_tick(x0, 0.96);
+}
+
+/// Append the active Automix window notice to a seek-bar hover timestamp when hovering near it.
+pub(super) fn with_automix_tip(app: &App, at_sec: f32, total: f32, base: String) -> String {
+    let Some(plan) = app.automix_window() else {
+        return base;
+    };
+    if total <= 0.0 {
+        return base;
+    }
+    let start_s = (plan.out_ms as f32 / 1000.0).clamp(0.0, total);
+    let dur_s = (plan.duration_ms as f32 / 1000.0).max(1.0);
+    let end_s = (start_s + dur_s).clamp(start_s, total);
+    let pad = (total * 0.025).clamp(3.0, 12.0);
+    if (start_s - pad..=end_s + pad).contains(&at_sec) {
+        let mix = crate::tr!(
+            "settings-automix-window-tip",
+            start = super::fmt_time(start_s.round() as u32),
+            end = super::fmt_time(end_s.round() as u32),
+            dur = dur_s.round() as u32
+        );
+        format!("{base}  •  {mix}")
+    } else {
+        base
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::AbLoop;

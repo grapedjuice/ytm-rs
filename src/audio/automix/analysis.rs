@@ -12,7 +12,10 @@ use ort::session::Session as OrtSession;
 use ort::value::TensorRef;
 use rten::{Model, ModelOptions, NodeId, RunOptions, ThreadPool as RtenPool, ValueView};
 
-use super::features::{self, BEAT_FPS, BEAT_N_MELS, UMX_FPS, UMX_N_BINS, WindowBeatFeatures};
+use super::features::{
+    self, BEAT_FPS, BEAT_N_MELS, CHROMA_BINS, CHROMA_FPS, UMX_FPS, UMX_N_BINS,
+    WindowBeatFeatures,
+};
 use super::models::{self, MixMode, PipelineConfig};
 
 const BT_CHUNK: usize = 1500;
@@ -50,6 +53,7 @@ pub struct TrackAnalysis {
     pub beats_per_bar: u32,
     pub rms_50hz: Vec<f32>,
     pub bass_50hz: Vec<f32>,
+    pub chroma_5hz: Vec<f32>,
     pub vocal_activity: Vec<f32>,
 }
 
@@ -68,6 +72,65 @@ impl TrackAnalysis {
 
     pub fn mean_bass_in(&self, from_sec: f64, to_sec: f64) -> f32 {
         mean_in(&self.bass_50hz, self.window_start_sec, BEAT_FPS, from_sec, to_sec)
+    }
+
+    /// Normalized 12-pitch-class tonal profile averaged over `[from_sec .. to_sec]`.
+    pub fn mean_chroma_in(&self, from_sec: f64, to_sec: f64) -> [f32; CHROMA_BINS] {
+        let mut out = [0.0f32; CHROMA_BINS];
+        let total = self.chroma_5hz.len() / CHROMA_BINS;
+        if total == 0 || to_sec <= from_sec {
+            return out;
+        }
+        let i0 = (((from_sec - self.window_start_sec) * CHROMA_FPS).floor().max(0.0) as usize)
+            .min(total - 1);
+        let i1 = (((to_sec - self.window_start_sec) * CHROMA_FPS).ceil().max(0.0) as usize)
+            .clamp(i0 + 1, total);
+        for frame in self.chroma_5hz[i0 * CHROMA_BINS..i1 * CHROMA_BINS].chunks_exact(CHROMA_BINS) {
+            for (dst, &v) in out.iter_mut().zip(frame) {
+                *dst += v;
+            }
+        }
+        let norm = out.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if norm > 1e-8 {
+            for v in &mut out {
+                *v /= norm;
+            }
+        }
+        out
+    }
+
+    /// Structural phrase-change score `[0.0 .. 1.0]` comparing the 4 bars before vs after `song_sec`.
+    pub fn phrase_boundary_strength(&self, song_sec: f64) -> f64 {
+        let span = self
+            .bpm
+            .map(|b| (4.0 * 4.0 * 60.0 / b).clamp(5.0, 10.0))
+            .unwrap_or(7.5);
+        let p90 = self.rms_p90().max(1e-5) as f64;
+        let rms_prev = self.mean_rms_in((song_sec - span).max(self.window_start_sec), song_sec) as f64;
+        let rms_next = self.mean_rms_in(song_sec, (song_sec + span).min(self.window_end_sec)) as f64;
+        let bass_prev = self.mean_bass_in((song_sec - span).max(self.window_start_sec), song_sec) as f64;
+        let bass_next = self.mean_bass_in(song_sec, (song_sec + span).min(self.window_end_sec)) as f64;
+        let voc_prev = self.mean_vocal_in((song_sec - span).max(self.window_start_sec), song_sec) as f64;
+        let voc_next = self.mean_vocal_in(song_sec, (song_sec + span).min(self.window_end_sec)) as f64;
+        let rms_delta = (rms_prev - rms_next).abs() / p90;
+        let bass_delta = (bass_prev - bass_next).abs() / p90;
+        let voc_delta = (voc_prev - voc_next).abs();
+        (rms_delta * 0.65 + bass_delta * 0.55 + voc_delta * 0.50).clamp(0.0, 1.0)
+    }
+
+    /// Refined local BPM around `[from_sec .. to_sec]` using sub-frame beat intervals to prevent drift.
+    pub fn local_bpm_near(&self, from_sec: f64, to_sec: f64) -> Option<f64> {
+        let lo = from_sec - 4.0;
+        let hi = to_sec + 4.0;
+        let i0 = self.beats.partition_point(|&b| b < lo);
+        let i1 = self.beats.partition_point(|&b| b <= hi);
+        if i1.saturating_sub(i0) >= 6 {
+            let (bpm, conf) = estimate_bpm_and_confidence(&self.beats[i0..i1]);
+            if conf >= 0.55 {
+                return bpm;
+            }
+        }
+        self.bpm
     }
 
     /// Reference loud level (90th percentile of RMS in this analysis window).
@@ -292,6 +355,7 @@ impl InferenceEngine {
         let features::MelFeatures {
             rms_50hz,
             bass_50hz,
+            chroma_5hz,
             ..
         } = mel;
 
@@ -318,6 +382,7 @@ impl InferenceEngine {
                 beats_per_bar,
                 rms_50hz,
                 bass_50hz,
+                chroma_5hz,
                 vocal_activity,
             },
             backend_label,
@@ -994,7 +1059,7 @@ fn run_umx_inference(
     }
 }
 
-/// 7-frame centered max-pool peak picking matching Beat This! `"minimal"` post-processing.
+/// 7-frame centered max-pool peak picking + quadratic sub-frame interpolation for ~2 ms precision.
 fn pick_peaks(logits: &[f32]) -> Vec<f32> {
     let n = logits.len();
     if n == 0 {
@@ -1017,7 +1082,24 @@ fn pick_peaks(logits: &[f32]) -> Vec<f32> {
             raw.push(i);
         }
     }
-    deduplicate_peaks(&raw)
+    let merged = deduplicate_peaks(&raw);
+    merged
+        .into_iter()
+        .map(|f| {
+            let idx = f.round() as usize;
+            if idx > 0 && idx + 1 < n && (f - idx as f32).abs() < 0.05 {
+                let y0 = logits[idx - 1];
+                let y1 = logits[idx];
+                let y2 = logits[idx + 1];
+                let denom = y0 - 2.0 * y1 + y2;
+                if denom < -1e-5 {
+                    let delta = (0.5 * (y0 - y2) / denom).clamp(-0.5, 0.5);
+                    return (f + delta).clamp(0.0, (n - 1) as f32);
+                }
+            }
+            f
+        })
+        .collect()
 }
 
 fn deduplicate_peaks(indices: &[usize]) -> Vec<f32> {

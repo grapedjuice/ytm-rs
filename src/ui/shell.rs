@@ -2025,6 +2025,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     } else {
         ui.painter().rect_filled(filled, progress_r, progress_color);
     }
+    super::ab_loop::paint_automix(app, ui, line, total, progress_r);
     super::ab_loop::paint_loop(app, ui, line, total, pos, progress_r, theme::text());
     if (h > 0.0 || always) && total > 0.0 {
         if progress_thumb {
@@ -2067,7 +2068,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             let tip = pos2(p.x, line.top() - 16.0);
             let tip_text = crate::preset::hex(&chrome.tip_text).unwrap_or(Color32::WHITE);
-            let g = widgets::time_galley(ui, &fmt_time(t as u32), theme::semibold(12.0), tip_text);
+            let label = super::ab_loop::with_automix_tip(app, t, total, fmt_time(t as u32));
+            let g = widgets::time_galley(ui, &label, theme::semibold(12.0), tip_text);
             let bg = Rect::from_center_size(tip, g.size() + vec2(12.0, 6.0));
             over.rect_filled(bg, theme::menu_radius() as f32, crate::preset::hex(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
             over.galley(bg.min + vec2(6.0, 3.0), g, tip_text);
@@ -2227,7 +2229,13 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             // The thumbnail as a little record. Frames for it come from the player's own
             // pace; paused, it holds still.
             let turn = if playing { (now / secs.max(1.0) as f64 % 1.0) as f32 * std::f32::consts::TAU } else { 0.0 };
-            widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE, (art.width() * ui.ctx().pixels_per_point()) as u32);
+            let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+            if let Some((alpha, from_thumbs)) = app.art_transition_progress().zip(app.art_transition.as_ref().map(|tr| &tr.from_thumbs)) {
+                widgets::paint_disc(ui, art.center(), art.width() / 2.0, from_thumbs, turn, Color32::WHITE, px);
+                widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE.gamma_multiply(alpha), px);
+            } else {
+                widgets::paint_disc(ui, art.center(), art.width() / 2.0, &t.thumbs, turn, Color32::WHITE, px);
+            }
             ui.painter().circle_filled(art.center(), 2.0, theme::shade(0.8));
             ui.painter().circle_stroke(art.center(), art.width() / 2.0, egui::Stroke::new(1.0, theme::glass(0.2)));
         } else {
@@ -2235,7 +2243,12 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
                 let c = crate::preset::paint(&chrome.thumb_glow_color, app.accent_color());
                 ui.painter().add(egui::epaint::Shadow { offset: [0, 0], blur: blur as u8, spread: 0, color: theme::with_alpha(c, a) }.as_shape(art, egui::CornerRadius::same(thumb_r as u8)));
             }
-            paint_cover(ui, art, &t.thumbs, thumb_r, 1.0);
+            if let Some((alpha, from_thumbs)) = app.art_transition_progress().zip(app.art_transition.as_ref().map(|tr| &tr.from_thumbs)) {
+                let px = (art.width() * ui.ctx().pixels_per_point()) as u32;
+                widgets::paint_cover_dissolve(ui, art, from_thumbs, &t.thumbs, thumb_r, px, alpha);
+            } else {
+                paint_cover(ui, art, &t.thumbs, thumb_r, 1.0);
+            }
         }
         if ah > 0.0 {
             ui.painter().rect_filled(art, thumb_r, theme::shade(0.45 * ah));

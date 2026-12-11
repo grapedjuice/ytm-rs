@@ -31,6 +31,9 @@ pub struct WindowBeatFeatures {
     pub mel: MelFeatures,
 }
 
+pub const CHROMA_FPS: f64 = 5.0;
+pub const CHROMA_BINS: usize = 12;
+
 #[derive(Clone, Debug)]
 pub struct MelFeatures {
     pub frames: usize,
@@ -40,6 +43,8 @@ pub struct MelFeatures {
     pub rms_50hz: Vec<f32>,
     /// Low-frequency (`~20..175 Hz`) RMS at 50 fps for bass/drop tracking.
     pub bass_50hz: Vec<f32>,
+    /// Normalized 12-pitch-class harmonic profile at 5 fps (`[frames_5hz * 12]`) for tonal matching.
+    pub chroma_5hz: Vec<f32>,
 }
 
 /// Stream-decode either Track A's ending `window_secs` (`is_tail = true`) or Track B's starting
@@ -586,7 +591,26 @@ pub(super) fn reflect_sample(samples: &[f32], idx: isize, stride: usize, channel
     samples[p as usize * stride + channel]
 }
 
-/// Compute Beat This! input features `[T, 128]` and 50 fps energy envelopes from 22.05 kHz mono PCM.
+fn build_chroma_bins() -> Vec<(usize, f32)> {
+    const N_BINS: usize = BEAT_N_FFT / 2 + 1;
+    let bin_hz = BEAT_SAMPLE_RATE as f32 / BEAT_N_FFT as f32;
+    (0..N_BINS)
+        .filter_map(|b| {
+            let hz = b as f32 * bin_hz;
+            if !(55.0..=5_200.0).contains(&hz) {
+                return None;
+            }
+            let midi = 69.0 + 12.0 * (hz / 440.0).log2();
+            let pc = (midi.round() as isize).rem_euclid(CHROMA_BINS as isize) as usize;
+            Some((b, pc))
+        })
+        .collect::<Vec<(usize, usize)>>()
+        .into_iter()
+        .map(|(b, pc)| (b, pc as f32))
+        .collect()
+}
+
+/// Compute Beat This! input features `[T, 128]`, 50 fps energy envelopes, and 5 fps harmonic chroma.
 pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
     const N_BINS: usize = BEAT_N_FFT / 2 + 1;
     let n = mono_22050.len();
@@ -596,6 +620,7 @@ pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
             mel: Vec::new(),
             rms_50hz: Vec::new(),
             bass_50hz: Vec::new(),
+            chroma_5hz: Vec::new(),
         };
     }
 
@@ -609,6 +634,7 @@ pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
         .map(|i| 0.5 * (1.0 - (2.0 * PI * i as f32 / BEAT_N_FFT as f32).cos()))
         .collect();
     let fb = build_beat_this_filterbank();
+    let chroma_bins = build_chroma_bins();
 
     let mut planner = RealFftPlanner::<f32>::new();
     let r2c = planner.plan_fft_forward(BEAT_N_FFT);
@@ -619,6 +645,8 @@ pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
     let mut mel = vec![0.0f32; frames * BEAT_N_MELS];
     let mut rms_50hz = Vec::with_capacity(frames);
     let mut bass_50hz = Vec::with_capacity(frames);
+    let n_chroma_frames = frames.div_ceil(10);
+    let mut chroma_5hz = vec![0.0f32; n_chroma_frames * CHROMA_BINS];
     let mut mags = [0.0f32; N_BINS];
 
     for t in 0..frames {
@@ -644,6 +672,13 @@ pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
         }
         bass_50hz.push((bass_sq / 8.0).sqrt());
 
+        let c_slot = (t / 10) * CHROMA_BINS;
+        for &(b, pc_f) in &chroma_bins {
+            let pc = pc_f as usize;
+            let m = mags[b];
+            chroma_5hz[c_slot + pc] += m * m;
+        }
+
         let frame_out = &mut mel[t * BEAT_N_MELS..(t + 1) * BEAT_N_MELS];
         for (m, out_val) in frame_out.iter_mut().enumerate() {
             let row = &fb[m];
@@ -655,11 +690,21 @@ pub fn compute_beat_this_logmel(mono_22050: &[f32]) -> MelFeatures {
         }
     }
 
+    for vec12 in chroma_5hz.chunks_exact_mut(CHROMA_BINS) {
+        let norm = vec12.iter().map(|v| v * v).sum::<f32>().sqrt();
+        if norm > 1e-8 {
+            for v in vec12 {
+                *v /= norm;
+            }
+        }
+    }
+
     MelFeatures {
         frames,
         mel,
         rms_50hz,
         bass_50hz,
+        chroma_5hz,
     }
 }
 

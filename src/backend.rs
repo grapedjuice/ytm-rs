@@ -1806,12 +1806,13 @@ impl Backend {
                 Req::ExportPlaylist { id, title, format } => {
                     let epoch = api.epoch();
                     let name = title.clone();
-                    let Some(path) = tokio::task::spawn_blocking(move || format.pick_path(&name)).await?? else {
-                        return Ok(None);
-                    };
+                    let picked = tokio::task::spawn_blocking(move || format.pick_path(&name)).await?;
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
+                    let Some(path) = picked? else {
+                        return Ok(None);
+                    };
                     // Fetch the whole list even when the page is still filling or hiding rows.
                     // Signed in as someone else meanwhile: neither this account's list nor
                     // its error, nor the toast once saved, belongs to the other one.

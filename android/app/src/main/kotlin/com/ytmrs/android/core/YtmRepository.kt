@@ -15,6 +15,7 @@ import uniffi.ytm_android_ffi.FfiHomeFeed
 import uniffi.ytm_android_ffi.FfiLibrary
 import uniffi.ytm_android_ffi.FfiLyricsResult
 import uniffi.ytm_android_ffi.FfiMusicVideo
+import uniffi.ytm_android_ffi.FfiRecognizedSong
 import uniffi.ytm_android_ffi.FfiResolvedStream
 import uniffi.ytm_android_ffi.FfiResolvedVideoStream
 import uniffi.ytm_android_ffi.FfiSearchResults
@@ -75,6 +76,9 @@ class YtmRepository private constructor(context: Context) {
 
     suspend fun searchAll(query: String): Result<FfiSearchResults> =
         ioRun { search(query) }
+
+    suspend fun recognizeSong(pcm: ByteArray, sampleRate: Int): Result<FfiRecognizedSong> =
+        ioRun { uniffi.ytm_android_ffi.recognizeSong(pcm, sampleRate.toUInt()) }
 
     suspend fun suggestions(query: String): Result<FfiSearchSuggestions> =
         ioRun { searchSuggestions(query) }

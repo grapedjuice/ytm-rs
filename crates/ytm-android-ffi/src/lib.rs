@@ -235,6 +235,27 @@ pub struct FfiAccountInfo {
     pub signed_in: bool,
 }
 
+/// Why Shazam couldn't answer.
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiRecognizeProblem {
+    Offline,
+    NoAnswer,
+    RateLimited,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiRecognizedSong {
+    /// What Shazam heard, when it heard anything.
+    pub heard_title: Option<String>,
+    pub heard_artist: Option<String>,
+    /// A sure YouTube Music match, or else the top search hit, if any.
+    pub track: Option<FfiTrack>,
+    pub sure: bool,
+    pub problem: Option<FfiRecognizeProblem>,
+    /// Set with [`FfiRecognizeProblem::RateLimited`].
+    pub rate_limited_seconds: Option<u64>,
+}
+
 fn core() -> Result<&'static CoreEngine, AndroidCoreError> {
     CORE.get().ok_or(AndroidCoreError::NotInitialized)
 }
@@ -466,6 +487,33 @@ pub fn search_suggestions(query: String) -> Result<FfiSearchSuggestions, Android
     Ok(FfiSearchSuggestions {
         terms: terms.into_iter().take(8).map(|s| s.text).collect(),
         hits: hits.iter().map(map_card).collect(),
+    })
+}
+
+/// Identify a song from little-endian 16-bit mono PCM. Records nothing itself: the caller
+/// captures the clip, since Android's microphone needs a runtime permission and a recording
+/// API the UI already owns.
+#[uniffi::export]
+pub fn recognize_song(pcm: Vec<u8>, sample_rate: u32) -> Result<FfiRecognizedSong, AndroidCoreError> {
+    let c = core()?;
+    let samples: Vec<f32> = pcm.as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b) as f32 / 32768.0).collect();
+    let result = c.runtime().block_on(c.recognize_song(&samples, sample_rate)).map_err(err)?;
+    let problem = result.problem.map(|p| match p {
+        ytm_core::recognize::Problem::Offline => FfiRecognizeProblem::Offline,
+        ytm_core::recognize::Problem::NoAnswer => FfiRecognizeProblem::NoAnswer,
+        ytm_core::recognize::Problem::RateLimited(_) => FfiRecognizeProblem::RateLimited,
+    });
+    let rate_limited_seconds = match result.problem {
+        Some(ytm_core::recognize::Problem::RateLimited(wait)) => Some(wait.as_secs().max(1)),
+        _ => None,
+    };
+    Ok(FfiRecognizedSong {
+        heard_title: result.heard.as_ref().map(|h| h.title.clone()),
+        heard_artist: result.heard.as_ref().map(|h| h.artist.clone()),
+        track: result.track.as_ref().map(map_track),
+        sure: result.sure,
+        problem,
+        rate_limited_seconds,
     })
 }
 

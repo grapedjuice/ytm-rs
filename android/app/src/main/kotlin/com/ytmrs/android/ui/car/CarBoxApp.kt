@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
@@ -70,12 +71,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.ytmrs.android.R
 import com.ytmrs.android.media.PlaybackState
 import com.ytmrs.android.media.RepeatMode
 import com.ytmrs.android.ui.AppRoute
@@ -112,6 +115,7 @@ fun CarBoxApp(
     accent: Color,
     onRequestSignIn: () -> Unit,
     onRequestVoiceSearch: (() -> Unit)? = null,
+    onRequestRecognizeSong: (() -> Unit)? = null,
 ) {
     var railCollapsed by remember(profile.isUltraWideShort) { mutableStateOf(profile.isUltraWideShort) }
     val sidebarW by animateDpAsState(
@@ -252,8 +256,25 @@ fun CarBoxApp(
                                 }
                             },
                             onRequestVoiceSearch = onRequestVoiceSearch,
+                            onRequestRecognizeSong = onRequestRecognizeSong,
                             modifier = Modifier.weight(1f),
                         )
+
+                        if (onRequestRecognizeSong != null) {
+                            IconButton(
+                                onClick = onRequestRecognizeSong,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .background(barBg),
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Headphones,
+                                    contentDescription = stringResource(R.string.recognize_song_label),
+                                    tint = YtmTokens.Text,
+                                )
+                            }
+                        }
 
                         IconButton(
                             onClick = { vm.setHighContrastCarMode(!ui.highContrastCarMode) },
@@ -290,6 +311,7 @@ fun CarBoxApp(
                         showInlineSearchBar = false,
                         isCarBox = true,
                         onRequestSignIn = onRequestSignIn,
+                        onRequestRecognizeSong = onRequestRecognizeSong,
                         modifier = Modifier.weight(1f),
                     )
                 }

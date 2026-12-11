@@ -7,6 +7,10 @@ import android.view.SurfaceView
 import android.view.TextureView
 import android.view.WindowManager
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -56,6 +60,7 @@ import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -126,10 +131,14 @@ import com.ytmrs.android.media.MediaSourceMode
 import com.ytmrs.android.media.PlaybackState
 import com.ytmrs.android.media.RepeatMode
 import com.ytmrs.android.ui.MainViewModel
+import com.ytmrs.android.ui.RecognizeState
+import com.ytmrs.android.ui.isCurrentSong
 import com.ytmrs.android.ui.theme.YtmTokens
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiChip
 import uniffi.ytm_android_ffi.FfiTrack
+import kotlin.math.abs
+import kotlin.math.sin
 
 fun formatDurationSeconds(secs: UInt?): String {
     val total = secs?.toInt() ?: return ""
@@ -410,6 +419,7 @@ fun YtmSearchPill(
     placeholder: String = "Search songs, albums, artists...",
     onFocusChanged: ((Boolean) -> Unit)? = null,
     onRequestVoiceSearch: (() -> Unit)? = null,
+    onRequestRecognizeSong: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -477,6 +487,23 @@ fun YtmSearchPill(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Clear",
+                    tint = YtmTokens.TextDim,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        }
+        if (onRequestRecognizeSong != null) {
+            IconButton(
+                onClick = {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                    onRequestRecognizeSong()
+                },
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Headphones,
+                    contentDescription = stringResource(R.string.recognize_song_label),
                     tint = YtmTokens.TextDim,
                     modifier = Modifier.size(18.dp),
                 )
@@ -1351,6 +1378,192 @@ private fun FullscreenProgressBar(
                 tint = if (playback.repeatMode != RepeatMode.Off) accent else Color.White.copy(alpha = 0.72f),
                 modifier = Modifier.size(20.dp),
             )
+        }
+    }
+}
+
+/**
+ * The "recognize song" card: it listens, says it is asking Shazam, then shows the song with
+ * Play and Add to queue. The microphone is captured by the view model, so this only draws
+ * [state].
+ */
+@Composable
+fun YtmRecognizeSongDialog(
+    state: RecognizeState,
+    playback: PlaybackState,
+    accent: Color,
+    onDismiss: () -> Unit,
+    onPlay: (FfiTrack) -> Unit,
+    onQueue: (FfiTrack) -> Unit,
+    onSearch: (String) -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        val phase by rememberInfiniteTransition(label = "recognize").animateFloat(
+            initialValue = 0f,
+            targetValue = (Math.PI * 2).toFloat(),
+            animationSpec = infiniteRepeatable(tween(durationMillis = 1300, easing = LinearEasing)),
+            label = "recognize-phase",
+        )
+        val found = state as? RecognizeState.Found
+        val track = found?.track
+        val busy = state is RecognizeState.Listening || state is RecognizeState.Identifying
+        val failed = state is RecognizeState.Failed || state is RecognizeState.NoMatch
+        val title = when (state) {
+            is RecognizeState.Found -> state.track.title
+            is RecognizeState.Unsure -> state.title
+            is RecognizeState.Listening -> stringResource(if (state.hearing) R.string.recognize_listening else R.string.recognize_waiting)
+            RecognizeState.Identifying -> stringResource(R.string.recognize_identifying)
+            RecognizeState.NothingHeard -> stringResource(R.string.recognize_nothing_heard)
+            RecognizeState.NoMatch -> stringResource(R.string.recognize_no_match)
+            is RecognizeState.Failed -> stringResource(R.string.recognize_failed)
+            RecognizeState.Hidden -> return@Dialog
+        }
+        val line = when (state) {
+            is RecognizeState.Found -> state.track.artists
+            is RecognizeState.Unsure -> listOf(state.artist, stringResource(R.string.recognize_unsure_line)).filter { it.isNotBlank() }.joinToString(" · ")
+            is RecognizeState.Listening -> stringResource(if (state.hearing) R.string.recognize_listening_line else R.string.recognize_waiting_line)
+            RecognizeState.Identifying -> stringResource(R.string.recognize_identifying_line)
+            RecognizeState.NothingHeard -> stringResource(R.string.recognize_nothing_heard_line)
+            RecognizeState.NoMatch -> stringResource(R.string.recognize_no_match_line)
+            is RecognizeState.Failed -> state.message
+            RecognizeState.Hidden -> ""
+        }
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .widthIn(max = 420.dp)
+                .clip(YtmTokens.PanelShape)
+                .background(Color(0xF515121A))
+                .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PanelShape)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (track != null && track.thumbUrl != null) {
+                    AsyncImage(
+                        model = track.thumbUrl,
+                        contentDescription = track.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(YtmTokens.CoverShape)
+                            .background(YtmTokens.GlassBar),
+                    )
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .size(54.dp)
+                            .clip(CircleShape)
+                            .background(accent.copy(alpha = if (busy) 0.22f else 0.12f)),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        if (state is RecognizeState.Identifying) {
+                            CircularProgressIndicator(color = accent, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+                        } else {
+                            Icon(
+                                imageVector = if (failed) Icons.Rounded.Close else Icons.Rounded.Headphones,
+                                contentDescription = null,
+                                tint = if (failed) YtmTokens.TextDim else accent,
+                                modifier = Modifier.size(26.dp),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = YtmTokens.Text,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = line,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = YtmTokens.TextDim,
+                        maxLines = if (track != null) 2 else 3,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                IconButton(onClick = onDismiss, modifier = Modifier.size(34.dp)) {
+                    Icon(Icons.Rounded.Close, contentDescription = stringResource(if (busy) R.string.recognize_cancel else R.string.recognize_dismiss), tint = YtmTokens.TextDim, modifier = Modifier.size(18.dp))
+                }
+            }
+
+            if (state is RecognizeState.Listening) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(24.dp),
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.Bottom,
+                ) {
+                    repeat(24) { i ->
+                        val wave = 0.35f + 0.65f * abs(sin(phase + i * 0.6f))
+                        val height = 3f + 20f * state.level * if (state.hearing) wave else 0f
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(height.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (state.hearing) accent else YtmTokens.GlassBorder),
+                        )
+                    }
+                }
+            }
+
+            when (state) {
+                is RecognizeState.Found -> {
+                    val current = state.isCurrentSong(playback)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!current) {
+                            Button(
+                                onClick = { onPlay(state.track) },
+                                colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                            ) {
+                                Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text(stringResource(R.string.recognize_play))
+                            }
+                        }
+                        Button(
+                            onClick = { onQueue(state.track) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.08f), contentColor = YtmTokens.Text),
+                        ) {
+                            Icon(Icons.Rounded.PlaylistAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(R.string.recognize_queue))
+                        }
+                        Button(
+                            onClick = { onSearch("${state.track.title} ${state.track.artists}".trim()) },
+                            colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.08f), contentColor = YtmTokens.Text),
+                        ) {
+                            Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                }
+                is RecognizeState.Unsure -> {
+                    Button(
+                        onClick = { onSearch("${state.title} ${state.artist}".trim()) },
+                        colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = Color.Black),
+                    ) {
+                        Icon(Icons.Rounded.Search, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(stringResource(R.string.recognize_search))
+                    }
+                }
+                else -> {
+                    Button(
+                        onClick = onDismiss,
+                        colors = ButtonDefaults.buttonColors(containerColor = Color.White.copy(alpha = 0.08f), contentColor = YtmTokens.Text),
+                    ) {
+                        Text(stringResource(if (busy) R.string.recognize_cancel else R.string.recognize_dismiss))
+                    }
+                }
+            }
         }
     }
 }

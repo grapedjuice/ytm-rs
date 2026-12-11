@@ -12,6 +12,7 @@ pub mod lyrics;
 pub mod lyrics_cache;
 pub mod model;
 pub mod proxy;
+pub mod recognize;
 pub mod vault;
 pub mod webmusic;
 pub mod ytm;
@@ -125,6 +126,19 @@ pub struct AccountInfo {
     pub name: String,
     pub avatar_url: Option<String>,
     pub signed_in: bool,
+}
+
+/// What "recognize song" made of a clip.
+#[derive(Clone, Debug)]
+pub struct RecognizedSong {
+    /// What Shazam heard, when it heard anything.
+    pub heard: Option<recognize::Heard>,
+    /// A sure YouTube Music match, or else the top search hit, if any.
+    pub track: Option<model::Track>,
+    /// Whether `track` is a sure match rather than just the top hit.
+    pub sure: bool,
+    /// Why Shazam couldn't answer. `None` when it did.
+    pub problem: Option<recognize::Problem>,
 }
 
 pub struct CoreEngine {
@@ -241,6 +255,45 @@ impl CoreEngine {
 
     pub async fn suggestions(&self, query: &str) -> anyhow::Result<(Vec<ytm::Suggestion>, Vec<model::Card>)> {
         ytm::suggestions(&self.api, query, self.signed_in()).await
+    }
+
+    /// Fingerprint `samples` (mono PCM in -1..1) and ask Shazam what it is. A match is then
+    /// looked up on YouTube Music by a signed-out search, so it doesn't land in the
+    /// account's search history.
+    pub async fn recognize_song(&self, samples: &[f32], sample_rate: u32) -> anyhow::Result<RecognizedSong> {
+        let heard = match recognize::identify(&self.http, samples, sample_rate).await {
+            Ok(heard) => heard,
+            Err(problem) => {
+                return Ok(RecognizedSong {
+                    heard: None,
+                    track: None,
+                    sure: false,
+                    problem: Some(problem),
+                });
+            }
+        };
+        let Some(heard) = heard else {
+            return Ok(RecognizedSong {
+                heard: None,
+                track: None,
+                sure: false,
+                problem: None,
+            });
+        };
+        let (track, sure) = match ytm::recognized_song(&self.api, &heard.title, &heard.artist).await {
+            Ok(Ok(track)) => (Some(track), true),
+            Ok(Err(top)) => (top, false),
+            Err(e) => {
+                log::warn!("recognize: YouTube Music search: {e:#}");
+                (None, false)
+            }
+        };
+        Ok(RecognizedSong {
+            heard: Some(heard),
+            track,
+            sure,
+            problem: None,
+        })
     }
 
     pub async fn collection(&self, id: &str, is_album: bool) -> anyhow::Result<backend::Collection> {
@@ -484,10 +537,8 @@ impl CoreEngine {
             Some(session) => self.has_premium(&session).await,
             None => false,
         };
-        if premium {
-            if let Ok(found) = ytm::paired_video(&self.api, &song.id).await {
-                return Ok(found);
-            }
+        if premium && let Ok(found) = ytm::paired_video(&self.api, &song.id).await {
+            return Ok(found);
         }
         let found = ytm::searched_video(&self.api, song).await?;
         Ok(found.map(|video| ytm::MusicVideo { video, offset_ms: 0 }))
@@ -499,10 +550,8 @@ impl CoreEngine {
             Some(session) => self.has_premium(&session).await,
             None => false,
         };
-        if premium {
-            if let Ok(found) = ytm::paired_song(&self.api, &video.id).await {
-                return Ok(found);
-            }
+        if premium && let Ok(found) = ytm::paired_song(&self.api, &video.id).await {
+            return Ok(found);
         }
         ytm::searched_song(&self.api, video, false).await
     }

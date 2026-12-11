@@ -93,6 +93,7 @@ fun SharedRouteContent(
     onRequestSignIn: () -> Unit,
     modifier: Modifier = Modifier,
     onRequestVoiceSearch: (() -> Unit)? = null,
+    onRequestRecognizeSong: (() -> Unit)? = null,
 ) {
     when (val route = ui.currentRoute) {
         AppRoute.Home -> HomeScreenBody(
@@ -135,6 +136,7 @@ fun SharedRouteContent(
             bottomPadding = bottomPadding,
             showInlineSearchBar = showInlineSearchBar,
             onRequestVoiceSearch = onRequestVoiceSearch,
+            onRequestRecognizeSong = onRequestRecognizeSong,
             modifier = modifier,
         )
         AppRoute.Library -> LibraryScreenBody(
@@ -430,6 +432,7 @@ private fun SearchScreenBody(
     bottomPadding: Dp,
     showInlineSearchBar: Boolean,
     onRequestVoiceSearch: (() -> Unit)?,
+    onRequestRecognizeSong: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -468,6 +471,7 @@ private fun SearchScreenBody(
                     accent = accent,
                     onFocusChanged = vm::setSearchFocused,
                     onRequestVoiceSearch = onRequestVoiceSearch,
+                    onRequestRecognizeSong = onRequestRecognizeSong,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),

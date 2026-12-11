@@ -10,12 +10,15 @@ anyhow = "1"
 base64 = "0.22"
 bytes = "1"
 crossbeam-channel = "0.5"
+crc32fast = "1.5"
 flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 log = "0.4"
+realfft = "3.5"
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "gzip", "json", "socks", "stream"] }
 roxmltree = "0.21"
+rubato = "5.1"
 rquickjs = "0.14"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

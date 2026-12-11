@@ -5,9 +5,13 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.ytmrs.android.R
 import com.ytmrs.android.core.YtmRepository
 import com.ytmrs.android.media.PlayerController
 import com.ytmrs.android.ui.theme.YtmTokens
+import com.ytmrs.android.voice.RecognizeCaptureUnavailableException
+import com.ytmrs.android.voice.RecognizeSongCapture
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -23,6 +27,8 @@ import uniffi.ytm_android_ffi.FfiCollection
 import uniffi.ytm_android_ffi.FfiExploreFeed
 import uniffi.ytm_android_ffi.FfiHomeFeed
 import uniffi.ytm_android_ffi.FfiLibrary
+import uniffi.ytm_android_ffi.FfiRecognizeProblem
+import uniffi.ytm_android_ffi.FfiRecognizedSong
 import uniffi.ytm_android_ffi.FfiSearchResults
 import uniffi.ytm_android_ffi.FfiSearchSuggestions
 import uniffi.ytm_android_ffi.FfiShelf
@@ -74,6 +80,7 @@ data class UiState(
     val actionTrack: FfiTrack? = null,
     val toastMessage: String? = null,
     val coreInfo: AndroidCoreInfo? = null,
+    val recognize: RecognizeState = RecognizeState.Hidden,
 ) {
     val currentRoute: AppRoute get() = routeStack.lastOrNull() ?: AppRoute.Home
     val canGoBack: Boolean get() = routeStack.size > 1
@@ -97,6 +104,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val positionMs: StateFlow<Long> = player.positionMs
 
     private var suggestJob: Job? = null
+    private var recognizeJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -435,6 +443,69 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _ui.update { it.copy(voiceSearchLanguage = normalized) }
     }
 
+    /** Records a clip from the microphone and asks Shazam, then YouTube Music. */
+    fun recognizeSong() {
+        if (recognizeJob?.isActive == true) return
+        _ui.update { it.copy(recognize = RecognizeState.Listening(level = 0f, hearing = false)) }
+        recognizeJob = viewModelScope.launch {
+            try {
+                val clip = RecognizeSongCapture.record { level, hearing ->
+                    _ui.update { state ->
+                        if (state.recognize is RecognizeState.Listening) {
+                            state.copy(recognize = RecognizeState.Listening(level, hearing))
+                        } else {
+                            state
+                        }
+                    }
+                }
+                _ui.update { state ->
+                    if (state.recognize is RecognizeState.Listening) {
+                        state.copy(recognize = if (clip.heard) RecognizeState.Identifying else RecognizeState.NothingHeard)
+                    } else {
+                        state
+                    }
+                }
+                if (!clip.heard) return@launch
+                repository.recognizeSong(clip.pcm, clip.sampleRate).fold(
+                    onSuccess = { result -> _ui.update { it.copy(recognize = result.toState()) } },
+                    onFailure = { err ->
+                        _ui.update {
+                            it.copy(recognize = RecognizeState.Failed(err.localizedMessage ?: getString(R.string.recognize_failed)))
+                        }
+                    },
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: RecognizeCaptureUnavailableException) {
+                _ui.update { it.copy(recognize = RecognizeState.Failed(getString(R.string.recognize_unavailable))) }
+            } catch (e: Exception) {
+                _ui.update { it.copy(recognize = RecognizeState.Failed(e.localizedMessage ?: getString(R.string.recognize_failed))) }
+            }
+        }
+    }
+
+    fun dismissRecognize() {
+        recognizeJob?.cancel()
+        recognizeJob = null
+        _ui.update { it.copy(recognize = RecognizeState.Hidden) }
+    }
+
+    private fun FfiRecognizedSong.toState(): RecognizeState {
+        when (problem) {
+            FfiRecognizeProblem.OFFLINE -> return RecognizeState.Failed(getString(R.string.recognize_offline))
+            FfiRecognizeProblem.NO_ANSWER -> return RecognizeState.Failed(getString(R.string.recognize_no_answer))
+            FfiRecognizeProblem.RATE_LIMITED ->
+                return RecognizeState.Failed(getString(R.string.recognize_rate_limited, (rateLimitedSeconds ?: 60uL).toLong()))
+            null -> {}
+        }
+        val title = heardTitle
+        if (title.isNullOrBlank()) return RecognizeState.NoMatch
+        val match = track
+        return if (sure && match != null) RecognizeState.Found(match) else RecognizeState.Unsure(title, heardArtist.orEmpty(), match)
+    }
+
+    private fun getString(id: Int, vararg args: Any): String = getApplication<Application>().getString(id, *args)
+
     fun openTrackMenu(track: FfiTrack) {
         _ui.update { it.copy(actionTrack = track) }
     }
@@ -465,6 +536,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     override fun onCleared() {
+        recognizeJob?.cancel()
         super.onCleared()
     }
 }

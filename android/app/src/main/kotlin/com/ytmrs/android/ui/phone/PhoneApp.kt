@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.MoreVert
@@ -73,12 +74,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.ytmrs.android.R
 import com.ytmrs.android.media.PlaybackState
 import com.ytmrs.android.media.RepeatMode
 import com.ytmrs.android.ui.AppRoute
@@ -113,6 +116,7 @@ fun PhoneApp(
     accent: Color,
     onRequestSignIn: () -> Unit,
     onRequestVoiceSearch: (() -> Unit)? = null,
+    onRequestRecognizeSong: (() -> Unit)? = null,
 ) {
     val hasTrack = playback.currentTrack != null
     val bottomClearance = if (hasTrack) 154.dp else 88.dp
@@ -155,27 +159,46 @@ fun PhoneApp(
                     )
                 }
 
-                IconButton(
-                    onClick = { vm.pushRoute(AppRoute.Settings) },
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(CircleShape)
-                        .background(YtmTokens.GlassBar),
-                ) {
-                    if (ui.account.signedIn && !ui.account.avatarUrl.isNullOrBlank()) {
-                        AsyncImage(
-                            model = ui.account.avatarUrl,
-                            contentDescription = "Account",
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        Icon(
-                            imageVector = if (ui.account.signedIn) Icons.Rounded.Person else Icons.Rounded.Settings,
-                            contentDescription = "Settings",
-                            tint = YtmTokens.Text,
-                            modifier = Modifier.size(20.dp),
-                        )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onRequestRecognizeSong != null) {
+                        IconButton(
+                            onClick = onRequestRecognizeSong,
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(YtmTokens.GlassBar),
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Headphones,
+                                contentDescription = stringResource(R.string.recognize_song_label),
+                                tint = YtmTokens.Text,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                    IconButton(
+                        onClick = { vm.pushRoute(AppRoute.Settings) },
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(CircleShape)
+                            .background(YtmTokens.GlassBar),
+                    ) {
+                        if (ui.account.signedIn && !ui.account.avatarUrl.isNullOrBlank()) {
+                            AsyncImage(
+                                model = ui.account.avatarUrl,
+                                contentDescription = "Account",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        } else {
+                            Icon(
+                                imageVector = if (ui.account.signedIn) Icons.Rounded.Person else Icons.Rounded.Settings,
+                                contentDescription = "Settings",
+                                tint = YtmTokens.Text,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -192,6 +215,7 @@ fun PhoneApp(
                 onRequestSignIn = onRequestSignIn,
                 modifier = Modifier.weight(1f),
                 onRequestVoiceSearch = onRequestVoiceSearch,
+                onRequestRecognizeSong = onRequestRecognizeSong,
             )
         }
 

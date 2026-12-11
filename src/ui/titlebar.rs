@@ -826,7 +826,7 @@ fn edges(ctx: &egui::Context, sides_only: bool) {
 /// opaque, so it never shows. Anything else winit decides (the work area when maximized)
 /// stays as it is.
 ///
-/// `gl_vendor` is the OpenGL driver's vendor, when OpenGL draws: see [`strip`].
+/// `gl_vendor` is the OpenGL driver's renderer and vendor, when OpenGL draws: see [`strip`].
 #[cfg_attr(not(windows), allow(unused_variables))]
 pub fn set_hwnd(hwnd: *mut std::ffi::c_void, gl_vendor: Option<&str>) {
     #[cfg(windows)]
@@ -854,8 +854,13 @@ enum Strip {
 /// a caption's height lower than the window's, while the pointer lands where it should.
 /// Full screen, which drops the style, and the system title bar, whose drawable area does
 /// start below a caption, show it in place. Dropping the style costs only those
-/// animations, so it's for Intel's OpenGL and Windhawk alone. `YTM_DROP_CAPTION=1` drops
+/// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
 /// it anywhere, `=0` keeps it.
+///
+/// Only the older chips have that offset: an Xe or Arc driver draws in place, and
+/// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
+/// machine lost them after an update). `older_intel` is which side of that line a driver
+/// string falls on, so the reported renderer has to travel with the vendor.
 ///
 /// Windhawk's Mica and translucency mods extend the window's frame over all of it, and
 /// Windows then draws its own minimize, maximize and close buttons over the app's. It
@@ -872,9 +877,27 @@ fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Opt
         (_, Some("0")) => Strip::Nothing,
         (Some("caption"), _) | (_, Some("1")) => Strip::Caption,
         _ if windhawk && fix != Some("off") => Strip::Caption,
-        _ if gl_vendor.is_some_and(|v| v.to_ascii_lowercase().contains("intel")) => Strip::Caption,
+        _ if gl_vendor.is_some_and(older_intel) => Strip::Caption,
         _ => Strip::Nothing,
     }
+}
+
+/// Whether an OpenGL driver string is an Intel one from the chips whose drawable area sits
+/// a caption too low without the caption style (#196), rather than from the ones that draw
+/// in place, where dropping the caption only costs the window's animations (#701).
+///
+/// The offset was reported on an HD 5500, a Gen8 chip. Xe (Gen12, Iris Xe included) and
+/// Arc are not reported, and an Iris Xe machine has the animations until this workaround
+/// takes them (#701), so those keep the caption. "Iris" alone doesn't say which side a
+/// chip is on: Iris 6100 is a Gen8 chip like the HD 5500, Iris Plus 640 a Gen9 one like the
+/// UHD 630. A string that names neither the old parts nor the new ones is left as it was
+/// before: it drops the caption, since a drawing bug is worse than a missing animation,
+/// and `YTM_DROP_CAPTION=0` is still there for it.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn older_intel(gl: &str) -> bool {
+    let gl = gl.to_ascii_lowercase();
+    let newer = ["xe", "arc"].iter().any(|chip| gl.contains(chip));
+    gl.contains("intel") && !newer
 }
 
 /// macOS: the main window's view, from `main`.
@@ -1509,6 +1532,23 @@ mod tests {
         assert!(drop_caption(None, Some("1")));
         assert!(!drop_caption(Some("Intel"), Some("0")));
         assert!(!drop_caption(Some("ATI Technologies Inc."), Some("")));
+    }
+
+    /// The chips that draw in place keep the caption, so they keep their animations (#701).
+    #[test]
+    fn the_newer_intel_chips_keep_the_caption_style() {
+        use super::{Strip, strip};
+        let drop_caption = |gl: &str| strip(Some(gl), None, false, None) == Strip::Caption;
+        assert!(drop_caption("Intel(R) HD Graphics 5500 (4.4.0 - Build 20.19.15.4835, Intel)"));
+        assert!(drop_caption("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
+        assert!(!drop_caption("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
+        assert!(!drop_caption("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
+        // Iris names chips on both sides: these two are as old as the HD 5500 and UHD 630.
+        assert!(drop_caption("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
+        assert!(drop_caption("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
+        // A name that says neither is left on the old side, and only the vendor matters there.
+        assert!(drop_caption("Intel(R) Graphics (4.6.0, Intel)"));
+        assert!(!drop_caption("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));
     }
 
     /// Windhawk's frame mods draw Windows' own buttons over the app's unless a style goes.

@@ -344,6 +344,8 @@ settings-mini-pill-opacity = Pill opacity
 settings-mini-pill-opacity-desc = How solid the pill's background is, and the card's without cover art. The text, cover and buttons stay solid.
 settings-keep-on-top = Keep on top
 settings-keep-on-top-desc = The mini player stays above other windows.
+settings-mini-all-spaces = Show on all desktops
+settings-mini-all-spaces-desc = Turn this off to keep the pinned mini player on one desktop.
 settings-pill-mini-player-restart-desc = The mini player changes style from the next start.
 settings-keep-on-top-wayland = Keep on top on Wayland
 settings-keep-on-top-wayland-desc = Wayland doesn't let apps keep their window above others, so the app opens through XWayland instead. Touchpad scrolling doesn't coast there, and text can look softer with fractional scaling.
@@ -448,6 +450,8 @@ settings-tray-no-appindicator = The tray icon needs the AppIndicator library, wh
 settings-song-notifications-desc = When a new song starts while the window is minimized, in the tray or behind other windows, show its title, artist and cover in a notification.
 settings-song-notifications-unavailable = Needs the installed app: Windows only shows notifications from apps in the Start menu.
 settings-song-notifications = Song notifications
+settings-media-controls = Media controls
+settings-media-controls-desc = Shows the song in the system's media controls, such as the overlay Windows shows for the media and volume keys. When off, the keyboard's media keys no longer reach the app.
 settings-close-to-tray-restart-desc = On Wayland the window can only hide in the tray and come back after a restart. Until then × minimizes it.
 settings-title-bar = Title bar
 settings-title-bar-desc = Who draws the window's title bar and buttons. Automatic uses ytm-rs's where the desktop draws none (GNOME on Wayland).
@@ -587,6 +591,8 @@ settings-f5-ctrl-r = F5 / Ctrl + R
 settings-zoom-in-out = Zoom in / out
 settings-shortcut-zoom-reset = Zoom back to 100%
 settings-shortcut-leave = Leave full screen, now playing or selecting
+settings-shortcut-undo = Undo what the last message offers to undo
+settings-shortcut-quit = Quit, even with Close to tray on
 settings-esc = Esc
 
 ## Updates

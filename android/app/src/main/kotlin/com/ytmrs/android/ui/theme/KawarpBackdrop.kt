@@ -2,8 +2,12 @@ package com.ytmrs.android.ui.theme
 
 import android.graphics.Bitmap
 import android.graphics.BitmapShader
+import android.graphics.Paint
+import android.graphics.RadialGradient as AndroidRadialGradient
+import android.graphics.RectF
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.graphics.Canvas as AndroidCanvas
 import android.os.Build
 import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.Animatable
@@ -12,6 +16,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,10 +35,15 @@ import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import uniffi.ytm_android_ffi.FfiArtResult
 import kotlin.math.cos
+import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
@@ -178,6 +188,44 @@ private fun KawarpAgslLayer(
     }
 }
 
+private class CachedBackdrop(
+    val source: Bitmap,
+    val dim: Float,
+    val widthPx: Int,
+    val heightPx: Int,
+    val image: ImageBitmap,
+)
+
+/**
+ * Renders the settled static backdrop (art upscale + vignette at the given dim)
+ * into a single bitmap at up to 960px wide. The art source is only 64x64, so
+ * half resolution is visually indistinguishable but halves the cache render.
+ */
+private fun renderStaticBackdropBitmap(source: Bitmap, dim: Float, widthPx: Int, heightPx: Int): Bitmap {
+    val scale = min(1f, 960f / widthPx.coerceAtLeast(1))
+    val w = (widthPx * scale).roundToInt().coerceAtLeast(1)
+    val h = (heightPx * scale).roundToInt().coerceAtLeast(1)
+    val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(out)
+    canvas.drawColor(YtmTokens.Bg.toArgb())
+    val artPaint = Paint(Paint.FILTER_BITMAP_FLAG).apply {
+        alpha = (dim.coerceIn(0f, 1f) * 255f).roundToInt()
+    }
+    canvas.drawBitmap(source, null, RectF(0f, 0f, w.toFloat(), h.toFloat()), artPaint)
+    val vignettePaint = Paint().apply {
+        shader = AndroidRadialGradient(
+            w * 0.5f,
+            h * 0.45f,
+            maxOf(w, h) * 0.78f,
+            intArrayOf(android.graphics.Color.TRANSPARENT, YtmTokens.Bg.copy(alpha = 0.55f).toArgb()),
+            floatArrayOf(0f, 1f),
+            Shader.TileMode.CLAMP,
+        )
+    }
+    canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), vignettePaint)
+    return out
+}
+
 @Composable
 private fun KawarpCompatLayer(
     prevBitmap: Bitmap,
@@ -190,43 +238,84 @@ private fun KawarpCompatLayer(
     val prevImg: ImageBitmap = remember(prevBitmap) { prevBitmap.asImageBitmap() }
     val currImg: ImageBitmap = remember(currBitmap) { currBitmap.asImageBitmap() }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .drawWithCache {
-                val vignette = Brush.radialGradient(
-                    colors = listOf(Color.Transparent, YtmTokens.Bg.copy(alpha = 0.55f)),
-                    center = Offset(size.width * 0.5f, size.height * 0.45f),
-                    radius = size.maxDimension * 0.78f,
-                )
-                onDrawBehind {
-                    val driftX = if (reduceMotion) 0f else sin(time * 0.25f) * size.width * 0.04f
-                    val driftY = if (reduceMotion) 0f else cos(time * 0.20f) * size.height * 0.04f
-                    val padW = (size.width * 0.14f).roundToInt()
-                    val padH = (size.height * 0.14f).roundToInt()
-                    val dstOffset = IntOffset((-padW / 2 + driftX.roundToInt()), (-padH / 2 + driftY.roundToInt()))
-                    val dstSize = IntSize((size.width + padW).roundToInt(), (size.height + padH).roundToInt())
+    // Static path (TV, where animate=false, and reduce-motion): once the
+    // crossfade settles, render the backdrop once and blit the cached bitmap.
+    // The live path re-runs a full-screen gradient + 64px upscale on every
+    // frame, which dominates frame time on low-end TV GPUs whenever sibling
+    // content (scrolling lists, focus changes) invalidates the screen.
+    val settled = blend >= 0.999f
+    val cacheable = reduceMotion && settled
+    var cached by remember { mutableStateOf<CachedBackdrop?>(null) }
 
-                    if (blend < 0.999f) {
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val widthPx = constraints.maxWidth
+        val heightPx = constraints.maxHeight
+
+        LaunchedEffect(currBitmap, dim, widthPx, heightPx, cacheable) {
+            if (!cacheable || widthPx <= 0 || heightPx <= 0) return@LaunchedEffect
+            val rendered = withContext(Dispatchers.Default) {
+                renderStaticBackdropBitmap(currBitmap, dim, widthPx, heightPx)
+            }
+            cached = CachedBackdrop(currBitmap, dim, widthPx, heightPx, rendered.asImageBitmap())
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                // Own layer (alpha just below 1 forces one): scrolling content
+                // invalidates its own layer only, so the backdrop texture is
+                // composited instead of re-recorded every frame.
+                .graphicsLayer(alpha = 0.999f)
+                .drawWithCache {
+                    val vignette = Brush.radialGradient(
+                        colors = listOf(Color.Transparent, YtmTokens.Bg.copy(alpha = 0.55f)),
+                        center = Offset(size.width * 0.5f, size.height * 0.45f),
+                        radius = size.maxDimension * 0.78f,
+                    )
+                    onDrawBehind {
+                        val hit = cached
+                        if (
+                            cacheable && hit != null &&
+                            hit.source === currBitmap && hit.dim == dim &&
+                            hit.widthPx == size.width.roundToInt() &&
+                            hit.heightPx == size.height.roundToInt()
+                        ) {
+                            drawImage(
+                                image = hit.image,
+                                dstSize = IntSize(size.width.roundToInt(), size.height.roundToInt()),
+                                filterQuality = FilterQuality.Low,
+                            )
+                            return@onDrawBehind
+                        }
+
+                        val driftX = if (reduceMotion) 0f else sin(time * 0.25f) * size.width * 0.04f
+                        val driftY = if (reduceMotion) 0f else cos(time * 0.20f) * size.height * 0.04f
+                        val padW = (size.width * 0.14f).roundToInt()
+                        val padH = (size.height * 0.14f).roundToInt()
+                        val dstOffset = IntOffset((-padW / 2 + driftX.roundToInt()), (-padH / 2 + driftY.roundToInt()))
+                        val dstSize = IntSize((size.width + padW).roundToInt(), (size.height + padH).roundToInt())
+
+                        if (blend < 0.999f) {
+                            drawImage(
+                                image = prevImg,
+                                dstOffset = dstOffset,
+                                dstSize = dstSize,
+                                alpha = (1f - blend) * dim,
+                                filterQuality = FilterQuality.Medium,
+                            )
+                        }
                         drawImage(
-                            image = prevImg,
+                            image = currImg,
                             dstOffset = dstOffset,
                             dstSize = dstSize,
-                            alpha = (1f - blend) * dim,
+                            alpha = blend * dim,
                             filterQuality = FilterQuality.Medium,
                         )
+                        drawRect(brush = vignette)
                     }
-                    drawImage(
-                        image = currImg,
-                        dstOffset = dstOffset,
-                        dstSize = dstSize,
-                        alpha = blend * dim,
-                        filterQuality = FilterQuality.Medium,
-                    )
-                    drawRect(brush = vignette)
-                }
-            },
-    )
+                },
+        )
+    }
 }
 
 private const val KAWARP_AGSL = """

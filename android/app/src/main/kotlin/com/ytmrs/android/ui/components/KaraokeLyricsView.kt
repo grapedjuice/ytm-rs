@@ -102,7 +102,11 @@ fun KaraokeLyricsView(
 
     val isWordSynced = lyrics.syncKind == "syllable" || lyrics.syncKind == "word"
     val isPlain = lyrics.syncKind == "plain"
-    val clockMs = positionMs + if (isWordSynced) RICHSYNC_OFFSET_MS else LINE_OFFSET_MS
+    val rawClockMs = positionMs + if (isWordSynced) RICHSYNC_OFFSET_MS else LINE_OFFSET_MS
+    // TV GPUs are weak: running the whole lyrics tree at the ~30fps position
+    // cadence dominates frame time. Quantize the TV clock to 50ms steps so
+    // ticks land at a steady 20fps and unchanged lines skip recomposition.
+    val clockMs = if (isTvMode) (rawClockMs / 50L) * 50L else rawClockMs
 
     val activeIndex = remember(lyrics, clockMs, isPlain) {
         if (isPlain) -1
@@ -175,13 +179,19 @@ fun KaraokeLyricsView(
                 .fillMaxSize()
                 .nestedScroll(userScrollConnection),
         ) {
-            itemsIndexed(lyrics.lines) { idx, line ->
+            itemsIndexed(
+                items = lyrics.lines,
+                key = { idx, line -> "lyric-$idx-${line.startMs}" },
+                contentType = { _, _ -> "lyric-line" },
+            ) { idx, line ->
                 val isActive = idx == activeIndex
                 KaraokeLineItem(
                     line = line,
                     isActive = isActive,
                     isPlain = isPlain,
-                    clockMs = clockMs,
+                    // Only the active line reads the ticking clock. Passing a
+                    // stable value to the rest lets them skip recomposition.
+                    clockMs = if (isActive) clockMs else 0L,
                     accent = accent,
                     isTvMode = isTvMode,
                     onClick = {
@@ -267,36 +277,48 @@ private fun KaraokeLineItem(
     }
     val scale by animateFloatAsState(
         targetValue = targetScale,
-        animationSpec = tween(durationMillis = 166, easing = ScrollEasing),
+        animationSpec = if (isTvMode) tween(durationMillis = 0) else tween(durationMillis = 166, easing = ScrollEasing),
         label = "lineScale",
     )
     val baseAlpha by animateFloatAsState(
         targetValue = if (isActive || isPlain) 1.0f else 0.40f,
-        animationSpec = tween(durationMillis = 220),
+        animationSpec = if (isTvMode) tween(durationMillis = 0) else tween(durationMillis = 220),
         label = "lineAlpha",
     )
 
-    val mainFontSize = if (isTvMode) 28.sp else 23.sp
-    val lineHeight = if (isTvMode) 36.sp else 30.sp
-    val mainStyle = TextStyle(
-        fontFamily = InterFontFamily,
-        fontWeight = if (isActive || isPlain) FontWeight.Bold else FontWeight.SemiBold,
-        fontSize = mainFontSize,
-        lineHeight = lineHeight,
-        color = YtmTokens.Text,
-        shadow = if (isActive) Shadow(color = accent.copy(alpha = 0.45f), blurRadius = 14f) else null,
-    )
+    // TV path: a blurred text shadow, a scale animation and a permanent
+    // graphics/clip layer per line are too expensive at 1080p on a TV GPU.
+    // Bake the inactive dimming into the text color instead of layer alpha,
+    // and drop the shadow and scale layers entirely.
+    val inactiveDimmed = isTvMode && !isActive && !isPlain
+    val mainStyle = remember(isActive, isPlain, isTvMode, accent) {
+        TextStyle(
+            fontFamily = InterFontFamily,
+            fontWeight = if (isActive || isPlain) FontWeight.Bold else FontWeight.SemiBold,
+            fontSize = if (isTvMode) 28.sp else 23.sp,
+            lineHeight = if (isTvMode) 36.sp else 30.sp,
+            color = if (inactiveDimmed) YtmTokens.Text.copy(alpha = 0.45f) else YtmTokens.Text,
+            shadow = if (isActive && !isTvMode) Shadow(color = accent.copy(alpha = 0.45f), blurRadius = 14f) else null,
+        )
+    }
 
     val rowShape = RoundedCornerShape(10.dp)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .graphicsLayer {
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
-            }
-            .clip(rowShape)
+            .then(
+                if (isTvMode) {
+                    Modifier
+                } else {
+                    Modifier
+                        .graphicsLayer {
+                            scaleX = scale
+                            scaleY = scale
+                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0.5f)
+                        }
+                        .clip(rowShape)
+                },
+            )
             .then(
                 if (isTvMode && focused) Modifier.border(2.dp, accent, rowShape)
                 else Modifier,
@@ -305,7 +327,7 @@ private fun KaraokeLineItem(
             .focusable(enabled = isTvMode && !isPlain)
             .clickable(enabled = !isPlain, onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 4.dp)
-            .alpha(baseAlpha),
+            .then(if (isTvMode) Modifier else Modifier.alpha(baseAlpha)),
     ) {
         if (line.instrumental && line.text.isBlank()) {
             Text(
@@ -322,6 +344,7 @@ private fun KaraokeLineItem(
                         part = part,
                         clockMs = clockMs,
                         style = mainStyle,
+                        isTvMode = isTvMode,
                     )
                 }
             }
@@ -338,7 +361,7 @@ private fun KaraokeLineItem(
                 text = line.romanized!!,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = if (isTvMode) 17.sp else 14.sp,
-                    color = YtmTokens.TextDim,
+                    color = if (inactiveDimmed) YtmTokens.TextDim.copy(alpha = 0.45f) else YtmTokens.TextDim,
                 ),
             )
         }
@@ -348,7 +371,7 @@ private fun KaraokeLineItem(
                 text = line.translated!!,
                 style = MaterialTheme.typography.bodyMedium.copy(
                     fontSize = if (isTvMode) 16.sp else 13.sp,
-                    color = YtmTokens.TextFaint,
+                    color = if (inactiveDimmed) YtmTokens.TextFaint.copy(alpha = 0.45f) else YtmTokens.TextFaint,
                 ),
             )
         }
@@ -360,18 +383,26 @@ private fun KaraokeWordToken(
     part: FfiLyricsPart,
     clockMs: Long,
     style: TextStyle,
+    isTvMode: Boolean,
 ) {
     val dur = (part.endMs - part.startMs).coerceAtLeast(1).toFloat()
     val rawProgress = ((clockMs - part.startMs).toFloat() / (dur * 1.15f)).coerceIn(0f, 1.15f)
     val litFraction = rawProgress.coerceIn(0f, 1f)
     val wordLift by animateFloatAsState(
         targetValue = if (rawProgress > 0.02f && rawProgress < 1.05f) -2.5f else 0f,
-        animationSpec = tween(140),
+        animationSpec = tween(if (isTvMode) 0 else 140),
         label = "wordLift",
     )
 
+    // TV path: settled words draw once (lit or dim). Only the words currently
+    // being sung pay for the double draw, and none pay for a graphics layer.
+    if (isTvMode && litFraction >= 1f) {
+        Text(text = part.text, style = style)
+        return
+    }
+
     Box(
-        modifier = Modifier.graphicsLayer { translationY = wordLift },
+        modifier = if (isTvMode) Modifier else Modifier.graphicsLayer { translationY = wordLift },
     ) {
         // Dim unlit base word
         Text(

@@ -405,7 +405,7 @@ fun TvApp(
                         accent = accent,
                         onDismiss = { vm.dismissTrackMenu() },
                         onPlay = {
-                            vm.player.playTracks(listOf(track), 0)
+                            playTrackAndOpenPlayer(vm, listOf(track), 0, playback.currentTrack?.id)
                             vm.dismissTrackMenu()
                         },
                         onPlayNext = {
@@ -816,7 +816,7 @@ private fun TvHomeBody(
                     onPlay = { hero ->
                         val track = hero.track
                         if (track != null) {
-                            vm.player.playTracks(listOf(track), 0)
+                            playTrackAndOpenPlayer(vm, listOf(track), 0, playback.currentTrack?.id)
                         } else {
                             hero.card?.let(vm::openCard)
                         }
@@ -1186,7 +1186,7 @@ private fun TvExploreBody(
                     index = idx + 1,
                     isPlaying = playback.currentTrack?.id == track.id,
                     accent = accent,
-                    onClick = { vm.player.playTracks(exp.chartsSongs, idx) },
+                    onClick = { playTrackAndOpenPlayer(vm, exp.chartsSongs, idx, playback.currentTrack?.id) },
                     onMore = { vm.openTrackMenu(track) },
                 )
             }
@@ -1397,7 +1397,7 @@ private fun TvSearchBody(
                                 index = idx + 1,
                                 isPlaying = playback.currentTrack?.id == track.id,
                                 accent = accent,
-                                onClick = { vm.player.playTracks(res.songs, idx) },
+                                onClick = { playTrackAndOpenPlayer(vm, res.songs, idx, playback.currentTrack?.id) },
                                 onMore = { vm.openTrackMenu(track) },
                             )
                         }
@@ -1425,7 +1425,7 @@ private fun TvSearchBody(
                                 index = idx + 1,
                                 isPlaying = playback.currentTrack?.id == track.id,
                                 accent = accent,
-                                onClick = { vm.player.playTracks(res.videos, idx) },
+                                onClick = { playTrackAndOpenPlayer(vm, res.videos, idx, playback.currentTrack?.id) },
                                 onMore = { vm.openTrackMenu(track) },
                             )
                         }
@@ -1491,7 +1491,7 @@ private fun TvLibraryBody(
                     index = idx + 1,
                     isPlaying = playback.currentTrack?.id == track.id,
                     accent = accent,
-                    onClick = { vm.player.playTracks(lib.history, idx) },
+                    onClick = { playTrackAndOpenPlayer(vm, lib.history, idx, playback.currentTrack?.id) },
                     onMore = { vm.openTrackMenu(track) },
                 )
             }
@@ -1535,10 +1535,15 @@ private fun TvCollectionBody(
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                         TvActionPill("Play all", Icons.Rounded.PlayArrow, accent, selected = true) {
-                            if (col.tracks.isNotEmpty()) vm.player.playTracks(col.tracks, 0)
+                            if (col.tracks.isNotEmpty()) {
+                                playTrackAndOpenPlayer(vm, col.tracks, 0, playback.currentTrack?.id)
+                            }
                         }
                         TvActionPill("Shuffle", Icons.Rounded.Shuffle, accent) {
-                            if (col.tracks.isNotEmpty()) vm.player.playTracks(col.tracks.shuffled(), 0)
+                            if (col.tracks.isNotEmpty()) {
+                                vm.player.playTracks(col.tracks.shuffled(), 0)
+                                vm.setNowPlayingOpen(true)
+                            }
                         }
                     }
                 }
@@ -1554,7 +1559,7 @@ private fun TvCollectionBody(
                 index = idx + 1,
                 isPlaying = playback.currentTrack?.id == track.id,
                 accent = accent,
-                onClick = { vm.player.playTracks(col.tracks, idx) },
+                onClick = { playTrackAndOpenPlayer(vm, col.tracks, idx, playback.currentTrack?.id) },
                 onMore = { vm.openTrackMenu(track) },
             )
         }
@@ -1594,7 +1599,7 @@ private fun TvArtistBody(
                     Spacer(Modifier.height(12.dp))
                     if (artist.topSongs.isNotEmpty()) {
                         TvActionPill("Play top songs", Icons.Rounded.PlayArrow, accent, selected = true) {
-                            vm.player.playTracks(artist.topSongs, 0)
+                            playTrackAndOpenPlayer(vm, artist.topSongs, 0, playback.currentTrack?.id)
                         }
                     }
                 }
@@ -1614,7 +1619,7 @@ private fun TvArtistBody(
                     index = idx + 1,
                     isPlaying = playback.currentTrack?.id == track.id,
                     accent = accent,
-                    onClick = { vm.player.playTracks(artist.topSongs, idx) },
+                    onClick = { playTrackAndOpenPlayer(vm, artist.topSongs, idx, playback.currentTrack?.id) },
                     onMore = { vm.openTrackMenu(track) },
                 )
             }
@@ -1775,7 +1780,7 @@ private fun LazyListScope.tvShelfItems(
                 index = idx + 1,
                 isPlaying = playingTrackId == track.id,
                 accent = accent,
-                onClick = { vm.player.playTracks(shelf.tracks, idx) },
+                onClick = { playTrackAndOpenPlayer(vm, shelf.tracks, idx, playingTrackId) },
                 onMore = { vm.openTrackMenu(track) },
             )
         }
@@ -1898,6 +1903,25 @@ private fun TvMediaCard(
             }
         }
     }
+}
+
+/**
+ * Selecting a song on TV plays it and opens the player view, so the remote
+ * lands on the transport controls and lyrics instead of a background list.
+ * Re-selecting the track that is already playing just opens the player
+ * without restarting it.
+ */
+private fun playTrackAndOpenPlayer(
+    vm: MainViewModel,
+    tracks: List<FfiTrack>,
+    index: Int,
+    currentTrackId: String?,
+) {
+    val track = tracks.getOrNull(index) ?: return
+    if (track.id != currentTrackId) {
+        vm.player.playTracks(tracks, index)
+    }
+    vm.setNowPlayingOpen(true)
 }
 
 @OptIn(ExperimentalTvMaterial3Api::class)

@@ -857,7 +857,7 @@ enum Strip {
 /// animations, so it's for those drivers and Windhawk alone. `YTM_DROP_CAPTION=1` drops
 /// it anywhere, `=0` keeps it.
 ///
-/// Only the older chips have that offset: an Iris, Xe or Arc driver draws in place, and
+/// Only the older chips have that offset: an Xe or Arc driver draws in place, and
 /// dropping the caption there costs the animations for nothing (#701, where an Iris Xe
 /// machine lost them after an update). `older_intel` is which side of that line a driver
 /// string falls on, so the reported renderer has to travel with the vendor.
@@ -886,15 +886,17 @@ fn strip(gl_vendor: Option<&str>, forced: Option<&str>, windhawk: bool, fix: Opt
 /// a caption too low without the caption style (#196), rather than from the ones that draw
 /// in place, where dropping the caption only costs the window's animations (#701).
 ///
-/// The offset was reported on an HD 5500, a Gen8 chip. Iris (Gen11 and Gen12) and Xe and
+/// The offset was reported on an HD 5500, a Gen8 chip. Xe (Gen12, Iris Xe included) and
 /// Arc are not reported, and an Iris Xe machine has the animations until this workaround
-/// takes them (#701), so those keep the caption. A string that names neither the old parts
-/// nor the new ones is left as it was before: it drops the caption, since a drawing bug is
-/// worse than a missing animation, and `YTM_DROP_CAPTION=0` is still there for it.
+/// takes them (#701), so those keep the caption. "Iris" alone doesn't say which side a
+/// chip is on: Iris 6100 is a Gen8 chip like the HD 5500, Iris Plus 640 a Gen9 one like the
+/// UHD 630. A string that names neither the old parts nor the new ones is left as it was
+/// before: it drops the caption, since a drawing bug is worse than a missing animation,
+/// and `YTM_DROP_CAPTION=0` is still there for it.
 #[cfg_attr(not(windows), allow(dead_code))]
 fn older_intel(gl: &str) -> bool {
     let gl = gl.to_ascii_lowercase();
-    let newer = ["iris", "xe", "arc"].iter().any(|chip| gl.contains(chip));
+    let newer = ["xe", "arc"].iter().any(|chip| gl.contains(chip));
     gl.contains("intel") && !newer
 }
 
@@ -1541,7 +1543,9 @@ mod tests {
         assert!(drop_caption("Intel(R) UHD Graphics 630 (4.6.0, Intel)"));
         assert!(!drop_caption("Intel(R) Iris(R) Xe Graphics (3.3.0 - Build 32.0.101.7092, Intel)"));
         assert!(!drop_caption("Intel(R) Arc(TM) A770 Graphics (4.6.0, Intel)"));
-        assert!(!drop_caption("Intel(R) Iris(R) Plus Graphics 640 (4.6.0, Intel)"));
+        // Iris names chips on both sides: these two are as old as the HD 5500 and UHD 630.
+        assert!(drop_caption("Intel(R) Iris(R) Plus Graphics 640 (Intel)"));
+        assert!(drop_caption("Intel(R) Iris(TM) Graphics 6100 (Intel)"));
         // A name that says neither is left on the old side, and only the vendor matters there.
         assert!(drop_caption("Intel(R) Graphics (4.6.0, Intel)"));
         assert!(!drop_caption("AMD Radeon RX 6800 XT (4.6.0, ATI Technologies Inc.)"));

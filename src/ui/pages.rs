@@ -3749,6 +3749,14 @@ fn settings_window(app: &mut App, ui: &mut Ui) {
             });
         }
         divider(ui);
+        setting_row(ui, tr!("settings-media-controls"), Some(tr!("settings-media-controls-desc")), |ui| {
+            if toggle(ui, &mut app.media_controls, tr!("settings-media-controls")).changed()
+                && let Some(m) = &mut app.media
+            {
+                m.set_enabled(app.media_controls);
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-collapse-sidebar"), Some(tr!("settings-collapse-sidebar-desc")), |ui| {
             // What shows: a theme that starts as a rail turns the setting around.
             let mut collapsed = super::shell::is_rail(app);

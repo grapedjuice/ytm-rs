@@ -3,4 +3,5 @@
     <string name="voice_search_label">Search by voice</string>
     <string name="voice_search_prompt">Say a song, artist, or album</string>
     <string name="voice_search_unavailable">Voice search isn\'t available on this device</string>
+    <string name="search_hint">Search songs, albums, artists</string>
 </resources>

@@ -1,6 +1,7 @@
 package com.ytmrs.android
 
 import android.app.Activity
+import android.app.SearchManager
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color as AndroidColor
@@ -37,6 +38,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.ytmrs.android.auth.WebViewLoginActivity
+import com.ytmrs.android.ui.AppRoute
 import com.ytmrs.android.ui.DeviceFormFactor
 import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.car.CarBoxApp
@@ -84,10 +86,25 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private fun handleIncomingIntent(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_SEARCH) {
+            firstSpokenQuery(listOfNotNull(intent.getStringExtra(SearchManager.QUERY)))
+                ?.let(viewModel::onSpokenQuery)
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleIncomingIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         voiceAvailable = isVoiceSearchAvailable(this)
         val onRequestVoiceSearch: (() -> Unit)? = if (voiceAvailable) ::launchVoiceSearch else null
+        // A rotation re-creates the activity with the same intent; the search already ran.
+        if (savedInstanceState == null) handleIncomingIntent(intent)
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -206,6 +223,12 @@ class MainActivity : ComponentActivity() {
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val isDown = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
         when (event.keyCode) {
+            KeyEvent.KEYCODE_SEARCH -> {
+                if (isDown) {
+                    if (voiceAvailable) launchVoiceSearch() else viewModel.navigateTop(AppRoute.Search)
+                }
+                return true
+            }
             KeyEvent.KEYCODE_MEDIA_NEXT -> {
                 if (isDown) viewModel.player.skipNext()
                 return true

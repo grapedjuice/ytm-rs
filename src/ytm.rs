@@ -3959,24 +3959,21 @@ mod tests {
 
     #[tokio::test]
     #[ignore = "queries public YouTube Music metadata"]
-    async fn gnx_artist_links_live() {
-        let api = Api::new(&std::env::temp_dir().join("ytm-rs-gnx-album-test"));
-        let album = album(&api, "MPREb_wCND3crJyDP").await.unwrap();
-        let solo = album.tracks.iter().find(|track| track.title.eq_ignore_ascii_case("squabble up")).unwrap();
-        assert_eq!(solo.artist_line(), "Kendrick Lamar");
+    async fn off_season_artist_links_live() {
+        let api = Api::new(&std::env::temp_dir().join("ytm-rs-off-season-album-test"));
+        api.set_locale(crate::locale::Locale { hl: "it", gl: "IT" });
+        let album = album(&api, "MPREb_Bz9AW81qtsl").await.unwrap();
+        let solo = album.tracks.iter().find(|track| track.title == "a m a r i").unwrap();
+        assert_eq!(solo.artist_line(), "J. Cole");
 
-        let sza = "UCeKDV9JgivrXehVluw5bKFA";
-        for title in ["luther", "gloria"] {
-            let track = album.tracks.iter().find(|track| track.title.eq_ignore_ascii_case(title)).unwrap();
-            let credit = track.artists.iter().find(|artist| artist.name == "SZA").unwrap();
-            assert!(credit.id.as_deref().is_none_or(|id| id == sza), "{title}: album credit");
-
-            // Exercise the on-click lookup even when the album already links the credit.
-            let video_id = album.artist_credit_video(&track.id);
-            let resolved = song_artist(&api, video_id, "SZA", false).await.unwrap();
-            assert_eq!(resolved.as_deref(), Some(sza), "{title}: song credit");
-        }
-        assert_eq!(artist(&api, sza, false).await.unwrap().name, "SZA");
+        let track = album.tracks.iter().find(|track| track.title == "m y . l i f e").unwrap();
+        let guest = track.artists.iter().find(|artist| artist.name == "21 Savage").unwrap();
+        let profile = "UCoC_a7lWbj2v7rt4ujp4n2A";
+        assert!(guest.id.as_deref().is_none_or(|id| id == profile), "{guest:?}");
+        let video_id = album.artist_credit_video(&track.id);
+        let resolved = song_artist(&api, video_id, &guest.name, false).await.unwrap();
+        assert_eq!(resolved.as_deref(), Some(profile));
+        assert_eq!(artist(&api, profile, false).await.unwrap().name, "21 Savage");
     }
 
     const RICK_ROWS: [(&str, &str, &str); 3] = [

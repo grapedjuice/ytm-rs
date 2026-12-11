@@ -56,14 +56,16 @@ const CARD_RADIUS: f32 = 22.0;
 /// The card header's height: where its lyrics begin while the top bar shows, and how far
 /// the bar slides to leave the card.
 const HEADER_H: f32 = 46.0;
-/// The pill's window: always big enough for the open pill, which is only painted as far
-/// as it has grown, so hovering never has to resize a window. Just the pill's, so what
-/// Windows snaps (and shows it snapping) is the pill.
-const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0);
-/// The window while the card shows, or is on its way.
-const CARD_WINDOW: Vec2 = vec2(PILL_WINDOW.x, CARD_SIZE.y + 2.0);
-/// How far the window moves up for a card opening upwards, in points.
+/// How much taller than the pill its card is.
 const CARD_TRAVEL: f32 = CARD_SIZE.y - PILL_HEIGHT;
+/// The room above and below the pill in its window, for the card to open into either way.
+/// The window never moves or changes size for the card: Windows moves a window at once but
+/// can show what's drawn in it a few frames late, and the pill jumped or flashed meanwhile.
+const PILL_PAD: f32 = if CARD { CARD_TRAVEL } else { 0.0 };
+/// The pill's window: always big enough for the open pill and its card, which are only
+/// painted (and the window clipped) as far as they have grown, so neither hovering nor the
+/// card ever has to resize a window.
+const PILL_WINDOW: Vec2 = vec2(PILL_OPEN + 2.0, PILL_HEIGHT + 2.0 + 2.0 * PILL_PAD);
 /// Picture in picture: the mini player for a video, when first opened, and as small and
 /// as big as it goes. In between it takes the video's shape (#104).
 const VIDEO_SIZE: Vec2 = vec2(480.0, 270.0);
@@ -295,15 +297,21 @@ pub fn pill_active() -> bool {
 }
 
 /// At either screen edge, the pill opens toward the middle of the screen.
-fn pill_rect(r: Rect, width: f32, low: bool, alignment: f32) -> Rect {
+fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
     let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - width, alignment);
-    let top = if low { r.bottom() - 1.0 - PILL_HEIGHT } else { r.top() + 1.0 };
-    Rect::from_min_size(pos2(left, top), vec2(width, PILL_HEIGHT))
+    Rect::from_min_size(pos2(left, r.top() + 1.0 + PILL_PAD), vec2(width, PILL_HEIGHT))
 }
 
-/// The card in the window `r` (the card's window).
-fn card_rect(r: Rect) -> Rect {
-    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, r.top() + 1.0), CARD_SIZE)
+/// The card in the pill's window `r`: from the pill `up` to the window's top, or down to
+/// its bottom.
+fn card_rect(r: Rect, up: bool) -> Rect {
+    let top = r.top() + 1.0 + if up { 0.0 } else { PILL_PAD };
+    Rect::from_min_size(pos2(r.right() - 1.0 - CARD_SIZE.x, top), CARD_SIZE)
+}
+
+/// The room above and below this mini player in its window, in points: the pill's.
+fn pad() -> f32 {
+    if pill_now() { PILL_PAD } else { 0.0 }
 }
 
 /// The window's shape around `rect` (points from the window's corner) with corners of
@@ -313,12 +321,6 @@ fn region(rect: Rect, radius: f32, ppp: f32) -> (i32, i32, i32, i32, i32) {
     let r = rect.expand(1.0);
     let d = ((radius + 1.0) * 2.0 * ppp).ceil() as i32;
     ((r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32, (r.right() * ppp).ceil() as i32, (r.bottom() * ppp).ceil() as i32, d)
-}
-
-/// How far (whole pixels, so up and back down end where they began) the window moves up
-/// for a card opening upwards.
-fn travel(ppp: f32) -> f32 {
-    (CARD_TRAVEL * ppp).round()
 }
 
 /// Where the mini player's place is saved: each style its own, as their sizes differ.
@@ -424,10 +426,12 @@ impl Place {
 /// times `zoom` pixels.
 fn corner_place(area: Rect, frame: Vec2, scale: f32, zoom: f32) -> Place {
     let size = mini_size();
-    let outer = (size + frame) * scale * zoom;
+    // The pill itself in the corner, not the room around it in its window.
+    let pad = pad() * scale * zoom;
+    let outer = (size + frame) * scale * zoom - vec2(0.0, 2.0 * pad);
     let p = area.max - outer - Vec2::splat(MARGIN * scale);
     let p = p.max(area.min);
-    Place { x: p.x.round(), y: p.y.round(), w: size.x, h: size.y, scale, zoom }
+    Place { x: p.x.round(), y: (p.y - pad).round(), w: size.x, h: size.y, scale, zoom }
 }
 
 /// A window `size` (points) in the middle of `area` (physical pixels), kept inside it.
@@ -595,12 +599,6 @@ pub struct Mini {
     card: bool,
     /// The card opens upwards from the pill; else downwards. Chosen as it opens.
     up: bool,
-    /// The window is the card's size (asked for, at least), from opening until it's shut.
-    tall: bool,
-    /// The window has moved up for a card opening upwards: the pill is at its bottom.
-    lifted: bool,
-    /// The window has reached the card's size since it was asked for (it may lose it).
-    grown: bool,
     /// When the card was last asked for, so the second click of a double-click on More
     /// can't land on what has grown under the pointer.
     card_at: f64,
@@ -664,7 +662,9 @@ impl Mini {
                 // A pill saved narrower (before it had the card's button) keeps its right
                 // edge, so one in the corner doesn't reopen partly off the screen.
                 let x = if pill_active() { p.x + (p.w - PILL_WINDOW.x) * p.scale * p.zoom } else { p.x };
-                clamp_size(Place { x, ..p })
+                // Saved as the pill's own corner, whatever room its window has around it.
+                let y = if pill_active() { p.y - (PILL_PAD * p.scale * p.zoom).round() } else { p.y };
+                clamp_size(Place { x, y, ..p })
             }),
             video_place: get(VIDEO_KEY).and_then(|v| serde_json::from_str::<Place>(&v).ok()),
             full: None,
@@ -679,9 +679,6 @@ impl Mini {
             shape: None,
             card: false,
             up: true,
-            tall: false,
-            lifted: false,
-            grown: false,
             card_at: f64::NEG_INFINITY,
             video_shape: None,
             shaped: None,
@@ -766,59 +763,25 @@ impl Mini {
         }
     }
 
-    /// Grow the pill into its card, or back. Opening, the window grows down to the card's
-    /// size (the pill stays at its top); the card opens upwards unless only below has room,
-    /// for which [`Mini::lift`] moves the window up once it's grown.
+    /// Grow the pill into its card, or back. It opens upwards unless only below has room.
     fn set_card(&mut self, ctx: &egui::Context, on: bool) {
         self.card = on;
         if on {
             self.card_at = ctx.input(|i| i.time);
+            self.up = self.opens_up(ctx);
         }
-        if !on || self.tall {
-            return;
-        }
-        self.up = self.opens_up(ctx);
-        self.tall = true;
-        self.limits(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(CARD_WINDOW));
     }
 
-    /// Whether the card would open upwards from the pill's window where it is now: unless
-    /// only below has room.
+    /// Whether the card would open upwards from where the pill is now: unless only below
+    /// has room.
     fn opens_up(&self, ctx: &egui::Context) -> bool {
         let outer = ctx.input(|i| i.viewport().outer_rect);
         let (Some(outer), Some(area)) = (outer, (self.screens.work_area)()) else { return self.up };
         let ppp = ctx.pixels_per_point();
-        let pill_top = (outer.min.y + 1.0) * ppp;
+        let pill_top = (outer.min.y + 1.0 + PILL_PAD) * ppp;
         let fits_up = pill_top - CARD_TRAVEL * ppp >= area.top();
         let fits_down = pill_top + CARD_SIZE.y * ppp <= area.bottom();
         fits_up || !fits_down
-    }
-
-    /// Move the window up for the card (the pill now at its bottom), or back down, keeping
-    /// the pill where it is on screen.
-    fn lift(&mut self, ctx: &egui::Context, up: bool) {
-        let Some(outer) = ctx.input(|i| i.viewport().outer_rect) else { return };
-        self.lifted = up;
-        let ppp = ctx.pixels_per_point();
-        let travel = travel(ppp) * if up { -1.0 } else { 1.0 };
-        crate::fullscreen::move_window((outer.min.x * ppp).round() as i32, (outer.min.y * ppp + travel).round() as i32);
-    }
-
-    /// Back to the pill's size, once the card has shrunk away.
-    fn shrink(&mut self, ctx: &egui::Context) {
-        if self.lifted {
-            self.lift(ctx, false);
-        }
-        (self.tall, self.grown) = (false, false);
-        self.limits(ctx, true);
-        ctx.send_viewport_cmd(ViewportCommand::InnerSize(PILL_WINDOW));
-    }
-
-    /// Where the pill is, for its window at `p`: lower down while the card has lifted it.
-    fn pill_place(&self, p: Place, ppp: f32) -> Place {
-        let y = if self.lifted { p.y + travel(ppp) } else { p.y };
-        clamp_size(Place { y, ..p })
     }
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
@@ -834,7 +797,9 @@ impl Mini {
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
         let strip_key = if pill_active() { "mini_pill_window" } else { "mini_window" };
-        for (key, place) in [(strip_key, &self.place), (VIDEO_KEY, &self.video_place)] {
+        // The pill's own corner: the room around it in its window isn't part of its place.
+        let strip = self.place.map(|p| if pill_active() { Place { y: p.y + (PILL_PAD * p.scale * p.zoom).round(), ..p } } else { p });
+        for (key, place) in [(strip_key, &strip), (VIDEO_KEY, &self.video_place)] {
             if let Some(p) = place {
                 storage.set_string(key, serde_json::to_string(p).unwrap_or_default());
             }
@@ -1121,7 +1086,7 @@ impl Mini {
         if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
             self.limits(ctx, self.on);
             // Nor through a zoom: the strip is asked for its own size again.
-            if self.on && !video_active() && !pill_active() && !self.tall && let Some(p) = self.place {
+            if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
                 ctx.send_viewport_cmd(ViewportCommand::InnerSize(clamp_size(p).size()));
             }
         }
@@ -1139,7 +1104,7 @@ impl Mini {
             && !maximized
             && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
         {
-            let p = self.pill_place(p, ctx.pixels_per_point());
+            let p = clamp_size(p);
             self.set_place(p);
         }
         // Full screen fills the monitor whatever the zoom: no minimum then.
@@ -1206,10 +1171,11 @@ impl Mini {
     }
 
     /// Whether a place is (at least partly) on a connected monitor. Test runs live off-screen.
-    fn visible(&self, p: Place, frame: Vec2) -> bool {
+    /// `pad`: the room (points) above what shows in the window, as the pill has.
+    fn visible(&self, p: Place, frame: Vec2, pad: f32) -> bool {
         // Its top middle, where it can be grabbed: a sliver on screen isn't enough.
         let r = p.rect_px(frame);
-        let grip = Rect::from_center_size(pos2(r.center().x, r.top() + 12.0 * p.scale), vec2(r.width().min(120.0 * p.scale), 16.0 * p.scale));
+        let grip = Rect::from_center_size(pos2(r.center().x, r.top() + pad * p.scale * p.zoom + 12.0 * p.scale), vec2(r.width().min(120.0 * p.scale), 16.0 * p.scale));
         std::env::var_os("YTM_BACKGROUND").is_some() || (self.screens.on_a_monitor)(grip)
     }
 
@@ -1319,7 +1285,7 @@ impl Mini {
                     let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
                     clamp_size(Place { w, h: mini_size().y, ..here })
                 }
-                (Some(p), _) if self.visible(p, frame) => p,
+                (Some(p), _) if self.visible(p, frame, pad()) => p,
                 (_, here) => {
                     let scale = here.map_or(1.0, |h| h.scale);
                     // Not Windows: the bottom right of the full window, where the player bar was.
@@ -1333,14 +1299,13 @@ impl Mini {
             self.go(ctx, target, false, true)
         } else {
             if let Some(p) = now_place {
-                let p = self.pill_place(p, ctx.pixels_per_point());
+                let p = clamp_size(p);
                 self.set_place(p);
             }
-            (self.tall, self.lifted, self.grown) = (false, false, false);
             set_level(ctx, false);
             // Kept until the window has settled: a save meanwhile still writes it.
             match self.full {
-                Some((p, max)) if self.visible(p, frame) => self.go(ctx, p, max, false),
+                Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
                 // Its monitor is gone: its size, in the middle of the strip's monitor.
                 full => {
                     let zoom = ctx.zoom_factor();
@@ -1391,7 +1356,7 @@ impl Mini {
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(VIDEO_MIN));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(VIDEO_MAX));
         } else if mini {
-            let ((min, max), h) = (width_limits(), if self.tall { CARD_WINDOW.y } else { mini_size().y });
+            let ((min, max), h) = (width_limits(), mini_size().y);
             ctx.send_viewport_cmd(ViewportCommand::MinInnerSize(vec2(min, h)));
             ctx.send_viewport_cmd(ViewportCommand::MaxInnerSize(vec2(max, h)));
         } else {
@@ -1604,37 +1569,15 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     if !card_on && !app.seek_wheel.seeking() {
         app.seek_drag = None;
     }
-    // The card waits for its window: grown, and moved up when it opens upwards.
-    let tall = r.height() >= CARD_WINDOW.y - 1.0;
-    // The card's size until the window has it, also after something else (Windows leaving
-    // a snap) sizes it back down: only closing the card shrinks it.
-    if app.mini.tall && app.mini.switch.is_none() {
-        if tall {
-            app.mini.grown = true;
-        } else {
-            app.mini.limits(&ctx, true);
-            ctx.send_viewport_cmd(ViewportCommand::InnerSize(CARD_WINDOW));
-            ctx.request_repaint_after(Duration::from_millis(16));
-        }
-    }
-    if card_on && tall && app.mini.up && !app.mini.lifted {
-        app.mini.lift(&ctx, true);
-    }
-    let ready = app.mini.grown && (app.mini.lifted || !app.mini.up);
     // Back from the full window: no card half-shrunk from when it was left.
     if app.mini.shape.is_none() {
-        ctx.animate_bool_with_time(egui::Id::unique("pill-card"), card_on && ready, 0.0);
+        ctx.animate_bool_with_time(egui::Id::unique("pill-card"), card_on, 0.0);
     }
-    let grow = theme::anim_bool(&ctx, "pill-card", card_on && ready, 0.3).clamp(0.0, 1.0);
-    // Shut: the window back to the pill's size.
-    if !card_on && app.mini.tall && grow <= 0.0 {
-        app.mini.shrink(&ctx);
-    }
-    let low = app.mini.lifted;
+    let grow = theme::anim_bool(&ctx, "pill-card", card_on, 0.3).clamp(0.0, 1.0);
     let alignment = swipe::pill_alignment(&ctx, frame);
     let width_id = egui::Id::unique("pill-width");
     let was = ctx.data(|d| d.get_temp::<f32>(width_id)).unwrap_or(PILL_REST);
-    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, low, alignment).contains(p));
+    let over = ctx.input(|i| i.pointer.hover_pos()).is_some_and(|p| pill_rect(r, was, alignment).contains(p));
     // The keyboard opens it too, or Tab would land on buttons nobody can see.
     let focused = ctx.memory(|m| m.focused()).is_some_and(|f| ["prev", "play", "next", "lyrics", "card", "close"].iter().any(|k| pill_btn(k) == f));
     let active = over || focused || card_on;
@@ -1652,7 +1595,7 @@ pub fn pill(app: &mut App, ui: &mut Ui, frame: &eframe::Frame, now: f64) {
     let reveal = theme::anim_bool(&ctx, "pill-buttons", active, 0.18);
     let width = egui::lerp(PILL_REST..=PILL_OPEN, open);
     ctx.data_mut(|d| d.insert_temp(width_id, width));
-    let (small, card) = (pill_rect(r, width, low, alignment), card_rect(r));
+    let (small, card) = (pill_rect(r, width, alignment), card_rect(r, app.mini.up));
     let rect = Rect::from_min_max(small.min.lerp(card.min, grow), small.max.lerp(card.max, grow));
     let radius = egui::lerp(PILL_HEIGHT / 2.0..=CARD_RADIUS, grow);
     app.mini.shape_to(&ctx, rect, radius);
@@ -1850,7 +1793,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let enabled = track.is_some();
     let right = rect.right();
     // Which way it'll open from here, while the window is the pill's.
-    let up = if app.mini.tall { app.mini.up } else { app.mini.opens_up(&ctx) };
+    let up = if app.mini.card { app.mini.up } else { app.mini.opens_up(&ctx) };
     let mut buttons = vec![(113.0 + shift + extra, icon::SKIP_BACK, "prev", crate::tr!("ui-previous")), (47.0 + shift + extra, icon::SKIP_FORWARD, "next", crate::tr!("ui-next")), (21.0, icon::X, "close", crate::tr!("ui-close"))];
     if CARD {
         let (glyph, name) = if in_card { (icon::CHEVRON_UP, crate::tr!("player-less")) } else if up { (icon::CHEVRON_UP, crate::tr!("player-more")) } else { (icon::CHEVRON_DOWN, crate::tr!("player-more")) };
@@ -2918,7 +2861,7 @@ mod tests {
     #[test]
     fn the_pill_keeps_its_screen_edge_through_hover_expansion() {
         let (win, ppp) = (Rect::from_min_size(Pos2::ZERO, PILL_WINDOW), 1.5);
-        let shape = |width, alignment| region(pill_rect(win, width, false, alignment), PILL_HEIGHT / 2.0, ppp);
+        let shape = |width, alignment| region(pill_rect(win, width, alignment), PILL_HEIGHT / 2.0, ppp);
         let open = shape(PILL_OPEN, 0.0);
         assert_eq!(shape(PILL_OPEN, 1.0), open);
         for width in [PILL_REST, (PILL_REST + PILL_OPEN) / 2.0] {
@@ -2929,13 +2872,16 @@ mod tests {
             assert_eq!(right.2, open.2);
             assert!(right.0 > open.0);
         }
-        assert_eq!(open, (0, 0, (PILL_WINDOW.x * ppp).ceil() as i32, (PILL_WINDOW.y * ppp).ceil() as i32, 87));
-        // The card fills its window; the pill sits at either end of it.
-        let tall = Rect::from_min_size(Pos2::ZERO, CARD_WINDOW);
-        let c = region(card_rect(tall), CARD_RADIUS, ppp);
-        assert_eq!(c, (0, 0, (CARD_WINDOW.x * ppp).ceil() as i32, (CARD_WINDOW.y * ppp).ceil() as i32, c.4));
-        let (top, low) = (pill_rect(tall, PILL_OPEN, false, 1.0), pill_rect(tall, PILL_OPEN, true, 1.0));
-        assert_eq!(low.top() - top.top(), CARD_TRAVEL);
+        assert_eq!(open, (0, (PILL_PAD * ppp).floor() as i32, (PILL_WINDOW.x * ppp).ceil() as i32, ((PILL_PAD + PILL_HEIGHT + 2.0) * ppp).ceil() as i32, 87));
+        // The pill is in the middle of its window, and the card reaches from it to either
+        // end: the window is the same for both.
+        let pill = pill_rect(win, PILL_OPEN, 1.0);
+        assert_eq!(pill.top() - win.top(), win.bottom() - pill.bottom());
+        let (up, down) = (card_rect(win, true), card_rect(win, false));
+        assert_eq!((up.top(), down.top()), (win.top() + 1.0, pill.top()));
+        if CARD {
+            assert_eq!((up.bottom(), down.top(), down.bottom()), (pill.bottom(), pill.top(), win.bottom() - 1.0));
+        }
     }
 
     #[test]

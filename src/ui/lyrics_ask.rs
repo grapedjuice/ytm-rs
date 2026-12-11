@@ -17,14 +17,34 @@ pub const SETTLE: Duration = Duration::from_millis(2500);
 /// asked for twice. Longer than a lookup waits for a song's length (15 s).
 const ON_THE_WAY: Duration = Duration::from_secs(30);
 
+/// A playing song whose position hasn't moved for this long has stalled (its download
+/// fell behind): not heard. The position moves every 100 ms or so while it plays.
+pub const STALLED: Duration = Duration::from_millis(500);
+
 #[derive(Default)]
 pub struct LyricsAsk {
     /// The song whose lyrics are wanted and not asked for yet.
     pending: Option<Pending>,
-    /// The song last asked for, and when, while it's still the one wanted.
-    asked: Option<(String, Instant)>,
+    /// The song last asked for, while it's still the one wanted.
+    asked: Option<Asked>,
     /// The window was hidden last frame.
     hidden: bool,
+    /// The playing song's position last frame, and when it last moved.
+    moved: Option<(Duration, Instant)>,
+}
+
+struct Asked {
+    id: String,
+    at: Instant,
+    /// Its answer came (`got`). Until then an empty answer held is an older one: the
+    /// new one is still on its way.
+    answered: bool,
+}
+
+impl Asked {
+    fn new(id: String, at: Instant) -> Self {
+        Self { id, at, answered: false }
+    }
 }
 
 struct Pending {
@@ -80,12 +100,15 @@ impl LyricsAsk {
         if self.pending.as_ref().is_some_and(|p| p.track.id == track.id) {
             return false;
         }
-        let kept = |at: Instant| match held {
-            Held::Lyrics => true,
-            Held::Empty => false,
-            Held::Nothing => now.duration_since(at) < ON_THE_WAY,
+        let kept = |a: &Asked| {
+            let on_its_way = now.duration_since(a.at) < ON_THE_WAY;
+            match held {
+                Held::Lyrics => true,
+                Held::Empty => !a.answered && on_its_way,
+                Held::Nothing => on_its_way,
+            }
         };
-        if self.asked.as_ref().is_some_and(|(id, at)| *id == track.id && kept(*at)) {
+        if self.asked.as_ref().is_some_and(|a| a.id == track.id && kept(a)) {
             return false;
         }
         self.asked = None;
@@ -99,7 +122,36 @@ impl LyricsAsk {
         if self.pending.as_ref().is_some_and(|p| p.track.id == video_id) {
             self.pending = None;
         }
-        self.asked = Some((video_id.to_owned(), now));
+        self.asked = Some(Asked::new(video_id.to_owned(), now));
+    }
+
+    /// `video_id`'s lyrics came: an empty answer held from now on is this one, asked for
+    /// again when the song's wanted again.
+    pub fn got(&mut self, video_id: &str) {
+        if let Some(a) = self.asked.as_mut().filter(|a| a.id == video_id) {
+            a.answered = true;
+        }
+    }
+
+    /// A song's lyrics wait to be asked for.
+    pub fn waiting(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    /// Whether the song is heard: `playing` (not paused, nor buffering at its start), and
+    /// its `position` moving, so it isn't stalled midway either.
+    pub fn moving(&mut self, playing: bool, position: Duration, now: Instant) -> bool {
+        if !playing {
+            self.moved = None;
+            return false;
+        }
+        match &mut self.moved {
+            Some((at, when)) if *at == position => now.duration_since(*when) < STALLED,
+            moved => {
+                *moved = Some((position, now));
+                true
+            }
+        }
     }
 
     /// Every frame: the song to ask for now, or when to look again.
@@ -121,7 +173,7 @@ impl LyricsAsk {
         }
         if seen.on_screen || (seen.playing && (p.back || p.heard >= SETTLE)) {
             let track = self.pending.take().expect("pending was checked above").track;
-            self.asked = Some((track.id.clone(), now));
+            self.asked = Some(Asked::new(track.id.clone(), now));
             return Due::Now(track);
         }
         if seen.playing { Due::After(SETTLE - p.heard) } else { Due::Wait }
@@ -212,6 +264,23 @@ mod tests {
     }
 
     #[test]
+    fn a_song_stalled_midway_isnt_heard() {
+        let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
+        let at = |n| Duration::from_millis(n);
+        assert!(ask.moving(true, at(0), t0));
+        assert!(ask.moving(true, at(100), t0 + ms(100)));
+        // The download fell behind: the position stands still.
+        assert!(ask.moving(true, at(100), t0 + ms(400)));
+        assert!(!ask.moving(true, at(100), t0 + ms(600)));
+        assert!(!ask.moving(true, at(100), t0 + ms(5000)));
+        // It caught up.
+        assert!(ask.moving(true, at(200), t0 + ms(5100)));
+        // Paused: not heard; played again, heard at once.
+        assert!(!ask.moving(false, at(200), t0 + ms(6000)));
+        assert!(ask.moving(true, at(200), t0 + ms(60_000)));
+    }
+
+    #[test]
     fn hidden_nothing_is_asked_until_the_window_is_back() {
         let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
         ask.poll(t0, HIDDEN);
@@ -271,6 +340,7 @@ mod tests {
         ask.want(track("a"), Held::Nothing, t0);
         assert_eq!(ask.poll(t0, ON_SCREEN), Due::Now(track("a")));
         // Offline, it came back empty at once. Played again (back online): asked again, once.
+        ask.got("a");
         assert!(ask.want(track("a"), Held::Empty, t0 + ms(1000)));
         assert_eq!(ask.poll(t0 + ms(1000), ON_SCREEN), Due::Now(track("a")));
         assert_eq!(ask.poll(t0 + ms(1100), ON_SCREEN), Due::Wait);
@@ -291,5 +361,25 @@ mod tests {
         ask.asked_elsewhere("a", t0 + ms(60_000));
         assert!(!ask.want(track("a"), Held::Nothing, t0 + ms(60_100)));
         assert!(!ask.want(track("a"), Held::Lyrics, t0 + ms(600_000)));
+    }
+
+    #[test]
+    fn asked_elsewhere_over_an_old_empty_answer_isnt_asked_twice() {
+        let (mut ask, t0) = (LyricsAsk::default(), Instant::now());
+        ask.want(track("a"), Held::Nothing, t0);
+        assert_eq!(ask.poll(t0, ON_SCREEN), Due::Now(track("a")));
+        ask.got("a");
+        // Empty on screen, NetEase switched on: Settings asks. Played again before the answer
+        // came, the empty one still shown is the old one: the new one is on its way.
+        ask.asked_elsewhere("a", t0 + ms(1000));
+        assert!(!ask.want(track("a"), Held::Empty, t0 + ms(1100)), "on its way");
+        assert_eq!(ask.poll(t0 + ms(1200), ON_SCREEN), Due::Wait);
+        // It came back empty too: played again, it's asked again.
+        ask.got("a");
+        assert!(ask.want(track("a"), Held::Empty, t0 + ms(2000)));
+        assert_eq!(ask.poll(t0 + ms(2000), ON_SCREEN), Due::Now(track("a")));
+        // Another song's answer doesn't count as this one's.
+        ask.got("b");
+        assert!(!ask.want(track("a"), Held::Empty, t0 + ms(2100)));
     }
 }

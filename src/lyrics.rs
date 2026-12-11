@@ -473,9 +473,7 @@ impl Client {
         .flatten();
         if let Some(set) = kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            if !set.sources.is_empty() {
-                self.remember(q.video_id, netease_on, &set);
-            }
+            self.remember(q.video_id, netease_on, &set);
             return Ok(set);
         }
         log::info!("lyrics cache: miss for {}", q.video_id);
@@ -546,13 +544,16 @@ impl Client {
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
-        if !set.sources.is_empty() {
-            self.remember(q.video_id, netease_on, &set);
-        }
+        self.remember(q.video_id, netease_on, &set);
         Ok(set)
     }
 
+    /// Keeps a song's lyrics for replays, unless there are none or a source failed: like
+    /// what's kept on disk, a partial answer is looked up again on the next play.
     fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
+        if set.sources.is_empty() || set.incomplete {
+            return;
+        }
         let mut recent = self.recent.lock().unwrap();
         if recent.len() == RECENT {
             recent.pop_front();
@@ -2171,6 +2172,22 @@ mod incomplete_tests {
         // A complete one is saved as before, and lyrics saved before the flag read as complete.
         assert_eq!(serde_json::to_string(&LyricsSet::default()).unwrap(), r#"{"sources":[]}"#);
         assert!(!serde_json::from_str::<LyricsSet>(r#"{"sources":[]}"#).unwrap().incomplete);
+    }
+
+    #[test]
+    fn a_partial_answer_is_not_kept_for_replays() {
+        use super::{parse_plain, Client, Lyrics, Provider};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-{}", std::process::id()));
+        let client = Client::new(reqwest::Client::new(), &dir);
+        let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
+        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
+        client.remember("partial", false, &LyricsSet { sources: sources.clone(), incomplete: true });
+        assert!(!kept("partial"), "a source failed: the next play looks again");
+        client.remember("none", false, &LyricsSet::default());
+        assert!(!kept("none"));
+        client.remember("whole", false, &LyricsSet { sources, incomplete: false });
+        assert!(kept("whole"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 }
 

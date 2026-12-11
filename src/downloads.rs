@@ -950,14 +950,16 @@ pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
     if set.sources.is_empty() {
         return;
     }
-    let tagged = Some(tag_key(chosen_source(video_id, set)));
+    // The lyrics and the tag noted with them are written together, so a retag can't put
+    // back what they replace. A tag that couldn't be written isn't noted: it's tried again
+    // the next time the song plays.
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let tagged = tag_lyrics_locked(&audio, video_id, set).then(|| tag_key(chosen_source(video_id, set)));
     let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged }).unwrap_or_default();
     let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, json));
     if let Err(e) = saved {
         log::warn!("couldn't save the lyrics of {video_id}: {e}");
-        return;
     }
-    tag_lyrics(&audio, video_id, set);
 }
 
 /// Bring a downloaded song's lyrics tag in line with its saved lyrics.
@@ -978,15 +980,20 @@ pub fn follow_lyric_choice(video_id: &str) {
 
 /// Retag `audio` from the lyrics saved in `file` (`always`, or when the source `chosen`
 /// picks isn't the one last tagged), and note the source there, leaving the file's age
-/// as it was: it still says when the lyrics were last looked up. True when it retagged.
+/// as it was: it still says when the lyrics were last looked up. True when it retagged;
+/// a tag that couldn't be written isn't noted.
 fn sync_tag(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, always: bool) -> bool {
+    // Read once it's this one's turn, so lyrics saved meanwhile aren't written over.
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let Some(mut saved) = read_saved(file) else { return false };
     let key = tag_key(chosen(video_id, &saved.set));
     let behind = saved.tagged.as_deref() != Some(key.as_str());
     if !always && !behind {
         return false;
     }
-    tag_lyrics(audio, video_id, &saved.set);
+    if !tag_lyrics_locked(audio, video_id, &saved.set) {
+        return false;
+    }
     if behind {
         saved.tagged = Some(key);
         let modified = std::fs::metadata(file).and_then(|m| m.modified());
@@ -1009,23 +1016,27 @@ fn tag_key(source: Option<Provider>) -> String {
     source.map_or("", |p| p.key()).to_owned()
 }
 
-/// Write the lyrics tag `video_id`'s file should have, when it has something else.
-fn tag_lyrics(audio: &Path, video_id: &str, set: &LyricsSet) {
+/// Write the lyrics tag `video_id`'s file should have, when it has something else. Call
+/// with `WRITING` held: what it should hold is worked out once it's this one's turn, so a
+/// write that waited can't put back a pick or setting that a write before it replaced.
+/// False when the tag couldn't be written; true when it was, or the file has none.
+fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet) -> bool {
     // Only .m4a and .opus files are tagged (title, cover and all).
     if !audio.extension().is_some_and(|e| e == "m4a" || e == "opus") {
-        return;
+        return true;
     }
-    // What it should hold is worked out once it's this one's turn, so a write that waited
-    // can't put back a pick or setting that a write before it already replaced.
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let want = {
         let c = CHOICE.read().unwrap();
         let source = crate::lyrics::choose(&c.order, &c.pins, video_id, set);
         let shift = source.and_then(|p| c.offsets.get(&format!("{video_id}|{}", p.key()))).map_or(0, |s| (s * 1000.0).round() as i32);
         tag_text(set, source, file_lyrics(), shift)
     };
-    if let Err(e) = write_lyrics(audio, want.as_deref()) {
-        log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
+    match write_lyrics(audio, want.as_deref()) {
+        Ok(()) => true,
+        Err(e) => {
+            log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
+            false
+        }
     }
 }
 
@@ -1967,6 +1978,27 @@ mod tests {
         // A pick or new timing always retags.
         assert!(sync_tag(&audio, &file, "v", lrclib, true));
         assert_eq!(read_saved(&file).unwrap().set.sources.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tag_that_couldnt_be_written_isnt_noted() {
+        use crate::lyrics::{Line, Lyrics, Sync};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-tag-fail-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // An .m4a that isn't one: its tag can't be read or written.
+        let (audio, file) = (dir.join("song.m4a"), dir.join("v.json"));
+        std::fs::write(&audio, b"not an mp4").unwrap();
+        let lyrics = Lyrics { lines: vec![Line { start: 0, dur: 1000, text: "la".into(), ..Default::default() }], sync: Sync::Line, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let set = LyricsSet { sources: vec![lyrics], ..Default::default() };
+        std::fs::write(&file, serde_json::to_vec(&set).unwrap()).unwrap();
+        let lrclib = |_: &str, _: &LyricsSet| Some(Provider::LrclibSynced);
+        assert!(!sync_tag(&audio, &file, "v", lrclib, false));
+        assert!(!sync_tag(&audio, &file, "v", lrclib, true));
+        // Still not noted: the next play tries again.
+        assert_eq!(read_saved(&file).unwrap().tagged, None);
+        assert_eq!(std::fs::read(&audio).unwrap(), b"not an mp4");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

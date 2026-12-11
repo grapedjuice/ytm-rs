@@ -790,8 +790,15 @@ impl App {
 
     /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
     pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
-        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: self.playing() && !self.buffering };
-        match self.lyrics_ask.poll(std::time::Instant::now(), seen) {
+        let now = std::time::Instant::now();
+        let playing = self.playing() && !self.buffering;
+        // Stalled midway (the download fell behind): not heard, and looked at again soon.
+        let heard = self.lyrics_ask.moving(playing, self.audio.status.position(), now);
+        if playing && !heard && self.lyrics_ask.waiting() {
+            ctx.request_repaint_after(super::lyrics_ask::STALLED);
+        }
+        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        match self.lyrics_ask.poll(now, seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
                 self.backend.request(Req::Lyrics(track));

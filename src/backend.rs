@@ -1845,6 +1845,19 @@ impl Backend {
                 Req::UnlikeBoth { song, video } => {
                     let epoch = api.epoch();
                     let song_went = ytm::set_like(api, &song, false).await;
+                    // A music video disliked since (here or elsewhere) keeps its dislike.
+                    if ytm::disliked(api, &video, epoch).await.unwrap_or(false) {
+                        if api.epoch() != epoch {
+                            return Ok(None);
+                        }
+                        return Ok(Some(match song_went {
+                            Ok(()) => Resp::Liked { video_id: song, like: false, other: None },
+                            Err(e) => {
+                                log::warn!("unliking {song}: {e:#}");
+                                Resp::LikedMany { video_ids: Vec::new(), failed: vec![song], like: false, others: Vec::new() }
+                            }
+                        }));
+                    }
                     tokio::time::sleep(LIKE_GAP).await;
                     if api.epoch() != epoch {
                         return Ok(None);

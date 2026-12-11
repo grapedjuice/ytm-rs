@@ -2026,7 +2026,8 @@ pub async fn set_like(api: &Api, video_id: &str, like: bool) -> anyhow::Result<(
 /// liked separately, but with Premium, Liked Music lists a liked music video as its song,
 /// so the song shown may not be the one holding the like. `epoch`: the account and channel
 /// when the like was taken away; after a change the other half isn't theirs to touch.
-/// Returns the other half when its like was taken away too.
+/// A disliked other half keeps its dislike. Returns the other half when its like was
+/// taken away too.
 pub async fn remove_other_half_like(api: &Api, video_id: &str, epoch: u64, keep: &HashSet<String>) -> anyhow::Result<Option<String>> {
     if api.epoch() != epoch {
         return Ok(None);
@@ -2034,12 +2035,22 @@ pub async fn remove_other_half_like(api: &Api, video_id: &str, epoch: u64, keep:
     let body = json!({"videoId": video_id, "isAudioOnly": true, "enablePersistentPlaylistPanel": true});
     let v = api.call_signed_in("next", body).await?;
     let Some(other) = parse_other_half(&v, video_id, keep) else { return Ok(None) };
+    if disliked(api, &other, epoch).await? {
+        return Ok(None);
+    }
     tokio::time::sleep(crate::backend::LIKE_GAP).await;
     if api.epoch() != epoch {
         return Ok(None);
     }
     set_like(api, &other, false).await?;
     Ok(Some(other))
+}
+
+/// Whether `video_id` is disliked: taking a like away would take that away too. After an
+/// account change, as if it were, so it's left alone.
+pub async fn disliked(api: &Api, video_id: &str, epoch: u64) -> anyhow::Result<bool> {
+    let rating = song_rating(api, video_id).await?;
+    Ok(api.epoch() != epoch || rating == Some(SongRating::Dislike))
 }
 
 pub async fn dislike(api: &Api, video_id: &str) -> anyhow::Result<()> {

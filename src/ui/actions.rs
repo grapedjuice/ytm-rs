@@ -312,7 +312,8 @@ impl App {
                 if like && [Some(&heard), video.as_ref()].into_iter().flatten().any(|t| self.unliking_soon(&t.id)) {
                     return self.undo();
                 }
-                match video.filter(|_| !like) {
+                // Its music video, disliked, keeps its dislike: the song goes on its own.
+                match video.filter(|v| !like && self.ratings.get(&v.id) != Some(SongRating::Dislike)) {
                     Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
                     _ => self.apply(Action::Like(heard, like)),
                 }

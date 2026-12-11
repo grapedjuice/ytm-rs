@@ -83,8 +83,10 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
 
     // A failed read is a miss: the request still gets its answer from the API. Logs a fixed
     // string only, never the key or the id.
-    match kv.get(&key).text().await {
-        Ok(Some(stored)) => {
+    match kv.get(&key).bytes().await.map(|found| found.map(|bytes| unpack(&bytes))) {
+        // Not readable as an answer (it should not happen): the fresh answer below replaces it.
+        Ok(Some(None)) => console_log!("lyrics: stored answer unreadable, treated as a miss"),
+        Ok(Some(Some(stored))) => {
             if servable(&stored, now_secs()) {
                 console_log!("lyrics: hit");
                 return sse(stored, "hit");
@@ -141,11 +143,38 @@ async fn lyrics(req: &mut Request, env: &Env) -> Result<Response> {
         return sse(text, "bypass");
     };
     // A failed write only costs the next request another miss.
-    match kv.put(&key, text.as_str())?.expiration_ttl(ttl).execute().await {
+    match kv.put_bytes(&key, &pack(&text))?.expiration_ttl(ttl).execute().await {
         Ok(()) => console_log!("lyrics: miss, stored"),
         Err(_) => console_log!("lyrics: miss, not stored"),
     }
     sse(text, "miss")
+}
+
+/// The first two bytes of a gzip stream. A stored answer is text that starts with `event:` or
+/// `data:`, so these bytes tell a packed value from one stored as plain text.
+const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
+
+/// A stream as it is stored: gzipped, about a fifth of its size. If compressing fails (it
+/// writes to memory, so it should not), the plain text is stored, which `unpack` reads too.
+fn pack(text: &str) -> Vec<u8> {
+    use std::io::Write;
+    let mut gz = flate2::write::GzEncoder::new(Vec::with_capacity(text.len() / 4), flate2::Compression::default());
+    match gz.write_all(text.as_bytes()).and_then(|()| gz.finish()) {
+        Ok(packed) => packed,
+        Err(_) => text.as_bytes().to_vec(),
+    }
+}
+
+/// A stored value back as its stream: gzip from `pack`, or the plain text that was stored
+/// before answers were packed. `None` if it is neither.
+fn unpack(stored: &[u8]) -> Option<String> {
+    if !stored.starts_with(&GZIP_MAGIC) {
+        return String::from_utf8(stored.to_vec()).ok();
+    }
+    use std::io::Read;
+    let mut text = String::new();
+    flate2::read::GzDecoder::new(stored).read_to_string(&mut text).ok()?;
+    Some(text)
 }
 
 /// Whether the caller is over the per-IP limit on all `/v2/lyrics` requests (`ALL_LIMIT`).
@@ -699,6 +728,36 @@ mod tests {
 
     const NOW: u64 = 1_800_000_000;
     const DAY: u64 = 24 * 60 * 60;
+
+    #[test]
+    fn packed_answers_unpack_to_the_same_stream() {
+        for stream in [LRCLIB.to_owned(), spicy_stream("1700000000"), String::new(), "event: done\ndata: {}\n\n".repeat(5000), "na\u{ef}ve \u{6b4c}\u{8a5e} \u{1f3b5}\r\n".repeat(50)] {
+            let packed = pack(&stream);
+            assert!(packed.starts_with(&GZIP_MAGIC));
+            assert_eq!(unpack(&packed).as_deref(), Some(stream.as_str()));
+        }
+        // Repetitive text, like lyrics markup, shrinks a lot.
+        assert!(pack(&"event: done\ndata: {}\n\n".repeat(5000)).len() < 1000);
+    }
+
+    #[test]
+    fn answers_stored_as_plain_text_are_still_read() {
+        assert_eq!(unpack(LRCLIB.as_bytes()).as_deref(), Some(LRCLIB));
+        assert_eq!(unpack(b"").as_deref(), Some(""));
+    }
+
+    #[test]
+    fn a_damaged_stored_answer_is_not_served() {
+        let packed = pack(LRCLIB);
+        assert_eq!(unpack(&packed[..packed.len() / 2]), None);
+        assert_eq!(unpack(&[0x1f, 0x8b, 0xff, 0x00]), None);
+        assert_eq!(unpack(&[0xff, 0xfe, 0x00]), None);
+        // Gzip of bytes that are not UTF-8.
+        use std::io::Write;
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+        gz.write_all(&[0xff, 0xfe]).unwrap();
+        assert_eq!(unpack(&gz.finish().unwrap()), None);
+    }
 
     #[test]
     fn no_spicy_keeps_the_normal_ttl() {

@@ -93,7 +93,7 @@ pub enum Req {
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, starts: Vec<i32>, lang: Option<String>, target: String, translate: bool, romanize: bool },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -1692,9 +1692,25 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras { video_id, source, lines, starts, lang, target, translate, romanize } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
+                    let simpmusic = if source == "simpmusic" && translate {
+                        self.translate.simpmusic_translation(&video_id, &target, &lines, &starts).await
+                    } else {
+                        None
+                    };
+                    let fallback_needed = source != "simpmusic"
+                        || !translate
+                        || crate::translate::simpmusic_translation_needs_fallback(simpmusic.as_ref(), &lines);
+                    let fallback = if fallback_needed {
+                        self.translate.extras(&key, &lines, lang.as_deref(), &target).await
+                    } else if romanize {
+                        self.translate.romanization_only(&key, &lines, lang.as_deref(), &target).await
+                    } else {
+                        None
+                    };
+                    let extras = crate::translate::merge_simpmusic_translation(fallback, simpmusic, lines.len());
+                    let Some(extras) = extras else { return Ok(None) };
                     Resp::LyricsExtras { video_id, source, target, extras }
                 }
                 Req::Art { key, url } => {

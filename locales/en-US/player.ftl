@@ -33,6 +33,7 @@ player-sync-syllable = Syllable synced
 player-sync-word = Word synced
 player-sync-line = Line synced
 player-sync-none = Not synced
+player-sync-mixed = Mixed timing
 player-lyrics-source = Lyrics source
 player-only-lyrics-source = Lyrics source · only one found
 player-lyrics-source-name = Lyrics source: { $name }

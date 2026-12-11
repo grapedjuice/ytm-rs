@@ -53,7 +53,9 @@ impl Prefs {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
             }
-            let at = if *p == Provider::OriginalRetimed {
+            let at = if *p == Provider::SimpMusic {
+                order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap_or(order.len())
+            } else if *p == Provider::OriginalRetimed {
                 order.iter().position(|(q, _)| q.sync() == SyncKind::Unsynced).unwrap_or(order.len())
             } else {
                 Provider::ALL[..di]
@@ -63,7 +65,7 @@ impl Prefs {
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
             };
-            order.insert(at, (*p, !p.is_netease()));
+            order.insert(at, (*p, !p.is_netease() && *p != Provider::SimpMusic));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         Self {
@@ -136,6 +138,7 @@ impl Prefs {
     /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
     pub fn share(&self) {
         crate::lyrics::set_netease_enabled(self.order.iter().any(|(p, on)| p.is_netease() && *on));
+        crate::lyrics::set_simpmusic_enabled(self.order.iter().any(|(p, on)| *p == Provider::SimpMusic && *on));
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
 
@@ -253,6 +256,10 @@ mod tests {
         let get = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,d_bLyrics-richsynced".to_owned());
         let p = Prefs::load(&get);
         assert_eq!(p.order.len(), Provider::ALL.len());
+        let simpmusic = p.order.iter().position(|(q, _)| *q == Provider::SimpMusic).unwrap();
+        let retimed = p.order.iter().position(|(q, _)| *q == Provider::OriginalRetimed).unwrap();
+        assert!(simpmusic < retimed);
+        assert!(!p.order[simpmusic].1);
         let i = |q: Provider| p.order.iter().position(|(x, _)| *x == q).unwrap();
         assert!(i(Provider::LrclibSynced) < i(Provider::BLyricsRich));
         assert!(!p.order[i(Provider::BLyricsRich)].1);
@@ -279,7 +286,8 @@ mod tests {
         let saved = |k: &str| (k == "lyric_providers").then(|| "lrclib-synced,legato-synced,lrclib-plain".to_owned());
         for p in [Prefs::load(&|_| None), Prefs::load(&saved)] {
             assert!(p.order.iter().filter(|(x, _)| x.is_netease()).count() == 3);
-            assert!(p.order.iter().all(|(x, on)| *on != x.is_netease()));
+            assert!(p.order.iter().filter(|(x, _)| x.is_netease()).all(|(_, on)| !on));
+            assert!(!p.order.iter().find(|(x, _)| *x == Provider::SimpMusic).unwrap().1);
         }
     }
 
@@ -294,6 +302,16 @@ mod tests {
         }
         let get = |k: &str| (k == "lyric_providers").then(|| "d_original-retimed".to_owned());
         assert!(Prefs::load(&get).order.contains(&(Provider::OriginalRetimed, false)));
+    }
+
+    #[test]
+    fn simpmusic_mixed_timing_is_grouped_before_retimed_original_and_off_by_default() {
+        let prefs = Prefs::load(&|_| None);
+        let simpmusic = prefs.order.iter().position(|(p, _)| *p == Provider::SimpMusic).unwrap();
+        let retimed = prefs.order.iter().position(|(p, _)| *p == Provider::OriginalRetimed).unwrap();
+        assert_eq!(Provider::SimpMusic.sync(), SyncKind::Mixed);
+        assert!(simpmusic < retimed);
+        assert!(!prefs.order[simpmusic].1);
     }
 
     fn set(of: &[Provider]) -> LyricsSet {

@@ -24,6 +24,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
+mod simpmusic;
+
 const API: &str = "https://lyrics.api.dacubeking.com/";
 /// The maintainer's caching proxy in front of `API`, asked first for the Better Lyrics
 /// stream. `YTM_LYRICS_SERVER` overrides it (e.g. `http://127.0.0.1:8787/` for `wrangler
@@ -33,9 +35,14 @@ const UNISON_API: &str = "https://unison.betterlyrics.org/lyrics";
 const LRCLIB_SEARCH: &str = "https://lrclib.net/api/search";
 const NETEASE: &str = "https://music.163.com";
 static NETEASE_ENABLED: AtomicBool = AtomicBool::new(false);
+static SIMPMUSIC_ENABLED: AtomicBool = AtomicBool::new(false);
 
 pub fn set_netease_enabled(enabled: bool) {
     NETEASE_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+pub fn set_simpmusic_enabled(enabled: bool) {
+    SIMPMUSIC_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
 /// One source of lyrics, in the extension's default priority order (its
@@ -60,6 +67,7 @@ pub enum Provider {
     LrclibPlain,
     NeteasePlain,
     YoutubePlain,
+    SimpMusic,
     /// Musixmatch lyrics a downloaded song kept from when it was a source. Never asked
     /// for, and not in the listener's order: shown after every source that is.
     #[serde(alias = "MusixmatchRich", alias = "MusixmatchSynced")]
@@ -73,10 +81,12 @@ pub enum SyncKind {
     Word,
     Line,
     Unsynced,
+    /// The source can provide multiple timing styles, depending on the track.
+    Mixed,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 17] = [
+    pub const ALL: [Provider; 18] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
@@ -94,6 +104,7 @@ impl Provider {
         Provider::LrclibPlain,
         Provider::NeteasePlain,
         Provider::YoutubePlain,
+        Provider::SimpMusic,
     ];
 
     /// The extension's key for it (also how the order is stored).
@@ -116,6 +127,7 @@ impl Provider {
             Provider::LrclibPlain => "lrclib-plain",
             Provider::NeteasePlain => "netease-plain",
             Provider::YoutubePlain => "yt-lyrics",
+            Provider::SimpMusic => "simpmusic",
             Provider::MusixmatchSaved => "musixmatch-saved",
         }
     }
@@ -148,6 +160,7 @@ impl Provider {
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
+            Provider::SimpMusic => "SimpMusic",
             Provider::MusixmatchSaved => "Musixmatch",
         }
     }
@@ -173,6 +186,7 @@ impl Provider {
             | Provider::NeteaseSynced
             | Provider::OriginalRetimed
             | Provider::MusixmatchSaved => SyncKind::Line,
+            Provider::SimpMusic => SyncKind::Mixed,
             Provider::UnisonPlain | Provider::LrclibPlain | Provider::NeteasePlain | Provider::YoutubePlain => SyncKind::Unsynced,
         }
     }
@@ -400,8 +414,11 @@ pub struct Client {
     /// When the lyrics proxy last failed; it isn't asked again for a while, so a dead one
     /// doesn't add its wait to every song.
     proxy_down: std::sync::Mutex<Option<std::time::Instant>>,
+    /// SimpMusic's alpha API denies some third-party clients or rate limits them; avoid
+    /// retrying every track for a short period after either response.
+    simpmusic_unavailable_until: std::sync::Mutex<Option<std::time::Instant>>,
     /// The last few songs' lyrics, for replays and going back.
-    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, LyricsSet)>>,
+    recent: std::sync::Mutex<std::collections::VecDeque<(String, bool, bool, LyricsSet)>>,
     /// What's kept between runs, behind `recent`.
     disk: std::sync::Arc<crate::lyrics_cache::DiskCache>,
 }
@@ -441,6 +458,7 @@ impl Client {
             jwt: tokio::sync::Mutex::new(cached),
             challenge_failed: Default::default(),
             proxy_down: Default::default(),
+            simpmusic_unavailable_until: Default::default(),
             recent: Default::default(),
             disk,
         }
@@ -451,12 +469,13 @@ impl Client {
     /// stream brought nothing from it.
     pub async fn fetch(&self, q: &Query<'_>, youtube: impl Future<Output = anyhow::Result<Option<String>>>) -> anyhow::Result<LyricsSet> {
         let netease_on = NETEASE_ENABLED.load(Ordering::Relaxed);
-        if let Some((_, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, _)| id == q.video_id && *on == netease_on) {
+        let simpmusic_on = SIMPMUSIC_ENABLED.load(Ordering::Relaxed);
+        if let Some((_, _, _, l)) = self.recent.lock().unwrap().iter().find(|(id, on, simpmusic, _)| id == q.video_id && *on == netease_on && *simpmusic == simpmusic_on) {
             return Ok(l.clone());
         }
         let kept = tokio::task::spawn_blocking({
             let (disk, id) = (self.disk.clone(), q.video_id.to_owned());
-            move || disk.load(&id, netease_on, crate::unix_secs())
+            move || disk.load_for(&id, netease_on, simpmusic_on, crate::unix_secs())
         })
         .await
         .ok()
@@ -464,7 +483,7 @@ impl Client {
         if let Some(set) = kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
             if !set.sources.is_empty() {
-                self.remember(q.video_id, netease_on, &set);
+                self.remember(q.video_id, netease_on, simpmusic_on, &set);
             }
             return Ok(set);
         }
@@ -472,11 +491,19 @@ impl Client {
         let netease = async {
             if netease_on { self.fetch_netease(q).await } else { Ok(vec![]) }
         };
-        let (stream, unison, youtube, netease) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease);
+        let simpmusic = simpmusic::fetch_if_enabled(
+            simpmusic_on,
+            &self.http,
+            q,
+            &self.simpmusic_unavailable_until,
+            std::time::Instant::now(),
+        );
+        let (stream, unison, youtube, netease, simpmusic) = tokio::join!(self.fetch_stream(q), self.fetch_unison(q), youtube, netease, simpmusic);
         let mut sources = Vec::new();
         // Whether every source answered, a "no lyrics" included: what's kept on disk is
         // only what nothing failed to add to.
         let mut all_ok = true;
+        let mut simpmusic_blocked = false;
         match stream {
             Ok((s, clean)) => {
                 all_ok &= clean;
@@ -508,6 +535,16 @@ impl Client {
                 log::info!("NetEase lyrics: {err:#}");
             }
         }
+        match simpmusic {
+            Ok(source) => sources.extend(source),
+            Err(err) => {
+                all_ok &= simpmusic::invalidates_cache(&err);
+                simpmusic_blocked |= simpmusic::prevents_empty_cache(&err);
+                if err.downcast_ref::<simpmusic::BackoffActive>().is_none() {
+                    log::info!("SimpMusic lyrics: {err:#}");
+                }
+            }
+        }
         // The stream asks LRCLib by YouTube's own title, which misses "Song (Official
         // Video)" and "Artist - Song"; and when the stream fails, LRCLib still answers.
         if !sources.iter().any(|l| matches!(l.provider, Provider::LrclibSynced | Provider::LrclibPlain)) {
@@ -530,24 +567,29 @@ impl Client {
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let set = LyricsSet { sources };
-        if crate::lyrics_cache::cacheable(all_ok, q.duration) {
+        if simpmusic::should_cache_result(
+            all_ok,
+            q.duration,
+            !set.sources.is_empty(),
+            simpmusic_blocked,
+        ) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
-            tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
+            tokio::task::spawn_blocking(move || disk.store_for(&id, netease_on, simpmusic_on, &keep, crate::unix_secs()));
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
         if !set.sources.is_empty() {
-            self.remember(q.video_id, netease_on, &set);
+            self.remember(q.video_id, netease_on, simpmusic_on, &set);
         }
         Ok(set)
     }
 
-    fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
+    fn remember(&self, video_id: &str, netease_on: bool, simpmusic_on: bool, set: &LyricsSet) {
         let mut recent = self.recent.lock().unwrap();
         if recent.len() == RECENT {
             recent.pop_front();
         }
-        recent.push_back((video_id.to_owned(), netease_on, set.clone()));
+        recent.push_back((video_id.to_owned(), netease_on, simpmusic_on, set.clone()));
     }
 
     /// The stream's lyrics, and whether it was a clean answer (see `stream_clean`): from the

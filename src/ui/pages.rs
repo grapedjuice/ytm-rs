@@ -3224,6 +3224,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         let mut swap: Option<(usize, usize)> = None;
         let mut changed = false;
         let mut netease_enabled = false;
+        let mut simpmusic_changed = false;
         for (i, entry) in app.lyric_prefs.order.iter_mut().enumerate() {
             let (p, on) = *entry;
             let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::hover());
@@ -3239,6 +3240,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
                 entry.1 = enabled;
                 changed = true;
                 netease_enabled |= p.is_netease() && enabled;
+                simpmusic_changed |= p == crate::lyrics::Provider::SimpMusic;
             }
             row.add_space(10.0);
             let kind = match p.sync() {
@@ -3246,6 +3248,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
                 crate::lyrics::SyncKind::Word => "word",
                 crate::lyrics::SyncKind::Line => "line",
                 crate::lyrics::SyncKind::Unsynced => "plain",
+                crate::lyrics::SyncKind::Mixed => crate::tr!("player-sync-mixed"),
             };
             row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));
             row.label(egui::RichText::new(kind).font(theme::regular(12.0)).color(theme::text_dim()));
@@ -3266,7 +3269,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         if changed {
             app.lyric_prefs.share();
         }
-        if netease_enabled && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
+        if (netease_enabled || simpmusic_changed) && let Some(track) = app.playing_as().or_else(|| app.current()).cloned() {
             app.backend.request(crate::backend::Req::Lyrics(track));
         }
         ui.add_space(6.0);

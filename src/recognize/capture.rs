@@ -1,27 +1,90 @@
-//! What the computer is playing, as it plays: mono samples off the default output.
-//! Windows: WASAPI loopback, which cpal opens for an output device's input. macOS 14.6
-//! on: a Core Audio tap, likewise through cpal. Linux: the default output's monitor, from
-//! `parec`.
+//! Mono samples from the default microphone or from what the computer plays.
+//! Output capture uses WASAPI loopback on Windows, a Core Audio tap on macOS 14.6
+//! and later, and the default output's monitor through `parec` on Linux.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::Problem;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    Output,
+    Microphone,
+}
+
+impl Source {
+    fn open_error(self) -> Problem {
+        match self {
+            Self::Output => Problem::Unsupported,
+            Self::Microphone => Problem::MicrophoneUnavailable,
+        }
+    }
+}
+
 pub enum Event {
-    /// The samples' rate, and how many channels the device had before they were folded to
-    /// mono, before any.
+    #[cfg(target_os = "macos")]
+    PermissionPending,
+    /// The open stream's sample rate and channel count before folding to mono.
     Rate(u32, usize),
     Audio(Vec<f32>),
     Failed(Problem),
 }
 
-pub type Tx = tokio::sync::mpsc::UnboundedSender<Event>;
+pub type Rx = tokio::sync::mpsc::UnboundedReceiver<(Source, Event)>;
+
+#[derive(Clone)]
+struct Tx {
+    source: Source,
+    channel: tokio::sync::mpsc::UnboundedSender<(Source, Event)>,
+}
+
+impl Tx {
+    fn send(&self, event: Event) {
+        let _ = self.channel.send((self.source, event));
+    }
+}
+
+/// Open both devices independently so a permission prompt or a missing device can't
+/// prevent the other stream from starting.
+pub fn start(stop: &std::sync::Arc<AtomicBool>) -> Rx {
+    let (channel, rx) = tokio::sync::mpsc::unbounded_channel();
+    for source in [Source::Output, Source::Microphone] {
+        let tx = Tx { source, channel: channel.clone() };
+        let stop = stop.clone();
+        if let Err(e) = std::thread::Builder::new().name(format!("recognize-{source:?}")).spawn(move || record(&stop, &tx)) {
+            log::warn!("recognize: {source:?}: {e}");
+            let _ = channel.send((source, Event::Failed(source.open_error())));
+        }
+    }
+    rx
+}
 
 /// Records until `stop`. Blocks: run it on a thread of its own.
-pub fn record(stop: &AtomicBool, tx: &Tx) {
-    if let Err(p) = run(stop, tx) {
-        let _ = tx.send(Event::Failed(p));
+fn record(stop: &AtomicBool, tx: &Tx) {
+    let result = run(tx.source, stop, tx);
+    // Opening a Bluetooth headset's microphone can change its output format. Reopen
+    // the tap on the new format without interrupting the microphone.
+    #[cfg(target_os = "macos")]
+    let result = if tx.source == Source::Output && result == Err(Problem::DeviceChanged) {
+        let mut result = result;
+        for _ in 0..3 {
+            std::thread::sleep(Duration::from_millis(250));
+            if stop.load(Ordering::Relaxed) {
+                return;
+            }
+            result = run(tx.source, stop, tx);
+            if result.is_ok() {
+                break;
+            }
+        }
+        result
+    } else {
+        result
+    };
+    if let Err(p) = result {
+        log::warn!("recognize: {:?}: {p:?}", tx.source);
+        tx.send(Event::Failed(p));
     }
 }
 
@@ -29,38 +92,49 @@ pub fn record(stop: &AtomicBool, tx: &Tx) {
 const TICK: Duration = Duration::from_millis(50);
 
 #[cfg(any(windows, target_os = "macos"))]
-fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
+fn run(source: Source, stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
     use cpal::{FromSample, SampleFormat, SizedSample};
 
-    let device = cpal::default_host().default_output_device().ok_or(Problem::NoDevice)?;
-    // cpal taps an output only when it has no input of its own (a headset's would be its
-    // microphone), and its loopback needs macOS 14.6 (CoreAudio's tap, from 14.2, is linked
-    // weakly for before).
-    #[cfg(target_os = "macos")]
-    if !macos_at_least(14, 6) {
-        return Err(Problem::Unsupported);
-    }
-    #[cfg(target_os = "macos")]
-    if device.supports_input() {
-        return Err(Problem::HeadsetOutput);
-    }
-    let config = device.default_output_config().map_err(|e| failed(e, Problem::NoDevice))?;
+    let host = cpal::default_host();
+    let (device, config) = match source {
+        Source::Microphone => {
+            #[cfg(target_os = "macos")]
+            if !microphone_allowed(stop, tx) || stop.load(Ordering::Relaxed) {
+                return Err(Problem::MicrophoneUnavailable);
+            }
+            let device = host.default_input_device().ok_or(Problem::MicrophoneUnavailable)?;
+            let config = device.default_input_config().map_err(|e| failed(e, Problem::MicrophoneUnavailable))?;
+            (device, config)
+        }
+        Source::Output => {
+            // cpal only taps an output if it has no input of its own. Opening a headset's
+            // input here would silently use its microphone.
+            #[cfg(target_os = "macos")]
+            if !macos_at_least(14, 6) {
+                return Err(Problem::Unsupported);
+            }
+            let device = host.default_output_device().ok_or(Problem::NoDevice)?;
+            #[cfg(target_os = "macos")]
+            if device.supports_input() {
+                return Err(Problem::HeadsetOutput);
+            }
+            let config = device.default_output_config().map_err(|e| failed(e, Problem::NoDevice))?;
+            (device, config)
+        }
+    };
     // Canceled while the device took its time to answer.
     if stop.load(Ordering::Relaxed) {
         return Ok(());
     }
     let channels = config.channels() as usize;
-    log::info!("recognize: capturing {} Hz, {channels} channels, {}", config.sample_rate(), config.sample_format());
-    let _ = tx.send(Event::Rate(config.sample_rate(), channels));
-
-    fn build<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, tx: &Tx) -> Result<cpal::Stream, cpal::Error>
+    fn build<T: SizedSample>(device: &cpal::Device, config: cpal::StreamConfig, channels: usize, tx: &Tx, lost: std::sync::Arc<AtomicBool>) -> Result<cpal::Stream, cpal::Error>
     where
         f32: FromSample<T>,
     {
-        let (tx, lost) = (tx.clone(), tx.clone());
+        let tx = tx.clone();
         let audio = move |data: &[T], _: &_| {
-            let _ = tx.send(Event::Audio(mono(data, channels)));
+            tx.send(Event::Audio(mono(data, channels)));
         };
         // The device went away or changed format: this recording is over. Not a glitch, nor
         // the stream following a new default output.
@@ -68,28 +142,61 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
             use cpal::ErrorKind::{DeviceChanged, RealtimeDenied, Xrun};
             if !matches!(e.kind(), Xrun | RealtimeDenied | DeviceChanged) {
                 log::warn!("recognize: capture: {e}");
-                let _ = lost.send(Event::Failed(Problem::DeviceChanged));
+                lost.store(true, Ordering::Relaxed);
             }
         };
         device.build_input_stream(config, audio, err, None)
     }
     let c = config.config();
+    let lost = std::sync::Arc::new(AtomicBool::new(false));
     let stream = match config.sample_format() {
-        SampleFormat::F32 => build::<f32>(&device, c, channels, tx),
-        SampleFormat::I16 => build::<i16>(&device, c, channels, tx),
-        SampleFormat::I32 => build::<i32>(&device, c, channels, tx),
+        SampleFormat::F32 => build::<f32>(&device, c, channels, tx, lost.clone()),
+        SampleFormat::I16 => build::<i16>(&device, c, channels, tx, lost.clone()),
+        SampleFormat::I32 => build::<i32>(&device, c, channels, tx, lost.clone()),
         f => {
             log::warn!("recognize: can't record {f}");
-            return Err(Problem::Unsupported);
+            return Err(source.open_error());
         }
     }
-    // No permission to record what plays, on macOS.
-    .map_err(|e| failed(e, Problem::Unsupported))?;
-    stream.play().map_err(|e| failed(e, Problem::Unsupported))?;
+    .map_err(|e| failed(e, source.open_error()))?;
+    stream.play().map_err(|e| failed(e, source.open_error()))?;
+    log::info!("recognize: capturing {source:?} at {} Hz, {channels} channels, {}", config.sample_rate(), config.sample_format());
+    tx.send(Event::Rate(config.sample_rate(), channels));
     while !stop.load(Ordering::Relaxed) {
+        if lost.load(Ordering::Relaxed) {
+            return Err(Problem::DeviceChanged);
+        }
         std::thread::sleep(TICK);
     }
     Ok(())
+}
+
+/// Without permission Core Audio can deliver silence as if the microphone worked.
+#[cfg(target_os = "macos")]
+fn microphone_allowed(stop: &AtomicBool, events: &Tx) -> bool {
+    use objc2_av_foundation::{AVAuthorizationStatus as Status, AVCaptureDevice, AVMediaTypeAudio};
+    // AVMediaTypeAudio is a valid capture media type on every supported macOS version.
+    let Some(audio) = (unsafe { AVMediaTypeAudio }) else { return false };
+    match unsafe { AVCaptureDevice::authorizationStatusForMediaType(audio) } {
+        Status::Authorized => true,
+        Status::NotDetermined => {
+            events.send(Event::PermissionPending);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let reply = block2::RcBlock::new(move |granted: objc2::runtime::Bool| {
+                let _ = tx.send(granted.as_bool());
+            });
+            unsafe { AVCaptureDevice::requestAccessForMediaType_completionHandler(audio, &reply) };
+            while !stop.load(Ordering::Relaxed) {
+                match rx.recv_timeout(TICK) {
+                    Ok(granted) => return granted,
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                }
+            }
+            false
+        }
+        _ => false,
+    }
 }
 
 /// The macOS version is `major.minor` or later.
@@ -105,29 +212,33 @@ fn macos_at_least(major: u32, minor: u32) -> bool {
 /// so the app starts without either. It mixes down and resamples: the audio comes as the
 /// fingerprint wants it.
 #[cfg(target_os = "linux")]
-fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
+fn run(source: Source, stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     use std::io::Read;
     use std::process::{Command, Stdio};
 
     let rate = super::signature::SAMPLE_RATE;
     // Not installed (pulseaudio-utils; libpulse on Arch).
     let mut child = Command::new("parec")
-        .args(["--device=@DEFAULT_MONITOR@", "--raw", "--format=float32le", "--channels=1", "--latency-msec=50", "--client-name=ytm-rs"])
+        .arg(match source {
+            Source::Output => "--device=@DEFAULT_MONITOR@",
+            Source::Microphone => "--device=@DEFAULT_SOURCE@",
+        })
+        .args(["--raw", "--format=float32le", "--channels=1", "--latency-msec=50", "--client-name=ytm-rs"])
         .arg(format!("--rate={rate}"))
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
-        .map_err(|e| failed(format!("parec: {e}"), Problem::Unsupported))?;
+        .map_err(|e| failed(format!("parec: {e}"), source.open_error()))?;
     let mut out = child.stdout.take().ok_or(Problem::Unsupported)?;
-    log::info!("recognize: capturing {rate} Hz, 1 channel, f32");
-    let _ = tx.send(Event::Rate(rate, 1));
+    log::info!("recognize: capturing {source:?} at {rate} Hz, 1 channel, f32");
+    tx.send(Event::Rate(rate, 1));
     let audio = tx.clone();
     // Reads until parec is gone: 50 ms at a time.
     let reader = std::thread::spawn(move || {
         let mut buf = vec![0u8; rate as usize / 20 * 4];
         while out.read_exact(&mut buf).is_ok() {
-            let _ = audio.send(Event::Audio(buf.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()));
+            audio.send(Event::Audio(buf.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()));
         }
     });
     let done = loop {
@@ -138,7 +249,11 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
         if let Ok(Some(status)) = child.try_wait() {
             let mut why = String::new();
             let _ = child.stderr.take().map(|mut e| e.read_to_string(&mut why));
-            break Err(failed(format!("parec {status}: {}", why.trim()), Problem::NoDevice));
+            let problem = match source {
+                Source::Output => Problem::NoDevice,
+                Source::Microphone => Problem::MicrophoneUnavailable,
+            };
+            break Err(failed(format!("parec {status}: {}", why.trim()), problem));
         }
         std::thread::sleep(TICK);
     };
@@ -148,7 +263,7 @@ fn run(stop: &AtomicBool, tx: &Tx) -> Result<(), Problem> {
     done
 }
 #[cfg(not(any(windows, target_os = "macos", target_os = "linux")))]
-fn run(_stop: &AtomicBool, _tx: &Tx) -> Result<(), Problem> {
+fn run(_source: Source, _stop: &AtomicBool, _tx: &Tx) -> Result<(), Problem> {
     Err(Problem::Unsupported)
 }
 
@@ -183,16 +298,56 @@ mod tests {
     #[test]
     #[ignore]
     fn records() {
+        records_from(Source::Output);
+    }
+
+    /// Local hardware check. Play sound on the computer and near the microphone.
+    /// This only counts frames and measures peaks. It never saves or submits audio.
+    #[tokio::test]
+    #[ignore = "requires simultaneous output and microphone capture"]
+    async fn records_both_inputs() {
+        let stop = std::sync::Arc::new(AtomicBool::new(false));
+        let mut rx = start(&stop);
+        let mut samples = [0; 2];
+        let mut peaks = [0.0_f32; 2];
+        let mut rates = [0; 2];
+        let _ = tokio::time::timeout(Duration::from_secs(5), async {
+            while let Some((source, event)) = rx.recv().await {
+                let i = source as usize;
+                match event {
+                    #[cfg(target_os = "macos")]
+                    Event::PermissionPending => {}
+                    Event::Rate(rate, _) => rates[i] = rate,
+                    Event::Audio(a) => {
+                        samples[i] += a.len();
+                        peaks[i] = a.iter().fold(peaks[i], |peak, s| peak.max(s.abs()));
+                    }
+                    Event::Failed(p) => println!("{source:?}: {p:?}"),
+                }
+            }
+        }).await;
+        stop.store(true, Ordering::Relaxed);
+        for source in [Source::Output, Source::Microphone] {
+            let i = source as usize;
+            println!("{source:?}: {} samples at {} Hz, peak {:.5}", samples[i], rates[i], peaks[i]);
+        }
+        assert!(samples.iter().all(|&n| n > 0));
+        assert!(peaks.iter().all(|&p| p > 1e-4));
+    }
+
+    fn records_from(source: Source) {
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let stop = std::sync::Arc::new(AtomicBool::new(false));
         let recording = stop.clone();
-        let t = std::thread::spawn(move || record(&recording, &tx));
+        let t = std::thread::spawn(move || record(&recording, &Tx { source, channel: tx }));
         std::thread::sleep(Duration::from_secs(1));
         stop.store(true, Ordering::Relaxed);
         t.join().unwrap();
         let (mut rate, mut channels, mut samples) = (0, 0, 0);
-        while let Ok(e) = rx.try_recv() {
+        while let Ok((_, e)) = rx.try_recv() {
             match e {
+                #[cfg(target_os = "macos")]
+                Event::PermissionPending => {}
                 Event::Rate(r, c) => (rate, channels) = (r, c),
                 Event::Audio(a) => samples += a.len(),
                 Event::Failed(p) => panic!("{p:?}"),

@@ -1,4 +1,4 @@
-//! "Recognize song": listen to what the computer is playing, ask Shazam what it is, and
+//! "Recognize song": listen to the computer and its microphone, ask Shazam what it is, and
 //! find it on YouTube Music. Experimental: Shazam's endpoint is unofficial.
 //!
 //! It records for up to 12 s and asks at 4, 8 and 12 (each time about all it has heard),
@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::model::Track;
-use capture::Event;
+use capture::{Event, Source};
 pub use meter::BARS;
 pub use shazam::Heard;
 use signature::{SAMPLE_RATE, Signature};
@@ -26,11 +26,20 @@ const QUIET: Duration = Duration::from_secs(10);
 /// What's worth asking about.
 const ENOUGH: Duration = Duration::from_secs(2);
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Inputs {
+    Opening,
+    MicrophonePermission,
+    Output,
+    Microphone,
+    Both,
+}
+
 #[derive(Clone)]
 pub enum Phase {
     /// Recording, and asking about what it has so far. `hearing`: something plays (else,
     /// silence so far).
-    Listening { hearing: bool },
+    Listening { hearing: bool, inputs: Inputs },
     /// Done recording: asking about all of it, or looking the answer up on YouTube Music.
     Identifying,
     Found(Box<Track>),
@@ -50,6 +59,7 @@ pub enum Problem {
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     HeadsetOutput,
     NoDevice,
+    MicrophoneUnavailable,
     NothingPlaying,
     DeviceChanged,
     Offline,
@@ -67,7 +77,7 @@ struct State {
     stop: Arc<AtomicBool>,
     cool_down: Option<Instant>,
     /// What it hears, and when.
-    bars: ([f32; BARS], Option<Instant>),
+    bars: [([f32; BARS], Option<Instant>); 2],
 }
 
 #[derive(Default)]
@@ -86,10 +96,15 @@ impl Recognizer {
 
     /// What it hears now, 0 to 1 from low to high: flat once nothing comes.
     pub fn bars(&self) -> [f32; BARS] {
-        match self.state.lock().unwrap().bars {
-            (bars, Some(at)) if at.elapsed() < Duration::from_millis(200) => bars,
-            _ => [0.0; BARS],
+        let mut combined = [0.0_f32; BARS];
+        for (bars, at) in self.state.lock().unwrap().bars {
+            if at.is_some_and(|t| t.elapsed() < Duration::from_millis(200)) {
+                for (level, new) in combined.iter_mut().zip(bars) {
+                    *level = level.max(new);
+                }
+            }
         }
+        combined
     }
 
     pub fn busy(&self) -> bool {
@@ -117,18 +132,11 @@ impl Recognizer {
         }
         s.run += 1;
         s.stop = Arc::new(AtomicBool::new(false));
-        s.phase = Some(Phase::Listening { hearing: false });
+        s.phase = Some(Phase::Listening { hearing: false, inputs: Inputs::Opening });
         let (run, stop) = (s.run, s.stop.clone());
         drop(s);
 
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
-        let recording = stop.clone();
-        let spawned = std::thread::Builder::new().name("recognize".into()).spawn(move || capture::record(&recording, &tx));
-        if let Err(e) = spawned {
-            log::warn!("recognize: {e}");
-            self.finish(run, Phase::Failed(Problem::Unsupported));
-            return true;
-        }
+        let rx = capture::start(&stop);
         let (this, api, http, backend) = (self.clone(), rt.api(), rt.http(), rt.clone());
         rt.spawn(async move {
             // The recording ends with this, however it ends.
@@ -162,10 +170,10 @@ impl Recognizer {
         s.phase = Some(phase);
     }
 
-    fn set_bars(&self, run: u64, bars: [f32; BARS]) {
+    fn set_bars(&self, run: u64, source: Source, bars: [f32; BARS]) {
         let mut s = self.state.lock().unwrap();
         if s.run == run {
-            s.bars = (bars, Some(Instant::now()));
+            s.bars[source as usize] = (bars, Some(Instant::now()));
         }
     }
 
@@ -179,11 +187,13 @@ impl Recognizer {
     /// Records, and asks at each of `ASK_AT` about what's new since the last ask, while it
     /// keeps recording (one ask at a time: a slow one makes the next wait). Closing the run
     /// drops this, and so any ask under way.
-    async fn listen(&self, run: u64, mut rx: tokio::sync::mpsc::UnboundedReceiver<Event>, skip: Duration, stop: &AtomicBool, api: &crate::ytmapi::Api, http: &reqwest::Client) -> Phase {
-        let start = Instant::now();
-        let mut ear = Ear::default();
-        // The next of `ASK_AT`; one is due; how much audio the last ask had.
-        let (mut next, mut due, mut asked) = (0, false, 0);
+    async fn listen(&self, run: u64, mut rx: capture::Rx, skip: Duration, stop: &AtomicBool, api: &crate::ytmapi::Api, http: &reqwest::Client) -> Phase {
+        let start = tokio::time::Instant::now();
+        let mut window = start;
+        let mut permission_pending = false;
+        let mut ears = [Ear::default(), Ear::default()];
+        // The next scheduled attempt, and whether one is due.
+        let (mut next, mut due) = (0, false);
         let mut asking = None;
         loop {
             if self.closed(run) {
@@ -192,16 +202,30 @@ impl Recognizer {
             let recording = next < ASK_AT.len();
             if due && asking.is_none() {
                 due = false;
-                // Not about silence, nor again about the same audio.
-                if ear.heard && ear.audio.len() > asked && (ear.audio.len() as u64) >= ear.rate as u64 * ENOUGH.as_secs() {
-                    asked = ear.audio.len();
-                    asking = Some(Box::pin(ask(http, ear.audio.clone(), ear.rate, ear.channels, || self.closed(run))));
+                // Fingerprint each device at its own sample rate. A room conversation
+                // shouldn't mask a clean song in loopback, or vice versa.
+                let clips: Vec<_> = ears.iter_mut().filter_map(Ear::clip).collect();
+                if !clips.is_empty() {
+                    asking = Some(Box::pin(async move {
+                        for (audio, rate, channels) in clips {
+                            if let Some(h) = ask(http, audio, rate, channels, || self.closed(run)).await? {
+                                return Ok(Some(h));
+                            }
+                            if self.closed(run) {
+                                break;
+                            }
+                        }
+                        Ok(None)
+                    }));
                 }
             }
             if !recording && !due && asking.is_none() {
                 return Phase::NoMatch;
             }
-            let at = start + ASK_AT[next.min(ASK_AT.len() - 1)];
+            // A first-use prompt may stay open. An audible output still gets its normal
+            // recognition window while the microphone waits for a decision.
+            let waiting = permission_pending && !ears.iter().any(|e| e.heard);
+            let at = window + ASK_AT[next.min(ASK_AT.len() - 1)];
             tokio::select! {
                 h = async { asking.as_mut().unwrap().await }, if asking.is_some() => {
                     asking = None;
@@ -226,21 +250,70 @@ impl Recognizer {
                         Err(p) => return Phase::Failed(p),
                     }
                 }
-                e = rx.recv(), if recording => match e {
-                    Some(Event::Rate(r, c)) => (ear.rate, ear.channels) = (r, c),
-                    Some(Event::Audio(a)) if start.elapsed() >= skip => {
-                        if ear.hear(a) {
-                            self.set(run, Phase::Listening { hearing: true });
+                e = rx.recv(), if recording => {
+                    let Some((source, event)) = e else { return Phase::Failed(Problem::DeviceChanged) };
+                    let ear = &mut ears[source as usize];
+                    let changed = match event {
+                        #[cfg(target_os = "macos")]
+                        Event::PermissionPending => {
+                            permission_pending = true;
+                            true
                         }
-                        if let Some(bars) = ear.bars() {
-                            self.set_bars(run, bars);
+                        Event::Rate(r, c) => {
+                            if source == Source::Microphone {
+                                permission_pending = false;
+                            }
+                            if ear.rate != 0 {
+                                // A reopened tap can deliver a different sample rate.
+                                *ear = Ear::default();
+                            }
+                            (ear.rate, ear.channels) = (r, c);
+                            true
                         }
+                        Event::Audio(a) if start.elapsed() >= skip && ear.failed.is_none() => {
+                            let first = ear.hear(a);
+                            if waiting && !first {
+                                // Don't accumulate silence while the permission dialog is up.
+                                ear.audio.clear();
+                                ear.metered = 0;
+                            }
+                            if first {
+                                log::info!("recognize: received sound from {source:?}");
+                            }
+                            if let Some(bars) = ear.bars() {
+                                self.set_bars(run, source, bars);
+                            }
+                            first
+                        }
+                        Event::Audio(_) => false,
+                        Event::Failed(p) => {
+                            if source == Source::Microphone {
+                                permission_pending = false;
+                            }
+                            ear.failed = Some(p);
+                            true
+                        }
+                    };
+                    if changed {
+                        if ears.iter().all(|e| e.failed.is_some()) {
+                            return Phase::Failed(ears[Source::Microphone as usize].failed.clone().unwrap());
+                        }
+                        let [output, microphone] = &ears;
+                        let hearing = ears.iter().any(|e| e.heard && e.active());
+                        if waiting && (!permission_pending || hearing) {
+                            window = tokio::time::Instant::now();
+                        }
+                        let inputs = match (output.active(), microphone.active(), permission_pending) {
+                            (_, _, true) => Inputs::MicrophonePermission,
+                            (true, true, _) => Inputs::Both,
+                            (true, false, _) => Inputs::Output,
+                            (false, true, _) => Inputs::Microphone,
+                            _ => Inputs::Opening,
+                        };
+                        self.set(run, Phase::Listening { hearing, inputs });
                     }
-                    Some(Event::Audio(_)) => {}
-                    Some(Event::Failed(p)) => return Phase::Failed(p),
-                    None => return Phase::Failed(Problem::DeviceChanged),
                 },
-                _ = tokio::time::sleep_until(at.into()), if recording => {
+                _ = tokio::time::sleep_until(at), if recording && !waiting => {
                     (next, due) = (next + 1, true);
                     if next == ASK_AT.len() {
                         stop.store(true, Ordering::Relaxed);
@@ -251,8 +324,9 @@ impl Recognizer {
                 _ = tokio::time::sleep(Duration::from_millis(100)) => {}
             }
             // WASAPI sends nothing at all while nothing plays; the others, silence.
-            if !ear.heard && start.elapsed() >= skip + QUIET {
-                return Phase::Failed(Problem::NothingPlaying);
+            if !permission_pending && !ears.iter().any(|e| e.heard) && window.elapsed() >= skip + QUIET {
+                let problem = ears.iter().rev().find_map(|e| e.failed.clone()).unwrap_or(Problem::NothingPlaying);
+                return Phase::Failed(problem);
             }
         }
     }
@@ -283,6 +357,8 @@ struct Ear {
     /// Of the device it was folded to mono from.
     channels: usize,
     audio: Vec<f32>,
+    asked: usize,
+    failed: Option<Problem>,
     /// Anything but silence.
     heard: bool,
     meter: meter::Meter,
@@ -291,6 +367,19 @@ struct Ear {
 }
 
 impl Ear {
+    fn active(&self) -> bool {
+        self.rate > 0 && self.failed.is_none()
+    }
+
+    /// New, audible material, at this device's own rate.
+    fn clip(&mut self) -> Option<(Vec<f32>, u32, usize)> {
+        if !self.heard || self.rate == 0 || self.audio.len() <= self.asked || (self.audio.len() as u64) < self.rate as u64 * ENOUGH.as_secs() {
+            return None;
+        }
+        self.asked = self.audio.len();
+        Some((self.audio.clone(), self.rate, self.channels))
+    }
+
     /// Adds `a`: true when it's the first that isn't silence.
     fn hear(&mut self, a: Vec<f32>) -> bool {
         let first = !self.heard && a.iter().any(|s| s.abs() > 1e-4);
@@ -386,10 +475,8 @@ mod tests {
             sink
         });
         let r = Recognizer::default();
-        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
         let stop = Arc::new(AtomicBool::new(false));
-        let recording = stop.clone();
-        std::thread::spawn(move || capture::record(&recording, &tx));
+        let rx = capture::start(&stop);
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-recognize-test"));
         let t = Instant::now();
         let phase = r.listen(0, rx, Duration::ZERO, &stop, &api, &crate::proxy::http()).await;
@@ -400,6 +487,76 @@ mod tests {
             Phase::Unsure(h) => println!("after {:?}: Shazam heard {h:?}; no sure YouTube Music song", t.elapsed()),
             Phase::Failed(p) => panic!("{p:?}"),
             _ => panic!("no match"),
+        }
+    }
+
+    #[test]
+    fn each_input_supplies_its_own_fingerprint_audio() {
+        let mut output = Ear { rate: 48_000, channels: 2, ..Ear::default() };
+        let mut microphone = Ear { rate: 16_000, channels: 1, ..Ear::default() };
+        output.hear(vec![0.0; 96_000]);
+        microphone.hear(vec![0.25; 32_000]);
+        assert!(output.clip().is_none());
+        assert_eq!(microphone.clip(), Some((vec![0.25; 32_000], 16_000, 1)));
+        assert!(microphone.clip().is_none());
+
+        output.hear(vec![0.75; 48_000]);
+        microphone.hear(vec![0.5; 16_000]);
+        let (system, rate, channels) = output.clip().unwrap();
+        assert_eq!((system.len(), rate, channels), (144_000, 48_000, 2));
+        assert_eq!(system[96_000], 0.75);
+        let (mic, rate, channels) = microphone.clip().unwrap();
+        assert_eq!((mic.len(), rate, channels), (48_000, 16_000, 1));
+        assert_eq!(mic[32_000], 0.5);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test(start_paused = true)]
+    async fn a_permission_prompt_does_not_use_up_the_listening_window() {
+        let r = Recognizer::default();
+        let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+        let stop = AtomicBool::new(false);
+        let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-recognize-test"));
+        let http = crate::proxy::http();
+        tx.send((Source::Microphone, Event::PermissionPending)).unwrap();
+        let mut listen = std::pin::pin!(r.listen(0, rx, Duration::ZERO, &stop, &api, &http));
+        tokio::select! {
+            _ = &mut listen => panic!("timed out while waiting for permission"),
+            _ = tokio::time::sleep(Duration::from_secs(20)) => {}
+        }
+        assert!(matches!(r.phase(), Some(Phase::Listening { inputs: Inputs::MicrophonePermission, .. })));
+        tx.send((Source::Microphone, Event::Rate(16_000, 1))).unwrap();
+        tx.send((Source::Microphone, Event::Audio(vec![0.5; 1024]))).unwrap();
+        tokio::select! {
+            _ = &mut listen => panic!("no listening window left after permission was granted"),
+            _ = tokio::time::sleep(Duration::from_secs(1)) => {}
+        }
+        assert!(matches!(r.phase(), Some(Phase::Listening { hearing: true, inputs: Inputs::Microphone })));
+    }
+
+    #[tokio::test]
+    async fn one_failed_input_leaves_the_other_listening() {
+        for (working, missing) in [(Source::Output, Source::Microphone), (Source::Microphone, Source::Output)] {
+            let r = Recognizer::default();
+            let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-recognize-test"));
+            let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+            tx.send((missing, Event::Failed(Problem::NoDevice))).unwrap();
+            tx.send((working, Event::Rate(16_000, 1))).unwrap();
+            tx.send((working, Event::Audio(vec![0.25; 2048]))).unwrap();
+            let stop = AtomicBool::new(false);
+            let http = crate::proxy::http();
+            let listen = r.listen(0, rx, Duration::ZERO, &stop, &api, &http);
+            let check = async {
+                loop {
+                    if let Some(Phase::Listening { hearing: true, inputs }) = r.phase() {
+                        assert!(inputs == if working == Source::Microphone { Inputs::Microphone } else { Inputs::Output });
+                        r.close();
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            };
+            tokio::time::timeout(Duration::from_secs(2), async { tokio::join!(listen, check) }).await.unwrap();
         }
     }
 

@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crate::backend::{LinkUse, Req, UnlikeVersions};
 use crate::link::Link;
 use crate::model::{Target, Track};
+use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
@@ -57,8 +58,7 @@ impl App {
         }
         let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.ratings.is_liked(&t.id, &self.liked) != like).collect();
         if tracks.is_empty() { return; }
-        let stand_ins = tracks.iter().filter(|_| !like).filter_map(|t| Some((t.id.clone(), t.stands_for.clone()?))).collect();
-        let versions = UnlikeVersions { stand_ins, ..Default::default() };
+        let versions = if like { UnlikeVersions::default() } else { unlike_versions(&tracks, |id| self.ratings.get(id) == Some(SongRating::Dislike)) };
         let send = Req::LikeMany { video_ids: tracks.iter().map(|t| t.id.clone()).collect(), like, versions };
         if !like {
             return self.unlike_soon(tracks, send);
@@ -967,6 +967,22 @@ impl Subscriptions {
     }
 }
 
+/// What an unlike of `tracks` takes away with them: the music videos Liked Music lists as
+/// them. One disliked since is left as it is, by the unlike and by its Undo.
+fn unlike_versions(tracks: &[Track], disliked: impl Fn(&str) -> bool) -> UnlikeVersions {
+    let mut versions = UnlikeVersions::default();
+    for t in tracks {
+        if let Some(video) = &t.stands_for {
+            if disliked(video) {
+                versions.keep.insert(video.clone());
+            } else {
+                versions.stand_ins.insert(t.id.clone(), video.clone());
+            }
+        }
+    }
+    versions
+}
+
 #[cfg(test)]
 mod subscription_tests {
     use super::*;
@@ -1048,5 +1064,19 @@ mod share_tests {
         assert!(!shareable(&Target::Album("FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIOZ2hvc3Qgc3Rvcmllcw".into())));
         assert!(shareable(&Target::Artist("UC123".into())));
         assert!(shareable(&Target::Album("MPRE123".into())));
+    }
+}
+
+#[cfg(test)]
+mod unlike_tests {
+    use super::*;
+
+    #[test]
+    fn an_unlike_leaves_a_disliked_stand_in_alone() {
+        let track = |id: &str, video: Option<&str>| Track { id: id.into(), stands_for: video.map(Into::into), ..Track::default() };
+        let tracks = [track("audio", Some("video")), track("other", Some("disliked")), track("plain", None)];
+        let versions = unlike_versions(&tracks, |id| id == "disliked");
+        assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
+        assert_eq!(versions.keep, ["disliked".to_owned()].into());
     }
 }

@@ -332,6 +332,15 @@ impl Ratings {
         }
     }
 
+    /// What a song row shows for `id`. As with [`Self::is_liked`], a read with no rating
+    /// leaves Liked Music's heart showing.
+    pub fn shown(&self, id: &str, liked: &HashSet<String>) -> Option<SongRating> {
+        match self.entries.get(id) {
+            Some(Entry::Ready(Some(SongRating::Indifferent))) if liked.contains(id) => None,
+            _ => self.get(id),
+        }
+    }
+
     pub fn finish(&mut self, video_id: String, round: u64, rating: Option<SongRating>, now: f64) {
         self.in_flight.remove(&round);
         if let Some(&Entry::Reading { round: current, retry_on_failure }) = self.entries.get(&video_id)
@@ -493,7 +502,7 @@ impl App {
             .map(|(_, id)| id.clone())
             .collect();
         self.ratings.sync(&self.backend, ctx, now, &fetch);
-        let mut ratings: HashMap<_, _> = wanted.iter().filter_map(|id| Some((id.clone(), self.ratings.get(id)?))).collect();
+        let mut ratings: HashMap<_, _> = wanted.iter().filter_map(|id| Some((id.clone(), self.ratings.shown(id, &self.liked)?))).collect();
         ratings.extend(self.pending_unlikes().iter().map(|id| (id.clone(), SongRating::Indifferent)));
         ctx.data_mut(|d| d.insert_temp(rows_id(), Rows {
             enabled,
@@ -644,6 +653,18 @@ mod tests {
             ratings.refresh();
             assert_eq!(ratings.get("video"), None);
         }
+    }
+
+    #[test]
+    fn a_row_keeps_the_heart_of_a_liked_video_read_as_unrated() {
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["video".to_owned()]);
+        ratings.entries.insert("video".into(), Entry::Reading { round: 1, retry_on_failure: false });
+        ratings.finish("video".into(), 1, Some(SongRating::Indifferent), 0.0);
+        assert_eq!(ratings.shown("video", &liked), None, "Liked Music's heart shows");
+        assert_eq!(ratings.shown("video", &HashSet::new()), Some(SongRating::Indifferent));
+        ratings.confirm("video", SongRating::Indifferent);
+        assert_eq!(ratings.shown("video", &liked), Some(SongRating::Indifferent), "unliked here");
     }
 
     #[test]

@@ -3,7 +3,9 @@
 
 use futures_util::future::join_all;
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet, VecDeque};
+use std::rc::Rc;
 use worker::url::form_urlencoded;
 use worker::wasm_bindgen::JsCast;
 use worker::*;
@@ -16,6 +18,20 @@ const DEFAULT_TTL_SECS: u64 = 30 * 24 * 60 * 60;
 const DEFAULT_EDGE_TTL_SECS: u64 = 60 * 60;
 /// The longest `EDGE_TTL_SECS` honored.
 const MAX_EDGE_TTL_SECS: u64 = 24 * 60 * 60;
+/// How long an isolate keeps an answer in its own memory (`MEM_TTL_SECS`). An `/invalidate`
+/// only reaches the isolate it lands on, so this is also how long other isolates may keep
+/// serving an invalidated answer. 0 turns the memory cache off.
+const DEFAULT_MEM_TTL_SECS: u64 = 30 * 60;
+/// The longest `MEM_TTL_SECS` honored.
+const MAX_MEM_TTL_SECS: u64 = 24 * 60 * 60;
+/// The most bytes (keys plus gzipped answers) one isolate's memory cache holds, well inside an
+/// isolate's 128 MiB.
+const MEM_CACHE_MAX_BYTES: usize = 16 * 1024 * 1024;
+/// The longest a clean "no lyrics" is kept, in the memory and edge caches only (never in KV).
+const EMPTY_FREE_TTL_SECS: u64 = 30 * 60;
+/// Stale entries the memory cache's use queue may hold beyond twice its live entries before it is
+/// compacted.
+const MEM_QUEUE_SLACK: usize = 64;
 /// The edge cache only takes GET URLs, and `/v2/lyrics` is a POST, so each KV key gets a
 /// made-up URL of its own under this origin (`edge_url`). `.internal` is reserved and never
 /// resolves, so no real site's cache entry can match it.
@@ -90,16 +106,37 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     // What is keyed, stored and sent upstream is this one canonical form.
     let details = Details::from_fields(&fields);
     let key = cache_key(video_id, &details);
+    let mem_max = mem_ttl_var(env);
     let edge_max = edge_ttl_var(env);
     let edge_key = edge_url(&key);
 
-    // The location's own edge cache first: it is free, and a hit there costs no KV read. Spicy
-    // expiry and Unison are checked exactly as on a KV hit. Anything wrong with the edge cache
-    // is a miss there and the request goes on to KV.
+    // This isolate's own memory first: free, and it works on `*.workers.dev`, where the edge
+    // cache does nothing. Spicy expiry and Unison are checked exactly as on a KV hit.
+    if mem_max > 0 {
+        let now = now_secs();
+        if let Some(packed) = MEM_CACHE.with(|mem| mem.borrow_mut().get(&key, now)) {
+            match unpack(&packed) {
+                Some(stored) if servable(&stored, now) => {
+                    console_log!("lyrics: mem hit");
+                    return sse(stored, "mem-hit");
+                }
+                _ => {
+                    MEM_CACHE.with(|mem| mem.borrow_mut().remove(&key));
+                    console_log!("lyrics: memory copy unreadable or past its expiry, dropped");
+                }
+            }
+        }
+    }
+
+    // Then the location's own edge cache: it is free too, and a hit there costs no KV read.
+    // Anything wrong with the edge cache is a miss there and the request goes on to KV.
     if edge_max > 0 {
-        if let Some(stored) = edge_get(&edge_key).await {
-            if servable(&stored, now_secs()) {
+        if let Some((stored, expires_at)) = edge_get(&edge_key).await {
+            let now = now_secs();
+            if servable(&stored, now) {
                 console_log!("lyrics: edge hit");
+                // Never kept in memory past the edge copy's own expiry.
+                remember(&key, &stored, now, within(mem_ttl(&stored, now, mem_max), expires_at, now));
                 return sse(stored, "edge-hit");
             }
             edge_delete_later(ctx, vec![edge_key.clone()]);
@@ -116,6 +153,7 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
             let now = now_secs();
             if servable(&stored, now) {
                 console_log!("lyrics: hit");
+                remember(&key, &stored, now, mem_ttl(&stored, now, mem_max));
                 if let Some(ttl) = edge_ttl(&stored, now, edge_max) {
                     edge_put_later(ctx, edge_key, stored.clone(), ttl);
                 }
@@ -159,18 +197,26 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
     }
     let text = answer.body;
     let kv_ttl = ttl_var(env, "CACHE_TTL_SECS", DEFAULT_TTL_SECS);
-    let (kv_ttl, edge_ttl) = match keep(&text, details.storable(), now_secs(), kv_ttl, edge_max) {
+    let now = now_secs();
+    let (kv_ttl, mem_ttl, edge_ttl) = match keep(&text, details.storable(), now, kv_ttl, mem_max, edge_max) {
         Keep::Bypass(why) => {
             console_log!("{why}");
             return sse(text, "bypass");
         }
-        Keep::Store { kv_ttl, edge_ttl } => (kv_ttl, edge_ttl),
+        Keep::Store { kv_ttl, mem_ttl, edge_ttl } => (kv_ttl, mem_ttl, edge_ttl),
     };
+    let packed = pack(&text);
+    remember_packed(&key, packed.clone(), now, mem_ttl);
     if let Some(ttl) = edge_ttl {
         edge_put_later(ctx, edge_key, text.clone(), ttl);
     }
+    // A clean "no lyrics": only in the free caches, never in KV.
+    let Some(kv_ttl) = kv_ttl else {
+        console_log!("lyrics: miss, empty (free cache)");
+        return sse(text, "miss");
+    };
     // A failed write only costs the next request another miss.
-    match kv.put_bytes(&key, &pack(&text))?.expiration_ttl(kv_ttl).execute().await {
+    match kv.put_bytes(&key, &packed)?.expiration_ttl(kv_ttl).execute().await {
         Ok(()) => console_log!("lyrics: miss, stored"),
         Err(_) => console_log!("lyrics: miss, not stored"),
     }
@@ -182,27 +228,225 @@ async fn lyrics(req: &mut Request, env: &Env, ctx: &Context) -> Result<Response>
 enum Keep {
     /// Return it with `x-cache: bypass` and store nothing. The text is the fixed log line.
     Bypass(&'static str),
-    /// Store it in KV for `kv_ttl` seconds, and in the edge cache for `edge_ttl` when set.
-    Store { kv_ttl: u64, edge_ttl: Option<u64> },
+    /// Return it with `x-cache: miss` and store it, for each TTL that is set: in KV (found
+    /// lyrics only), in this isolate's memory, and in the edge cache.
+    Store { kv_ttl: Option<u64>, mem_ttl: Option<u64>, edge_ttl: Option<u64> },
 }
 
 /// Whether, and for how long, an answer from the API is kept. `storable` is whether the request
-/// carried the details the API needs (`Details::storable`); `kv_ttl` is `CACHE_TTL_SECS` and
-/// `edge_max` is `EDGE_TTL_SECS`.
+/// carried the details the API needs (`Details::storable`); `kv_ttl` is `CACHE_TTL_SECS`,
+/// `mem_max` is `MEM_TTL_SECS` and `edge_max` is `EDGE_TTL_SECS`.
 ///
-/// A clean "no lyrics" answer is not stored: every app caches it on its own for 3 days, so a
-/// KV write (the costliest KV operation) would save other users very little.
-fn keep(text: &str, storable: bool, now: u64, kv_ttl: u64, edge_max: u64) -> Keep {
+/// A clean "no lyrics" answer never goes to KV: every app caches it on its own for 3 days, so a
+/// KV write (the costliest KV operation) would save other users very little. It is kept in the
+/// free caches only (memory and edge), for at most `EMPTY_FREE_TTL_SECS`, so repeats of it
+/// don't reach the API; with both of those off it is not stored at all.
+fn keep(text: &str, storable: bool, now: u64, kv_ttl: u64, mem_max: u64, edge_max: u64) -> Keep {
     if !stream_clean(text) || !storable {
         return Keep::Bypass("lyrics: bypass, not stored");
     }
-    if !stream_has_lyrics(text) {
+    // Spicy lyrics may be kept only until fetchedAt + 30 days; Unison events are never kept,
+    // in any cache.
+    let Some(kv_ttl) = store_ttl(text, now, kv_ttl) else {
+        return Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)");
+    };
+    let (mem_ttl, edge_ttl) = (mem_ttl(text, now, mem_max), edge_ttl(text, now, edge_max));
+    if stream_has_lyrics(text) {
+        return Keep::Store { kv_ttl: Some(kv_ttl), mem_ttl, edge_ttl };
+    }
+    if mem_ttl.is_none() && edge_ttl.is_none() {
         return Keep::Bypass("lyrics: miss, empty (not stored)");
     }
-    // Spicy lyrics may be kept only until fetchedAt + 30 days; Unison events are never kept.
-    match store_ttl(text, now, kv_ttl) {
-        None => Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"),
-        Some(kv_ttl) => Keep::Store { kv_ttl, edge_ttl: edge_ttl(text, now, edge_max) },
+    Keep::Store { kv_ttl: None, mem_ttl, edge_ttl }
+}
+
+/// How long a free cache (memory or edge) may keep this answer, or `None` to not put it there:
+/// the cache is off (`max` 0), or KV couldn't keep it either (Unison, or Spicy lyrics with
+/// under 60 seconds left or no usable `fetchedAt`). Otherwise `max`, at most
+/// `EMPTY_FREE_TTL_SECS` for an answer without lyrics, and cut to what is left of Spicy lyrics'
+/// 30 days.
+fn free_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
+    if max == 0 {
+        return None;
+    }
+    let max = if stream_has_lyrics(body) { max } else { max.min(EMPTY_FREE_TTL_SECS) };
+    store_ttl(body, now, max)
+}
+
+/// `ttl` cut so it ends no later than `expires_at` (when known), or `None` if that has passed.
+fn within(ttl: Option<u64>, expires_at: Option<u64>, now: u64) -> Option<u64> {
+    let ttl = ttl?;
+    match expires_at {
+        Some(at) => Some(ttl.min(at.saturating_sub(now))).filter(|t| *t > 0),
+        None => Some(ttl),
+    }
+}
+
+/// `MEM_TTL_SECS` / `EDGE_TTL_SECS`: the default when missing or not a whole number, at most
+/// `max`, 0 for off.
+fn parse_ttl_setting(value: Option<&str>, default: u64, max: u64) -> u64 {
+    value.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(default).min(max)
+}
+
+// ------------------------------------------------------------------------- memory cache
+
+thread_local! {
+    /// This isolate's memory cache. An isolate is single-threaded, and no borrow of it is held
+    /// across an `.await`, so requests running in the same isolate never borrow it at once.
+    static MEM_CACHE: RefCell<MemCache> = RefCell::new(MemCache::new(MEM_CACHE_MAX_BYTES));
+}
+
+/// How long this isolate's memory may keep this answer (see `free_ttl`), at most a day.
+fn mem_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
+    free_ttl(body, now, max.min(MAX_MEM_TTL_SECS))
+}
+
+/// `MEM_TTL_SECS`: the default when missing or not a whole number, at most a day, 0 for off.
+fn mem_ttl_var(env: &Env) -> u64 {
+    parse_mem_ttl(env.var("MEM_TTL_SECS").ok().map(|v| v.to_string()).as_deref())
+}
+
+fn parse_mem_ttl(value: Option<&str>) -> u64 {
+    parse_ttl_setting(value, DEFAULT_MEM_TTL_SECS, MAX_MEM_TTL_SECS)
+}
+
+/// Keeps `text` in this isolate's memory for `ttl` seconds, when set and not 0.
+fn remember(key: &str, text: &str, now: u64, ttl: Option<u64>) {
+    if ttl.is_some_and(|t| t > 0) {
+        remember_packed(key, pack(text), now, ttl);
+    }
+}
+
+/// `remember` for an answer already packed.
+fn remember_packed(key: &str, packed: Vec<u8>, now: u64, ttl: Option<u64>) {
+    if let Some(ttl) = ttl.filter(|t| *t > 0) {
+        MEM_CACHE.with(|mem| mem.borrow_mut().put(key, packed, now.saturating_add(ttl)));
+    }
+}
+
+/// The video id of a cache key `v1:{videoId}:{digest}`.
+fn key_video(key: &str) -> Option<&str> {
+    key.strip_prefix(KEY_VERSION)?.strip_prefix(':')?.rsplit_once(':').map(|(video, _)| video)
+}
+
+/// One answer in an isolate's memory.
+struct MemEntry {
+    /// The stream as `pack` makes it (about a fifth of the text).
+    packed: Vec<u8>,
+    /// Unix seconds; from then on it is gone.
+    expires_at: u64,
+    /// The use number of its last put or hit. A queue pair with another number is stale.
+    used: u64,
+}
+
+/// A small least-recently-used cache of answers, one per isolate, bounded by the bytes of its
+/// keys and packed answers (`bytes` is exactly their sum). Recency is a queue of
+/// (use number, key): every put or hit pushes a pair, eviction pops from the front and skips
+/// pairs whose number no longer matches the entry, and the queue is rebuilt from the entries
+/// once stale pairs outnumber live ones, so it never grows without bound.
+struct MemCache {
+    entries: HashMap<Rc<str>, MemEntry>,
+    queue: VecDeque<(u64, Rc<str>)>,
+    bytes: usize,
+    max_bytes: usize,
+    uses: u64,
+}
+
+impl MemCache {
+    fn new(max_bytes: usize) -> MemCache {
+        MemCache { entries: HashMap::new(), queue: VecDeque::new(), bytes: 0, max_bytes, uses: 0 }
+    }
+
+    /// The packed answer under `key`, if it hasn't expired; an expired one is dropped. A hit
+    /// makes it the most recently used.
+    fn get(&mut self, key: &str, now: u64) -> Option<Vec<u8>> {
+        let (name, entry) = self.entries.get_key_value(key)?;
+        if now >= entry.expires_at {
+            self.remove(key);
+            return None;
+        }
+        let name = Rc::clone(name);
+        self.uses += 1;
+        let uses = self.uses;
+        let entry = self.entries.get_mut(key)?;
+        entry.used = uses;
+        let packed = entry.packed.clone();
+        self.mark_used(uses, name);
+        Some(packed)
+    }
+
+    /// Stores `packed` under `key` until `expires_at`, replacing what was there and evicting
+    /// the least recently used entries to make room. An entry bigger than the whole cache is
+    /// not stored (and the old one under its key is dropped). Returns whether it was stored.
+    fn put(&mut self, key: &str, packed: Vec<u8>, expires_at: u64) -> bool {
+        self.remove(key);
+        let size = key.len() + packed.len();
+        if size > self.max_bytes {
+            return false;
+        }
+        while self.bytes + size > self.max_bytes && self.evict_oldest() {}
+        self.uses += 1;
+        let name: Rc<str> = Rc::from(key);
+        self.entries.insert(Rc::clone(&name), MemEntry { packed, expires_at, used: self.uses });
+        self.bytes += size;
+        self.mark_used(self.uses, name);
+        true
+    }
+
+    /// Drops the entry under `key`. Returns whether there was one.
+    fn remove(&mut self, key: &str) -> bool {
+        match self.entries.remove_entry(key) {
+            Some((name, entry)) => {
+                self.bytes -= name.len() + entry.packed.len();
+                self.compact_if_stale();
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Drops every entry of these videos (keys `v1:{videoId}:...`). Returns their keys.
+    fn forget_videos(&mut self, video_ids: &[String]) -> Vec<String> {
+        let ids: HashSet<&str> = video_ids.iter().map(String::as_str).collect();
+        let (mut gone_keys, mut freed) = (Vec::new(), 0);
+        self.entries.retain(|name, entry| {
+            let gone = key_video(name).is_some_and(|video| ids.contains(video));
+            if gone {
+                freed += name.len() + entry.packed.len();
+                gone_keys.push(name.to_string());
+            }
+            !gone
+        });
+        self.bytes -= freed;
+        self.compact_if_stale();
+        gone_keys
+    }
+
+    /// Evicts the least recently used entry. Returns false when there is none.
+    fn evict_oldest(&mut self) -> bool {
+        while let Some((used, name)) = self.queue.pop_front() {
+            if self.entries.get(&name).is_some_and(|entry| entry.used == used) {
+                self.remove(&name);
+                return true;
+            }
+        }
+        false
+    }
+
+    fn mark_used(&mut self, used: u64, name: Rc<str>) {
+        self.queue.push_back((used, name));
+        self.compact_if_stale();
+    }
+
+    /// Rebuilds the queue from the live entries once it holds more stale pairs than live ones
+    /// (plus some slack), so the rebuild's cost is spread over the pushes that made it stale.
+    fn compact_if_stale(&mut self) {
+        if self.queue.len() <= 2 * self.entries.len() + MEM_QUEUE_SLACK {
+            return;
+        }
+        let mut live: Vec<(u64, Rc<str>)> = self.entries.iter().map(|(name, entry)| (entry.used, Rc::clone(name))).collect();
+        live.sort_unstable_by_key(|(used, _)| *used);
+        self.queue = live.into();
     }
 }
 
@@ -214,15 +458,9 @@ fn edge_url(key: &str) -> String {
     format!("{EDGE_CACHE_ORIGIN}/{}", key.replace(':', "/"))
 }
 
-/// How long the edge cache may keep this answer, or `None` to not put it there: the edge cache
-/// is off (`max` 0), the answer has no lyrics, or KV couldn't keep it either (Unison, or Spicy
-/// lyrics with under 60 seconds left or no usable `fetchedAt`). Otherwise `max` (at most a day),
-/// cut to what is left of Spicy lyrics' 30 days.
+/// How long the edge cache may keep this answer (see `free_ttl`), at most a day.
 fn edge_ttl(body: &str, now: u64, max: u64) -> Option<u64> {
-    if max == 0 || !stream_has_lyrics(body) {
-        return None;
-    }
-    store_ttl(body, now, max.min(MAX_EDGE_TTL_SECS))
+    free_ttl(body, now, max.min(MAX_EDGE_TTL_SECS))
 }
 
 /// `EDGE_TTL_SECS`: the default when missing or not a whole number, at most a day, 0 for off.
@@ -231,8 +469,12 @@ fn edge_ttl_var(env: &Env) -> u64 {
 }
 
 fn parse_edge_ttl(value: Option<&str>) -> u64 {
-    value.and_then(|v| v.trim().parse::<u64>().ok()).unwrap_or(DEFAULT_EDGE_TTL_SECS).min(MAX_EDGE_TTL_SECS)
+    parse_ttl_setting(value, DEFAULT_EDGE_TTL_SECS, MAX_EDGE_TTL_SECS)
 }
+
+/// The header an edge copy carries its expiry in (Unix seconds), so a copy taken from it into
+/// memory never outlives it.
+const EDGE_EXPIRES_HEADER: &str = "x-lyrics-expires-at";
 
 /// The `Cache-Control` an edge copy is stored with: the edge cache drops it after `ttl` seconds.
 fn edge_cache_control(ttl: u64) -> String {
@@ -248,11 +490,15 @@ fn edge_cache() -> Option<Cache> {
     Some(Cache::default())
 }
 
-/// The edge copy at `url`, if there is a readable one. Any failure counts as none.
-async fn edge_get(url: &str) -> Option<String> {
+/// The edge copy at `url`, if there is a readable one, with the Unix time it expires at (copies
+/// written before that was recorded have none). Any failure counts as none.
+async fn edge_get(url: &str) -> Option<(String, Option<u64>)> {
     let cache = edge_cache()?;
     match cache.get(url, false).await {
-        Ok(Some(mut resp)) if resp.status_code() == 200 => resp.text().await.ok(),
+        Ok(Some(mut resp)) if resp.status_code() == 200 => {
+            let expires_at = resp.headers().get(EDGE_EXPIRES_HEADER).ok().flatten().and_then(|v| v.trim().parse::<u64>().ok());
+            resp.text().await.ok().map(|text| (text, expires_at))
+        }
         Ok(_) => None,
         Err(_) => {
             console_log!("lyrics: edge cache read failed, treated as a miss");
@@ -263,11 +509,13 @@ async fn edge_get(url: &str) -> Option<String> {
 
 /// Puts an edge copy after the answer has gone out. Failures are only logged.
 fn edge_put_later(ctx: &Context, url: String, text: String, ttl: u64) {
+    let expires_at = now_secs().saturating_add(ttl);
     ctx.wait_until(async move {
         let Some(cache) = edge_cache() else { return };
         let copy = Response::ok(text).and_then(|mut resp| {
             resp.headers_mut().set("content-type", "text/event-stream")?;
             resp.headers_mut().set("cache-control", &edge_cache_control(ttl))?;
+            resp.headers_mut().set(EDGE_EXPIRES_HEADER, &expires_at.to_string())?;
             Ok(resp)
         });
         let stored = match copy {
@@ -504,9 +752,16 @@ async fn invalidate(req: &mut Request, env: &Env, ctx: &Context) -> Result<Respo
     let kv = env.kv("LYRICS")?;
     let (done, complete, deleted) = delete_variants(&kv, &ids).await;
     console_log!("invalidate: {done} of {} ids done", ids.len());
+    // This isolate's memory copies of every entry of the videos, after the KV deletes so a
+    // request refilling it meanwhile is cleared too. Other isolates keep theirs until
+    // `MEM_TTL_SECS` runs out.
+    let forgotten = MEM_CACHE.with(|mem| mem.borrow_mut().forget_videos(&ids));
+    console_log!("invalidate: {} memory copies dropped", forgotten.len());
     // The edge copies of the same entries, in this location only: the edge cache has no
-    // worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS` runs out.
-    edge_delete_later(ctx, deleted.iter().map(|key| edge_url(key)).collect());
+    // worldwide delete, so other locations keep theirs until `EDGE_TTL_SECS` runs out. The
+    // memory's keys count too: a "no lyrics" is never in KV, so only they name its edge copy.
+    let edge_keys: HashSet<String> = deleted.into_iter().chain(forgotten).collect();
+    edge_delete_later(ctx, edge_keys.iter().map(|key| edge_url(key)).collect());
     if complete {
         Ok(Response::from_json(&serde_json::json!({ "success": true, "invalidated": ids.len() }))?)
     } else {
@@ -1101,47 +1356,302 @@ mod tests {
     const EMPTY: &str = "event: metadata\ndata: {\"song\":\"a\"}\n\nevent: provider\ndata: {\"provider\":\"lrclib\",\"results\":{\"synced\":\"\",\"plain\":\"\"}}\n\nevent: done\ndata: {}\n\n";
 
     #[test]
-    fn found_lyrics_are_stored_for_the_full_ttl() {
-        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 3600), Keep::Store { kv_ttl: 30 * DAY, edge_ttl: Some(3600) });
-        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 0), Keep::Store { kv_ttl: 30 * DAY, edge_ttl: None });
+    fn found_lyrics_go_to_every_cache() {
+        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: Some(30 * DAY), mem_ttl: Some(1800), edge_ttl: Some(3600) });
+        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 0, 0), Keep::Store { kv_ttl: Some(30 * DAY), mem_ttl: None, edge_ttl: None });
+        // The memory cache is capped at a day, like the edge.
+        assert_eq!(keep(LRCLIB, true, NOW, 30 * DAY, 10 * DAY, 10 * DAY), Keep::Store { kv_ttl: Some(30 * DAY), mem_ttl: Some(DAY), edge_ttl: Some(DAY) });
     }
 
     #[test]
-    fn empty_answers_are_not_stored() {
+    fn empty_answers_go_to_the_free_caches_only() {
         assert!(stream_clean(EMPTY) && !stream_has_lyrics(EMPTY));
-        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: miss, empty (not stored)"));
+        // Never KV, and never past EMPTY_FREE_TTL_SECS in the free caches.
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: Some(1800) });
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, DAY, DAY), Keep::Store { kv_ttl: None, mem_ttl: Some(EMPTY_FREE_TTL_SECS), edge_ttl: Some(EMPTY_FREE_TTL_SECS) });
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 600, 0), Keep::Store { kv_ttl: None, mem_ttl: Some(600), edge_ttl: None });
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 0, 120), Keep::Store { kv_ttl: None, mem_ttl: None, edge_ttl: Some(120) });
+        // Both free caches off: stored nowhere.
+        assert_eq!(keep(EMPTY, true, NOW, 30 * DAY, 0, 0), Keep::Bypass("lyrics: miss, empty (not stored)"));
         let metadata_only = "event: metadata\ndata: {}\n\nevent: done\ndata: {}\n\n";
-        assert_eq!(keep(metadata_only, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: miss, empty (not stored)"));
+        assert_eq!(keep(metadata_only, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: Some(1800) });
         // Spicy named but without lyrics is empty too, not an expiry case.
         let spicy_empty = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":null,\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
-        assert_eq!(keep(spicy_empty, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: miss, empty (not stored)"));
-        // Nor do they go to the edge cache, even from an entry stored before this rule.
-        assert_eq!(edge_ttl(EMPTY, NOW, 3600), None);
+        assert_eq!(keep(spicy_empty, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: None, mem_ttl: Some(1800), edge_ttl: Some(1800) });
+        // An old empty KV entry, copied on a hit, isn't kept past EMPTY_FREE_TTL_SECS either.
+        assert_eq!(mem_ttl(EMPTY, NOW, DAY), Some(EMPTY_FREE_TTL_SECS));
+        assert_eq!(edge_ttl(EMPTY, NOW, DAY), Some(EMPTY_FREE_TTL_SECS));
+        assert!(servable(EMPTY, NOW));
+    }
+
+    #[test]
+    fn empty_answers_with_unison_or_undatable_spicy_are_not_stored_anywhere() {
+        // Spicy lyrics of an odd shape read as "no lyrics", but still can't be dated.
+        let odd_spicy = "event: metadata\ndata: {}\n\nevent: provider\ndata: {\"provider\":\"spicy\",\"results\":{\"lyrics\":{\"lines\":[]},\"fetchedAt\":null}}\n\nevent: done\ndata: {}\n\n";
+        assert!(stream_clean(odd_spicy) && !stream_has_lyrics(odd_spicy));
+        let unison_empty = format!("{EMPTY}event: provider\ndata: {{\"provider\":\"unison\",\"results\":{{\"synced\":\"\"}}}}\n\n");
+        assert!(stream_clean(&unison_empty) && !stream_has_lyrics(&unison_empty));
+        for body in [odd_spicy, unison_empty.as_str()] {
+            assert_eq!(keep(body, true, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+            assert_eq!(mem_ttl(body, NOW, 1800), None);
+            assert_eq!(edge_ttl(body, NOW, 3600), None);
+        }
     }
 
     #[test]
     fn unclean_or_unstorable_answers_are_not_stored() {
-        assert_eq!(keep(LRCLIB, false, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored"));
-        assert_eq!(keep(EMPTY, false, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+        assert_eq!(keep(LRCLIB, false, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+        assert_eq!(keep(EMPTY, false, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored"));
         let error = format!("{LRCLIB}event: error\ndata: {{}}\n\n");
-        assert_eq!(keep(&error, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+        assert_eq!(keep(&error, true, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored"));
+        let empty_error = format!("{EMPTY}event: error\ndata: {{}}\n\n");
+        assert_eq!(keep(&empty_error, true, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored"));
     }
 
     #[test]
-    fn spicy_and_unison_rules_hold_for_both_caches() {
-        // 10 days left: KV keeps them 10 days, the edge its usual hour.
+    fn spicy_and_unison_rules_hold_for_every_cache() {
+        // 10 days left: KV keeps them 10 days, memory and the edge their usual time.
         let fresh = spicy_stream(&(NOW - 20 * DAY).to_string());
-        assert_eq!(keep(&fresh, true, NOW, 30 * DAY, 3600), Keep::Store { kv_ttl: 10 * DAY, edge_ttl: Some(3600) });
-        // 10 minutes left: neither keeps them past that.
+        assert_eq!(keep(&fresh, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: Some(10 * DAY), mem_ttl: Some(1800), edge_ttl: Some(3600) });
+        // 10 minutes left: none keeps them past that.
         let nearly = spicy_stream(&(NOW - 30 * DAY + 600).to_string());
-        assert_eq!(keep(&nearly, true, NOW, 30 * DAY, 3600), Keep::Store { kv_ttl: 600, edge_ttl: Some(600) });
+        assert_eq!(keep(&nearly, true, NOW, 30 * DAY, 1800, 3600), Keep::Store { kv_ttl: Some(600), mem_ttl: Some(600), edge_ttl: Some(600) });
         for gone in [spicy_stream(&(NOW - 30 * DAY).to_string()), spicy_stream("null")] {
-            assert_eq!(keep(&gone, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+            assert_eq!(keep(&gone, true, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+            assert_eq!(mem_ttl(&gone, NOW, 1800), None);
             assert_eq!(edge_ttl(&gone, NOW, 3600), None);
         }
         let unison = format!("{LRCLIB}event: provider\ndata: {{\"provider\":\"unison\",\"results\":{{\"synced\":\"[00:01.00]x\"}}}}\n\n");
-        assert_eq!(keep(&unison, true, NOW, 30 * DAY, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+        assert_eq!(keep(&unison, true, NOW, 30 * DAY, 1800, 3600), Keep::Bypass("lyrics: bypass, not stored (spicy expiry or unison)"));
+        assert_eq!(mem_ttl(&unison, NOW, 1800), None);
         assert_eq!(edge_ttl(&unison, NOW, 3600), None);
+    }
+
+    #[test]
+    fn mem_ttl_is_capped_at_a_day_and_by_spicy_expiry() {
+        assert_eq!(mem_ttl(LRCLIB, NOW, 1800), Some(1800));
+        assert_eq!(mem_ttl(LRCLIB, NOW, 10 * DAY), Some(DAY));
+        assert_eq!(mem_ttl(LRCLIB, NOW, 0), None);
+        let two_hours = spicy_stream(&(NOW - 30 * DAY + 7200).to_string());
+        assert_eq!(mem_ttl(&two_hours, NOW, DAY), Some(7200));
+        assert_eq!(mem_ttl(&two_hours, NOW, 1800), Some(1800));
+    }
+
+    #[test]
+    fn mem_ttl_setting() {
+        assert_eq!(parse_mem_ttl(None), DEFAULT_MEM_TTL_SECS);
+        assert_eq!(DEFAULT_MEM_TTL_SECS, 1800);
+        assert_eq!(parse_mem_ttl(Some(" 600 ")), 600);
+        assert_eq!(parse_mem_ttl(Some("0")), 0);
+        assert_eq!(parse_mem_ttl(Some("999999")), MAX_MEM_TTL_SECS);
+        for bad in ["", "-1", "30m", "1800.0"] {
+            assert_eq!(parse_mem_ttl(Some(bad)), DEFAULT_MEM_TTL_SECS, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_copy_from_the_edge_never_outlives_it() {
+        assert_eq!(within(Some(1800), Some(NOW + 600), NOW), Some(600));
+        assert_eq!(within(Some(1800), Some(NOW + 3600), NOW), Some(1800));
+        // Copies written before the expiry was recorded keep the plain TTL.
+        assert_eq!(within(Some(1800), None, NOW), Some(1800));
+        assert_eq!(within(Some(1800), Some(NOW), NOW), None);
+        assert_eq!(within(Some(1800), Some(NOW - 5), NOW), None);
+        assert_eq!(within(None, Some(NOW + 600), NOW), None);
+    }
+
+    /// `bytes` is exactly the keys plus packed answers, never over the cap, and the queue stays
+    /// bounded.
+    fn check_accounting(mem: &MemCache) {
+        let sum: usize = mem.entries.iter().map(|(name, entry)| name.len() + entry.packed.len()).sum();
+        assert_eq!(mem.bytes, sum);
+        assert!(mem.bytes <= mem.max_bytes);
+        assert!(mem.queue.len() <= 2 * mem.entries.len() + MEM_QUEUE_SLACK + 1, "queue {} for {} entries", mem.queue.len(), mem.entries.len());
+    }
+
+    fn mem_key(video: &str, n: u32) -> String {
+        format!("v1:{video}:{n:064x}")
+    }
+
+    #[test]
+    fn mem_cache_hits_and_misses() {
+        let mut mem = MemCache::new(MEM_CACHE_MAX_BYTES);
+        let k = mem_key("abc", 1);
+        assert_eq!(mem.get(&k, NOW), None);
+        assert!(mem.put(&k, pack(LRCLIB), NOW + 60));
+        assert_eq!(mem.get(&k, NOW).and_then(|p| unpack(&p)).as_deref(), Some(LRCLIB));
+        assert_eq!(mem.get(&mem_key("abc", 2), NOW), None);
+        assert_eq!(mem.bytes, k.len() + pack(LRCLIB).len());
+        check_accounting(&mem);
+        assert!(mem.remove(&k));
+        assert!(!mem.remove(&k));
+        assert_eq!((mem.bytes, mem.entries.len()), (0, 0));
+    }
+
+    #[test]
+    fn mem_cache_overwrites_keep_exact_bytes() {
+        let mut mem = MemCache::new(MEM_CACHE_MAX_BYTES);
+        let k = mem_key("abc", 1);
+        mem.put(&k, vec![1; 100], NOW + 60);
+        assert_eq!(mem.bytes, k.len() + 100);
+        mem.put(&k, vec![2; 30], NOW + 60);
+        assert_eq!(mem.bytes, k.len() + 30);
+        assert_eq!(mem.entries.len(), 1);
+        assert_eq!(mem.get(&k, NOW), Some(vec![2; 30]));
+        mem.put(&k, vec![3; 500], NOW + 60);
+        assert_eq!(mem.bytes, k.len() + 500);
+        check_accounting(&mem);
+    }
+
+    #[test]
+    fn mem_cache_evicts_the_least_recently_used() {
+        let key_len = mem_key("abc", 0).len();
+        // Room for exactly three 10-byte entries.
+        let mut mem = MemCache::new(3 * (key_len + 10));
+        let (a, b, c, d, e) = (mem_key("abc", 1), mem_key("abc", 2), mem_key("abc", 3), mem_key("abc", 4), mem_key("abc", 5));
+        for k in [&a, &b, &c] {
+            assert!(mem.put(k, vec![0; 10], NOW + 60));
+        }
+        assert_eq!(mem.bytes, mem.max_bytes);
+        // A hit on `a` makes `b` the oldest.
+        assert!(mem.get(&a, NOW).is_some());
+        mem.put(&d, vec![0; 10], NOW + 60);
+        assert!(!mem.entries.contains_key(b.as_str()));
+        assert!([&a, &c, &d].iter().all(|k| mem.entries.contains_key(k.as_str())));
+        mem.put(&e, vec![0; 10], NOW + 60);
+        assert!(!mem.entries.contains_key(c.as_str()));
+        assert!([&a, &d, &e].iter().all(|k| mem.entries.contains_key(k.as_str())));
+        check_accounting(&mem);
+        // A big entry evicts as many as it needs, oldest first.
+        mem.put(&b, vec![0; key_len + 20], NOW + 60);
+        assert!(!mem.entries.contains_key(a.as_str()) && !mem.entries.contains_key(d.as_str()));
+        assert!(mem.entries.contains_key(e.as_str()) && mem.entries.contains_key(b.as_str()));
+        check_accounting(&mem);
+    }
+
+    #[test]
+    fn mem_cache_eviction_skips_stale_queue_pairs() {
+        let key_len = mem_key("abc", 0).len();
+        let mut mem = MemCache::new(2 * (key_len + 10));
+        let (a, b, c) = (mem_key("abc", 1), mem_key("abc", 2), mem_key("abc", 3));
+        mem.put(&a, vec![0; 10], NOW + 60);
+        mem.put(&b, vec![0; 10], NOW + 60);
+        // Many hits on `a` leave stale pairs for it at the front of the queue.
+        for _ in 0..10 {
+            mem.get(&a, NOW);
+        }
+        mem.put(&c, vec![0; 10], NOW + 60);
+        assert!(mem.entries.contains_key(a.as_str()) && mem.entries.contains_key(c.as_str()));
+        assert!(!mem.entries.contains_key(b.as_str()));
+        check_accounting(&mem);
+    }
+
+    #[test]
+    fn mem_cache_entries_expire() {
+        let mut mem = MemCache::new(MEM_CACHE_MAX_BYTES);
+        let k = mem_key("abc", 1);
+        mem.put(&k, pack(LRCLIB), NOW + 10);
+        assert!(mem.get(&k, NOW + 9).is_some());
+        assert_eq!(mem.get(&k, NOW + 10), None);
+        assert_eq!((mem.bytes, mem.entries.len()), (0, 0));
+        assert_eq!(mem.get(&k, NOW), None, "gone, not just hidden");
+    }
+
+    #[test]
+    fn mem_cache_refuses_an_entry_bigger_than_itself() {
+        let k = mem_key("abc", 1);
+        let mut mem = MemCache::new(k.len() + 100);
+        assert!(mem.put(&k, vec![0; 100], NOW + 60));
+        assert!(!mem.put(&k, vec![0; 101], NOW + 60));
+        // The older answer under the key is dropped too, and nothing else was evicted for it.
+        assert_eq!((mem.bytes, mem.entries.len()), (0, 0));
+        let other = mem_key("abc", 2);
+        mem.put(&other, vec![0; 50], NOW + 60);
+        assert!(!mem.put(&k, vec![0; MEM_CACHE_MAX_BYTES], NOW + 60));
+        assert!(mem.entries.contains_key(other.as_str()));
+        check_accounting(&mem);
+    }
+
+    #[test]
+    fn mem_cache_forgets_every_entry_of_invalidated_videos() {
+        let mut mem = MemCache::new(MEM_CACHE_MAX_BYTES);
+        for k in [mem_key("abc", 1), mem_key("abc", 2), mem_key("abcd", 3), mem_key("ab", 4), mem_key("x-y_z", 5)] {
+            mem.put(&k, vec![0; 10], NOW + 60);
+        }
+        // Their keys come back, so `/invalidate` can delete their edge copies too.
+        let mut gone = mem.forget_videos(&["abc".to_owned(), "x-y_z".to_owned(), "nothing".to_owned()]);
+        gone.sort_unstable();
+        assert_eq!(gone, [mem_key("abc", 1), mem_key("abc", 2), mem_key("x-y_z", 5)]);
+        // Only exact video ids, not ids that start the same.
+        let mut left: Vec<&str> = mem.entries.keys().map(|k| key_video(k).unwrap()).collect();
+        left.sort_unstable();
+        assert_eq!(left, ["ab", "abcd"]);
+        check_accounting(&mem);
+        assert!(mem.forget_videos(&[]).is_empty());
+        assert_eq!(key_video(&key("dQw4w9WgXcQ", "s", "a", "", "1")), Some("dQw4w9WgXcQ"));
+        assert_eq!(key_video("v2:abc:00"), None);
+        assert_eq!(key_video("v1:abc"), None);
+    }
+
+    #[test]
+    fn mem_cache_queue_stays_bounded() {
+        let mut mem = MemCache::new(MEM_CACHE_MAX_BYTES);
+        let k = mem_key("abc", 1);
+        mem.put(&k, vec![0; 10], NOW + 60);
+        for _ in 0..10_000 {
+            mem.get(&k, NOW);
+            check_accounting(&mem);
+        }
+        for n in 0..10_000 {
+            let k = mem_key("abc", n % 7);
+            mem.put(&k, vec![0; 10], NOW + 60);
+            mem.remove(&mem_key("abc", (n + 3) % 7));
+            check_accounting(&mem);
+        }
+    }
+
+    #[test]
+    fn mem_cache_accounting_holds_under_mixed_use() {
+        let mut mem = MemCache::new(4096);
+        let mut seed: u64 = 12345;
+        let mut next = |n: u64| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for step in 0..20_000 {
+            let video = ["a", "b", "c", "d"][next(4) as usize];
+            let k = mem_key(video, next(40) as u32);
+            let now = NOW + step / 10;
+            match next(6) {
+                0..=2 => {
+                    mem.put(&k, vec![0; next(600) as usize], now + next(100));
+                }
+                3 => {
+                    mem.get(&k, now);
+                }
+                4 => {
+                    mem.remove(&k);
+                }
+                _ => {
+                    mem.forget_videos(&[video.to_owned()]);
+                }
+            }
+            check_accounting(&mem);
+        }
+    }
+
+    #[test]
+    fn remember_uses_this_isolates_cache() {
+        let k = mem_key("remember", 1);
+        remember(&k, EMPTY, NOW, Some(0));
+        remember(&k, EMPTY, NOW, None);
+        assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW)), None);
+        remember(&k, EMPTY, NOW, Some(60));
+        let stored = MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW + 59));
+        assert_eq!(stored.and_then(|p| unpack(&p)).as_deref(), Some(EMPTY));
+        assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().get(&k, NOW + 60)), None);
+        remember_packed(&k, pack(LRCLIB), NOW, Some(60));
+        assert_eq!(MEM_CACHE.with(|mem| mem.borrow_mut().forget_videos(&["remember".to_owned()])), [k]);
     }
 
     #[test]

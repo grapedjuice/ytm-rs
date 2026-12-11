@@ -40,10 +40,16 @@
 	],
 	"vars": {
 		"UPSTREAM": "https://lyrics.api.dacubeking.com",
-		// Seconds KV keeps found lyrics. A confirmed "no lyrics" is not stored (the app caches it itself).
+		// Seconds KV keeps found lyrics. A confirmed "no lyrics" never goes to KV, only to the memory and edge
+		// caches below, for at most 1800 seconds.
 		"CACHE_TTL_SECS": "2592000",
-		// Seconds each Cloudflare location keeps its own edge copy of found lyrics (at most 86400, 0 = off).
-		// /invalidate only clears the location it lands on, so other locations may serve the old answer this long.
+		// Seconds each worker isolate keeps an answer in its own memory (at most 86400, 0 = off; 16 MiB per
+		// isolate). Works on workers.dev too. /invalidate only clears the isolate it lands on, so other
+		// isolates may serve the old answer this long.
+		"MEM_TTL_SECS": "1800",
+		// Seconds each Cloudflare location keeps its own edge copy (at most 86400, 0 = off). Only on a custom
+		// domain: the edge cache does nothing on workers.dev. /invalidate only clears the location it lands on,
+		// so other locations may serve the old answer this long.
 		"EDGE_TTL_SECS": "3600"
 	},
 	// Secrets, set with `npx wrangler secret put` (never put them in this file):

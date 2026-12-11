@@ -870,6 +870,11 @@ impl Mini {
         self.on || self.switch.is_some()
     }
 
+    /// Its lyrics button is on: the card's body, or the pill's line, is the lyrics.
+    pub fn lyrics_on(&self) -> bool {
+        self.lyrics
+    }
+
     /// The strip is showing (not mid-switch).
     pub fn showing(&self) -> bool {
         self.on && self.switch.is_none()

@@ -38,6 +38,10 @@ pub fn set_netease_enabled(enabled: bool) {
     NETEASE_ENABLED.store(enabled, Ordering::Relaxed);
 }
 
+pub fn netease_enabled() -> bool {
+    NETEASE_ENABLED.load(Ordering::Relaxed)
+}
+
 /// One source of lyrics, in the extension's default priority order (its
 /// `PROVIDER_CONFIGS`, with YouTube Music's own plain lyrics last instead of its two
 /// YouTube sources).
@@ -277,6 +281,10 @@ fn derive_sync(lines: &[Line]) -> Sync {
 pub struct LyricsSet {
     #[serde(deserialize_with = "known_sources")]
     pub sources: Vec<Lyrics>,
+    /// A source failed to answer (offline, timed out, refused), so a later look may find
+    /// more: a download's lyrics saved from it are looked up again, not believed for weeks.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub incomplete: bool,
 }
 
 /// A downloaded song's saved lyrics without any source the app can't read: the rest of
@@ -413,8 +421,10 @@ const CHALLENGE_RETRY: Duration = Duration::from_secs(15 * 60);
 const PROXY_RETRY_DIRECT: Duration = Duration::from_secs(5 * 60);
 const PROXY_RETRY_ALONE: Duration = Duration::from_secs(60);
 const RECENT: usize = 8;
-/// How long lyrics kept on disk are believed, and a confirmed "no lyrics" (seconds).
-const CACHE_TTL: u64 = 14 * 24 * 3600;
+/// How long lyrics kept on disk are believed, and a confirmed "no lyrics" (seconds). Kept
+/// under the 30 days Spicy Lyrics allows them to be kept.
+pub(crate) const CACHE_TTL: u64 = 28 * 24 * 3600;
+const _: () = assert!(CACHE_TTL < 30 * 24 * 3600);
 const CACHE_TTL_NONE: u64 = 3 * 24 * 3600;
 
 pub struct Query<'a> {
@@ -463,9 +473,7 @@ impl Client {
         .flatten();
         if let Some(set) = kept {
             log::info!("lyrics cache: hit for {} ({} sources)", q.video_id, set.sources.len());
-            if !set.sources.is_empty() {
-                self.remember(q.video_id, netease_on, &set);
-            }
+            self.remember(q.video_id, netease_on, &set);
             return Ok(set);
         }
         log::info!("lyrics cache: miss for {}", q.video_id);
@@ -529,20 +537,23 @@ impl Client {
             }
         }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
-        let set = LyricsSet { sources };
+        let set = LyricsSet { sources, incomplete: !all_ok };
         if crate::lyrics_cache::cacheable(all_ok, q.duration) {
             let (disk, id, keep) = (self.disk.clone(), q.video_id.to_owned(), set.clone());
             tokio::task::spawn_blocking(move || disk.store(&id, netease_on, &keep, crate::unix_secs()));
         } else {
             log::info!("lyrics cache: not kept for {}, a lyrics source failed or the song's length is unknown", q.video_id);
         }
-        if !set.sources.is_empty() {
-            self.remember(q.video_id, netease_on, &set);
-        }
+        self.remember(q.video_id, netease_on, &set);
         Ok(set)
     }
 
+    /// Keeps a song's lyrics for replays, unless there are none or a source failed: like
+    /// what's kept on disk, a partial answer is looked up again on the next play.
     fn remember(&self, video_id: &str, netease_on: bool, set: &LyricsSet) {
+        if set.sources.is_empty() || set.incomplete {
+            return;
+        }
         let mut recent = self.recent.lock().unwrap();
         if recent.len() == RECENT {
             recent.pop_front();
@@ -2150,6 +2161,45 @@ pub fn parse_ttml(text: &str, song_ms: i32) -> Ttml {
 }
 
 #[cfg(test)]
+mod incomplete_tests {
+    use super::LyricsSet;
+
+    #[test]
+    fn a_set_a_source_failed_to_add_to_says_so_when_saved_and_read() {
+        let partial = LyricsSet { incomplete: true, ..Default::default() };
+        let json = serde_json::to_string(&partial).unwrap();
+        assert!(serde_json::from_str::<LyricsSet>(&json).unwrap().incomplete);
+        // A complete one is saved as before, and lyrics saved before the flag read as complete.
+        assert_eq!(serde_json::to_string(&LyricsSet::default()).unwrap(), r#"{"sources":[]}"#);
+        assert!(!serde_json::from_str::<LyricsSet>(r#"{"sources":[]}"#).unwrap().incomplete);
+    }
+
+    #[test]
+    fn a_partial_answer_is_not_kept_for_replays() {
+        use super::{parse_plain, Client, Lyrics, Provider};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-recent-{}", std::process::id()));
+        let client = Client::new(reqwest::Client::new(), &dir);
+        let sources = vec![Lyrics::new(Provider::YoutubePlain, parse_plain("a line"), None, vec![]).unwrap()];
+        let kept = |id: &str| client.recent.lock().unwrap().iter().any(|(k, _, _)| k == id);
+        client.remember("partial", false, &LyricsSet { sources: sources.clone(), incomplete: true });
+        assert!(!kept("partial"), "a source failed: the next play looks again");
+        client.remember("none", false, &LyricsSet::default());
+        assert!(!kept("none"));
+        client.remember("whole", false, &LyricsSet { sources, incomplete: false });
+        assert!(kept("whole"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod cache_ttl_tests {
+    #[test]
+    fn lyrics_are_kept_four_weeks_under_spicy_lyrics_thirty_days() {
+        assert_eq!(super::CACHE_TTL, 28 * 24 * 3600);
+    }
+}
+
+#[cfg(test)]
 mod netease_tests {
     use super::*;
     use serde_json::json;
@@ -2744,7 +2794,7 @@ Two");
     fn unison_lyrics_saved_without_a_credit_credit_unison_alone() {
         let lyrics = |provider, unison| Lyrics { lines: vec![], sync: Sync::None, provider, language: None, songwriters: vec![], unison };
         let had = UnisonCredit { video_id: "v".into(), submitter: Some(("boidu".into(), "k".into())) };
-        let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)] };
+        let mut set = LyricsSet { sources: vec![lyrics(Provider::UnisonSynced, None), lyrics(Provider::UnisonPlain, Some(had.clone())), lyrics(Provider::LrclibSynced, None)], ..Default::default() };
         set.credit_unison("v");
         assert_eq!(set.sources[0].unison, Some(UnisonCredit { video_id: "v".into(), submitter: None }));
         // One that has its credit keeps it, and other sources get none.

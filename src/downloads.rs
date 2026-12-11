@@ -908,11 +908,38 @@ fn lyrics_file(video_id: &str) -> Option<PathBuf> {
     (!id.is_empty()).then(|| dir.join(format!("{id}.json")))
 }
 
+/// A downloaded song's lyrics file: every source that had lyrics, and the source its
+/// audio file's lyrics tag was last written from.
+#[derive(Serialize, Deserialize)]
+struct SavedLyrics {
+    #[serde(flatten)]
+    set: LyricsSet,
+    /// The source's key ("" for none). Not there in lyrics saved before it was kept: their
+    /// file's tag is brought in line once, the next time the song plays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    tagged: Option<String>,
+}
+
+fn read_saved(file: &Path) -> Option<SavedLyrics> {
+    let saved: SavedLyrics = serde_json::from_slice(&std::fs::read(file).ok()?).ok()?;
+    (!saved.set.sources.is_empty()).then_some(saved)
+}
+
 /// The lyrics saved for a downloaded song, every source that had them.
 pub fn saved_lyrics(video_id: &str) -> Option<LyricsSet> {
     path(video_id)?;
-    let set: LyricsSet = serde_json::from_slice(&std::fs::read(lyrics_file(video_id)?).ok()?).ok()?;
-    (!set.sources.is_empty()).then_some(set)
+    read_saved(&lyrics_file(video_id)?).map(|s| s.set)
+}
+
+/// How long ago a downloaded song's lyrics were last saved. None when unknown, or when
+/// the file is dated later than now (the clock was put back): they're looked up again.
+pub fn saved_lyrics_age(video_id: &str) -> Option<std::time::Duration> {
+    file_age(&lyrics_file(video_id)?)
+}
+
+fn file_age(file: &Path) -> Option<std::time::Duration> {
+    let saved = std::fs::metadata(file).ok()?.modified().ok()?;
+    std::time::SystemTime::now().duration_since(saved).ok()
 }
 
 /// Keep a downloaded song's lyrics for offline, and bring the file's lyrics tag (for
@@ -923,38 +950,93 @@ pub fn save_lyrics(video_id: &str, set: &LyricsSet) {
     if set.sources.is_empty() {
         return;
     }
-    let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, serde_json::to_vec(set).unwrap_or_default()));
+    // The lyrics and the tag noted with them are written together, so a retag can't put
+    // back what they replace. A tag that couldn't be written isn't noted: it's tried again
+    // the next time the song plays.
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let tagged = tag_lyrics_locked(&audio, video_id, set, chosen_source).map(tag_key);
+    let json = serde_json::to_vec(&SavedLyrics { set: set.clone(), tagged }).unwrap_or_default();
+    let saved = file.parent().map(std::fs::create_dir_all).transpose().and_then(|_| std::fs::write(&file, json));
     if let Err(e) = saved {
         log::warn!("couldn't save the lyrics of {video_id}: {e}");
-        return;
     }
-    tag_lyrics(&audio, video_id, set);
 }
 
 /// Bring a downloaded song's lyrics tag in line with its saved lyrics.
 fn retag(video_id: &str) {
-    if let (Some(audio), Some(set)) = (path(video_id), saved_lyrics(video_id)) {
-        tag_lyrics(&audio, video_id, &set);
+    if let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) {
+        sync_tag(&audio, &file, video_id, chosen_source, true);
     }
 }
 
-/// Write the lyrics tag `video_id`'s file should have, when it has something else.
-fn tag_lyrics(audio: &Path, video_id: &str, set: &LyricsSet) {
+/// A downloaded song plays with lyrics saved recently enough not to be looked up again:
+/// when the source its file's tag should hold has changed since it was written (the
+/// source order did, say), the tag follows. No lookup, and nothing written otherwise.
+pub fn follow_lyric_choice(video_id: &str) {
+    if let (Some(audio), Some(file)) = (path(video_id), lyrics_file(video_id)) {
+        sync_tag(&audio, &file, video_id, chosen_source, false);
+    }
+}
+
+/// Retag `audio` from the lyrics saved in `file` (`always`, or when the source `chosen`
+/// picks isn't the one last tagged), and note the source there, leaving the file's age
+/// as it was: it still says when the lyrics were last looked up. True when it retagged;
+/// a tag that couldn't be written isn't noted.
+fn sync_tag(audio: &Path, file: &Path, video_id: &str, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>, always: bool) -> bool {
+    // Read once it's this one's turn, so lyrics saved meanwhile aren't written over.
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(mut saved) = read_saved(file) else { return false };
+    let behind = |saved: &SavedLyrics, key: &str| saved.tagged.as_deref() != Some(key);
+    if !always && !behind(&saved, &tag_key(chosen(video_id, &saved.set))) {
+        return false;
+    }
+    // What's noted is the source the tag was just written from.
+    let Some(source) = tag_lyrics_locked(audio, video_id, &saved.set, chosen) else { return false };
+    let key = tag_key(source);
+    if behind(&saved, &key) {
+        saved.tagged = Some(key);
+        let modified = std::fs::metadata(file).and_then(|m| m.modified());
+        let kept = std::fs::write(file, serde_json::to_vec(&saved).unwrap_or_default())
+            .and_then(|_| std::fs::File::options().write(true).open(file)?.set_modified(modified?));
+        if let Err(e) = kept {
+            log::warn!("couldn't note the lyrics tag of {video_id}: {e}");
+        }
+    }
+    true
+}
+
+/// The source `video_id`'s file's lyrics tag is written from, by the listener's choice.
+fn chosen_source(video_id: &str, set: &LyricsSet) -> Option<Provider> {
+    let c = CHOICE.read().unwrap();
+    crate::lyrics::choose(&c.order, &c.pins, video_id, set)
+}
+
+fn tag_key(source: Option<Provider>) -> String {
+    source.map_or("", |p| p.key()).to_owned()
+}
+
+/// Write the lyrics tag `video_id`'s file should have, when it has something else. Call
+/// with `WRITING` held: what it should hold is worked out once it's this one's turn, so a
+/// write that waited can't put back a pick or setting that a write before it replaced.
+/// The source (`chosen` picks it) the tag was written from, or that it would be for a
+/// file that has none; None when the tag couldn't be written.
+fn tag_lyrics_locked(audio: &Path, video_id: &str, set: &LyricsSet, chosen: impl Fn(&str, &LyricsSet) -> Option<Provider>) -> Option<Option<Provider>> {
+    let source = chosen(video_id, set);
     // Only .m4a and .opus files are tagged (title, cover and all).
     if !audio.extension().is_some_and(|e| e == "m4a" || e == "opus") {
-        return;
+        return Some(source);
     }
-    // What it should hold is worked out once it's this one's turn, so a write that waited
-    // can't put back a pick or setting that a write before it already replaced.
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     let want = {
         let c = CHOICE.read().unwrap();
-        let source = crate::lyrics::choose(&c.order, &c.pins, video_id, set);
         let shift = source.and_then(|p| c.offsets.get(&format!("{video_id}|{}", p.key()))).map_or(0, |s| (s * 1000.0).round() as i32);
         tag_text(set, source, file_lyrics(), shift)
     };
-    if let Err(e) = write_lyrics(audio, want.as_deref()) {
-        log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
+    match write_lyrics(audio, want.as_deref()) {
+        Ok(()) => Some(source),
+        Err(e) => {
+            log::warn!("couldn't tag the lyrics of {}: {e:#}", audio.display());
+            None
+        }
     }
 }
 
@@ -1833,7 +1915,7 @@ mod tests {
     fn the_file_gets_the_chosen_sources_lyrics_as_set() {
         use crate::lyrics::{Line, Lyrics, Sync};
         let lyrics = |provider, text: &str| Lyrics { lines: vec![Line { start: 2000, dur: 1000, text: text.into(), ..Default::default() }], sync: Sync::Line, provider, language: None, songwriters: vec![], unison: None };
-        let set = LyricsSet { sources: vec![lyrics(Provider::BLyricsRich, "first"), lyrics(Provider::LrclibSynced, "picked")] };
+        let set = LyricsSet { sources: vec![lyrics(Provider::BLyricsRich, "first"), lyrics(Provider::LrclibSynced, "picked")], ..Default::default() };
         let order: Vec<(Provider, bool)> = Provider::ALL.iter().map(|p| (*p, true)).collect();
         let pins = HashMap::from([("v".to_owned(), Provider::LrclibSynced)]);
         let chosen = crate::lyrics::choose(&order, &pins, "v", &set);
@@ -1849,5 +1931,74 @@ mod tests {
         assert_eq!(tag_text(&set, None, FileLyrics::Synced, 0), None);
         assert_eq!(FileLyrics::from_key(""), FileLyrics::Synced);
         assert!(FileLyrics::ALL.iter().all(|m| FileLyrics::from_key(m.key()) == *m));
+    }
+
+    #[test]
+    fn lyrics_saved_with_a_later_date_than_now_are_of_unknown_age() {
+        let file = std::env::temp_dir().join(format!("ytm-rs-lyrics-age-test-{}.json", std::process::id()));
+        std::fs::write(&file, b"{}").unwrap();
+        let set_mtime = |t| std::fs::File::options().write(true).open(&file).unwrap().set_modified(t).unwrap();
+        let day = std::time::Duration::from_secs(24 * 3600);
+        set_mtime(std::time::SystemTime::now() - day);
+        assert!(file_age(&file).is_some_and(|a| a >= day && a < 2 * day));
+        // The clock was put back: not "brand new" for weeks, but unknown, so looked up again.
+        set_mtime(std::time::SystemTime::now() + day);
+        assert_eq!(file_age(&file), None);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn a_new_source_order_retags_the_file_without_a_lookup_and_only_then() {
+        use crate::lyrics::{Line, Lyrics, Sync};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-tag-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // Not an .m4a or .opus: the tag itself is left alone, what's noted is what's checked.
+        let (audio, file) = (dir.join("song.mp3"), dir.join("v.json"));
+        let lyrics = |provider| Lyrics { lines: vec![Line { start: 0, dur: 1000, text: "la".into(), ..Default::default() }], sync: Sync::Line, provider, language: None, songwriters: vec![], unison: None };
+        let set = LyricsSet { sources: vec![lyrics(Provider::BLyricsRich), lyrics(Provider::LrclibSynced)], ..Default::default() };
+        let first = |order: [Provider; 2]| move |_: &str, set: &LyricsSet| crate::lyrics::choose(&order.map(|p| (p, true)), &HashMap::new(), "v", set);
+        // Saved before the tagged source was noted, a month ago.
+        std::fs::write(&file, serde_json::to_vec(&set).unwrap()).unwrap();
+        let month_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(30 * 24 * 3600);
+        std::fs::File::options().write(true).open(&file).unwrap().set_modified(month_ago).unwrap();
+        let noted = || read_saved(&file).unwrap().tagged;
+        let rich = first([Provider::BLyricsRich, Provider::LrclibSynced]);
+        // Once, to bring the file's tag in line; noted, and the lyrics keep their age.
+        assert!(sync_tag(&audio, &file, "v", rich, false));
+        assert_eq!(noted().as_deref(), Some(Provider::BLyricsRich.key()));
+        assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), month_ago);
+        // Played again, the order as it was: nothing to do.
+        assert!(!sync_tag(&audio, &file, "v", rich, false));
+        // LRCLib moved up: retagged from it.
+        let lrclib = first([Provider::LrclibSynced, Provider::BLyricsRich]);
+        assert!(sync_tag(&audio, &file, "v", lrclib, false));
+        assert_eq!(noted().as_deref(), Some(Provider::LrclibSynced.key()));
+        assert!(!sync_tag(&audio, &file, "v", lrclib, false));
+        // A pick or new timing always retags.
+        assert!(sync_tag(&audio, &file, "v", lrclib, true));
+        assert_eq!(read_saved(&file).unwrap().set.sources.len(), 2);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_tag_that_couldnt_be_written_isnt_noted() {
+        use crate::lyrics::{Line, Lyrics, Sync};
+        let dir = std::env::temp_dir().join(format!("ytm-rs-lyrics-tag-fail-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // An .m4a that isn't one: its tag can't be read or written.
+        let (audio, file) = (dir.join("song.m4a"), dir.join("v.json"));
+        std::fs::write(&audio, b"not an mp4").unwrap();
+        let lyrics = Lyrics { lines: vec![Line { start: 0, dur: 1000, text: "la".into(), ..Default::default() }], sync: Sync::Line, provider: Provider::LrclibSynced, language: None, songwriters: vec![], unison: None };
+        let set = LyricsSet { sources: vec![lyrics], ..Default::default() };
+        std::fs::write(&file, serde_json::to_vec(&set).unwrap()).unwrap();
+        let lrclib = |_: &str, _: &LyricsSet| Some(Provider::LrclibSynced);
+        assert!(!sync_tag(&audio, &file, "v", lrclib, false));
+        assert!(!sync_tag(&audio, &file, "v", lrclib, true));
+        // Still not noted: the next play tries again.
+        assert_eq!(read_saved(&file).unwrap().tagged, None);
+        assert_eq!(std::fs::read(&audio).unwrap(), b"not an mp4");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -2318,27 +2318,39 @@ impl Backend {
     }
 
     /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
-    /// (offline too), and saved again from a fresh look in the background.
+    /// (offline too), and saved again from a fresh look in the background when they're
+    /// old or miss something a fresh look would have.
     async fn lyrics_for(&self, t: &Track) -> LyricsSet {
         if crate::downloads::path(&t.id).is_none() {
             return self.fetch_lyrics(t).await;
         }
-        let saved = tokio::task::spawn_blocking({
+        let (saved, age) = tokio::task::spawn_blocking({
             let id = t.id.clone();
-            move || crate::downloads::saved_lyrics(&id)
+            move || (crate::downloads::saved_lyrics(&id), crate::downloads::saved_lyrics_age(&id))
         })
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_default();
+        // A download saved without its plays gets them now, while online.
+        if crate::downloads::lacks_plays(&t.id) {
+            let (this, t) = (self.clone(), t.clone());
+            tokio::spawn(async move {
+                if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
+                    crate::downloads::set_plays(&t.id, plays);
+                }
+            });
+        }
+        let saved = match saved {
+            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => {
+                // The file's lyrics tag follows a source order changed since (no lookup).
+                let id = t.id.clone();
+                tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
+                return saved;
+            }
+            saved => saved,
+        };
         let video_id = t.id.clone();
         let (this, t) = (self.clone(), t.clone());
         let fresh = tokio::spawn(async move {
-            // A download saved without its plays gets them now, while online.
-            if crate::downloads::lacks_plays(&t.id)
-                && let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await
-            {
-                crate::downloads::set_plays(&t.id, plays);
-            }
             let set = this.fetch_lyrics(&t).await;
             let keep = set.clone();
             let _ = tokio::task::spawn_blocking(move || crate::downloads::save_lyrics(&t.id, &keep)).await;
@@ -2391,7 +2403,7 @@ impl Backend {
         };
         let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
-            LyricsSet::default()
+            LyricsSet { incomplete: true, ..Default::default() }
         });
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
@@ -3828,6 +3840,58 @@ fn unreachable(e: &anyhow::Error) -> bool {
 
 pub fn art_url(t: &Track) -> Option<String> {
     model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
+}
+
+/// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
+/// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
+/// in while that source is on (it may just have been switched on). Lyrics saved while a
+/// source failed to answer are looked up again, to fill in what it missed.
+fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
+    age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
+        && !saved.incomplete
+        && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
+        && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
+}
+
+#[cfg(test)]
+mod saved_lyrics_tests {
+    use super::saved_lyrics_current;
+    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, UnisonCredit};
+    use std::time::Duration;
+
+    fn set(provider: Provider, unison: Option<UnisonCredit>) -> LyricsSet {
+        let l = Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison };
+        LyricsSet { sources: vec![l], ..Default::default() }
+    }
+
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+
+    #[test]
+    fn fresh_saved_lyrics_skip_the_fresh_look() {
+        let saved = set(Provider::LrclibSynced, None);
+        assert!(saved_lyrics_current(&saved, Some(DAY), false));
+        assert!(saved_lyrics_current(&saved, Some(27 * DAY), false));
+    }
+
+    #[test]
+    fn old_missing_or_uncredited_lyrics_are_looked_up_again() {
+        let saved = set(Provider::LrclibSynced, None);
+        // Older than the cache's 28 days, or of no known age.
+        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), false));
+        assert!(!saved_lyrics_current(&saved, None, false));
+        // NetEase on, and nothing of it saved: it may have just been switched on.
+        assert!(!saved_lyrics_current(&saved, Some(DAY), true));
+        // Unison's lyrics without its credit wait for the fresh look to name the submitter.
+        let unison = Provider::UnisonSynced;
+        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+    }
+
+    #[test]
+    fn lyrics_saved_while_a_source_failed_are_looked_up_again() {
+        // Still saved (and shown offline), but a fresh look fills in what the source missed.
+        let partial = LyricsSet { incomplete: true, ..set(Provider::LrclibSynced, None) };
+        assert!(!saved_lyrics_current(&partial, Some(DAY), false));
+    }
 }
 
 #[cfg(test)]

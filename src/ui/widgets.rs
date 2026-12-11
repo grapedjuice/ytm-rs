@@ -829,27 +829,32 @@ pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, rad
 /// [`paint_cover`], false when there's none to show: no thumbnail, or it couldn't be had.
 fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) -> bool {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px)
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, false)
 }
 
 /// [`paint_cover`] fetching the image at `px` rather than the drawn size. A cover that
 /// animates in size must ask for one fixed size: every new size is a new download,
 /// blank until it arrives.
 pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px);
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, false);
 }
 
-fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
+/// [`paint_cover_px`] framed at 16:9 widescreen.
+pub fn paint_cover_wide_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, true);
+}
+
+fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
         return true;
     }
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+        icon_at(ui, rect.center(), icon::MUSIC, rect.width().min(rect.height()) * 0.3, theme::text_faint());
         return false;
     };
-    let mut uv = t.square_uv();
+    let mut uv = if wide { t.wide_uv() } else { t.square_uv() };
     if zoom > 1.0 {
         // Zoom by cropping the UV rect: stays inside the rounded corners.
         let c = uv.center();
@@ -858,14 +863,15 @@ fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32,
     }
     let url = steady_url(ui.ctx(), &t.url, px);
     let shown = remote_shown(ui, &url, rect, radius, uv, Color32::WHITE);
-    // A video's thumbnail is listed at most 480 tall, a square of 480 from it: a bigger
+    // A video's thumbnail is listed at most 480 tall (or 320 wide for 16:9): a bigger
     // cover gets YouTube's 720 one once it's there.
-    if px > t.height
+    if (px > t.height || (wide && px > t.width))
         && let Some(big) = crate::model::ytimg_max(&t.url)
     {
         // Always 16:9, whatever shape the listed one was.
-        let wide = Thumb { url: String::new(), width: 1280, height: 720 }.square_uv();
-        paint_when_ready(ui, &big, rect, radius, if zoom > 1.0 { Rect::from_center_size(wide.center(), wide.size() / zoom) } else { wide });
+        let full = Thumb { url: String::new(), width: 1280, height: 720 };
+        let big_uv = if wide { full.wide_uv() } else { full.square_uv() };
+        paint_when_ready(ui, &big, rect, radius, if zoom > 1.0 { Rect::from_center_size(big_uv.center(), big_uv.size() / zoom) } else { big_uv });
     }
     shown
 }
@@ -878,14 +884,15 @@ pub fn paint_when_ready(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect) {
     }
 }
 
-/// [`paint_cover_px`] with its own corners.
-pub fn paint_cover_corners(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: CornerRadius, px: u32) {
+/// [`paint_cover_px`] with its own corners, optionally framed at 16:9 widescreen (`wide`).
+pub fn paint_cover_corners_with(ui: &Ui, rect: Rect, thumbs: &[Thumb], corners: CornerRadius, px: u32, wide: bool) {
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, corners, theme::glass(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
+    let uv = if wide { t.wide_uv() } else { t.square_uv() };
     let url = steady_url(ui.ctx(), &t.url, px);
     if let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), rect.size()) {
-        egui::Image::from_texture(texture).uv(t.square_uv()).corner_radius(corners).paint_at(ui, rect);
+        egui::Image::from_texture(texture).uv(uv).corner_radius(corners).paint_at(ui, rect);
     }
 }
 

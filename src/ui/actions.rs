@@ -263,7 +263,9 @@ impl App {
             // The Song/Video switch, on a song's music video or a music video itself. The
             // choice is for this play only: the setting stays as it was.
             Action::SongVideo(video) => {
-                if video == self.current().is_some_and(Track::has_video) {
+                if self.current().is_some_and(|t| t.podcast && !t.has_video()) {
+                    self.play_podcast_video(video);
+                } else if video == self.current().is_some_and(Track::has_video) {
                     self.play_listed_upload();
                 } else if video {
                     self.play_music_video();

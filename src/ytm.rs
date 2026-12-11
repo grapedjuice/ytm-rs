@@ -2727,6 +2727,7 @@ fn two_row(r: &Value) -> Option<Card> {
             music_video: music_video(&[nav]),
             video: has_video(&[nav]),
             explicit: explicit(&r["subtitleBadges"]),
+            podcast: is_podcast(&[nav]),
             stands_for: None,
         })
     } else if let Some(playlist) = nav["watchPlaylistEndpoint"]["playlistId"].as_str() {
@@ -2797,7 +2798,7 @@ fn list_card(r: &Value) -> Option<Card> {
 fn episode(r: &Value) -> Option<Track> {
     let id = r["onTap"]["watchEndpoint"]["videoId"].as_str()?.to_owned();
     let length = runs(&r["playbackProgress"]["musicPlaybackProgressRenderer"]["durationText"]).filter_map(|run| run["text"].as_str()).find_map(spoken_duration);
-    Some(Track { id, title: text(&r["title"])?, artists: show_links(&r["secondTitle"]), duration: length, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), ..Default::default() })
+    Some(Track { id, title: text(&r["title"])?, artists: show_links(&r["secondTitle"]), duration: length, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), podcast: true, ..Default::default() })
 }
 
 /// An episode in search results: "Episode • Dec 28, 2025 • <its show>" where a song has
@@ -2807,6 +2808,7 @@ fn episode_row(r: &Value) -> Option<Track> {
     t.artists = show_links(&r["flexColumns"][1]["musicResponsiveListItemFlexColumnRenderer"]["text"]);
     t.album = None;
     t.plays = None;
+    t.podcast = true;
     Some(t)
 }
 
@@ -2867,6 +2869,11 @@ fn video_type<'a>(parts: &[&'a Value]) -> Option<&'a str> {
 /// itself, a user upload or a cover.
 fn music_video(parts: &[&Value]) -> bool {
     video_type(parts) == Some("MUSIC_VIDEO_TYPE_OMV")
+}
+
+/// A podcast episode (`MUSIC_VIDEO_TYPE_PODCAST_EPISODE`).
+fn is_podcast(parts: &[&Value]) -> bool {
+    video_type(parts) == Some("MUSIC_VIDEO_TYPE_PODCAST_EPISODE")
 }
 
 /// Marked explicit: an "E" among the item's badges (rows' `badges`, cards' `subtitleBadges`).
@@ -2939,7 +2946,7 @@ fn list_item(r: &Value) -> Option<Track> {
     let track_nr = text(&r["index"]).and_then(|n| n.parse().ok());
     let stands_for = like_target(&r["menu"]).filter(|v| *v != id);
     note_library_toggle(&id, &r["menu"]);
-    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), stands_for })
+    Some(Track { id, title, artists, album, duration, thumbs: thumbs(&r["thumbnail"]["musicThumbnailRenderer"]), track_nr, plays, music_video, video, explicit: explicit(&r["badges"]), podcast: is_podcast(&parts), stands_for })
 }
 
 /// The video a row's menu likes or unlikes. In Liked Music, a video liked on YouTube is
@@ -2982,6 +2989,7 @@ fn panel_item(r: &Value) -> Option<Track> {
         music_video: music_video(&[&r["navigationEndpoint"]]),
         video: has_video(&[&r["navigationEndpoint"]]),
         explicit: explicit(&r["badges"]),
+        podcast: is_podcast(&[&r["navigationEndpoint"]]),
         stands_for: None,
     })
 }
@@ -5114,6 +5122,7 @@ mod podcast_tests {
         });
         let t = episode(&r).unwrap();
         assert_eq!((t.id.as_str(), t.title.as_str(), t.duration), ("gjhnOKvSeXA", "The Good Show", Some(3780)));
+        assert!(t.podcast && !t.has_video());
         assert_eq!(t.artists, [Link { name: "Radiolab".into(), id: Some("MPSPPL1".into()) }]);
         assert_eq!(t.thumbs.len(), 1);
         // Nothing to play: not an episode.
@@ -5129,6 +5138,7 @@ mod podcast_tests {
         });
         let t = episode_row(&r).unwrap();
         assert_eq!(t.title, "The Buried Bodies Case");
+        assert!(t.podcast && !t.has_video());
         assert_eq!(t.artists, [Link { name: "Radiolab".into(), id: Some("MPSPPL1".into()) }]);
     }
 

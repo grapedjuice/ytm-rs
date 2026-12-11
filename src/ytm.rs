@@ -964,7 +964,8 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
 /// Each page names the next, so they can only be read one after another.
 pub async fn playlist_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<(Vec<Track>, Vec<Option<String>>, Option<String>)> {
     let v = api.call("browse", json!({ "continuation": token }), auth).await?;
-    Ok(playlist_continuation(&v))
+    // Taken for the end, a page of another shape would cut the list short.
+    playlist_continuation(&v).ok_or_else(|| anyhow::anyhow!("a playlist page with no songs list"))
 }
 
 /// The page, the next page's token, and the song count from the header.
@@ -1057,16 +1058,23 @@ fn owned(two: &Value) -> bool {
     !two["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0]["musicEditablePlaylistDetailHeaderRenderer"].is_null()
 }
 
-fn playlist_continuation(v: &Value) -> (Vec<Track>, Vec<Option<String>>, Option<String>) {
+/// A page of a list's songs: the songs, their entry ids, and the next page's token.
+type ListPage = (Vec<Track>, Vec<Option<String>>, Option<String>);
+
+/// A next page's songs; none when it isn't a page of songs.
+fn playlist_continuation(v: &Value) -> Option<ListPage> {
     let items = &v["onResponseReceivedActions"][0]["appendContinuationItemsAction"]["continuationItems"];
     if !items.is_null() {
-        return list_page(arr(items));
+        return Some(list_page(arr(items)));
     }
     let cont = &v["continuationContents"];
     // A podcast show's episodes continue as a plain shelf.
     let shelf = if cont["musicPlaylistShelfContinuation"].is_null() { &cont["musicShelfContinuation"] } else { &cont["musicPlaylistShelfContinuation"] };
+    if shelf.is_null() {
+        return None;
+    }
     let (tracks, ids, token) = list_page(arr(&shelf["contents"]));
-    (tracks, ids, token.or_else(|| continuation(shelf)))
+    Some((tracks, ids, token.or_else(|| continuation(shelf))))
 }
 
 /// Song rows, each one's playlist entry id (`setVideoId`, what removing it takes), and the
@@ -3399,8 +3407,10 @@ mod tests {
         assert_eq!(token.as_deref(), Some("next-page"));
         // The later pages continue as a playlist's do.
         let more = json!({"continuationContents": {"musicShelfContinuation": {"contents": [song]}}});
-        let (tracks, _, next) = playlist_continuation(&more);
+        let (tracks, _, next) = playlist_continuation(&more).unwrap();
         assert_eq!((tracks.len(), next), (1, None));
+        // A page of some other shape isn't taken for the end of the list.
+        assert!(playlist_continuation(&json!({"responseContext": {}})).is_none());
         // Nothing saved yet: a message where the shelf would be, and no songs.
         let (c, token) = parse_library_songs(&page(json!({"itemSectionRenderer": {"contents": [{"messageRenderer": {}}]}})));
         assert!(c.tracks.is_empty() && token.is_none());

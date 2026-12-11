@@ -948,7 +948,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
 
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
-pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
+pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     let height = width + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -1101,8 +1101,16 @@ pub fn download_veil(ui: &Ui, img: Rect, radius: f32, id: &str) {
     ui.painter().with_clip_rect(Rect::from_min_max(img.min, pos2(img.right(), y))).rect_filled(img, radius, theme::shade(0.62 * on));
 }
 
-/// A card's menu. `pin`: whether the playlist is pinned, where pinning it is offered.
-pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
+/// A playlist's place in the sidebar, where its menu can change it.
+#[derive(Clone, Copy, Default)]
+pub struct Side {
+    pub pinned: bool,
+    /// Left out of the sidebar.
+    pub hidden: bool,
+}
+
+/// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
+pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     match &c.target {
         Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
@@ -1147,10 +1155,13 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             {
                 crate::downloads::show_list(id, &[]);
             }
-            if let (Some(pinned), Target::Playlist(id)) = (pin, t)
-                && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") })
-            {
-                acts.push(Action::Pin(id.clone(), !pinned));
+            if let (Some(Side { pinned, hidden }), Target::Playlist(id)) = (pin, t) {
+                if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
+                    acts.push(Action::Pin(id.clone(), !pinned));
+                }
+                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
+                    acts.push(Action::HideInSidebar(id.clone(), !hidden));
+                }
             }
             if super::actions::shareable(t) {
                 menu_divider(ui);

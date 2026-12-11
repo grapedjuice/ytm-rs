@@ -496,6 +496,11 @@ pub struct Mini {
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
+    #[cfg(target_os = "macos")]
+    pub all_spaces: bool,
+    /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
+    #[cfg(target_os = "macos")]
+    full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
@@ -602,6 +607,10 @@ impl Mini {
             full_prevents_activation: None,
             swipe: Default::default(),
             on: false,
+            #[cfg(target_os = "macos")]
+            full_spaces: None,
+            #[cfg(target_os = "macos")]
+            all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
@@ -786,6 +795,8 @@ impl Mini {
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
+        #[cfg(target_os = "macos")]
+        storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
@@ -955,6 +966,36 @@ impl Mini {
         self.pinned = on;
         if self.active() {
             set_level(ctx, on);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
+        use objc2_app_kit::{NSView, NSWindowCollectionBehavior as Behavior};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        // Only a mini player kept on top follows every Space; unpinned, it stays on its own.
+        let all_spaces = self.showing() && self.pinned && self.all_spaces;
+        if all_spaces == self.full_spaces.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+        // SAFETY: the frame lends the main window's view on its UI thread.
+        let view = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
+        let Some(window) = view.window() else { return };
+
+        let current = window.collectionBehavior();
+        let assignment = Behavior::CanJoinAllSpaces | Behavior::MoveToActiveSpace;
+        let spaces = if let Some(saved) = self.full_spaces.take() {
+            saved
+        } else {
+            self.full_spaces = Some(current & assignment);
+            Behavior::CanJoinAllSpaces
+        };
+        let next = (current - assignment) | spaces;
+        if next != current {
+            window.setCollectionBehavior(next);
         }
     }
 
@@ -2870,6 +2911,11 @@ mod tests {
         // background starts slightly blurred and mostly visible.
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
+        #[cfg(target_os = "macos")]
+        {
+            assert!(m.all_spaces);
+            assert!(!Mini::load(|k| (k == "mini_all_spaces").then(|| "0".to_owned())).all_spaces);
+        }
         // Two-finger scrolling over it changes the volume unless swiping is turned on.
         assert!(!m.swipe_to_corner);
         assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);

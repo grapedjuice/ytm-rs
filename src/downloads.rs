@@ -15,6 +15,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 use serde::{Deserialize, Serialize};
@@ -44,6 +45,11 @@ struct Entry {
     /// The album or playlist whose folder it was saved in (`ListFolder::id`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     list: Option<String>,
+    /// The playlists kept downloaded (Liked Music too) it's on disk for, when none of it
+    /// was the listener's asking. Empty: downloaded by hand, or before this was kept, and
+    /// only ever deleted by hand.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    kept_for: Vec<String>,
 }
 
 impl Entry {
@@ -289,6 +295,25 @@ pub fn per_list() -> bool {
 
 pub fn set_per_list(on: bool) {
     STATE.write().unwrap().per_list = on;
+}
+
+/// Settings › Downloads › Delete songs that leave kept playlists.
+static CLEANUP: AtomicBool = AtomicBool::new(false);
+
+/// Whether songs a playlist kept downloaded saved go when it no longer lists them.
+pub fn cleanup() -> bool {
+    CLEANUP.load(Ordering::Relaxed)
+}
+
+/// Turned off, every song saved for a kept playlist is the listener's from then on.
+pub fn set_cleanup(on: bool) {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    CLEANUP.store(on, Ordering::Relaxed);
+}
+
+/// Whether the song `id` has an entry, its file there or not.
+pub fn indexed(id: &str) -> bool {
+    STATE.read().unwrap().index.contains_key(id)
 }
 
 pub fn format() -> FileFormat {
@@ -1062,14 +1087,14 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
     {
         let mut st = STATE.write().unwrap();
         // Saved again, it stays the song version of the videos it was already.
-        let (mut first, mut videos) = st.index.get(&t.id).map(|e| (e.stands_for.clone(), e.videos.clone())).unwrap_or_default();
+        let (mut first, mut videos, kept_for) = st.index.get(&t.id).map(|e| (e.stands_for.clone(), e.videos.clone(), e.kept_for.clone())).unwrap_or_default();
         if let Some(v) = stands_for {
             add_video(&mut first, &mut videos, &v);
         }
         let song = first.is_some().then(|| t.clone());
         let track = Some(t.clone());
         st.gone.remove(&t.id);
-        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list });
+        st.index.insert(t.id.clone(), Entry { path: path.clone(), duration_ms, loudness_db, stands_for: first, videos, song, track, list, kept_for });
         st.saved.push(t.id.clone());
         st.relink();
     }
@@ -1082,6 +1107,16 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
 /// `None`: it wasn't downloaded (or was already deleted), so there was nothing to do.
 pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let path = delete_held(video_id)?;
+    drop(_writing);
+    if path.is_some() {
+        write_index();
+    }
+    Ok(path)
+}
+
+/// `delete`, with `WRITING` held and the index left to the caller to save.
+fn delete_held(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
     let (path, shared) = {
         let st = STATE.read().unwrap();
         let Some(path) = st.index.get(video_id).map(|e| e.path.clone()) else {
@@ -1110,9 +1145,121 @@ pub fn delete(video_id: &str) -> anyhow::Result<Option<PathBuf>> {
         st.gone.remove(video_id);
         st.relink();
     }
-    drop(_writing);
-    write_index();
     Ok(Some(path))
+}
+
+/// The song `id`, just saved at `path` for the playlists kept downloaded `lists` alone,
+/// goes when they all let it go (with the setting on). Only that entry, and only while
+/// it's still that file: a video it's the song version of is left as it is.
+pub fn tag_kept(id: &str, path: &Path, lists: &[String]) {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    if !cleanup() || lists.is_empty() {
+        return;
+    }
+    let changed = match STATE.write().unwrap().index.get_mut(id) {
+        Some(e) if e.path == path && e.kept_for != lists => {
+            e.kept_for = lists.to_vec();
+            true
+        }
+        _ => false,
+    };
+    drop(_writing);
+    if changed {
+        write_index();
+    }
+}
+
+/// The songs of `ids` (a music video's song version for a video) are the listener's now,
+/// downloaded by hand: no kept playlist lets them go. Songs not downloaded are left out.
+pub fn clear_kept(ids: &[String]) {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let changed = {
+        let mut st = STATE.write().unwrap();
+        let State { index, by_video, .. } = &mut *st;
+        let mut changed = false;
+        for id in ids {
+            let songs = by_video.get(id).into_iter().flatten().chain(index.contains_key(id).then_some(id));
+            let songs: Vec<String> = songs.cloned().collect();
+            for song in songs {
+                if let Some(e) = index.get_mut(&song)
+                    && !e.kept_for.is_empty()
+                {
+                    e.kept_for.clear();
+                    changed = true;
+                }
+            }
+        }
+        changed
+    };
+    drop(_writing);
+    if changed {
+        write_index();
+    }
+}
+
+/// The playlists kept downloaded are `kept`, and `lists` the songs each lists, read whole.
+/// A song on disk for a playlist no longer kept is the listener's from then on, as
+/// stopping keeps what's downloaded. With every kept playlist in `lists`, the songs saved
+/// for them take on each that lists them and let go of each that doesn't, and one none
+/// of its playlists lists any more is taken off disk; with any missing, nothing else is
+/// done. With the setting off, every song is the listener's. Returns the songs deleted.
+pub fn relist(kept: &[String], lists: &[(String, Vec<String>)]) -> Vec<(String, PathBuf)> {
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let (freed, changed) = {
+        let mut st = STATE.write().unwrap();
+        let lists: Vec<(&str, HashSet<&str>)> = lists.iter().map(|(id, songs)| (id.as_str(), songs.iter().map(String::as_str).collect())).collect();
+        let whole = kept.iter().all(|k| lists.iter().any(|(id, _)| id == k));
+        match cleanup() {
+            true => relist_index(&mut st.index, kept, whole.then_some(&lists[..])),
+            false => relist_index(&mut st.index, &[], None),
+        }
+    };
+    let mut deleted = Vec::new();
+    for id in &freed {
+        match delete_held(id) {
+            Ok(Some(path)) => deleted.push((id.clone(), path)),
+            Ok(None) => {}
+            Err(e) => log::warn!("{id}: not kept downloaded any more, but couldn't be deleted: {e:#}"),
+        }
+    }
+    drop(_writing);
+    if changed {
+        write_index();
+    }
+    if !deleted.is_empty() {
+        log::info!("deleted {} songs no playlist kept downloaded lists any more", deleted.len());
+    }
+    deleted
+}
+
+/// `relist`'s look through the index, with `lists` none when not all are there. Returns
+/// the songs no kept playlist wants any more, and whether anything changed.
+fn relist_index(index: &mut HashMap<String, Entry>, kept: &[String], lists: Option<&[(&str, HashSet<&str>)]>) -> (Vec<String>, bool) {
+    let (mut freed, mut changed) = (Vec::new(), false);
+    for (id, e) in index.iter_mut().filter(|(_, e)| !e.kept_for.is_empty()) {
+        if e.kept_for.iter().any(|l| !kept.contains(l)) {
+            e.kept_for.clear();
+            changed = true;
+            continue;
+        }
+        let Some(lists) = lists else { continue };
+        for (list, listed) in lists {
+            let lists_it = listed.contains(id.as_str()) || e.stands_for.iter().chain(&e.videos).any(|v| listed.contains(v.as_str()));
+            let had = e.kept_for.iter().any(|l| l == list);
+            if lists_it && !had {
+                e.kept_for.push((*list).to_owned());
+                changed = true;
+            } else if !lists_it && had {
+                e.kept_for.retain(|l| l != list);
+                changed = true;
+            }
+        }
+        if e.kept_for.is_empty() {
+            freed.push(id.clone());
+        }
+    }
+    freed.sort();
+    (freed, changed)
 }
 
 /// "Artists - Title", safe as a Windows file name.
@@ -1318,7 +1465,7 @@ mod tests {
     }
 
     fn entry(path: PathBuf, list: Option<&str>) -> Entry {
-        Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned) }
+        Entry { path, duration_ms: 0, loudness_db: None, stands_for: None, videos: Vec::new(), song: None, track: None, list: list.map(str::to_owned), kept_for: Vec::new() }
     }
 
     #[test]
@@ -1373,6 +1520,42 @@ mod tests {
         let files = vec![mix.join("x.m4a"), mix.join("x.m4a"), mix.join("x.m4a"), loose("b.m4a"), loose("a.m4a")];
         assert_eq!(to_show(Vec::new(), files, &root), Some(Shown::File(loose("b.m4a"))));
         assert_eq!(to_show(Vec::new(), Vec::new(), &root), None);
+    }
+
+    #[test]
+    fn a_kept_song_goes_only_when_none_of_its_kept_playlists_lists_it() {
+        let kept_for = |lists: &[&str]| Entry { kept_for: lists.iter().map(|l| (*l).to_owned()).collect(), ..entry(PathBuf::from("x.m4a"), None) };
+        let mut index = HashMap::from([
+            ("shared".to_owned(), kept_for(&["A", "B"])),
+            ("only_a".to_owned(), kept_for(&["A"])),
+            ("hand".to_owned(), kept_for(&[])),
+            ("song".to_owned(), Entry { stands_for: Some("video".into()), ..kept_for(&["A"]) }),
+            ("unkept".to_owned(), kept_for(&["C"])),
+            ("joined".to_owned(), kept_for(&["A"])),
+        ]);
+        let lists_of = |index: &HashMap<String, Entry>, id: &str| index[id].kept_for.clone();
+        let kept = ["A".to_owned(), "B".to_owned()];
+        let set = |ids: &[&'static str]| ids.iter().copied().collect::<HashSet<&str>>();
+
+        // A lets go of all but the music video whose song version this is; B, loaded too,
+        // lists two of them.
+        let (freed, changed) = relist_index(&mut index, &kept, Some(&[("A", set(&["video"])), ("B", set(&["shared", "joined"]))]));
+        assert!(changed);
+        assert_eq!(freed, ["only_a"]);
+        assert_eq!(lists_of(&index, "shared"), ["B"], "B still lists it");
+        assert_eq!(lists_of(&index, "joined"), ["B"], "B lists it too, so it's B's now");
+        assert_eq!(lists_of(&index, "song"), ["A"], "A lists its music video");
+        // Downloaded by hand: never a kept playlist's to let go.
+        assert!(lists_of(&index, "hand").is_empty());
+        // C isn't kept any more: what it downloaded is the listener's now, not freed.
+        assert!(lists_of(&index, "unkept").is_empty());
+
+        // Not all of them there: nothing's let go, as a song may have moved to the one missing.
+        let (freed, changed) = relist_index(&mut index, &kept, None);
+        assert!(freed.is_empty() && !changed);
+        // Then neither lists anything: each lets go of its own.
+        let (freed, _) = relist_index(&mut index, &kept, Some(&[("A", set(&[])), ("B", set(&[]))]));
+        assert_eq!(freed, ["joined", "shared", "song"], "only_a was let go before: it's the listener's or gone by now");
     }
 
     #[test]
@@ -1519,6 +1702,54 @@ mod tests {
         STATE.write().unwrap().index.insert("moved".into(), a.clone());
         assert_eq!(delete("moved").unwrap(), Some(a.path.clone()));
         assert!(a.path.exists() && path("a").is_some() && path("moved").is_none());
+
+        // Kept downloaded: a song goes when its kept playlists let it go, from a list's own
+        // folder or the downloads folder itself; one downloaded by hand never does.
+        let kept = |lists: &[&str]| lists.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+        let ids = |ids: &[&str]| ids.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
+        let k1 = save(&song("k1", "K1"), b"not mp4", 0, None, None, None, Some(&mix("PLk"))).unwrap();
+        let k2 = save(&song("k2", "K2"), b"not mp4", 0, None, None, None, None).unwrap();
+        let both = save(&song("both", "Both"), b"not mp4", 0, None, None, None, None).unwrap();
+        let hand = save(&song("hand", "Hand"), b"not mp4", 0, None, None, None, None).unwrap();
+        assert_eq!(k1.parent(), Some(&*music.join("Mix (3)")));
+        let tag_all = || {
+            tag_kept("k1", &k1, &kept(&["PLk"]));
+            tag_kept("k2", &k2, &kept(&["PLk"]));
+            tag_kept("both", &both, &kept(&["PLk", "PLj"]));
+        };
+        // The setting off: nothing's tagged, so nothing's ever deleted.
+        set_cleanup(false);
+        tag_all();
+        assert!(STATE.read().unwrap().index.values().all(|e| e.kept_for.is_empty()));
+        set_cleanup(true);
+        tag_all();
+        // Only while the entry is still that file.
+        tag_kept("hand", &k1, &kept(&["PLk"]));
+        // Saved again, it's still on disk for the same playlists.
+        save(&song("k2", "K2"), b"not mp4", 0, None, None, None, None).unwrap();
+        let written: HashMap<String, Entry> = serde_json::from_slice(&std::fs::read(dir.join("downloads.json")).unwrap()).unwrap();
+        assert_eq!((written["k2"].kept_for.clone(), written["hand"].kept_for.clone()), (kept(&["PLk"]), Vec::new()));
+        // PLj not loaded: nothing goes, though PLk lets go of k1 and k2.
+        let both_kept = kept(&["PLk", "PLj"]);
+        assert!(relist(&both_kept, &[("PLk".into(), ids(&["hand"]))]).is_empty());
+        assert!(k1.exists() && k2.exists());
+        // Turned off: every song is the listener's from then on, and nothing's deleted.
+        set_cleanup(false);
+        assert!(relist(&both_kept, &[("PLk".into(), ids(&["hand"])), ("PLj".into(), Vec::new())]).is_empty());
+        assert!(STATE.read().unwrap().index.values().all(|e| e.kept_for.is_empty()));
+        set_cleanup(true);
+        tag_all();
+        // On, both loaded: what PLk lets go of goes, unless PLj still lists it; by hand stays.
+        let mut gone = relist(&both_kept, &[("PLk".into(), ids(&["hand"])), ("PLj".into(), ids(&["both"]))]);
+        gone.sort();
+        assert_eq!(gone, [("k1".to_owned(), k1.clone()), ("k2".to_owned(), k2.clone())]);
+        assert!(!k1.exists() && !k2.exists() && path("k1").is_none());
+        assert!(both.exists() && hand.exists());
+        // Downloaded by hand meanwhile: it's the listener's, and stays.
+        clear_kept(&ids(&["both"]));
+        assert!(relist(&both_kept, &[("PLk".into(), Vec::new()), ("PLj".into(), Vec::new())]).is_empty());
+        assert!(both.exists());
+        set_cleanup(false);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

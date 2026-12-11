@@ -745,9 +745,12 @@ pub const LIKE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500
 /// API (after its shared pause while the account is limited); one that hangs or fails is
 /// sent again, up to three times in all. An unlike removes the counterpart's like too,
 /// unless that version received a new rating or isn't liked (`ytm::takes_like_away`).
-async fn like_one(api: &ytmapi::Api, id: &str, like: bool, versions: &UnlikeVersions, others: &mut OtherVersions) -> bool {
-    let epoch = api.epoch();
+/// Nothing goes once the sign-in or channel isn't `epoch`'s, the one it was asked as.
+async fn like_one(api: &ytmapi::Api, id: &str, like: bool, epoch: u64, versions: &UnlikeVersions, others: &mut OtherVersions) -> bool {
     for tries in 0..3 {
+        if api.epoch() != epoch {
+            return false;
+        }
         match tokio::time::timeout(LIKE_WAIT, ytm::set_like(api, id, like)).await {
             Ok(Ok(())) => {
                 // Outside that wait: it takes longer, and checking Liked Music afterwards
@@ -803,15 +806,16 @@ async fn like_one(api: &ytmapi::Api, id: &str, like: bool, versions: &UnlikeVers
 /// Returns the ones taken and the ones refused; unlikes still listed once checking stops
 /// getting anywhere count as refused, likes don't (songs that can't be played are liked but not listed).
 /// One run at a time, transfers included (`LIKES`); `progress(None, 0)` while waiting its turn.
-/// Third: the other versions the unlikes went to (see [`OtherVersions`]).
+/// Third: the other versions the unlikes went to (see [`OtherVersions`]). `epoch`: the
+/// sign-in and channel they were asked as.
 pub async fn like_many(
     api: &ytmapi::Api,
     ids: Vec<String>,
     like: bool,
+    epoch: u64,
     versions: &UnlikeVersions,
     mut progress: impl FnMut(Option<&str>, usize),
 ) -> (Vec<String>, Vec<String>, OtherVersions) {
-    let epoch = api.epoch();
     let _turn = match LIKES.try_lock() {
         Ok(turn) => turn,
         Err(_) => {
@@ -828,7 +832,7 @@ pub async fn like_many(
     let mut failed = Vec::new();
     let mut others = OtherVersions::default();
     for (i, id) in ids.iter().enumerate() {
-        let taken = like_one(api, id, like, versions, &mut others).await;
+        let taken = like_one(api, id, like, epoch, versions, &mut others).await;
         if !taken {
             failed.push(id.clone());
         }
@@ -864,7 +868,7 @@ pub async fn like_many(
         }
         // The second go is paced either way.
         for id in &left {
-            like_one(api, id, like, versions, &mut others).await;
+            like_one(api, id, like, epoch, versions, &mut others).await;
             tokio::time::sleep(LIKE_GAP).await;
         }
     }
@@ -1465,7 +1469,7 @@ impl Backend {
         let t0 = std::time::Instant::now();
         let epoch = self.api.epoch();
         let task = self.rt.spawn(async move {
-            let r = this.handle(req).await;
+            let r = this.handle(req, epoch).await;
             log::debug!("{what}: done in {:?}", t0.elapsed());
             r
         });
@@ -1599,12 +1603,13 @@ impl Backend {
     pub fn request_now(&self, req: Req) {
         let what = req.name();
         // In the runtime: a timeout made outside it panics.
-        if self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(3), self.handle(req)).await }).is_err() {
+        if self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(3), self.handle(req, self.api.epoch())).await }).is_err() {
             log::warn!("{what}: no answer before closing");
         }
     }
 
-    async fn handle(&self, req: Req) -> Option<Resp> {
+    /// `epoch`: the sign-in and channel `req` was asked as, taken when it was sent.
+    async fn handle(&self, req: Req, epoch: u64) -> Option<Resp> {
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
@@ -1878,7 +1883,9 @@ impl Backend {
                     }
                 }
                 Req::UnlikeBoth { song, video } => {
-                    let epoch = api.epoch();
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
                     let song_went = ytm::set_like(api, &song, false).await;
                     // The music video loses its like only when it's still liked: one disliked
                     // since (here or elsewhere) keeps its dislike, and one that couldn't be
@@ -1929,7 +1936,7 @@ impl Backend {
                         Resp::LikedMany { video_ids, failed, like: false, others: Vec::new() }
                     }
                 }
-                Req::LikeMany { video_ids, like, versions } => self.like_many(video_ids, like, versions, api.epoch()).await?,
+                Req::LikeMany { video_ids, like, versions } => self.like_many(video_ids, like, versions, epoch).await?,
                 Req::Dislike { video_id, skip_generation } => {
                     let result = ytm::dislike(api, &video_id).await;
                     if let Err(e) = &result {
@@ -3531,10 +3538,10 @@ impl Backend {
     /// Like or unlike a selection, one at a time, then check Liked Music and try again
     /// what didn't take. Unlikes still listed after that count as refused; likes aren't
     /// counted so (songs that can't be played are liked but not listed).
-    /// `epoch`: when it was asked.
+    /// `epoch`: the sign-in and channel it was asked as.
     async fn like_many(&self, ids: Vec<String>, like: bool, versions: UnlikeVersions, epoch: u64) -> anyhow::Result<Resp> {
         let total = ids.len();
-        let (done, failed, others) = like_many(&self.api, ids, like, &versions, |taken, n| {
+        let (done, failed, others) = like_many(&self.api, ids, like, epoch, &versions, |taken, n| {
             let _ = self.tx.send(Resp::LikeProgress { taken: taken.into_iter().map(str::to_owned).collect(), done: n, total, like });
             self.wake();
         })

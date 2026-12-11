@@ -2254,7 +2254,7 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         trans.hash(&mut h);
         h.finish()
     };
-    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false };
+    let own = karaoke::Own { scale: app.lyric_prefs.text_scale, weight: app.lyric_prefs.weight, deco_scale: app.lyric_prefs.deco_scale, ..Default::default() };
     let fullscreen = app.fullscreen;
     let glass_chip = app.look().app.glass.instrumental;
     let quick_scroll = app.quick_lyric_scroll;
@@ -2365,7 +2365,7 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
     copied_toast(app, copied);
 }
 
-fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
+pub(super) fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
     match copied {
         Some(karaoke::Copied::Line) => app.toast(crate::tr!("player-lyric-line-copied")),
         Some(karaoke::Copied::Lyrics) => app.toast(crate::tr!("player-lyrics-copied")),
@@ -2375,7 +2375,7 @@ fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {
 
 /// Unison's credit under its unsynced lyrics, as the synced view has it: "Lyrics from
 /// Unison" linked to the song there, and who submitted them linked to their page.
-fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
+pub(super) fn unison_credit(ui: &mut Ui, c: &crate::lyrics::UnisonCredit) {
     let text = |t: String| egui::RichText::new(t).font(theme::regular(11.5)).color(theme::text_faint());
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;

@@ -3852,6 +3852,10 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.auto_mini_on_focus_loss, tr!("settings-auto-mini-player"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-mini-pip-lyrics"), Some(tr!("settings-mini-pip-lyrics-desc")), |ui| {
+            toggle(ui, &mut app.mini.pip_lyrics, tr!("settings-mini-pip-lyrics"));
+        });
+        divider(ui);
         ui.add_enabled_ui(opengl, |ui| {
             setting_row(ui, tr!("settings-pill-mini-player"), Some(desc), |ui| {
                 let mut on = opengl && mini::pill_saved(&dir);

@@ -392,9 +392,10 @@ impl Cfg {
             scroll_ease: Bezier(s.scroll_ease[0], s.scroll_ease[1], s.scroll_ease[2], s.scroll_ease[3]),
             scroll_offset: s.scroll_offset as f64,
             early_scroll: s.early_scroll as f64,
-            pad: match (s.fullscreen_inline.filter(|_| fullscreen), s.padding_vw) {
-                (Some([a, b]), _) => (a, b),
-                (None, Some([lo, vw, hi])) => {
+            pad: match (own.pad_x, s.fullscreen_inline.filter(|_| fullscreen), s.padding_vw) {
+                (Some(p), _, _) => (p, p),
+                (None, Some([a, b]), _) => (a, b),
+                (None, None, Some([lo, vw, hi])) => {
                     let p = (viewport * vw / 100.0).clamp(lo, hi);
                     (p, p)
                 }
@@ -428,7 +429,7 @@ impl Cfg {
             breathe: s.instrumental_breathe,
             inst_chip: s.instrumental_chip,
             credits_alpha: s.credits_alpha,
-            edge_fade: s.edge_fade,
+            edge_fade: own.edge_fade.unwrap_or(s.edge_fade),
             balance: s.balance,
             exit_fade: s.exit_fade.map_or((FADE_OUT, 0.0), |[secs, delay]| (secs.max(0.01) as f64, delay as f64)),
             agent_glow: match ink {
@@ -1228,10 +1229,12 @@ struct CfgKey {
     accent: Color32,
     /// Panel width, window width and height, text scale, translation size.
     sizes: [u32; 5],
-    /// A fixed text size, anchor and line padding over the theme's, when the view sets them.
+    /// A fixed text size, anchor, line padding, horizontal inset and edge fade over the theme's.
     fixed_size: Option<u32>,
     anchor: Option<u32>,
     line_padding: Option<u32>,
+    pad_x: Option<u32>,
+    edge_fade: Option<[u32; 2]>,
     ink: Option<Color32>,
     active_row: bool,
     weight: Option<Weight>,
@@ -1284,6 +1287,10 @@ pub struct Own {
     pub anchor: Option<f32>,
     /// A fixed line padding in points in place of the theme's (0: lines packed close).
     pub padding: Option<f32>,
+    /// A fixed horizontal inset in points in place of the theme's inline padding.
+    pub pad_x: Option<f32>,
+    /// Top and bottom edge fade fractions of the view height, in place of the theme's.
+    pub edge_fade: Option<[f32; 2]>,
     /// A fixed ink for a compact view, over the theme's sung and unsung colours.
     pub ink: Option<Color32>,
     /// Keep the row containing the latest sung word at the anchor, scrolling the line
@@ -1295,7 +1302,7 @@ pub struct Own {
 
 impl Default for Own {
     fn default() -> Self {
-        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, ink: None, follow: false, active_row: false }
+        Self { scale: 1.0, weight: None, deco_scale: 1.0, size: None, anchor: None, padding: None, pad_x: None, edge_fade: None, ink: None, follow: false, active_row: false }
     }
 }
 
@@ -1385,6 +1392,8 @@ impl View {
             fixed_size: f.own.size.map(f32::to_bits),
             anchor: f.own.anchor.map(f32::to_bits),
             line_padding: f.own.padding.map(f32::to_bits),
+            pad_x: f.own.pad_x.map(f32::to_bits),
+            edge_fade: f.own.edge_fade.map(|[a, b]| [a.to_bits(), b.to_bits()]),
             ink: f.own.ink,
             active_row: f.own.active_row,
             weight: f.own.weight,
@@ -1407,7 +1416,7 @@ impl View {
         };
         // What a line's own picture depends on. The view's height isn't in it: that only moves
         // the lines, and a new blurred image per line for every step of a resize piled up.
-        let image_key = hash((f.key, rect.width().round() as i32, (cfg.size.to_bits(), cfg.deco_scale.to_bits()), (cfg.padding.to_bits(), cfg.max_scale().to_bits(), cfg.centered, cfg.ink.map(|c| c.to_array())), &cfg.font, (cfg.weight as u8, cfg.bg_weight as u8), cfg.spacing.to_bits(), cfg.line_height.to_bits(), (cfg.agent_align as u8, cfg.wave.on), theme::fonts_generation()));
+        let image_key = hash((f.key, rect.width().round() as i32, (cfg.size.to_bits(), cfg.deco_scale.to_bits()), (cfg.padding.to_bits(), cfg.pad.0.to_bits(), cfg.pad.1.to_bits(), cfg.max_scale().to_bits(), cfg.centered, cfg.ink.map(|c| c.to_array())), &cfg.font, (cfg.weight as u8, cfg.bg_weight as u8), cfg.spacing.to_bits(), cfg.line_height.to_bits(), (cfg.agent_align as u8, cfg.wave.on), theme::fonts_generation()));
         // The mini card's lyrics area changes height as its chrome slides. In soft mode the
         // view simply centres the line being sung, so the height isn't part of its layout:
         // rebuilding the lines for every step of the slide only made them jitter.

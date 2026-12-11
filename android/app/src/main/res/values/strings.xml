@@ -1,3 +1,6 @@
 <resources>
     <string name="app_name">YT Music</string>
+    <string name="voice_search_label">Search by voice</string>
+    <string name="voice_search_prompt">Say a song, artist, or album</string>
+    <string name="voice_search_unavailable">Voice search isn\'t available on this device</string>
 </resources>

@@ -112,6 +112,7 @@ fun PhoneApp(
     playback: PlaybackState,
     accent: Color,
     onRequestSignIn: () -> Unit,
+    onRequestVoiceSearch: (() -> Unit)? = null,
 ) {
     val hasTrack = playback.currentTrack != null
     val bottomClearance = if (hasTrack) 154.dp else 88.dp
@@ -190,6 +191,7 @@ fun PhoneApp(
                 isCarBox = false,
                 onRequestSignIn = onRequestSignIn,
                 modifier = Modifier.weight(1f),
+                onRequestVoiceSearch = onRequestVoiceSearch,
             )
         }
 

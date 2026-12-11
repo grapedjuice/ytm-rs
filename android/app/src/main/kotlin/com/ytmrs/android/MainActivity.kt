@@ -1,9 +1,11 @@
 package com.ytmrs.android
 
 import android.app.Activity
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.graphics.Color as AndroidColor
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -45,6 +47,9 @@ import com.ytmrs.android.ui.theme.KawarpBackdrop
 import com.ytmrs.android.ui.theme.YtmTheme
 import com.ytmrs.android.ui.theme.YtmTokens
 import com.ytmrs.android.ui.tv.TvApp
+import com.ytmrs.android.voice.firstSpokenQuery
+import com.ytmrs.android.voice.isVoiceSearchAvailable
+import com.ytmrs.android.voice.voiceSearchIntent
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -60,8 +65,29 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val voiceLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            firstSpokenQuery(result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS))
+                ?.let(viewModel::onSpokenQuery)
+        }
+    }
+
+    private var voiceAvailable = false
+
+    private fun launchVoiceSearch() {
+        try {
+            voiceLauncher.launch(voiceSearchIntent(getString(R.string.voice_search_prompt)))
+        } catch (_: ActivityNotFoundException) {
+            viewModel.showToast(getString(R.string.voice_search_unavailable))
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        voiceAvailable = isVoiceSearchAvailable(this)
+        val onRequestVoiceSearch: (() -> Unit)? = if (voiceAvailable) ::launchVoiceSearch else null
 
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(AndroidColor.TRANSPARENT),
@@ -117,6 +143,7 @@ class MainActivity : ComponentActivity() {
                             playback = playback,
                             accent = accent,
                             onRequestSignIn = launchWebViewSignIn,
+                            onRequestVoiceSearch = onRequestVoiceSearch,
                         )
                         DeviceFormFactor.CarBox -> CarBoxApp(
                             vm = viewModel,
@@ -125,6 +152,7 @@ class MainActivity : ComponentActivity() {
                             profile = profile,
                             accent = accent,
                             onRequestSignIn = launchWebViewSignIn,
+                            onRequestVoiceSearch = onRequestVoiceSearch,
                         )
                         DeviceFormFactor.Tv -> TvApp(
                             vm = viewModel,
@@ -132,6 +160,7 @@ class MainActivity : ComponentActivity() {
                             playback = playback,
                             accent = accent,
                             onRequestWebViewSignIn = launchWebViewSignIn,
+                            onRequestVoiceSearch = onRequestVoiceSearch,
                         )
                     }
 

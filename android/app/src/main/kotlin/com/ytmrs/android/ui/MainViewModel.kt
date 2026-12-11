@@ -275,6 +275,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun onSpokenQuery(text: String) {
+        if (_ui.value.currentRoute != AppRoute.Search) {
+            navigateTop(AppRoute.Search)
+        }
+        submitSearch(text)
+    }
+
     fun submitSearch(query: String = _ui.value.searchQuery) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return

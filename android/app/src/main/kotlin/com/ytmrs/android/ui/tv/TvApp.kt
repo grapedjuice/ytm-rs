@@ -38,6 +38,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
@@ -97,6 +98,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +117,7 @@ import androidx.tv.material3.NavigationDrawerItemDefaults
 import androidx.tv.material3.Surface as TvSurface
 import androidx.tv.material3.rememberDrawerState
 import coil.compose.AsyncImage
+import com.ytmrs.android.R
 import com.ytmrs.android.auth.TvLoginServer
 import com.ytmrs.android.media.MediaSourceMode
 import com.ytmrs.android.media.PlaybackState
@@ -151,6 +154,7 @@ fun TvApp(
     playback: PlaybackState,
     accent: Color,
     onRequestWebViewSignIn: () -> Unit,
+    onRequestVoiceSearch: (() -> Unit)? = null,
 ) {
     var showTvSignIn by remember { mutableStateOf(false) }
     var tvVideoFullscreen by remember { mutableStateOf(false) }
@@ -256,6 +260,7 @@ fun TvApp(
                             playback = playback,
                             accent = accent,
                             onRequestSignIn = { showTvSignIn = true },
+                            onRequestVoiceSearch = onRequestVoiceSearch,
                         )
                     }
                 }
@@ -573,12 +578,13 @@ private fun TvRouteBody(
     playback: PlaybackState,
     accent: Color,
     onRequestSignIn: () -> Unit,
+    onRequestVoiceSearch: (() -> Unit)?,
 ) {
     when (val route = ui.currentRoute) {
         AppRoute.Home -> TvHomeBody(vm, ui, playback, accent)
         AppRoute.Explore -> TvExploreBody(vm, ui, playback, accent)
         is AppRoute.Mood -> TvMoodBody(vm, ui, playback, accent, route.params)
-        AppRoute.Search -> TvSearchBody(vm, ui, playback, accent)
+        AppRoute.Search -> TvSearchBody(vm, ui, playback, accent, onRequestVoiceSearch)
         AppRoute.Library -> TvLibraryBody(vm, ui, playback, accent, onRequestSignIn)
         is AppRoute.Collection -> TvCollectionBody(vm, ui, playback, accent)
         is AppRoute.Artist -> TvArtistBody(vm, ui, playback, accent)
@@ -733,6 +739,7 @@ private fun TvSearchBody(
     ui: UiState,
     playback: PlaybackState,
     accent: Color,
+    onRequestVoiceSearch: (() -> Unit)?,
 ) {
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
@@ -789,6 +796,12 @@ private fun TvSearchBody(
             }
             if (ui.searchQuery.isNotEmpty()) {
                 TvActionPill("Go", null, accent) { submitAndUnfocus(null) }
+            } else if (onRequestVoiceSearch != null) {
+                TvActionPill(stringResource(R.string.voice_search_label), Icons.Rounded.Mic, accent) {
+                    focusManager.clearFocus(force = true)
+                    keyboard?.hide()
+                    onRequestVoiceSearch()
+                }
             }
         }
 

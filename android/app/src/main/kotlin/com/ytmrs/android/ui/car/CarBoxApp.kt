@@ -111,6 +111,7 @@ fun CarBoxApp(
     profile: DeviceDisplayProfile,
     accent: Color,
     onRequestSignIn: () -> Unit,
+    onRequestVoiceSearch: (() -> Unit)? = null,
 ) {
     var railCollapsed by remember(profile.isUltraWideShort) { mutableStateOf(profile.isUltraWideShort) }
     val sidebarW by animateDpAsState(
@@ -250,6 +251,7 @@ fun CarBoxApp(
                                     vm.navigateTop(AppRoute.Search)
                                 }
                             },
+                            onRequestVoiceSearch = onRequestVoiceSearch,
                             modifier = Modifier.weight(1f),
                         )
 

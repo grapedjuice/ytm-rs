@@ -87,6 +87,7 @@ fun SharedRouteContent(
     isCarBox: Boolean,
     onRequestSignIn: () -> Unit,
     modifier: Modifier = Modifier,
+    onRequestVoiceSearch: (() -> Unit)? = null,
 ) {
     when (val route = ui.currentRoute) {
         AppRoute.Home -> HomeScreenBody(
@@ -128,6 +129,7 @@ fun SharedRouteContent(
             cardWidth = cardWidth,
             bottomPadding = bottomPadding,
             showInlineSearchBar = showInlineSearchBar,
+            onRequestVoiceSearch = onRequestVoiceSearch,
             modifier = modifier,
         )
         AppRoute.Library -> LibraryScreenBody(
@@ -422,6 +424,7 @@ private fun SearchScreenBody(
     cardWidth: Dp,
     bottomPadding: Dp,
     showInlineSearchBar: Boolean,
+    onRequestVoiceSearch: (() -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -459,6 +462,7 @@ private fun SearchScreenBody(
                     onSubmit = { vm.submitSearch() },
                     accent = accent,
                     onFocusChanged = vm::setSearchFocused,
+                    onRequestVoiceSearch = onRequestVoiceSearch,
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp),

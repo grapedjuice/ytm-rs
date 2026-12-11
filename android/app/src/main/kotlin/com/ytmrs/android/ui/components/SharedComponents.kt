@@ -49,6 +49,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Album
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Favorite
 import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
@@ -104,6 +105,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,6 +117,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.media3.common.Player
 import coil.compose.AsyncImage
+import com.ytmrs.android.R
 import com.ytmrs.android.media.MediaSourceMode
 import com.ytmrs.android.media.PlaybackState
 import com.ytmrs.android.media.RepeatMode
@@ -396,6 +399,7 @@ fun YtmSearchPill(
     accent: Color,
     placeholder: String = "Search songs, albums, artists...",
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    onRequestVoiceSearch: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val focusManager = LocalFocusManager.current
@@ -457,6 +461,18 @@ fun YtmSearchPill(
                 Icon(
                     imageVector = Icons.Rounded.Close,
                     contentDescription = "Clear",
+                    tint = YtmTokens.TextDim,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else if (onRequestVoiceSearch != null) {
+            IconButton(
+                onClick = onRequestVoiceSearch,
+                modifier = Modifier.size(32.dp),
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Mic,
+                    contentDescription = stringResource(R.string.voice_search_label),
                     tint = YtmTokens.TextDim,
                     modifier = Modifier.size(18.dp),
                 )

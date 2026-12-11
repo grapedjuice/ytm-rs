@@ -1176,11 +1176,14 @@ pub fn effective_font(theme_font: &str) -> String {
 /// The family key for a font name: a bundled face, "choice" for the installed font the
 /// listener picked (once loaded), else Inter.
 fn font_key(name: &str) -> &'static str {
-    let name = effective_font(name);
-    if let Some(k) = lyric_key(&name) {
+    key_of(&effective_font(name))
+}
+
+fn key_of(name: &str) -> &'static str {
+    if let Some(k) = lyric_key(name) {
         return k;
     }
-    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(&name);
+    let named = |c: &Chosen| c.name.eq_ignore_ascii_case(name);
     if CHOICE.read().unwrap().as_ref().is_some_and(named) {
         return "choice";
     }
@@ -1209,7 +1212,10 @@ pub fn lyric_font(name: &str, weight: crate::preset::Weight, size: f32) -> FontI
 /// Inter has them (Vietnamese, Greek or Cyrillic in DM Sans, Figtree, …), the whole
 /// text is set in Inter rather than mixing two typefaces letter by letter.
 pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
-    let key = font_key(name);
+    font_for_text(font_key(name), weight, size, text)
+}
+
+fn font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
     let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
     family(key, weight, size)
 }

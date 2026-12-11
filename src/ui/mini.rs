@@ -1035,9 +1035,10 @@ impl Mini {
         use windows::Win32::Foundation::HWND;
         use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
         use windows::Win32::UI::WindowsAndMessaging::{
-            GWL_EXSTYLE, GetWindowLongW, HWND_TOPMOST, IsIconic, IsWindowVisible, SW_HIDE,
-            SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
-            SWP_NOZORDER, SWP_SHOWWINDOW, SetWindowLongW, SetWindowPos, ShowWindow,
+            GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, HWND_TOPMOST, IsIconic,
+            IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+            SetWindowLongW, SetWindowPos, ShowWindow,
         };
 
         let entering = self.on && self.switch.is_none() && self.pinned && self.all_spaces;
@@ -1070,6 +1071,8 @@ impl Mini {
             let Some(next) = spaces_ex_style(entering, current, &mut self.full_ex_style) else { return };
 
             // The taskbar and desktops take in the new style when the window is shown again.
+            // Hiding it takes the focus away, so a window that had it gets it back.
+            let focused = GetForegroundWindow() == hwnd;
             let _ = ShowWindow(hwnd, SW_HIDE);
             SetWindowLongW(hwnd, GWL_EXSTYLE, next);
             if entering {
@@ -1099,6 +1102,9 @@ impl Mini {
                 );
             }
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            if focused {
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
     }
 

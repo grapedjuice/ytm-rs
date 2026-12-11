@@ -2,7 +2,8 @@
 
 A caching proxy in front of the Better Lyrics API. It's a Cloudflare Worker written in Rust
 with [workers-rs](https://github.com/cloudflare/workers-rs). Clients call this worker, which
-answers from Workers KV and only calls the API when it has nothing stored. It sends the API
+answers from its own memory, the location's edge cache or Workers KV and only calls the API when
+it has nothing stored. It sends the API
 our key, so clients don't need the API's token. It is a separate worker from the Jam relay
 (`server/`), so the two deploy and fail on their own.
 
@@ -23,10 +24,16 @@ only logs it and goes on, so on a plan that is too small the caching would silen
   ignored and never forwarded (`unison` and `unisonKeyId` too: see "Unison" below). If a field is repeated, only its first value is used.
   `song`, `artist` and `album` are forwarded canonicalized (see below), and an empty `album`
   is left out. `alwaysFetchMetadata` is always sent to the API as `false`. The answer carries an
-  `x-cache` header:
+  `x-cache` header (the app only logs it):
+  - `mem-hit`: served from the memory of the worker isolate that took the request. Neither the
+    edge cache, KV nor the API is called. See "Memory cache" below.
+  - `edge-hit`: served from this Cloudflare location's edge cache. Neither KV nor the API is
+    called. See "Edge cache" below.
   - `hit`: served from KV. The API isn't called.
-  - `miss`: fetched from the API and stored.
-  - `bypass`: fetched from the API (or failed trying) and **not** stored. See below.
+  - `miss`: fetched from the API and stored: found lyrics in KV, the memory cache and the edge
+    cache, a clean "no lyrics" in the memory cache only (see below).
+  - `bypass`: fetched from the API (or failed trying) and **not** stored anywhere, so asking
+    again reaches the API again. See below.
   - `limited`: an IP over the all-requests limit, or a miss from an IP over the miss limit. This is a 429 with `Retry-After`.
 - `POST /invalidate` removes cached lyrics. See below.
 
@@ -72,9 +79,20 @@ request is a hit only when its canonical details match an entry (so `Song` and `
 entries). The video id stays a readable prefix so `/invalidate` can find every entry of a
 video.
 
-A clean answer with lyrics is kept for `CACHE_TTL_SECS`. A clean answer with no lyrics at all
-(a provider event with empty `synced`, `plain` and `lyrics`, or none) is kept for the shorter
-`EMPTY_TTL_SECS`.
+A clean answer with lyrics is kept in KV for `CACHE_TTL_SECS`. A clean answer with no lyrics at
+all (a provider event with empty `synced`, `plain` and `lyrics`, or none) **never goes to KV**:
+the app already keeps a "no lyrics" for 3 days on its own (`src/lyrics_cache.rs`), and a KV write
+is the costliest KV operation. It never goes to the edge cache either: it isn't in KV, so
+`/invalidate` couldn't find its edge copy. It is kept only in the memory cache (below), for at most
+30 minutes (`EMPTY_MEM_TTL_SECS`, and never longer than `MEM_TTL_SECS`), so a burst of requests for
+the same song without lyrics reaches the API once per isolate. It is returned with `x-cache: miss`
+and logged as "miss, empty (memory cache)". With `MEM_TTL_SECS=0` it is stored nowhere, returned
+with `x-cache: bypass` and logged as "miss, empty (not stored)".
+Empty answers stored in KV by older builds are still served, as `x-cache: hit` (logged as "hit,
+empty (old KV entry, not copied)"), until their own 3-day KV TTL runs out, and are never copied
+into the memory or edge cache, so they can't outlive it. A "no lyrics" edge copy left by an older
+build is dropped on a read, not served. The Spicy and Unison rules below apply to every cache,
+empty answers included.
 
 **Spicy lyrics expire at `fetchedAt` + 30 days.** Spicy Lyrics' terms don't allow keeping its
 lyrics longer than that. The API's `spicy` provider event carries `results.fetchedAt`, the Unix
@@ -111,8 +129,62 @@ Otherwise the answer is still returned, with `x-cache: bypass`, and nothing is s
 API's `metadata` event repeats the song details the client sent, so it can't be used to
 check them; there is no such check.)
 
+### Memory cache
+
+In front of everything sits a small cache in the memory of each worker isolate (`MemCache` in
+`src/lib.rs`). It is free, needs no binding, and works on `*.workers.dev`, where the edge cache
+does nothing. Cloudflare runs many isolates and starts and stops them as it likes, so each one has
+its own copy, starting empty.
+
+- A request looks there first. An entry is served (`x-cache: mem-hit`) only if it hasn't expired
+  and passes the same check as a KV hit (Spicy lyrics within `fetchedAt` + 30 days, no Unison);
+  otherwise it is dropped and the request goes on to the edge cache.
+- After an edge hit, a KV hit with lyrics, or a miss that was stored, the answer is kept there for
+  `MEM_TTL_SECS` (default 1800, at most 86400), cut to what is left of any Spicy lyrics' 30 days,
+  and for a "no lyrics" from the API to at most 30 minutes. A copy taken from the edge cache never
+  outlives the edge copy (it carries its expiry in an `x-lyrics-expires-at` header). Answers KV
+  wouldn't keep (Unison, undatable or nearly expired Spicy) never go there.
+- A request that was still looking things up when an `/invalidate` ran in the same isolate doesn't
+  keep what it found (in memory, the edge cache or KV), since it may be the invalidated answer.
+- Entries are kept gzipped like in KV, with no spare buffer room, and the whole cache holds at most
+  16 MiB of keys and answers per isolate (isolates have 128 MiB). Past that, the least recently
+  used entries are dropped. `MEM_TTL_SECS=0` turns it off.
+
+### Edge cache
+
+Between the memory cache and KV sits Cloudflare's free Cache API (`caches.default`), which each location keeps
+on its own. It holds only GET URLs, so each KV key `v1:{videoId}:{digest}` gets a made-up URL,
+`https://lyrics-cache.internal/v1/{videoId}/{digest}` (`edge_url` in `src/lib.rs`; `.internal`
+never resolves, so it can't clash with a real site).
+
+- A request looks there after a memory miss. A copy is served (`x-cache: edge-hit`) only if it passes the same
+  check as a KV hit (Spicy lyrics within `fetchedAt` + 30 days, no Unison); otherwise it is
+  deleted and the request goes on to KV. An edge hit costs no KV read.
+- After a KV hit or a stored miss with lyrics, the answer is copied into the edge cache in
+  the background, once the answer has gone out. The copy lives `EDGE_TTL_SECS` (default 3600,
+  at most 86400), cut to what is left of any Spicy lyrics' 30 days. A "no lyrics" never goes there
+  (see "What is cached"), and neither do answers KV wouldn't keep (Unison, undatable or nearly
+  expired Spicy).
+- The edge cache fails open: if it is missing, errors or doesn't store anything, the request
+  goes on to KV as before. `EDGE_TTL_SECS=0` turns it off.
+- The body served from the edge is the same text as from KV, with the same headers.
+
+The Cache API does nothing on `*.workers.dev`: puts are dropped and every read is a miss, so
+`edge-hit` never shows up there and the memory cache above is the only free layer. Serving the
+worker from a custom domain turns the edge cache on.
+
 ### Consistency
 
+- The memory cache is per isolate: an `/invalidate` only clears the isolate it lands on, and
+  other isolates (at that location and elsewhere) may serve an invalidated answer for up to
+  `MEM_TTL_SECS` (30 minutes by default). A copy taken from an edge copy expires with it, so
+  together the two caches still serve an invalidated answer for at most the longer of the two
+  TTLs. Spicy expiry is exact here too.
+- The edge cache is per location: each location fills its own on its first KV hit, and an
+  `/invalidate` only deletes the copies in the location it lands on (the Cache API has no
+  worldwide delete). Other locations may serve an invalidated answer for up to `EDGE_TTL_SECS`
+  (1 hour by default). Spicy expiry is still exact everywhere, because every edge hit is checked
+  against `fetchedAt` + 30 days.
 - KV is eventually consistent. A write or an invalidation can take up to about a minute (or
   more) to show at other Cloudflare locations, so a deleted video may still be served from a
   location that hasn't caught up.
@@ -151,7 +223,14 @@ Content-Type: application/json
   ids in the request (as in the API: it doesn't say whether anything was cached). A video with
   nothing cached counts as done. The answer is a 2xx only when every id was handled.
 - Every entry of a video is deleted: for each id the worker lists the KV keys with the prefix
-  `v1:{videoId}:` (following the list cursor to the end) and deletes them, 50 at a time.
+  `v1:{videoId}:` (following the list cursor to the end) and deletes them, 50 at a time. Every
+  memory entry of the videos (keys starting `v1:{videoId}:`, "no lyrics" answers that never were
+  in KV included) is dropped too, but only in the isolate the call landed on. Before the answer,
+  the edge copies of all those keys are deleted, but only in the location the call landed on;
+  only found lyrics are ever in the edge cache, and those are in KV, so every one there is found.
+  The memory is cleared again after the KV and the edge deletes, and requests that were already
+  under way in this isolate don't store what they found, so they can't put an invalidated answer
+  back. The edge deletes don't count against the KV budget below and never change the answer.
 - If a list or delete fails, or the call runs out of KV operations (below), the answer is 502
   `{"success": false, "invalidated": <ids fully done>}`. Resend the whole batch: deletes are
   idempotent, and ids already done cost only one list call, so a retry gets further.
@@ -185,7 +264,7 @@ limited: the first is a static string, the second is called only by the API oper
 the bearer secret.
 
 The worker never logs IPs, video ids or song names. It logs only the outcome of each request
-(`hit`, `miss`, `bypass`, `limited`, `error`). `/invalidate` also logs counts (never ids). `wrangler.jsonc` also turns off Cloudflare's
+(`mem hit`, `edge hit`, `hit`, `miss`, `bypass`, `limited`, `error`). `/invalidate` also logs counts (never ids). `wrangler.jsonc` also turns off Cloudflare's
 automatic per-request invocation logs (`observability.logs.invocation_logs`), which record
 request metadata; the worker's own console logs stay on.
 
@@ -196,10 +275,13 @@ Variables (in `wrangler.jsonc`):
 | Name | Default | Meaning |
 |---|---|---|
 | `UPSTREAM` | `https://lyrics.api.dacubeking.com` | Base URL of the API. Point it at a mock to test. |
-| `CACHE_TTL_SECS` | `2592000` (30 days) | How long found lyrics are kept. |
-| `EMPTY_TTL_SECS` | `259200` (3 days) | How long a confirmed "no lyrics" is kept. |
+| `CACHE_TTL_SECS` | `2592000` (30 days) | How long KV keeps found lyrics. |
+| `MEM_TTL_SECS` | `1800` (30 minutes) | How long each isolate keeps an answer in its own memory, at most `86400`. `0` turns the memory cache off. It is also how long other isolates may still serve an invalidated answer. |
+| `EDGE_TTL_SECS` | `3600` (1 hour) | How long each location's edge cache keeps a copy of found lyrics, at most `86400`. `0` turns the edge cache off. It is also how long other locations may still serve an invalidated answer. |
 
-KV refuses a TTL under 60 seconds, so smaller values are raised to 60.
+KV refuses a TTL under 60 seconds, so a smaller `CACHE_TTL_SECS` is raised to 60. A confirmed "no
+lyrics" is never stored in KV (`EMPTY_TTL_SECS` is gone) or the edge cache; the memory cache keeps
+it for at most 30 minutes.
 
 Secrets:
 
@@ -210,7 +292,8 @@ Secrets:
 
 The API key is sent upstream in a plain `x-api-key: <key>` header on `POST /v2/lyrics` (no
 `Bearer` prefix, no `Authorization` header). It is set in `attach_api_key` in `src/lib.rs`. A
-keyed request skips the API's own edge cache, so this worker's KV is the only cache layer. The API
+keyed request skips the API's own edge cache, so this worker's memory cache, edge cache and KV are
+the only cache layers. The API
 limits a key per minute and per day and answers 429 with `Retry-After` over either; that is passed
 on (capped at 3600 seconds). If the API refuses the key (401 or 403), the worker answers 503 and
 logs "upstream auth rejected".
@@ -243,8 +326,10 @@ Then send the operator the invalidate URL, `https://<worker>.<subdomain>.workers
 ## Develop and test
 
 Unit tests cover the pure logic (cache key and the canonical details, video ids, clean and empty
-streams, which answers may be stored, packing and unpacking, Spicy expiry, Unison, the upstream User-Agent, the status
-mapping, the invalidate body, form re-encoding) and run natively:
+streams, which answers may be stored and that empty ones reach neither KV nor the edge cache, packing and unpacking, Spicy expiry, Unison, the
+memory cache (hits, expiry, byte accounting with no spare capacity, least-recently-used eviction, per-video invalidation, and that a fill begun before an invalidation is ignored), the edge cache's URLs and
+lifetimes, the upstream User-Agent, the status mapping, the invalidate body, form re-encoding) and run
+natively. The edge cache and KV calls themselves only run in the Workers runtime, so try those with `wrangler dev` below:
 
 ```sh
 cargo test
@@ -264,7 +349,7 @@ UPSTREAM=http://127.0.0.1:9911
 ```sh
 npx wrangler dev --local --port 8799
 curl -i -d "videoId=abc123&song=Hello+World&artist=A&duration=200" http://127.0.0.1:8799/v2/lyrics     # x-cache: miss, the mock sees 1 request
-curl -i -d "videoId=abc123&song=++Hello%20%20World&artist=A&duration=0200" http://127.0.0.1:8799/v2/lyrics  # x-cache: hit (same canonical details), still 1
+curl -i -d "videoId=abc123&song=++Hello%20%20World&artist=A&duration=0200" http://127.0.0.1:8799/v2/lyrics  # x-cache: mem-hit (same canonical details), still 1
 curl -i -d "videoId=abc123&song=hello+world&artist=A&duration=200" http://127.0.0.1:8799/v2/lyrics     # x-cache: miss (the case differs, so it is its own entry), 2 requests
 curl -i -d "videoId=abc123&song=Hello+World&artist=A&duration=2.15e2" http://127.0.0.1:8799/v2/lyrics  # x-cache: bypass, never stored: asking again reaches the mock again
 curl -i -d "videoId=abc123&song=Other&artist=A&duration=200" http://127.0.0.1:8799/v2/lyrics            # x-cache: miss (another song for the same video)
@@ -274,7 +359,10 @@ curl -i -X POST -H "authorization: Bearer wrong" -d '{"videoIds":["abc123"]}' ht
 ```
 
 For the answer to be stored, the request needs a `song`, an `artist` and a plain-digits
-`duration` from 1 to 7200; otherwise the answer is `x-cache: bypass`. The limits apply locally too (300 requests
+`duration` from 1 to 7200, and the answer needs lyrics; otherwise the answer is `x-cache: bypass`.
+With `MEM_TTL_SECS=0` in `.dev.vars` a repeat is an `edge-hit` instead of a `mem-hit`, and with
+`EDGE_TTL_SECS=0` as well, a KV `hit`. A song the mock answers without lyrics is a `miss` that
+leaves KV empty, and its repeat a `mem-hit`. The limits apply locally too (300 requests
 and 60 misses per minute), so a script that sends hundreds of requests gets `x-cache: limited`.
 
 Local KV lives in `.wrangler/` and is also gitignored.

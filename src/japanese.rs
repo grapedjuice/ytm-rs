@@ -874,8 +874,10 @@ mod tests {
 
     #[test]
     fn the_dictionary_is_the_one_for_this_lindera() {
+        // Line by line: a Windows checkout has the file with CRLF.
         let lock = include_str!("../Cargo.lock");
-        let version = lock.split("[[package]]").find(|p| p.contains("\nname = \"lindera\"\n")).and_then(|p| p.lines().find_map(|l| l.strip_prefix("version = \""))).map(|v| v.trim_end_matches('"'));
+        let lindera = lock.split("[[package]]").find(|p| p.lines().any(|l| l.trim_end() == "name = \"lindera\""));
+        let version = lindera.and_then(|p| p.lines().find_map(|l| l.trim_end().strip_prefix("version = \""))).map(|v| v.trim_end_matches('"'));
         let version = version.expect("lindera in Cargo.lock");
         assert_eq!(DICT, format!("lindera-ipadic-{version}"));
         assert!(URL.ends_with(&format!("/v{version}/lindera-ipadic-{version}.zip")));

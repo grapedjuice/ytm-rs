@@ -14,7 +14,7 @@ use super::{Action, App, LibTab, Page, Selection};
 use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
-use crate::ytm::Scope;
+use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
 
@@ -891,7 +891,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
     let current = app.playing_song();
     let play = |t: &Track| search_play(t, pick, &current);
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
-    // Songs and Videos open in full from their Show all.
+    // Songs, Videos and the shelves of YouTube Music's own picks open in full from their
+    // Show all.
     let mut show_all: Option<SearchSection> = None;
     let acts = &mut app.actions;
     let liked = &app.liked;
@@ -917,10 +918,35 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         );
         return;
     }
+    // The spelling the answer went by, as it says so.
+    match &r.spelling {
+        Some(Spelling::ShowingFor(words)) => {
+            ui.add_space(6.0);
+            ui.label(RichText::new(tr!("nav-showing-results-for", query = words.as_str())).font(theme::regular(14.0)).color(theme::text_dim()));
+        }
+        Some(Spelling::DidYouMean(words)) => {
+            ui.add_space(6.0);
+            let text = RichText::new(tr!("nav-did-you-mean", query = words.as_str())).font(theme::regular(14.0)).color(theme::text_dim());
+            if ui.add(egui::Label::new(text).sense(Sense::click())).on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                acts.push(Action::Go(Page::Search(words.clone())));
+            }
+        }
+        None => {}
+    }
     ui.add_space(8.0);
-    // Top result: the first artist when the query names one, otherwise the first song.
+    // YouTube Music's own Top result, unless it's a song or video that's hidden here.
+    let hide_videos = app.hide_search_videos;
+    let own_top = r.top.as_ref().filter(|c| match &c.target {
+        Target::Song(t) => rows.shows(t) && !(hide_videos && t.video),
+        _ => true,
+    });
+    // Without one (your library, your uploads): the first artist when the query names
+    // one, otherwise the first song.
     let top_card = |ui: &mut Ui, acts: &mut Vec<Action>| {
-        if let Some(top) = r.artists.first().filter(|a| a.title.eq_ignore_ascii_case(q.trim())) {
+        if let Some(top) = own_top {
+            let liked_top = matches!(&top.target, Target::Song(t) if liked.contains(&t.id));
+            top_result(ui, top, liked_top, pick, acts);
+        } else if let Some(top) = r.artists.first().filter(|a| a.title.eq_ignore_ascii_case(q.trim())) {
             top_result(ui, top, false, false, acts);
         } else if let Some(t) = tracks.first().copied() {
             let c = Card {
@@ -983,8 +1009,12 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             songs(ui, acts);
         }
     }
-    card_row(ui, &shelf("artists"), crate::tr!("nav-artists"), &r.artists, acts);
-    card_row(ui, &shelf("albums"), crate::tr!("nav-albums"), &r.albums, acts);
+    if found_cards(ui, &shelf("artists"), crate::tr!("nav-artists"), &r.artists, &r.all_artists, acts) {
+        show_all = Some(SearchSection::Artists);
+    }
+    if found_cards(ui, &shelf("albums"), crate::tr!("nav-albums"), &r.albums, &r.all_albums, acts) {
+        show_all = Some(SearchSection::Albums);
+    }
     if (!videos.is_empty() || r.videos_more.is_some()) && !app.hide_search_videos {
         ui.add_space(26.0);
         if search_heading(ui, crate::tr!("nav-videos"), videos.len() > VIDEOS_SHOWN || r.videos_more.is_some()) {
@@ -1022,7 +1052,9 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
         }
         row_drag::carry(ui, drag, ids("more"));
     }
-    card_row(ui, &shelf("pl"), crate::tr!("nav-playlists"), &r.playlists, acts);
+    if found_cards(ui, &shelf("pl"), crate::tr!("nav-playlists"), &r.playlists, &r.all_playlists, acts) {
+        show_all = Some(SearchSection::Playlists);
+    }
     card_row(ui, &shelf("community"), crate::tr!("nav-community-playlists"), &r.community, acts);
     card_row(ui, &shelf("podcasts"), crate::tr!("nav-podcasts"), &r.podcasts, acts);
     if !episodes.is_empty() {
@@ -1077,6 +1109,57 @@ fn search_heading(ui: &mut Ui, title: &str, show_all: bool) -> bool {
     .inner
 }
 
+/// A search shelf of artists, albums or playlists. With `all` (every one found), `cards`
+/// are the few YouTube Music's own answer ranked and the heading has a Show all: whether
+/// it was clicked.
+fn found_cards(ui: &mut Ui, id: &str, title: &str, cards: &[Card], all: &[Card], acts: &mut Vec<Action>) -> bool {
+    if all.is_empty() || cards.is_empty() {
+        card_row(ui, id, title, cards, acts);
+        return false;
+    }
+    ui.add_space(26.0);
+    let show_all = search_heading(ui, title, true);
+    ui.add_space(12.0);
+    let g = arrive::group(ui, id);
+    h_scroll(ui, id, 0, cards.len(), CARD, 18.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (i, c) in cards.iter().enumerate() {
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+        }
+    });
+    show_all
+}
+
+/// A search's Show all for artists, albums or playlists: every one found, in a grid.
+fn search_all_cards(app: &mut App, ui: &mut Ui, q: &str, scope: Scope, section: SearchSection) {
+    let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
+    let (title, cards) = match section {
+        SearchSection::Artists => (crate::tr!("nav-artists"), &r.all_artists),
+        SearchSection::Albums => (crate::tr!("nav-albums"), &r.all_albums),
+        SearchSection::Playlists => (crate::tr!("nav-playlists"), &r.all_playlists),
+        SearchSection::Songs | SearchSection::Videos => return,
+    };
+    let acts = &mut app.actions;
+    let mut close = false;
+    ui.add_space(8.0);
+    ui.horizontal(|ui| {
+        ui.set_min_height(38.0);
+        close = widgets::icon_button(ui, icon::CHEVRON_LEFT, 20.0, crate::tr!("nav-back"), false).clicked();
+        ui.label(RichText::new(title).font(theme::bold(24.0)));
+    });
+    ui.add_space(14.0);
+    let g = arrive::group(ui, ("search-all", section));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+        for (i, c) in cards.iter().enumerate() {
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+        }
+    });
+    if close {
+        app.show_search_all(None);
+    }
+}
+
 /// A search's Show all: every song or video found, the next page loading as the end of
 /// the list comes near, until YouTube Music has no more.
 fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick: bool, now: f64) {
@@ -1085,10 +1168,15 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         placeholder(app, ui, now, 2, CARD);
         return;
     }
+    if matches!(section, SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists) {
+        search_all_cards(app, ui, q, scope, section);
+        return;
+    }
     let rows = Rows::new(app, now);
     let current = app.playing_song();
     let Some(r) = shown_results(&app.search, &app.scoped, q, scope) else { return };
     let (title, found, more, loading) = match section {
+        SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return,
         SearchSection::Songs => (crate::tr!("nav-songs"), &r.tracks, r.tracks_more.is_some(), r.tracks_more_loading),
         SearchSection::Videos => (crate::tr!("nav-videos"), &r.videos, r.videos_more.is_some(), r.videos_more_loading),
     };
@@ -1149,6 +1237,8 @@ fn search_more(app: &mut App, q: &str, scope: Scope, section: SearchSection) {
     let (more, loading) = match section {
         SearchSection::Songs => (&r.tracks_more, &mut r.tracks_more_loading),
         SearchSection::Videos => (&r.videos_more, &mut r.videos_more_loading),
+        // These arrive whole.
+        SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return,
     };
     if let Some(token) = more.clone().filter(|_| !*loading) {
         *loading = true;

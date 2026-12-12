@@ -915,6 +915,8 @@ impl App {
         let (listed, loading, more) = match section {
             SearchSection::Songs => (&mut r.tracks, &mut r.tracks_more_loading, &mut r.tracks_more),
             SearchSection::Videos => (&mut r.videos, &mut r.videos_more_loading, &mut r.videos_more),
+            // These arrive whole.
+            SearchSection::Artists | SearchSection::Albums | SearchSection::Playlists => return,
         };
         if more.as_deref() != Some(token.as_str()) {
             return;

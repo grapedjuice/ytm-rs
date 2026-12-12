@@ -270,17 +270,27 @@ pub struct Explore {
     pub moods: Vec<ytm::MoodGroup>,
 }
 
-/// A search's song or video list, whose pages turn over independently.
+/// A search's list that opens in full from its Show all. The songs' and the videos' pages
+/// turn over independently.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SearchSection {
     Songs,
     Videos,
+    /// Every artist, album or playlist found, where the page shows the few the search's
+    /// own answer ranked.
+    Artists,
+    Albums,
+    Playlists,
 }
 
 pub struct SearchResults {
     pub query: String,
     /// All of YouTube Music, or just your library or your uploads.
     pub scope: ytm::Scope,
+    /// YouTube Music's own Top result for the search, when it answered with one.
+    pub top: Option<Card>,
+    /// The spelling its answer went by, or offers.
+    pub spelling: Option<ytm::Spelling>,
     pub tracks: Vec<Track>,
     /// The token for the songs after these, while YouTube Music has more.
     pub tracks_more: Option<String>,
@@ -295,6 +305,11 @@ pub struct SearchResults {
     pub albums: Vec<Card>,
     pub artists: Vec<Card>,
     pub playlists: Vec<Card>,
+    /// Every artist, album and playlist the searches of each kind found, for Show all,
+    /// when the shelves above are the few the search's own answer ranked.
+    pub all_artists: Vec<Card>,
+    pub all_albums: Vec<Card>,
+    pub all_playlists: Vec<Card>,
     /// Playlists made by YouTube Music's listeners.
     pub community: Vec<Card>,
     /// Podcast shows and episodes, when podcasts are shown.
@@ -702,6 +717,11 @@ fn search_in(found: ytm::ScopedResults, query: String, scope: ytm::Scope) -> Sea
     let mut r = SearchResults {
         query,
         scope,
+        top: None,
+        spelling: None,
+        all_artists: Vec::new(),
+        all_albums: Vec::new(),
+        all_playlists: Vec::new(),
         tracks,
         tracks_more: None,
         tracks_more_loading: false,
@@ -2163,7 +2183,8 @@ impl Backend {
     }
 
     /// Songs, videos, albums, artists and playlists for a search, asked at once (podcast
-    /// shows and episodes too when those are shown). Only the songs must arrive.
+    /// shows and episodes too when those are shown), with the Top result and spelling of
+    /// the search's own answer. Only the songs must arrive.
     async fn search(&self, query: String, me: bool) -> anyhow::Result<Resp> {
         let api = &*self.api;
         let podcasts = async {
@@ -2173,7 +2194,8 @@ impl Backend {
             let (shows, episodes) = tokio::join!(ytm::search_cards(api, &query, ytm::Filter::Podcasts, me), ytm::search_episodes(api, &query, me));
             (shows.unwrap_or_default(), episodes.unwrap_or_default())
         };
-        let (t, v, al, ar, pl, cm, (podcasts, episodes)) = tokio::join!(
+        let (lead, t, v, al, ar, pl, cm, (podcasts, episodes)) = tokio::join!(
+            ytm::search_lead(api, &query, me),
             ytm::search_songs_page(api, &query, me),
             ytm::search_videos_page(api, &query, me),
             ytm::search_cards(api, &query, ytm::Filter::Albums, me),
@@ -2183,18 +2205,37 @@ impl Backend {
             podcasts,
         );
         let (t, v) = (t?, v.unwrap_or_default());
+        let (albums, artists, playlists) = (al.unwrap_or_default(), ar.unwrap_or_default(), pl.unwrap_or_default());
+        // Only playlists, should the reply carry another kind of shelf too.
+        let community: Vec<Card> = cm.unwrap_or_default().into_iter().filter(|c| matches!(c.target, Target::Playlist(_))).collect();
+        let lead = lead.inspect_err(|e| log::warn!("the search's own answer didn't load: {e:#}")).unwrap_or_default();
+        // A shelf is what the search's own answer ranked of its kind, and the search of
+        // that kind alone fills its Show all. Where the answer ranked none, the shelf is
+        // that search, as the whole page is without the answer.
+        let ranked = |picks: Vec<Card>, found: Vec<Card>| if picks.is_empty() { (found, Vec::new()) } else { (picks, found) };
+        let (albums, all_albums) = ranked(lead.albums, albums);
+        let (artists, all_artists) = ranked(lead.artists, artists);
+        let (playlists, community, all_playlists) = if lead.playlists.is_empty() {
+            (playlists, community, Vec::new())
+        } else {
+            (lead.playlists, Vec::new(), playlists.into_iter().chain(community).collect())
+        };
         Ok(Resp::Search(SearchResults {
+            top: lead.top,
+            spelling: lead.spelling,
             tracks: t.tracks,
             tracks_more: t.continuation,
             tracks_more_loading: false,
             videos: v.tracks,
             videos_more: v.continuation,
             videos_more_loading: false,
-            albums: al.unwrap_or_default(),
-            artists: ar.unwrap_or_default(),
-            playlists: pl.unwrap_or_default(),
-            // Only playlists, should the reply carry another kind of shelf too.
-            community: cm.unwrap_or_default().into_iter().filter(|c| matches!(c.target, Target::Playlist(_))).collect(),
+            albums,
+            artists,
+            playlists,
+            community,
+            all_albums,
+            all_artists,
+            all_playlists,
             podcasts,
             episodes,
             query,

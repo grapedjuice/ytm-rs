@@ -234,6 +234,25 @@ impl App {
                     self.apply(Action::Seek(at.as_secs_f32().min(len)));
                 }
             }
+            Cmd::Enqueue { id, next } => {
+                let link = Link::Song { id, list: None, start: None };
+                let to = if next { LinkUse::PlayNext } else { LinkUse::Queue };
+                self.backend.request(Req::Link { link, to });
+            }
+            Cmd::Remove { index, id } => {
+                if remote_jump(&self.queue.entries, self.queue.index, index, id.as_deref(), self.jam.guest()).is_some() {
+                    self.apply(Action::QueueRemove(index));
+                }
+            }
+            Cmd::Move { from, to, id } => {
+                let there = to < self.queue.entries.len()
+                    && remote_jump(&self.queue.entries, None, from, id.as_deref(), self.jam.guest()).is_some();
+                if there && self.queue.move_track(from, remote_move_gap(from, to)) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
+                    self.prefetch_next();
+                }
+            }
         }
     }
 
@@ -598,7 +617,8 @@ impl App {
                 }
             }
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
-            Resp::Link { found: Err(e), to: LinkUse::Queue, .. } => self.toast(e),
+            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::PlayNext, .. } => self.apply(Action::PlayNext(t)),
+            Resp::Link { found: Err(e), to: LinkUse::Queue | LinkUse::PlayNext, .. } => self.toast(e),
             Resp::Link { link, found, .. } => {
                 // Unless something else was asked for meanwhile.
                 if self.link_pending.take_if(|l| *l == link).is_none() {
@@ -1464,6 +1484,12 @@ fn remote_jump(
     (!jam_guest && !moved && Some(index) != playing).then_some(index)
 }
 
+/// The gap `move_track` takes for a remote's move, which names where the song ends up:
+/// before the song at `to`, or after it when moving down, as that song shifts up.
+fn remote_move_gap(from: usize, to: usize) -> usize {
+    if to > from { to + 1 } else { to }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::queue::Entry;
@@ -1484,6 +1510,16 @@ mod tests {
         assert_eq!(remote_jump(&q, Some(0), 3, None, false), None);
         // The playing song isn't started over.
         assert_eq!(remote_jump(&q, Some(2), 2, Some("c"), false), None);
+    }
+
+    #[test]
+    fn a_remote_move_puts_the_song_where_it_asked() {
+        for (from, to, order) in [(1, 3, ["a", "c", "d", "b"]), (3, 1, ["a", "d", "b", "c"]), (0, 1, ["b", "a", "c", "d"])] {
+            let mut q = super::super::queue::Queue::new(Repeat::Off);
+            q.entries = queue(&["a", "b", "c", "d"]);
+            assert!(q.move_track(from, remote_move_gap(from, to)));
+            assert_eq!(q.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), order);
+        }
     }
 
     #[test]

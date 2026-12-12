@@ -62,7 +62,10 @@ impl App {
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
-        set.get(self.lyric_prefs.choose(id, set)?)
+        self.lyric_prefs
+            .choose(id, set)
+            .and_then(|p| set.get(p))
+            .or_else(|| self.lyrics_custom.then(|| set.sources.first()).flatten())
     }
 
     /// Lyrics have loaded, and no enabled source has any.
@@ -95,6 +98,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            generation: self.lyrics_extras_gen,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {
@@ -769,6 +773,7 @@ impl App {
         };
         if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
             self.lyrics = None;
+            self.lyrics_custom = false;
             self.lyrics_extras = None;
             self.extras_asked = None;
         }

@@ -2380,6 +2380,16 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     (left, right || (more && left))
 }
 
+fn shelf_reveal_id(id: &str) -> egui::Id {
+    egui::Id::unique(("hscroll", id)).with("reveal")
+}
+
+/// Has the [`h_scroll`] of this `id` glide to its item `index` when it's next laid out:
+/// items added at its far end are out of sight until then.
+pub fn shelf_reveal(ctx: &egui::Context, id: &str, index: usize) {
+    ctx.data_mut(|d| d.insert_temp(shelf_reveal_id(id), index));
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
@@ -2412,9 +2422,17 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // page on from where it is now, not from where a flick would have stopped.
     let mut target: Option<f32> = ui.ctx().data(|d| d.get_temp(target_id));
     let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut go = None;
     if nudge != 0 {
         let t = shelf_page_target(&starts, step, target.unwrap_or(current), nudge);
         reached_end = nudge > 0 && count > visible && (t - last_start as f32 * step).abs() < 0.5;
+        go = Some(t);
+    }
+    // An item asked into view leads the shelf, or is on its last page.
+    if let Some(index) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id))) {
+        go = Some(index.min(last_start) as f32 * step);
+    }
+    if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
         ui.ctx().animate_value_with_time(anim_id, current, 0.0);
         (target, coast) = (Some(t), None);

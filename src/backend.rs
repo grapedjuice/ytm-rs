@@ -93,8 +93,9 @@ pub enum Req {
     Segments { video_id: String },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
-    /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    /// Romanization and translation for the lyric lines of one source. `roman`: romanization
+    /// is showing.
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, roman: bool },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -1758,9 +1759,9 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, roman } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
+                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target, roman).await else { return Ok(None) };
                     Resp::LyricsExtras { video_id, source, target, extras }
                 }
                 Req::Art { key, url } => {

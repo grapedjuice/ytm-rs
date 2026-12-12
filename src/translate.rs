@@ -1,7 +1,9 @@
 //! Romanization and translation of lyric lines, the way the better-lyrics extension gets
 //! them (translation.ts): Unison's translate endpoint first, which answers both at once,
 //! then Google Translate's keyless `gtx` endpoint for whatever is still missing. Lyrics
-//! that ship their own (Apple-style TTML) use those instead; see the renderer.
+//! that ship their own (Apple-style TTML) use those instead; see the renderer. Japanese
+//! lines are romanized on this computer when the dictionary for it is here (japanese.rs),
+//! and go online only when it can't read them.
 //! Results are cached on disk per song, source and target language.
 
 use std::path::{Path, PathBuf};
@@ -30,22 +32,18 @@ pub struct Extras {
 pub struct Client {
     http: reqwest::Client,
     dir: PathBuf,
+    data_dir: PathBuf,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        Self { http, dir: data_dir.join("translations"), data_dir: data_dir.to_owned() }
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
-        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
-        if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
-            && e.roman.len() == lines.len()
-        {
-            return Some(e);
-        }
+    /// `roman`: romanization is showing, so the Japanese dictionary may be fetched for it.
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, roman: bool) -> Option<Extras> {
         // Distinct non-empty lines only; choruses repeat.
         let mut uniq: Vec<&str> = Vec::new();
         for l in lines.iter().map(|l| l.trim()).filter(|l| !l.is_empty() && *l != "♪") {
@@ -56,7 +54,21 @@ impl Client {
         if uniq.is_empty() {
             return None;
         }
-        let mut roman: Vec<Option<String>> = vec![None; uniq.len()];
+        let local = self.japanese(&uniq, lang, roman).await;
+        let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
+        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+        if let Some(mut e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
+            && e.roman.len() == lines.len()
+        {
+            // Over what an older version (or a run without the dictionary) got online.
+            for (r, l) in e.roman.iter_mut().zip(lines) {
+                if let Some(j) = pick(&local, l) {
+                    *r = Some(j);
+                }
+            }
+            return Some(e);
+        }
+        let mut roman: Vec<Option<String>> = local;
         let mut trans: Vec<Option<String>> = vec![None; uniq.len()];
         let mut complete = true;
 
@@ -66,7 +78,7 @@ impl Client {
                     if let Some(t) = t.filter(|t| !t.eq_ignore_ascii_case(uniq[i])) {
                         trans[i] = Some(t);
                     }
-                    if let Some(r) = r.filter(|r| non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
+                    if let Some(r) = r.filter(|r| roman[i].is_none() && non_latin(uniq[i]) && !r.eq_ignore_ascii_case(uniq[i])) {
                         roman[i] = Some(r);
                     }
                 }
@@ -110,13 +122,21 @@ impl Client {
             }
         }
 
-        let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
         let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect() };
         if complete {
             let _ = std::fs::create_dir_all(&self.dir);
             let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
         }
         Some(e)
+    }
+
+    /// Rōmaji for the Japanese lines, read on this computer; `None` for the rest, and for
+    /// all of them while the dictionary isn't here.
+    async fn japanese(&self, lines: &[&str], lang: Option<&str>, fetch: bool) -> Vec<Option<String>> {
+        let ja = crate::japanese::japanese_lines(lang, lines);
+        let reader = if ja.contains(&true) { crate::japanese::reader(&self.http, &self.data_dir, fetch).await } else { None };
+        let Some(reader) = reader else { return vec![None; lines.len()] };
+        lines.iter().zip(ja).map(|(l, ja)| ja.then(|| reader.romanize(l)).flatten().filter(|r| !r.eq_ignore_ascii_case(l))).collect()
     }
 
     /// Unison answers translation and romanization for every line in one request.

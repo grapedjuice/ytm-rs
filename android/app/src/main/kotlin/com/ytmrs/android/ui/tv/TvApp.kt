@@ -21,6 +21,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -294,7 +295,7 @@ fun TvApp(
     var showTvSignIn by remember { mutableStateOf(false) }
     var tvVideoFullscreen by remember { mutableStateOf(false) }
     // Custom overlay drawer (see TvDrawerPanel): the expanded panel is
-    // composed at its final size and only translated in its graphics layer,
+    // composed at its final size and only moved by a layout offset,
     // so opening/closing it never relayouts or recomposes the browse content.
     // The library drawers animate the sheet width (animateContentSize +
     // per-item width animations), which on the Chromecast costs ~90-120ms
@@ -310,7 +311,14 @@ fun TvApp(
     var rootHasFocus by remember { mutableStateOf(false) }
 
     val openDrawer: () -> Unit = { drawerOpen = true }
-    val closeDrawer: () -> Unit = { drawerOpen = false }
+    // Closing because focus moved into the browse content must not yank
+    // the remote back to the header (see the drawerOpen effect below);
+    // Back/Select closes hand focus back to the Menu pill instead.
+    var drawerRestoreFocusOnClose by remember { mutableStateOf(true) }
+    fun closeDrawer(restoreFocus: Boolean = true) {
+        drawerRestoreFocusOnClose = restoreFocus
+        drawerOpen = false
+    }
     // Read lazily where hero rotation is decided, so opening the drawer does
     // not recompose the whole TV shell.
     val drawerOpenState = remember { derivedStateOf { drawerOpen } }
@@ -335,8 +343,10 @@ fun TvApp(
         if (drawerOpen) {
             delay(80)
             runCatching { drawerFocus.requestFocus() }
-        } else {
+        } else if (drawerRestoreFocusOnClose) {
             // The focused drawer item is gone; hand the remote back to the header.
+            // (Focus-leave closes skip this: the user just navigated into the
+            // browse content themselves and the remote should stay there.)
             delay(120)
             runCatching { menuFocus.requestFocus() }
         }
@@ -547,6 +557,7 @@ fun TvApp(
                                     vm.setNowPlayingOpen(true)
                                     closeDrawer()
                                 },
+                                onFocusLeft = { closeDrawer(restoreFocus = false) },
                             )
                         }
                     }
@@ -718,8 +729,14 @@ private fun TvDrawerPanel(
     progress: Animatable<Float, AnimationVector1D>,
     onSelectRoute: (AppRoute) -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onFocusLeft: () -> Unit,
 ) {
     val panelWidthPx = with(LocalDensity.current) { TvPanelWidth.toPx() }
+    // Close when focus leaves the panel for the browse content (e.g. Right
+    // out of the drawer), like the library drawer does. The had-focus guard
+    // stops the panel's initial unfocused state (it mounts before the open
+    // effect moves focus into it) from closing the drawer immediately.
+    var panelHadFocus by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier
             .width(TvPanelWidth)
@@ -731,7 +748,15 @@ private fun TvDrawerPanel(
             // while its (single-layer) damage stays in the left strip.
             .offset { IntOffset((-panelWidthPx * (1f - progress.value)).roundToInt(), 0) }
             .background(TvDrawerBackground)
-            .padding(horizontal = 12.dp, vertical = 27.dp),
+            .padding(horizontal = 12.dp, vertical = 27.dp)
+            .onFocusChanged { state ->
+                if (state.hasFocus) {
+                    panelHadFocus = true
+                } else if (panelHadFocus && panelFocusable) {
+                    onFocusLeft()
+                }
+            }
+            .focusGroup(),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Row(

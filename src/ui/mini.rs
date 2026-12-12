@@ -547,6 +547,9 @@ pub struct Mini {
     /// Activation behavior of the full macOS window, saved while showing the mini player.
     #[cfg(target_os = "macos")]
     full_prevents_activation: Option<bool>,
+    /// Hears the pointer over the mini player while another app is in front.
+    #[cfg(target_os = "macos")]
+    hover_area: Option<objc2::rc::Retained<objc2_app_kit::NSTrackingArea>>,
     swipe: swipe::Swipe,
     /// The strip is showing.
     on: bool,
@@ -670,6 +673,8 @@ impl Mini {
         Mini {
             #[cfg(target_os = "macos")]
             full_prevents_activation: None,
+            #[cfg(target_os = "macos")]
+            hover_area: None,
             swipe: Default::default(),
             on: false,
             #[cfg(target_os = "macos")]
@@ -991,8 +996,8 @@ impl Mini {
     #[cfg(target_os = "macos")]
     pub(super) fn sync_click_activation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
         use objc2::runtime::NSObjectProtocol;
-        use objc2::{msg_send, sel};
-        use objc2_app_kit::NSView;
+        use objc2::{AllocAnyThread, msg_send, sel};
+        use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Track, NSView};
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
         if self.showing() == self.full_prevents_activation.is_some() {
@@ -1015,6 +1020,19 @@ impl Mini {
                     true
                 });
                 let _: () = msg_send![&*window, _setPreventsActivation: value];
+            }
+            // The pointer's moves only reach the key window, which a mini player whose
+            // clicks don't activate the app never becomes: with another app in front,
+            // pointing at it wouldn't bring out its buttons. Tracked whichever app is active.
+            match self.hover_area.take() {
+                Some(area) => view.removeTrackingArea(&area),
+                None => {
+                    let options = Track::MouseEnteredAndExited | Track::MouseMoved | Track::ActiveAlways | Track::InVisibleRect;
+                    // SAFETY: the view takes its own area's events, and no user info is passed.
+                    let area = unsafe { NSTrackingArea::initWithRect_options_owner_userInfo(NSTrackingArea::alloc(), objc2_foundation::NSRect::ZERO, options, Some(view.as_ref()), None) };
+                    view.addTrackingArea(&area);
+                    self.hover_area = Some(area);
+                }
             }
             // A click on the mini player didn't make this the active app, so the full
             // window would come back behind the one in front.

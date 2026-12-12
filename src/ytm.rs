@@ -1301,7 +1301,8 @@ fn parse_artist(v: &Value, id: &str) -> Option<ArtistPage> {
         }
         let title = text(&header["title"]).unwrap_or_default();
         // Release cards list the year, singles their kind before it ("Single • 2026", in
-        // the language asked for); spell out the kind and artist like elsewhere.
+        // the language asked for); spell out the kind for albums too. Not the artist: the
+        // page is theirs, and the name would push the year off the card.
         let cards = two_rows(arr(&carousel["contents"]));
         let single = title.starts_with("Single");
         let mut releases = Vec::new();
@@ -1348,7 +1349,7 @@ fn artist_release_source(header: &Value, single: bool) -> Option<ArtistReleaseSo
 pub fn artist_release_card(mut card: Card, artist: &Link, single: bool) -> Card {
     let fallback = if single { "Single" } else { "Album" };
     let (kind, rest) = card.subtitle.split_once(" • ").unwrap_or((fallback, &card.subtitle));
-    card.subtitle = [kind, artist.name.as_str(), rest].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
+    card.subtitle = [kind, rest].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" • ");
     if card.links.is_empty() {
         card.links = vec![artist.clone()];
     }
@@ -4456,6 +4457,19 @@ mod tests {
         ]);
         artist["header"] = json!({"musicImmersiveHeaderRenderer": {"title": {"runs": [{"text": "Artist"}]}}});
         parse_artist(&artist, "UCartist").unwrap()
+    }
+
+    #[test]
+    fn artist_release_cards_show_the_kind_and_year_without_the_artist() {
+        let me = Link { name: "Dream Theater".into(), id: Some("UCartist".into()) };
+        let card = |subtitle: &str, single| {
+            let card = Card { title: "Release".into(), subtitle: subtitle.into(), thumbs: vec![], target: Target::Album("MPREbALBUM".into()), round: false, links: vec![], album: None };
+            artist_release_card(card, &me, single)
+        };
+        assert_eq!(card("2019", false).subtitle, "Album • 2019");
+        assert_eq!(card("Single • 2026", true).subtitle, "Single • 2026");
+        assert_eq!(card("EP • 2021", true).subtitle, "EP • 2021");
+        assert_eq!(card("2019", false).links, vec![me.clone()]);
     }
 
     #[test]

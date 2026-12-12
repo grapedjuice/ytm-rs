@@ -638,6 +638,9 @@ pub struct App {
     /// Subscribes and unsubscribes: the one under way, and what they settled.
     subscriptions: actions::Subscriptions,
     library: Option<Library>,
+    /// Playlists made here lately, with when: YouTube Music's own list takes a few
+    /// seconds to have one, so a library loaded meanwhile is shown with them (#974).
+    made_playlists: Vec<(Card, std::time::Instant)>,
     /// When the library was last requested; the sidebar spinner gives up after a while.
     library_requested: std::time::Instant,
     history: Option<Vec<Track>>,
@@ -1291,6 +1294,7 @@ impl App {
             artist: None,
             subscriptions: actions::Subscriptions::default(),
             library: None,
+            made_playlists: Vec::new(),
             library_requested: std::time::Instant::now(),
             history: None,
             uploads: None,

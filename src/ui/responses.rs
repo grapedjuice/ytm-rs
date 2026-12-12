@@ -381,6 +381,8 @@ impl App {
                     Target::Playlist(id) if self.lists.edits.pending(id) => Some(id.clone()),
                     _ => None,
                 }).collect();
+                // One made here that it doesn't list yet stays in.
+                super::collections::keep_made(&mut l.playlists, &mut self.made_playlists);
                 // One deleted here, waiting on its Undo, stays out.
                 l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
                 super::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
@@ -733,7 +735,16 @@ impl App {
                 self.on_liked_many(video_ids, failed, like);
                 self.other_half_unliked(others);
             }
-            Resp::PlaylistCreated { id, songs } => {
+            Resp::PlaylistCreated { id, title, songs } => {
+                // In the sidebar and Add to playlist at once: the library asked for below
+                // can come back without it.
+                let card = crate::model::Card { title, subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.clone()), round: false, links: Vec::new(), album: None };
+                self.made_playlists.push((card, std::time::Instant::now()));
+                let mut made = std::mem::take(&mut self.made_playlists);
+                if let Some(cards) = self.playlist_cards() {
+                    super::collections::keep_made(cards, &mut made);
+                }
+                self.made_playlists = made;
                 self.request_library();
                 self.toast(match songs {
                     0 => crate::tr!("status-playlist-created").to_owned(),

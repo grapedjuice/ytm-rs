@@ -218,7 +218,10 @@ impl App {
             return;
         }
         // Asked for without a cover too: the answer takes the song before's colours away.
-        let (key, url) = (track.id.clone(), backend::art_url(track));
+        // With covers hidden it's asked for without a URL, which answers at once with none,
+        // so the backdrop and accent fall back to the theme's own colours.
+        let url = if crate::covers::hidden() { None } else { backend::art_url(track) };
+        let (key, url) = (track.id.clone(), url);
         self.backend.request(Req::Art { key, url });
     }
 

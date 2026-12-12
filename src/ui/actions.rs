@@ -837,7 +837,7 @@ impl App {
         if like && let Some(action) = self.heard_like_action(!self.heard_liked()) {
             self.actions.push(action);
         }
-        if full && self.np_open {
+        if full && (self.np_open || (self.bypass_np && self.current().is_some())) {
             self.toggle_fullscreen(ctx);
         }
         // A menu or dialog that's open takes this Esc for itself.
@@ -845,7 +845,7 @@ impl App {
             if self.row_drag.take().is_some() {
                 // Just the drag.
             } else if self.fullscreen {
-                self.set_fullscreen(ctx, false);
+                self.leave_fullscreen(ctx);
             } else if self.settings_open && !self.np_open {
                 // A search first, then Settings itself.
                 if self.settings_query.is_empty() {
@@ -916,15 +916,32 @@ impl App {
         (self.np_open, self.np_tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
     }
 
-    /// Full screen in now playing, or out of it (F).
+    /// Full screen in now playing, or out of it (F). With the Bypass Now playing setting
+    /// on, F works from any page: now playing is what goes full screen, so it opens
+    /// first, and leaving full screen closes it again unless it was already open before F.
     pub(super) fn toggle_fullscreen(&mut self, ctx: &egui::Context) {
         // With a video on show, full screen is the video's, as F is on YouTube.
         if self.fullscreen {
-            self.set_fullscreen(ctx, false);
-        } else if self.shown_video().is_some() {
-            self.set_video_fullscreen(ctx, true);
+            self.leave_fullscreen(ctx);
         } else {
-            self.set_fullscreen(ctx, true);
+            self.bypassed_np = !self.np_open;
+            self.np_open = true;
+            if self.shown_video().is_some() {
+                self.set_video_fullscreen(ctx, true);
+            } else {
+                self.set_fullscreen(ctx, true);
+            }
+        }
+    }
+
+    /// Out of full screen. With the setting on and F having opened now playing to get
+    /// there, it closes too, back to the page F came from; Esc does the same.
+    fn leave_fullscreen(&mut self, ctx: &egui::Context) {
+        let opened = self.bypassed_np;
+        self.bypassed_np = false;
+        self.set_fullscreen(ctx, false);
+        if opened && self.bypass_np {
+            self.np_open = false;
         }
     }
 

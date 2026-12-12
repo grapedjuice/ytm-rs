@@ -27,6 +27,7 @@ import uniffi.ytm_android_ffi.FfiCollection
 import uniffi.ytm_android_ffi.FfiExploreFeed
 import uniffi.ytm_android_ffi.FfiHomeFeed
 import uniffi.ytm_android_ffi.FfiLibrary
+import uniffi.ytm_android_ffi.FfiPlaylistExport
 import uniffi.ytm_android_ffi.FfiRecognizeProblem
 import uniffi.ytm_android_ffi.FfiRecognizedSong
 import uniffi.ytm_android_ffi.FfiSearchResults
@@ -353,7 +354,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun openCard(card: FfiCard) {
+    /** Phone/tablet only: tapping a song starts it in the full-screen player. TV
+     *  passes no flag (its D-pad flow stays on the shelf), so the default is closed. */
+    fun playTracksAndOpenNowPlaying(tracks: List<FfiTrack>, index: Int) {
+        if (tracks.isEmpty()) return
+        player.playTracks(tracks, index.coerceIn(0, tracks.lastIndex))
+        setNowPlayingOpen(true)
+    }
+
+    fun openCard(card: FfiCard, openNowPlaying: Boolean = false) {
         when (card.targetKind) {
             FfiTargetKind.SONG -> {
                 val track = card.songTrack ?: FfiTrack(
@@ -372,6 +381,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     standsFor = null,
                 )
                 player.playTracks(listOf(track), 0)
+                if (openNowPlaying) setNowPlayingOpen(true)
             }
             FfiTargetKind.ALBUM -> pushRoute(AppRoute.Collection(card.targetId, isAlbum = true, title = card.title))
             FfiTargetKind.PLAYLIST -> pushRoute(AppRoute.Collection(card.targetId, isAlbum = false, title = card.title))
@@ -512,6 +522,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun dismissTrackMenu() {
         _ui.update { it.copy(actionTrack = null) }
+    }
+
+    /** Fetch a playlist's whole track list as CSV or JSON (desktop #882), for the
+     *  caller to share or save. Runs on the ViewModel scope; result on the main thread. */
+    fun exportCollection(id: String, csv: Boolean, onDone: (Result<FfiPlaylistExport>) -> Unit) {
+        viewModelScope.launch {
+            onDone(repository.exportPlaylist(id, csv))
+        }
     }
 
     fun showToast(msg: String) {

@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -43,6 +44,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -50,6 +52,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.res.stringResource
@@ -65,6 +68,8 @@ import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.UiState
 import com.ytmrs.android.ui.mergeSearchSuggestions
 import com.ytmrs.android.ui.components.YtmErrorRetry
+import com.ytmrs.android.ui.components.YtmExportDialog
+import com.ytmrs.android.ui.components.sharePlaylistExport
 import com.ytmrs.android.ui.components.YtmLoadingCenter
 import com.ytmrs.android.ui.components.YtmMediaCard
 import com.ytmrs.android.ui.components.YtmMoodChipsRow
@@ -122,8 +127,8 @@ fun SharedRouteContent(
             accent = accent,
             cardWidth = cardWidth,
             bottomPadding = bottomPadding,
-            onCardClick = vm::openCard,
-            onPlayTrack = { tracks, idx -> vm.player.playTracks(tracks, idx) },
+            onCardClick = { card -> vm.openCard(card, openNowPlaying = true) },
+            onPlayTrack = { tracks, idx -> vm.playTracksAndOpenNowPlaying(tracks, idx) },
             onMoreTrack = vm::openTrackMenu,
             modifier = modifier,
         )
@@ -233,8 +238,8 @@ private fun HomeScreenBody(
                 playback = playback,
                 accent = accent,
                 cardWidth = cardWidth,
-                onCardClick = vm::openCard,
-                onPlayTrack = { tracks, idx -> vm.player.playTracks(tracks, idx) },
+                onCardClick = { card -> vm.openCard(card, openNowPlaying = true) },
+                onPlayTrack = { tracks, idx -> vm.playTracksAndOpenNowPlaying(tracks, idx) },
                 onMoreTrack = vm::openTrackMenu,
             )
         }
@@ -325,7 +330,7 @@ private fun ExploreScreenBody(
                     playback = playback,
                     accent = accent,
                     cardWidth = cardWidth,
-                    onCardClick = vm::openCard,
+                    onCardClick = { card -> vm.openCard(card, openNowPlaying = true) },
                     onPlayTrack = { _, _ -> },
                     onMoreTrack = vm::openTrackMenu,
                 )
@@ -357,7 +362,7 @@ private fun ExploreScreenBody(
                     playback = playback,
                     accent = accent,
                     cardWidth = cardWidth,
-                    onCardClick = vm::openCard,
+                    onCardClick = { card -> vm.openCard(card, openNowPlaying = true) },
                     onPlayTrack = { _, _ -> },
                     onMoreTrack = vm::openTrackMenu,
                 )
@@ -377,7 +382,7 @@ private fun ExploreScreenBody(
                     isPlayingThis = playback.currentTrack?.id == track.id,
                     accent = accent,
                     indexNumber = idx + 1,
-                    onClick = { vm.player.playTracks(exp.chartsSongs, idx) },
+                    onClick = { vm.playTracksAndOpenNowPlaying(exp.chartsSongs, idx) },
                     onMoreClick = { vm.openTrackMenu(track) },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -562,7 +567,7 @@ private fun SearchScreenBody(
                                 cardWidth = 132.dp,
                                 onClick = {
                                     dismissKeyboard()
-                                    vm.openCard(card)
+                                    vm.openCard(card, openNowPlaying = true)
                                 },
                             )
                         }
@@ -586,6 +591,44 @@ private fun SearchScreenBody(
 
         val res = ui.searchResults
         if (!showSuggestionsPanel && res != null) {
+            // YouTube Music's own lead for the words typed (desktop #962): the spelling
+            // it went by, and its Top result above the searches of each kind.
+            if (res.showingFor != null) {
+                item {
+                    Text(
+                        text = "Showing results for \"${res.showingFor}\"",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = YtmTokens.TextDim,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            } else if (res.didYouMean != null) {
+                item {
+                    Text(
+                        text = "Did you mean: ${res.didYouMean}",
+                        style = MaterialTheme.typography.bodyMedium.copy(color = accent, fontWeight = FontWeight.SemiBold),
+                        modifier = Modifier
+                            .clickable { vm.submitSearch(res.didYouMean!!) }
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                    )
+                }
+            }
+            if (res.top != null) {
+                item {
+                    Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)) {
+                        Text(
+                            text = "Top result",
+                            style = MaterialTheme.typography.titleLarge,
+                            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                        )
+                        YtmMediaCard(
+                            card = res.top!!,
+                            cardWidth = 176.dp,
+                            onClick = { vm.openCard(res.top!!, openNowPlaying = true) },
+                        )
+                    }
+                }
+            }
             if (res.songs.isNotEmpty()) {
                 item {
                     Text(
@@ -599,7 +642,7 @@ private fun SearchScreenBody(
                         track = track,
                         isPlayingThis = playback.currentTrack?.id == track.id,
                         accent = accent,
-                        onClick = { vm.player.playTracks(res.songs, idx) },
+                        onClick = { vm.playTracksAndOpenNowPlaying(res.songs, idx) },
                         onMoreClick = { vm.openTrackMenu(track) },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
@@ -612,7 +655,7 @@ private fun SearchScreenBody(
                         playback,
                         accent,
                         cardWidth,
-                        vm::openCard,
+                        { card -> vm.openCard(card, openNowPlaying = true) },
                         { _, _ -> },
                         vm::openTrackMenu,
                     )
@@ -625,7 +668,7 @@ private fun SearchScreenBody(
                         playback,
                         accent,
                         cardWidth,
-                        vm::openCard,
+                        { card -> vm.openCard(card, openNowPlaying = true) },
                         { _, _ -> },
                         vm::openTrackMenu,
                     )
@@ -638,7 +681,7 @@ private fun SearchScreenBody(
                         playback,
                         accent,
                         cardWidth,
-                        vm::openCard,
+                        { card -> vm.openCard(card, openNowPlaying = true) },
                         { _, _ -> },
                         vm::openTrackMenu,
                     )
@@ -657,7 +700,7 @@ private fun SearchScreenBody(
                         track = track,
                         isPlayingThis = playback.currentTrack?.id == track.id,
                         accent = accent,
-                        onClick = { vm.player.playTracks(res.videos, idx) },
+                        onClick = { vm.playTracksAndOpenNowPlaying(res.videos, idx) },
                         onMoreClick = { vm.openTrackMenu(track) },
                         modifier = Modifier.padding(horizontal = 12.dp),
                     )
@@ -750,23 +793,34 @@ private fun LibraryScreenBody(
 
         when (tabIndex) {
             0 -> item {
-                CardGridSection(lib.playlists, cardWidth, vm::openCard)
+                CardGridSection(lib.playlists, cardWidth, { card -> vm.openCard(card, openNowPlaying = true) })
             }
             1 -> item {
-                CardGridSection(lib.albums, cardWidth, vm::openCard)
+                CardGridSection(lib.albums, cardWidth, { card -> vm.openCard(card, openNowPlaying = true) })
             }
             2 -> item {
-                CardGridSection(lib.artists, cardWidth, vm::openCard)
+                CardGridSection(lib.artists, cardWidth, { card -> vm.openCard(card, openNowPlaying = true) })
             }
-            else -> itemsIndexed(lib.history) { idx, track ->
-                YtmTrackRow(
-                    track = track,
-                    isPlayingThis = playback.currentTrack?.id == track.id,
-                    accent = accent,
-                    onClick = { vm.player.playTracks(lib.history, idx) },
-                    onMoreClick = { vm.openTrackMenu(track) },
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                )
+            else -> if (lib.history.isEmpty()) {
+                item {
+                    Text(
+                        text = "Nothing here yet",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = YtmTokens.TextDim,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    )
+                }
+            } else {
+                itemsIndexed(lib.history) { idx, track ->
+                    YtmTrackRow(
+                        track = track,
+                        isPlayingThis = playback.currentTrack?.id == track.id,
+                        accent = accent,
+                        onClick = { vm.playTracksAndOpenNowPlaying(lib.history, idx) },
+                        onMoreClick = { vm.openTrackMenu(track) },
+                        modifier = Modifier.padding(horizontal = 12.dp),
+                    )
+                }
             }
         }
     }
@@ -829,6 +883,9 @@ private fun CollectionScreenBody(
     }
     if (col == null) return
 
+    var showExport by remember(col.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+
     LazyColumn(
         contentPadding = PaddingValues(top = 12.dp, bottom = bottomPadding),
         verticalArrangement = Arrangement.spacedBy(6.dp),
@@ -867,7 +924,7 @@ private fun CollectionScreenBody(
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Button(
-                            onClick = { vm.player.playTracks(col.tracks, 0) },
+                            onClick = { vm.playTracksAndOpenNowPlaying(col.tracks, 0) },
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = YtmTokens.Text),
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
@@ -877,13 +934,20 @@ private fun CollectionScreenBody(
                         OutlinedButton(
                             onClick = {
                                 if (col.tracks.isNotEmpty()) {
-                                    vm.player.playTracks(col.tracks.shuffled(), 0)
+                                    vm.playTracksAndOpenNowPlaying(col.tracks.shuffled(), 0)
                                 }
                             },
                         ) {
                             Icon(Icons.Rounded.Shuffle, null, tint = YtmTokens.Text, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(4.dp))
                             Text("Shuffle", color = YtmTokens.Text)
+                        }
+                        if (!col.isAlbum) {
+                            OutlinedButton(onClick = { showExport = true }) {
+                                Icon(Icons.Rounded.Share, null, tint = YtmTokens.Text, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Export", color = YtmTokens.Text)
+                            }
                         }
                     }
                 }
@@ -897,11 +961,27 @@ private fun CollectionScreenBody(
                 isPlayingThis = playback.currentTrack?.id == track.id,
                 accent = accent,
                 indexNumber = if (col.isAlbum) idx + 1 else null,
-                onClick = { vm.player.playTracks(col.tracks, idx) },
+                onClick = { vm.playTracksAndOpenNowPlaying(col.tracks, idx) },
                 onMoreClick = { vm.openTrackMenu(track) },
                 modifier = Modifier.padding(horizontal = 12.dp),
             )
         }
+    }
+
+    if (showExport) {
+        YtmExportDialog(
+            title = col.title,
+            onSelect = { csv ->
+                showExport = false
+                vm.exportCollection(col.id, csv) { result ->
+                    result.fold(
+                        onSuccess = { export -> sharePlaylistExport(context, export) },
+                        onFailure = { vm.showToast("Couldn't export this playlist") },
+                    )
+                }
+            },
+            onDismiss = { showExport = false },
+        )
     }
 }
 
@@ -956,7 +1036,7 @@ private fun ArtistScreenBody(
                     if (artist.topSongs.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Button(
-                            onClick = { vm.player.playTracks(artist.topSongs, 0) },
+                            onClick = { vm.playTracksAndOpenNowPlaying(artist.topSongs, 0) },
                             colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = YtmTokens.Text),
                         ) {
                             Icon(Icons.Rounded.PlayArrow, null, modifier = Modifier.size(18.dp))
@@ -981,7 +1061,7 @@ private fun ArtistScreenBody(
                     track = track,
                     isPlayingThis = playback.currentTrack?.id == track.id,
                     accent = accent,
-                    onClick = { vm.player.playTracks(artist.topSongs, idx) },
+                    onClick = { vm.playTracksAndOpenNowPlaying(artist.topSongs, idx) },
                     onMoreClick = { vm.openTrackMenu(track) },
                     modifier = Modifier.padding(horizontal = 12.dp),
                 )
@@ -994,8 +1074,8 @@ private fun ArtistScreenBody(
                 playback = playback,
                 accent = accent,
                 cardWidth = cardWidth,
-                onCardClick = vm::openCard,
-                onPlayTrack = { tracks, idx -> vm.player.playTracks(tracks, idx) },
+                onCardClick = { card -> vm.openCard(card, openNowPlaying = true) },
+                onPlayTrack = { tracks, idx -> vm.playTracksAndOpenNowPlaying(tracks, idx) },
                 onMoreTrack = vm::openTrackMenu,
             )
         }

@@ -78,6 +78,7 @@ import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOne
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
@@ -170,6 +171,8 @@ import com.ytmrs.android.ui.components.YtmVideoSurface
 import com.ytmrs.android.ui.components.formatDurationMs
 import com.ytmrs.android.ui.components.formatDurationSeconds
 import com.ytmrs.android.ui.components.formatVideoQualityLabel
+import com.ytmrs.android.ui.components.rememberUpNextListController
+import com.ytmrs.android.ui.components.sharePlaylistExport
 import com.ytmrs.android.ui.theme.YtmTokens
 import com.ytmrs.android.ui.theme.YtmTvTypography
 import com.ytmrs.android.voice.VOICE_LANGUAGE_PRESETS
@@ -2092,6 +2095,26 @@ private fun TvSearchBody(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     contentPadding = PaddingValues(bottom = 32.dp),
                 ) {
+                    // YouTube Music's own lead for the words typed (desktop #962).
+                    if (res.showingFor != null) {
+                        item(key = "search-showing-for") {
+                            Text(
+                                "Showing results for \"${res.showingFor}\"",
+                                color = YtmTokens.TextDim,
+                            )
+                        }
+                    } else if (res.didYouMean != null) {
+                        item(key = "search-did-you-mean") {
+                            TvActionPill("Did you mean: ${res.didYouMean}", null, accent, memoryKey = "search-did-you-mean") {
+                                vm.submitSearch(res.didYouMean!!)
+                            }
+                        }
+                    }
+                    if (res.top != null) {
+                        item(key = "search-top") {
+                            TvCardRowSection("Top result", listOf(res.top!!), accent) { vm.openCard(it) }
+                        }
+                    }
                     if (res.songs.isNotEmpty()) {
                         item(key = "search-songs-header") {
                             Text("Songs", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
@@ -2186,6 +2209,15 @@ private fun TvLibraryBody(
         if (lib.artists.isNotEmpty()) {
             item { TvCardRowSection("Artists", lib.artists, accent) { vm.openCard(it) } }
         }
+        if (lib.history.isEmpty()) {
+            item(key = "library-history-empty") {
+                Column {
+                    Text("Recent history", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
+                    Spacer(Modifier.height(6.dp))
+                    Text("Nothing here yet", color = YtmTokens.TextDim)
+                }
+            }
+        }
         if (lib.history.isNotEmpty()) {
             item(key = "library-history-header") {
                 Text("Recent history", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text)
@@ -2220,6 +2252,8 @@ private fun TvCollectionBody(
         return
     }
     val col = ui.collection ?: return
+    var showExport by remember(col.id) { mutableStateOf(false) }
+    val context = LocalContext.current
     val playAllFocus = remember { FocusRequester() }
     // Saveable so returning from Now Playing (which disposes this tree) does
     // not steal the remote back from where browsing resumed (see TvHomeBody).
@@ -2266,6 +2300,11 @@ private fun TvCollectionBody(
                                 vm.setNowPlayingOpen(true)
                             }
                         }
+                        if (!col.isAlbum) {
+                            TvActionPill("Export", Icons.Rounded.Share, accent, memoryKey = "collection:export") {
+                                showExport = true
+                            }
+                        }
                     }
                 }
             }
@@ -2284,6 +2323,23 @@ private fun TvCollectionBody(
                 onMore = { vm.openTrackMenu(track) },
             )
         }
+    }
+
+    if (showExport) {
+        TvExportDialog(
+            title = col.title,
+            accent = accent,
+            onSelect = { csv ->
+                showExport = false
+                vm.exportCollection(col.id, csv) { result ->
+                    result.fold(
+                        onSuccess = { export -> sharePlaylistExport(context, export) },
+                        onFailure = { vm.showToast("Couldn't export this playlist") },
+                    )
+                }
+            },
+            onDismiss = { showExport = false },
+        )
     }
 }
 
@@ -3039,7 +3095,18 @@ private fun TvNowPlayingScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                     } else {
+                        // Opens on the playing song and follows it as playback
+                        // advances. No hand-scroll pause or jump pill here: the
+                        // remote navigates by focus, which the follow state
+                        // deliberately does not treat as browsing away.
+                        val upNext = rememberUpNextListController(
+                            currentIndex = playback.currentIndex,
+                            currentTrackId = playback.currentTrack?.id,
+                            queueSize = playback.queue.size,
+                            visible = true,
+                        )
                         LazyColumn(
+                            state = upNext.listState,
                             contentPadding = PaddingValues(14.dp),
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
@@ -3239,6 +3306,33 @@ private fun TvNowPlayingScreen(
             onSelect = vm.player::setVideoQuality,
             onDismiss = { showQualityDialog = false },
         )
+    }
+}
+
+@Composable
+private fun TvExportDialog(
+    title: String,
+    accent: Color,
+    onSelect: (csv: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(420.dp)
+                .clip(YtmTokens.PanelShape)
+                .background(Color(0xF5151219))
+                .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PanelShape)
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Text("Export playlist", style = MaterialTheme.typography.titleMedium, color = YtmTokens.Text, fontWeight = FontWeight.Bold)
+            Text(title, style = MaterialTheme.typography.bodySmall, color = YtmTokens.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Spacer(Modifier.height(4.dp))
+            TvSimpleRow("Export as CSV", accent) { onSelect(true) }
+            TvSimpleRow("Export as JSON", accent) { onSelect(false) }
+            TvSimpleRow("Cancel", accent, onDismiss)
+        }
     }
 }
 

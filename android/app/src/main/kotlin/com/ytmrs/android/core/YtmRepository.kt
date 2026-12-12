@@ -15,14 +15,17 @@ import uniffi.ytm_android_ffi.FfiHomeFeed
 import uniffi.ytm_android_ffi.FfiLibrary
 import uniffi.ytm_android_ffi.FfiLyricsResult
 import uniffi.ytm_android_ffi.FfiMusicVideo
+import uniffi.ytm_android_ffi.FfiPlaylistExport
 import uniffi.ytm_android_ffi.FfiRecognizedSong
 import uniffi.ytm_android_ffi.FfiResolvedStream
 import uniffi.ytm_android_ffi.FfiResolvedVideoStream
 import uniffi.ytm_android_ffi.FfiSearchResults
 import uniffi.ytm_android_ffi.FfiSearchSuggestions
 import uniffi.ytm_android_ffi.FfiShelf
+import uniffi.ytm_android_ffi.FfiSongRating
 import uniffi.ytm_android_ffi.FfiTrack
 import uniffi.ytm_android_ffi.corePing
+import uniffi.ytm_android_ffi.exportPlaylist
 import uniffi.ytm_android_ffi.fetchArtist
 import uniffi.ytm_android_ffi.fetchCollection
 import uniffi.ytm_android_ffi.fetchExplore
@@ -32,6 +35,7 @@ import uniffi.ytm_android_ffi.fetchLibrary
 import uniffi.ytm_android_ffi.fetchLyrics
 import uniffi.ytm_android_ffi.fetchMood
 import uniffi.ytm_android_ffi.fetchRadio
+import uniffi.ytm_android_ffi.fetchSongRating
 import uniffi.ytm_android_ffi.getAccountInfo
 import uniffi.ytm_android_ffi.initCore
 import uniffi.ytm_android_ffi.processCoverArt
@@ -131,6 +135,12 @@ class YtmRepository private constructor(context: Context) {
 
     suspend fun rateTrack(videoId: String, liked: Boolean): Result<Unit> =
         ioRun { uniffi.ytm_android_ffi.rateTrack(videoId, liked) }
+
+    suspend fun fetchSongRating(videoId: String): Result<FfiSongRating?> =
+        ioRun { uniffi.ytm_android_ffi.fetchSongRating(videoId) }
+
+    suspend fun exportPlaylist(id: String, csv: Boolean): Result<FfiPlaylistExport> =
+        ioRun { uniffi.ytm_android_ffi.exportPlaylist(id, csv) }
 
     private suspend inline fun <T> ioRun(crossinline block: () -> T): Result<T> =
         withContext(Dispatchers.IO) { runCatching(block) }

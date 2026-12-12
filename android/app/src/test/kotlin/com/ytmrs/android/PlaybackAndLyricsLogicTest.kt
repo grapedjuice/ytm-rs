@@ -21,6 +21,9 @@ import com.ytmrs.android.ui.SearchSuggestionItem
 import com.ytmrs.android.ui.components.computeContainedVideoSize
 import com.ytmrs.android.ui.components.computeLyricScrollOffset
 import com.ytmrs.android.ui.components.findActiveLineIndex
+import com.ytmrs.android.ui.components.isUpNextIndexVisible
+import com.ytmrs.android.ui.components.upNextInitialIndex
+import com.ytmrs.android.ui.components.upNextShouldAnimateScroll
 import com.ytmrs.android.ui.components.sanitizeVideoAspectRatio
 import com.ytmrs.android.ui.components.shouldStackFullscreenTopHud
 import com.ytmrs.android.ui.mergeSearchSuggestions
@@ -80,6 +83,43 @@ class PlaybackAndLyricsLogicTest {
         assertEquals(-300, computeLyricScrollOffset(1_000))
         assertEquals(0, computeLyricScrollOffset(0))
         assertEquals(0, computeLyricScrollOffset(-100))
+    }
+
+    @Test
+    fun upNextInitialIndex_startsUpNextOnThePlayingSongWithinBounds() {
+        // Opening Up Next lands on the playing song, wherever it sits.
+        assertEquals(0, upNextInitialIndex(currentIndex = 0, queueSize = 10))
+        assertEquals(7, upNextInitialIndex(currentIndex = 7, queueSize = 10))
+        assertEquals(9, upNextInitialIndex(currentIndex = 9, queueSize = 10))
+        // No song playing (or an empty queue) starts at the top.
+        assertEquals(0, upNextInitialIndex(currentIndex = -1, queueSize = 10))
+        assertEquals(0, upNextInitialIndex(currentIndex = 3, queueSize = 0))
+        // A stale index past a shrunk queue clamps to the last song.
+        assertEquals(2, upNextInitialIndex(currentIndex = 99, queueSize = 3))
+    }
+
+    @Test
+    fun isUpNextIndexVisible_reportsWhetherThePlayingSongIsOnScreen() {
+        val visible = listOf(4, 5, 6)
+        assertTrue(isUpNextIndexVisible(visible, currentIndex = 4))
+        assertTrue(isUpNextIndexVisible(visible, currentIndex = 6))
+        assertFalse(isUpNextIndexVisible(visible, currentIndex = 3))
+        assertFalse(isUpNextIndexVisible(visible, currentIndex = 7))
+        assertFalse(isUpNextIndexVisible(visible, currentIndex = -1))
+        assertFalse(isUpNextIndexVisible(emptyList(), currentIndex = 0))
+    }
+
+    @Test
+    fun upNextShouldAnimateScroll_onlyAnimatesShortFollowingSteps() {
+        // Advancing one song while the list is open is a short hop: animate it.
+        assertTrue(upNextShouldAnimateScroll(currentIndex = 6, firstVisibleIndex = 5, visibleItemCount = 10))
+        assertTrue(upNextShouldAnimateScroll(currentIndex = 15, firstVisibleIndex = 5, visibleItemCount = 10))
+        // Long jumps (opening the list, tapping "Jump to current") land instantly.
+        assertFalse(upNextShouldAnimateScroll(currentIndex = 16, firstVisibleIndex = 5, visibleItemCount = 10))
+        assertFalse(upNextShouldAnimateScroll(currentIndex = 0, firstVisibleIndex = 20, visibleItemCount = 10))
+        // Unknown viewport or no playing song: never animate.
+        assertFalse(upNextShouldAnimateScroll(currentIndex = 6, firstVisibleIndex = 5, visibleItemCount = 0))
+        assertFalse(upNextShouldAnimateScroll(currentIndex = -1, firstVisibleIndex = 0, visibleItemCount = 10))
     }
 
     @Test

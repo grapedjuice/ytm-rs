@@ -1,25 +1,37 @@
 package com.ytmrs.android.ui.components
 
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.widget.Toast
 import android.content.ContextWrapper
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.WindowManager
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -41,8 +53,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,8 +73,12 @@ import androidx.compose.material.icons.rounded.FavoriteBorder
 import androidx.compose.material.icons.rounded.Forward10
 import androidx.compose.material.icons.rounded.Fullscreen
 import androidx.compose.material.icons.rounded.FullscreenExit
+import androidx.compose.material.icons.rounded.Explore
 import androidx.compose.material.icons.rounded.GraphicEq
 import androidx.compose.material.icons.rounded.Headphones
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
@@ -92,7 +110,12 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -102,18 +125,24 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -130,6 +159,7 @@ import com.ytmrs.android.R
 import com.ytmrs.android.media.MediaSourceMode
 import com.ytmrs.android.media.PlaybackState
 import com.ytmrs.android.media.RepeatMode
+import com.ytmrs.android.ui.AppRoute
 import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.RecognizeState
 import com.ytmrs.android.ui.isCurrentSong
@@ -138,6 +168,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiChip
+import uniffi.ytm_android_ffi.FfiPlaylistExport
 import uniffi.ytm_android_ffi.FfiTrack
 import kotlin.math.abs
 import kotlin.math.sin
@@ -154,6 +185,172 @@ fun formatDurationMs(ms: Long): String {
     val m = totalSec / 60
     val s = totalSec % 60
     return "%d:%02d".format(m, s)
+}
+
+/** App launcher logo (same treatment as the TV rail icon) for phone/tablet chrome. */
+@Composable
+fun YtmAppLogo(size: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(RoundedCornerShape(size / 4f))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.mipmap.ic_launcher_foreground),
+            contentDescription = "Music",
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/** Logo + "Music" brand shown in place of the old plain "YT Music" header text. */
+@Composable
+fun YtmAppBrandRow(modifier: Modifier = Modifier) {
+    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
+        YtmAppLogo(size = 32.dp)
+        Spacer(modifier = Modifier.width(10.dp))
+        Text(
+            text = "Music",
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * Thin seekable timeline for the sticky (mini/floating) now-playing bar.
+ * Consumes its own tap/drag so seeking never expands the bar or skips tracks.
+ */
+@Composable
+fun YtmSeekTimelineStrip(
+    positionMsFlow: kotlinx.coroutines.flow.StateFlow<Long>,
+    durationMs: Long,
+    accent: Color,
+    onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
+    val dur = durationMs.coerceAtLeast(1L)
+    val progress = (positionMs.toFloat() / dur.toFloat()).coerceIn(0f, 1f)
+    var widthPx by remember { mutableFloatStateOf(1f) }
+    fun seekAt(x: Float) {
+        if (widthPx > 0f) onSeek(((x / widthPx).coerceIn(0f, 1f) * dur).toLong())
+    }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(16.dp)
+            .onSizeChanged { widthPx = it.width.toFloat() }
+            .pointerInput(durationMs) {
+                detectTapGestures { offset -> seekAt(offset.x) }
+            }
+            .pointerInput(durationMs) {
+                detectHorizontalDragGestures { change, _ ->
+                    change.consume()
+                    seekAt(change.position.x)
+                }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Color.White.copy(alpha = 0.14f)),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .height(3.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(accent),
+        )
+        Box(
+            modifier = Modifier
+                .fillMaxWidth(progress)
+                .padding(end = 0.dp),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+        }
+    }
+}
+
+/** Side-menu body used as the bring-up drawer inside full-screen Now Playing (non-TV). */
+@Composable
+fun YtmSideMenuContent(
+    current: AppRoute,
+    accent: Color,
+    accountLabel: String,
+    onNavigate: (AppRoute) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val items = listOf(
+        Triple(AppRoute.Home, "Home", Icons.Rounded.Home),
+        Triple(AppRoute.Explore, "Explore", Icons.Rounded.Explore),
+        Triple(AppRoute.Library, "Library", Icons.Rounded.LibraryMusic),
+        Triple(AppRoute.Search, "Search", Icons.Rounded.Search),
+        Triple(AppRoute.Settings, accountLabel, Icons.Rounded.Settings),
+    )
+    Column(
+        modifier = modifier
+            .width(248.dp)
+            .fillMaxSize()
+            .background(Color(0xFF17131F))
+            .padding(horizontal = 12.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        YtmAppBrandRow(modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp))
+        Spacer(modifier = Modifier.height(8.dp))
+        items.forEach { (route, label, icon) ->
+            val selected = current == route
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(52.dp)
+                    .clip(YtmTokens.CardShape)
+                    .background(if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent)
+                    .clickable { onNavigate(route) }
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (selected) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .height(22.dp)
+                            .clip(CircleShape)
+                            .background(accent),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) YtmTokens.Text else YtmTokens.TextDim,
+                    modifier = Modifier.size(22.dp),
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.titleMedium.copy(
+                        color = if (selected) YtmTokens.Text else YtmTokens.TextDim,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1280,6 +1477,10 @@ fun ScopedKaraokeLyricsView(
         }
     }
     val rawPositionMs by positionFlow.collectAsStateWithLifecycle(initialValue = 0L)
+    // The lyrics are on screen: don't wait out the rapid-skip settle delay (#954).
+    LaunchedEffect(playback.currentTrack?.id) {
+        vm.player.ensureLyricsNow()
+    }
     KaraokeLyricsView(
         lyrics = playback.lyrics,
         loading = playback.lyricsLoading,
@@ -1289,6 +1490,321 @@ fun ScopedKaraokeLyricsView(
         onSeekMs = vm.player::seekTo,
         modifier = modifier,
     )
+}
+
+/**
+ * Follow state for the Up Next lists (Phone pager, TV panel, Car panel).
+ *
+ * The list opens on the playing song instead of the top of the queue, and the
+ * playing song stays in view as playback advances. A hand scroll through the
+ * queue (touch or wheel) stops the following until [jumpToCurrent] is tapped, so
+ * browsing or removing songs is not yanked away on the next track change;
+ * re-entering Up Next resumes it. This mirrors the desktop queue, which
+ * re-centers on the current song whenever it changes.
+ */
+class UpNextListController internal constructor(
+    val listState: LazyListState,
+) {
+    /** Whether the list still follows the playing song (see the class note). */
+    var followingCurrent by mutableStateOf(true)
+        private set
+
+    /** The playing index [currentVisible] is reported for; set by the remember hook. */
+    internal var trackedCurrentIndex by mutableIntStateOf(-1)
+
+    internal var hasPositioned by mutableStateOf(false)
+        private set
+
+    internal var jumpRequest by mutableIntStateOf(0)
+        private set
+
+    /** Whether the playing song is on screen right now. */
+    val currentVisible: Boolean by derivedStateOf {
+        isUpNextIndexVisible(
+            visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index },
+            currentIndex = trackedCurrentIndex,
+        )
+    }
+
+    /**
+     * Attach to the list with `Modifier.nestedScroll(...)`: any hand scroll marks
+     * the queue as being browsed, so the following stops (see [followingCurrent]).
+     * The TV list does not attach it — D-pad navigation should keep following.
+     */
+    val userScrollConnection = object : NestedScrollConnection {
+        override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+            if (source == NestedScrollSource.UserInput && available.y != 0f) {
+                followingCurrent = false
+            }
+            return Offset.Zero
+        }
+    }
+
+    /** Resume following and scroll back to the playing song. */
+    fun jumpToCurrent() {
+        followingCurrent = true
+        jumpRequest++
+    }
+
+    internal fun onUserDragStart() {
+        followingCurrent = false
+    }
+
+    internal fun resetFollowing() {
+        followingCurrent = true
+        hasPositioned = false
+    }
+
+    internal fun markPositioned() {
+        hasPositioned = true
+    }
+}
+
+/**
+ * Owns the [LazyListState] for an Up Next list and keeps it on the playing song
+ * (see [UpNextListController]). `visible` is whether Up Next is the page or
+ * panel on screen: becoming visible re-centers on the playing song, so a list
+ * composed off-screen (the Phone pager pre-composes its pages) still lands on
+ * the song playing when the listener actually gets there.
+ */
+@Composable
+fun rememberUpNextListController(
+    currentIndex: Int,
+    currentTrackId: String?,
+    queueSize: Int,
+    visible: Boolean,
+): UpNextListController {
+    // Start on the playing song rather than the top of the queue, so the first
+    // frame is already in place; the effect below corrects for anything that
+    // moved while this list was composed off-screen.
+    val listState = rememberLazyListState(
+        initialFirstVisibleItemIndex = upNextInitialIndex(currentIndex, queueSize),
+    )
+    val controller = remember(listState) { UpNextListController(listState) }
+    SideEffect { controller.trackedCurrentIndex = currentIndex }
+
+    // Re-entering Up Next re-centers on the playing song and resumes following,
+    // even if the list was scrolled away from it last time.
+    LaunchedEffect(visible) {
+        if (visible) controller.resetFollowing()
+    }
+
+    // A hand drag through the queue stops the following. Programmatic scrolls
+    // and TV D-pad focus scrolling emit no drag interaction, so the TV list
+    // keeps following the playing song.
+    LaunchedEffect(listState.interactionSource) {
+        listState.interactionSource.interactions.collect { interaction ->
+            if (interaction is DragInteraction.Start) controller.onUserDragStart()
+        }
+    }
+
+    LaunchedEffect(
+        visible,
+        currentIndex,
+        currentTrackId,
+        queueSize,
+        controller.followingCurrent,
+        controller.hasPositioned,
+        controller.jumpRequest,
+    ) {
+        if (!visible || !controller.followingCurrent) return@LaunchedEffect
+        if (currentIndex !in 0 until queueSize) return@LaunchedEffect
+        val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+        if (controller.hasPositioned && isUpNextIndexVisible(visibleIndices, currentIndex)) {
+            return@LaunchedEffect
+        }
+        // First placement and long jumps land instantly; following playback to
+        // the next song animates the short hop instead of jumping rows.
+        val animate = controller.hasPositioned && upNextShouldAnimateScroll(
+            currentIndex = currentIndex,
+            firstVisibleIndex = listState.firstVisibleItemIndex,
+            visibleItemCount = visibleIndices.size,
+        )
+        if (animate) {
+            listState.animateScrollToItem(currentIndex)
+        } else {
+            listState.scrollToItem(currentIndex)
+        }
+        // A jump to an item that was not laid out yet is estimated from the
+        // measured items and can land a few rows short of it, and repeating
+        // scrollToItem only repeats the same estimate. Instead correct with
+        // an exact pixel scroll: the laid-out target's offset says precisely
+        // how far it is from the top of the viewport (bounded loops: near
+        // the end of the queue the target can never become first, as the
+        // scroll position clamps at the last screenful).
+        for (attempt in 0 until 4) {
+            if (listState.firstVisibleItemIndex == currentIndex) break
+            val infos = listState.layoutInfo.visibleItemsInfo
+            val firstInfo = infos.firstOrNull() ?: break
+            val topOffset = firstInfo.offset + listState.firstVisibleItemScrollOffset
+            val targetInfo = infos.firstOrNull { it.index == currentIndex }
+            val deltaPx = if (targetInfo != null) {
+                targetInfo.offset - topOffset
+            } else {
+                // Overshot (target above the viewport) or not laid out yet:
+                // estimate from the laid-out items' average step.
+                val lastInfo = infos.last()
+                val step = if (infos.size > 1 && lastInfo.index > firstInfo.index) {
+                    (lastInfo.offset - firstInfo.offset) / (lastInfo.index - firstInfo.index)
+                } else {
+                    lastInfo.size
+                }
+                (currentIndex - firstInfo.index) * step - listState.firstVisibleItemScrollOffset
+            }
+            if (deltaPx == 0) break
+            val consumed = if (animate) {
+                listState.animateScrollBy(deltaPx.toFloat())
+            } else {
+                listState.scrollBy(deltaPx.toFloat())
+            }
+            if (kotlin.math.abs(consumed) < 1f) break
+        }
+        controller.markPositioned()
+    }
+    return controller
+}
+
+internal fun upNextInitialIndex(currentIndex: Int, queueSize: Int): Int =
+    if (queueSize <= 0) 0 else currentIndex.coerceIn(0, queueSize - 1)
+
+internal fun isUpNextIndexVisible(visibleIndices: List<Int>, currentIndex: Int): Boolean =
+    currentIndex >= 0 && visibleIndices.contains(currentIndex)
+
+internal fun upNextShouldAnimateScroll(
+    currentIndex: Int,
+    firstVisibleIndex: Int,
+    visibleItemCount: Int,
+): Boolean {
+    if (currentIndex < 0 || visibleItemCount <= 0) return false
+    return abs(currentIndex - firstVisibleIndex) <= visibleItemCount
+}
+
+/**
+ * "Jump to current" pill for a scrolled-away Up Next list (Phone and Car, where
+ * the listener browses by touch). Mirrors the lyrics "Sync lyrics" pill.
+ */
+@Composable
+fun UpNextJumpToCurrentButton(
+    visible: Boolean,
+    accent: Color,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(180)),
+        modifier = modifier,
+    ) {
+        Text(
+            text = "Jump to current",
+            style = MaterialTheme.typography.labelMedium.copy(
+                color = YtmTokens.Text,
+                fontWeight = FontWeight.SemiBold,
+            ),
+            modifier = Modifier
+                .clip(RoundedCornerShape(20.dp))
+                .background(YtmTokens.GlassPanel)
+                .border(1.dp, accent.copy(alpha = 0.6f), RoundedCornerShape(20.dp))
+                .clickable(onClick = onClick)
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
+}
+
+/**
+ * Hand a rendered playlist export (desktop #882) to the user's apps: the share sheet
+ * where one exists, the clipboard where it doesn't (e.g. a TV with no handler).
+ */
+fun sharePlaylistExport(context: Context, export: FfiPlaylistExport) {
+    val fileName = "${export.title}.${export.extension}"
+    val mime = if (export.extension == "csv") "text/csv" else "application/json"
+    val send = Intent(Intent.ACTION_SEND).apply {
+        type = mime
+        putExtra(Intent.EXTRA_SUBJECT, fileName)
+        putExtra(Intent.EXTRA_TEXT, export.contents)
+    }
+    // A TV may "resolve" ACTION_SEND only to its framework stub, which just says there
+    // is no app for this: that is no handler. The clipboard still hands the export over.
+    @Suppress("DEPRECATION")
+    val handlers = context.packageManager.queryIntentActivities(send, 0)
+        .filter { it.activityInfo.packageName != "com.android.tv.frameworkpackagestubs" }
+    val shared = handlers.isNotEmpty() && runCatching {
+        context.startActivity(Intent.createChooser(send, "Export playlist").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        })
+    }.isSuccess
+    if (!shared) {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        clipboard.setPrimaryClip(ClipData.newPlainText(fileName, export.contents))
+        Toast.makeText(context, "Export copied to clipboard", Toast.LENGTH_LONG).show()
+    }
+}
+
+/** Pick a playlist export's format (desktop #882): CSV for a spreadsheet, JSON for data. */
+@Composable
+fun YtmExportDialog(
+    title: String,
+    onSelect: (csv: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(YtmTokens.PanelShape)
+                .background(Color(0xF515121A))
+                .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PanelShape)
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "Export playlist",
+                style = MaterialTheme.typography.titleMedium,
+                color = YtmTokens.Text,
+                fontWeight = FontWeight.Bold,
+            )
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodySmall,
+                color = YtmTokens.TextDim,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(4.dp))
+            for ((label, csv) in listOf("Export as CSV" to true, "Export as JSON" to false)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(YtmTokens.CardShape)
+                        .background(Color.White.copy(alpha = 0.05f))
+                        .clickable { onSelect(csv) }
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = YtmTokens.Text,
+                    )
+                }
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(YtmTokens.CardShape)
+                    .clickable { onDismiss() }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "Cancel",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = YtmTokens.TextDim,
+                )
+            }
+        }
+    }
 }
 
 /** TV karaoke clock granularity: 50ms keeps the highlight smooth without a 30fps tree. */

@@ -11,6 +11,7 @@ pub mod locale;
 pub mod lyrics;
 pub mod lyrics_cache;
 pub mod model;
+pub mod playlist_export;
 pub mod proxy;
 pub mod recognize;
 pub mod vault;
@@ -82,6 +83,10 @@ pub struct ExploreFeed {
 
 #[derive(Clone, Debug)]
 pub struct SearchAll {
+    /// YouTube Music's own Top result for the search, when it answered with one.
+    pub top: Option<model::Card>,
+    /// The spelling the search's own answer went by, or offers.
+    pub spelling: Option<ytm::Spelling>,
     pub songs: Vec<model::Track>,
     pub videos: Vec<model::Track>,
     pub albums: Vec<model::Card>,
@@ -235,7 +240,8 @@ impl CoreEngine {
 
     pub async fn search(&self, query: &str) -> anyhow::Result<SearchAll> {
         let auth = self.signed_in();
-        let (songs, videos, albums, artists, playlists, community) = tokio::join!(
+        let (lead, songs, videos, albums, artists, playlists, community) = tokio::join!(
+            ytm::search_lead(&self.api, query, auth),
             ytm::search_songs(&self.api, query, auth),
             ytm::search_videos(&self.api, query, auth),
             ytm::search_cards(&self.api, query, ytm::Filter::Albums, auth),
@@ -243,13 +249,29 @@ impl CoreEngine {
             ytm::search_cards(&self.api, query, ytm::Filter::Playlists, auth),
             ytm::search_cards(&self.api, query, ytm::Filter::Community, auth),
         );
+        // The search's own answer didn't load: the page is what the searches of each
+        // kind found, as it was before the answer led it.
+        let lead = lead.inspect_err(|e| log::warn!("the search's own answer didn't load: {e:#}")).unwrap_or_default();
+        let top = lead.top;
+        let spelling = lead.spelling;
+        // A shelf is what the search's own answer ranked of its kind. Where the answer
+        // ranked none, the shelf is that kind's own search.
+        let albums = if lead.albums.is_empty() { albums.unwrap_or_default() } else { lead.albums };
+        let artists = if lead.artists.is_empty() { artists.unwrap_or_default() } else { lead.artists };
+        let (playlists, community) = if lead.playlists.is_empty() {
+            (playlists.unwrap_or_default(), community.unwrap_or_default())
+        } else {
+            (lead.playlists, Vec::new())
+        };
         Ok(SearchAll {
+            top,
+            spelling,
             songs: songs?,
             videos: videos.unwrap_or_default(),
-            albums: albums.unwrap_or_default(),
-            artists: artists.unwrap_or_default(),
-            playlists: playlists.unwrap_or_default(),
-            community: community.unwrap_or_default(),
+            albums,
+            artists,
+            playlists,
+            community,
         })
     }
 
@@ -623,6 +645,30 @@ impl CoreEngine {
 
     pub async fn rate_track(&self, video_id: &str, liked: bool) -> anyhow::Result<()> {
         ytm::set_like(&self.api, video_id, liked).await
+    }
+
+    /// The signed-in account's current rating of a song (`None`: signed out, or the
+    /// answer carried none). Lets a resumed song show its heart state from its fetched
+    /// rating, as desktop #939 does, instead of always starting unliked.
+    pub async fn song_rating(&self, video_id: &str) -> anyhow::Result<Option<ytm::SongRating>> {
+        if !self.signed_in() {
+            return Ok(None);
+        }
+        ytm::song_rating(&self.api, video_id).await
+    }
+
+    /// A playlist's track list rendered in the given format, whole and in order.
+    /// Returns the playlist's title and the rendered contents.
+    pub async fn export_playlist(&self, id: &str, format: playlist_export::Format) -> anyhow::Result<(String, String)> {
+        let auth = self.signed_in();
+        let epoch = self.api.epoch();
+        let playlist = playlist_export::fetch(&self.api, id, auth, epoch).await?;
+        let title = playlist.title.clone();
+        let contents = match format {
+            playlist_export::Format::Csv => String::from_utf8_lossy(&playlist_export::render_csv(&playlist)?).into_owned(),
+            playlist_export::Format::Json => playlist_export::render_json(&playlist)?,
+        };
+        Ok((title, contents))
     }
 }
 

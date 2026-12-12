@@ -5,6 +5,8 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,6 +25,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -43,6 +46,7 @@ import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.Person
@@ -57,8 +61,6 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -72,7 +74,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -89,17 +93,23 @@ import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.UiState
 import com.ytmrs.android.ui.components.KaraokeLyricsView
 import com.ytmrs.android.ui.components.KeepScreenOnEffect
+import com.ytmrs.android.ui.components.YtmAppBrandRow
+import com.ytmrs.android.ui.components.YtmSeekTimelineStrip
+import com.ytmrs.android.ui.components.YtmSideMenuContent
 import com.ytmrs.android.ui.components.ScopedKaraokeLyricsView
+import com.ytmrs.android.ui.components.UpNextJumpToCurrentButton
 import com.ytmrs.android.ui.components.YtmSourceTogglePill
 import com.ytmrs.android.ui.components.YtmTrackActionSheet
 import com.ytmrs.android.ui.components.YtmVideoQualityDialog
 import com.ytmrs.android.ui.components.YtmVideoSurface
 import com.ytmrs.android.ui.components.formatDurationMs
 import com.ytmrs.android.ui.components.formatVideoQualityLabel
+import com.ytmrs.android.ui.components.rememberUpNextListController
 import com.ytmrs.android.ui.screens.SharedRouteContent
 import com.ytmrs.android.ui.theme.YtmTokens
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 /**
  * Android Phone portrait UI:
@@ -142,21 +152,25 @@ fun PhoneApp(
                         }
                         Spacer(modifier = Modifier.width(4.dp))
                     }
-                    Text(
-                        text = when (val r = ui.currentRoute) {
-                            AppRoute.Home -> "YT Music"
-                            AppRoute.Explore -> "Explore"
-                            is AppRoute.Mood -> r.title
-                            AppRoute.Search -> "Search"
-                            AppRoute.Library -> "Library"
-                            is AppRoute.Collection -> r.title
-                            is AppRoute.Artist -> r.name
-                            AppRoute.Settings -> "Settings"
-                        },
-                        style = MaterialTheme.typography.titleLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (ui.currentRoute == AppRoute.Home) {
+                        YtmAppBrandRow()
+                    } else {
+                        Text(
+                            text = when (val r = ui.currentRoute) {
+                                AppRoute.Home -> "Music"
+                                AppRoute.Explore -> "Explore"
+                                is AppRoute.Mood -> r.title
+                                AppRoute.Search -> "Search"
+                                AppRoute.Library -> "Library"
+                                is AppRoute.Collection -> r.title
+                                is AppRoute.Artist -> r.name
+                                AppRoute.Settings -> "Settings"
+                            },
+                            style = MaterialTheme.typography.titleLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -219,8 +233,9 @@ fun PhoneApp(
             )
         }
 
-        // Bottom Chrome: Floating Mini Player + Glass Bottom Navigation
-        Column(
+        // Bottom Chrome: Floating Mini Player + Glass Bottom Navigation.
+        // Hidden while the full-screen player is open (its sticky bar replaces it).
+        if (!ui.nowPlayingOpen) Column(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
@@ -238,6 +253,7 @@ fun PhoneApp(
                     onNext = vm.player::skipNext,
                     onPrev = vm.player::skipPrevious,
                     onLike = vm.player::toggleCurrentLike,
+                    onSeek = vm.player::seekTo,
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                 )
             }
@@ -246,6 +262,25 @@ fun PhoneApp(
                 current = ui.currentRoute,
                 accent = accent,
                 onNavigate = vm::navigateTop,
+            )
+        }
+
+        // Gesture blocker: while Now Playing is open, no swipe may reach (and scroll)
+        // the main section underneath the sheet.
+        if (ui.nowPlayingOpen) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectVerticalDragGestures { change, _ -> change.consume() }
+                    }
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures { change, _ -> change.consume() }
+                    }
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) {},
             )
         }
 
@@ -272,7 +307,7 @@ fun PhoneApp(
                 track = menuTrack,
                 accent = accent,
                 onDismiss = vm::dismissTrackMenu,
-                onPlayNow = { vm.player.playTracks(listOf(menuTrack), 0) },
+                onPlayNow = { vm.playTracksAndOpenNowPlaying(listOf(menuTrack), 0) },
                 onPlayNext = { vm.player.playNext(menuTrack) },
                 onAddToQueue = { vm.player.addToQueue(menuTrack) },
                 onStartRadio = { vm.startRadio(menuTrack) },
@@ -349,6 +384,7 @@ private fun PhoneMiniPlayer(
     onNext: () -> Unit,
     onPrev: () -> Unit,
     onLike: () -> Unit,
+    onSeek: (Long) -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     var dragY by remember { mutableFloatStateOf(0f) }
@@ -428,35 +464,11 @@ private fun PhoneMiniPlayer(
                 )
             }
         }
-        PhoneMiniProgressLine(
+        YtmSeekTimelineStrip(
             positionMsFlow = positionMsFlow,
             durationMs = playback.durationMs,
             accent = accent,
-        )
-    }
-}
-
-@Composable
-private fun PhoneMiniProgressLine(
-    positionMsFlow: StateFlow<Long>,
-    durationMs: Long,
-    accent: Color,
-) {
-    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
-    val progress = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else 0f
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(2.5.dp)
-            .background(Color.White.copy(alpha = 0.12f)),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth(progress)
-                .fillMaxHeight()
-                .background(accent),
+            onSeek = onSeek,
         )
     }
 }
@@ -473,15 +485,44 @@ private fun PhoneNowPlayingSheet(
     val track = playback.currentTrack ?: return
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 3 })
     val coroutineScope = rememberCoroutineScope()
-    var dragDown by remember { mutableFloatStateOf(0f) }
+    var dragTotal by remember { mutableFloatStateOf(0f) }
+    val sheetOffset = remember { Animatable(0f) }
+    var sideMenuOpen by remember { mutableStateOf(false) }
     var showQualityDialog by remember { mutableStateOf(false) }
 
     KeepScreenOnEffect(enabled = playback.isShowingVideo)
 
+    Box(modifier = Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(YtmTokens.Bg.copy(alpha = 0.90f))
+            .background(Color(0xFF14101B))
+            .offset { IntOffset(0, sheetOffset.value.roundToInt()) }
+            .pointerInput(Unit) {
+                val threshold = 140.dp.toPx()
+                detectVerticalDragGestures(
+                    onDragStart = { dragTotal = 0f },
+                    onVerticalDrag = { change, amount ->
+                        dragTotal += amount
+                        if (dragTotal > 0f) {
+                            change.consume()
+                            coroutineScope.launch { sheetOffset.snapTo(dragTotal) }
+                        }
+                    },
+                    onDragEnd = {
+                        if (dragTotal > threshold) {
+                            onDismiss()
+                        } else {
+                            dragTotal = 0f
+                            coroutineScope.launch { sheetOffset.animateTo(0f, spring()) }
+                        }
+                    },
+                    onDragCancel = {
+                        dragTotal = 0f
+                        coroutineScope.launch { sheetOffset.animateTo(0f, spring()) }
+                    },
+                )
+            }
             .statusBarsPadding()
             .navigationBarsPadding(),
     ) {
@@ -489,19 +530,17 @@ private fun PhoneNowPlayingSheet(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .pointerInput(Unit) {
-                    detectVerticalDragGestures(
-                        onDragStart = { dragDown = 0f },
-                        onVerticalDrag = { _, amount -> dragDown += amount },
-                        onDragEnd = { if (dragDown > 80f) onDismiss() },
-                    )
-                }
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            IconButton(onClick = onDismiss) {
-                Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close", tint = YtmTokens.Text, modifier = Modifier.size(28.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { sideMenuOpen = true }) {
+                    Icon(Icons.Rounded.Menu, contentDescription = "Menu", tint = YtmTokens.Text, modifier = Modifier.size(26.dp))
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Rounded.KeyboardArrowDown, contentDescription = "Close", tint = YtmTokens.Text, modifier = Modifier.size(28.dp))
+                }
             }
 
             Row(
@@ -631,50 +670,6 @@ private fun PhoneNowPlayingSheet(
                                 }
                             }
 
-                            Spacer(modifier = Modifier.height(10.dp))
-                            PhoneNowPlayingSeekBar(
-                                positionMsFlow = vm.positionMs,
-                                durationMs = playback.durationMs,
-                                accent = accent,
-                                onSeek = vm.player::seekTo,
-                            )
-
-                            Spacer(modifier = Modifier.height(12.dp))
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 14.dp),
-                                horizontalArrangement = Arrangement.SpaceEvenly,
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                IconButton(onClick = vm.player::toggleShuffle) {
-                                    Icon(Icons.Rounded.Shuffle, null, tint = if (playback.shuffle) accent else YtmTokens.TextDim)
-                                }
-                                IconButton(onClick = vm.player::skipPrevious, modifier = Modifier.size(52.dp)) {
-                                    Icon(Icons.Rounded.SkipPrevious, null, tint = YtmTokens.Text, modifier = Modifier.size(34.dp))
-                                }
-                                IconButton(
-                                    onClick = vm.player::togglePlayPause,
-                                    modifier = Modifier
-                                        .size(66.dp)
-                                        .clip(CircleShape)
-                                        .background(YtmTokens.Text),
-                                ) {
-                                    Icon(
-                                        if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                        null,
-                                        tint = YtmTokens.Bg,
-                                        modifier = Modifier.size(36.dp),
-                                    )
-                                }
-                                IconButton(onClick = vm.player::skipNext, modifier = Modifier.size(52.dp)) {
-                                    Icon(Icons.Rounded.SkipNext, null, tint = YtmTokens.Text, modifier = Modifier.size(34.dp))
-                                }
-                                IconButton(onClick = vm.player::cycleRepeatMode) {
-                                    val icon = if (playback.repeatMode == RepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
-                                    Icon(icon, null, tint = if (playback.repeatMode != RepeatMode.Off) accent else YtmTokens.TextDim)
-                                }
-                            }
                         }
                     }
                 }
@@ -691,89 +686,126 @@ private fun PhoneNowPlayingSheet(
                             isTvMode = false,
                             modifier = Modifier.weight(1f),
                         )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            IconButton(onClick = vm.player::skipPrevious) {
-                                Icon(Icons.Rounded.SkipPrevious, null, tint = YtmTokens.Text, modifier = Modifier.size(30.dp))
-                            }
-                            IconButton(
-                                onClick = vm.player::togglePlayPause,
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(CircleShape)
-                                    .background(YtmTokens.Text),
-                            ) {
-                                Icon(
-                                    if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                                    null,
-                                    tint = YtmTokens.Bg,
-                                )
-                            }
-                            IconButton(onClick = vm.player::skipNext) {
-                                Icon(Icons.Rounded.SkipNext, null, tint = YtmTokens.Text, modifier = Modifier.size(30.dp))
-                            }
-                        }
                     }
                 }
                 else -> {
-                    LazyColumn(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(horizontal = 16.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        itemsIndexed(playback.queue) { idx, qTrack ->
-                            val isCurrent = idx == playback.currentIndex
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(YtmTokens.CardShape)
-                                    .background(if (isCurrent) accent.copy(alpha = 0.16f) else Color.Transparent)
-                                    .clickable { vm.player.jumpToQueueIndex(idx) }
-                                    .padding(horizontal = 10.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                AsyncImage(
-                                    model = qTrack.thumbUrl,
-                                    contentDescription = qTrack.title,
-                                    contentScale = ContentScale.Crop,
+                    // Opens on the playing song and follows it as playback
+                    // advances, until the listener scrolls away to browse.
+                    val upNext = rememberUpNextListController(
+                        currentIndex = playback.currentIndex,
+                        currentTrackId = playback.currentTrack?.id,
+                        queueSize = playback.queue.size,
+                        visible = pagerState.currentPage == 2,
+                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        LazyColumn(
+                            state = upNext.listState,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .nestedScroll(upNext.userScrollConnection)
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            itemsIndexed(
+                                items = playback.queue,
+                                key = { idx, qTrack -> "queue-${qTrack.id}-$idx" },
+                                contentType = { _, _ -> "track-row" },
+                            ) { idx, qTrack ->
+                                val isCurrent = idx == playback.currentIndex
+                                Row(
                                     modifier = Modifier
-                                        .size(44.dp)
-                                        .clip(YtmTokens.ThumbShape),
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        qTrack.title,
-                                        style = MaterialTheme.typography.titleMedium.copy(
-                                            color = if (isCurrent) accent else YtmTokens.Text,
-                                        ),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
+                                        .fillMaxWidth()
+                                        .clip(YtmTokens.CardShape)
+                                        .background(if (isCurrent) accent.copy(alpha = 0.16f) else Color.Transparent)
+                                        .clickable { vm.player.jumpToQueueIndex(idx) }
+                                        .padding(horizontal = 10.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    AsyncImage(
+                                        model = qTrack.thumbUrl,
+                                        contentDescription = qTrack.title,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(44.dp)
+                                            .clip(YtmTokens.ThumbShape),
                                     )
-                                    Text(
-                                        qTrack.artists,
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                                if (!isCurrent) {
-                                    IconButton(onClick = { vm.player.removeFromQueue(idx) }) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = YtmTokens.TextDim)
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            qTrack.title,
+                                            style = MaterialTheme.typography.titleMedium.copy(
+                                                color = if (isCurrent) accent else YtmTokens.Text,
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                        Text(
+                                            qTrack.artists,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (!isCurrent) {
+                                        IconButton(onClick = { vm.player.removeFromQueue(idx) }) {
+                                            Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = YtmTokens.TextDim)
+                                        }
                                     }
                                 }
                             }
                         }
+                        UpNextJumpToCurrentButton(
+                            visible = !upNext.followingCurrent && !upNext.currentVisible &&
+                                playback.currentIndex in playback.queue.indices,
+                            accent = accent,
+                            onClick = upNext::jumpToCurrent,
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 12.dp),
+                        )
                     }
                 }
             }
         }
+
+        PhoneStickyPlayerBar(vm = vm, playback = playback, accent = accent)
+    }
+
+    if (sideMenuOpen) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black.copy(alpha = 0.55f))
+                .clickable(
+                    interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                    indication = null,
+                ) { sideMenuOpen = false },
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .fillMaxHeight()
+                    .clickable(
+                        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+                        indication = null,
+                    ) {},
+            ) {
+                YtmSideMenuContent(
+                    current = vm.ui.value.currentRoute,
+                    accent = accent,
+                    accountLabel = if (vm.ui.value.account.signedIn && vm.ui.value.account.name.isNotBlank()) {
+                        vm.ui.value.account.name
+                    } else {
+                        "Settings"
+                    },
+                    onNavigate = { route ->
+                        sideMenuOpen = false
+                        vm.navigateTop(route)
+                    },
+                )
+            }
+        }
+    }
     }
 
     if (showQualityDialog) {
@@ -789,25 +821,72 @@ private fun PhoneNowPlayingSheet(
 }
 
 @Composable
-private fun PhoneNowPlayingSeekBar(
-    positionMsFlow: StateFlow<Long>,
-    durationMs: Long,
-    accent: Color,
-    onSeek: (Long) -> Unit,
-) {
-    val positionMs by positionMsFlow.collectAsStateWithLifecycle()
-    val dur = durationMs.coerceAtLeast(1L).toFloat()
-    Slider(
-        value = (positionMs.toFloat() / dur).coerceIn(0f, 1f),
-        onValueChange = { frac -> onSeek((frac * dur).toLong()) },
-        colors = SliderDefaults.colors(thumbColor = accent, activeTrackColor = accent),
-        modifier = Modifier.fillMaxWidth(),
-    )
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
+private fun PhoneStickyPlayerBar(vm: MainViewModel, playback: PlaybackState, accent: Color) {
+    val positionMs by vm.positionMs.collectAsStateWithLifecycle()
+    // Compact bar: thin timeline with inline times and smaller transports, so the
+    // cover and lyrics keep as much vertical space as possible.
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(Color(0xCC1B1624))
+            .border(width = 0.5.dp, color = YtmTokens.GlassBorder)
+            .padding(horizontal = 12.dp)
+            .padding(top = 0.dp, bottom = 4.dp),
     ) {
-        Text(formatDurationMs(positionMs), style = MaterialTheme.typography.labelMedium)
-        Text(formatDurationMs(durationMs), style = MaterialTheme.typography.labelMedium)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                formatDurationMs(positionMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, color = YtmTokens.TextDim),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            YtmSeekTimelineStrip(
+                positionMsFlow = vm.positionMs,
+                durationMs = playback.durationMs,
+                accent = accent,
+                onSeek = vm.player::seekTo,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                formatDurationMs(playback.durationMs),
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp, color = YtmTokens.TextDim),
+            )
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = vm.player::toggleShuffle, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Rounded.Shuffle, "Shuffle", tint = if (playback.shuffle) accent else YtmTokens.TextDim, modifier = Modifier.size(20.dp))
+            }
+            IconButton(onClick = vm.player::skipPrevious, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Rounded.SkipPrevious, "Previous", tint = YtmTokens.Text, modifier = Modifier.size(28.dp))
+            }
+            IconButton(
+                onClick = vm.player::togglePlayPause,
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(YtmTokens.Text),
+            ) {
+                Icon(
+                    if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    "Play/Pause",
+                    tint = YtmTokens.Bg,
+                    modifier = Modifier.size(30.dp),
+                )
+            }
+            IconButton(onClick = vm.player::skipNext, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Rounded.SkipNext, "Next", tint = YtmTokens.Text, modifier = Modifier.size(28.dp))
+            }
+            IconButton(onClick = vm.player::cycleRepeatMode, modifier = Modifier.size(40.dp)) {
+                val icon = if (playback.repeatMode == RepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat
+                Icon(icon, "Repeat", tint = if (playback.repeatMode != RepeatMode.Off) accent else YtmTokens.TextDim, modifier = Modifier.size(20.dp))
+            }
+        }
     }
 }

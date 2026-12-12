@@ -36,6 +36,7 @@ import uniffi.ytm_android_ffi.FfiArtResult
 import uniffi.ytm_android_ffi.FfiLyricsResult
 import uniffi.ytm_android_ffi.FfiMusicVideo
 import uniffi.ytm_android_ffi.FfiResolvedStream
+import uniffi.ytm_android_ffi.FfiSongRating
 import uniffi.ytm_android_ffi.FfiResolvedVideoStream
 import uniffi.ytm_android_ffi.FfiTrack
 import java.util.concurrent.ConcurrentHashMap
@@ -131,6 +132,8 @@ class PlayerController private constructor(
     private var prefetchJob: Job? = null
     private var tickerJob: Job? = null
     private var artLyricsJob: Job? = null
+    private var lyricsJob: Job? = null
+    private var lyricsTrackId: String? = null
     private val streamCache = ConcurrentHashMap<String, Pair<Long, FfiResolvedStream>>()
     private val videoStreamCache = ConcurrentHashMap<String, Pair<Long, FfiResolvedVideoStream>>()
     private var playGeneration: Long = 0L
@@ -638,7 +641,38 @@ class PlayerController private constructor(
         val nextLiked = !track.liked
         updateTrackLiked(track.id, nextLiked)
         scope.launch {
-            repository.rateTrack(track.id, nextLiked)
+            repository.rateTrack(track.id, nextLiked).onFailure {
+                // The write didn't land: the heart goes back to how it was.
+                updateTrackLiked(track.id, track.liked)
+            }
+        }
+    }
+
+    /**
+     * The lyrics tab just became visible: ask for the current song's lyrics now instead
+     * of waiting out the settle delay for rapid skips (desktop #954).
+     */
+    fun ensureLyricsNow() {
+        val track = _state.value.currentTrack ?: return
+        if (track.id != lyricsTrackId) return
+        if (_state.value.lyrics != null || !_state.value.lyricsLoading) return
+        if (lyricsJob?.isActive != true) return
+        lyricsJob?.cancel()
+        val generation = playGeneration
+        lyricsJob = scope.launch {
+            fetchLyricsIntoState(generation, track)
+        }
+    }
+
+    private suspend fun fetchLyricsIntoState(generation: Long, track: FfiTrack) {
+        val res = repository.fetchLyrics(track)
+        if (generation == playGeneration) {
+            _state.update {
+                it.copy(
+                    lyrics = res.getOrNull(),
+                    lyricsLoading = false,
+                )
+            }
         }
     }
 
@@ -887,6 +921,15 @@ class PlayerController private constructor(
 
     private fun launchArtAndLyrics(generation: Long, track: FfiTrack) {
         artLyricsJob?.cancel()
+        lyricsJob?.cancel()
+        lyricsTrackId = track.id
+        // Lyrics settle first (desktop #954): a song skipped within a couple of seconds
+        // never asks the lyrics service for anything. Opening the lyrics tab asks at
+        // once via ensureLyricsNow().
+        lyricsJob = scope.launch {
+            delay(LYRICS_SETTLE_MS)
+            fetchLyricsIntoState(generation, track)
+        }
         artLyricsJob = scope.launch {
             launch {
                 val thumb = track.thumbUrl
@@ -899,13 +942,14 @@ class PlayerController private constructor(
                 }
             }
             launch {
-                val res = repository.fetchLyrics(track)
-                if (generation == playGeneration) {
-                    _state.update {
-                        it.copy(
-                            lyrics = res.getOrNull(),
-                            lyricsLoading = false,
-                        )
+                // The heart state of a resumed/fresh track: FfiTrack.liked always arrives
+                // false, so read the signed-in account's rating for this song (desktop
+                // #939) and show it. Signed out: nothing to read.
+                if (repository.sessionStore.getGoogleCookie() != null) {
+                    repository.fetchSongRating(track.id).onSuccess { rating ->
+                        if (generation == playGeneration && rating != null) {
+                            updateTrackLiked(track.id, rating == FfiSongRating.LIKE)
+                        }
                     }
                 }
             }
@@ -1167,6 +1211,7 @@ class PlayerController private constructor(
         prefetchJob?.cancel()
         tickerJob?.cancel()
         artLyricsJob?.cancel()
+        lyricsJob?.cancel()
         queuedNextIndex = null
         queuedNextVideoStream = null
         transitionWakeLock.releaseAll()
@@ -1180,6 +1225,10 @@ class PlayerController private constructor(
     }
 
     companion object {
+        /** How long a song is heard, its lyrics nowhere on screen, before they're asked
+         *  for anyway (desktop `lyrics_ask::SETTLE`, #954). */
+        private const val LYRICS_SETTLE_MS = 2_500L
+
         @Volatile
         private var instance: PlayerController? = null
 

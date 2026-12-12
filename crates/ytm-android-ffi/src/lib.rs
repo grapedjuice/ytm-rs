@@ -129,6 +129,12 @@ pub struct FfiExploreFeed {
 
 #[derive(Clone, Debug, uniffi::Record)]
 pub struct FfiSearchResults {
+    /// YouTube Music's own Top result for the search, when it answered with one.
+    pub top: Option<FfiCard>,
+    /// The results are for these words instead (the answer corrected the query).
+    pub showing_for: Option<String>,
+    /// The results are for the words typed; these may have been meant.
+    pub did_you_mean: Option<String>,
     pub songs: Vec<FfiTrack>,
     pub videos: Vec<FfiTrack>,
     pub albums: Vec<FfiCard>,
@@ -219,6 +225,22 @@ pub struct FfiLyricsResult {
     pub source_name: String,
     pub sync_kind: String,
     pub lines: Vec<FfiLyricsLine>,
+    /// A lyrics source failed to answer, so a later look may find more.
+    pub incomplete: bool,
+}
+
+#[derive(Clone, Copy, Debug, uniffi::Enum)]
+pub enum FfiSongRating {
+    Like,
+    Dislike,
+    Indifferent,
+}
+
+#[derive(Clone, Debug, uniffi::Record)]
+pub struct FfiPlaylistExport {
+    pub title: String,
+    pub contents: String,
+    pub extension: String,
 }
 
 #[derive(Clone, Debug, uniffi::Record)]
@@ -471,7 +493,15 @@ pub fn search(query: String) -> Result<FfiSearchResults, AndroidCoreError> {
     let res = c.runtime().block_on(c.search(&query)).map_err(err)?;
     let mut playlists: Vec<FfiCard> = res.playlists.iter().map(map_card).collect();
     playlists.extend(res.community.iter().map(map_card));
+    let (showing_for, did_you_mean) = match &res.spelling {
+        Some(ytm_core::ytm::Spelling::ShowingFor(q)) => (Some(q.clone()), None),
+        Some(ytm_core::ytm::Spelling::DidYouMean(q)) => (None, Some(q.clone())),
+        None => (None, None),
+    };
     Ok(FfiSearchResults {
+        top: res.top.as_ref().map(map_card),
+        showing_for,
+        did_you_mean,
         songs: res.songs.iter().map(map_track).collect(),
         videos: res.videos.iter().map(map_track).collect(),
         albums: res.albums.iter().map(map_card).collect(),
@@ -694,6 +724,7 @@ pub fn fetch_lyrics(track: FfiTrack) -> Result<Option<FfiLyricsResult>, AndroidC
         source_name: best.provider.name().to_owned(),
         sync_kind,
         lines,
+        incomplete: set.incomplete,
     }))
 }
 
@@ -740,4 +771,25 @@ pub fn get_account_info() -> Result<FfiAccountInfo, AndroidCoreError> {
 pub fn rate_track(video_id: String, liked: bool) -> Result<(), AndroidCoreError> {
     let c = core()?;
     c.runtime().block_on(c.rate_track(&video_id, liked)).map_err(err)
+}
+
+/// The signed-in account's current rating of a song (`None`: signed out or none read).
+#[uniffi::export]
+pub fn fetch_song_rating(video_id: String) -> Result<Option<FfiSongRating>, AndroidCoreError> {
+    let c = core()?;
+    let rating = c.runtime().block_on(c.song_rating(&video_id)).map_err(err)?;
+    Ok(rating.map(|r| match r {
+        ytm_core::ytm::SongRating::Like => FfiSongRating::Like,
+        ytm_core::ytm::SongRating::Dislike => FfiSongRating::Dislike,
+        ytm_core::ytm::SongRating::Indifferent => FfiSongRating::Indifferent,
+    }))
+}
+
+/// A playlist's track list rendered as CSV (`csv`) or JSON, whole and in order.
+#[uniffi::export]
+pub fn export_playlist(id: String, csv: bool) -> Result<FfiPlaylistExport, AndroidCoreError> {
+    let c = core()?;
+    let format = if csv { ytm_core::playlist_export::Format::Csv } else { ytm_core::playlist_export::Format::Json };
+    let (title, contents) = c.runtime().block_on(c.export_playlist(&id, format)).map_err(err)?;
+    Ok(FfiPlaylistExport { title, contents, extension: format.extension().to_owned() })
 }

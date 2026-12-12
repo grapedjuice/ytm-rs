@@ -748,9 +748,15 @@ impl App {
             }
             Resp::AddedToPlaylist { id, video_ids, error: None, done } => {
                 self.lists.edits.confirm_add(&id, &video_ids);
-                // Done's toast told of it already.
+                // Done's own toast told of it already; a quick add names its playlist instead.
                 let quiet = done && self.done_adds.answered(&id, &video_ids);
-                self.on_playlist_changed(id, PlaylistChange::Added, !quiet);
+                let quick = self.quick_add.take().filter(|(quick, ..)| *quick == id);
+                self.on_playlist_changed(id.clone(), PlaylistChange::Added, !quiet && quick.is_none());
+                // Straight into the playlist picked last: the toast names it, and Change
+                // opens the dialog to tick another and untick that one.
+                if let Some((_, tracks, title)) = quick {
+                    self.toast_undo(crate::tr!("status-saved-to", playlist = title), super::undo::Undo::Added { tracks, playlist: id });
+                }
             }
             Resp::AlreadyInPlaylist { id, tracks, done } => {
                 let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
@@ -770,6 +776,10 @@ impl App {
                 }
             }
             Resp::AddedToPlaylist { id, video_ids, error: Some(e), done } => {
+                // A quick add that failed leaves nothing waiting on its answer.
+                if self.quick_add.as_ref().is_some_and(|(quick, ..)| *quick == id) {
+                    self.quick_add = None;
+                }
                 if done {
                     self.done_adds.answered(&id, &video_ids);
                 }

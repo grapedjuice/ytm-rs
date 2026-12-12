@@ -20,9 +20,20 @@ pub enum Undo {
     Removal { id: String, rows: Vec<Taken> },
     /// A playlist deleted, and its card with its place in the library.
     Delete { id: String, card: Option<(usize, Card)> },
+    /// A song the quick add put into `playlist`: its toast offers Change, which opens the
+    /// dialog to tick another and untick that one. YouTube Music has it.
+    Added { tracks: Vec<Track>, playlist: String },
 }
 
 impl Undo {
+    /// What the toast's action says: Change, where that is what it does.
+    pub(super) fn action(&self) -> &'static str {
+        match self {
+            Undo::Added { .. } => crate::tr!("ui-change"),
+            _ => crate::tr!("ui-undo"),
+        }
+    }
+
     /// What tells YouTube Music, now that it stands.
     fn into_req(self) -> Option<Req> {
         match self {
@@ -30,6 +41,7 @@ impl Undo {
             Undo::Unlike { send, .. } => Some(*send),
             Undo::Removal { id, rows } => Some(Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id }),
             Undo::Delete { id, .. } => Some(Req::DeletePlaylist(id)),
+            Undo::Added { .. } => None,
         }
     }
 }
@@ -269,6 +281,10 @@ impl App {
                     // Not among the cards shown: it comes back with the library.
                     _ => self.request_library(),
                 }
+            }
+            Undo::Added { tracks, playlist } => {
+                self.toast = None;
+                self.pick_playlist_ticked(tracks, Some(playlist));
             }
         }
     }

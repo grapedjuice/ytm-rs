@@ -20,6 +20,7 @@ status-removed-playlists =
         [one] Removed from playlist
        *[other] Removed from { $count } playlists
     }
+status-saved-to = Saved to { $playlist }
 status-playlist-updated = Playlist updated
 status-playlists-updated = Playlists updated
 status-picture-unreadable = Couldn't read that picture. Try a JPEG, PNG or WebP.

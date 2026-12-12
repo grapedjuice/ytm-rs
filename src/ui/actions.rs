@@ -18,6 +18,28 @@ impl App {
         Some(Action::LikeHeard { like, video_id: self.playing_id()?.to_owned(), generation: self.generation })
     }
 
+    /// The Add to playlist dialog: every playlist to tick, and for one song, which already
+    /// have it.
+    pub(super) fn pick_playlist(&mut self, tracks: Vec<Track>) {
+        self.pick_playlist_ticked(tracks, None);
+    }
+
+    /// `ticked`: a playlist the songs are in already — the one the quick add just put them
+    /// in. YouTube Music's answer can lag the add by a moment, and a Change pressed right
+    /// after it would show the song nowhere; ticked here, the dialog is right at once.
+    pub(super) fn pick_playlist_ticked(&mut self, tracks: Vec<Track>, ticked: Option<String>) {
+        let ticks = match &tracks[..] {
+            [t] => {
+                self.backend.request(Req::PlaylistsWith(t.id.clone()));
+                let mut ticks = super::dialogs::Ticks::new(super::dialogs::Membership::Asking);
+                ticks.on.extend(ticked);
+                ticks
+            }
+            _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
+        };
+        self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
+    }
+
     fn request_unlike(&mut self, unlike: Unlike) {
         if !self.logged_in {
             self.toast(crate::tr!("status-sign-in-like"));
@@ -374,15 +396,16 @@ impl App {
             Action::KeepDownloaded(id, on) => self.keep_downloaded(&id, on),
             Action::AddToPlaylist(tracks) => {
                 if !self.logged_in { return self.toast(crate::tr!("status-sign-in-edit")); }
-                // One song: YouTube Music says which playlists have it, to tick them.
-                let ticks = match &tracks[..] {
-                    [t] => {
-                        self.backend.request(Req::PlaylistsWith(t.id.clone()));
-                        super::dialogs::Ticks::new(super::dialogs::Membership::Asking)
+                // One song goes straight into the playlist it went into last, unless it's
+                // in it already: YouTube Music says which playlists have it, and an answer
+                // with that one in it opens the dialog ticked instead.
+                match self.quick_add_target(&tracks) {
+                    Some((id, title)) => {
+                        self.quick_add = Some((id.clone(), tracks.clone(), title));
+                        self.add_to_playlist(id, &tracks, crate::ytm::Duplicates::Ask, false);
                     }
-                    _ => super::dialogs::Ticks::new(super::dialogs::Membership::AddOnly),
-                };
-                self.dialog = Some(Dialog::PickPlaylist { tracks, query: String::new(), ticks });
+                    None => self.pick_playlist(tracks),
+                }
             }
             Action::RemoveFromPlaylist(mut rows) => {
                 let Some(c) = self.current_collection().filter(|c| c.owned && !c.is_album) else { return };

@@ -73,6 +73,8 @@ impl App {
     /// Music adds none if it has some already, and the listener is asked (issue #339).
     /// `done`: the Add to playlist dialog's Done adds them.
     pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
+        // The next song's Add to playlist goes into this one, unless it's in it already.
+        self.last_add_playlist = Some(playlist_id.clone());
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -83,6 +85,18 @@ impl App {
             self.download_kept(&playlist_id, tracks);
         }
         self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
+    }
+
+    /// The playlist a song goes straight into: the one picked last, if the sidebar or the
+    /// library still lists it — deleted, it's the dialog again. One song at a time: the
+    /// toast names the one playlist, and a queue saved into one is a choice worth making.
+    pub(super) fn quick_add_target(&self, tracks: &[Track]) -> Option<(String, String)> {
+        if tracks.len() != 1 {
+            return None;
+        }
+        let id = self.last_add_playlist.as_deref()?;
+        let cards = self.library.as_ref().map(|l| l.playlists.as_slice()).or(self.sidebar_cache.as_deref())?;
+        remembered_playlist(cards, id)
     }
 
     /// Take `track` out of local playlist `id` and mark it removed until YouTube Music
@@ -168,6 +182,11 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
+        // Straight into the playlist picked last, and the song is in it already: the dialog
+        // opens ticked, to tick another and untick this one — not the duplicate question.
+        if self.quick_add.take().is_some_and(|(quick, ..)| quick == playlist_id) {
+            return self.pick_playlist_ticked(tracks, Some(playlist_id));
+        }
         // Another dialog opened meanwhile stays, and the mini player shows none: Done's
         // question waits for it to close (even the Add to playlist dialog opened again, with
         // picks not made yet), and any other answer is a toast. Otherwise the Add to playlist
@@ -635,7 +654,14 @@ pub(super) fn pinned_first(pinned: &[String], cards: &[Card], order: impl IntoIt
     order
 }
 
-/// "1,234 tracks" -> (1234, "track").
+/// Playlist `id` among `cards`, with its name, while it's still one of them.
+pub(super) fn remembered_playlist(cards: &[Card], id: &str) -> Option<(String, String)> {
+    cards.iter().find_map(|c| match &c.target {
+        Target::Playlist(p) if p == id => Some((p.clone(), c.title.clone())),
+        _ => None,
+    })
+}
+
 /// Where `row` is in your own playlist as kept in `lists`, unless that one waits to be
 /// deleted (`deleting`).
 pub(super) fn own_row_in(lists: &super::lists::Lists, deleting: Option<&str>, row: &Row) -> Option<usize> {
@@ -651,6 +677,7 @@ fn same_rows(c: &Collection, tracks: &[Track]) -> bool {
     c.tracks.len() == tracks.len() && c.set_ids.len() == tracks.len() && c.tracks.iter().zip(tracks).all(|(a, b)| a.id == b.id)
 }
 
+/// "1,234 tracks" -> (1234, "track").
 fn count_of(part: &str) -> Option<(u64, &str)> {
     let (n, noun) = part.split_once(' ')?;
     let noun = noun.strip_suffix('s').unwrap_or(noun);
@@ -662,7 +689,7 @@ fn count_of(part: &str) -> Option<(u64, &str)> {
 mod tests {
     use super::super::lists::Lists;
     use super::super::queue::{Entry, Queue, Repeat};
-    use super::{own_row_in, pinned_first, same_rows, with_count};
+    use super::{own_row_in, pinned_first, remembered_playlist, same_rows, with_count};
     use crate::backend::Collection;
     use crate::model::{Card, Target, Track};
 
@@ -675,6 +702,21 @@ mod tests {
         // Sorted some other way, the rest keep that order.
         assert_eq!(pinned_first(&pinned, &cards, [2, 1, 0, 3]), [3, 1, 2, 0]);
         assert_eq!(pinned_first(&[], &cards, 0..4), [0, 1, 2, 3]);
+    }
+
+    #[test]
+    fn the_playlist_picked_last_is_found_by_id_while_it_is_listed() {
+        let card = |id: &str, title: &str| Card { title: title.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let cards = [card("PL1", "Chill"), card("PL2", "Late night")];
+        assert_eq!(remembered_playlist(&cards, "PL2"), Some(("PL2".to_owned(), "Late night".to_owned())));
+        assert_eq!(remembered_playlist(&cards, "PL1"), Some(("PL1".to_owned(), "Chill".to_owned())));
+        // Deleted, or never listed here: the dialog again, not a name with nothing behind it.
+        assert_eq!(remembered_playlist(&cards, "PL9"), None);
+        assert_eq!(remembered_playlist(&[], "PL1"), None);
+        // An album is not one, whatever its id.
+        let mut album = card("PL3", "Album");
+        album.target = Target::Album("PL3".into());
+        assert_eq!(remembered_playlist(&[album], "PL3"), None);
     }
 
     #[test]

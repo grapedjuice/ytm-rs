@@ -47,6 +47,7 @@ ui-dislike-song = Dislike song
 ui-unlike = Remove like
 ui-remove-dislike = Remove dislike
 ui-undo = Undo
+ui-change = Change
 ui-undo-shortcut = Undo (Ctrl+Z)
 ui-done = Done
 ui-select = Select

@@ -1199,8 +1199,15 @@ fn playlist_continuation(v: &Value) -> Option<ListPage> {
     Some((tracks, ids, token.or_else(|| continuation(shelf))))
 }
 
+/// A row YouTube Music shows greyed out and won't play: a video that was hidden, made
+/// private or deleted, or one this account or country can't have.
+fn greyed_out(row: &Value) -> bool {
+    row["musicItemRendererDisplayPolicy"].as_str() == Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT")
+}
+
 /// Song rows, each one's playlist entry id (`setVideoId`, what removing it takes), and the
-/// token for the next page when the list continues.
+/// token for the next page when the list continues. Rows that can't be played are left
+/// out, as YouTube hides them: queued, each one failed and was skipped (#713).
 fn list_page(items: &[Value]) -> (Vec<Track>, Vec<Option<String>>, Option<String>) {
     let (tracks, ids) = items
         .iter()
@@ -1209,6 +1216,9 @@ fn list_page(items: &[Value]) -> (Vec<Track>, Vec<Option<String>>, Option<String
             if r.is_null() {
                 // A podcast show's page lists its episodes this way.
                 return Some((episode(&i["musicMultiRowListItemRenderer"])?, None));
+            }
+            if greyed_out(r) {
+                return None;
             }
             Some((list_item(r)?, r["playlistItemData"]["playlistSetVideoId"].as_str().map(str::to_owned)))
         })
@@ -3556,6 +3566,27 @@ mod tests {
                 Suggestion { text: "love songs".into(), forget: None },
             ]
         );
+    }
+
+    #[test]
+    fn a_playlists_greyed_out_rows_are_left_out() {
+        let col = |runs: Value| json!({"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": runs}}});
+        let row = |id: &str, title: &str, greyed: bool| {
+            let mut r = json!({
+                "flexColumns": [col(json!([{"text": title}])), col(json!([{"text": "Someone"}]))],
+                "playlistItemData": {"videoId": id, "playlistSetVideoId": format!("set-{id}")},
+            });
+            if greyed {
+                r["musicItemRendererDisplayPolicy"] = json!("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT");
+            }
+            json!({"musicResponsiveListItemRenderer": r})
+        };
+        // A hidden video still has its id, so it used to be listed and queued.
+        let items = [row("aaaaaaaaaaa", "Plays", false), row("bbbbbbbbbbb", "Hidden", true), row("ccccccccccc", "Plays too", false)];
+        let (tracks, set_ids, _) = list_page(&items);
+        assert_eq!(tracks.iter().map(|t| t.title.as_str()).collect::<Vec<_>>(), ["Plays", "Plays too"]);
+        // Each song left keeps its own entry id.
+        assert_eq!(set_ids, [Some("set-aaaaaaaaaaa".to_owned()), Some("set-ccccccccccc".to_owned())]);
     }
 
     #[test]

@@ -2547,13 +2547,21 @@ impl eframe::App for App {
             return;
         }
         if layout != mini::Layout::Full {
-            shell::background(self, ui, screen, now);
-            if layout == mini::Layout::Mini {
-                mini::strip(self, ui, now);
-                titlebar::resize_sides(&ctx);
+            if layout == mini::Layout::Mini && self.mini.lyrics_pip_active() {
+                mini::lyrics_pip(self, ui, now);
+                titlebar::resize_edges(&ctx);
                 // "Sign in to like songs" and such: shown here too, not timed out unseen.
                 shell::toast(self, &ctx, now);
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
+            } else {
+                shell::background(self, ui, screen, now);
+                if layout == mini::Layout::Mini {
+                    mini::strip(self, ui, now);
+                    titlebar::resize_sides(&ctx);
+                    // "Sign in to like songs" and such: shown here too, not timed out unseen.
+                    shell::toast(self, &ctx, now);
+                    self.mini.fade_in(&ctx, now, shell::base_color(self));
+                }
             }
             dev_screenshot(&ctx, now);
             // The mini player's middle clicks too.

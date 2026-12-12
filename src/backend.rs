@@ -314,8 +314,9 @@ pub struct Collection {
     pub description: Option<String>,
     pub thumbs: Vec<Thumb>,
     pub tracks: Vec<Track>,
-    /// Playback ID and original row ID for album videos replaced by their audio tracks.
-    pub album_credit_videos: Vec<(String, String)>,
+    /// By row, the music video an album row stood for before its song took its place
+    /// (`None`: the row wasn't swapped). Its credits link artists the album only names.
+    pub album_credit_videos: Vec<Option<String>>,
     /// Each track's playlist entry id (`setVideoId`), for removing it; empty for albums.
     pub set_ids: Vec<Option<String>>,
     /// How many songs the playlist's header counts (unplayable ones too, so it can be more
@@ -341,9 +342,10 @@ pub struct PlaylistSort {
 }
 
 impl Collection {
-    pub fn artist_credit_video<'a>(&'a self, playback_id: &'a str) -> &'a str {
-        self.album_credit_videos.iter().find(|(id, _)| id == playback_id)
-            .map_or(playback_id, |(_, original)| original.as_str())
+    /// The video whose credits row `row` (playing `playback_id`) links its artists by: the
+    /// music video it stood for, else the song itself. By row, as two rows can play one song.
+    pub fn artist_credit_video<'a>(&'a self, row: usize, playback_id: &'a str) -> &'a str {
+        self.album_credit_videos.get(row).and_then(Option::as_deref).unwrap_or(playback_id)
     }
 
     /// A podcast show: its page lists episodes.
@@ -1562,7 +1564,7 @@ impl Backend {
                 Ok(ytm::song(api, id, me).await?.map(LinkTo::Song))
             }
             Link::Resolve(url) => Ok(ytm::resolve(api, url).await?.map(LinkTo::Page)),
-            Link::SongArtist { video_id, name } => {
+            Link::SongArtist { video_id, name, .. } => {
                 let id = ytm::song_artist(api, video_id, name, me).await?;
                 Ok(id.map(|id| LinkTo::Page(Target::Artist(id))))
             }

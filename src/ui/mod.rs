@@ -554,6 +554,8 @@ pub struct App {
     queue_pending: Vec<(Target, bool)>,
     /// The last link to play or open whose answer (`Req::Link`) isn't here yet.
     link_pending: Option<Link>,
+    /// Clicks on unlinked artist credits so far, to number each one's lookup.
+    link_asks: u64,
     /// The song a link is playing and where in it the link starts it, while it's started
     /// (`play_from_link`).
     link_start: Option<(String, Duration)>,
@@ -1228,6 +1230,7 @@ impl App {
             play_pending: None,
             queue_pending: Vec::new(),
             link_pending: None,
+            link_asks: 0,
             link_start: None,
             link_preview: None,
             bg,

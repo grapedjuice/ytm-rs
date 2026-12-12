@@ -8,7 +8,9 @@ pub enum Link {
     Song { id: String, list: Option<String>, start: Option<u32> },
     Page(Target),
     /// An artist credited without a profile on an album row. Resolve it from that song.
-    SongArtist { video_id: String, name: String },
+    /// `ask`: which click this is (`App::open_link` numbers them), so an answer to an
+    /// earlier click on the same credit isn't taken for this one's.
+    SongArtist { video_id: String, name: String, ask: u64 },
     /// Only YouTube Music knows what this address stands for (`ytm::resolve`).
     Resolve(String),
     /// A jam's code.

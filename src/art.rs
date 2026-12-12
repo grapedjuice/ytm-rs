@@ -62,21 +62,18 @@ pub fn playlist_cover(bytes: &[u8]) -> anyhow::Result<Vec<u8>> {
     let (w, h) = img.dimensions();
     let side = w.min(h);
     anyhow::ensure!(side > 0, "the picture is empty");
-    let square = image::imageops::crop_imm(&img, (w - side) / 2, (h - side) / 2, side, side).to_image();
-    // Resize the cropped view before making any RGB copy; large uploads otherwise
-    // need a full-resolution RGB/RGBA buffer just to throw most of it away.
-    let small = if side > COVER_PX {
+    let crop = img.view((w - side) / 2, (h - side) / 2, side, side);
+    // Composite the crop on black before the resize filter mixes hidden colors into visible pixels.
+    let square = image::RgbImage::from_fn(side, side, |x, y| {
+        let [r, g, b, a] = crop.get_pixel(x, y).0;
+        let on_black = |c: u8| (c as u16 * a as u16 / 255) as u8;
+        image::Rgb([on_black(r), on_black(g), on_black(b)])
+    });
+    let square = if side > COVER_PX {
         image::imageops::resize(&square, COVER_PX, COVER_PX, image::imageops::FilterType::Lanczos3)
     } else {
         square
     };
-    // Composite alpha after resizing, on black, so transparent source pixels do not
-    // contribute the arbitrary colour stored beneath them.
-    let square = image::RgbImage::from_fn(small.width(), small.height(), |x, y| {
-        let [r, g, b, a] = small.get_pixel(x, y).0;
-        let on_black = |c: u8| (c as u16 * a as u16 / 255) as u8;
-        image::Rgb([on_black(r), on_black(g), on_black(b)])
-    });
     let mut jpeg = Vec::new();
     image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 90).encode_image(&square)?;
     Ok(jpeg)
@@ -564,6 +561,21 @@ mod tests {
         let (clear, solid) = (cover.get_pixel(1, 5), cover.get_pixel(8, 5));
         assert!(clear.0.iter().all(|&c| c < 30), "{clear:?}");
         assert!(solid[1] > 200 && solid[0] < 60, "{solid:?}");
+    }
+
+    #[test]
+    fn resizing_a_playlist_cover_keeps_hidden_colors_out_of_the_jpeg() {
+        // The center of the resized cover falls halfway between opaque red and transparent blue.
+        let img = image::RgbaImage::from_fn(1201, 1201, |x, _| {
+            if x % 2 == 0 { image::Rgba([255, 0, 0, 255]) } else { image::Rgba([0, 0, 255, 0]) }
+        });
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png).unwrap();
+        let jpeg = super::playlist_cover(&png).unwrap();
+        let cover = image::load_from_memory(&jpeg).unwrap().to_rgb8();
+        assert_eq!(cover.dimensions(), (1200, 1200));
+        let p = cover.get_pixel(600, 600);
+        assert!((100..=155).contains(&p[0]) && p[1] < 20 && p[2] < 20, "{p:?}");
     }
 
     /// A picture far too big to open is turned down before its pixels are made room for:

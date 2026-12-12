@@ -1491,26 +1491,30 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
                         let now = ui.input(|i| i.time);
                         let mut picked = false;
                         if app.search_text.trim().is_empty() && !app.local_search_history.is_empty() {
-                            ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new(crate::tr!("nav-local-searches")).color(theme::text_dim()).size(12.0));
-                                ui.add_space((ui.available_width() - 52.0).max(0.0));
-                                let (clear_rect, _) = ui.allocate_exact_size(Vec2::splat(30.0), Sense::hover());
-                                let clear = named(
-                                    ui.interact(clear_rect, ui.scope_id().with("clear-local"), Sense::click()),
-                                    crate::tr!("nav-clear-local-searches"),
-                                )
-                                .on_hover_text(crate::tr!("nav-clear-local-searches"))
-                                .on_hover_cursor(egui::CursorIcon::PointingHand);
-                                let h = theme::anim_bool(ui.ctx(), clear.id.with("h"), clear.hovered(), 0.1);
-                                if h > 0.0 {
-                                    ui.painter().circle_filled(clear.rect.center(), 15.0, theme::glass(0.12 * h));
-                                }
-                                icon_at(ui, clear.rect.center(), icon::TRASH_2, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
-                                if clear.clicked() {
-                                    app.local_search_history.clear();
-                                    app.search_refocus = true;
-                                }
-                            });
+                            let (hdr, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+                            ui.painter().text(
+                                pos2(hdr.left() + 12.0, hdr.center().y),
+                                Align2::LEFT_CENTER,
+                                crate::tr!("nav-local-searches"),
+                                theme::regular(12.0),
+                                theme::text_dim(),
+                            );
+                            let clear_rect = Rect::from_center_size(pos2(hdr.right() - 22.0, hdr.center().y), Vec2::splat(30.0));
+                            let clear = named(
+                                ui.interact(clear_rect, ui.scope_id().with("clear-local"), Sense::click()),
+                                crate::tr!("nav-clear-local-searches"),
+                            )
+                            .on_hover_text(crate::tr!("nav-clear-local-searches"))
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                            let h = theme::anim_bool(ui.ctx(), clear.id.with("h"), clear.hovered(), 0.1);
+                            if h > 0.0 {
+                                ui.painter().circle_filled(clear.rect.center(), 15.0, theme::glass(0.12 * h));
+                            }
+                            icon_at(ui, clear.rect.center(), icon::TRASH_2, 15.0, theme::lerp_color(theme::text_dim(), theme::text(), h));
+                            if clear.clicked() {
+                                app.local_search_history.clear();
+                                app.search_refocus = true;
+                            }
                             for term in app.local_search_history.clone() {
                                 let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::click());
                                 let resp = named(resp, &term).on_hover_cursor(egui::CursorIcon::PointingHand);

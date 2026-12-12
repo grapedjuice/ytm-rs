@@ -30,9 +30,9 @@ nav-refresh-shortcut = Refresh (F5)
 nav-search-music = Search songs, albums, artists
 nav-search-podcasts = Search songs, albums, artists, podcasts
 nav-clear-search = Clear search
-nav-local-searches = Local searches
-nav-remove-local-search = Remove from local search history
-nav-clear-local-searches = Clear local search history
+nav-local-searches = Search history
+nav-remove-local-search = Remove from search history
+nav-clear-local-searches = Clear search history
 
 # A YouTube Music or YouTube link pasted into the search box.
 link-open = Open link

@@ -1310,7 +1310,7 @@ impl Mini {
     fn enter_notch(&mut self, ctx: &egui::Context) -> Option<Vec2> {
         let ppp = ctx.pixels_per_point();
         let geometry = notch::enter(ppp)?;
-        notch::reset_hover();
+        notch::reset_hover(ctx);
         self.notch_entered = true;
         self.notch_screen = Some(geometry.screen);
         self.notch_hover = None;
@@ -1374,12 +1374,10 @@ impl Mini {
         }
         let (over, h) = notch::hover(ctx, &geometry);
         self.notch_hover = Some((ctx.cumulative_pass_nr(), over, h));
-        notch::set_click_through(!over);
-        // The strip is the handle that opens the card: a hand says so, where the pointer
-        // is over the window at all (off the player, clicks go through and it can't tell).
-        if notch::over_strip(ctx.pixels_per_point(), &geometry) {
-            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-        }
+        // Hover grace keeps the card open, but only the painted shape takes clicks.
+        // Keep receiving an existing drag until release, even outside the shape.
+        let dragging = ctx.input(|i| i.pointer.any_down());
+        notch::set_click_through(!notch::pointer_over(ctx, &geometry, h) && !dragging);
         // The pointer is read from the system, so it is looked at often enough to open
         // at once; faster while the card moves.
         let moving = h > 0.001 && h < 0.999;
@@ -2481,11 +2479,15 @@ fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
 
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
 /// it), drawn by the same renderer Now playing uses so its word-by-word sweep is kept.
-fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
+fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64, notch: bool) {
     let message = |ui: &Ui, msg: &str| {
-        let g = widgets::galley(ui, msg, theme::regular(13.0), theme::text_dim(), area.width() - 24.0);
-        ui.painter().galley(area.center() - g.size() / 2.0, g, theme::text_dim());
+        let color = if notch { Color32::from_gray(160) } else { theme::text_dim() };
+        let g = widgets::galley(ui, msg, theme::regular(13.0), color, area.width() - 24.0);
+        ui.painter().galley(area.center() - g.size() / 2.0, g, color);
     };
+    if notch && app.current().is_none() {
+        return message(ui, crate::tr!("player-nothing-playing"));
+    }
     let Some((id, set)) = app.lyrics.as_ref() else {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-loading-lyrics"));
@@ -2494,7 +2496,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-no-lyrics"));
     };
-    if lyrics.sync == crate::lyrics::Sync::None {
+    if lyrics.sync == crate::lyrics::Sync::None && !notch {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
@@ -2509,6 +2511,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        notch.hash(&mut h);
         super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
@@ -2537,7 +2540,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let band_h = egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0));
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    line_ui.set_clip_rect(band.intersect(area));
+    line_ui.set_clip_rect(band.intersect(area).intersect(ui.clip_rect()));
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
@@ -2554,18 +2557,18 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             scale: app.lyric_prefs.text_scale,
             weight: app.lyric_prefs.weight,
             deco_scale: app.lyric_prefs.deco_scale,
-            size: None,
-            anchor: None,
-            padding: None,
+            size: notch.then_some(20.0),
+            anchor: notch.then_some(0.5),
+            padding: notch.then_some(8.0),
             // The card goes light in light mode: its lyrics go black to stay readable.
-            ink: theme::light().then_some(Color32::BLACK),
+            ink: theme::light().then_some(if notch { Color32::WHITE } else { Color32::BLACK }),
             follow: false,
             active_row: false,
         },
         fullscreen: false,
         glass_chip: app.look().app.glass.instrumental,
         quick_scroll: app.quick_lyric_scroll,
-        soft: true,
+        soft: !notch,
         // A right-click on the card opens its own menu.
         copy_menu: false,
     };
@@ -2711,7 +2714,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let area_top = egui::lerp(top + HEADER_H..=top + 12.0, 1.0 - chrome);
         let area_bottom = egui::lerp(bar.top() - 8.0..=cr.bottom() - 12.0, 1.0 - chrome);
         let area = Rect::from_min_max(pos2(l, area_top), pos2(cr.right() - 38.0, area_bottom));
-        card_lyrics(app, ui, area, open, now);
+        card_lyrics(app, ui, area, open, now, false);
         // The same capsule as the collapsed pill, sliding out the bottom of the card.
         if chrome > 0.001 {
             let bar = bar.translate(vec2(0.0, (1.0 - chrome) * (bar.height() + 16.0)));
@@ -3514,5 +3517,51 @@ mod tests {
         m.notch_reveal = Some(NotchReveal::WaitGeometry);
         m.reveal_notch_if_ready(2.0, true);
         assert_eq!(m.notch_reveal, None);
+    }
+
+    #[test]
+    fn notch_lyrics_allow_reader_scrolling_and_resume_following() {
+        use super::super::karaoke::{Frame, Own, View};
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, "Inter", &[]);
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        let lyrics = Lyrics {
+            lines: (0..8).map(|i| Line { start: i * 4000, dur: 4000, text: format!("Playback line {i}"), ..Default::default() }).collect(),
+            sync: Sync::Line,
+            provider: Provider::BLyricsSynced,
+            language: None,
+            songwriters: Vec::new(),
+            unison: None,
+        };
+        let area = Rect::from_min_size(pos2(20.0, 20.0), vec2(348.0, 150.0));
+        let mut view = View::default();
+        let mut draw = |now, t, wheel| {
+            let mut scrolling = false;
+            let input = egui::RawInput {
+                time: Some(now),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events: vec![egui::Event::PointerMoved(area.center())],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.input_mut(|i| i.smooth_scroll_delta = vec2(0.0, wheel));
+                let frame = Frame {
+                    lyrics: &lyrics, key: 1, roman: Vec::new(), trans: Vec::new(), t, playing: true, now, rect: area,
+                    style: &crate::preset::get("ytm-rs").lyrics, accent: Color32::RED, centered: true,
+                    own: Own { size: Some(20.0), anchor: Some(0.5), padding: Some(8.0), ..Default::default() },
+                    fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false,
+                };
+                scrolling = view.show(ui, frame).user_scrolling;
+            }).textures_delta.clear();
+            scrolling
+        };
+        draw(100.0, 1.0, 0.0);
+        assert!(draw(100.1, 1.1, -120.0));
+        assert!(draw(108.0, 9.0, 0.0));
+        assert!(!draw(134.0, 13.0, 0.0));
     }
 }

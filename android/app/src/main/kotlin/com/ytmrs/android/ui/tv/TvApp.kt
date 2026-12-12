@@ -8,11 +8,16 @@ import android.view.WindowManager
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationSpec
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -27,6 +32,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -37,6 +43,8 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.gestures.BringIntoViewSpec
+import androidx.compose.foundation.gestures.LocalBringIntoViewSpec
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -58,6 +66,7 @@ import androidx.compose.material.icons.rounded.Headphones
 import androidx.compose.material.icons.rounded.HighQuality
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
@@ -95,18 +104,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -128,6 +140,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -137,13 +150,8 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.tv.material3.Border
 import androidx.tv.material3.ClickableSurfaceDefaults
-import androidx.tv.material3.DrawerValue
 import androidx.tv.material3.ExperimentalTvMaterial3Api
-import androidx.tv.material3.NavigationDrawer
-import androidx.tv.material3.NavigationDrawerItem
-import androidx.tv.material3.NavigationDrawerItemDefaults
 import androidx.tv.material3.Surface as TvSurface
-import androidx.tv.material3.rememberDrawerState
 import coil.compose.AsyncImage
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -172,6 +180,8 @@ import uniffi.ytm_android_ffi.FfiChip
 import uniffi.ytm_android_ffi.FfiShelf
 import uniffi.ytm_android_ffi.FfiTrack
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 
 private val LocalTvReduceMotion = staticCompositionLocalOf { false }
 
@@ -213,6 +223,41 @@ private fun tvFocusScale(focusedScale: Float) =
         focusedScale = if (LocalTvReduceMotion.current) 1f else focusedScale,
     )
 
+/**
+ * Short-tween focus zoom drawn as a plain graphicsLayer. Pair with
+ * `scale = tvFocusScale(1f)` on the surface so the library's own scale
+ * spring stays settled at 1. The library spring keeps animating for
+ * several hundred ms after every D-pad move; on low-end TV GPUs that means
+ * the highlight never settles before the next press and each tap costs a
+ * dozen animating frames. A 110ms tween reads the same from across the
+ * room and settles in a handful of frames.
+ */
+@Composable
+private fun Modifier.tvFocusZoom(focusedScale: Float): Modifier {
+    var focused by remember { mutableStateOf(false) }
+    val reduceMotion = LocalTvReduceMotion.current
+    val scale by animateFloatAsState(
+        targetValue = if (focused && !reduceMotion) focusedScale else 1f,
+        animationSpec = tween(durationMillis = 110, easing = FastOutSlowInEasing),
+        label = "tvFocusZoom",
+    )
+    return this
+        .onFocusChanged { focused = it.hasFocus }
+        .graphicsLayer { scaleX = scale; scaleY = scale }
+}
+
+/**
+ * D-pad focus moves make lazy lists animate a scroll to reveal the newly
+ * focused item. The platform default spec keeps the whole viewport
+ * redrawing for ~300ms after each press; on weak TV GPUs that is most of
+ * the perceived browsing lag. 120ms keeps the motion readable while
+ * settling in a few frames.
+ */
+@OptIn(ExperimentalFoundationApi::class)
+private val tvBringIntoViewSpec = object : BringIntoViewSpec {
+    override val scrollAnimationSpec: AnimationSpec<Float> = tween(120)
+}
+
 private fun AppRoute.stableKey(): String = when (this) {
     AppRoute.Home -> "home"
     AppRoute.Explore -> "explore"
@@ -226,14 +271,16 @@ private fun AppRoute.stableKey(): String = when (this) {
 
 /**
  * Android TV (10-foot D-pad) shell:
- * - `androidx.tv.material3.NavigationDrawer` collapsible icon/label rail
+ * - Collapsible icon/label rail: fixed collapsed rail plus an overlay panel
+ *   that slides in with a layout offset (browse content never relayouts or
+ *   recomposes while the drawer animates)
  * - 48dp / 27dp overscan safe padding
  * - Focusable cards & track rows with dynamic sleeve accent border + scale
  * - Global media key (`MediaPlayPause`, `MediaNext`, `MediaPrevious`, `Back`) handling
  * - 16:9 Split Now Playing / 10-foot Karaoke screen with `FLAG_KEEP_SCREEN_ON`
  * - QR + LAN phone cookie handoff dialog with WebView fallback
  */
-@OptIn(ExperimentalTvMaterial3Api::class)
+@OptIn(ExperimentalTvMaterial3Api::class, ExperimentalFoundationApi::class)
 @Composable
 fun TvApp(
     vm: MainViewModel,
@@ -246,7 +293,15 @@ fun TvApp(
 ) {
     var showTvSignIn by remember { mutableStateOf(false) }
     var tvVideoFullscreen by remember { mutableStateOf(false) }
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    // Custom overlay drawer (see TvDrawerPanel): the expanded panel is
+    // composed at its final size and only translated in its graphics layer,
+    // so opening/closing it never relayouts or recomposes the browse content.
+    // The library drawers animate the sheet width (animateContentSize +
+    // per-item width animations), which on the Chromecast costs ~90-120ms
+    // GPU-bound frames for the whole open/close animation.
+    var drawerOpen by rememberSaveable { mutableStateOf(false) }
+    val drawerProgress = remember { Animatable(0f) }
+    var drawerPanelMounted by remember { mutableStateOf(false) }
     val menuFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
     val browseFocusMemory = remember { TvFocusMemory() }
@@ -254,7 +309,11 @@ fun TvApp(
     val saveableStateHolder = rememberSaveableStateHolder()
     var rootHasFocus by remember { mutableStateOf(false) }
 
-    val openDrawer: () -> Unit = { drawerState.setValue(DrawerValue.Open) }
+    val openDrawer: () -> Unit = { drawerOpen = true }
+    val closeDrawer: () -> Unit = { drawerOpen = false }
+    // Read lazily where hero rotation is decided, so opening the drawer does
+    // not recompose the whole TV shell.
+    val drawerOpenState = remember { derivedStateOf { drawerOpen } }
 
     // Always leave the remote somewhere; otherwise focus is lost after Back/navigation.
     LaunchedEffect(ui.currentRoute) {
@@ -262,8 +321,18 @@ fun TvApp(
         runCatching { menuFocus.requestFocus() }
     }
 
-    LaunchedEffect(drawerState.currentValue) {
-        if (drawerState.currentValue == DrawerValue.Open) {
+    LaunchedEffect(drawerOpen) {
+        if (drawerOpen) {
+            drawerPanelMounted = true
+            drawerProgress.animateTo(1f, tween(220, easing = FastOutSlowInEasing))
+        } else {
+            drawerProgress.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+            drawerPanelMounted = false
+        }
+    }
+
+    LaunchedEffect(drawerOpen) {
+        if (drawerOpen) {
             delay(80)
             runCatching { drawerFocus.requestFocus() }
         } else {
@@ -340,8 +409,8 @@ fun TvApp(
                             tvVideoFullscreen = false
                             true
                         }
-                        drawerState.currentValue == DrawerValue.Open -> {
-                            drawerState.setValue(DrawerValue.Closed)
+                        drawerOpen -> {
+                            closeDrawer()
                             true
                         }
                         else -> vm.popBack()
@@ -358,7 +427,7 @@ fun TvApp(
                 !rootHasFocus ||
                 ui.nowPlayingOpen ||
                 tvVideoFullscreen ||
-                drawerState.currentValue == DrawerValue.Open
+                drawerOpen
             ) {
                 return@onKeyEvent false
             }
@@ -376,6 +445,7 @@ fun TvApp(
         CompositionLocalProvider(
             LocalTvReduceMotion provides ui.reduceMotion,
             LocalTvFocusMemory provides browseFocusMemory,
+            LocalBringIntoViewSpec provides tvBringIntoViewSpec,
         ) {
             Box(modifier = rootModifier) {
                 if (ui.nowPlayingOpen && playback.currentTrack != null) {
@@ -391,31 +461,23 @@ fun TvApp(
                         },
                     )
                 } else {
-                    NavigationDrawer(
-                        drawerState = drawerState,
-                        drawerContent = { drawerValue ->
-                            val expanded = drawerValue == DrawerValue.Open
-                            TvDrawerRail(
-                                expanded = expanded,
-                                ui = ui,
-                                playback = playback,
-                                accent = accent,
-                                firstItemFocus = drawerFocus,
-                                onSelectRoute = { route ->
-                                    vm.navigateTop(route)
-                                    drawerState.setValue(DrawerValue.Closed)
-                                },
-                                onOpenNowPlaying = {
-                                    vm.setNowPlayingOpen(true)
-                                    drawerState.setValue(DrawerValue.Closed)
-                                },
-                            )
-                        },
-                    ) {
+                    // Overlay drawer: browse content keeps a constant layout
+                    // (start inset = collapsed rail + overscan) while the
+                    // expanded panel slides over it. Only the panel itself
+                    // moves; the browse content never relayouts.
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        // Start inset is the collapsed rail width plus the
+                        // usual 48dp overscan inset; constant in both drawer
+                        // states because the panel overlays instead of pushing.
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .padding(horizontal = 48.dp, vertical = 27.dp),
+                                .padding(
+                                    start = TvRailWidth + 48.dp,
+                                    end = 48.dp,
+                                    top = 27.dp,
+                                    bottom = 27.dp,
+                                ),
                         ) {
                             TvHeaderBar(
                                 ui = ui,
@@ -440,9 +502,52 @@ fun TvApp(
                                         onRequestSignIn = { showTvSignIn = true },
                                         onRequestVoiceSearch = onRequestVoiceSearch,
                                         onRequestRecognizeSong = onRequestRecognizeSong,
+                                        drawerOpen = { drawerOpenState.value },
                                     )
                                 }
                             }
+                            // Persistent footer player (like the phone/car mini
+                            // players): visible on every browse route while a
+                            // track is loaded, so Now Playing is one D-pad Down
+                            // plus Select away instead of a trip to the header.
+                            playback.currentTrack?.let {
+                                Spacer(Modifier.height(14.dp))
+                                TvNowPlayingBar(
+                                    vm = vm,
+                                    playback = playback,
+                                    accent = accent,
+                                    onOpenNowPlaying = { vm.setNowPlayingOpen(true) },
+                                )
+                            }
+                        }
+
+                        // Collapsed icon rail; focusing an icon opens the panel.
+                        TvDrawerRail(
+                            ui = ui,
+                            playback = playback,
+                            accent = accent,
+                            drawerOpen = drawerOpen,
+                            progress = drawerProgress,
+                            onOpen = openDrawer,
+                        )
+
+                        if (drawerPanelMounted) {
+                            TvDrawerPanel(
+                                ui = ui,
+                                playback = playback,
+                                accent = accent,
+                                panelFocusable = drawerOpen,
+                                firstItemFocus = drawerFocus,
+                                progress = drawerProgress,
+                                onSelectRoute = { route ->
+                                    vm.navigateTop(route)
+                                    closeDrawer()
+                                },
+                                onOpenNowPlaying = {
+                                    vm.setNowPlayingOpen(true)
+                                    closeDrawer()
+                                },
+                            )
                         }
                     }
                 }
@@ -504,21 +609,39 @@ fun TvApp(
     }
 }
 
+private val TvRailWidth = 80.dp
+private val TvPanelWidth = 280.dp
+private val TvDrawerBackground = Color(0xFF100D14)
+private val TvDrawerItemHeight = 56.dp
+private val TvDrawerItemHeightTwoLine = 64.dp
+
+private val TvDrawerItems = listOf(
+    Triple(AppRoute.Home, "Home", Icons.Rounded.Home),
+    Triple(AppRoute.Explore, "Explore", Icons.Rounded.Explore),
+    Triple(AppRoute.Search, "Search", Icons.Rounded.Search),
+    Triple(AppRoute.Library, "Library", Icons.Rounded.LibraryMusic),
+    Triple(AppRoute.Settings, "Settings", Icons.Rounded.Settings),
+)
+
+/**
+ * Collapsed icon rail, always composed at a fixed 80dp width. Focusing an
+ * icon opens the expanded panel (the usual 10-foot gesture).
+ */
 @OptIn(ExperimentalTvMaterial3Api::class)
 @Composable
-private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
-    expanded: Boolean,
+private fun TvDrawerRail(
     ui: UiState,
     playback: PlaybackState,
     accent: Color,
-    firstItemFocus: FocusRequester,
-    onSelectRoute: (AppRoute) -> Unit,
-    onOpenNowPlaying: () -> Unit,
+    drawerOpen: Boolean,
+    progress: Animatable<Float, AnimationVector1D>,
+    onOpen: () -> Unit,
 ) {
     Column(
         modifier = Modifier
+            .width(TvRailWidth)
             .fillMaxHeight()
-            .background(Color(0xE0100D14))
+            .background(TvDrawerBackground)
             .padding(horizontal = 12.dp, vertical = 27.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -532,49 +655,119 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
                     .clip(CircleShape)
                     .background(accent),
             )
-            if (expanded) {
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "ytm-rs",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = YtmTokens.Text,
-                    fontWeight = FontWeight.ExtraBold,
+        }
+
+        // Guard against the focus system handing focus back to a rail icon
+        // while the panel is animating closed (items become unfocusable);
+        // only a settled-closed rail may open the drawer on focus.
+        val openOnFocus: () -> Boolean = { !drawerOpen && progress.value <= 0f }
+
+        TvDrawerItems.forEach { (route, label, icon) ->
+            val selected = !ui.nowPlayingOpen && ui.currentRoute == route
+            TvDrawerIconItem(
+                selected = selected,
+                accent = accent,
+                openOnFocus = openOnFocus,
+                onOpen = onOpen,
+                onClick = onOpen,
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) accent else YtmTokens.TextDim,
                 )
             }
         }
 
-        val items = listOf(
-            Triple(AppRoute.Home, "Home", Icons.Rounded.Home),
-            Triple(AppRoute.Explore, "Explore", Icons.Rounded.Explore),
-            Triple(AppRoute.Search, "Search", Icons.Rounded.Search),
-            Triple(AppRoute.Library, "Library", Icons.Rounded.LibraryMusic),
-            Triple(AppRoute.Settings, "Settings", Icons.Rounded.Settings),
-        )
+        Spacer(Modifier.weight(1f))
 
-        val itemColors = NavigationDrawerItemDefaults.colors(
-            containerColor = Color.Transparent,
-            contentColor = YtmTokens.TextDim,
-            focusedContainerColor = accent.copy(alpha = 0.24f),
-            focusedContentColor = YtmTokens.Text,
-            selectedContainerColor = Color.White.copy(alpha = 0.12f),
-            selectedContentColor = YtmTokens.Text,
-        )
-
-        items.forEach { (route, label, icon) ->
-            val selected = !ui.nowPlayingOpen && ui.currentRoute == route
-            NavigationDrawerItem(
-                selected = selected,
-                onClick = { onSelectRoute(route) },
-                colors = itemColors,
-                modifier = if (route == AppRoute.Home) Modifier.focusRequester(firstItemFocus) else Modifier,
-                leadingContent = {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = label,
-                        tint = if (selected) accent else YtmTokens.TextDim,
-                    )
-                },
+        playback.currentTrack?.let { cur ->
+            TvDrawerIconItem(
+                selected = ui.nowPlayingOpen,
+                accent = accent,
+                height = TvDrawerItemHeightTwoLine,
+                openOnFocus = openOnFocus,
+                onOpen = onOpen,
+                onClick = onOpen,
             ) {
+                TvThumb(
+                    url = cur.thumbUrl,
+                    contentDescription = cur.title,
+                    size = 28.dp,
+                    shape = RoundedCornerShape(6.dp),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * Expanded drawer panel. Composed at its final size only while the drawer
+ * is open or animating; the open/close animation is a layout offset of the
+ * panel alone, so the browse content behind it never relayouts or
+ * recomposes per frame.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvDrawerPanel(
+    ui: UiState,
+    playback: PlaybackState,
+    accent: Color,
+    panelFocusable: Boolean,
+    firstItemFocus: FocusRequester,
+    progress: Animatable<Float, AnimationVector1D>,
+    onSelectRoute: (AppRoute) -> Unit,
+    onOpenNowPlaying: () -> Unit,
+) {
+    val panelWidthPx = with(LocalDensity.current) { TvPanelWidth.toPx() }
+    Column(
+        modifier = Modifier
+            .width(TvPanelWidth)
+            .fillMaxHeight()
+            // Layout-phase offset, deliberately not a graphicsLayer: a
+            // layer would be composited as a separate full-screen texture
+            // every animation frame, which measured slower on the
+            // Chromecast GPU than remeasuring this small panel subtree
+            // while its (single-layer) damage stays in the left strip.
+            .offset { IntOffset((-panelWidthPx * (1f - progress.value)).roundToInt(), 0) }
+            .background(TvDrawerBackground)
+            .padding(horizontal = 12.dp, vertical = 27.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(accent),
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "ytm-rs",
+                style = MaterialTheme.typography.titleMedium,
+                color = YtmTokens.Text,
+                fontWeight = FontWeight.ExtraBold,
+            )
+        }
+
+        TvDrawerItems.forEach { (route, label, icon) ->
+            val selected = !ui.nowPlayingOpen && ui.currentRoute == route
+            TvDrawerPanelItem(
+                selected = selected,
+                accent = accent,
+                focusable = panelFocusable,
+                focusRequester = if (route == AppRoute.Home) firstItemFocus else null,
+                onClick = { onSelectRoute(route) },
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = label,
+                    tint = if (selected) accent else YtmTokens.TextDim,
+                )
+                Spacer(Modifier.width(12.dp))
                 Text(label, style = MaterialTheme.typography.titleMedium, maxLines = 1)
             }
         }
@@ -582,19 +775,21 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
         Spacer(Modifier.weight(1f))
 
         playback.currentTrack?.let { cur ->
-            NavigationDrawerItem(
+            TvDrawerPanelItem(
                 selected = ui.nowPlayingOpen,
+                accent = accent,
+                focusable = panelFocusable,
+                focusRequester = null,
+                height = TvDrawerItemHeightTwoLine,
                 onClick = onOpenNowPlaying,
-                colors = itemColors,
-                leadingContent = {
-                    TvThumb(
-                        url = cur.thumbUrl,
-                        contentDescription = cur.title,
-                        size = 28.dp,
-                        shape = RoundedCornerShape(6.dp),
-                    )
-                },
             ) {
+                TvThumb(
+                    url = cur.thumbUrl,
+                    contentDescription = cur.title,
+                    size = 28.dp,
+                    shape = RoundedCornerShape(6.dp),
+                )
+                Spacer(Modifier.width(12.dp))
                 Column {
                     Text(
                         "Now Playing",
@@ -612,6 +807,72 @@ private fun androidx.tv.material3.NavigationDrawerScope.TvDrawerRail(
                 }
             }
         }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvDrawerIconItem(
+    selected: Boolean,
+    accent: Color,
+    height: Dp = TvDrawerItemHeight,
+    openOnFocus: () -> Boolean,
+    onOpen: () -> Unit,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    TvSurface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
+            contentColor = YtmTokens.TextDim,
+            focusedContainerColor = accent.copy(alpha = 0.24f),
+            focusedContentColor = YtmTokens.Text,
+        ),
+        scale = tvFocusScale(1f),
+        modifier = Modifier
+            .width(56.dp)
+            .height(height)
+            .onFocusChanged { if (it.hasFocus && openOnFocus()) onOpen() },
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { content() }
+    }
+}
+
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvDrawerPanelItem(
+    selected: Boolean,
+    accent: Color,
+    focusable: Boolean,
+    focusRequester: FocusRequester?,
+    height: Dp = TvDrawerItemHeight,
+    onClick: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    TvSurface(
+        onClick = onClick,
+        shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(999.dp)),
+        colors = ClickableSurfaceDefaults.colors(
+            containerColor = if (selected) Color.White.copy(alpha = 0.12f) else Color.Transparent,
+            contentColor = YtmTokens.TextDim,
+            focusedContainerColor = accent.copy(alpha = 0.24f),
+            focusedContentColor = YtmTokens.Text,
+        ),
+        scale = tvFocusScale(1f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(height)
+            .focusProperties { canFocus = focusable }
+            .then(if (focusRequester != null) Modifier.focusRequester(focusRequester) else Modifier),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) { content() }
     }
 }
 
@@ -684,7 +945,8 @@ private fun TvHeaderBar(
                     border = Border(BorderStroke(1.dp, YtmTokens.GlassBorder), shape = RoundedCornerShape(999.dp)),
                     focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
                 ),
-                scale = tvFocusScale(1.04f),
+                scale = tvFocusScale(1f),
+                modifier = Modifier.tvFocusZoom(1.04f),
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
@@ -739,6 +1001,191 @@ private fun TvHeaderBar(
 }
 
 /**
+ * Persistent footer player shown on every browse route while a track is
+ * loaded. The metadata area (artwork, title, artist and the "Now Playing"
+ * hint) is the quick route into the full-screen player; the transport
+ * buttons next to it stay usable without leaving the current screen, as on
+ * the phone and car mini players. The bar itself is not one big click
+ * target on purpose: on TV the focus has to land on individual controls,
+ * and a focusable container would swallow the D-pad navigation between them.
+ */
+@OptIn(ExperimentalTvMaterial3Api::class)
+@Composable
+private fun TvNowPlayingBar(
+    vm: MainViewModel,
+    playback: PlaybackState,
+    accent: Color,
+    onOpenNowPlaying: () -> Unit,
+) {
+    val track = playback.currentTrack ?: return
+    val focusMemory = LocalTvFocusMemory.current
+    val openFocus = remember { FocusRequester() }
+    TvFocusKey(openFocus, "footer:open-now-playing")
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(84.dp)
+            .clip(YtmTokens.PlayerBarShape)
+            .background(Color(0xF214111A))
+            .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PlayerBarShape),
+    ) {
+        TvFooterTopLine()
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            TvSurface(
+                onClick = onOpenNowPlaying,
+                shape = ClickableSurfaceDefaults.shape(RoundedCornerShape(12.dp)),
+                colors = ClickableSurfaceDefaults.colors(
+                    containerColor = Color.Transparent,
+                    focusedContainerColor = accent.copy(alpha = 0.22f),
+                    contentColor = YtmTokens.Text,
+                    focusedContentColor = YtmTokens.Text,
+                ),
+                border = ClickableSurfaceDefaults.border(
+                    focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(12.dp)),
+                ),
+                scale = tvFocusScale(1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .tvFocusZoom(1.02f)
+                    .focusRequester(openFocus)
+                    .onFocusChanged {
+                        if (it.isFocused) focusMemory?.targetKey = "footer:open-now-playing"
+                    },
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvThumb(
+                        url = track.thumbUrl,
+                        contentDescription = track.title,
+                        size = 54.dp,
+                        shape = YtmTokens.ThumbShape,
+                        background = YtmTokens.GlassPanel,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (playback.isBuffering) {
+                                // Determinate on purpose: an indeterminate
+                                // spinner animates continuously while
+                                // buffering, costing constant frames in browse.
+                                CircularProgressIndicator(
+                                    progress = { 0.75f },
+                                    color = accent,
+                                    strokeWidth = 2.dp,
+                                    modifier = Modifier.size(16.dp),
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.GraphicEq,
+                                    contentDescription = null,
+                                    tint = if (playback.isPlaying) accent else YtmTokens.TextDim,
+                                    modifier = Modifier.size(17.dp),
+                                )
+                            }
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = track.title,
+                                style = MaterialTheme.typography.titleSmall,
+                                color = YtmTokens.Text,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        if (track.artists.isNotBlank()) {
+                            Text(
+                                text = track.artists,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = YtmTokens.TextDim,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "Now Playing",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = accent,
+                        maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = Icons.Rounded.KeyboardArrowUp,
+                        contentDescription = "Open Now Playing",
+                        tint = accent,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            TvCircleIconBtn(
+                icon = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                desc = "Like",
+                accent = accent,
+                active = track.liked,
+                sizeDp = 48,
+            ) { vm.player.toggleCurrentLike() }
+
+            TvCircleIconBtn(
+                icon = Icons.Rounded.SkipPrevious,
+                desc = "Previous",
+                accent = accent,
+                sizeDp = 48,
+            ) { vm.player.skipPrevious() }
+
+            TvCircleIconBtn(
+                icon = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                desc = "Play/Pause",
+                accent = accent,
+                active = true,
+                sizeDp = 54,
+            ) { vm.player.togglePlayPause() }
+
+            TvCircleIconBtn(
+                icon = Icons.Rounded.SkipNext,
+                desc = "Next",
+                accent = accent,
+                sizeDp = 48,
+            ) { vm.player.skipNext() }
+        }
+    }
+}
+
+/**
+ * Static separator line along the top edge of the footer bar.
+ *
+ * Deliberately shows no live progress. Measured on the Chromecast:
+ * every periodic redraw here costs a full ~34ms GPU composite frame
+ * on this hardware, and any redraw cadence (the ~30fps position
+ * ticker, a 4Hz bucket, even a 1Hz poll) rendered idle browse while
+ * music played at 13-456 frames per 12s vs 0 frames in the pre-footer
+ * build — and those hitch frames land inside focus/screen animations,
+ * which reads as UI lag. The footer therefore never invalidates on a
+ * timer; live position stays on the Now Playing screen, which owns
+ * the 30fps ticker for karaoke/seek.
+ */
+@Composable
+private fun TvFooterTopLine() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(3.dp)
+            .background(Color.White.copy(alpha = 0.12f)),
+    )
+}
+
+/**
  * Account chip for the TV header: avatar (photo or initial) plus the account
  * name ellipsized inside a fixed budget, so long names shorten gracefully
  * instead of being pushed off screen by the other header items.
@@ -768,8 +1215,9 @@ private fun TvAccountPill(
             border = Border(BorderStroke(1.dp, YtmTokens.GlassBorder), shape = RoundedCornerShape(999.dp)),
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
         ),
-        scale = tvFocusScale(1.05f),
+        scale = tvFocusScale(1f),
         modifier = Modifier
+            .tvFocusZoom(1.05f)
             .focusRequester(pillFocus)
             .onFocusChanged {
                 if (it.isFocused) focusMemory?.targetKey = "header:account"
@@ -855,8 +1303,9 @@ private fun TvActionPill(
             ),
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = RoundedCornerShape(999.dp)),
         ),
-        scale = tvFocusScale(1.05f),
+        scale = tvFocusScale(1f),
         modifier = modifier
+            .tvFocusZoom(1.05f)
             .focusRequester(pillFocus)
             .onFocusChanged {
                 if (it.isFocused && memoryKey != null) focusMemory?.targetKey = memoryKey
@@ -888,9 +1337,10 @@ private fun TvRouteBody(
     onRequestSignIn: () -> Unit,
     onRequestVoiceSearch: (() -> Unit)?,
     onRequestRecognizeSong: (() -> Unit)?,
+    drawerOpen: () -> Boolean = { false },
 ) {
     when (val route = ui.currentRoute) {
-        AppRoute.Home -> TvHomeBody(vm, ui, playback, accent)
+        AppRoute.Home -> TvHomeBody(vm, ui, playback, accent, drawerOpen)
         AppRoute.Explore -> TvExploreBody(vm, ui, playback, accent)
         is AppRoute.Mood -> TvMoodBody(vm, ui, playback, accent, route.params)
         AppRoute.Search -> TvSearchBody(vm, ui, playback, accent, onRequestVoiceSearch, onRequestRecognizeSong)
@@ -907,9 +1357,19 @@ private fun TvHomeBody(
     ui: UiState,
     playback: PlaybackState,
     accent: Color,
+    drawerOpen: () -> Boolean = { false },
 ) {
     val listState = rememberLazyListState()
     val scope = rememberCoroutineScope()
+    // Hero rotation must not fight the user for frames while they browse:
+    // a crossfade over the 720p artwork costs a burst of full-width redraws
+    // exactly when focus/scroll animations need them. Pause it while the
+    // list is scrolling or the hero has been scrolled past the first item.
+    val heroRotationPaused by remember(listState, drawerOpen) {
+        derivedStateOf {
+            listState.isScrollInProgress || listState.firstVisibleItemIndex > 0 || drawerOpen()
+        }
+    }
     val shouldLoadMore by remember {
         derivedStateOf {
             val info = listState.layoutInfo
@@ -962,6 +1422,7 @@ private fun TvHomeBody(
                     heroes = heroes,
                     accent = accent,
                     playFocus = heroPlayFocus,
+                    pauseRotation = { heroRotationPaused },
                     onActionFocused = {
                         scope.launch { listState.scrollToItem(0, 0) }
                     },
@@ -1083,6 +1544,7 @@ private fun TvHomeHero(
     heroes: List<TvHeroItem>,
     accent: Color,
     playFocus: FocusRequester,
+    pauseRotation: () -> Boolean = { false },
     onActionFocused: () -> Unit = {},
     onPlay: (TvHeroItem) -> Unit,
     onOpen: (TvHeroItem) -> Unit,
@@ -1095,7 +1557,22 @@ private fun TvHomeHero(
     val context = LocalContext.current
     val lifecycleState by LocalLifecycleOwner.current.lifecycle.currentStateFlow
         .collectAsStateWithLifecycle()
-    val canRotate = heroes.size > 1 && !reduceMotion && !focusPaused &&
+    // Scrims are identical for every slide, so build them once and draw them
+    // above the crossfade instead of once per animating layer.
+    val horizontalScrim = remember {
+        Brush.horizontalGradient(
+            0f to YtmTokens.Bg.copy(alpha = 0.96f),
+            0.46f to YtmTokens.Bg.copy(alpha = 0.72f),
+            1f to Color.Transparent,
+        )
+    }
+    val verticalScrim = remember {
+        Brush.verticalGradient(
+            0.55f to Color.Transparent,
+            1f to YtmTokens.Bg.copy(alpha = 0.78f),
+        )
+    }
+    val canRotate = heroes.size > 1 && !reduceMotion && !focusPaused && !pauseRotation() &&
         lifecycleState == Lifecycle.State.RESUMED
 
     LaunchedEffect(canRotate, heroes) {
@@ -1149,8 +1626,10 @@ private fun TvHomeHero(
         AnimatedContent(
             targetState = index,
             transitionSpec = {
-                fadeIn(tween(if (reduceMotion) 0 else 350)) togetherWith
-                    fadeOut(tween(if (reduceMotion) 0 else 350))
+                // Shorter crossfade: two stacked 720p artworks plus gradients
+                // are among the most expensive frames on low-end TV GPUs.
+                fadeIn(tween(if (reduceMotion) 0 else 220)) togetherWith
+                    fadeOut(tween(if (reduceMotion) 0 else 220))
             },
             label = "tv_hero",
         ) { shown ->
@@ -1169,43 +1648,27 @@ private fun TvHomeHero(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.horizontalGradient(
-                                0f to YtmTokens.Bg.copy(alpha = 0.96f),
-                                0.46f to YtmTokens.Bg.copy(alpha = 0.72f),
-                                1f to Color.Transparent,
-                            ),
-                        ),
-                )
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                0.55f to Color.Transparent,
-                                1f to YtmTokens.Bg.copy(alpha = 0.78f),
-                            ),
-                        ),
-                )
             }
         }
+
+        // Static scrims over the crossfading artwork. Keeping them out of the
+        // animation halves the full-screen gradient work on every fade frame.
+        Box(modifier = Modifier.fillMaxSize().background(horizontalScrim))
+        Box(modifier = Modifier.fillMaxSize().background(verticalScrim))
 
         // Copy lives outside the artwork animation (like the action buttons)
         // so a slide change can never clip it; it simply fades back in.
         val textFade = remember { Animatable(1f) }
         LaunchedEffect(index) {
             textFade.snapTo(0f)
-            textFade.animateTo(1f, animationSpec = tween(if (reduceMotion) 0 else 350))
+            textFade.animateTo(1f, animationSpec = tween(if (reduceMotion) 0 else 220))
         }
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .padding(start = 30.dp, top = 22.dp, end = 30.dp)
                 .widthIn(max = 640.dp)
-                .alpha(textFade.value),
+                .graphicsLayer { alpha = textFade.value },
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             if (hero.kicker.isNotBlank()) {
@@ -2044,8 +2507,9 @@ private fun TvMediaCard(
             border = Border(BorderStroke(1.dp, Color.Transparent), shape = YtmTokens.CardShape),
             focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = YtmTokens.CardShape),
         ),
-        scale = tvFocusScale(1.06f),
+        scale = tvFocusScale(1f),
         modifier = Modifier
+            .tvFocusZoom(1.06f)
             .width(180.dp)
             .focusRequester(cardFocus)
             .onFocusChanged {
@@ -2138,9 +2602,10 @@ private fun TvTrackRow(
                 ),
                 focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = YtmTokens.CardShape),
             ),
-            scale = tvFocusScale(1.015f),
+            scale = tvFocusScale(1f),
             modifier = Modifier
                 .weight(1f)
+                .tvFocusZoom(1.015f)
                 .focusRequester(rowFocus)
                 .onFocusChanged {
                     if (it.isFocused) focusMemory?.targetKey = rowKey
@@ -2201,8 +2666,9 @@ private fun TvTrackRow(
             border = ClickableSurfaceDefaults.border(
                 focusedBorder = Border(BorderStroke(2.5.dp, accent), shape = CircleShape),
             ),
-            scale = tvFocusScale(1.08f),
+            scale = tvFocusScale(1f),
             modifier = Modifier
+                .tvFocusZoom(1.08f)
                 .focusRequester(moreFocus)
                 .onFocusChanged {
                     if (it.isFocused) focusMemory?.targetKey = moreKey
@@ -2694,8 +3160,8 @@ private fun TvCircleIconBtn(
         border = ClickableSurfaceDefaults.border(
             focusedBorder = Border(BorderStroke(2.5.dp, Color.White), shape = CircleShape),
         ),
-        scale = tvFocusScale(1.12f),
-        modifier = modifier,
+        scale = tvFocusScale(1f),
+        modifier = modifier.tvFocusZoom(1.12f),
     ) {
         Box(modifier = Modifier.size(sizeDp.dp), contentAlignment = Alignment.Center) {
             Icon(icon, contentDescription = desc, modifier = Modifier.size((sizeDp / 2).dp))
@@ -2855,7 +3321,15 @@ private fun TvNowPlayingProgressBlock(
     durationMs: Long,
     accent: Color,
 ) {
-    val positionMs by vm.positionMs.collectAsStateWithLifecycle()
+    // The position clock ticks at ~30fps, but this block shows a slow-moving
+    // bar and a seconds-resolution label. Ten updates a second is plenty and
+    // leaves the GPU to the lyrics beside it.
+    val positionFlow = remember(vm) {
+        vm.positionMs
+            .map { (it / 100L) * 100L }
+            .distinctUntilChanged()
+    }
+    val positionMs by positionFlow.collectAsStateWithLifecycle(initialValue = 0L)
     val progress = if (durationMs > 0) {
         (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
     } else {

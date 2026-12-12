@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -97,6 +99,9 @@ fun KawarpBackdrop(
     var prevBitmap by remember { mutableStateOf(idleBitmap) }
     var currBitmap by remember { mutableStateOf(idleBitmap) }
     val blendAnim = remember { Animatable(1f) }
+    // Read the crossfade in the draw phase, not in composition: the 850ms
+    // fade used to recompose (and re-record) the full-screen layer every frame.
+    val blend = remember(blendAnim) { blendAnim.asState() }
     var bgTime by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(art) {
@@ -141,7 +146,7 @@ fun KawarpBackdrop(
             KawarpAgslLayer(
                 prevBitmap = prevBitmap,
                 currBitmap = currBitmap,
-                blend = blendAnim.value,
+                blend = blend,
                 time = bgTime,
                 dim = dim,
             )
@@ -149,7 +154,7 @@ fun KawarpBackdrop(
             KawarpCompatLayer(
                 prevBitmap = prevBitmap,
                 currBitmap = currBitmap,
-                blend = blendAnim.value,
+                blend = blend,
                 time = bgTime,
                 dim = dim,
                 reduceMotion = reduceMotion || !animate,
@@ -163,7 +168,7 @@ fun KawarpBackdrop(
 private fun KawarpAgslLayer(
     prevBitmap: Bitmap,
     currBitmap: Bitmap,
-    blend: Float,
+    blend: State<Float>,
     time: Float,
     dim: Float,
 ) {
@@ -180,7 +185,7 @@ private fun KawarpAgslLayer(
         shader.setInputShader("u_a", shaderA)
         shader.setInputShader("u_b", shaderB)
         shader.setFloatUniform("u_resolution", size.width.coerceAtLeast(1f), size.height.coerceAtLeast(1f))
-        shader.setFloatUniform("u_blend", blend)
+        shader.setFloatUniform("u_blend", blend.value)
         shader.setFloatUniform("u_time", time)
         shader.setFloatUniform("u_dim", dim)
         shader.setFloatUniform("u_intensity", 0.28f)
@@ -230,7 +235,7 @@ private fun renderStaticBackdropBitmap(source: Bitmap, dim: Float, widthPx: Int,
 private fun KawarpCompatLayer(
     prevBitmap: Bitmap,
     currBitmap: Bitmap,
-    blend: Float,
+    blend: State<Float>,
     time: Float,
     dim: Float,
     reduceMotion: Boolean,
@@ -243,7 +248,9 @@ private fun KawarpCompatLayer(
     // The live path re-runs a full-screen gradient + 64px upscale on every
     // frame, which dominates frame time on low-end TV GPUs whenever sibling
     // content (scrolling lists, focus changes) invalidates the screen.
-    val settled = blend >= 0.999f
+    // Only the settled boolean is read in composition, so the 850ms fade
+    // no longer recomposes this layer on every frame.
+    val settled by remember { derivedStateOf { blend.value >= 0.999f } }
     val cacheable = reduceMotion && settled
     var cached by remember { mutableStateOf<CachedBackdrop?>(null) }
 
@@ -273,6 +280,7 @@ private fun KawarpCompatLayer(
                         radius = size.maxDimension * 0.78f,
                     )
                     onDrawBehind {
+                        val blendValue = blend.value
                         val hit = cached
                         if (
                             cacheable && hit != null &&
@@ -295,12 +303,12 @@ private fun KawarpCompatLayer(
                         val dstOffset = IntOffset((-padW / 2 + driftX.roundToInt()), (-padH / 2 + driftY.roundToInt()))
                         val dstSize = IntSize((size.width + padW).roundToInt(), (size.height + padH).roundToInt())
 
-                        if (blend < 0.999f) {
+                        if (blendValue < 0.999f) {
                             drawImage(
                                 image = prevImg,
                                 dstOffset = dstOffset,
                                 dstSize = dstSize,
-                                alpha = (1f - blend) * dim,
+                                alpha = (1f - blendValue) * dim,
                                 filterQuality = FilterQuality.Medium,
                             )
                         }
@@ -308,7 +316,7 @@ private fun KawarpCompatLayer(
                             image = currImg,
                             dstOffset = dstOffset,
                             dstSize = dstSize,
-                            alpha = blend * dim,
+                            alpha = blendValue * dim,
                             filterQuality = FilterQuality.Medium,
                         )
                         drawRect(brush = vignette)

@@ -134,6 +134,8 @@ import com.ytmrs.android.ui.MainViewModel
 import com.ytmrs.android.ui.RecognizeState
 import com.ytmrs.android.ui.isCurrentSong
 import com.ytmrs.android.ui.theme.YtmTokens
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import uniffi.ytm_android_ffi.FfiCard
 import uniffi.ytm_android_ffi.FfiChip
 import uniffi.ytm_android_ffi.FfiTrack
@@ -1264,7 +1266,20 @@ fun ScopedKaraokeLyricsView(
     isTvMode: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val rawPositionMs by vm.positionMs.collectAsStateWithLifecycle()
+    // The player publishes a position tick every ~33ms. Collecting it raw here
+    // recomposes this whole screen (and the lyrics tree) at ~30fps even though
+    // KaraokeLyricsView already quantizes its own clock on TV. Quantize the
+    // flow itself so no frame above the list is scheduled for an unchanged step.
+    val positionFlow = remember(isTvMode, vm) {
+        if (isTvMode) {
+            vm.positionMs
+                .map { (it / TV_POSITION_STEP_MS) * TV_POSITION_STEP_MS }
+                .distinctUntilChanged()
+        } else {
+            vm.positionMs
+        }
+    }
+    val rawPositionMs by positionFlow.collectAsStateWithLifecycle(initialValue = 0L)
     KaraokeLyricsView(
         lyrics = playback.lyrics,
         loading = playback.lyricsLoading,
@@ -1275,6 +1290,9 @@ fun ScopedKaraokeLyricsView(
         modifier = modifier,
     )
 }
+
+/** TV karaoke clock granularity: 50ms keeps the highlight smooth without a 30fps tree. */
+private const val TV_POSITION_STEP_MS = 50L
 
 @Composable
 private fun FullscreenProgressBar(

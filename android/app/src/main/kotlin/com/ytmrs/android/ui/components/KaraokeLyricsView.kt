@@ -35,6 +35,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -112,6 +113,10 @@ fun KaraokeLyricsView(
         if (isPlain) -1
         else findActiveLineIndex(lyrics.lines, clockMs)
     }
+
+    // Keep the ticking clock out of the LazyColumn item lambda (so its
+    // identity stays stable) and let only the active line read it.
+    val clockState = rememberUpdatedState(clockMs)
 
     val listState = rememberLazyListState()
     var lastUserScrollAt by remember { mutableLongStateOf(0L) }
@@ -191,7 +196,7 @@ fun KaraokeLyricsView(
                     isPlain = isPlain,
                     // Only the active line reads the ticking clock. Passing a
                     // stable value to the rest lets them skip recomposition.
-                    clockMs = if (isActive) clockMs else 0L,
+                    clockMs = if (isActive) clockState.value else 0L,
                     accent = accent,
                     isTvMode = isTvMode,
                     onClick = {
@@ -270,21 +275,31 @@ private fun KaraokeLineItem(
     onClick: () -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
-    val targetScale = when {
-        focused && isTvMode -> 1.03f
-        isActive || isPlain -> 1.0f
-        else -> 0.95f
+    // The TV path never uses the transform or the layer alpha (dimming is baked
+    // into the text color), so do not pay for two animations per visible line.
+    val scale: Float
+    val baseAlpha: Float
+    if (isTvMode) {
+        scale = 1f
+        baseAlpha = 1f
+    } else {
+        val targetScale = when {
+            isActive || isPlain -> 1.0f
+            else -> 0.95f
+        }
+        val animatedScale by animateFloatAsState(
+            targetValue = targetScale,
+            animationSpec = tween(durationMillis = 166, easing = ScrollEasing),
+            label = "lineScale",
+        )
+        val animatedAlpha by animateFloatAsState(
+            targetValue = if (isActive || isPlain) 1.0f else 0.40f,
+            animationSpec = tween(durationMillis = 220),
+            label = "lineAlpha",
+        )
+        scale = animatedScale
+        baseAlpha = animatedAlpha
     }
-    val scale by animateFloatAsState(
-        targetValue = targetScale,
-        animationSpec = if (isTvMode) tween(durationMillis = 0) else tween(durationMillis = 166, easing = ScrollEasing),
-        label = "lineScale",
-    )
-    val baseAlpha by animateFloatAsState(
-        targetValue = if (isActive || isPlain) 1.0f else 0.40f,
-        animationSpec = if (isTvMode) tween(durationMillis = 0) else tween(durationMillis = 220),
-        label = "lineAlpha",
-    )
 
     // TV path: a blurred text shadow, a scale animation and a permanent
     // graphics/clip layer per line are too expensive at 1080p on a TV GPU.
@@ -388,11 +403,18 @@ private fun KaraokeWordToken(
     val dur = (part.endMs - part.startMs).coerceAtLeast(1).toFloat()
     val rawProgress = ((clockMs - part.startMs).toFloat() / (dur * 1.15f)).coerceIn(0f, 1.15f)
     val litFraction = rawProgress.coerceIn(0f, 1f)
-    val wordLift by animateFloatAsState(
-        targetValue = if (rawProgress > 0.02f && rawProgress < 1.05f) -2.5f else 0f,
-        animationSpec = tween(if (isTvMode) 0 else 140),
-        label = "wordLift",
-    )
+    // TV path does not lift words (no translation layer); skip the animation.
+    val wordLift: Float
+    if (isTvMode) {
+        wordLift = 0f
+    } else {
+        val animatedLift by animateFloatAsState(
+            targetValue = if (rawProgress > 0.02f && rawProgress < 1.05f) -2.5f else 0f,
+            animationSpec = tween(140),
+            label = "wordLift",
+        )
+        wordLift = animatedLift
+    }
 
     // TV path: settled words draw once (lit or dim). Only the words currently
     // being sung pay for the double draw, and none pay for a graphics layer.
@@ -419,7 +441,9 @@ private fun KaraokeWordToken(
                     clipRect(right = splitX) {
                         this@drawWithContent.drawContent()
                     }
-                    if (litFraction < 1f) {
+                    // The soft edge allocates a gradient shader per word per
+                    // frame; on TV the hard clip is cheap and reads the same.
+                    if (!isTvMode && litFraction < 1f) {
                         val edgeW = (size.width * 0.12f).coerceAtLeast(4f)
                         drawRect(
                             brush = Brush.horizontalGradient(

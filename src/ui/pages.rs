@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::{Scope, Spelling};
@@ -1727,8 +1727,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     }
     ui.painter().text(base - vec2(0.0, 44.0), Align2::LEFT_BOTTOM, &a.name, theme::bold(58.0), Color32::WHITE);
     let numbers: Vec<String> = [
-        a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::decimal(&compact(s)))),
-        a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::decimal(&compact(m)))),
+        a.subscribers.map(|s| crate::tr!("status-subscribers", count = s, shown = crate::i18n::count(s))),
+        a.monthly_audience.map(|m| crate::tr!("status-monthly-audience", count = m, shown = crate::i18n::count(m))),
     ]
     .into_iter()
     .flatten()

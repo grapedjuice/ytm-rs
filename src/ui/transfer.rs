@@ -1577,7 +1577,7 @@ fn candidate_row(ui: &mut Ui, t: &YtTrack, video: bool, current: bool, selected:
     if let Some(a) = &t.album {
         meta = format!("{meta} • {}", a.name);
     } else if let Some(p) = t.plays {
-        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::backend::compact(p)));
+        meta = format!("{meta} • {}", crate::tr!("transfer-views", count = crate::i18n::count(p)));
     }
     text_at(ui, pos2(x, rect.top() + 28.0), &meta, theme::regular(13.0), theme::text_dim(), tw);
     if play.clicked() {

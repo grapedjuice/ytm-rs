@@ -9,6 +9,7 @@ fn main() {
     // older macOS, which it checks before tapping.
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos") {
         println!("cargo:rustc-link-arg=-Wl,-weak_framework,CoreAudio");
+        compile_macos_spatial();
     }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
@@ -115,4 +116,34 @@ fn locales() {
     }
     out += "]\n";
     std::fs::write(std::path::Path::new(&std::env::var("OUT_DIR").unwrap()).join("locales.rs"), out).unwrap();
+}
+
+fn compile_macos_spatial() {
+    let src = "src/audio/macos_spatial.m";
+    println!("cargo:rerun-if-changed={src}");
+    let out_dir = std::path::PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    let obj = out_dir.join("macos_spatial.o");
+    let lib = out_dir.join("libmacos_spatial.a");
+
+    let status = std::process::Command::new("clang")
+        .args(["-c", "-fobjc-arc", "-O2", "-Wall", "-Wextra", "-o"])
+        .arg(&obj)
+        .arg(src)
+        .status()
+        .expect("failed to invoke clang for macos_spatial.m");
+    assert!(status.success(), "clang failed to compile {src}");
+
+    let status = std::process::Command::new("ar")
+        .args(["rcs"])
+        .arg(&lib)
+        .arg(&obj)
+        .status()
+        .expect("failed to invoke ar for libmacos_spatial.a");
+    assert!(status.success(), "ar failed to archive libmacos_spatial.a");
+
+    println!("cargo:rustc-link-search=native={}", out_dir.display());
+    println!("cargo:rustc-link-lib=static=macos_spatial");
+    println!("cargo:rustc-link-lib=framework=AVFoundation");
+    println!("cargo:rustc-link-lib=framework=CoreMedia");
+    println!("cargo:rustc-link-lib=framework=Foundation");
 }

@@ -19,6 +19,8 @@ pub use crate::stream::TrackDecoder;
 
 pub mod eq;
 pub mod limiter;
+#[cfg(target_os = "macos")]
+mod macos_spatial;
 pub mod reverb;
 pub mod spectrum;
 pub mod stereo;
@@ -1118,6 +1120,9 @@ struct Output {
     /// Our mixer's output while no device has it; the device's `Bridge` holds it.
     slot: Arc<std::sync::Mutex<Option<MixerSource>>>,
     sink: Option<MixerDeviceSink>,
+    /// macOS AVSampleBufferAudioRenderer sink for native AirPods Spatial Audio support.
+    #[cfg(target_os = "macos")]
+    spatial_sink: Option<macos_spatial::SpatialSink>,
     /// The network speakers playing, in place of `sink`.
     remote: Option<destination::Stream>,
     /// The network speakers being connected to (`Destination::key`): a sound card playing
@@ -1169,6 +1174,8 @@ impl Output {
             mixer,
             slot: Arc::new(std::sync::Mutex::new(Some(source))),
             sink: None,
+            #[cfg(target_os = "macos")]
+            spatial_sink: None,
             remote: None,
             connecting: None,
             handshake: None,
@@ -1190,6 +1197,10 @@ impl Output {
 
     /// Whether something's taking the mixer's samples, so what's done to a player happens.
     fn pulled(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        if self.spatial_sink.is_some() {
+            return true;
+        }
         self.sink.is_some() || self.remote.is_some()
     }
 
@@ -1197,6 +1208,10 @@ impl Output {
     /// is dropped when it comes.
     fn close(&mut self) {
         self.sink = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.spatial_sink = None;
+        }
         self.remote = None;
         self.connecting = None;
     }
@@ -1216,6 +1231,10 @@ impl Output {
     fn flush(&self) {
         if let Some(a) = &self.remote {
             a.flush();
+        }
+        #[cfg(target_os = "macos")]
+        if let Some(s) = &self.spatial_sink {
+            s.flush();
         }
     }
 
@@ -1272,6 +1291,10 @@ impl Output {
         };
         // The sound card that played meanwhile gives the mixer back.
         self.sink = None;
+        #[cfg(target_os = "macos")]
+        {
+            self.spatial_sink = None;
+        }
         // Failing from here, the sound card stands in, and isn't left to try them again
         // (and fail again) at once: `open` would otherwise connect anew.
         let Some(source) = self.take_source() else {
@@ -1348,6 +1371,42 @@ impl Output {
             return false;
         };
         let id = device_id(&device);
+
+        // On macOS, prefer AVSampleBufferAudioRenderer so AirPods Spatial Audio /
+        // "Spatialize Stereo" (Off / Fixed / Head Tracked) works in Control Center.
+        #[cfg(target_os = "macos")]
+        {
+            if let Some(source) = self.take_source() {
+                let channels = rodio::Source::channels(&source).get();
+                let rate = rodio::Source::sample_rate(&source).get();
+                let stereo = channels >= 2;
+                let bridge = Bridge::new(source, self.slot.clone(), status, stereo);
+                let picked_uid = card(&self.destination)
+                    .map(|s| s.strip_prefix("coreaudio:").unwrap_or(s));
+                let report_spatial = report.clone();
+                if let Some(spatial) = macos_spatial::SpatialSink::open(
+                    bridge,
+                    rate,
+                    channels,
+                    picked_uid,
+                    move || report_spatial(),
+                ) {
+                    status.latency_ms.store(150 + limiter::LOOKAHEAD_MS, Ordering::Relaxed);
+                    status.cast_clock.store(false, Ordering::Relaxed);
+                    log::info!(
+                        "audio: macOS AVFoundation spatial output {:?} at {} Hz, {} channels",
+                        id,
+                        rate,
+                        channels
+                    );
+                    self.spatial_sink = Some(spatial);
+                    self.device = id;
+                    return true;
+                }
+                log::warn!("audio: AVFoundation spatial output failed to open, falling back to cpal");
+            }
+        }
+
         let on_error = move |e: rodio::cpal::StreamError| {
             log::warn!("audio: output device error: {e}");
             report();

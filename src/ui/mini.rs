@@ -112,6 +112,27 @@ fn set_level(ctx: &egui::Context, on_top: bool) {
     ctx.send_viewport_cmd(ViewportCommand::WindowLevel(if on_top { WindowLevel::AlwaysOnTop } else { WindowLevel::Normal }));
 }
 
+#[cfg(windows)]
+const TOOL_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_TOOLWINDOW.0 as i32;
+#[cfg(windows)]
+const APP_WINDOW: i32 = windows::Win32::UI::WindowsAndMessaging::WS_EX_APPWINDOW.0 as i32;
+
+/// The extended style to set for the mini player to be on every desktop (`on`) or back on
+/// its own, given the window's `current` one; `None` when it already is. `saved` keeps the
+/// window's own taskbar bits meanwhile.
+#[cfg(windows)]
+fn spaces_ex_style(on: bool, current: i32, saved: &mut Option<i32>) -> Option<i32> {
+    let tool = current & TOOL_WINDOW != 0;
+    if on {
+        saved.get_or_insert(current & (APP_WINDOW | TOOL_WINDOW));
+        (!tool).then_some((current & !APP_WINDOW) | TOOL_WINDOW)
+    } else {
+        let own = saved.take()?;
+        // A style winit set again since is the window's own already.
+        tool.then_some((current & !(APP_WINDOW | TOOL_WINDOW)) | own)
+    }
+}
+
 /// Keeps picture in picture in the video's shape while it's resized (Windows; elsewhere it
 /// takes the shape once the resize is over), and a kept-on-top mini player on top.
 #[cfg_attr(not(windows), allow(unused_variables))]
@@ -489,10 +510,23 @@ pub enum Layout {
 }
 
 pub struct Mini {
+    /// Activation behavior of the full macOS window, saved while showing the mini player.
+    #[cfg(target_os = "macos")]
+    full_prevents_activation: Option<bool>,
     swipe: swipe::Swipe,
     /// The strip is showing.
     on: bool,
     pub pinned: bool,
+    /// A pinned mini player is on every desktop (macOS Space).
+    #[cfg(any(target_os = "macos", windows))]
+    pub all_spaces: bool,
+    /// The window's own desktop assignment, saved while the pinned mini player is on every Space.
+    #[cfg(target_os = "macos")]
+    full_spaces: Option<objc2_app_kit::NSWindowCollectionBehavior>,
+    /// The window's own taskbar style bits, saved while the pinned mini player is a tool
+    /// window, which Windows shows on every desktop.
+    #[cfg(windows)]
+    full_ex_style: Option<i32>,
     /// The card's lyrics button is on: its body is the lyrics.
     lyrics: bool,
     /// In lyrics mode, the card's top bar and player controls hide until it's pointed at.
@@ -595,8 +629,16 @@ pub struct Mini {
 impl Mini {
     pub fn load(get: impl Fn(&str) -> Option<String>) -> Self {
         Mini {
+            #[cfg(target_os = "macos")]
+            full_prevents_activation: None,
             swipe: Default::default(),
             on: false,
+            #[cfg(target_os = "macos")]
+            full_spaces: None,
+            #[cfg(windows)]
+            full_ex_style: None,
+            #[cfg(any(target_os = "macos", windows))]
+            all_spaces: get("mini_all_spaces").is_none_or(|v| v == "1"),
             pinned: get("mini_pinned").map_or(PINNED_BY_DEFAULT, |v| v == "1"),
             lyrics: get("mini_lyrics").is_some_and(|v| v == "1"),
             lyrics_autohide: get("mini_lyrics_autohide").is_none_or(|v| v == "1"),
@@ -781,6 +823,8 @@ impl Mini {
 
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string("mini_pinned", if self.pinned { "1" } else { "0" }.into());
+        #[cfg(any(target_os = "macos", windows))]
+        storage.set_string("mini_all_spaces", if self.all_spaces { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics", if self.lyrics { "1" } else { "0" }.into());
         storage.set_string("mini_lyrics_autohide", if self.lyrics_autohide { "1" } else { "0" }.into());
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
@@ -824,6 +868,11 @@ impl Mini {
     /// pages and now playing aren't up.
     pub fn busy(&self) -> bool {
         self.on || self.switch.is_some()
+    }
+
+    /// Its lyrics button is on: the card's body, or the pill's line, is the lyrics.
+    pub fn lyrics_on(&self) -> bool {
+        self.lyrics
     }
 
     /// The strip is showing (not mid-switch).
@@ -884,6 +933,42 @@ impl Mini {
         ctx.layer_painter(layer).rect_filled(ctx.content_rect(), 0.0, base.gamma_multiply(1.0 - theme::ease_out(t)));
     }
 
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_click_activation(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        use objc2::runtime::NSObjectProtocol;
+        use objc2::{msg_send, sel};
+        use objc2_app_kit::NSView;
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        if self.showing() == self.full_prevents_activation.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return };
+        // SAFETY: eframe lends its root view on the UI thread.
+        let view = unsafe { handle.ns_view.cast::<NSView>().as_ref() };
+        let Some(window) = view.window() else { return };
+
+        // The root NSWindow already exists. AppKit applies the nonactivating NSPanel
+        // style at creation, so preserve and restore the window's click behavior directly.
+        if window.respondsToSelector(sel!(_preventsActivation)) && window.respondsToSelector(sel!(_setPreventsActivation:)) {
+            // SAFETY: checked the BOOL getter and setter on this main-thread window.
+            unsafe {
+                let value = self.full_prevents_activation.take().unwrap_or_else(|| {
+                    let original: bool = msg_send![&*window, _preventsActivation];
+                    self.full_prevents_activation = Some(original);
+                    true
+                });
+                let _: () = msg_send![&*window, _setPreventsActivation: value];
+            }
+            // A click on the mini player didn't make this the active app, so the full
+            // window would come back behind the one in front.
+            if !self.showing() {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+        }
+    }
+
     /// Switch to the strip or back. The full window leaves full screen first (the caller's).
     /// `video`: going to the mini player with a video on show, which it then plays.
     pub fn toggle(&mut self, ctx: &egui::Context, now: f64, video: bool) {
@@ -914,6 +999,117 @@ impl Mini {
         self.pinned = on;
         if self.active() {
             set_level(ctx, on);
+        }
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn sync_spaces(&mut self, frame: &eframe::Frame) {
+        use objc2_app_kit::{NSView, NSWindowCollectionBehavior as Behavior};
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+        // Only a mini player kept on top follows every Space; unpinned, it stays on its own.
+        let all_spaces = self.showing() && self.pinned && self.all_spaces;
+        if all_spaces == self.full_spaces.is_some() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::AppKit(appkit) = handle.as_raw() else { return };
+        // SAFETY: the frame lends the main window's view on its UI thread.
+        let view = unsafe { appkit.ns_view.cast::<NSView>().as_ref() };
+        let Some(window) = view.window() else { return };
+
+        let current = window.collectionBehavior();
+        let assignment = Behavior::CanJoinAllSpaces | Behavior::MoveToActiveSpace;
+        let spaces = if let Some(saved) = self.full_spaces.take() {
+            saved
+        } else {
+            self.full_spaces = Some(current & assignment);
+            Behavior::CanJoinAllSpaces
+        };
+        let next = (current - assignment) | spaces;
+        if next != current {
+            window.setCollectionBehavior(next);
+        }
+    }
+
+    /// While "Show on all desktops" is on, a pinned mini player is a tool window: Windows
+    /// keeps one on every desktop, without a taskbar button.
+    #[cfg(windows)]
+    pub(super) fn sync_spaces(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GWL_EXSTYLE, GetForegroundWindow, GetWindowLongW, HWND_TOPMOST, IsIconic,
+            IsWindowVisible, SW_HIDE, SW_SHOWNOACTIVATE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+            SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, SetForegroundWindow,
+            SetWindowLongW, SetWindowPos, ShowWindow,
+        };
+
+        let entering = self.on && self.switch.is_none() && self.pinned && self.all_spaces;
+        if !entering && self.full_ex_style.is_none() {
+            return;
+        }
+        let Ok(handle) = frame.window_handle() else { return };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else { return };
+        let hwnd = HWND(win32.hwnd.get() as *mut std::ffi::c_void);
+
+        unsafe {
+            if IsIconic(hwnd).as_bool() || !IsWindowVisible(hwnd).as_bool() {
+                return;
+            }
+            // The style the window has now, not the one set last: winit sets all of it again
+            // when it changes the window (shown from the tray, kept on top or not).
+            let current = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            if entering && current & TOOL_WINDOW == 0 {
+                // A window on another desktop is hidden by the shell (it turned into the mini
+                // player as the desktops switched). Made a tool window then, the shell never
+                // shows it again: wait until it's on the desktop in view.
+                let mut cloaked = 0u32;
+                // SAFETY: the app's own window; the attribute is a u32, the size passed.
+                let read = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, 4);
+                if read.is_ok() && cloaked != 0 {
+                    ctx.request_repaint_after(Duration::from_millis(500));
+                    return;
+                }
+            }
+            let Some(next) = spaces_ex_style(entering, current, &mut self.full_ex_style) else { return };
+
+            // The taskbar and desktops take in the new style when the window is shown again.
+            // Hiding it takes the focus away, so a window that had it gets it back.
+            let focused = GetForegroundWindow() == hwnd;
+            let _ = ShowWindow(hwnd, SW_HIDE);
+            SetWindowLongW(hwnd, GWL_EXSTYLE, next);
+            if entering {
+                let _ = SetWindowPos(
+                    hwnd,
+                    Some(HWND_TOPMOST),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_FRAMECHANGED | SWP_SHOWWINDOW,
+                );
+            } else {
+                let _ = SetWindowPos(
+                    hwnd,
+                    None,
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE
+                        | SWP_NOSIZE
+                        | SWP_NOZORDER
+                        | SWP_NOACTIVATE
+                        | SWP_FRAMECHANGED
+                        | SWP_SHOWWINDOW,
+                );
+            }
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            if focused {
+                let _ = SetForegroundWindow(hwnd);
+            }
         }
     }
 
@@ -2373,7 +2569,7 @@ fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query:
             let crate::model::Target::Playlist(id) = &card.target else { continue };
             // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
             if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
-                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask);
+                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
                 added = true;
             }
         }
@@ -2829,6 +3025,11 @@ mod tests {
         // background starts slightly blurred and mostly visible.
         let m = Mini::load(|_| None);
         assert!(m.lyrics_autohide && m.cover_bg && !m.pill_extended);
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            assert!(m.all_spaces);
+            assert!(!Mini::load(|k| (k == "mini_all_spaces").then(|| "0".to_owned())).all_spaces);
+        }
         // Two-finger scrolling over it changes the volume unless swiping is turned on.
         assert!(!m.swipe_to_corner);
         assert!(Mini::load(|k| (k == "mini_swipe_to_corner").then(|| "1".to_owned())).swipe_to_corner);
@@ -2847,6 +3048,27 @@ mod tests {
         });
         assert!(m.lyrics_autohide && m.cover_bg && m.pill_extended);
         assert_eq!((m.cover_blur, m.cover_opacity, m.pill_opacity), (6.0, 45.0, 60.0));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn on_every_desktop_the_window_stays_a_tool_window_until_turned_back() {
+        const TOPMOST: i32 = 0x8;
+        let own = APP_WINDOW | TOPMOST;
+        let tool = TOOL_WINDOW | TOPMOST;
+        let mut saved = None;
+        assert_eq!(spaces_ex_style(true, own, &mut saved), Some(tool));
+        assert_eq!(spaces_ex_style(true, tool, &mut saved), None);
+        // winit set its own style again (shown from the tray): it's a tool window again,
+        // and the bits kept are still the window's own.
+        assert_eq!(spaces_ex_style(true, own, &mut saved), Some(tool));
+        assert_eq!(saved, Some(APP_WINDOW));
+        assert_eq!(spaces_ex_style(false, tool, &mut saved), Some(own));
+        assert_eq!((saved, spaces_ex_style(false, own, &mut saved)), (None, None));
+        // Turned off after winit already set its own style: nothing to put back.
+        spaces_ex_style(true, own, &mut saved);
+        assert_eq!(spaces_ex_style(false, own, &mut saved), None);
+        assert_eq!(saved, None);
     }
 
     #[test]

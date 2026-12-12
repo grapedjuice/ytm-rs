@@ -341,11 +341,26 @@ impl Api {
     /// there is one; otherwise anonymously as the visitor.
     pub async fn call(&self, endpoint: &str, body: Value, auth: bool) -> anyhow::Result<Value> {
         let account = if auth { self.account() } else { None };
-        match self.call_once(endpoint, &body, account.as_deref(), false).await {
+        self.call_with(endpoint, body, account.as_deref()).await
+    }
+
+    /// Like `call`, as `account` (`None`: anonymously) whoever is signed in by now.
+    pub async fn call_with(&self, endpoint: &str, body: Value, account: Option<&Session>) -> anyhow::Result<Value> {
+        match self.call_once(endpoint, &body, account, false).await {
             Err(e) if account.is_none() && is_retryable(&e) => self.retry_anonymous(endpoint, &body, e).await,
-            Err(e) if account.is_some() && is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, account.as_deref(), e).await,
+            Err(e) if account.is_some() && is_signed_in_retryable(&e) => self.retry_signed_in(endpoint, &body, account, e).await,
             r => r,
         }
+    }
+
+    /// The signed-in account (`None`: signed out), only while requests still go as at
+    /// `epoch`. Read with the epoch under the session's lock, which every sign-in,
+    /// sign-out and channel switch holds to change it: requests sent as what this gives
+    /// can't go as an account or channel picked after the check.
+    pub fn account_at(&self, epoch: u64) -> anyhow::Result<Option<Arc<Session>>> {
+        let slot = self.account.read().unwrap();
+        anyhow::ensure!(self.epoch() == epoch, "signed in as someone else");
+        Ok(slot.clone())
     }
 
     /// Like `call`, in English whatever Settings › Song info says (its country stays).
@@ -783,6 +798,19 @@ mod tests {
         assert!(is_signed_in_retryable(&api(403)));
         assert!(!is_refused(&api(503)));
         assert!(!is_server_unavailable(&anyhow::anyhow!("connection reset")));
+    }
+
+    #[test]
+    fn an_account_taken_at_an_old_epoch_is_refused() {
+        let dir = std::env::temp_dir().join(format!("ytm-rs-account-at-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let api = Api::new(&dir);
+        let epoch = api.epoch();
+        assert!(api.account_at(epoch).unwrap().is_none(), "signed out, nothing to go as");
+        api.sign_out();
+        assert!(api.account_at(epoch).is_err(), "a sign-in or channel switch since refuses it");
+        assert!(api.account_at(api.epoch()).is_ok());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

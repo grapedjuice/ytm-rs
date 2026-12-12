@@ -81,8 +81,13 @@ pub enum Req {
     /// skipped. More than `LARGE_DOWNLOAD` to go asks first (`Resp::ConfirmDownload`)
     /// unless `confirmed`.
     DownloadMany { target: Option<Target>, title: String, tracks: Option<Vec<Track>>, confirmed: bool, kept: Option<KeptDownload> },
+    ExportPlaylist { id: String, title: String, format: crate::playlist_export::Format },
     /// Take one song's file out of the downloads folder, with its lyrics and its index entry.
     Delete { track: Track },
+    /// Every playlist kept downloaded is `kept`, and `lists` the songs each lists, loaded
+    /// whole and settled (see `downloads::relist`): with every one there, songs downloaded
+    /// for them alone that none lists any more go off disk.
+    KeptListed { kept: Vec<String>, lists: Vec<(String, Vec<String>)> },
     Lyrics(Track),
     /// Manual lyrics search with user-supplied metadata (`generation` matches the response).
     ManualLyricsSearch { video_id: String, title: String, artist: String, album: Option<String>, duration: Option<u32>, generation: u64 },
@@ -147,7 +152,8 @@ pub enum Req {
     EditPlaylist { id: String, title: String, description: String, privacy: Option<String>, cover: Option<CoverChange> },
     /// Save one of your playlist's sort orders to it ([`PlaylistSort::actions`]).
     SortPlaylist { id: String, actions: serde_json::Value },
-    AddToPlaylist { playlist_id: String, tracks: Vec<Track>, duplicates: ytm::Duplicates },
+    /// `done`: the Add to playlist dialog's Done sent it.
+    AddToPlaylist { playlist_id: String, tracks: Vec<Track>, duplicates: ytm::Duplicates, done: bool },
     /// Which of the account's playlists have the song, for the Add to playlist dialog's ticks.
     PlaylistsWith(String),
     /// `(videoId, setVideoId)` entries to take out of the playlist (a song without its
@@ -197,7 +203,8 @@ impl Req {
             Req::SongRating { .. } => crate::tr!("backend-rating"),
             Req::Upload(_) => crate::tr!("nav-upload-music"),
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
-            Req::Delete { .. } => crate::tr!("widget-delete-download"),
+            Req::ExportPlaylist { .. } => crate::tr!("dialog-export-playlist"),
+            Req::Delete { .. } | Req::KeptListed { .. } => crate::tr!("widget-delete-download"),
             Req::Lyrics(_) | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
@@ -239,7 +246,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable)
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. })
     }
 }
 
@@ -552,8 +559,12 @@ pub enum Resp {
     /// Upload finished: how many files went up, and which failed.
     Uploaded { done: usize, failed: Vec<String> },
     Downloaded { title: String, path: PathBuf },
+    /// A playlist saved to a file (`Req::ExportPlaylist`), at `path`.
+    PlaylistExported { title: String, path: PathBuf },
     /// A song taken out of the downloads folder, with the path it had (`None`: it was already gone).
     Deleted { id: String, title: String, path: Option<PathBuf> },
+    /// Songs deleted as no playlist kept downloaded lists them any more.
+    KeptDeleted(Vec<String>),
     /// Every album, playlist or selection being downloaded, after one of them moved on.
     /// A finished one (`DownloadRun::finished`) is listed this once.
     Downloads(Vec<DownloadRun>),
@@ -598,6 +609,9 @@ pub enum Resp {
     Disliked { video_id: String, skip_generation: Option<u64>, ok: bool },
     RatingRemoved { video_id: String, was_disliked: bool, ok: bool },
     SongRating { video_id: String, round: u64, rating: Option<ytm::SongRating> },
+    /// A song's rating, read while rating another and left as it was (see
+    /// `Req::UnlikeBoth`): shown over the one assumed for it.
+    RatingRead { video_id: String, rating: Option<ytm::SongRating> },
     /// A run of likes or unlikes: `taken` just went through, `done` of `total` tried.
     LikeProgress { taken: Vec<String>, done: usize, total: usize, like: bool },
     /// The songs YouTube Music took, and the ones it refused.
@@ -611,9 +625,10 @@ pub enum Resp {
     RemoveFailed { id: String, video_ids: Vec<String>, error: String },
     /// A playlist wasn't deleted, though it's left the library here already.
     DeleteFailed { error: String },
-    AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String> },
+    /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
+    AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
     /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
-    AlreadyInPlaylist { id: String, tracks: Vec<Track> },
+    AlreadyInPlaylist { id: String, tracks: Vec<Track>, done: bool },
     /// The playlists that have the song (`None`: YouTube Music didn't say).
     PlaylistsWith { video_id: String, ids: Option<HashSet<String>> },
     /// YouTube Music answered a song dragged to a new place.
@@ -668,6 +683,7 @@ impl Resp {
                 | Resp::Disliked { .. }
                 | Resp::RatingRemoved { .. }
                 | Resp::SongRating { .. }
+                | Resp::RatingRead { .. }
                 | Resp::LikeProgress { .. }
                 | Resp::LikedMany { .. }
                 | Resp::AddedToPlaylist { .. }
@@ -744,10 +760,13 @@ pub const LIKE_WAIT: std::time::Duration = std::time::Duration::from_millis(1500
 /// Like or unlike one song; whether YouTube Music took it. Refusals are retried by the
 /// API (after its shared pause while the account is limited); one that hangs or fails is
 /// sent again, up to three times in all. An unlike removes the counterpart's like too,
-/// unless that version received a new rating.
-async fn like_one(api: &ytmapi::Api, id: &str, like: bool, versions: &UnlikeVersions, others: &mut Vec<String>) -> bool {
-    let epoch = api.epoch();
+/// unless that version received a new rating or isn't liked (`ytm::takes_like_away`).
+/// Nothing goes once the sign-in or channel isn't `epoch`'s, the one it was asked as.
+async fn like_one(api: &ytmapi::Api, id: &str, like: bool, epoch: u64, versions: &UnlikeVersions, others: &mut OtherVersions) -> bool {
     for tries in 0..3 {
+        if api.epoch() != epoch {
+            return false;
+        }
         match tokio::time::timeout(LIKE_WAIT, ytm::set_like(api, id, like)).await {
             Ok(Ok(())) => {
                 // Outside that wait: it takes longer, and checking Liked Music afterwards
@@ -756,13 +775,25 @@ async fn like_one(api: &ytmapi::Api, id: &str, like: bool, versions: &UnlikeVers
                     let other = match versions.stand_ins.get(id) {
                         Some(video) if versions.keep.contains(video) => Ok(None),
                         Some(video) => {
-                            tokio::time::sleep(LIKE_GAP).await;
-                            ytm::set_like(api, video, false).await.map(|()| Some(video.clone()))
+                            let read = ytm::song_rating(api, video).await;
+                            if ytm::takes_like_away(&read) {
+                                tokio::time::sleep(LIKE_GAP).await;
+                                if api.epoch() != epoch {
+                                    Ok(None)
+                                } else {
+                                    ytm::set_like(api, video, false).await.map(|()| Some(video.clone()))
+                                }
+                            } else {
+                                // Shown as unrated with the song: as it was read instead
+                                // (not read: read again).
+                                others.kept.push((video.clone(), read.as_ref().ok().copied().flatten()));
+                                read.map(|_| None)
+                            }
                         }
                         None => ytm::remove_other_half_like(api, id, epoch, &versions.keep).await,
                     };
                     match other {
-                        Ok(other) => others.extend(other),
+                        Ok(other) => others.unliked.extend(other),
                         // Maybe that's the one holding the like: not done, then.
                         Err(e) => {
                             log::warn!("removing the like of {id}'s other version: {e:#}");
@@ -791,16 +822,16 @@ async fn like_one(api: &ytmapi::Api, id: &str, like: bool, versions: &UnlikeVers
 /// Returns the ones taken and the ones refused; unlikes still listed once checking stops
 /// getting anywhere count as refused, likes don't (songs that can't be played are liked but not listed).
 /// One run at a time, transfers included (`LIKES`); `progress(None, 0)` while waiting its turn.
-/// Third: the other versions whose likes went with the unlikes (`ytm::remove_other_half_like`,
-/// or the known stand-ins in Liked Music).
+/// Third: the other versions the unlikes went to (see [`OtherVersions`]). `epoch`: the
+/// sign-in and channel they were asked as.
 pub async fn like_many(
     api: &ytmapi::Api,
     ids: Vec<String>,
     like: bool,
+    epoch: u64,
     versions: &UnlikeVersions,
     mut progress: impl FnMut(Option<&str>, usize),
-) -> (Vec<String>, Vec<String>, Vec<String>) {
-    let epoch = api.epoch();
+) -> (Vec<String>, Vec<String>, OtherVersions) {
     let _turn = match LIKES.try_lock() {
         Ok(turn) => turn,
         Err(_) => {
@@ -811,13 +842,13 @@ pub async fn like_many(
     // A channel switch went first: these were picked in the other channel's lists.
     if api.epoch() != epoch {
         log::info!("likes: {} not sent, the account or channel changed while they waited", ids.len());
-        return (Vec::new(), ids, Vec::new());
+        return (Vec::new(), ids, OtherVersions::default());
     }
     let total = ids.len();
     let mut failed = Vec::new();
-    let mut others = Vec::new();
+    let mut others = OtherVersions::default();
     for (i, id) in ids.iter().enumerate() {
-        let taken = like_one(api, id, like, versions, &mut others).await;
+        let taken = like_one(api, id, like, epoch, versions, &mut others).await;
         if !taken {
             failed.push(id.clone());
         }
@@ -853,12 +884,23 @@ pub async fn like_many(
         }
         // The second go is paced either way.
         for id in &left {
-            like_one(api, id, like, versions, &mut others).await;
+            like_one(api, id, like, epoch, versions, &mut others).await;
             tokio::time::sleep(LIKE_GAP).await;
         }
     }
     let done: Vec<String> = ids.into_iter().filter(|id| !failed.contains(id)).collect();
     (done, failed, others)
+}
+
+/// The other versions of songs an unlike run went to.
+#[derive(Default)]
+pub struct OtherVersions {
+    /// Those whose likes went with the unlikes (`ytm::remove_other_half_like`, or the
+    /// known stand-ins in Liked Music).
+    pub unliked: Vec<String>,
+    /// Known stand-ins' music videos left as they were, with their ratings as read
+    /// (`None`: no rating, or not read).
+    pub kept: Vec<(String, Option<ytm::SongRating>)>,
 }
 
 /// Songs of an album or playlist downloaded at once (each over `stream::WORKERS`
@@ -916,12 +958,23 @@ pub struct DownloadRun {
     pub quiet: bool,
     /// The album's or playlist's own folder its songs go in (the setting's on).
     pub folder: Option<crate::downloads::ListFolder>,
+    /// For a playlist kept downloaded, what the songs saved for it alone are kept for (see
+    /// `Backend::kept_as`).
+    pub kept_as: Option<String>,
 }
 
 impl DownloadRun {
     pub fn finished(&self) -> bool {
         self.done >= self.total
     }
+}
+
+/// A song a download run saved.
+struct Saved {
+    id: String,
+    path: PathBuf,
+    /// It had no entry before, so no file of the listener's is taken for a kept playlist's.
+    new: bool,
 }
 
 /// Songs waiting to download, one queue for every run, worked through by up to
@@ -939,6 +992,9 @@ struct DownloadQueue {
     saving: std::collections::HashSet<String>,
     /// Selections queued this session, for their keys.
     selections: usize,
+    /// Songs waiting or downloading for a playlist kept downloaded that the listener
+    /// downloaded meanwhile: theirs, whichever save lands last.
+    mine: std::collections::HashSet<String>,
 }
 
 impl DownloadQueue {
@@ -954,9 +1010,11 @@ impl DownloadQueue {
     /// already downloads for this one too; one on its way for this run isn't queued
     /// twice. Queued again, a run takes on just the songs it didn't have, and tries again
     /// the ones that failed (they're its songs already: not counted twice). Returns the
-    /// run's key and how many songs were queued for it. `quiet`: for a playlist kept
-    /// downloaded catching up; a run the listener asked for too isn't.
-    fn add(&mut self, key: Option<String>, title: String, listed: usize, todo: Vec<Track>, folder: Option<crate::downloads::ListFolder>, quiet: bool) -> (String, usize) {
+    /// run's key and how many songs were queued for it. `kept_as`: for a playlist kept
+    /// downloaded catching up, what its songs are kept for; a run the listener asked for
+    /// too isn't quiet.
+    fn add(&mut self, key: Option<String>, title: String, listed: usize, todo: Vec<Track>, folder: Option<crate::downloads::ListFolder>, kept_as: Option<String>) -> (String, usize) {
+        let quiet = kept_as.is_some();
         let skipped = listed.saturating_sub(todo.len());
         let key = key.unwrap_or_else(|| {
             self.selections += 1;
@@ -993,7 +1051,7 @@ impl DownloadQueue {
                 run.folder = folder;
                 run.quiet &= quiet;
             }
-            None => self.runs.push(DownloadRun { key: key.clone(), title, total: added + skipped, done: skipped, skipped, folder, quiet, ..Default::default() }),
+            None => self.runs.push(DownloadRun { key: key.clone(), title, total: added + skipped, done: skipped, skipped, folder, quiet, kept_as, ..Default::default() }),
         }
         (key, queued)
     }
@@ -1026,9 +1084,28 @@ impl DownloadQueue {
         start
     }
 
+    /// What the playlists kept downloaded that alone want the song `id` keep it for, or
+    /// none when the listener asked for it too (an album, a selection, a playlist from its
+    /// page, or the song itself meanwhile).
+    fn kept_only(&self, id: &str) -> Option<Vec<String>> {
+        if self.mine.contains(id) {
+            return None;
+        }
+        let keys = self.wanted.get(id)?;
+        keys.iter().map(|k| self.runs.iter().find(|r| &r.key == k && r.quiet)?.kept_as.clone()).collect()
+    }
+
+    /// The listener downloaded the songs `ids` themselves: any on its way for a playlist
+    /// kept downloaded is theirs when it lands.
+    fn claim(&mut self, ids: &[String]) {
+        let on_way: Vec<String> = ids.iter().filter(|id| self.wanted.contains_key(*id)).cloned().collect();
+        self.mine.extend(on_way);
+    }
+
     /// A song is through, for every run that wanted it: `saved`, there already
     /// (`Ok(false)`), or failed.
     fn finish<E>(&mut self, t: &Track, result: &Result<bool, E>) {
+        self.mine.remove(&t.id);
         for key in self.wanted.remove(&t.id).unwrap_or_default() {
             let Some(run) = self.runs.iter_mut().find(|r| r.key == key) else { continue };
             run.done += 1;
@@ -1340,6 +1417,15 @@ impl Backend {
         (self.wake)()
     }
 
+    /// An answer sent ahead of a request's own, dropped as that one is (see `send`) when
+    /// the sign-in or channel changed since `epoch`, when the request was asked.
+    fn send_as_of(&self, resp: Resp, epoch: u64) {
+        if self.api.epoch() == epoch || !resp.is_account_scoped() {
+            let _ = self.tx.send(resp);
+            self.wake();
+        }
+    }
+
     pub fn check_offline_playlist(&self, tracks: Vec<Track>, picked: Option<usize>, allow_song: bool, clean: bool) -> crossbeam_channel::Receiver<crate::downloads::CheckedPlaylist> {
         let (tx, rx) = crossbeam_channel::bounded(1);
         let wake = self.wake.clone();
@@ -1399,7 +1485,7 @@ impl Backend {
         let t0 = std::time::Instant::now();
         let epoch = self.api.epoch();
         let task = self.rt.spawn(async move {
-            let r = this.handle(req).await;
+            let r = this.handle(req, epoch).await;
             log::debug!("{what}: done in {:?}", t0.elapsed());
             r
         });
@@ -1533,12 +1619,13 @@ impl Backend {
     pub fn request_now(&self, req: Req) {
         let what = req.name();
         // In the runtime: a timeout made outside it panics.
-        if self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(3), self.handle(req)).await }).is_err() {
+        if self.rt.block_on(async { tokio::time::timeout(std::time::Duration::from_secs(3), self.handle(req, self.api.epoch())).await }).is_err() {
             log::warn!("{what}: no answer before closing");
         }
     }
 
-    async fn handle(&self, req: Req) -> Option<Resp> {
+    /// `epoch`: the sign-in and channel `req` was asked as, taken when it was sent.
+    async fn handle(&self, req: Req, epoch: u64) -> Option<Resp> {
         let api = &*self.api;
         // Personalised pages ask as the account when signed in, like music.youtube.com.
         let me = self.is_logged_in();
@@ -1627,7 +1714,7 @@ impl Backend {
                     Resp::ManualLyricsSearch { video_id, generation, results }
                 }
                 Req::SaveCustomLyrics { video_id, lyrics } => {
-                    let set = LyricsSet { sources: vec![lyrics] };
+                    let set = LyricsSet { sources: vec![lyrics], incomplete: false };
                     let (store, id, keep) = (self.lyrics.clone(), video_id.clone(), set.clone());
                     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                         store.save_custom(&id, &keep)?;
@@ -1774,8 +1861,21 @@ impl Backend {
                     let path = tokio::task::spawn_blocking(move || crate::downloads::delete(&id)).await??;
                     Resp::Deleted { id: t.id, title: t.title, path }
                 }
+                Req::KeptListed { kept, lists } => {
+                    let kept: Vec<String> = kept.iter().map(|id| self.kept_as(id)).collect();
+                    let lists: Vec<(String, Vec<String>)> = lists.into_iter().map(|(id, songs)| (self.kept_as(&id), songs)).collect();
+                    let deleted = tokio::task::spawn_blocking(move || crate::downloads::relist(&kept, &lists)).await?;
+                    match deleted.is_empty() {
+                        true => return Ok(None),
+                        false => Resp::KeptDeleted(deleted.into_iter().map(|(id, _)| id).collect()),
+                    }
+                }
                 Req::Download { track: t, for_video } => {
-                    let (path, _) = self.download(&t, for_video, false, None).await?;
+                    let (path, _) = self.download(&t, for_video.clone(), false, None).await?;
+                    // The listener's from now on, even if a playlist kept downloaded had it
+                    // already or is downloading it now.
+                    let ids: Vec<String> = std::iter::once(t.id.clone()).chain(for_video).collect();
+                    self.claim_downloads(ids).await?;
                     // Its lyrics too, for offline; the download is done without waiting for them.
                     let (this, song) = (self.clone(), t.clone());
                     tokio::spawn(async move {
@@ -1788,6 +1888,36 @@ impl Backend {
                     Some(r) => r,
                     None => return Ok(None),
                 },
+                Req::ExportPlaylist { id, title, format } => {
+                    let name = title.clone();
+                    let picked = tokio::task::spawn_blocking(move || format.pick_path(&name)).await?;
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    let Some(path) = picked? else {
+                        return Ok(None);
+                    };
+                    // Fetch the whole list even when the page is still filling or hiding rows.
+                    // Signed in as someone else meanwhile: neither this account's list nor
+                    // its error, nor the toast once saved, belongs to the other one.
+                    let playlist = crate::playlist_export::fetch(api, &id, me, epoch).await;
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    let mut playlist = playlist?;
+                    if playlist.title.is_empty() {
+                        playlist.title = title;
+                    }
+                    let saved = tokio::task::spawn_blocking(move || {
+                        format.save(&path, &playlist)?;
+                        Ok::<_, anyhow::Error>((playlist.title, path))
+                    }).await?;
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    let (title, path) = saved?;
+                    Resp::PlaylistExported { title, path }
+                }
                 Req::Play { video_id, generation, at, report, song_of, song } => match self.start_playback(&video_id, song_of.as_ref(), song.map(|t| *t), generation, at, report).await {
                     Ok(()) => return Ok(None),
                     Err(e) => {
@@ -1832,15 +1962,48 @@ impl Backend {
                     }
                 }
                 Req::UnlikeBoth { song, video } => {
-                    let epoch = api.epoch();
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
                     let song_went = ytm::set_like(api, &song, false).await;
+                    // The music video loses its like only when it's still liked: one disliked
+                    // since (here or elsewhere) keeps its dislike, and one that couldn't be
+                    // read stays as it is.
+                    let read = ytm::song_rating(api, &video).await;
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    if !ytm::takes_like_away(&read) {
+                        let mut failed = Vec::new();
+                        let went = match song_went {
+                            Ok(()) => Some(song),
+                            Err(e) => {
+                                log::warn!("unliking {song}: {e:#}");
+                                failed.push(song);
+                                None
+                            }
+                        };
+                        match read {
+                            // Shown as unrated with the song: as it was read instead.
+                            Ok(rating) => self.send_as_of(Resp::RatingRead { video_id: video, rating }, epoch),
+                            // Maybe still liked: told apart, so it comes back with a reload.
+                            Err(e) => {
+                                log::warn!("rating of {video}: {e:#}");
+                                failed.push(video);
+                            }
+                        }
+                        return Ok(Some(match (went, failed.is_empty()) {
+                            (Some(song), true) => Resp::Liked { video_id: song, like: false, other: None },
+                            (song, _) => Resp::LikedMany { video_ids: song.into_iter().collect(), failed, like: false, others: Vec::new() },
+                        }));
+                    }
                     tokio::time::sleep(LIKE_GAP).await;
                     if api.epoch() != epoch {
                         return Ok(None);
                     }
                     let video_went = ytm::set_like(api, &video, false).await;
                     if song_went.is_ok() && video_went.is_ok() {
-                        let _ = self.tx.send(Resp::Liked { video_id: song, like: false, other: None });
+                        self.send_as_of(Resp::Liked { video_id: song, like: false, other: None }, epoch);
                         Resp::Liked { video_id: video, like: false, other: None }
                     } else {
                         // Told apart, so what's still liked comes back with a reload.
@@ -1852,7 +2015,7 @@ impl Backend {
                         Resp::LikedMany { video_ids, failed, like: false, others: Vec::new() }
                     }
                 }
-                Req::LikeMany { video_ids, like, versions } => self.like_many(video_ids, like, versions).await?,
+                Req::LikeMany { video_ids, like, versions } => self.like_many(video_ids, like, versions, epoch).await?,
                 Req::Dislike { video_id, skip_generation } => {
                     let result = ytm::dislike(api, &video_id).await;
                     if let Err(e) = &result {
@@ -1907,15 +2070,15 @@ impl Backend {
                         Resp::PlaylistChanged { id, change: PlaylistChange::SortFailed }
                     }
                 },
-                Req::AddToPlaylist { playlist_id, tracks, duplicates } => {
+                Req::AddToPlaylist { playlist_id, tracks, duplicates, done } => {
                     let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
                     // A failure says which songs too, so they stop showing in the playlist.
                     match ytm::add_videos(api, &playlist_id, &video_ids, duplicates).await {
-                        Ok(true) => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None },
-                        Ok(false) => Resp::AlreadyInPlaylist { id: playlist_id, tracks },
+                        Ok(true) => Resp::AddedToPlaylist { id: playlist_id, video_ids, error: None, done },
+                        Ok(false) => Resp::AlreadyInPlaylist { id: playlist_id, tracks, done },
                         Err(e) => {
                             log::warn!("{what} failed: {e:#}");
-                            Resp::AddedToPlaylist { id: playlist_id, video_ids, error: Some(crate::tr!("backend-error", operation = what, error = e.to_string())) }
+                            Resp::AddedToPlaylist { id: playlist_id, video_ids, error: Some(crate::tr!("backend-error", operation = what, error = e.to_string())), done }
                         }
                     }
                 }
@@ -2225,22 +2388,33 @@ impl Backend {
         if crate::downloads::path(&t.id).is_none() {
             return (self.fetch_lyrics(t).await, false);
         }
-        let saved = tokio::task::spawn_blocking({
+        let (saved, age) = tokio::task::spawn_blocking({
             let id = t.id.clone();
-            move || crate::downloads::saved_lyrics(&id)
+            move || (crate::downloads::saved_lyrics(&id), crate::downloads::saved_lyrics_age(&id))
         })
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_default();
+        // A download saved without its plays gets them now, while online.
+        if crate::downloads::lacks_plays(&t.id) {
+            let (this, t) = (self.clone(), t.clone());
+            tokio::spawn(async move {
+                if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
+                    crate::downloads::set_plays(&t.id, plays);
+                }
+            });
+        }
+        let saved = match saved {
+            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => {
+                // The file's lyrics tag follows a source order changed since (no lookup).
+                let id = t.id.clone();
+                tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
+                return (saved, false);
+            }
+            saved => saved,
+        };
         let video_id = t.id.clone();
         let (this, t) = (self.clone(), t.clone());
         let fresh = tokio::spawn(async move {
-            // A download saved without its plays gets them now, while online.
-            if crate::downloads::lacks_plays(&t.id)
-                && let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await
-            {
-                crate::downloads::set_plays(&t.id, plays);
-            }
             let set = this.fetch_lyrics(&t).await;
             let keep = set.clone();
             let store = this.lyrics.clone();
@@ -2300,7 +2474,7 @@ impl Backend {
         };
         let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
-            LyricsSet::default()
+            LyricsSet { incomplete: true, ..Default::default() }
         });
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
@@ -2979,27 +3153,37 @@ impl Backend {
             id: id.clone(),
             name: crate::downloads::list_name(&title, matches!(target, Some(Target::Album(_))), &listed),
         });
-        let mut q = self.batch.lock().unwrap();
-        if kept.as_ref().is_some_and(KeptDownload::cancelled) {
-            return Ok(None);
+        let kept_as = kept.as_ref().map(|k| self.kept_as(&k.id));
+        let theirs = {
+            let mut q = self.batch.lock().unwrap();
+            if kept.as_ref().is_some_and(KeptDownload::cancelled) {
+                return Ok(None);
+            }
+            // The queue owns deduplication. Refreshes can retry failures while sharing
+            // any in-flight job with the other playlists that still want it.
+            let new = q.count_new(key.as_deref(), &todo);
+            if kept.is_some() && new == 0 {
+                return Ok(None);
+            }
+            if !confirmed && new > LARGE_DOWNLOAD {
+                return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
+            }
+            let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept_as);
+            log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
+            for _ in 0..q.more_workers() {
+                let this = self.clone();
+                tokio::spawn(async move { this.download_worker().await });
+            }
+            let _ = self.tx.send(q.snapshot());
+            // Asked for by the listener, the songs downloaded already are theirs from now on.
+            match kept {
+                None => listed.into_iter().map(|t| t.id).collect(),
+                Some(_) => Vec::new(),
+            }
+        };
+        if !theirs.is_empty() {
+            self.claim_downloads(theirs).await?;
         }
-        // The queue owns deduplication. Refreshes can retry failures while sharing
-        // any in-flight job with the other playlists that still want it.
-        let new = q.count_new(key.as_deref(), &todo);
-        if kept.is_some() && new == 0 {
-            return Ok(None);
-        }
-        if !confirmed && new > LARGE_DOWNLOAD {
-            return Ok(Some(Resp::ConfirmDownload { target, title, count: new, tracks: listed, kept }));
-        }
-        let (key, queued) = q.add(key, title, listed.len(), todo, folder, kept.is_some());
-        log::info!("download {key}: {queued} songs queued, {skipped} downloaded already");
-        for _ in 0..q.more_workers() {
-            let this = self.clone();
-            tokio::spawn(async move { this.download_worker().await });
-        }
-        let _ = self.tx.send(q.snapshot());
-        drop(q);
         self.wake();
         Ok(None)
     }
@@ -3021,11 +3205,22 @@ impl Backend {
             if let Err(e) = &result {
                 log::warn!("download {}: {e:#}", t.id);
             }
-            {
-                let mut q = self.batch.lock().unwrap();
-                q.finish(&t, &result);
-                let _ = self.tx.send(q.snapshot());
-            }
+            // Saved new for playlists kept downloaded alone, it goes when they let it go (with
+            // that setting on); there already, it stays as it was; for the listener, it's
+            // theirs. With the queue held, so a download of theirs can't land between.
+            let this = self.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let mut q = this.batch.lock().unwrap();
+                let kept_only = q.kept_only(&t.id);
+                q.finish(&t, &result.as_ref().map(Option::is_some));
+                let _ = this.tx.send(q.snapshot());
+                match (result, kept_only) {
+                    (Ok(Some(saved)), Some(lists)) if saved.new => crate::downloads::tag_kept(&saved.id, &saved.path, &lists),
+                    (Ok(_), None) => crate::downloads::clear_kept(&[t.id]),
+                    _ => {}
+                }
+            })
+            .await;
             self.wake();
         }
     }
@@ -3033,9 +3228,9 @@ impl Backend {
     /// One song of a run, behind the playing song, unless it's downloaded by now. A music
     /// video saves its song version, or its own sound when it has none, as its Download
     /// button does. A lookup that fails or runs out of time fails the song, so the next
-    /// catch-up asks again. True once saved. `folder`: its album's or playlist's own, to
-    /// save it in.
-    async fn download_listed(&self, t: &Track, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<bool> {
+    /// catch-up asks again. The file once saved here, none when it was there already.
+    /// `folder`: its album's or playlist's own, to save it in.
+    async fn download_listed(&self, t: &Track, folder: Option<crate::downloads::ListFolder>) -> anyhow::Result<Option<Saved>> {
         let (song, for_video) = match t.music_video {
             true => match self.find_song_version(&t.id, Some(t), PREFETCH_SONG_WAIT).await.map_err(|e| e.context("its song version"))? {
                 Some(song) => (song, Some(t.id.clone())),
@@ -3045,16 +3240,41 @@ impl Backend {
         };
         // Its song is downloaded already: the video plays that file too.
         if reuse_download(&song.id, for_video.clone()).await.is_some() {
-            return Ok(false);
+            return Ok(None);
         }
-        if !self.download(&song, for_video, true, folder).await?.1 {
+        // Saves are one at a time per song (see `download`), so no other lands between.
+        let new = !crate::downloads::indexed(&song.id);
+        let (path, saved) = self.download(&song, for_video, true, folder).await?;
+        if !saved {
             // Saved meanwhile by another download, lyrics and all.
-            return Ok(false);
+            return Ok(None);
         }
         // Its lyrics too, for offline: before the next song, so a long run doesn't pile them up.
         let found = self.lyrics_for(&song).await.0.sources.len();
         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
-        Ok(true)
+        Ok(Some(Saved { id: song.id, path, new }))
+    }
+
+    /// The songs `ids` are the listener's: downloaded by hand, even if a playlist kept
+    /// downloaded had them already or is downloading them now.
+    async fn claim_downloads(&self, ids: Vec<String>) -> anyhow::Result<()> {
+        let batch = self.batch.clone();
+        tokio::task::spawn_blocking(move || {
+            let mut q = batch.lock().unwrap();
+            q.claim(&ids);
+            crate::downloads::clear_kept(&ids);
+        })
+        .await?;
+        Ok(())
+    }
+
+    /// What songs saved for the playlist kept downloaded `id` alone are kept for: its id,
+    /// and for Liked Music the account's and channel's too, as each has its own.
+    fn kept_as(&self, id: &str) -> String {
+        match (id, self.playlist_cache_scope()) {
+            ("LM", Some((account, channel))) => format!("LM {account} {channel}"),
+            _ => id.to_owned(),
+        }
     }
 
     /// Stop downloading the run `key`: its waiting songs are dropped (unless another run
@@ -3437,15 +3657,19 @@ impl Backend {
     /// Like or unlike a selection, one at a time, then check Liked Music and try again
     /// what didn't take. Unlikes still listed after that count as refused; likes aren't
     /// counted so (songs that can't be played are liked but not listed).
-    async fn like_many(&self, ids: Vec<String>, like: bool, versions: UnlikeVersions) -> anyhow::Result<Resp> {
+    /// `epoch`: the sign-in and channel it was asked as.
+    async fn like_many(&self, ids: Vec<String>, like: bool, versions: UnlikeVersions, epoch: u64) -> anyhow::Result<Resp> {
         let total = ids.len();
-        let (done, failed, others) = like_many(&self.api, ids, like, &versions, |taken, n| {
+        let (done, failed, others) = like_many(&self.api, ids, like, epoch, &versions, |taken, n| {
             let _ = self.tx.send(Resp::LikeProgress { taken: taken.into_iter().map(str::to_owned).collect(), done: n, total, like });
             self.wake();
         })
         .await;
+        for (video_id, rating) in others.kept {
+            self.send_as_of(Resp::RatingRead { video_id, rating }, epoch);
+        }
         // Even when all were refused: the app stops waiting on them and shows them as they are.
-        Ok(Resp::LikedMany { video_ids: done, failed, like, others })
+        Ok(Resp::LikedMany { video_ids: done, failed, like, others: others.unliked })
     }
 
     /// Send a playlist's first page right away, then each next page as it arrives
@@ -3689,6 +3913,58 @@ pub fn art_url(t: &Track) -> Option<String> {
     model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
 }
 
+/// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
+/// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
+/// in while that source is on (it may just have been switched on). Lyrics saved while a
+/// source failed to answer are looked up again, to fill in what it missed.
+fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
+    age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
+        && !saved.incomplete
+        && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
+        && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
+}
+
+#[cfg(test)]
+mod saved_lyrics_tests {
+    use super::saved_lyrics_current;
+    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, UnisonCredit};
+    use std::time::Duration;
+
+    fn set(provider: Provider, unison: Option<UnisonCredit>) -> LyricsSet {
+        let l = Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison };
+        LyricsSet { sources: vec![l], ..Default::default() }
+    }
+
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+
+    #[test]
+    fn fresh_saved_lyrics_skip_the_fresh_look() {
+        let saved = set(Provider::LrclibSynced, None);
+        assert!(saved_lyrics_current(&saved, Some(DAY), false));
+        assert!(saved_lyrics_current(&saved, Some(27 * DAY), false));
+    }
+
+    #[test]
+    fn old_missing_or_uncredited_lyrics_are_looked_up_again() {
+        let saved = set(Provider::LrclibSynced, None);
+        // Older than the cache's 28 days, or of no known age.
+        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), false));
+        assert!(!saved_lyrics_current(&saved, None, false));
+        // NetEase on, and nothing of it saved: it may have just been switched on.
+        assert!(!saved_lyrics_current(&saved, Some(DAY), true));
+        // Unison's lyrics without its credit wait for the fresh look to name the submitter.
+        let unison = Provider::UnisonSynced;
+        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+    }
+
+    #[test]
+    fn lyrics_saved_while_a_source_failed_are_looked_up_again() {
+        // Still saved (and shown offline), but a fresh look fills in what the source missed.
+        let partial = LyricsSet { incomplete: true, ..set(Provider::LrclibSynced, None) };
+        assert!(!saved_lyrics_current(&partial, Some(DAY), false));
+    }
+}
+
 #[cfg(test)]
 mod unreachable_tests {
     use anyhow::Context;
@@ -3848,8 +4124,8 @@ mod download_queue_tests {
         assert!(declined.cancelled() && !retry.cancelled() && !retry.same(&declined));
         assert_eq!(q.count_new(Some("A"), &tracks), 2);
 
-        q.add(Some("A".into()), "A".into(), 2, tracks.clone(), None, false);
-        q.add(Some("B".into()), "B".into(), 1, songs(&["2"]), None, false);
+        q.add(Some("A".into()), "A".into(), 2, tracks.clone(), None, None);
+        q.add(Some("B".into()), "B".into(), 1, songs(&["2"]), None, None);
         assert_eq!(q.count_new(Some("A"), &tracks), 0);
         let first = q.next().unwrap();
         q.finish(&first, &Err::<bool, _>(()));
@@ -3859,7 +4135,7 @@ mod download_queue_tests {
         assert_eq!(q.count_new(Some("B"), &songs(&["2"])), 0);
         assert_eq!(waiting(&q), ["2"]);
 
-        assert_eq!(q.add(Some("A".into()), "A".into(), 2, tracks, None, false).1, 2);
+        assert_eq!(q.add(Some("A".into()), "A".into(), 2, tracks, None, None).1, 2);
         assert_eq!(waiting(&q), ["2", "1"]);
         assert_eq!(q.wanted["2"], ["B", "A"]);
     }
@@ -3867,8 +4143,8 @@ mod download_queue_tests {
     #[test]
     fn a_song_two_runs_want_downloads_once_for_both() {
         let mut q = DownloadQueue::default();
-        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None, false), ("A".to_owned(), 2));
-        assert_eq!(q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), None, false), ("B".to_owned(), 2));
+        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None, None), ("A".to_owned(), 2));
+        assert_eq!(q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), None, None), ("B".to_owned(), 2));
         assert_eq!(waiting(&q), ["1", "2", "3"]);
         let (a, b) = (run(&q, "A"), run(&q, "B"));
         assert_eq!((a.total, a.done, a.skipped), (3, 1, 1));
@@ -3883,8 +4159,8 @@ mod download_queue_tests {
     #[test]
     fn queued_again_a_run_takes_on_only_what_it_lacks() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), None, false);
-        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false).1, 1);
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), None, None);
+        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, None).1, 1);
         assert_eq!(waiting(&q), ["1", "2", "3"]);
         assert_eq!(run(&q, "A").total, 3);
     }
@@ -3892,14 +4168,14 @@ mod download_queue_tests {
     #[test]
     fn queued_again_a_failed_song_is_retried_not_counted_twice() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, None);
         let one = q.next().unwrap();
         q.finish(&one, &Err::<bool, _>(()));
         assert_eq!((run(&q, "A").done, run(&q, "A").failed.clone()), (1, vec!["1".to_owned()]));
 
         // Queued again from the card's menu while 2 and 3 are still to go: 1 failed, so
         // it isn't downloaded and comes back; 2 and 3 are on their way already.
-        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false).1, 1);
+        assert_eq!(q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, None).1, 1);
         let a = run(&q, "A");
         assert_eq!((a.total, a.done), (3, 0));
         assert!(a.failed.is_empty() && a.failed_ids.is_empty());
@@ -3920,8 +4196,8 @@ mod download_queue_tests {
     #[test]
     fn cancelling_drops_only_the_songs_no_other_run_wants() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false);
-        q.add(Some("B".into()), "B".into(), 1, songs(&["3"]), None, false);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, None);
+        q.add(Some("B".into()), "B".into(), 1, songs(&["3"]), None, None);
         // 1 is on its way: it finishes.
         let one = q.next().unwrap();
         assert!(q.cancel("A"));
@@ -3942,8 +4218,8 @@ mod download_queue_tests {
     #[test]
     fn selections_get_keys_of_their_own_and_workers_are_capped() {
         let mut q = DownloadQueue::default();
-        assert_eq!(q.add(None, String::new(), 1, songs(&["1"]), None, false).0, "selection-1");
-        assert_eq!(q.add(None, String::new(), 2, songs(&["2", "3"]), None, false).0, "selection-2");
+        assert_eq!(q.add(None, String::new(), 1, songs(&["1"]), None, None).0, "selection-1");
+        assert_eq!(q.add(None, String::new(), 2, songs(&["2", "3"]), None, None).0, "selection-2");
         assert_eq!(q.more_workers(), DOWNLOADS_AT_ONCE.min(3));
         assert_eq!(q.more_workers(), 0);
         while q.next().is_some() {}
@@ -3954,9 +4230,9 @@ mod download_queue_tests {
     fn a_song_goes_in_the_folder_of_the_first_run_that_wants_it() {
         let mut q = DownloadQueue::default();
         let folder = |id: &str| Some(crate::downloads::ListFolder { id: id.into(), name: id.into() });
-        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), folder("A"), false);
-        q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), folder("B"), false);
-        q.add(None, String::new(), 1, songs(&["4"]), None, false);
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), folder("A"), None);
+        q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), folder("B"), None);
+        q.add(None, String::new(), 1, songs(&["4"]), None, None);
         assert_eq!(q.folder_for("2"), folder("A"));
         assert_eq!(q.folder_for("3"), folder("B"));
         assert_eq!(q.folder_for("4"), None);
@@ -3968,15 +4244,37 @@ mod download_queue_tests {
     #[test]
     fn a_kept_run_is_quiet_until_the_listener_asks_for_it_too() {
         let mut q = DownloadQueue::default();
-        q.add(Some("A".into()), "A".into(), 2, songs(&["1"]), None, true);
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1"]), None, Some("A".into()));
         assert!(run(&q, "A").quiet);
         // Caught up again: still nobody's asked.
-        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None, true);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2"]), None, Some("A".into()));
         assert!(run(&q, "A").quiet);
-        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, false);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["1", "2", "3"]), None, None);
         assert!(!run(&q, "A").quiet);
-        q.add(Some("A".into()), "A".into(), 3, songs(&["3"]), None, true);
+        q.add(Some("A".into()), "A".into(), 3, songs(&["3"]), None, Some("A".into()));
         assert!(!run(&q, "A").quiet);
+    }
+
+    #[test]
+    fn a_song_is_kept_downloaded_only_when_no_run_the_listener_asked_for_wants_it() {
+        let mut q = DownloadQueue::default();
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1", "2"]), None, Some("A".into()));
+        q.add(Some("B".into()), "B".into(), 2, songs(&["2", "3"]), None, Some("B".into()));
+        q.add(None, String::new(), 1, songs(&["3"]), None, None);
+        assert_eq!(q.kept_only("1"), Some(vec!["A".to_owned()]));
+        assert_eq!(q.kept_only("2"), Some(vec!["A".to_owned(), "B".to_owned()]));
+        // A selection wants it too: it's the listener's.
+        assert_eq!(q.kept_only("3"), None);
+        assert_eq!(q.kept_only("4"), None);
+        // Downloaded by the listener while on its way for B alone: theirs, until it's through.
+        q.claim(&["2".to_owned(), "9".to_owned()]);
+        assert_eq!(q.kept_only("2"), None);
+        assert!(!q.mine.contains("9"), "not on its way: nothing to claim");
+        q.finish(&songs(&["2"])[0], &Ok::<_, ()>(true));
+        assert!(q.mine.is_empty());
+        // Asked for from A's page as well, A's songs are the listener's.
+        q.add(Some("A".into()), "A".into(), 2, songs(&["1"]), None, None);
+        assert_eq!(q.kept_only("1"), None);
     }
 }
 

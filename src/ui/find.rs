@@ -271,7 +271,7 @@ fn sort_rows(rows: &mut [usize], tracks: &[Track], sort: Sort) {
 }
 
 /// Lowercase without accents, so "Été" sorts among the e's.
-fn fold(s: &str) -> String {
+pub(super) fn fold(s: &str) -> String {
     use unicode_normalization::UnicodeNormalization;
     use unicode_normalization::char::is_combining_mark;
     s.nfd().filter(|c| !is_combining_mark(*c)).flat_map(char::to_lowercase).collect()

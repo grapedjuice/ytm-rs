@@ -75,3 +75,8 @@ dialog-lyrics-lines =
         [one] { $count } line
        *[other] { $count } lines
     }
+
+dialog-export-playlist = Export playlist
+dialog-export-csv = Save as CSV…
+dialog-export-json = Save as JSON…
+dialog-export-extension = Use the .{ $extension } file extension for this format.

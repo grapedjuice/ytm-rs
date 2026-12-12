@@ -71,7 +71,8 @@ impl App {
     /// Add songs to one of the account's playlists. They show in it at once, even while
     /// YouTube Music goes on listing it without them. With [`Duplicates::Ask`], YouTube
     /// Music adds none if it has some already, and the listener is asked (issue #339).
-    pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates) {
+    /// `done`: the Add to playlist dialog's Done adds them.
+    pub(super) fn add_to_playlist(&mut self, playlist_id: String, tracks: &[Track], duplicates: Duplicates, done: bool) {
         self.lists.added(&playlist_id, tracks);
         self.sync_card_count(&playlist_id);
         // Kept downloaded: they're downloaded at once, as liked songs are. Turned on and not
@@ -81,15 +82,14 @@ impl App {
         } else {
             self.download_kept(&playlist_id, tracks);
         }
-        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates });
+        self.backend.request(Req::AddToPlaylist { playlist_id, tracks: tracks.to_vec(), duplicates, done });
     }
 
-    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
-    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
-    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
-    pub(super) fn untick(&mut self, id: String, track: &Track) {
-        let whole = self.lists.get(&id).is_some_and(|o| o.complete);
-        let taken = match self.lists.collection_mut(&id).filter(|_| whole) {
+    /// Take `track` out of local playlist `id` and mark it removed until YouTube Music
+    /// lists it gone. Returns the removed rows (or a synthetic row if not loaded whole).
+    fn take_track_from_playlist(&mut self, id: &str, track: &Track) -> Vec<Taken> {
+        let whole = self.lists.get(id).is_some_and(|o| o.complete);
+        let taken = match self.lists.collection_mut(id).filter(|_| whole) {
             Some(c) => {
                 let rows: Vec<usize> = (0..c.tracks.len()).filter(|&i| c.tracks[i].id == track.id).collect();
                 let taken = super::lists::taken(c, &rows);
@@ -99,17 +99,58 @@ impl App {
             None => Vec::new(),
         };
         let taken = if taken.is_empty() { vec![Taken::song(track.clone())] } else { taken };
-        if self.page_list() == Some(id.as_str()) {
+        if self.page_list() == Some(id) {
             self.selection.clear();
         }
-        self.lists.edits.remove(&id, &super::undo::items(&taken));
-        self.sync_card_count(&id);
+        self.lists.edits.remove(id, &super::undo::items(&taken));
+        self.sync_card_count(id);
+        taken
+    }
+
+    /// A song unticked in the Add to playlist dialog: out of playlist `id` at once, and
+    /// out of YouTube Music's once the Undo is gone, as rows taken out on its page are.
+    /// The playlist not kept here whole, or the song not in what's kept, it goes by the song.
+    pub(super) fn untick(&mut self, id: String, track: &Track) {
+        let taken = self.take_track_from_playlist(&id, track);
         self.toast_undo(crate::tr!("status-removed-playlist"), super::undo::Undo::Removal { id, rows: taken });
     }
 
+    /// Apply the Add to playlist dialog's changes once Done is clicked, with one summary toast.
+    pub(super) fn commit_playlist_picks(&mut self, tracks: &[Track], added: Vec<String>, removed: Vec<String>) {
+        if added.is_empty() && removed.is_empty() {
+            return;
+        }
+        // Single removal with no additions keeps its Undo toast.
+        if added.is_empty() && removed.len() == 1 {
+            if let Some(id) = removed.into_iter().next() {
+                self.untick(id, &tracks[0]);
+            }
+            return;
+        }
+        for id in &added {
+            if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
+                self.undo();
+            } else {
+                self.done_adds.sent(id, tracks);
+                self.add_to_playlist(id.clone(), tracks, Duplicates::Ask, true);
+            }
+        }
+        for id in &removed {
+            let taken = self.take_track_from_playlist(id, &tracks[0]);
+            self.backend.request(Req::RemoveFromPlaylist { items: super::undo::items(&taken), playlist_id: id.clone() });
+        }
+        let msg = match (added.len(), removed.len()) {
+            (a, 0) => crate::tr!("status-added-playlists", count = a),
+            (0, r) => crate::tr!("status-removed-playlists", count = r),
+            _ => crate::tr!("status-playlists-updated").to_owned(),
+        };
+        self.toast(msg);
+    }
+
     /// YouTube Music added none of `tracks`, as some are in the playlist already: out of
-    /// it here again, and the listener chooses.
-    pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>) {
+    /// it here again, and the listener chooses. `from_done`: the Add to playlist dialog's
+    /// Done sent it, maybe with adds to other playlists, whose questions come one by one.
+    pub(super) fn already_in_playlist(&mut self, playlist_id: String, tracks: Vec<Track>, from_done: bool) {
         let video_ids: Vec<String> = tracks.iter().map(|t| t.id.clone()).collect();
         self.lists.add_failed(&playlist_id, &video_ids);
         self.sync_card_count(&playlist_id);
@@ -127,12 +168,16 @@ impl App {
             .map(|c| c.title.clone())
             .or_else(|| self.lists.get(&playlist_id).map(|o| o.c.title.clone()))
             .unwrap_or_default();
-        // Another dialog opened meanwhile stays, and the mini player shows none: the answer
-        // is a toast instead. The Add to playlist dialog gives way to the question for
-        // several songs, which ones are there being the question; for one, it's ticked,
-        // and that says it's there.
+        // Another dialog opened meanwhile stays, and the mini player shows none: Done's
+        // question waits for it to close (even the Add to playlist dialog opened again, with
+        // picks not made yet), and any other answer is a toast. Otherwise the Add to playlist
+        // dialog gives way to the question for several songs, which ones are there being the
+        // question; for one, it's ticked, and that says it's there.
         match &self.dialog {
             None if !self.mini.busy() => self.dialog = Some(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates }),
+            _ if from_done => {
+                self.done_adds.ask_later(Dialog::ConfirmAddDuplicates { playlist_id, playlist_title, tracks, duplicates });
+            }
             Some(Dialog::PickPlaylist { tracks: picked, .. })
                 if picked.len() > 1 && picked.len() == tracks.len() && picked.iter().all(|p| tracks.iter().any(|t| t.id == p.id)) =>
             {
@@ -201,6 +246,7 @@ impl App {
         for t in tracks {
             if like {
                 self.liked.insert(t.id.clone());
+                self.ratings.confirm(&t.id, crate::ytm::SongRating::Like);
             } else {
                 self.liked.remove(&t.id);
             }
@@ -276,7 +322,7 @@ impl App {
         if id == LIKED_MUSIC
             && let Some(o) = self.lists.get(LIKED_MUSIC)
         {
-            self.liked = o.c.tracks.iter().map(|t| t.id.clone()).collect();
+            self.liked = o.c.tracks.iter().flat_map(track_liked_ids).collect();
             log::debug!("hearts: {} liked (from Liked Music's first page or whole copy)", self.liked.len());
         }
         if let Arrival::Done(done) = arrival {
@@ -306,7 +352,7 @@ impl App {
         let Some(page) = self.lists.page(&id, load, tracks, set_ids, more, &keep) else { return };
         if id == LIKED_MUSIC {
             if page.kept {
-                self.liked.extend(page.tracks.iter().map(|t| t.id.clone()));
+                self.liked.extend(page.tracks.iter().flat_map(track_liked_ids));
             }
             log::debug!("hearts: {} liked", self.liked.len());
         }
@@ -374,6 +420,7 @@ impl App {
             self.download_all_kept(id);
         } else {
             self.forget_offline_playlist(id);
+            self.relist_kept();
             if was {
                 self.toast(crate::tr!("status-not-kept-downloaded"));
             }
@@ -415,11 +462,29 @@ impl App {
                 if self.keeps_downloaded(id) {
                     self.remember_offline_playlist(id);
                 }
+                self.relist_kept();
                 self.download_kept(id, &tracks);
             }
             None if id == LIKED_MUSIC => self.request_liked(false),
             None => self.load_list(id, false, false),
         }
+    }
+
+    /// Tell the downloads which playlists are kept downloaded and, once every one is loaded
+    /// whole with no edit of it still on its way, the songs each lists: those downloaded
+    /// for them alone go once none lists them (with Settings › Downloads › Delete songs
+    /// that leave kept playlists on; see `downloads::relist`). One left out holds them all
+    /// back, as a song may have moved to it.
+    pub(super) fn relist_kept(&self) {
+        let kept: Vec<String> = self.kept_downloaded.iter().chain(&self.kept_asking).cloned().chain(self.download_liked.then(|| LIKED_MUSIC.to_owned())).collect();
+        let edits = &self.lists.edits;
+        let settled = |id: &String| {
+            let o = self.lists.get(id).filter(|o| o.complete && !self.receiving(id) && !edits.pending(id))?;
+            (id != LIKED_MUSIC || !edits.likes_pending()).then(|| (id.clone(), o.c.tracks.iter().map(|t| t.id.clone()).collect()))
+        };
+        // A removal that can still be undone isn't one yet.
+        let lists: Option<Vec<(String, Vec<String>)>> = if self.undo.is_none() && crate::downloads::cleanup() { kept.iter().map(settled).collect() } else { None };
+        self.backend.request(Req::KeptListed { kept, lists: lists.unwrap_or_default() });
     }
 
     pub(super) fn cancel_kept_request(&mut self, id: &str) {
@@ -536,6 +601,11 @@ impl App {
         }
         ids.into_iter().collect()
     }
+}
+
+/// Both the listed track id and any liked video id it stands in for.
+fn track_liked_ids(track: &Track) -> impl Iterator<Item = String> + '_ {
+    std::iter::once(track.id.clone()).chain(track.stands_for.clone())
 }
 
 /// A card's subtitle ("Suko • 4 tracks") counting `n` instead, when it has a count and
@@ -757,5 +827,14 @@ mod tests {
         assert!(same_rows(&c, &c.tracks));
         assert!(!same_rows(&c, &c.tracks[1..]));
         assert!(!same_rows(&c, &[track("y"), track("x"), track("x")]));
+    }
+
+    #[test]
+    fn liked_ids_include_stand_in_video() {
+        let mut t = track("song");
+        t.stands_for = Some("video".into());
+        let ids: Vec<_> = super::track_liked_ids(&t).collect();
+        assert_eq!(ids, ["song", "video"]);
+        assert_eq!(super::track_liked_ids(&track("plain")).collect::<Vec<_>>(), ["plain"]);
     }
 }

@@ -51,7 +51,7 @@ const CREDIT_SECS: f64 = 6.0;
 /// The open pill's button that grows it into a card with more of the song: only where the
 /// window can be clipped to a shape (Windows). Elsewhere a window big enough for the card
 /// would take the clicks meant for what's around the pill.
-const CARD: bool = cfg!(windows);
+pub(super) const CARD: bool = cfg!(windows);
 const PILL_REST: f32 = 216.0;
 const PILL_OPEN: f32 = 290.0 + if CARD { 26.0 } else { 0.0 };
 const PILL_HEIGHT: f32 = 56.0;

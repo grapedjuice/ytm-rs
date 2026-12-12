@@ -548,6 +548,8 @@ pub struct Mini {
     /// How solid the pill's and the card's background is, in percent: lower, what's
     /// behind the window shows through it.
     pub pill_opacity: f32,
+    /// Reused when more than one artist needs to be joined for display.
+    artist_buf: String,
     /// The blurred cover texture currently made for the card's background.
     cover_tex: Option<(String, egui::TextureHandle)>,
     /// The collapsed pill's lyric view: Lucid's look, at the pill's small size.
@@ -610,7 +612,7 @@ pub struct Mini {
     menu_button: Option<egui::Id>,
     /// While the card's menu lists playlists to add a song to: that song (the one playing
     /// as it opened, not whichever plays by the click), and what's searched for.
-    picking: Option<(crate::model::Track, String)>,
+    picking: Option<(crate::model::Track, Box<PlaylistPicker>)>,
     /// The window's size, and since when it's had it.
     sized: Option<(Vec2, f64)>,
     /// A size the video's shape was asked for from, so a desktop that says no isn't asked again.
@@ -646,6 +648,7 @@ impl Mini {
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
+            artist_buf: String::new(),
             cover_tex: None,
             pill_lyric_view: Default::default(),
             pill_lyric_key: 0,
@@ -1367,6 +1370,25 @@ impl Mini {
     }
 }
 
+/// The same song can get better metadata without a new playback generation.
+fn display_text<'a>(track: Option<&'a crate::model::Track>, buf: &'a mut String) -> (&'a str, &'a str) {
+    let Some(track) = track else { return (crate::tr!("player-nothing-playing"), "") };
+    let artists = match track.artists.as_slice() {
+        [] => "",
+        [only] => &only.name,
+        [first, rest @ ..] => {
+            buf.clear();
+            buf.push_str(&first.name);
+            for artist in rest {
+                buf.push_str(", ");
+                buf.push_str(&artist.name);
+            }
+            buf.as_str()
+        }
+    };
+    (&track.title, artists)
+}
+
 /// The strip: cover, title and artists, rating and playback controls, a seek
 /// line along the bottom, and pin / full window / close at the top right.
 pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
@@ -1405,16 +1427,13 @@ pub fn strip(app: &mut App, ui: &mut Ui, now: f64) {
     let x1 = r.right() - 10.0;
     let text_w = (x1 - x0).max(20.0);
     let title_w = if cfg!(target_os = "macos") && reveal > 0.0 { text_w - 30.0 * count } else { text_w };
-    let (title, artists) = match &track {
-        Some(t) => (t.title.clone(), t.artists.iter().map(|a| a.name.as_str()).collect::<Vec<_>>().join(", ")),
-        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
-    };
+    let (title, artists) = display_text(track.as_ref(), &mut app.mini.artist_buf);
     let explicit = track.as_ref().is_some_and(|t| t.explicit);
-    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), &title, explicit, theme::semibold(14.5), theme::text(), title_w);
+    let tr = super::widgets::title_at(ui, pos2(x0, art.top() + 1.0), title, explicit, theme::semibold(14.5), theme::text(), title_w);
     if let Some(t) = &track {
         named(ui.interact(tr, ui.scope_id().with("mini-title"), Sense::hover()), &super::widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
     }
-    text_at(ui, pos2(x0, art.top() + 22.0), &artists, theme::regular(12.5), theme::text_dim(), text_w);
+    text_at(ui, pos2(x0, art.top() + 22.0), artists, theme::regular(12.5), theme::text_dim(), text_w);
 
     if !cfg!(target_os = "macos") {
         let backdrop = Rect::from_min_max(pos2(r.right() - 6.0 - 30.0 * count - 2.0, r.top() + 2.0), pos2(r.right() - 2.0, r.top() + 38.0));
@@ -1703,10 +1722,11 @@ fn pill_btn(key: &str) -> egui::Id {
 fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<String>, now: f64, in_card: bool, active: bool) {
     let ctx = ui.ctx().clone();
     // The cover, with how far the song has got around it.
-    let track = app.current().cloned();
+    let track = app.current();
+    let enabled = track.is_some();
     let c = pos2(rect.left() + 27.0, rect.center().y);
     let status = app.audio.status.clone();
-    let total = song_length(app, track.as_ref());
+    let total = song_length(app, track);
     let frac = if total > 0.0 { (status.position_smooth().as_secs_f32() / total).clamp(0.0, 1.0) } else { 0.0 };
     ui.painter().circle_stroke(c, 18.5, egui::Stroke::new(2.0, theme::glass(0.2)));
     if frac > 0.0 {
@@ -1718,7 +1738,7 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         ui.painter().add(egui::Shape::Path(egui::epaint::PathShape::line(pts.collect(), egui::epaint::PathStroke::new(2.0, app.accent_color()))));
     }
     let art = Rect::from_center_size(c, Vec2::splat(32.0));
-    match &track {
+    match track {
         Some(t) => paint_cover(ui, art, &t.thumbs, 16.0, 1.0),
         None => {
             ui.painter().rect_filled(art, 16.0, theme::glass_panel(0.08));
@@ -1734,11 +1754,6 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
     let x0 = c.x + 30.0;
     let text_w = (rect.right() - 14.0 - (126.0 + shift + extra) * reveal - x0).max(10.0);
     let cy = rect.center().y;
-    let (title, artists) = match &track {
-        Some(t) => (t.title.clone(), t.artist_line()),
-        None => (crate::tr!("player-nothing-playing").to_owned(), String::new()),
-    };
-    let explicit = track.as_ref().is_some_and(|t| t.explicit);
     // The pill's lyric line: Lucid's look whatever theme the app uses, opening when the
     // lyrics are on and the pointer is away while the title and artists slide up out of it.
     let lyrics_on = app.mini.lyrics && !in_card;
@@ -1770,8 +1785,11 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
                 credit_link(&detail_ui, pos2(x0, y + dy), &text, &url, font, color, text_w);
             }
         } else {
-            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), &title, explicit, theme::semibold(13.0), theme::text(), text_w);
-            text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), &artists, theme::regular(11.5), theme::text_dim(), text_w);
+            let track = app.queue.current();
+            let (title, artists) = display_text(track, &mut app.mini.artist_buf);
+            let explicit = track.is_some_and(|t| t.explicit);
+            widgets::title_at(&detail_ui, pos2(x0, cy - 17.0 + dy), title, explicit, theme::semibold(13.0), theme::text(), text_w);
+            text_at(&detail_ui, pos2(x0, cy + 2.0 + dy), artists, theme::regular(11.5), theme::text_dim(), text_w);
         }
     }
 
@@ -1790,7 +1808,6 @@ fn pill_row(app: &mut App, ui: &mut Ui, rect: Rect, reveal: f32, toast: Option<S
         }
         if live { resp.on_hover_cursor(egui::CursorIcon::PointingHand) } else { resp }
     };
-    let enabled = track.is_some();
     let right = rect.right();
     // Which way it'll open from here, while the window is the pill's.
     let up = if app.mini.card { app.mini.up } else { app.mini.opens_up(&ctx) };
@@ -2323,9 +2340,10 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
     let text_w = (rt - if show_dislike { 68.0 } else { 34.0 } - x0).max(20.0);
     match &track {
         Some(t) => {
-            let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), &t.title, t.explicit, theme::semibold(15.0), theme::text(), text_w);
+            let (title, artists) = display_text(Some(t), &mut app.mini.artist_buf);
+            let tr = widgets::title_at(ui, pos2(x0, art.top() + 6.0), title, t.explicit, theme::semibold(15.0), theme::text(), text_w);
             named(ui.interact(tr, ui.scope_id().with("card-title"), Sense::hover()), &widgets::song_name(&t.title, t.explicit)).on_hover_text(&t.title);
-            text_at(ui, pos2(x0, art.top() + 27.0), &t.artist_line(), theme::regular(12.5), theme::text_dim(), text_w);
+            text_at(ui, pos2(x0, art.top() + 27.0), artists, theme::regular(12.5), theme::text_dim(), text_w);
             if let Some(album) = &t.album {
                 text_at(ui, pos2(x0, art.top() + 45.0), &album.name, theme::regular(12.0), theme::text_faint(), text_w);
             }
@@ -2436,16 +2454,16 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
     if !menu_open(app, &ctx) {
         app.mini.picking = None;
     }
-    // What's heard, as the card's like button has it: a song version standing in for the video.
-    let t = app.playing_track().cloned().unwrap_or_else(|| t.clone());
     let mut pick = None;
     // Centered under the ⋮, the one place the whole menu fits inside the card.
     widgets::menu_popup(&resp).align(egui::RectAlign::BOTTOM).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         widgets::menu_body(ui, MENU_W);
-        if let Some((song, query)) = app.mini.picking.take() {
-            app.mini.picking = pick_playlist(app, ui, &song, query).map(|q| (song, q));
+        if let Some((song, picker)) = app.mini.picking.take() {
+            app.mini.picking = pick_playlist(app, ui, &song, picker).map(|picker| (song, picker));
             return;
         }
+        // What's heard, as the card's like button has it: a song version standing in for the video.
+        let t = app.playing_track().unwrap_or(t).clone();
         let asked = app.actions.len();
         super::nowplaying::heard_action_icons(app, ui, &t);
         // The full window's dialog doesn't show here: the menu lists the playlists instead.
@@ -2476,29 +2494,89 @@ fn card_menu(app: &mut App, ui: &mut Ui, c: Pos2, t: &crate::model::Track, shown
     });
     // Its icons close the menu as they're clicked: open again, as the list.
     if let Some(song) = pick {
-        app.mini.picking = Some((song, String::new()));
+        app.mini.picking = Some((song, Box::default()));
         egui::Popup::open_id(&ctx, resp.id.with("popup"));
     }
 }
 
-/// The card menu's playlists, searchable, in the room the card has below the ⋮: a click
-/// adds the song to one and closes the menu, and the back row goes back to the menu.
-/// The query, while it's still listing.
-fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query: String) -> Option<String> {
+/// Kept only while the menu is open. The library can change between a press and
+/// its release, so check the live IDs before reusing any indices.
+#[derive(Default)]
+struct PlaylistPicker {
+    query: String,
+    pinned: Vec<String>,
+    ids: Vec<Option<String>>,
+    order: Vec<usize>,
+    previous: String,
+    titles: Vec<PickerTitle>,
+    matches: Vec<usize>,
+}
+
+#[derive(Default)]
+struct PickerTitle {
+    raw: String,
+    folded: String,
+}
+
+fn picker_id(card: &crate::model::Card) -> Option<&str> {
+    match &card.target {
+        crate::model::Target::Playlist(id) if id.starts_with("PL") => Some(id),
+        _ => None,
+    }
+}
+
+impl PlaylistPicker {
+    fn rows(&mut self, cards: &[crate::model::Card], pinned: &[String]) -> &[usize] {
+        use super::find::fold;
+
+        let reordered = self.pinned != pinned || !self.ids.iter().map(Option::as_deref).eq(cards.iter().map(picker_id));
+        if reordered {
+            pinned.clone_into(&mut self.pinned);
+            self.ids = cards.iter().map(|card| picker_id(card).map(str::to_owned)).collect();
+            let playlists = (0..cards.len()).filter(|&i| self.ids[i].is_some());
+            self.order = super::collections::pinned_first(pinned, cards, playlists);
+            self.previous.clear();
+        }
+
+        let query = self.query.trim();
+        if query.is_empty() {
+            return &self.order;
+        }
+        if query != self.previous || !self.titles.iter().map(|t| &t.raw).eq(cards.iter().map(|c| &c.title)) {
+            let folded = fold(query);
+            let words: Vec<_> = folded.split_whitespace().collect();
+            self.titles.resize_with(cards.len(), PickerTitle::default);
+            for (title, card) in self.titles.iter_mut().zip(cards) {
+                if title.raw != card.title {
+                    title.raw.clone_from(&card.title);
+                    title.folded = fold(&card.title);
+                }
+            }
+            self.matches.clear();
+            self.matches.extend(self.order.iter().copied().filter(|&i| words.iter().all(|word| self.titles[i].folded.contains(word))));
+            query.clone_into(&mut self.previous);
+        }
+        &self.matches
+    }
+}
+
+/// The card menu's playlists. A click adds the song that was playing when it opened.
+fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut picker: Box<PlaylistPicker>) -> Option<Box<PlaylistPicker>> {
     if pick_row(ui, None, Some(icon::CHEVRON_LEFT), crate::tr!("ui-add-playlist")) {
         return None;
     }
     ui.add_space(4.0);
-    let changed = super::dialogs::search_field(ui, &mut query, 30.0);
+    let changed = super::dialogs::search_field(ui, &mut picker.query, 30.0);
     ui.add_space(4.0);
-    let cards = app.playlists_to_add_to(&query);
-    if cards.is_empty() {
+    let cards = app.library.as_ref().map_or(&[][..], |l| &l.playlists[..]);
+    let rows = picker.rows(cards, &app.pinned);
+    if rows.is_empty() {
         ui.add_space(6.0);
-        if !query.trim().is_empty() {
+        if !picker.query.trim().is_empty() {
             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(13.0)).color(theme::text_dim()));
         }
         ui.add_space(6.0);
-        return Some(query);
+        return Some(picker);
     }
     // Down to the card's foot, less the menu's margin and the card's rounded corners.
     let room = ui.ctx().content_rect().bottom() - ui.cursor().top() - 22.0;
@@ -2506,28 +2584,36 @@ fn pick_playlist(app: &mut App, ui: &mut Ui, t: &crate::model::Track, mut query:
     if changed {
         list = list.vertical_scroll_offset(0.0);
     }
-    let mut added = false;
-    list.show(ui, |ui| {
-        for card in &cards {
-            let crate::model::Target::Playlist(id) = &card.target else { continue };
-            // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
-            if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
-                app.add_to_playlist(id.clone(), std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
-                added = true;
-            }
-        }
-    });
-    if added {
+    if let Some(id) = pick_rows(ui, list, cards, rows) {
+        app.add_to_playlist(id, std::slice::from_ref(t), crate::ytm::Duplicates::Ask, false);
         ui.close();
         return None;
     }
-    Some(query)
+    Some(picker)
+}
+
+fn pick_rows(ui: &mut Ui, list: egui::ScrollArea, cards: &[crate::model::Card], rows: &[usize]) -> Option<String> {
+    list.show_rows(ui, pick_row_height(), rows.len(), |ui, visible| {
+        for &index in &rows[visible] {
+            let card = &cards[index];
+            let crate::model::Target::Playlist(id) = &card.target else { continue };
+            // Keyed by playlist, so a row the list shifts under a press isn't clicked in its place.
+            if ui.push_id(id, |ui| pick_row(ui, Some(&card.thumbs), None, &card.title)).inner {
+                return Some(id.clone());
+            }
+        }
+        None
+    }).inner
+}
+
+fn pick_row_height() -> f32 {
+    crate::preset::active().app.menu_look.row_px.max(30.0)
 }
 
 /// A row of the card's playlist list, the menu's rows' height with a small cover.
 fn pick_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option<char>, label: &str) -> bool {
     let m = crate::preset::active().app.menu_look;
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), m.row_px.max(30.0)), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), pick_row_height()), Sense::click());
     let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
     if resp.hovered() {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
@@ -2779,6 +2865,112 @@ fn seek_line(app: &mut App, ui: &mut Ui, r: Rect, track: Option<&crate::model::T
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn playlist_card(id: &str, title: &str) -> crate::model::Card {
+        crate::model::Card {
+            title: title.into(), subtitle: String::new(), thumbs: vec![], target: crate::model::Target::Playlist(id.into()),
+            round: false, links: vec![], album: None,
+        }
+    }
+
+    #[test]
+    fn picker_follows_edits_deletion_undo_and_pins_during_search() {
+        use crate::model::Target;
+        let mut picker = PlaylistPicker::default();
+        let mut cards = vec![playlist_card("PL1", "Été Mix"), playlist_card("PL2", "夜"), playlist_card("PL3", "Mix été")];
+        let pinned = ["PL3".into(), "PL1".into()];
+        assert_eq!(picker.rows(&cards, &pinned), [2, 0, 1]);
+        picker.query = "  mix  ETE ".into();
+        assert_eq!(picker.rows(&cards, &pinned), [2, 0]);
+        assert_eq!(picker.rows(&cards, &[]), [0, 2]);
+        cards[0].title = "夕方".into();
+        assert_eq!(picker.rows(&cards, &pinned), [2]);
+        let deleted = cards.remove(2);
+        assert!(picker.rows(&cards, &pinned).is_empty());
+        cards.insert(0, deleted);
+        assert_eq!(picker.rows(&cards, &pinned), [0]);
+        cards[0].target = Target::Artist("PL3".into());
+        assert!(picker.rows(&cards, &pinned).is_empty());
+        cards[0].target = Target::Playlist("LM".into());
+        picker.query = "  ".into();
+        assert_eq!(picker.rows(&cards, &pinned), [1, 2]);
+        cards.swap(1, 2);
+        picker.query = "夜".into();
+        assert_eq!(picker.rows(&cards, &pinned), [1]);
+        assert!(picker.rows(&[], &pinned).is_empty());
+        assert_eq!(picker.rows(&cards, &pinned), [1]);
+    }
+
+    #[test]
+    fn picker_agrees_with_the_full_window_during_typing_and_reload() {
+        let mut picker = PlaylistPicker::default();
+        let mut cards = vec![playlist_card("PL1", "Chill Été"), playlist_card("PL2", "Morning"), playlist_card("PL3", "夜の歌")];
+        let pinned = ["PL3".into(), "PL1".into()];
+        for (n, query) in ["", "ch", "chill ete", "ETE", "", "ETE", "夜", "歌", "none", " ", "chill"].iter().enumerate() {
+            if n == 5 { cards[0].title = "Evening".into(); }
+            if n == 7 { cards.rotate_left(1); }
+            picker.query = query.to_string();
+            let expected: Vec<_> = super::super::collections::pinned_first(&pinned, &cards, 0..cards.len()).into_iter()
+                .filter(|&i| super::super::find::has_words(&cards[i].title, query))
+                .collect();
+            assert_eq!(picker.rows(&cards, &pinned), expected, "{query}");
+            assert_eq!(picker.rows(&cards, &pinned), expected, "redraw {query}");
+        }
+    }
+
+    #[test]
+    fn playlist_click_tracks_the_id_after_scrolling_and_reordering() {
+        use egui::{Event, Modifiers, PointerButton};
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, "Inter", &[]);
+        let mut cards: Vec<_> = (0..500).map(|i| playlist_card(&format!("PL{i}"), &format!("Music {i}"))).collect();
+        let mut picker = PlaylistPicker::default();
+        let mut frame = |cards: &[crate::model::Card], row: usize, button: Option<bool>| {
+            let pos = pos2(50.0, 18.0);
+            let mut input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(256.0, 180.0))), ..Default::default() };
+            input.events.push(Event::PointerMoved(pos));
+            if let Some(pressed) = button {
+                input.events.push(Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+            }
+            let mut picked = None;
+            ctx.run_ui(input, |ui| {
+                widgets::menu_body(ui, MENU_W);
+                let offset = row as f32 * (pick_row_height() + ui.spacing().item_spacing.y);
+                let list = egui::ScrollArea::vertical().max_height(144.0).vertical_scroll_offset(offset);
+                picked = pick_rows(ui, list, cards, picker.rows(cards, &[]));
+            }).textures_delta.clear();
+            picked
+        };
+        frame(&cards, 0, None);
+        frame(&cards, 250, None);
+        frame(&cards, 250, Some(true));
+        assert_eq!(frame(&cards, 250, Some(false)).as_deref(), Some("PL250"));
+        frame(&cards, 250, Some(true));
+        cards.swap(250, 251);
+        assert_eq!(frame(&cards, 250, Some(false)), None);
+        frame(&cards, 0, None);
+        frame(&cards, 0, Some(true));
+        assert_eq!(frame(&cards, 0, Some(false)).as_deref(), Some("PL0"));
+    }
+
+    #[test]
+    fn mini_labels_follow_in_place_edits_and_the_empty_state() {
+        use crate::model::{Link, Track};
+        let mut buf = String::new();
+        let artist = |name: &str| Link { name: name.into(), id: None };
+        let mut track = Track { id: "song".into(), title: "First".into(), artists: vec![artist("A")], ..Default::default() };
+        assert_eq!(display_text(Some(&track), &mut buf), ("First", "A"));
+        track.title = "Updated".into();
+        track.artists = vec![artist("B"), artist("C")];
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", "B, C"));
+        track.artists.reverse();
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", "C, B"));
+        track.artists.clear();
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", ""));
+        track.id.clear();
+        assert_eq!(display_text(None, &mut buf), (crate::tr!("player-nothing-playing"), ""));
+        assert_eq!(display_text(Some(&track), &mut buf), ("Updated", ""));
+    }
 
     #[test]
     fn pill_sings_the_romanization_in_place_of_the_line() {

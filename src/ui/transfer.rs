@@ -54,12 +54,13 @@ pub struct Setup {
     scrolled_to: Option<usize>,
     /// When the last review decision was made (app time), so a double click decides one song, not two.
     decided_at: f64,
-    /// The song being matched on the search page (its place in the review); cleared on
-    /// leaving search.
+    /// The song being matched (its place in the review). It follows onto every page
+    /// until a song is picked or the review ends; the banner on the page says so.
     pub picking: Option<usize>,
     /// The query a Search button here opened, searched signed out: the account's search
     /// leaves some songs out entirely ("People-Vultures King Gizzard & The Lizard
-    /// Wizard" lists only the band's other songs). Cleared on leaving search.
+    /// Wizard" lists only the band's other songs). It goes when the search is left,
+    /// unless a match is being chosen for it: that follows onto every page.
     pub signed_out_query: Option<String>,
     /// The review is open; until then the song list stays up so the matches can be looked over.
     reviewing: bool,

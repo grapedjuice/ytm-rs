@@ -388,10 +388,15 @@ fn artist_text(
 ) -> Rect {
     let g = galley(ui, text, font, color, width);
     let rect = Rect::from_min_size(pos, g.size());
-    // Names are found in the text as shown: right-to-left text is reordered, its names
-    // with it, and they no longer come in reading order.
+    // Names are found in reading order, then followed to where they're shown: right-to-left
+    // text is reordered, its names with it. A right-to-left row too long for its space
+    // shows its start and "…" (see `rtl_fit`), as long as the whole.
     let shown = g.job.text.clone();
-    let spans = credit_spans(&shown, crate::bidi::has_rtl(text), crate::bidi::rtl_base(text), links);
+    let source = match text.get(..shown.len().saturating_sub('…'.len_utf8())) {
+        Some(start) if crate::bidi::visual(text) != shown => std::borrow::Cow::Owned(format!("{start}…")),
+        _ => std::borrow::Cow::Borrowed(text),
+    };
+    let spans = credit_spans(&source, crate::bidi::rtl_base(text), links);
     for (i, (l, span)) in links.iter().zip(spans).enumerate() {
         let Some(std::ops::Range { start, end }) = span else { continue };
         // An unlinked credit is looked up by name, which can't tell it from a namesake in the row.
@@ -428,32 +433,21 @@ fn artist_text(
     rect
 }
 
-/// Where each credit's name sits in `shown`, the row's text as displayed, in byte
-/// offsets. Left to right, the names come in order, each after the one before (a shorter
-/// name can also occur inside a preceding one). With right-to-left text (`rtl`) the names
-/// are reordered with it, so each takes the first occurrence no earlier credit claimed,
-/// looking from the right when the line reads right to left (`rtl_base`): two credits of
-/// the same name then each get their own, in the order they're shown.
-fn credit_spans(shown: &str, rtl: bool, rtl_base: bool, links: &[Link]) -> Vec<Option<std::ops::Range<usize>>> {
-    let mut claimed: Vec<std::ops::Range<usize>> = Vec::new();
+/// Where each credit's name sits in `text` as displayed (read right to left if
+/// `rtl_base`), in byte offsets. The names are found in reading order, each after the one
+/// before (a shorter name can also occur inside a preceding one), and then followed
+/// through the reordering, so namesakes each keep their own place.
+fn credit_spans(text: &str, rtl_base: bool, links: &[Link]) -> Vec<Option<std::ops::Range<usize>>> {
     let mut search_from = 0;
     links
         .iter()
         .map(|l| {
-            let name = crate::bidi::visual(&l.name);
-            if name.is_empty() {
+            if l.name.is_empty() {
                 return None;
             }
-            let span = if rtl {
-                let free = |&(s, _): &(usize, &str)| claimed.iter().all(|c| s + name.len() <= c.start || c.end <= s);
-                let found = if rtl_base { shown.rmatch_indices(name.as_ref()).find(free) } else { shown.match_indices(name.as_ref()).find(free) };
-                found.map(|(s, _)| s..s + name.len())
-            } else {
-                shown[search_from..].find(name.as_ref()).map(|off| search_from + off..search_from + off + name.len())
-            }?;
-            search_from = span.end;
-            claimed.push(span.clone());
-            Some(span)
+            let start = search_from + text[search_from..].find(l.name.as_str())?;
+            search_from = start + l.name.len();
+            Some(crate::bidi::visual_range(text, rtl_base, start..search_from))
         })
         .collect()
 }
@@ -3256,43 +3250,65 @@ mod credit_tests {
         Link { name: name.into(), id: id.map(Into::into) }
     }
 
+    /// The row as shown, and where each credit's name sits in it.
+    fn spans(text: &str, links: &[Link]) -> (String, Vec<Option<std::ops::Range<usize>>>) {
+        (crate::bidi::visual(text).into_owned(), credit_spans(text, crate::bidi::rtl_base(text), links))
+    }
+
     #[test]
     fn namesakes_in_right_to_left_credits_each_get_their_own_place() {
         // Linked first, then an unlinked namesake: shown right to left, the linked one is
         // on the right.
         let text = "דנה ודנה";
         let links = [link("דנה", Some("UC1")), link("דנה", None)];
-        let shown = crate::bidi::visual(text);
+        let (shown, s) = spans(text, &links);
         assert_eq!(shown, "ודנה דנה");
-        let spans = credit_spans(&shown, true, crate::bidi::rtl_base(text), &links);
         let right = shown.rfind("דנה").unwrap();
-        assert_eq!(spans[0], Some(right..right + "דנה".len()), "linked credit must be the right-hand one");
-        let unlinked = spans[1].clone().unwrap();
+        assert_eq!(s[0], Some(right..right + "דנה".len()), "linked credit must be the right-hand one");
+        let unlinked = s[1].clone().unwrap();
+        assert_eq!(&shown[unlinked.clone()], "דנה");
         assert!(unlinked.end <= right, "unlinked credit must not overlap the linked one: {unlinked:?}");
 
         // The other way round, the linked one is the left-hand namesake.
         let links = [link("דנה", None), link("דנה", Some("UC1"))];
-        let spans = credit_spans(&shown, true, true, &links);
-        assert_eq!(spans[0], Some(right..right + "דנה".len()));
-        let linked = spans[1].clone().unwrap();
-        assert!(linked.end <= right, "linked credit must not land on the unlinked one: {linked:?}");
+        let (_, s) = spans(text, &links);
+        assert_eq!(s[0], Some(right..right + "דנה".len()));
+        assert!(s[1].clone().unwrap().end <= right);
     }
 
     #[test]
-    fn identical_names_never_share_a_span() {
-        let text = "דנה & דנה";
-        let links = [link("דנה", Some("UC1")), link("דנה", None)];
-        let shown = crate::bidi::visual(text);
-        let spans = credit_spans(&shown, true, true, &links);
-        let (a, b) = (spans[0].clone().unwrap(), spans[1].clone().unwrap());
-        assert!(a.end <= b.start || b.end <= a.start, "{a:?} {b:?}");
-        assert!(a.start > b.start, "first credit reads first, on the right");
+    fn identical_right_to_left_names_never_share_a_span() {
+        let text = "נועה, נועה";
+        for links in [[link("נועה", Some("UC1")), link("נועה", None)], [link("נועה", None), link("נועה", Some("UC1"))]] {
+            let (shown, s) = spans(text, &links);
+            let (a, b) = (s[0].clone().unwrap(), s[1].clone().unwrap());
+            assert_eq!((&shown[a.clone()], &shown[b.clone()]), ("נועה", "נועה"));
+            assert!(a.start >= b.end, "first credit reads first, on the right: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn latin_namesakes_in_a_right_to_left_row_keep_their_order() {
+        // The Latin names stay left to right among themselves: the first Bob is on the left.
+        let text = "דנה, Bob & Bob";
+        let (shown, s) = spans(text, &[link("דנה", None), link("Bob", Some("UC1")), link("Bob", None)]);
+        assert_eq!(shown, "Bob & Bob ,דנה");
+        assert_eq!(s, vec![Some(11..17), Some(0..3), Some(6..9)]);
+        let (_, s) = spans(text, &[link("דנה", None), link("Bob", None), link("Bob", Some("UC1"))]);
+        assert_eq!(s, vec![Some(11..17), Some(0..3), Some(6..9)]);
+
+        // Started in Latin, the row reads left to right: the first Bob on the left.
+        let text = "Bob, דנה, Bob";
+        let (shown, s) = spans(text, &[link("Bob", Some("UC1")), link("דנה", None), link("Bob", None)]);
+        assert_eq!(shown, text);
+        assert_eq!(s, vec![Some(0..3), Some(5..11), Some(13..16)]);
     }
 
     #[test]
     fn left_to_right_credits_come_in_order() {
-        let links = [link("Bobby", None), link("Bob", Some("UC1"))];
-        let spans = credit_spans("Bobby & Bob", false, false, &links);
-        assert_eq!(spans, vec![Some(0..5), Some(8..11)]);
+        let (_, s) = spans("Bobby & Bob", &[link("Bobby", None), link("Bob", Some("UC1"))]);
+        assert_eq!(s, vec![Some(0..5), Some(8..11)]);
+        let (_, s) = spans("Bob & Bob", &[link("Bob", Some("UC1")), link("Bob", None)]);
+        assert_eq!(s, vec![Some(0..3), Some(6..9)]);
     }
 }

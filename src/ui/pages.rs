@@ -1701,7 +1701,9 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         let vis_h = (img_ratio / (w / hero_h)).min(1.0);
         let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, vis_h));
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::glass_panel(0.07));
-        widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
+        if !crate::covers::hidden() {
+            widgets::paint_remote(ui, &t.url, hero, theme::corner(14.0), uv, Color32::WHITE);
+        }
     } else {
         ui.painter().rect_filled(hero, theme::corner(14.0), theme::with_alpha(accent, 0.25));
     }
@@ -3522,6 +3524,15 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
             toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-hide-covers"), Some(tr!("settings-hide-covers-desc")), |ui| {
+            let before = app.hide_covers;
+            toggle(ui, &mut app.hide_covers, tr!("settings-hide-covers"));
+            if app.hide_covers != before {
+                // Read by `model::pick_thumb`, which every cover draw and fetch goes through.
+                crate::covers::set_hidden(app.hide_covers);
+            }
         });
         if crate::backdrop::supported() {
             divider(ui);

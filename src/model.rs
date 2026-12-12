@@ -78,8 +78,13 @@ impl Track {
     }
 }
 
-/// Smallest thumbnail at least `min_px` wide (falls back to the largest).
+/// Smallest thumbnail at least `min_px` wide (falls back to the largest). `None` while covers
+/// are hidden, so every caller draws the tile it already keeps under a cover and fetches
+/// nothing.
 pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
+    if crate::covers::hidden() {
+        return None;
+    }
     thumbs.iter().filter(|t| t.width >= min_px).min_by_key(|t| t.width).or_else(|| thumbs.iter().max_by_key(|t| t.width))
 }
 

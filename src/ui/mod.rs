@@ -397,6 +397,8 @@ enum Dialog {
     SongInfo { track: Track, credits: SongCredits },
     /// An album's or playlist's description, in full under its `title`.
     Description { title: String, text: String },
+    /// Manual lyrics search and local file import for a track.
+    ManualLyrics(dialogs::ManualLyrics),
     AlbumCover(dialogs::AlbumCover),
 }
 
@@ -862,6 +864,8 @@ pub struct App {
     seek_knob_always: bool,
     /// Center the search box in the top bar when there is room.
     centered_search_bar: bool,
+    /// Leave every cover as the neutral tile and fetch none (see `crate::covers`).
+    hide_covers: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -953,10 +957,17 @@ pub struct App {
     mini: mini::Mini,
     /// Every source's lyrics for the current song (by video ID).
     lyrics: Option<(String, LyricsSet)>,
+    /// Whether the current song's lyrics were manually chosen or imported by the user.
+    lyrics_custom: bool,
+    /// Monotonic counter for matching manual lyrics search responses.
+    manual_lyrics_gen: u64,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
     extras_asked: Option<(String, String, String)>,
+    /// Bumped when the shown lyrics change under an ask still on its way (a custom pick, a
+    /// reset), so an answer about the lyrics that were shown before is dropped.
+    lyrics_extras_gen: u64,
     /// When the playing song's lyrics are asked for (`ask_lyrics`).
     lyrics_ask: lyrics_ask::LyricsAsk,
     show_roman: bool,
@@ -1464,6 +1475,7 @@ impl App {
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
+            hide_covers: get("hide_covers").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -1520,8 +1532,11 @@ impl App {
             video_full: false,
             mini: mini::Mini::load(get),
             lyrics: None,
+            lyrics_custom: false,
+            manual_lyrics_gen: 0,
             lyrics_extras: None,
             extras_asked: None,
+            lyrics_extras_gen: 0,
             lyrics_ask: Default::default(),
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
@@ -1665,6 +1680,7 @@ impl App {
         }
         jam::dev_hooks(&mut app);
         app.audio.set_normalize(app.normalize);
+        crate::covers::set_hidden(app.hide_covers);
         app.set_gapless();
         app.audio.set_spectrum(false);
         app.set_crossfade();
@@ -2038,6 +2054,32 @@ impl App {
     fn bar_height(&self) -> f32 {
         let c = &self.look().chrome;
         if c.player_bar == crate::preset::PlayerBar::Floating { c.bar_height + c.bar_margin[1] } else { c.bar_height }
+    }
+
+    pub(super) fn open_manual_lyrics_dialog(&mut self) {
+        let Some(track) = self.playing_track().cloned() else { return };
+        let secs = track
+            .duration
+            .or_else(|| self.audio.status.duration().map(|d| d.as_secs() as u32).filter(|&s| s > 0));
+        let duration = match secs {
+            Some(s) if s >= 3600 => format!("{}:{:02}:{:02}", s / 3600, (s % 3600) / 60, s % 60),
+            Some(s) => format!("{}:{:02}", s / 60, s % 60),
+            None => String::new(),
+        };
+        let track_duration_ms = secs.map_or(0, |s| (s as i32).saturating_mul(1000));
+        self.dialog = Some(Dialog::ManualLyrics(dialogs::ManualLyrics {
+            video_id: track.id.clone(),
+            title: track.title.clone(),
+            artist: track.artist_line(),
+            album: track.album.as_ref().map(|a| a.name.clone()).unwrap_or_default(),
+            duration,
+            track_duration_ms,
+            searching: false,
+            generation: 0,
+            results: None,
+            import_error: None,
+            picked_import: std::sync::Arc::default(),
+        }));
     }
 
     fn toast(&mut self, msg: impl Into<String>) {
@@ -3020,6 +3062,7 @@ impl eframe::App for App {
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
+        storage.set_string("hide_covers", b(self.hide_covers));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));

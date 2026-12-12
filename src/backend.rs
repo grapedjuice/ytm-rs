@@ -89,12 +89,19 @@ pub enum Req {
     /// for them alone that none lists any more go off disk.
     KeptListed { kept: Vec<String>, lists: Vec<(String, Vec<String>)> },
     Lyrics(Track),
+    /// Manual lyrics search with user-supplied metadata (`generation` matches the response).
+    ManualLyricsSearch { video_id: String, title: String, artist: String, album: Option<String>, duration: Option<u32>, generation: u64 },
+    /// Save user-chosen or imported lyrics for a track.
+    SaveCustomLyrics { video_id: String, lyrics: lyrics::Lyrics },
+    /// Clear saved custom lyrics for a track and re-fetch automatic lyrics.
+    ClearCustomLyrics { track: Track },
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
-    /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    /// Romanization and translation for the lyric lines of one source. `generation` comes
+    /// back with the answer, so one about lines the lyrics no longer are is never shown.
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -199,7 +206,7 @@ impl Req {
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
             Req::ExportPlaylist { .. } => crate::tr!("dialog-export-playlist"),
             Req::Delete { .. } | Req::KeptListed { .. } => crate::tr!("widget-delete-download"),
-            Req::Lyrics(_) => crate::tr!("settings-lyrics"),
+            Req::Lyrics(_) | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
@@ -582,8 +589,12 @@ pub enum Resp {
     ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: Option<KeptDownload> },
     /// A kept-list check ended, even when there was nothing to queue.
     KeptDownloadChecked(KeptDownload),
-    /// Every source's lyrics for a song (empty when nobody has them).
-    Lyrics { video_id: String, lyrics: LyricsSet },
+    /// Every source's lyrics for a song (empty when nobody has them). `custom`: saved by the user.
+    Lyrics { video_id: String, lyrics: LyricsSet, custom: bool },
+    /// Results of a manual lyrics search (`generation` matches the request).
+    ManualLyricsSearch { video_id: String, generation: u64, results: Result<LyricsSet, String> },
+    /// User-chosen or imported lyrics saved for `video_id`.
+    CustomLyricsSaved { video_id: String, lyrics: LyricsSet },
     /// Who submitted a song's saved Unison lyrics, found after they were shown crediting
     /// Unison alone: each source's credit.
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
@@ -591,7 +602,7 @@ pub enum Resp {
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
-    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras },
+    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras, generation: u64 },
     /// `None`: there's no cover to take colours from (the song has none, or it couldn't
     /// be fetched).
     Art { key: String, art: Option<Art> },
@@ -1716,7 +1727,40 @@ impl Backend {
                 Req::Upload(files) => self.upload(&files).await?,
                 Req::Lyrics(track) => {
                     let video_id = track.id.clone();
-                    Resp::Lyrics { lyrics: self.lyrics_for(&track).await, video_id }
+                    let (lyrics, custom) = self.lyrics_for(&track).await;
+                    Resp::Lyrics { lyrics, video_id, custom }
+                }
+                Req::ManualLyricsSearch { video_id, title, artist, album, duration, generation } => {
+                    let results = self.lyrics.search_manual(&video_id, &title, &artist, album.as_deref(), duration).await.map_err(|e| e.to_string());
+                    Resp::ManualLyricsSearch { video_id, generation, results }
+                }
+                Req::SaveCustomLyrics { video_id, lyrics } => {
+                    let set = LyricsSet { sources: vec![lyrics], incomplete: false };
+                    let (store, id, keep) = (self.lyrics.clone(), video_id.clone(), set.clone());
+                    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                        store.save_custom(&id, &keep)?;
+                        store.invalidate_recent(&id);
+                        if crate::downloads::path(&id).is_some() {
+                            crate::downloads::save_lyrics(&id, &keep);
+                        }
+                        Ok(())
+                    })
+                    .await??;
+                    Resp::CustomLyricsSaved { video_id, lyrics: set }
+                }
+                Req::ClearCustomLyrics { track } => {
+                    let (store, id) = (self.lyrics.clone(), track.id.clone());
+                    let _ = tokio::task::spawn_blocking(move || {
+                        store.clear_custom(&id);
+                        store.invalidate_recent(&id);
+                    })
+                    .await;
+                    let set = self.fetch_lyrics(&track).await;
+                    if crate::downloads::path(&track.id).is_some() {
+                        let (id, keep) = (track.id.clone(), set.clone());
+                        let _ = tokio::task::spawn_blocking(move || crate::downloads::save_lyrics(&id, &keep)).await;
+                    }
+                    Resp::Lyrics { video_id: track.id, lyrics: set, custom: false }
                 }
                 Req::Comments { video_id } => {
                     let page = ytm::comments(api, &video_id, me).await.map(|p| p.unwrap_or_else(|| serde_json::json!({ "commentsOff": true })));
@@ -1758,10 +1802,10 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, generation } => {
                     let key = format!("{video_id}_{source}");
                     let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
-                    Resp::LyricsExtras { video_id, source, target, extras }
+                    Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {
                     let fetched = async {
@@ -1856,7 +1900,7 @@ impl Backend {
                     // Its lyrics too, for offline; the download is done without waiting for them.
                     let (this, song) = (self.clone(), t.clone());
                     tokio::spawn(async move {
-                        let found = this.lyrics_for(&song).await.sources.len();
+                        let found = this.lyrics_for(&song).await.0.sources.len();
                         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
                     });
                     Resp::Downloaded { title: t.title, path }
@@ -2358,12 +2402,33 @@ impl Backend {
         Ok(())
     }
 
-    /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
-    /// (offline too), and saved again from a fresh look in the background when they're
-    /// old or miss something a fresh look would have.
-    async fn lyrics_for(&self, t: &Track) -> LyricsSet {
+    /// A song's lyrics and whether they are user-saved custom lyrics. A downloaded song's
+    /// are kept: shown at once from what was saved (offline too), and saved again from a
+    /// fresh look in the background unless custom lyrics exist.
+    async fn lyrics_for(&self, t: &Track) -> (LyricsSet, bool) {
+        let custom = tokio::task::spawn_blocking({
+            let store = self.lyrics.clone();
+            let id = t.id.clone();
+            move || store.load_custom(&id)
+        })
+        .await
+        .ok()
+        .flatten();
+        if let Some(custom_set) = custom
+            && !custom_set.sources.is_empty()
+        {
+            if crate::downloads::path(&t.id).is_some() && crate::downloads::lacks_plays(&t.id) {
+                let (this, t) = (self.clone(), t.clone());
+                tokio::spawn(async move {
+                    if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
+                        crate::downloads::set_plays(&t.id, plays);
+                    }
+                });
+            }
+            return (custom_set, true);
+        }
         if crate::downloads::path(&t.id).is_none() {
-            return self.fetch_lyrics(t).await;
+            return (self.fetch_lyrics(t).await, false);
         }
         let (saved, age) = tokio::task::spawn_blocking({
             let id = t.id.clone();
@@ -2385,7 +2450,7 @@ impl Backend {
                 // The file's lyrics tag follows a source order changed since (no lookup).
                 let id = t.id.clone();
                 tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
-                return saved;
+                return (saved, false);
             }
             saved => saved,
         };
@@ -2394,10 +2459,16 @@ impl Backend {
         let fresh = tokio::spawn(async move {
             let set = this.fetch_lyrics(&t).await;
             let keep = set.clone();
-            let _ = tokio::task::spawn_blocking(move || crate::downloads::save_lyrics(&t.id, &keep)).await;
+            let store = this.lyrics.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                if !store.has_custom(&t.id) {
+                    crate::downloads::save_lyrics(&t.id, &keep);
+                }
+            })
+            .await;
             set
         });
-        match saved {
+        let set = match saved {
             // Unison lyrics saved before they carried its credit don't wait for the fresh
             // look, which can take long on a poor connection: they credit Unison alone
             // until it names who submitted the same lyrics.
@@ -2424,7 +2495,8 @@ impl Backend {
                 saved
             }
             None => fresh.await.unwrap_or_default(),
-        }
+        };
+        (set, false)
     }
 
     async fn fetch_lyrics(&self, t: &Track) -> LyricsSet {
@@ -3220,7 +3292,7 @@ impl Backend {
             return Ok(None);
         }
         // Its lyrics too, for offline: before the next song, so a long run doesn't pile them up.
-        let found = self.lyrics_for(&song).await.sources.len();
+        let found = self.lyrics_for(&song).await.0.sources.len();
         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
         Ok(Some(Saved { id: song.id, path, new }))
     }

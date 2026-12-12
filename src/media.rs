@@ -69,7 +69,11 @@ impl Direct {
 }
 
 pub struct Media {
-    controls: MediaControls,
+    /// None while Settings › Window › Media controls is off, or where the OS has none.
+    controls: Option<MediaControls>,
+    hwnd: Option<*mut std::ffi::c_void>,
+    tx: Sender<MediaControlEvent>,
+    wake: Arc<dyn Fn() + Send + Sync>,
     direct: Direct,
     /// What was last sent, so the per-frame sync only reports changes.
     sent: Option<Sent>,
@@ -91,34 +95,21 @@ pub struct Media {
 }
 
 impl Media {
+    /// The taskbar buttons go in at once; the OS's media controls wait for `set_enabled`.
     pub fn new(
         hwnd: Option<*mut std::ffi::c_void>,
         tx: Sender<MediaControlEvent>,
         direct: Direct,
         wake: impl Fn() + Send + Sync + 'static,
-    ) -> Option<Self> {
+    ) -> Self {
         let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(wake);
-        let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd };
-        let mut controls = MediaControls::new(config)
-            .map_err(|e| log::warn!("media controls unavailable: {e:?}"))
-            .ok()?;
-        let (smtc_tx, smtc_wake, smtc_direct) = (tx.clone(), wake.clone(), direct.clone());
-        controls
-            .attach(move |ev| {
-                // Either way the window catches up, to show the new state.
-                if !smtc_direct.handle(&ev) {
-                    let _ = smtc_tx.send(ev);
-                }
-                smtc_wake();
-            })
-            .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
-            .ok()?;
         #[cfg(windows)]
-        let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx, wake));
-        #[cfg(not(windows))]
-        let _ = (tx, wake);
-        Some(Self {
-            controls,
+        let thumbbar = hwnd.and_then(|h| thumbbar::ThumbBar::install(h, tx.clone(), wake.clone()));
+        Self {
+            controls: None,
+            hwnd,
+            tx,
+            wake,
             direct,
             sent: None,
             resend: false,
@@ -130,7 +121,48 @@ impl Media {
             repeat: None,
             #[cfg(windows)]
             thumbbar,
-        })
+        }
+    }
+
+    /// Settings › Window › Media controls. Off takes the app out of the OS's media controls
+    /// (on Windows the overlay beside the volume, which media keys bring up), and the
+    /// keyboard's play and pause keys stop reaching it. On puts it back with what's playing.
+    pub fn set_enabled(&mut self, on: bool) {
+        if on == self.controls.is_some() {
+            return;
+        }
+        if let Some(mut controls) = self.controls.take() {
+            // Dropped, they'd stay in the OS's controls (Windows) with the last song showing.
+            let _ = controls.set_playback(MediaPlayback::Stopped);
+            if let Err(e) = controls.detach() {
+                log::warn!("media controls detach failed: {e:?}");
+            }
+            return;
+        }
+        self.controls = self.attach();
+        // Everything goes out again on the next sync.
+        self.sent = None;
+        self.reported = None;
+        self.shuffle = None;
+        self.repeat = None;
+        self.show();
+    }
+
+    fn attach(&self) -> Option<MediaControls> {
+        let config = PlatformConfig { display_name: "YT Music", dbus_name: "ytm_rs", desktop_entry: Some("ytm-rs"), hwnd: self.hwnd };
+        let mut controls = MediaControls::new(config).map_err(|e| log::warn!("media controls unavailable: {e:?}")).ok()?;
+        let (tx, wake, direct) = (self.tx.clone(), self.wake.clone(), self.direct.clone());
+        controls
+            .attach(move |ev| {
+                // Either way the window catches up, to show the new state.
+                if !direct.handle(&ev) {
+                    let _ = tx.send(ev);
+                }
+                wake();
+            })
+            .map_err(|e| log::warn!("media controls attach failed: {e:?}"))
+            .ok()?;
+        Some(controls)
     }
 
     /// See `Direct::set_open`.
@@ -170,8 +202,10 @@ impl Media {
     }
 
     fn show(&mut self) {
-        if let Some(t) = &self.track {
-            let _ = self.controls.set_metadata(MediaMetadata {
+        if let Some(t) = &self.track
+            && let Some(controls) = &mut self.controls
+        {
+            let _ = controls.set_metadata(MediaMetadata {
                 title: Some(&t.title),
                 artist: Some(&t.artist),
                 album: t.album.as_deref(),
@@ -202,8 +236,8 @@ impl Media {
         if let Some(pos) = due(self.sent.as_ref(), self.resend, playing, loading, pos, now) {
             self.send(playing, pos, now);
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            if jumped {
-                let _ = self.controls.seeked(pos);
+            if jumped && let Some(controls) = &mut self.controls {
+                let _ = controls.seeked(pos);
             }
         }
     }
@@ -212,7 +246,9 @@ impl Media {
         self.resend = false;
         self.sent = Some(Sent { playing, pos, at: now });
         let progress = Some(MediaPosition(pos));
-        let _ = self.controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+        if let Some(controls) = &mut self.controls {
+            let _ = controls.set_playback(if playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
+        }
         if self.playing == Some(playing) {
             return;
         }
@@ -240,7 +276,9 @@ impl Media {
         }
         self.reported = Some(volume);
         #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-        let _ = self.controls.set_volume(volume as f64);
+        if let Some(controls) = &mut self.controls {
+            let _ = controls.set_volume(volume as f64);
+        }
         None
     }
 
@@ -253,11 +291,15 @@ impl Media {
         let repeat = loop_status(repeat);
         if self.shuffle.replace(shuffle) != Some(shuffle) {
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            let _ = self.controls.set_shuffle(shuffle);
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_shuffle(shuffle);
+            }
         }
         if self.repeat.replace(repeat) != Some(repeat) {
             #[cfg(all(unix, not(any(target_os = "macos", target_os = "ios", target_os = "android"))))]
-            let _ = self.controls.set_loop_status(repeat);
+            if let Some(controls) = &mut self.controls {
+                let _ = controls.set_loop_status(repeat);
+            }
         }
     }
 

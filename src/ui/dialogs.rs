@@ -82,6 +82,11 @@ impl DownloadConfirmations {
 
 impl App {
     pub(super) fn draw_dialog(&mut self, ctx: &egui::Context) {
+        // Done added to playlists that had some of the songs: their questions, one by one,
+        // once nothing else is open.
+        if self.dialog.is_none() && !self.mini.busy() {
+            self.dialog = self.done_adds.next_question();
+        }
         if self.dialog.is_none() {
             if !self.download_confirmations.is_empty() {
                 self.draw_download_confirmation(ctx);
@@ -95,7 +100,7 @@ impl App {
             return;
         }
         self.draw_active_dialog(ctx);
-        if self.dialog.is_none() && !self.download_confirmations.is_empty() {
+        if self.dialog.is_none() && (!self.download_confirmations.is_empty() || self.done_adds.waiting()) {
             ctx.request_repaint();
         }
     }
@@ -226,25 +231,7 @@ impl App {
                                     // isn't clicked in its place.
                                     let tick = ticks.tick(id);
                                     if ui.push_id(id, |ui| dialog_row(ui, Some(&card.thumbs), None, &card.title, Some(tick))).inner {
-                                        match tick {
-                                            Tick::Off | Tick::Unknown => {
-                                                // Ticked again while its untick can be undone:
-                                                // that's the Undo (an add would find it there
-                                                // and the removal would still go).
-                                                if tracks.len() == 1 && self.removal_pending(id, &tracks[0].id) {
-                                                    self.undo();
-                                                } else {
-                                                    self.add_to_playlist(id.clone(), tracks, Duplicates::Ask);
-                                                }
-                                                ticks.on.insert(id.clone());
-                                            }
-                                            Tick::On if ticks.held => {}
-                                            Tick::On => {
-                                                ticks.on.remove(id);
-                                                self.untick(id.clone(), &tracks[0]);
-                                            }
-                                            Tick::Stays => {}
-                                        }
+                                        ticks.toggle(id);
                                     }
                                 }
                             }
@@ -254,9 +241,14 @@ impl App {
                             ui.add_space(10.0);
                             ui.label(egui::RichText::new(crate::tr!("nav-no-results")).font(theme::regular(14.0)).color(theme::text_dim()));
                         }
-                        // Each tick applies right away, so there's nothing to cancel.
                         ui.add_space(18.0);
-                        done |= done_button(ui);
+                        let (ok, _, cancel) = dialog_buttons(ui, crate::tr!("ui-done"), None, true, accent);
+                        if ok {
+                            let (added, removed) = ticks.diff();
+                            self.commit_playlist_picks(tracks, added, removed);
+                            done = true;
+                        }
+                        done |= cancel;
                     }
                     Dialog::NewPlaylist { title, tracks } => {
                         let name = text_field(ui, crate::tr!("dialog-name"), title, false, crate::tr!("dialog-my-playlist"));
@@ -327,7 +319,7 @@ impl App {
                         };
                         if add || skip {
                             let how = if add { Duplicates::Add } else { Duplicates::Skip };
-                            self.add_to_playlist(playlist_id.clone(), tracks, how);
+                            self.add_to_playlist(playlist_id.clone(), tracks, how, false);
                         }
                         done = add || skip || cancel;
                     }
@@ -689,9 +681,11 @@ fn done_button(ui: &mut Ui) -> bool {
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| widgets::pill(ui, crate::tr!("ui-done"), None, true).clicked()).inner
 }
 
-/// Which playlists the Add to playlist dialog ticks: the ones the songs were added to
-/// here, and for one song, the ones YouTube Music says have it.
+/// Which playlists the Add to playlist dialog ticks: what YouTube Music says already
+/// has the song (`initial`), and what's currently ticked in the dialog (`on`). Changes
+/// stay local until Done commits the diff.
 pub(super) struct Ticks {
+    initial: HashSet<String>,
     pub on: HashSet<String>,
     known: Membership,
     /// The pointer went down while YouTube was being asked, and hasn't come up.
@@ -702,35 +696,39 @@ pub(super) struct Ticks {
 pub(super) enum Membership {
     /// YouTube Music is being asked which playlists have the song.
     Asking,
-    /// `on` is every playlist that has the song: an untick takes it out.
+    /// `initial` is every playlist that has the song: unticking one removes it on Done.
     Known,
-    /// `on` is only the ones ticked here (several songs, or YouTube Music didn't say),
-    /// which stay ticked.
+    /// `on` is only the ones ticked here (several songs, or YouTube Music didn't say).
     AddOnly,
 }
 
 /// A playlist row's box.
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Tick {
     Off,
     On,
-    /// Ticked, and unticking can't take the songs out.
-    Stays,
     /// Not known yet.
     Unknown,
 }
 
 impl Ticks {
     pub fn new(known: Membership) -> Self {
-        Ticks { on: HashSet::new(), known, held: false }
+        Ticks { initial: HashSet::new(), on: HashSet::new(), known, held: false }
     }
 
     /// Playlist `id` has the song after all (an untick undone or refused): ticked again.
     /// Only where unticks take songs out, one song's, YouTube having said which have it.
     pub fn put_back(&mut self, id: &str) {
         if self.known == Membership::Known {
+            self.initial.insert(id.to_owned());
             self.on.insert(id.to_owned());
         }
+    }
+
+    /// Playlist `id` doesn't have the song after all (an earlier add failed).
+    pub fn take_out(&mut self, id: &str) {
+        self.initial.remove(id);
+        self.on.remove(id);
     }
 
     /// YouTube Music's answer: the playlists that have the song, or `None` if it didn't
@@ -741,21 +739,91 @@ impl Ticks {
         }
         match ids {
             Some(ids) => {
-                self.on.extend(ids);
+                self.on.extend(ids.iter().cloned());
+                self.initial = ids;
                 self.known = Membership::Known;
             }
             None => self.known = Membership::AddOnly,
         }
     }
 
+    fn toggle(&mut self, id: &str) {
+        match self.tick(id) {
+            Tick::Off | Tick::Unknown => {
+                self.on.insert(id.to_owned());
+            }
+            Tick::On if self.held => {}
+            Tick::On => {
+                self.on.remove(id);
+            }
+        }
+    }
+
     fn tick(&self, id: &str) -> Tick {
         match (self.on.contains(id), self.known) {
-            (true, Membership::Known) => Tick::On,
-            (true, _) => Tick::Stays,
+            (true, _) => Tick::On,
             (false, Membership::Asking) => Tick::Unknown,
             (false, _) => Tick::Off,
         }
     }
+
+    /// Playlists newly ticked and newly unticked since the dialog opened.
+    fn diff(&self) -> (Vec<String>, Vec<String>) {
+        let mut added: Vec<String> = self.on.difference(&self.initial).cloned().collect();
+        let mut removed: Vec<String> = if self.known == Membership::Known {
+            self.initial.difference(&self.on).cloned().collect()
+        } else {
+            Vec::new()
+        };
+        added.sort();
+        removed.sort();
+        (added, removed)
+    }
+}
+
+/// What the Add to playlist dialog's Done sent: the adds its toast already told of, and
+/// the playlists that had some of the songs already, asked about one after another.
+#[derive(Default)]
+pub(super) struct DoneAdds {
+    /// Each add sent, by playlist and songs, until YouTube Music answers it.
+    quiet: Vec<(String, Vec<String>)>,
+    /// Duplicates questions waiting for the one showing to be answered.
+    questions: VecDeque<Dialog>,
+}
+
+impl DoneAdds {
+    pub fn sent(&mut self, id: &str, tracks: &[Track]) {
+        self.quiet.push((id.to_owned(), tracks.iter().map(|t| t.id.clone()).collect()));
+    }
+
+    /// YouTube Music answered an add of `video_ids` to playlist `id` that Done sent: whether
+    /// it's still waited for (not after signing in as someone else).
+    pub fn answered(&mut self, id: &str, video_ids: &[String]) -> bool {
+        let Some(i) = self.quiet.iter().position(|(p, v)| p == id && v == video_ids) else { return false };
+        self.quiet.remove(i);
+        true
+    }
+
+    pub fn ask_later(&mut self, question: Dialog) {
+        self.questions.push_back(question);
+    }
+
+    pub fn waiting(&self) -> bool {
+        !self.questions.is_empty()
+    }
+
+    pub fn next_question(&mut self) -> Option<Dialog> {
+        self.questions.pop_front()
+    }
+}
+
+/// Signed in or out: picks made and questions asked about the last account's playlists
+/// go, so none is sent as this one.
+pub(super) fn forget_account(dialog: &mut Option<Dialog>, done_adds: &mut DoneAdds) {
+    if matches!(dialog, Some(Dialog::PickPlaylist { .. } | Dialog::ConfirmAddDuplicates { .. })) {
+        *dialog = None;
+    }
+    *done_adds = DoneAdds::default();
 }
 
 /// A playlist (or "New playlist") row in the Add to playlist dialog, with its box
@@ -778,7 +846,7 @@ fn dialog_row(ui: &mut Ui, thumbs: Option<&[crate::model::Thumb]>, glyph: Option
     let x = art.right() + 14.0;
     let right = match tick {
         Some(tick) => {
-            let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), matches!(tick, Tick::On | Tick::Stays), 0.15);
+            let on = theme::anim_bool(ui.ctx(), resp.id.with("on"), tick == Tick::On, 0.15);
             let b = egui::Rect::from_center_size(pos2(rect.right() - 22.0, rect.center().y), vec2(20.0, 20.0));
             // Faint while YouTube Music is asked which have the song.
             let a = if tick == Tick::Unknown { 0.4 } else { 1.0 };
@@ -1035,7 +1103,117 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 
 #[cfg(test)]
 mod tests {
-    use super::{DownloadConfirmation, DownloadConfirmations, Target};
+    use std::collections::HashSet;
+
+    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, Membership, Target, Tick, Ticks, Track, forget_account};
+
+    fn songs(ids: &[&str]) -> Vec<Track> {
+        ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
+    }
+
+    fn question(playlist: &str) -> Dialog {
+        Dialog::ConfirmAddDuplicates { playlist_id: playlist.into(), playlist_title: playlist.into(), tracks: songs(&["a", "b"]), duplicates: Vec::new() }
+    }
+
+    fn asked_about(dialog: Option<Dialog>) -> Option<String> {
+        match dialog {
+            Some(Dialog::ConfirmAddDuplicates { playlist_id, .. }) => Some(playlist_id),
+            _ => None,
+        }
+    }
+
+    #[test]
+    fn only_dones_own_adds_go_without_their_toast() {
+        let mut adds = DoneAdds::default();
+        let picked = songs(&["a", "b"]);
+        let ids: Vec<String> = picked.iter().map(|t| t.id.clone()).collect();
+        adds.sent("PL1", &picked);
+        adds.sent("PL2", &picked);
+        // Another add to the same playlist, answered first, isn't Done's.
+        assert!(!adds.answered("PL1", &["c".to_owned()]));
+        assert!(adds.answered("PL1", &ids));
+        assert!(!adds.answered("PL1", &ids));
+        assert!(adds.answered("PL2", &ids));
+    }
+
+    #[test]
+    fn done_asks_about_duplicates_in_every_playlist_in_turn() {
+        // Done added the same songs to three playlists; each already had some of them. The
+        // first question shows, and the others wait for it.
+        let mut adds = DoneAdds::default();
+        adds.ask_later(question("PL2"));
+        adds.ask_later(question("PL3"));
+        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL2"));
+        assert_eq!(asked_about(adds.next_question()).as_deref(), Some("PL3"));
+        assert!(adds.next_question().is_none());
+    }
+
+    #[test]
+    fn switching_accounts_forgets_picks_and_questions() {
+        for open in [
+            Dialog::PickPlaylist { tracks: songs(&["a"]), query: String::new(), ticks: Ticks::new(Membership::AddOnly) },
+            question("PL1"),
+        ] {
+            let mut dialog = Some(open);
+            let mut adds = DoneAdds::default();
+            adds.sent("PL1", &songs(&["a"]));
+            adds.ask_later(question("PL2"));
+            forget_account(&mut dialog, &mut adds);
+            assert!(dialog.is_none());
+            assert!(!adds.answered("PL1", &["a".to_owned()]));
+            assert!(adds.next_question().is_none());
+        }
+        // A dialog not about its playlists stays.
+        let mut dialog = Some(Dialog::Description { title: "t".into(), text: "x".into() });
+        forget_account(&mut dialog, &mut DoneAdds::default());
+        assert!(dialog.is_some());
+    }
+
+    #[test]
+    fn ticks_diff_tracks_added_and_removed_when_known() {
+        let mut ticks = Ticks::new(Membership::Asking);
+        ticks.answered(Some(HashSet::from(["PL1".into(), "PL2".into()])));
+        assert_eq!(ticks.diff(), (vec![], vec![]));
+
+        // Untick PL1, tick PL3, and toggle PL4 on then back off.
+        ticks.toggle("PL1");
+        ticks.toggle("PL3");
+        ticks.toggle("PL4");
+        ticks.toggle("PL4");
+        assert_eq!(ticks.diff(), (vec!["PL3".to_owned()], vec!["PL1".to_owned()]));
+
+        // Re-ticking PL1 cancels its removal.
+        ticks.toggle("PL1");
+        assert_eq!(ticks.diff(), (vec!["PL3".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn ticks_add_only_allows_unticking_before_done() {
+        let mut ticks = Ticks::new(Membership::AddOnly);
+        assert_eq!(ticks.tick("PL1"), Tick::Off);
+        ticks.toggle("PL1");
+        ticks.toggle("PL2");
+        assert_eq!(ticks.tick("PL1"), Tick::On);
+        ticks.toggle("PL1");
+        assert_eq!(ticks.tick("PL1"), Tick::Off);
+        assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+    }
+
+    #[test]
+    fn ticks_asking_preserves_early_clicks_after_answer() {
+        let mut ticks = Ticks::new(Membership::Asking);
+        assert_eq!(ticks.tick("PL1"), Tick::Unknown);
+        // Click PL1 (already on YouTube) and PL2 (new) before the answer arrives.
+        ticks.toggle("PL1");
+        ticks.toggle("PL2");
+        ticks.held = true;
+        ticks.answered(Some(HashSet::from(["PL1".into(), "PL3".into()])));
+        // A press held across the answer doesn't untick PL3.
+        ticks.toggle("PL3");
+        assert_eq!(ticks.tick("PL3"), Tick::On);
+        ticks.held = false;
+        assert_eq!(ticks.diff(), (vec!["PL2".to_owned()], vec![]));
+    }
 
     fn playlist(id: &str, kept: bool, count: usize) -> DownloadConfirmation {
         DownloadConfirmation { target: Some(Target::Playlist(id.into())), title: id.into(), tracks: Vec::new(), count, kept, manual: !kept }

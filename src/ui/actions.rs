@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 use crate::backend::{LinkUse, Req, UnlikeVersions};
 use crate::link::Link;
 use crate::model::{Target, Track};
+use crate::ytm::SongRating;
 
 use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC};
 use super::queue::{QueueFill, QueueList};
@@ -23,6 +24,10 @@ impl App {
             return;
         }
         match unlike {
+            // Its music video, disliked since, keeps its dislike: the song goes on its own.
+            Unlike::Track(track) if track.stands_for.as_deref().is_some_and(|id| self.ratings.get(id) == Some(SongRating::Dislike)) => {
+                self.set_many_likes(vec![track], false);
+            }
             Unlike::Track(track) => {
                 if let Some(id) = track.stands_for.clone() {
                     let video = Track { id, video: true, stands_for: None, ..track.clone() };
@@ -55,10 +60,9 @@ impl App {
         if like && tracks.iter().any(|t| self.unliking_soon(&t.id)) {
             self.undo();
         }
-        let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.liked.contains(&t.id) != like).collect();
+        let tracks: Vec<Track> = tracks.into_iter().filter(|t| self.ratings.is_liked(&t.id, &self.liked) != like).collect();
         if tracks.is_empty() { return; }
-        let stand_ins = tracks.iter().filter(|_| !like).filter_map(|t| Some((t.id.clone(), t.stands_for.clone()?))).collect();
-        let versions = UnlikeVersions { stand_ins, ..Default::default() };
+        let versions = if like { UnlikeVersions::default() } else { unlike_versions(&tracks, |id| self.ratings.get(id) == Some(SongRating::Dislike)) };
         let send = Req::LikeMany { video_ids: tracks.iter().map(|t| t.id.clone()).collect(), like, versions };
         if !like {
             return self.unlike_soon(tracks, send);
@@ -308,7 +312,8 @@ impl App {
                 if like && [Some(&heard), video.as_ref()].into_iter().flatten().any(|t| self.unliking_soon(&t.id)) {
                     return self.undo();
                 }
-                match video.filter(|_| !like) {
+                // Its music video, disliked, keeps its dislike: the song goes on its own.
+                match video.filter(|v| !like && self.ratings.get(&v.id) != Some(SongRating::Dislike)) {
                     Some(video) => self.request_unlike(Unlike::Versions(heard, video)),
                     _ => self.apply(Action::Like(heard, like)),
                 }
@@ -320,12 +325,14 @@ impl App {
                 let id = Some(t.id.as_str());
                 let skip_generation = (!self.jam.guest() && (self.current_id() == id || self.playing_id() == id)).then_some(self.generation);
                 self.rating(|id| id == t.id);
+                self.ratings.confirm(&t.id, crate::ytm::SongRating::Dislike);
                 self.set_liked(std::slice::from_ref(&t), false);
                 self.backend.request(Req::Dislike { video_id: t.id, skip_generation });
             }
             Action::RemoveDislike(video_id) => {
                 if !self.logged_in { self.toast(crate::tr!("status-sign-in-rate")); return; }
                 self.rating(|id| id == video_id);
+                self.ratings.confirm(&video_id, crate::ytm::SongRating::Indifferent);
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
@@ -339,6 +346,13 @@ impl App {
                     self.pinned.insert(0, id);
                 }
             }
+            Action::HideInSidebar(id, on) => {
+                self.hidden.retain(|p| *p != id);
+                if on {
+                    self.hidden.push(id);
+                    self.toast(crate::tr!("status-hidden-from-sidebar"));
+                }
+            }
             Action::Download(track) => {
                 self.toast(crate::tr!("status-downloading", title = track.title.as_str()));
                 // The song version playing for a music video: that video plays the file too.
@@ -348,6 +362,7 @@ impl App {
             Action::DownloadMany(target, title, tracks) => {
                 self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
             }
+            Action::ExportPlaylist { id, title, format } => self.backend.request(Req::ExportPlaylist { id, title, format }),
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),
             Action::CancelDownload(key) => {
                 // Kept downloaded, it would start again at the next launch.
@@ -958,6 +973,22 @@ impl Subscriptions {
     }
 }
 
+/// What an unlike of `tracks` takes away with them: the music videos Liked Music lists as
+/// them. One disliked since is left as it is, by the unlike and by its Undo.
+fn unlike_versions(tracks: &[Track], disliked: impl Fn(&str) -> bool) -> UnlikeVersions {
+    let mut versions = UnlikeVersions::default();
+    for t in tracks {
+        if let Some(video) = &t.stands_for {
+            if disliked(video) {
+                versions.keep.insert(video.clone());
+            } else {
+                versions.stand_ins.insert(t.id.clone(), video.clone());
+            }
+        }
+    }
+    versions
+}
+
 #[cfg(test)]
 mod subscription_tests {
     use super::*;
@@ -1039,5 +1070,19 @@ mod share_tests {
         assert!(!shareable(&Target::Album("FEmusic_library_privately_owned_release_detailb_po_CICr2crg7OWpchIOZ2hvc3Qgc3Rvcmllcw".into())));
         assert!(shareable(&Target::Artist("UC123".into())));
         assert!(shareable(&Target::Album("MPRE123".into())));
+    }
+}
+
+#[cfg(test)]
+mod unlike_tests {
+    use super::*;
+
+    #[test]
+    fn an_unlike_leaves_a_disliked_stand_in_alone() {
+        let track = |id: &str, video: Option<&str>| Track { id: id.into(), stands_for: video.map(Into::into), ..Track::default() };
+        let tracks = [track("audio", Some("video")), track("other", Some("disliked")), track("plain", None)];
+        let versions = unlike_versions(&tracks, |id| id == "disliked");
+        assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
+        assert_eq!(versions.keep, ["disliked".to_owned()].into());
     }
 }

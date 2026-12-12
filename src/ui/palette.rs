@@ -57,6 +57,13 @@ enum Act {
     Recognize,
 }
 
+impl Act {
+    /// Changes what plays or what's saved: run by Enter only when typed as it's called.
+    fn changes_things(self) -> bool {
+        !matches!(self, Self::Lyrics | Self::Queue | Self::Mini | Self::FullScreen | Self::NewPlaylist)
+    }
+}
+
 /// Listed in this order when nothing ranks one above another.
 #[derive(Clone, Copy, PartialEq)]
 enum Group {
@@ -225,12 +232,89 @@ fn entries(app: &App) -> Vec<Entry> {
     out
 }
 
-/// How well `query` matches `text`, ignoring case: each of its words has its letters in
-/// `text` in order, not always together. Higher is better; letters starting a word, and
-/// ones together, count for more. `None` is no match.
-fn fuzzy_score(query: &str, text: &str) -> Option<i32> {
-    let text: Vec<char> = text.to_lowercase().chars().collect();
-    query.to_lowercase().split_whitespace().try_fold(0, |sum, word| Some(sum + word_score(&word.chars().collect::<Vec<_>>(), &text)?))
+/// How a query is found in an entry, loosest first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+enum Fit {
+    /// Its letters in order, spread through the words: as likely the name of a song.
+    Spread,
+    /// One of its words mistyped.
+    Typo,
+    /// As typed: the whole of it, its start, a part of it, or its words' first letters.
+    Close,
+}
+
+/// How well `query` matches `text`, ignoring case and accents: each of its words is in
+/// `text`, mistyped in it, or has its letters in it in order, not always together. A closer
+/// fit is better, then a higher score; letters starting a word, and ones together, count
+/// for more. `None` is no match.
+fn fuzzy_score(query: &str, text: &str) -> Option<(Fit, i32)> {
+    let text: Vec<char> = folded(text).chars().collect();
+    let words: Vec<Vec<char>> = folded(query).split_whitespace().map(|w| w.chars().collect()).collect();
+    words.iter().enumerate().try_fold((Fit::Close, 0), |(fit, sum), (i, word)| {
+        // A word typed again is there again: "next next" isn't Next song.
+        let again = words[..i].iter().filter(|w| *w == word).count();
+        let close = again < occurrences(&text, word) || again == 0 && initials(word, &text);
+        let score = word_score(word, &text);
+        let (this, score) = match score {
+            Some(score) if close => (Fit::Close, score),
+            // Nor is a typo of one it has once already: "setings setings" isn't Settings.
+            _ if again > 0 => (Fit::Spread, score?),
+            _ => match typo_score(word, &text) {
+                Some(typo) => (Fit::Typo, typo),
+                None => (Fit::Spread, score?),
+            },
+        };
+        Some((fit.min(this), sum + score))
+    })
+}
+
+/// How many times `word` is in `text`, each letter counted once: "ana" is in "Banana" once.
+fn occurrences(text: &[char], word: &[char]) -> usize {
+    let (mut n, mut i) = (0, 0);
+    while i + word.len() <= text.len() {
+        if text[i..i + word.len()] == *word {
+            n += 1;
+            i += word.len();
+        } else {
+            i += 1;
+        }
+    }
+    n
+}
+
+/// Whether `word` is the first letters of words in `text`, in order: "np" for "Now playing".
+fn initials(word: &[char], text: &[char]) -> bool {
+    let mut starts = text.iter().enumerate().filter(|&(i, c)| c.is_alphanumeric() && (i == 0 || !text[i - 1].is_alphanumeric()));
+    word.len() > 1 && word.iter().all(|c| starts.any(|(_, s)| s == c))
+}
+
+/// Lower case, and without the accents people don't type: "Björk" is searched for as "bjork".
+/// The marks go as in Find in list; `fold` takes the letters that have none to drop (ø, ł).
+fn folded(text: &str) -> String {
+    super::find::fold(text).chars().map(fold).collect()
+}
+
+/// The plain letter `c` stands for.
+fn fold(c: char) -> char {
+    match c {
+        'à'..='å' | 'ā' | 'ă' | 'ą' => 'a',
+        'ç' | 'ć' | 'č' => 'c',
+        'ď' | 'đ' => 'd',
+        'è'..='ë' | 'ē' | 'ė' | 'ę' | 'ě' => 'e',
+        'ğ' => 'g',
+        'ì'..='ï' | 'ī' | 'į' => 'i',
+        'ł' => 'l',
+        'ñ' | 'ń' | 'ň' => 'n',
+        'ò'..='ö' | 'ō' | 'ő' | 'ơ' | 'ø' => 'o',
+        'ř' => 'r',
+        'ś' | 'š' | 'ş' => 's',
+        'ß' => 's',
+        'ť' | 'ţ' => 't',
+        'ù'..='ü' | 'ū' | 'ů' | 'ű' | 'ư' => 'u',
+        'ý' | 'ÿ' => 'y',
+        'ź' | 'ż' | 'ž' => 'z',
+        other => other,
+    }
 }
 
 /// The best of the matches of `word` that start at each place its first letter is.
@@ -238,15 +322,24 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
     let starts = text.iter().enumerate().filter(|(_, c)| **c == word[0]).map(|(i, _)| i);
     starts
         .filter_map(|start| {
-            let (mut score, mut at, mut last) = (if start == 0 { 4 } else { 0 }, start, None);
+            // The whole text starting with it counts for more than a later word doing so.
+            let (mut score, mut at, mut last): (i32, usize, Option<usize>) =
+                (if start == 0 { 12 } else { 0 }, start, None);
             for &c in word {
                 let i = at + text[at..].iter().position(|&t| t == c)?;
                 score += 1;
                 if i == 0 || !text[i - 1].is_alphanumeric() {
                     score += 8;
                 }
-                if last.is_some_and(|l| l + 1 == i) {
-                    score += 6;
+                match last {
+                    Some(l) if l + 1 == i => score += 6,
+                    // Letters spread out lose to the same letters together: as fzf, a gap costs
+                    // more the longer it is, and little enough that a word start still wins.
+                    Some(l) => {
+                        let gap = i - l - 1;
+                        score -= gap.min(4) as i32;
+                    }
+                    None => {}
                 }
                 (last, at) = (Some(i), i + 1);
             }
@@ -255,37 +348,91 @@ fn word_score(word: &[char], text: &[char]) -> Option<i32> {
         .max()
 }
 
+/// A word of `text` mistyped, in a word long enough that it isn't a guess: two letters next
+/// to each other swapped from four letters on ("paly" for "play"), and from five, a letter
+/// typed for another, one too many or one too few ("setings"). A short word one letter off
+/// is more likely a word of its own: "muse" isn't "mute", nor "luke" "like".
+fn typo_score(word: &[char], text: &[char]) -> Option<i32> {
+    if word.len() < 4 {
+        return None;
+    }
+    let mut words = text.split(|c| !c.is_alphanumeric());
+    words.find(|w| swapped(word, w) || (w.len().min(word.len()) >= 5 && one_edit(word, w))).map(|_| 2 * word.len() as i32)
+}
+
+/// Whether `w` is `word` with two letters next to each other swapped.
+fn swapped(word: &[char], w: &[char]) -> bool {
+    if word.len() != w.len() {
+        return false;
+    }
+    let off: Vec<usize> = (0..word.len()).filter(|&i| word[i] != w[i]).collect();
+    matches!(off[..], [a, b] if b == a + 1 && word[a] == w[b] && word[b] == w[a])
+}
+
+/// Whether `a` and `b` differ by one letter: one for another, or one more or fewer.
+fn one_edit(a: &[char], b: &[char]) -> bool {
+    let (short, long) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let same = short.iter().zip(long).take_while(|(x, y)| x == y).count();
+    match long.len() - short.len() {
+        0 => same < short.len() && short[same + 1..] == long[same + 1..],
+        1 => short[same..] == long[same + 1..],
+        _ => false,
+    }
+}
+
 /// The entries that match `query`, best first and kept together by group, the groups in
-/// the order of their best entries. Commands run lately rank higher.
-fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
-    let mut scored: Vec<(i32, Entry)> = entries
+/// the order of their best entries. Commands run lately rank higher. Second, apart, the
+/// ones less likely meant than a search: letters spread through them, or a typo for what
+/// changes what plays or what's saved.
+fn rank(entries: Vec<Entry>, query: &str, recent: &[Command]) -> (Vec<Entry>, Vec<Entry>) {
+    let typed = folded(query.trim());
+    let mut scored: Vec<(Fit, i32, Entry)> = entries
         .into_iter()
         .filter_map(|e| {
-            let score = fuzzy_score(query, &format!("{} {}", e.label, e.detail))?;
+            let (fit, mut score) = fuzzy_score(query, &format!("{} {}", e.label, e.detail))?;
+            // Typed in full, or from its first letter: what it is before what merely holds it.
+            // (fzf doubles the first letter, VS Code gives a typed-out label its own tier.)
+            let label = folded(&e.label);
+            if !typed.is_empty() && label.starts_with(&typed) {
+                score += if label == typed { 40 } else { 20 };
+            }
             let lately = recent.iter().position(|c| *c == e.cmd).map_or(0, |i| 2 * (RECENT - i) as i32);
-            Some((score + lately, e))
+            Some((fit, score + lately, e))
         })
         .collect();
     // Stable: a tie keeps the order they're listed in.
-    scored.sort_by_key(|(score, _)| -score);
+    scored.sort_by_key(|&(fit, score, _)| (std::cmp::Reverse(fit), -score));
+    let (sure, unsure) = scored.into_iter().partition(|(fit, _, e)| match fit {
+        Fit::Close => true,
+        Fit::Typo => !matches!(e.cmd, Command::Act(a) if a.changes_things()),
+        Fit::Spread => false,
+    });
+    (grouped(sure), grouped(unsure))
+}
+
+/// Kept together by group, the groups in the order of their best entries.
+fn grouped(mut scored: Vec<(Fit, i32, Entry)>) -> Vec<Entry> {
     let mut groups = Vec::new();
-    for (_, e) in &scored {
+    for (.., e) in &scored {
         if !groups.contains(&e.group) {
             groups.push(e.group);
         }
     }
-    scored.sort_by_key(|(_, e)| groups.iter().position(|g| *g == e.group));
-    scored.into_iter().map(|(_, e)| e).collect()
+    scored.sort_by_key(|(.., e)| groups.iter().position(|g| *g == e.group));
+    scored.into_iter().map(|(.., e)| e).collect()
 }
 
-/// What it lists for `query`, with searching for it last.
+/// What it lists for `query`: searching for it comes after what it surely means, and before
+/// what it may only look like. Enter searches for "nxet" or "muse", and Down picks Next song
+/// or Music videos.
 fn results(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
-    let mut list = rank(entries, query, recent);
+    let (mut list, unsure) = rank(entries, query, recent);
     let query = query.trim();
     if !query.is_empty() {
         let label = tr!("palette-search-for", query = query);
         list.push(Entry { cmd: Command::Search(query.to_owned()), group: Group::Search, label, detail: "", glyph: icon::SEARCH, cover: Vec::new() });
     }
+    list.extend(unsure);
     list
 }
 
@@ -547,7 +694,7 @@ mod tests {
         assert!(fuzzy_score("NEXT", "next song").is_some());
         assert_eq!(fuzzy_score("txn", "Next song"), None, "out of order");
         assert_eq!(fuzzy_score("nexts", "Next"), None, "a letter too many");
-        assert_eq!(fuzzy_score("", "anything"), Some(0), "nothing typed matches everything");
+        assert_eq!(fuzzy_score("", "anything"), Some((Fit::Close, 0)), "nothing typed matches everything");
     }
 
     #[test]
@@ -568,21 +715,117 @@ mod tests {
     #[test]
     fn groups_go_by_their_best_match() {
         let list = vec![entry(Group::Pages, "Library › Liked songs"), entry(Group::Settings, "Lyrics"), entry(Group::Actions, "Like this song"), entry(Group::Pages, "Home")];
-        assert_eq!(labels(&rank(list, "like", &[])), ["Like this song", "Library › Liked songs"]);
+        assert_eq!(labels(&rank(list, "like", &[]).0), ["Like this song", "Library › Liked songs"]);
     }
 
     #[test]
     fn ties_keep_the_listed_order() {
         let list = vec![entry(Group::Pages, "Home"), entry(Group::Pages, "Explore"), entry(Group::Actions, "Play"), entry(Group::Pages, "Settings")];
-        assert_eq!(labels(&rank(list, "", &[])), ["Home", "Explore", "Settings", "Play"]);
+        assert_eq!(labels(&rank(list, "", &[]).0), ["Home", "Explore", "Settings", "Play"]);
     }
 
     #[test]
     fn recent_ones_rank_higher() {
         let list = || vec![entry(Group::Pages, "Home"), entry(Group::Pages, "Explore"), entry(Group::Actions, "Play"), entry(Group::Actions, "Pause")];
         let recent = [Command::Search("Pause".into()), Command::Search("Explore".into())];
-        assert_eq!(labels(&rank(list(), "", &recent)), ["Pause", "Play", "Explore", "Home"]);
+        assert_eq!(labels(&rank(list(), "", &recent).0), ["Pause", "Play", "Explore", "Home"]);
         // A better match still beats one run lately.
-        assert_eq!(labels(&rank(list(), "pla", &recent))[0], "Play");
+        assert_eq!(labels(&rank(list(), "pla", &recent).0)[0], "Play");
+    }
+
+    #[test]
+    fn accents_are_not_typed() {
+        assert!(fuzzy_score("creme brulee", "Crème brûlée").is_some());
+        assert!(fuzzy_score("bjork", "Björk").is_some());
+        assert!(fuzzy_score("motley crue", "Mötley Crüe").is_some());
+        // The marks go as in Find in list, so a language's own letters need no listing: a
+        // word of the label's spelling and length is found, not just one that happens to be
+        // one key off.
+        assert_eq!(folded("Việt Nam"), folded("Viet Nam"));
+        assert!(fuzzy_score("viet", "Việt Nam").is_some());
+    }
+
+    fn fit(query: &str, text: &str) -> Option<Fit> {
+        fuzzy_score(query, text).map(|(fit, _)| fit)
+    }
+
+    #[test]
+    fn typos_in_long_enough_words() {
+        // Two next to each other swapped, from four letters on.
+        for (typed, text) in [("paly", "Play"), ("nxet", "Next song"), ("soudn", "Sound"), ("settigns", "Settings"), ("lryics", "Lyrics")] {
+            assert_eq!(fit(typed, text), Some(Fit::Typo), "{typed} for {text}");
+        }
+        // A letter for another, too many or too few, from five.
+        for (typed, text) in [("setings", "Settings"), ("lyrcs", "Lyrics"), ("shufle", "Shuffle on"), ("thmes", "Themes"), ("equalizr", "Equalizer")] {
+            assert_eq!(fit(typed, text), Some(Fit::Typo), "{typed} for {text}");
+        }
+        // A short word one letter off is a word of its own.
+        for (typed, text) in [("nexz", "Next song"), ("muse", "Mute"), ("luke", "Like song"), ("lake", "Like song"), ("plai", "Play"), ("nextt", "Next song")] {
+            assert_eq!(fit(typed, text), None, "{typed} for {text}");
+        }
+        assert_eq!(fit("plai", "Stay"), None);
+    }
+
+    #[test]
+    fn as_typed_fits_closer_than_a_typo() {
+        assert_eq!(fit("next", "Next song"), Some(Fit::Close));
+        assert_eq!(fit("song", "Next song"), Some(Fit::Close), "a word of it");
+        assert_eq!(fit("np", "Now playing"), Some(Fit::Close), "its words' first letters");
+        assert_eq!(fit("cafe", "Café Tacvba"), Some(Fit::Close), "without the accent");
+        assert_eq!(fit("nxt", "Next song"), Some(Fit::Spread), "letters spread out");
+        assert_eq!(fit("ana ana", "Banana"), Some(Fit::Spread), "one letter for two words");
+        assert_eq!(fit("lryics", "Lyrics timing"), Some(Fit::Typo), "a typo over letters spread out");
+        assert!(fuzzy_score("next", "Next song") > fuzzy_score("nxet", "Next song"));
+    }
+
+    fn action(label: &str, act: Act) -> Entry {
+        Entry { cmd: Command::Act(act), ..entry(Group::Actions, label) }
+    }
+
+    #[test]
+    fn a_typo_searches_before_it_plays() {
+        let list = || {
+            vec![
+                entry(Group::Settings, "Sound"),
+                entry(Group::Settings, "Music videos"),
+                entry(Group::Pages, "Settings"),
+                action("Play", Act::TogglePlay),
+                action("Next song", Act::Next),
+                action("Show queue", Act::Queue),
+            ]
+        };
+        let first_two = |query| labels(&results(list(), query, &[])).into_iter().take(2).map(str::to_owned).collect::<Vec<_>>();
+        // Typed as it's called, Enter runs it.
+        assert_eq!(first_two("next")[0], "Next song");
+        // A typo for a page or a setting still goes there.
+        assert_eq!(first_two("soudn"), ["Sound", "Search for “soudn”"]);
+        assert_eq!(first_two("setings")[0], "Settings");
+        // One for what changes the music searches first, with the action right below.
+        assert_eq!(first_two("paly"), ["Search for “paly”", "Play"]);
+        assert_eq!(first_two("nxet"), ["Search for “nxet”", "Next song"]);
+        assert_eq!(first_two("nxt"), ["Search for “nxt”", "Next song"]);
+        // Showing the queue changes nothing.
+        assert_eq!(first_two("qeueu")[0], "Search for “qeueu”", "two swaps is no match");
+        assert_eq!(first_two("shwo")[0], "Show queue");
+        assert_eq!(first_two("nexz"), ["Search for “nexz”"]);
+        assert_eq!(first_two("next next"), ["Search for “next next”", "Next song"], "one Next for two");
+        assert_eq!(first_two("setings setings")[0], "Search for “setings setings”", "one typo for two");
+        // Letters spread out are as likely a song's name: "Muse", not Music videos.
+        assert_eq!(first_two("muse"), ["Search for “muse”", "Music videos"]);
+    }
+
+    #[test]
+    fn typed_in_full_it_comes_first() {
+        let list = vec![entry(Group::Pages, "Playlists"), entry(Group::Actions, "Play")];
+        assert_eq!(labels(&rank(list, "play", &[]).0)[0], "Play");
+    }
+
+    #[test]
+    fn word_starts_typed_together() {
+        assert!(fuzzy_score("np", "Now playing").is_some());
+        assert!(fuzzy_score("ls", "Liked songs").is_some());
+        // The starts typed together beat the same letters scattered through the words.
+        assert!(fuzzy_score("np", "Now playing") > fuzzy_score("pn", "Now playing"));
+        assert_eq!(fuzzy_score("npz", "Now playing"), None, "a letter it doesn't have");
     }
 }

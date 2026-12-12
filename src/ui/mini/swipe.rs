@@ -154,11 +154,13 @@ impl super::Mini {
             && let Some(area) = work_area(ctx, frame)
         {
             let flick = finger_direction(flick);
-            let (to, bottom) = corner(area, outer, flick, super::MARGIN / ctx.zoom_factor());
-            if self.card && self.grown {
-                // When the card closes, the pill stays against the same screen edge.
+            // The pill goes to the corner, not the room around it in its window.
+            let pad = vec2(0.0, super::pad());
+            let (to, bottom) = corner(area, Rect::from_min_max(outer.min + pad, outer.max - pad), flick, super::MARGIN / ctx.zoom_factor());
+            let to = to - pad;
+            if self.card {
+                // The card stays on the screen: away from the edge the pill goes to.
                 self.up = bottom;
-                self.lifted = bottom;
             }
             if let Some(slide) = &mut self.swipe.slide {
                 slide.to = to;

@@ -37,15 +37,15 @@
 "area: interface":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,preset,renderer,rtss,shader,theme,tray}.rs"
-          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,shell,titlebar,vector,wheel}.rs"
+          - "src/{appicon,art,backdrop,bidi,canvas,dock_icon,fullscreen,hotkeys,images,macos,preset,renderer,rtss,shader,theme,tray,trim}.rs"
+          - "src/ui/{arrive,autoscroll,bar_swipe,colorpick,comments,dev,hotkeys,mini,nowplaying,pace,palette,pointer_hide,row_drag,settings_file,shell,titlebar,vector,wheel}.rs"
           - src/ui/mini/**
           - assets/themes/**
 
 "area: library":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{cache,downloads}.rs"
+          - "src/{cache,downloads,playlist_export}.rs"
           - src/transfer/**
           - "src/ui/{collections,find,lists,offline_playlists,ratings,related,saved,transfer,undo}.rs"
 
@@ -54,7 +54,7 @@
       - any-glob-to-any-file:
           - "src/{lyrics,lyrics_cache,translate,turnstile}.rs"
           - src/testdata/unison-hey-boyyy.json
-          - "src/ui/{karaoke,lyric_prefs}.rs"
+          - "src/ui/{karaoke,lyric_prefs,lyrics_ask}.rs"
 
 "area: integrations":
   - changed-files:

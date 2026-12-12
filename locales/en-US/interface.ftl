@@ -78,6 +78,7 @@ ui-cancel-download = Cancel download
 ui-download-progress = Downloading { $done } of { $total }
 ui-download-count-progress = { $done } of { $total } songs
 ui-all-downloaded = All tracks are on this computer
+ui-export-playlist = Export
 ui-all-episodes-downloaded = All episodes are on this computer
 ui-keep-downloaded = Keep downloaded
 ui-mini-shortcut = Mini player (Ctrl+M)

@@ -124,7 +124,7 @@ impl App {
     /// The heart for what's playing. YouTube Music keeps a music video's like and its
     /// song's apart, so a liked music video keeps its heart while its song version plays.
     pub(super) fn heard_liked(&self) -> bool {
-        [self.playing_as(), self.current()].into_iter().flatten().any(|t| self.liked.contains(&t.id))
+        [self.playing_as(), self.current()].into_iter().flatten().any(|t| self.ratings.is_liked(&t.id, &self.liked))
     }
 
     pub(super) fn playing_id(&self) -> Option<&str> {
@@ -364,7 +364,7 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        self.want_lyrics(shown);
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
@@ -428,7 +428,7 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        self.want_lyrics(track.clone());
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -750,13 +750,69 @@ impl App {
 
     /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
-        self.lyrics = None;
-        self.lyrics_extras = None;
-        self.extras_asked = None;
-        self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
+        self.want_lyrics(playing);
         self.segments = None;
         self.request_segments();
+    }
+
+    /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
+    /// song again keeps what it has, loaded or on its way; an empty answer (no lyrics, or
+    /// a lookup that failed offline) is asked for again.
+    fn want_lyrics(&mut self, playing: Track) {
+        use super::lyrics_ask::Held;
+        self.lyric_view.reset();
+        let held = match &self.lyrics {
+            Some((id, set)) if *id == playing.id => {
+                if set.sources.is_empty() { Held::Empty } else { Held::Lyrics }
+            }
+            _ => Held::Nothing,
+        };
+        if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
+            self.lyrics = None;
+            self.lyrics_extras = None;
+            self.extras_asked = None;
+        }
+    }
+
+    /// Lyrics are on screen: now playing on them (or on a video, with its line), or the
+    /// mini player in its lyrics mode. The mini player is the window itself, so neither
+    /// shows while it's minimized or in the tray.
+    pub(super) fn lyrics_on_screen(&self) -> bool {
+        if self.window_hidden || self.current().is_none() {
+            return false;
+        }
+        if self.mini.busy() {
+            self.mini.lyrics_on()
+        } else {
+            self.np_open && (self.np_tab == super::NpTab::Lyrics || self.shown_video().is_some())
+        }
+    }
+
+    /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
+    pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        let playing = self.playing() && !self.buffering;
+        // Stalled midway (the download fell behind): not heard, and looked at again soon.
+        let heard = self.lyrics_ask.moving(playing, self.audio.status.position(), now);
+        if playing && !heard && self.lyrics_ask.waiting() {
+            ctx.request_repaint_after(super::lyrics_ask::STALLED);
+        }
+        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        match self.lyrics_ask.poll(now, seen) {
+            super::lyrics_ask::Due::Now(track) => {
+                log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
+                self.backend.request(Req::Lyrics(track));
+            }
+            super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
+            super::lyrics_ask::Due::Wait => {}
+        }
+    }
+
+    /// Ask for `track`'s lyrics now, outside the usual wait (Settings, as a source is
+    /// switched on): it isn't asked for a second time when it's due or wanted again.
+    pub(super) fn ask_lyrics_now(&mut self, track: Track) {
+        self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+        self.backend.request(Req::Lyrics(track));
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still

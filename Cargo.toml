@@ -1,6 +1,6 @@
 [package]
 name = "ytm-rs"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 license = "GPL-3.0-only"
 repository = "https://github.com/grapedjuice/ytm-rs"
@@ -93,7 +93,7 @@ uuid = { version = "1.27", features = ["v4"] }
 [target.'cfg(windows)'.dependencies]
 # Windows Credential Manager, for the Google and Spotify sign-ins.
 keyring = { version = "3.6.3", features = ["windows-native"] }
-windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows = { version = "0.62.2", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_Foundation", "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Diagnostics_Debug", "Win32_System_IO", "Win32_System_Kernel", "Win32_System_LibraryLoader", "Win32_System_Memory", "Win32_System_Pipes", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # The Secret Service (GNOME Keyring, KWallet) for the sign-ins.
@@ -149,12 +149,15 @@ winresource = "0.1.31"
 # in vendor/epaint/src/text/text_layout.rs. Emoji (😀, ❤️, 1️⃣) are drawn by a color emoji
 # font wherever it is in the fallback order, and plain symbols (♥ ▶ ✔) keep their text
 # font; a font that maps a char it has no outline or bitmap for is skipped: see the
-# ytm-rs notes in vendor/epaint/src/text/family.rs and font_face.rs.
+# ytm-rs notes in vendor/epaint/src/text/family.rs and font_face.rs. Its font atlas is at
+# most 4096 px wide: see the ytm-rs note in vendor/epaint/src/text/glyph_atlas.rs.
 # souvlaki with its Linux media controls sending changes as they happen, not one a
 # second (#144), and advancing MPRIS Position while playing (#735): see the ytm-rs notes
 # in vendor/souvlaki/src/platform/mpris/dbus/controls.rs and interfaces.rs.
 # They also show and set shuffle and repeat (MPRIS Shuffle and LoopStatus): see the ytm-rs
 # notes in vendor/souvlaki/src/lib.rs and vendor/souvlaki/src/platform/mpris/dbus/interfaces.rs.
+# On Windows, detaching removes the seek handler too, so turning the media controls off
+# and on doesn't stack them (#884): see the ytm-rs note in vendor/souvlaki/src/platform/windows/mod.rs.
 # winit with X11 windows taking a scale that changes after they open (#208) and Windows
 # throttling move repaints (~30 fps) and skipping duplicate resize paints in the size/move
 # loop so dragging and resizing run at the monitor's refresh rate without freezing video:

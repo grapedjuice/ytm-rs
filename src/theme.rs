@@ -1232,17 +1232,57 @@ pub fn lyric_font_for(name: &str, weight: crate::preset::Weight, size: f32, text
 /// `lyric_font_for` for the lyric lines themselves, in the listener's lyrics font if
 /// they picked one. Romanization and translation keep `lyric_font_for`.
 pub fn lyric_line_font_for(name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
-    let lyric = LYRIC_FONT_CHOICE.read().unwrap();
-    let key = if lyric.is_empty() { font_key(name) } else { key_of(&lyric) };
-    font_for_text(key, weight, size, text)
+    lyric_line_font_with(&LYRIC_FONT_CHOICE.read().unwrap(), name, weight, size, text)
+}
+
+/// `lyric_line_font_for` with the lyrics font given (empty: none chosen).
+pub fn lyric_line_font_with(lyric: &str, name: &str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    if lyric.is_empty() { font_for_text(font_key(name), weight, size, text) } else { chosen_font_for_text(key_of(lyric), weight, size, text) }
 }
 
 fn font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
-    let key = if key != "inter" && lacks_letters(key, text) { "inter" } else { key };
+    let key = if key != "inter" && letters_check(key, text, lacks_letters) { "inter" } else { key };
     family(key, weight, size)
 }
 
-fn lacks_letters(key: &str, text: &str) -> bool {
+/// `font_for_text` for a font the listener chose for the lyrics: it stays on lines it
+/// covers only in part (a Bengali font on a line with English words), the letters it
+/// lacks coming from the fallback fonts. The whole line goes to Inter only when the font
+/// has none of its letters, or lacks accented letters whose plain ones it has, which
+/// would mix two typefaces inside one word (Vietnamese in DM Sans).
+fn chosen_font_for_text(key: &'static str, weight: crate::preset::Weight, size: f32, text: &str) -> FontId {
+    let key = if key != "inter" && letters_check(key, text, chosen_needs_inter) { "inter" } else { key };
+    family(key, weight, size)
+}
+
+/// Whether a font has a character.
+type Charmap<'a> = &'a dyn Fn(char) -> bool;
+
+/// Any letter in `text` that the font lacks and Inter has.
+fn lacks_letters(text: &str, has: Charmap, inter: Charmap) -> bool {
+    text.chars().any(|c| c.is_alphabetic() && !has(c) && inter(c))
+}
+
+fn chosen_needs_inter(text: &str, has: Charmap, inter: Charmap) -> bool {
+    use unicode_normalization::UnicodeNormalization;
+    let (mut covered, mut lacking) = (false, false);
+    for c in text.chars().filter(|c| c.is_alphabetic()) {
+        if has(c) {
+            covered = true;
+        } else if inter(c) {
+            let base = std::iter::once(c).nfd().next().filter(|b| *b != c);
+            if base.is_some_and(has) {
+                return true;
+            }
+            lacking = true;
+        }
+    }
+    lacking && !covered
+}
+
+/// Runs `check` on `text` with the charmaps of the font behind `key` and Inter's. False
+/// for a font it can't read.
+fn letters_check(key: &str, text: &str, check: fn(&str, Charmap, Charmap) -> bool) -> bool {
     use skrifa::MetadataProvider;
     let face = match key {
         "choice" => match CHOICE.read().unwrap().as_ref() {
@@ -1260,7 +1300,7 @@ fn lacks_letters(key: &str, text: &str) -> bool {
     };
     let (Ok(font), Ok(inter)) = (skrifa::FontRef::from_index(face.bytes, face.index), skrifa::FontRef::new(INTER[0])) else { return false };
     let (has, inter) = (font.charmap(), inter.charmap());
-    text.chars().any(|c| c.is_alphabetic() && has.map(c).is_none() && inter.map(c).is_some())
+    check(text, &|c| has.map(c).is_some(), &|c| inter.map(c).is_some())
 }
 
 // ------------------------------------------------------------------ installed fonts
@@ -1864,6 +1904,33 @@ fn visuals() -> egui::Visuals {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A lyrics font the listener chose stays on a line it covers in part; the app font
+    /// (and a theme's) still sets such a line in Inter whole.
+    #[test]
+    fn a_chosen_lyrics_font_keeps_lines_it_covers_in_part() {
+        let latin = |c: char| c.is_ascii_alphabetic();
+        let inter = |_: char| true;
+        let chosen = |t: &str| chosen_needs_inter(t, &latin, &inter);
+        assert!(!chosen("Привет love"), "mixed script keeps the chosen font");
+        assert!(!chosen("love"));
+        assert!(chosen("Привет"), "none of its letters: Inter");
+        assert!(chosen("Người ta"), "accents it lacks on letters it has would mix faces in a word");
+        assert!(lacks_letters("Привет love", &latin, &inter), "the app font's rule is unchanged");
+        // Letters neither has don't count: the fallback fonts draw them either way.
+        assert!(!chosen("নমস্কার love"));
+        assert!(!chosen_needs_inter("নমস্কার love", &latin, &latin));
+
+        // With the real DM Sans, which has no Cyrillic.
+        let w = crate::preset::Weight::Regular;
+        let name = |f: FontId| match f.family {
+            FontFamily::Name(n) => n.to_string(),
+            _ => String::new(),
+        };
+        assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет love")), "dmsans-0");
+        assert_eq!(name(font_for_text("dmsans", w, 20.0, "Привет love")), "inter-0");
+        assert_eq!(name(chosen_font_for_text("dmsans", w, 20.0, "Привет")), "inter-0");
+    }
 
     #[test]
     fn at_the_usual_animation_speed_transitions_run_as_they_always_have() {

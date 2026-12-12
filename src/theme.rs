@@ -1266,9 +1266,23 @@ fn lacks_letters(text: &str, has: Charmap, inter: Charmap) -> bool {
 fn chosen_needs_inter(text: &str, has: Charmap, inter: Charmap) -> bool {
     use unicode_normalization::UnicodeNormalization;
     let (mut covered, mut lacking) = (false, false);
-    for c in text.chars().filter(|c| c.is_alphabetic()) {
+    // Whether the last letter was one the font has, for accents typed as combining marks.
+    let mut base_has = false;
+    for c in text.chars() {
+        if unicode_normalization::char::is_combining_mark(c) {
+            // `e` + U+0301 breaks the word just like a precomposed `é` the font lacks.
+            if base_has && !has(c) && inter(c) {
+                return true;
+            }
+            continue;
+        }
+        base_has = false;
+        if !c.is_alphabetic() {
+            continue;
+        }
         if has(c) {
             covered = true;
+            base_has = true;
         } else if inter(c) {
             let base = std::iter::once(c).nfd().next().filter(|b| *b != c);
             if base.is_some_and(has) {
@@ -1920,6 +1934,10 @@ mod tests {
         // Letters neither has don't count: the fallback fonts draw them either way.
         assert!(!chosen("নমস্কার love"));
         assert!(!chosen_needs_inter("নমস্কার love", &latin, &latin));
+        // An accent typed as a combining mark the font lacks, on a letter it has.
+        assert!(chosen("Ne\u{301}e"), "e + U+0301 goes to Inter like a precomposed é");
+        let latin_acute = |c: char| c.is_ascii_alphabetic() || c == '\u{301}';
+        assert!(!chosen_needs_inter("Ne\u{301}e", &latin_acute, &inter), "a font with the mark keeps it");
 
         // With the real DM Sans, which has no Cyrillic.
         let w = crate::preset::Weight::Regular;

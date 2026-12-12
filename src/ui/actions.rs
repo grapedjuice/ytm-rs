@@ -856,6 +856,18 @@ impl App {
         }
     }
 
+    /// The keyboard shortcut for it (Settings > Keyboard shortcuts): jump between the two
+    /// pinned devices. The pin the app isn't playing through wins.
+    pub(super) fn toggle_pinned_device(&mut self) {
+        let Some((to, name)) = next_pin(&self.destination, self.pinned_a.clone(), self.pinned_b.clone()) else {
+            return;
+        };
+        self.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
+        self.destination = to;
+        self.destination_name = name.clone();
+        self.toast(crate::tr!("settings-pinned-switched", name = name.as_str()));
+    }
+
     /// Now playing on its lyrics, or, on them already, on its art (L and the lyrics button).
     /// It stays open, as for Q, so full screen stays too.
     pub(super) fn toggle_lyrics(&mut self) {
@@ -949,6 +961,13 @@ pub(super) fn picked_track(a: &Action) -> Option<Track> {
         Action::Play(tracks, i) | Action::PlayFound(tracks, i) => tracks.get(*i).cloned(),
         _ => None,
     }
+}
+
+/// The pinned device a switch goes to: the one the app isn't playing through. With one
+/// pin or none there is nowhere to go.
+fn next_pin(current: &crate::destination::Destination, a: Option<(crate::destination::Destination, String)>, b: Option<(crate::destination::Destination, String)>) -> Option<(crate::destination::Destination, String)> {
+    let (Some(a), Some(b)) = (a, b) else { return None };
+    if *current == a.0 { Some(b) } else { Some(a) }
 }
 
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
@@ -1188,5 +1207,24 @@ mod transfer_pick_tests {
         assert_eq!(picked_track(&Action::PlayCollection(Target::Album("MPRE123".into()), false)), None);
         assert_eq!(picked_track(&Action::Open(Target::Song(t))), None);
         assert_eq!(picked_track(&Action::Go(Page::Transfer)), None);
+    }
+}
+
+#[cfg(test)]
+mod pinned_device_tests {
+    use super::*;
+
+    #[test]
+    fn the_switch_lands_on_the_pin_not_playing() {
+        use crate::destination::Destination;
+        let card = |id: &str| (Destination::Local(Some(id.to_owned())), id.to_owned());
+        let (a, b) = (card("a"), card("b"));
+        // Playing through A: to B. Playing through B, or the system's default: to A.
+        assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("b".into()))));
+        assert_eq!(next_pin(&Destination::Local(Some("b".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
+        // One pin or none: nowhere to go.
+        assert_eq!(next_pin(&Destination::Local(None), Some(a), None), None);
+        assert_eq!(next_pin(&Destination::Local(None), None, None), None);
     }
 }

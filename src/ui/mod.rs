@@ -837,6 +837,10 @@ pub struct App {
     /// When speakers were last wanted here (the "Play on" menu up, or the setting turned on):
     /// with the music playing on this computer, looking for them stops a while after.
     speakers_wanted: Option<std::time::Instant>,
+    /// The two devices Shift+Down jumps between (Settings > Playback pins them). Sound
+    /// cards alone, and these belong to this computer like the picked device does.
+    pinned_a: Option<(crate::destination::Destination, String)>,
+    pinned_b: Option<(crate::destination::Destination, String)>,
     /// The language picked in Settings (`None`: the system's), saved; this run shows
     /// [`crate::i18n::current`] until the next start.
     language: Option<String>,
@@ -1177,6 +1181,13 @@ pub struct App {
 pub(super) const CROSSFADE_MAX: u32 = 12;
 
 /// The equalizer's bands as saved: ten comma-separated dB values.
+/// A pinned device from its saved keys: where it plays and its name together, an empty
+/// id meaning nothing pinned.
+fn pinned(id: Option<String>, name: Option<String>) -> Option<(crate::destination::Destination, String)> {
+    let id = id.filter(|i| !i.is_empty())?;
+    Some((crate::destination::Destination::parse(&id), name.unwrap_or_default()))
+}
+
 fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
     let mut out = [0.0; 10];
     let mut parts = s.split(',');
@@ -1470,6 +1481,8 @@ impl App {
             destination_name: get("output_device_name").unwrap_or_default(),
             output_devices: Vec::new(),
             speakers_wanted: None,
+            pinned_a: pinned(get("pinned_a"), get("pinned_a_name")),
+            pinned_b: pinned(get("pinned_b"), get("pinned_b_name")),
             language,
             updater: None,
             storage: Default::default(),
@@ -3189,6 +3202,12 @@ impl App {
         storage.set_string("download_opus_only", b(crate::downloads::opus_only()));
         storage.set_string("output_device", self.destination.key());
         storage.set_string("output_device_name", self.destination_name.clone());
+        let (pa, pa_name) = self.pinned_a.clone().unzip();
+        storage.set_string("pinned_a", pa.map(|d| d.key()).unwrap_or_default());
+        storage.set_string("pinned_a_name", pa_name.unwrap_or_default());
+        let (pb, pb_name) = self.pinned_b.clone().unzip();
+        storage.set_string("pinned_b", pb.map(|d| d.key()).unwrap_or_default());
+        storage.set_string("pinned_b_name", pb_name.unwrap_or_default());
         storage.set_string("language", self.language.clone().unwrap_or_default());
         storage.set_string("auto_update", b(self.auto_update));
         storage.set_string("update_channel", if self.update_nightly { "nightly" } else { "stable" }.to_owned());

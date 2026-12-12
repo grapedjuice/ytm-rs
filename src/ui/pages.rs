@@ -11,7 +11,7 @@ use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pi
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
-use crate::backend::{ArtistReleaseLoad, PlaylistSort, SearchResults, SearchSection, compact};
+use crate::backend::{ArtistReleaseLoad, Collection, PlaylistSort, SearchResults, SearchSection, compact};
 use crate::model::{Card, Link, ShelfKind, Target, Track};
 use crate::theme::{self, icon};
 use crate::ytm::{Scope, Spelling};
@@ -299,8 +299,9 @@ struct ListCtx<'a> {
     movable: bool,
     page: &'a Page,
     own: bool,
-    /// An album's own artists: rows by just them leave their artist line out.
-    album_artists: &'a [Link],
+    /// The album the rows are of: rows by just its own artists leave their artist line
+    /// out, and the rest link their credits through the album's own songs.
+    album: Option<&'a Collection>,
 }
 
 /// A song is by the album's own artists (in any order), so its row needn't name them:
@@ -318,7 +319,7 @@ fn by_album_artists(song: &[Link], album: &[Link]) -> bool {
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
 fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], show_album: bool, number: impl Fn(usize, &Track) -> Option<usize>, cx: ListCtx, acts: &mut Vec<Action>) {
-    let ListCtx { sel, find, drag, movable, page, own, album_artists } = cx;
+    let ListCtx { sel, find, drag, movable, page, own, album } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
     let mods = ui.input(|i| i.modifiers);
@@ -343,10 +344,11 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
-                album_artists: by_album_artists(&t.artists, album_artists),
+                album_artists: album.is_some_and(|c| by_album_artists(&t.artists, &c.artists)),
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
-            if arrive::item(ui, g, k, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+            let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
+            if arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts)).clicked() {
                 if selecting || mods.command || mods.shift {
                     // A run of picks is of the rows on show, in their order on screen.
                     sel.pick(page, i, mods.shift, shown.as_deref());
@@ -1586,7 +1588,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
-    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album_artists: if is_album { &c.artists } else { &[] } }, acts);
+    list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
     }
@@ -1925,7 +1927,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
             let Some(h) = &app.history else { return };
             ui.horizontal(|ui| find_box_right(ui, &mut app.find, &mut app.selection, &app.page, h));
             ui.add_space(8.0);
-            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, h, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
         LibTab::Uploads => {
             ui.horizontal(|ui| {
@@ -1955,7 +1957,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.add_space(20.0);
                 ui.label(RichText::new(crate::tr!("nav-no-uploads")).color(theme::text_dim()));
             }
-            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, up, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
         LibTab::Downloads => {
             if super::offline_playlists::draw(app, ui, &rows) {
@@ -2010,7 +2012,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 ui.label(RichText::new(crate::tr!("nav-no-downloads")).color(theme::text_dim()));
                 return;
             }
-            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, songs, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
         }
         // Liked Music, and the songs saved to the library: kept like any playlist.
         LibTab::Songs | LibTab::Saved => {
@@ -2040,7 +2042,7 @@ fn library(app: &mut App, ui: &mut Ui, tab: LibTab, now: f64) {
                 });
                 ui.add_space(10.0);
             }
-            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album_artists: &[] }, &mut app.actions);
+            list(ui, &rows, &app.liked, liked, true, plain, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable: false, page: &app.page, own: false, album: None }, &mut app.actions);
             if more {
                 widgets::skeleton_rows(ui, now, 3);
             }

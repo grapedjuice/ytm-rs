@@ -52,7 +52,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.AccountCircle
 import androidx.compose.material.icons.rounded.Close
@@ -69,7 +68,6 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LibraryMusic
-import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
@@ -136,6 +134,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
@@ -271,6 +270,22 @@ private fun AppRoute.stableKey(): String = when (this) {
 }
 
 /**
+ * The browse item a route should put the remote on when it opens and nothing
+ * else (a per-screen landing effect, or the item focused before navigating
+ * away and back) has claimed it. Matches the `memoryKey`s those items
+ * register with [TvFocusMemory]; routes not listed fall back to restoring
+ * the previously focused item, then to the header account pill.
+ */
+private fun AppRoute.tvLandingKey(): String? = when (this) {
+    AppRoute.Home -> "hero:play"
+    AppRoute.Search -> "search:field"
+    is AppRoute.Collection -> "collection:play-all"
+    is AppRoute.Artist -> "artist:play-top"
+    AppRoute.Settings -> "settings:account-action"
+    AppRoute.Explore, AppRoute.Library, is AppRoute.Mood -> null
+}
+
+/**
  * Android TV (10-foot D-pad) shell:
  * - Collapsible icon/label rail: fixed collapsed rail plus an overlay panel
  *   that slides in with a layout offset (browse content never relayouts or
@@ -303,17 +318,27 @@ fun TvApp(
     var drawerOpen by rememberSaveable { mutableStateOf(false) }
     val drawerProgress = remember { Animatable(0f) }
     var drawerPanelMounted by remember { mutableStateOf(false) }
-    val menuFocus = remember { FocusRequester() }
+    // Landing spot of last resort, on the header account pill: the header has
+    // no Menu/Back buttons any more (Left opens the drawer, remote Back pops
+    // the route), so this only catches routes whose own landing item has not
+    // claimed the remote by the time the route-change effect below runs.
+    val headerFallbackFocus = remember { FocusRequester() }
     val drawerFocus = remember { FocusRequester() }
     val browseFocusMemory = remember { TvFocusMemory() }
     val focusManager = LocalFocusManager.current
     val saveableStateHolder = rememberSaveableStateHolder()
     var rootHasFocus by remember { mutableStateOf(false) }
 
+    // The currently composed browse item registered under [key], focused.
+    fun requestFocusForKey(key: String?): Boolean =
+        key?.let { browseFocusMemory.requesters[it] }?.let {
+            runCatching { it.requestFocus(); true }.getOrDefault(false)
+        } ?: false
+
     val openDrawer: () -> Unit = { drawerOpen = true }
     // Closing because focus moved into the browse content must not yank
-    // the remote back to the header (see the drawerOpen effect below);
-    // Back/Select closes hand focus back to the Menu pill instead.
+    // the remote back (see the drawerOpen effect below); Back/Select closes
+    // hand focus back to the browse item focused before the drawer opened.
     var drawerRestoreFocusOnClose by remember { mutableStateOf(true) }
     fun closeDrawer(restoreFocus: Boolean = true) {
         drawerRestoreFocusOnClose = restoreFocus
@@ -323,10 +348,26 @@ fun TvApp(
     // not recompose the whole TV shell.
     val drawerOpenState = remember { derivedStateOf { drawerOpen } }
 
-    // Always leave the remote somewhere; otherwise focus is lost after Back/navigation.
+    // Always leave the remote somewhere; otherwise focus is lost after
+    // Back/navigation. A per-screen landing effect (Home hero, a playlist's
+    // Play all, ...) runs sooner and updates the remembered target, so only
+    // step in when none did: restore the item focused before navigating away
+    // (the Back case), else the new route's landing item, else the header.
     LaunchedEffect(ui.currentRoute) {
-        delay(120)
-        runCatching { menuFocus.requestFocus() }
+        val previousTargetKey = browseFocusMemory.targetKey
+        delay(350)
+        // The drawer-close effect below may have parked the remote on the
+        // header account pill in the meantime; that is the fallback, not a
+        // landing claiming this route, so it does not count here.
+        val claimedKey = browseFocusMemory.targetKey
+        if (claimedKey != previousTargetKey && claimedKey != "header:account") {
+            return@LaunchedEffect
+        }
+        if (previousTargetKey != "header:account" && requestFocusForKey(previousTargetKey)) {
+            return@LaunchedEffect
+        }
+        if (requestFocusForKey(ui.currentRoute.tvLandingKey())) return@LaunchedEffect
+        runCatching { headerFallbackFocus.requestFocus() }
     }
 
     LaunchedEffect(drawerOpen) {
@@ -344,11 +385,21 @@ fun TvApp(
             delay(80)
             runCatching { drawerFocus.requestFocus() }
         } else if (drawerRestoreFocusOnClose) {
-            // The focused drawer item is gone; hand the remote back to the header.
+            // The focused drawer item is gone; hand the remote back to the
+            // browse item focused before the drawer opened (drawer items
+            // never replace it in the focus memory).
             // (Focus-leave closes skip this: the user just navigated into the
             // browse content themselves and the remote should stay there.)
             delay(120)
-            runCatching { menuFocus.requestFocus() }
+            // Selecting a route in the drawer closes it too: the remembered
+            // item belongs to the previous route then, so try the new
+            // route's landing item before dropping to the header fallback
+            // (which the route-change effect treats as unclaimed anyway).
+            if (!requestFocusForKey(browseFocusMemory.targetKey) &&
+                !requestFocusForKey(ui.currentRoute.tvLandingKey())
+            ) {
+                runCatching { headerFallbackFocus.requestFocus() }
+            }
         }
     }
 
@@ -372,7 +423,7 @@ fun TvApp(
                 runCatching { it.requestFocus(); true }.getOrDefault(false)
             } ?: false
             if (!restored) {
-                runCatching { menuFocus.requestFocus() }
+                runCatching { headerFallbackFocus.requestFocus() }
             }
         }
         wasNowPlayingOpen = ui.nowPlayingOpen
@@ -493,9 +544,7 @@ fun TvApp(
                                 ui = ui,
                                 playback = playback,
                                 accent = accent,
-                                menuFocus = menuFocus,
-                                onOpenMenu = openDrawer,
-                                onBack = { vm.popBack() },
+                                headerFallbackFocus = headerFallbackFocus,
                                 onRefresh = { vm.refreshCurrent() },
                                 onOpenNowPlaying = { vm.setNowPlayingOpen(true) },
                                 onOpenSignIn = { showTvSignIn = true },
@@ -635,6 +684,29 @@ private val TvDrawerItems = listOf(
 )
 
 /**
+ * The launcher icon at sidebar size. Draws the adaptive icon's foreground
+ * PNG on the same black the adaptive background declares, clipped to a
+ * rounded square, so it reads as the app icon without depending on the
+ * launcher's mask shape.
+ */
+@Composable
+private fun TvAppIcon(size: Dp, contentDescription: String? = null) {
+    Box(
+        modifier = Modifier
+            .size(size)
+            .clip(RoundedCornerShape(size / 4f))
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        Image(
+            painter = painterResource(R.mipmap.ic_launcher_foreground),
+            contentDescription = contentDescription,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+/**
  * Collapsed icon rail, always composed at a fixed 80dp width. Focusing an
  * icon opens the expanded panel (the usual 10-foot gesture).
  */
@@ -656,16 +728,11 @@ private fun TvDrawerRail(
             .padding(horizontal = 12.dp, vertical = 27.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        Box(
+            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+            contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-            )
+            TvAppIcon(size = 40.dp, contentDescription = "Music")
         }
 
         // Guard against the focus system handing focus back to a rail icon
@@ -763,15 +830,10 @@ private fun TvDrawerPanel(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
         ) {
-            Box(
-                modifier = Modifier
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(accent),
-            )
+            TvAppIcon(size = 36.dp)
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "ytm-rs",
+                text = "Music",
                 style = MaterialTheme.typography.titleMedium,
                 color = YtmTokens.Text,
                 fontWeight = FontWeight.ExtraBold,
@@ -907,35 +969,21 @@ private fun TvHeaderBar(
     ui: UiState,
     playback: PlaybackState,
     accent: Color,
-    menuFocus: FocusRequester,
-    onOpenMenu: () -> Unit,
-    onBack: () -> Unit,
+    headerFallbackFocus: FocusRequester,
     onRefresh: () -> Unit,
     onOpenNowPlaying: () -> Unit,
     onOpenSignIn: () -> Unit,
     onRequestRecognizeSong: (() -> Unit)? = null,
 ) {
+    // No Menu/Back pills: pressing Left at the left edge opens the sidebar
+    // drawer (see the root key handler in TvApp) and the remote's Back key
+    // pops the route, so the header only carries the title and the actions
+    // that are not navigation.
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        TvActionPill(
-            label = "Menu",
-            icon = Icons.Rounded.Menu,
-            accent = accent,
-            focusRequester = menuFocus,
-            memoryKey = "header:menu",
-            onClick = onOpenMenu,
-        )
-        if (ui.canGoBack) {
-            TvActionPill(
-                label = "Back",
-                icon = Icons.AutoMirrored.Rounded.ArrowBack,
-                accent = accent,
-                onClick = onBack,
-            )
-        }
         val title = when (val r = ui.currentRoute) {
             AppRoute.Home -> "Home"
             AppRoute.Explore -> "Explore"
@@ -1020,6 +1068,7 @@ private fun TvHeaderBar(
         TvAccountPill(
             account = ui.account,
             accent = accent,
+            focusRequester = headerFallbackFocus,
             onClick = onOpenSignIn,
         )
     }
@@ -1221,9 +1270,11 @@ private fun TvAccountPill(
     account: FfiAccountInfo,
     accent: Color,
     onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
 ) {
     val focusMemory = LocalTvFocusMemory.current
-    val pillFocus = remember { FocusRequester() }
+    val defaultFocus = remember { FocusRequester() }
+    val pillFocus = focusRequester ?: defaultFocus
     TvFocusKey(pillFocus, "header:account")
     val signedIn = account.signedIn
     val name = account.name.ifBlank { if (signedIn) "Account" else "Sign in" }
@@ -1890,6 +1941,8 @@ private fun TvSearchBody(
     val focusManager = LocalFocusManager.current
     val keyboard = LocalSoftwareKeyboardController.current
     val boundsHolder = LocalSearchBarBounds.current
+    val searchFieldFocus = remember { FocusRequester() }
+    TvFocusKey(searchFieldFocus, "search:field")
     val submitAndUnfocus: (String?) -> Unit = { overrideQuery ->
         focusManager.clearFocus(force = true)
         keyboard?.hide()
@@ -1942,6 +1995,7 @@ private fun TvSearchBody(
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
+                        .focusRequester(searchFieldFocus)
                         .onFocusChanged { vm.setSearchFocused(it.isFocused) },
                 )
             }
@@ -2166,6 +2220,18 @@ private fun TvCollectionBody(
         return
     }
     val col = ui.collection ?: return
+    val playAllFocus = remember { FocusRequester() }
+    // Saveable so returning from Now Playing (which disposes this tree) does
+    // not steal the remote back from where browsing resumed (see TvHomeBody).
+    var playAllLandingRequested by rememberSaveable { mutableStateOf(false) }
+    // Opening a playlist lands the remote on Play all, so one Select press
+    // starts it instead of hunting through the header first.
+    LaunchedEffect(col.id, col.tracks.isNotEmpty()) {
+        if (col.tracks.isEmpty() || playAllLandingRequested) return@LaunchedEffect
+        playAllLandingRequested = true
+        delay(180)
+        runCatching { playAllFocus.requestFocus() }
+    }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
@@ -2189,7 +2255,7 @@ private fun TvCollectionBody(
                     }
                     Spacer(Modifier.height(14.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        TvActionPill("Play all", Icons.Rounded.PlayArrow, accent, selected = true, memoryKey = "collection:play-all") {
+                        TvActionPill("Play all", Icons.Rounded.PlayArrow, accent, selected = true, focusRequester = playAllFocus, memoryKey = "collection:play-all") {
                             if (col.tracks.isNotEmpty()) {
                                 playTrackAndOpenPlayer(vm, col.tracks, 0, playback.currentTrack?.id)
                             }
@@ -2233,6 +2299,15 @@ private fun TvArtistBody(
         return
     }
     val artist = ui.artist ?: return
+    val playTopSongsFocus = remember { FocusRequester() }
+    var playTopLandingRequested by rememberSaveable { mutableStateOf(false) }
+    // Same landing as a playlist's Play all: open the artist, press Select.
+    LaunchedEffect(artist.id, artist.topSongs.isNotEmpty()) {
+        if (artist.topSongs.isEmpty() || playTopLandingRequested) return@LaunchedEffect
+        playTopLandingRequested = true
+        delay(180)
+        runCatching { playTopSongsFocus.requestFocus() }
+    }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(18.dp),
         contentPadding = PaddingValues(bottom = 32.dp),
@@ -2253,7 +2328,7 @@ private fun TvArtistBody(
                     }
                     Spacer(Modifier.height(12.dp))
                     if (artist.topSongs.isNotEmpty()) {
-                        TvActionPill("Play top songs", Icons.Rounded.PlayArrow, accent, selected = true, memoryKey = "artist:play-top") {
+                        TvActionPill("Play top songs", Icons.Rounded.PlayArrow, accent, selected = true, focusRequester = playTopSongsFocus, memoryKey = "artist:play-top") {
                             playTrackAndOpenPlayer(vm, artist.topSongs, 0, playback.currentTrack?.id)
                         }
                     }
@@ -2296,10 +2371,10 @@ private fun TvSettingsBody(
         if (ui.account.signedIn) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 Text("Signed in as ${ui.account.name}", color = YtmTokens.TextDim)
-                TvActionPill("Sign out", null, accent) { vm.signOut() }
+                TvActionPill("Sign out", null, accent, memoryKey = "settings:account-action") { vm.signOut() }
             }
         } else {
-            TvActionPill("Sign in (QR / Phone)", null, accent, selected = true, onClick = onRequestSignIn)
+            TvActionPill("Sign in (QR / Phone)", null, accent, selected = true, memoryKey = "settings:account-action", onClick = onRequestSignIn)
         }
 
         Spacer(Modifier.height(8.dp))
@@ -2865,65 +2940,145 @@ private fun TvNowPlayingScreen(
         return
     }
 
-    Row(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 48.dp, vertical = 27.dp),
-        horizontalArrangement = Arrangement.spacedBy(36.dp),
-        verticalAlignment = Alignment.CenterVertically,
     ) {
-        // Left 40%: Cover / Video + metadata + seek bar + transport
-        Column(
-            modifier = Modifier.weight(0.42f).fillMaxHeight(),
-            verticalArrangement = Arrangement.Center,
-            horizontalAlignment = Alignment.CenterHorizontally,
+        Row(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(36.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth(),
-                contentAlignment = Alignment.Center,
+            // Left 40%: Cover / Video + metadata. The seek bar and transport
+            // live in the full-width play bar below this row.
+            Column(
+                modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                verticalArrangement = Arrangement.Center,
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
-                if (playback.isShowingVideo) {
-                    YtmVideoSurface(
-                        player = vm.player.getVideoPlayer(),
-                        aspectRatio = playback.videoAspectRatio,
-                        useSurfaceView = false,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    BoxWithConstraints(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        val coverSide = minOf(maxWidth, maxHeight, 270.dp)
-                        TvThumb(
-                            url = track.thumbUrl,
-                            contentDescription = track.title,
-                            size = coverSide,
-                            shape = YtmTokens.CoverShape,
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth(),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (playback.isShowingVideo) {
+                        YtmVideoSurface(
+                            player = vm.player.getVideoPlayer(),
+                            aspectRatio = playback.videoAspectRatio,
+                            useSurfaceView = false,
+                            modifier = Modifier.fillMaxSize(),
                         )
+                    } else {
+                        BoxWithConstraints(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            val coverSide = minOf(maxWidth, maxHeight, 270.dp)
+                            TvThumb(
+                                url = track.thumbUrl,
+                                contentDescription = track.title,
+                                size = coverSide,
+                                shape = YtmTokens.CoverShape,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(18.dp))
+                Text(
+                    text = track.title,
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = YtmTokens.Text,
+                    fontWeight = FontWeight.Bold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = track.artists,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = YtmTokens.TextDim,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+
+            // Right 58%: panel title + Close, then 10-foot Karaoke Lyrics or
+            // Queue. Switching panels and switching Song/Video both live in the
+            // play bar below, next to the transport controls.
+            Column(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (rightTab == 0) "Lyrics" else "Up Next (${playback.queue.size})",
+                        style = MaterialTheme.typography.titleMedium,
+                        color = YtmTokens.Text,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                    )
+                    TvActionPill("Close", Icons.Rounded.Close, accent, onClick = onClose)
+                }
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .clip(YtmTokens.PanelShape)
+                        .background(YtmTokens.GlassPanel)
+                        .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PanelShape),
+                ) {
+                    if (rightTab == 0) {
+                        ScopedKaraokeLyricsView(
+                            vm = vm,
+                            playback = playback,
+                            accent = accent,
+                            isTvMode = true,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        LazyColumn(
+                            contentPadding = PaddingValues(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            itemsIndexed(
+                                items = playback.queue,
+                                key = { idx, track -> "queue-${track.id}-$idx" },
+                                contentType = { _, _ -> "track-row" },
+                            ) { idx, qTrack ->
+                                TvTrackRow(
+                                    track = qTrack,
+                                    index = idx + 1,
+                                    isPlaying = idx == playback.currentIndex,
+                                    accent = accent,
+                                    onClick = { vm.player.jumpToQueueIndex(idx) },
+                                    onMore = { vm.openTrackMenu(qTrack) },
+                                )
+                            }
+                        }
                     }
                 }
             }
-            Spacer(Modifier.height(18.dp))
-            Text(
-                text = track.title,
-                style = MaterialTheme.typography.headlineSmall,
-                color = YtmTokens.Text,
-                fontWeight = FontWeight.Bold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = track.artists,
-                style = MaterialTheme.typography.bodyLarge,
-                color = YtmTokens.TextDim,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(16.dp))
+        }
 
+        Spacer(Modifier.height(16.dp))
+
+        // Full-width play bar: seek, transport, the Song/Video switcher and
+        // the Up Next toggle in one strip, so every playback control is a
+        // short D-pad run from Play/Pause. The weighted side boxes keep the
+        // transport centered; the switcher pills take the left box and the
+        // video-only extras (quality, fullscreen) take the right one with
+        // Up Next, so neither side overflows into the transport.
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(YtmTokens.PlayerBarShape)
+                .background(Color(0xF214111A))
+                .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PlayerBarShape)
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
             // D-pad focusable seek bar (Left/Right jumps +/-10s)
             TvSurface(
                 onClick = { vm.player.togglePlayPause() },
@@ -2959,130 +3114,116 @@ private fun TvNowPlayingScreen(
                 )
             }
 
-            Spacer(Modifier.height(14.dp))
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TvCircleIconBtn(
-                    icon = Icons.Rounded.Shuffle,
-                    desc = "Shuffle",
-                    accent = accent,
-                    active = playback.shuffle,
-                ) { vm.player.toggleShuffle() }
+            Spacer(Modifier.height(10.dp))
 
-                TvCircleIconBtn(
-                    icon = Icons.Rounded.SkipPrevious,
-                    desc = "Previous",
-                    accent = accent,
-                ) { vm.player.skipPrevious() }
-
-                TvCircleIconBtn(
-                    icon = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
-                    desc = "Play/Pause",
-                    accent = accent,
-                    active = true,
-                    sizeDp = 60,
-                    modifier = Modifier.focusRequester(playPauseFocus),
-                ) { vm.player.togglePlayPause() }
-
-                TvCircleIconBtn(
-                    icon = Icons.Rounded.SkipNext,
-                    desc = "Next",
-                    accent = accent,
-                ) { vm.player.skipNext() }
-
-                TvCircleIconBtn(
-                    icon = if (playback.repeatMode == RepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
-                    desc = "Repeat",
-                    accent = accent,
-                    active = playback.repeatMode != RepeatMode.Off,
-                ) { vm.player.cycleRepeatMode() }
-
-                TvCircleIconBtn(
-                    icon = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
-                    desc = "Like",
-                    accent = accent,
-                    active = track.liked,
-                ) { vm.player.toggleCurrentLike() }
-            }
-        }
-
-        // Right 58%: Top mode switcher + 10-foot Karaoke Lyrics or Queue
-        Column(modifier = Modifier.weight(0.58f).fillMaxHeight()) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    TvActionPill("Lyrics", null, accent, selected = rightTab == 0) { rightTab = 0 }
-                    TvActionPill("Up Next (${playback.queue.size})", Icons.AutoMirrored.Rounded.QueueMusic, accent, selected = rightTab == 1) { rightTab = 1 }
+                Box(modifier = Modifier.weight(1f)) {
                     if (playback.canSwitchSource) {
-                        TvActionPill(
-                            label = "Song",
-                            icon = Icons.Rounded.MusicNote,
-                            accent = accent,
-                            selected = playback.sourceMode == MediaSourceMode.Song,
-                        ) { vm.player.setSourceMode(MediaSourceMode.Song) }
-                        TvActionPill(
-                            label = if (playback.videoSwitching) "Video..." else "Video",
-                            icon = Icons.Rounded.Videocam,
-                            accent = accent,
-                            selected = playback.sourceMode == MediaSourceMode.Video,
-                        ) { vm.player.setSourceMode(MediaSourceMode.Video) }
-                        if (playback.isShowingVideo) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
                             TvActionPill(
-                                label = formatVideoQualityLabel(playback.preferredVideoQuality, playback.currentVideoHeight),
-                                icon = Icons.Rounded.HighQuality,
+                                label = "Song",
+                                icon = Icons.Rounded.MusicNote,
                                 accent = accent,
-                            ) { showQualityDialog = true }
+                                selected = playback.sourceMode == MediaSourceMode.Song,
+                            ) { vm.player.setSourceMode(MediaSourceMode.Song) }
                             TvActionPill(
-                                label = "Full",
-                                icon = Icons.Rounded.Fullscreen,
+                                label = if (playback.videoSwitching) "Video..." else "Video",
+                                icon = Icons.Rounded.Videocam,
                                 accent = accent,
-                            ) { onSetVideoFullscreen(true) }
+                                selected = playback.sourceMode == MediaSourceMode.Video,
+                            ) { vm.player.setSourceMode(MediaSourceMode.Video) }
                         }
                     }
                 }
-                TvActionPill("Close", Icons.Rounded.Close, accent, onClick = onClose)
-            }
-            Spacer(Modifier.height(14.dp))
-            Box(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .clip(YtmTokens.PanelShape)
-                    .background(YtmTokens.GlassPanel)
-                    .border(1.dp, YtmTokens.GlassBorder, YtmTokens.PanelShape),
-            ) {
-                if (rightTab == 0) {
-                    ScopedKaraokeLyricsView(
-                        vm = vm,
-                        playback = playback,
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    TvCircleIconBtn(
+                        icon = Icons.Rounded.Shuffle,
+                        desc = "Shuffle",
                         accent = accent,
-                        isTvMode = true,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    LazyColumn(
-                        contentPadding = PaddingValues(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        active = playback.shuffle,
+                    ) { vm.player.toggleShuffle() }
+
+                    TvCircleIconBtn(
+                        icon = Icons.Rounded.SkipPrevious,
+                        desc = "Previous",
+                        accent = accent,
+                    ) { vm.player.skipPrevious() }
+
+                    TvCircleIconBtn(
+                        icon = if (playback.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                        desc = "Play/Pause",
+                        accent = accent,
+                        active = true,
+                        sizeDp = 60,
+                        modifier = Modifier.focusRequester(playPauseFocus),
+                    ) { vm.player.togglePlayPause() }
+
+                    TvCircleIconBtn(
+                        icon = Icons.Rounded.SkipNext,
+                        desc = "Next",
+                        accent = accent,
+                    ) { vm.player.skipNext() }
+
+                    TvCircleIconBtn(
+                        icon = if (playback.repeatMode == RepeatMode.One) Icons.Rounded.RepeatOne else Icons.Rounded.Repeat,
+                        desc = "Repeat",
+                        accent = accent,
+                        active = playback.repeatMode != RepeatMode.Off,
+                    ) { vm.player.cycleRepeatMode() }
+
+                    TvCircleIconBtn(
+                        icon = if (track.liked) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                        desc = "Like",
+                        accent = accent,
+                        active = track.liked,
+                    ) { vm.player.toggleCurrentLike() }
+                }
+
+                Box(
+                    modifier = Modifier.weight(1f),
+                    contentAlignment = Alignment.CenterEnd,
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        itemsIndexed(
-                            items = playback.queue,
-                            key = { idx, track -> "queue-${track.id}-$idx" },
-                            contentType = { _, _ -> "track-row" },
-                        ) { idx, qTrack ->
-                            TvTrackRow(
-                                track = qTrack,
-                                index = idx + 1,
-                                isPlaying = idx == playback.currentIndex,
+                        // Video-only extras sit here rather than with the
+                        // Song/Video pills: four pills would overflow the
+                        // left third into the transport row. They are
+                        // icon-only for the same reason on the right: the
+                        // labeled quality pill plus Up Next is wider than
+                        // the side box at TV dp widths and pushed Up Next
+                        // off the bar.
+                        if (playback.canSwitchSource && playback.isShowingVideo) {
+                            TvCircleIconBtn(
+                                icon = Icons.Rounded.HighQuality,
+                                desc = formatVideoQualityLabel(playback.preferredVideoQuality, playback.currentVideoHeight),
                                 accent = accent,
-                                onClick = { vm.player.jumpToQueueIndex(idx) },
-                                onMore = { vm.openTrackMenu(qTrack) },
-                            )
+                            ) { showQualityDialog = true }
+                            TvCircleIconBtn(
+                                icon = Icons.Rounded.Fullscreen,
+                                desc = "Full",
+                                accent = accent,
+                            ) { onSetVideoFullscreen(true) }
                         }
+                        // Toggles the queue panel above; lit while Up Next is
+                        // showing, pressed again to go back to Lyrics.
+                        TvCircleIconBtn(
+                            icon = Icons.AutoMirrored.Rounded.QueueMusic,
+                            desc = "Up Next",
+                            accent = accent,
+                            active = rightTab == 1,
+                        ) { rightTab = if (rightTab == 1) 0 else 1 }
                     }
                 }
             }

@@ -1083,6 +1083,6 @@ mod unlike_tests {
         let tracks = [track("audio", Some("video")), track("other", Some("disliked")), track("plain", None)];
         let versions = unlike_versions(&tracks, |id| id == "disliked");
         assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
-        assert_eq!(versions.keep, ["disliked".to_owned()].into());
+        assert_eq!(versions.keep, std::collections::HashSet::from(["disliked".to_owned()]));
     }
 }

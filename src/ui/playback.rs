@@ -79,7 +79,7 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
+        let want = (id.clone(), l.provider.key().to_owned(), target.clone(), self.show_roman);
         if self.extras_asked.as_ref() == Some(&want) {
             return;
         }
@@ -95,6 +95,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            roman: self.show_roman,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {

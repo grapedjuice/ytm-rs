@@ -955,8 +955,9 @@ pub struct App {
     lyrics: Option<(String, LyricsSet)>,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
-    /// The extras last asked for, so each is requested once.
-    extras_asked: Option<(String, String, String)>,
+    /// The extras last asked for, so each is requested once: again when romanization is
+    /// switched on, for the Japanese dictionary.
+    extras_asked: Option<(String, String, String, bool)>,
     /// When the playing song's lyrics are asked for (`ask_lyrics`).
     lyrics_ask: lyrics_ask::LyricsAsk,
     show_roman: bool,

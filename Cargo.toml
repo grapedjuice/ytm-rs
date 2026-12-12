@@ -58,6 +58,9 @@ rusty-opus = "1.0.2"
 unicode-bidi = "0.3"
 # Cutting the tray menu's song line between letters a reader sees as one (tray.rs).
 unicode-segmentation = "1.13.3"
+# Japanese lyrics in rōmaji (japanese.rs): a line's words and their readings in context.
+# Its dictionary (IPADIC, 47 MB) is fetched the first time it's needed, not built in.
+lindera = { version = "7.4.2", default-features = false, features = ["mmap"] }
 # System-wide media shortcuts (hotkeys.rs).
 global-hotkey = "0.9"
 # The interface in the listener's language, from locales/, built in (i18n.rs).

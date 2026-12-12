@@ -392,11 +392,11 @@ fn artist_text(
     // text is reordered, its names with it. A right-to-left row too long for its space
     // shows its start and "…" (see `rtl_fit`), as long as the whole.
     let shown = g.job.text.clone();
-    let source = match text.get(..shown.len().saturating_sub('…'.len_utf8())) {
-        Some(start) if crate::bidi::visual(text) != shown => std::borrow::Cow::Owned(format!("{start}…")),
-        _ => std::borrow::Cow::Borrowed(text),
+    let kept = match text.get(..shown.len().saturating_sub('…'.len_utf8())) {
+        Some(start) if crate::bidi::visual(text) != shown => start.len(),
+        _ => text.len(),
     };
-    let spans = credit_spans(&source, crate::bidi::rtl_base(text), links);
+    let spans = credit_spans(text, kept, crate::bidi::rtl_base(text), links);
     for (i, (l, span)) in links.iter().zip(spans).enumerate() {
         let Some(std::ops::Range { start, end }) = span else { continue };
         // An unlinked credit is looked up by name, which can't tell it from a namesake in the row.
@@ -434,10 +434,14 @@ fn artist_text(
 }
 
 /// Where each credit's name sits in `text` as displayed (read right to left if
-/// `rtl_base`), in byte offsets. The names are found in reading order, each after the one
-/// before (a shorter name can also occur inside a preceding one), and then followed
-/// through the reordering, so namesakes each keep their own place.
-fn credit_spans(text: &str, rtl_base: bool, links: &[Link]) -> Vec<Option<std::ops::Range<usize>>> {
+/// `rtl_base`), in byte offsets. Only the first `kept` bytes of `text` show, then "…"
+/// when that's not all of it. The names are found in reading order in the whole text,
+/// each after the one before (a shorter name can also occur inside a preceding one), and
+/// then followed through the reordering, so namesakes each keep their own place. A name
+/// that doesn't show in full gets none: what's left of it may be just a namesake's
+/// spelling (Bob of "Bobby").
+fn credit_spans(text: &str, kept: usize, rtl_base: bool, links: &[Link]) -> Vec<Option<std::ops::Range<usize>>> {
+    let shown = if kept < text.len() { std::borrow::Cow::Owned(format!("{}…", &text[..kept])) } else { std::borrow::Cow::Borrowed(text) };
     let mut search_from = 0;
     links
         .iter()
@@ -447,7 +451,7 @@ fn credit_spans(text: &str, rtl_base: bool, links: &[Link]) -> Vec<Option<std::o
             }
             let start = search_from + text[search_from..].find(l.name.as_str())?;
             search_from = start + l.name.len();
-            Some(crate::bidi::visual_range(text, rtl_base, start..search_from))
+            (search_from <= kept).then(|| crate::bidi::visual_range(&shown, rtl_base, start..search_from))
         })
         .collect()
 }
@@ -3252,7 +3256,20 @@ mod credit_tests {
 
     /// The row as shown, and where each credit's name sits in it.
     fn spans(text: &str, links: &[Link]) -> (String, Vec<Option<std::ops::Range<usize>>>) {
-        (crate::bidi::visual(text).into_owned(), credit_spans(text, crate::bidi::rtl_base(text), links))
+        (crate::bidi::visual(text).into_owned(), credit_spans(text, text.len(), crate::bidi::rtl_base(text), links))
+    }
+
+    #[test]
+    fn a_credit_cut_short_gets_no_span() {
+        // Cut to "דנה, Bob…": that Bob is the start of Bobby, not the Bob credit.
+        let text = "דנה, Bobby & Bob";
+        let kept = "דנה, Bob".len();
+        let shown = crate::bidi::visual("דנה, Bob…").into_owned();
+        let s = credit_spans(text, kept, true, &[link("דנה", None), link("Bobby", None), link("Bob", Some("UC1"))]);
+        let dana = s[0].clone().expect("the name that shows keeps its span");
+        assert_eq!(&shown[dana], "דנה");
+        assert_eq!(s[1], None, "Bobby is cut short");
+        assert_eq!(s[2], None, "Bob isn't shown at all");
     }
 
     #[test]

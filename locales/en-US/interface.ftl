@@ -25,6 +25,19 @@ ui-artist = Artist
 ui-album = Album
 ui-title = Title
 ui-duration = Duration
+ui-duration-seconds = { $seconds } sec
+ui-duration-minutes = { $minutes } min
+ui-duration-minutes-seconds = { $minutes } min, { $seconds } sec
+ui-duration-hours = { $hours } hr
+ui-duration-hours-minutes = { $hours } hr, { $minutes } min
+ui-duration-days = { $days ->
+    [one] 1 day
+   *[other] { $days } days
+}
+ui-duration-days-hours = { $days ->
+    [one] 1 day
+   *[other] { $days } days
+}, { $hours } hr
 ui-now-playing = Now playing
 ui-open-now-playing = Open now playing
 ui-close-now-playing = Close now playing

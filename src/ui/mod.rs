@@ -962,6 +962,8 @@ pub struct App {
     centered_search_bar: bool,
     /// On a wide song list, the artists in a column of their own instead of under the title.
     artist_column: bool,
+    /// Leave every cover as the neutral tile and fetch none (see `crate::covers`).
+    hide_covers: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1709,6 +1711,7 @@ impl App {
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
             artist_column: artist_column(get("artist_column").as_deref()),
+            hide_covers: get("hide_covers").is_some_and(|v| v == "1"),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -1937,6 +1940,7 @@ impl App {
             crate::sing::set_on(true);
         }
         app.audio.set_normalize(app.normalize);
+        crate::covers::set_hidden(app.hide_covers);
         app.set_gapless();
         app.audio.set_spectrum(false);
         app.set_crossfade();
@@ -3505,6 +3509,7 @@ impl App {
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
         storage.set_string("artist_column", b(self.artist_column));
+        storage.set_string("hide_covers", b(self.hide_covers));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));

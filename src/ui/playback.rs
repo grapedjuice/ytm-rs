@@ -62,7 +62,10 @@ impl App {
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
-        set.get(self.lyric_prefs.choose(id, set)?)
+        self.lyric_prefs
+            .choose(id, set)
+            .and_then(|p| set.get(p))
+            .or_else(|| self.lyrics_custom.then(|| set.sources.first()).flatten())
     }
 
     /// Lyrics have loaded, and no enabled source has any.
@@ -95,6 +98,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            generation: self.lyrics_extras_gen,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {
@@ -769,6 +773,7 @@ impl App {
         };
         if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
             self.lyrics = None;
+            self.lyrics_custom = false;
             self.lyrics_extras = None;
             self.extras_asked = None;
         }
@@ -801,7 +806,8 @@ impl App {
         match self.lyrics_ask.poll(now, seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
-                self.backend.request(Req::Lyrics(track));
+                let edit = self.lyric_edits.of(&track.id);
+                self.backend.request(Req::Lyrics { track, edit });
             }
             super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
             super::lyrics_ask::Due::Wait => {}
@@ -812,7 +818,8 @@ impl App {
     /// switched on): it isn't asked for a second time when it's due or wanted again.
     pub(super) fn ask_lyrics_now(&mut self, track: Track) {
         self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
-        self.backend.request(Req::Lyrics(track));
+        let edit = self.lyric_edits.of(&track.id);
+        self.backend.request(Req::Lyrics { track, edit });
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still

@@ -943,7 +943,9 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
 fn description_dialog(ui: &mut Ui, text: &str) -> bool {
     let tall = (ui.ctx().content_rect().height() - 260.0).clamp(120.0, 420.0);
     egui::ScrollArea::vertical().max_height(tall).auto_shrink([false, true]).show(ui, |ui| {
-        ui.add(egui::Label::new(egui::RichText::new(text).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+        let (body, credit) = widgets::split_credit(text);
+        ui.add(egui::Label::new(egui::RichText::new(body).font(theme::regular(14.0)).color(theme::text_dim())).wrap().selectable(true));
+        widgets::credit_line(ui, &credit);
     });
     ui.add_space(22.0);
     done_button(ui)

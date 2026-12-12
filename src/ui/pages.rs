@@ -1450,10 +1450,12 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
                     ui.add_space(6.0);
                     let trimmed = d.trim();
-                    let g = widgets::galley_wrapped(ui, trimmed, theme::regular(13.5), theme::text_dim(), ui.available_width(), 2);
+                    // Without Wikipedia's credit line, which the dialog shows with its links.
+                    let (body, credit) = widgets::split_credit(trimmed);
+                    let g = widgets::galley_wrapped(ui, body, theme::regular(13.5), theme::text_dim(), ui.available_width(), 2);
                     ui.label(g.clone());
                     // The rest opens in a dialog: the header stays the same height.
-                    if widgets::is_elided(&g, trimmed) && more_link(ui, crate::tr!("player-more")) {
+                    if (widgets::is_elided(&g, body) || !credit.is_empty()) && more_link(ui, crate::tr!("player-more")) {
                         acts.push(Action::Description(c.title.clone(), trimmed.to_owned()));
                     }
                 }
@@ -1853,21 +1855,26 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     card_row(ui, &format!("a-sim-{id}"), crate::tr!("nav-similar-artists"), &a.similar, acts);
     if let Some(d) = a.description.as_deref().filter(|d| !d.trim().is_empty()) {
         shelf_header(ui, crate::tr!("settings-about"), None, None, None);
-        let trimmed = d.trim();
+        // Wikipedia's credit is a line of its own under the text, so cutting the text
+        // short doesn't cut its links.
+        let (trimmed, credit) = widgets::split_credit(d.trim());
         let (font, width) = (theme::regular(14.5), ui.available_width().min(820.0));
         let g = widgets::galley_wrapped(ui, trimmed, font.clone(), theme::text_dim(), width, 8);
-        if !widgets::is_elided(&g, trimmed) {
+        if trimmed.is_empty() {
+            // The credit alone.
+        } else if !widgets::is_elided(&g, trimmed) {
             ui.add(egui::Label::new(g).selectable(true));
-            return;
+        } else {
+            // It's the page's last part, so it opens where it is.
+            let open_id = egui::Id::unique(("artist-about-open", id));
+            let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+            let g = if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g };
+            ui.add(egui::Label::new(g).selectable(true));
+            if more_link(ui, if open { crate::tr!("player-less") } else { crate::tr!("player-more") }) {
+                ui.data_mut(|d| d.insert_temp(open_id, !open));
+            }
         }
-        // It's the page's last part, so it opens where it is.
-        let open_id = egui::Id::unique(("artist-about-open", id));
-        let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
-        let g = if open { widgets::galley_wrapped(ui, trimmed, font, theme::text_dim(), width, usize::MAX) } else { g };
-        ui.add(egui::Label::new(g).selectable(true));
-        if more_link(ui, if open { crate::tr!("player-less") } else { crate::tr!("player-more") }) {
-            ui.data_mut(|d| d.insert_temp(open_id, !open));
-        }
+        widgets::credit_line(ui, &credit);
     }
 }
 

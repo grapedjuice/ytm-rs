@@ -229,6 +229,70 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
     (last.starts_with('…') && !orig_last.starts_with('…')) || (last.ends_with('…') && !orig_last.ends_with('…'))
 }
 
+/// A description's closing credit, as YouTube Music writes one under text that's
+/// Wikipedia's: "From Wikipedia (https://…) under Creative Commons … (http://…)". Returns
+/// the text above that line, and the line itself in pieces: each run of words with the
+/// address that followed it in brackets, if one did. No pieces when there's no such line.
+pub fn split_credit(text: &str) -> (&str, Vec<(&str, Option<&str>)>) {
+    let text = text.trim_end();
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[start..];
+    if !line.contains("wikipedia.org/") {
+        return (text, Vec::new());
+    }
+    let mut parts = Vec::new();
+    let mut rest = line;
+    while let Some(open) = ["(https://", "(http://"].iter().filter_map(|p| rest.find(p)).min() {
+        // An article's address can have brackets of its own ("Prince_(musician)").
+        let mut depth = 0usize;
+        let close = rest[open..].char_indices().find_map(|(i, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(open + i)
+        });
+        let Some(close) = close else { break };
+        parts.push((rest[..open].trim(), Some(&rest[open + 1..close])));
+        rest = &rest[close + 1..];
+    }
+    if parts.is_empty() {
+        return (text, parts);
+    }
+    if !rest.trim().is_empty() {
+        parts.push((rest.trim(), None));
+    }
+    (text[..start].trim_end(), parts)
+}
+
+/// [`split_credit`]'s pieces on a line of their own, small and dim: the ones with an
+/// address open it when clicked.
+pub fn credit_line(ui: &mut Ui, parts: &[(&str, Option<&str>)]) {
+    if parts.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        for &(words, url) in parts.iter().filter(|(w, _)| !w.is_empty()) {
+            let g = galley(ui, words, theme::regular(12.5), theme::text_dim(), f32::INFINITY);
+            let Some(url) = url else {
+                ui.label(g);
+                continue;
+            };
+            let (r, resp) = ui.allocate_exact_size(g.size(), Sense::click());
+            let resp = named(resp, words).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(url);
+            let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
+            ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color.gamma_multiply(if resp.hovered() { 1.0 } else { 0.5 })));
+            ui.painter().galley(r.min, g, color);
+            if resp.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    });
+}
+
 /// Show `text` in a hover tooltip when `g` was truncated to fit `rect`.
 /// Uses `Sense::hover()` so parent rows, cards, and buttons keep their click and hover
 /// states, and works on disabled widgets too (such as disabled settings rows).
@@ -3388,5 +3452,43 @@ mod credit_tests {
         assert_eq!(s, vec![Some(0..5), Some(8..11)]);
         let (_, s) = spans("Bob & Bob", &[link("Bob", Some("UC1")), link("Bob", None)]);
         assert_eq!(s, vec![Some(0..3), Some(6..9)]);
+    }
+}
+
+#[cfg(test)]
+mod wiki_credit_tests {
+    use super::split_credit;
+
+    #[test]
+    fn wikipedia_credit_comes_off_the_end_in_pieces() {
+        let d = "A singer.\nBorn in 1977.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Shakira) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/legalcode)\n";
+        let (body, parts) = split_credit(d);
+        assert_eq!(body, "A singer.\nBorn in 1977.");
+        assert_eq!(
+            parts,
+            vec![
+                ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Shakira")),
+                ("under Creative Commons Attribution CC-BY-SA 3.0", Some("http://creativecommons.org/licenses/by-sa/3.0/legalcode")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_address_with_brackets_stays_whole() {
+        let (body, parts) = split_credit("Bio\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Prince_(musician)) under CC (http://c.org/x).");
+        assert_eq!(body, "Bio");
+        assert_eq!(parts[0], ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Prince_(musician)")));
+        assert_eq!(parts[2], (".", None));
+    }
+
+    #[test]
+    fn text_without_a_credit_is_left_alone() {
+        assert_eq!(split_credit("Shaggy aka Mr. Boombastic O.D."), ("Shaggy aka Mr. Boombastic O.D.", Vec::new()));
+        // A link to Wikipedia in someone's own words isn't the credit line.
+        let own = "Read more at wikipedia.org/wiki/Me";
+        assert_eq!(split_credit(own), (own, Vec::new()));
+        // Nor is a line cut off before its address closed.
+        let cut = "Bio\nFrom Wikipedia (https://en.wikipedia.org/wiki/Sh";
+        assert_eq!(split_credit(cut), (cut, Vec::new()));
     }
 }

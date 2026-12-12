@@ -2158,6 +2158,10 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(band.intersect(area));
+    let style = app.lyric_prefs.style(app.look());
+    let accent = app.accent_color();
+    let glass_chip = app.look().app.glass.instrumental;
+    let resume_glass = app.look().app.glass.resume;
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
@@ -2167,8 +2171,8 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         playing,
         now,
         rect: area,
-        style: app.lyric_prefs.style(app.look()),
-        accent: app.accent_color(),
+        style,
+        accent,
         centered: true,
         own: super::karaoke::Own {
             scale: app.lyric_prefs.text_scale,
@@ -2179,7 +2183,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             ..Default::default()
         },
         fullscreen: false,
-        glass_chip: app.look().app.glass.instrumental,
+        glass_chip,
         quick_scroll: app.quick_lyric_scroll,
         soft: true,
         // A right-click on the card opens its own menu.
@@ -2201,6 +2205,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     if out.animating {
         super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
     }
+    resume_autoscroll_button(ui, area, "mini-card-resume", out.user_scrolling, style, resume_glass, accent, theme::light(), &mut app.mini.lyric_view);
 }
 
 /// The pill's card: where it's playing from, the cover, song details and rating controls,
@@ -3160,6 +3165,10 @@ fn lyrics_pip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, win_h: f32, light_b
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
     line_ui.set_clip_rect(area.intersect(ui.clip_rect()));
     let lyric_px = (win_h * 0.084).clamp(15.0, 23.0) * app.lyric_prefs.text_scale;
+    let style = app.lyric_prefs.style(app.look());
+    let accent = app.accent_color();
+    let glass_chip = app.look().app.glass.instrumental;
+    let resume_glass = app.look().app.glass.resume;
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
@@ -3169,8 +3178,8 @@ fn lyrics_pip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, win_h: f32, light_b
         playing,
         now,
         rect: area,
-        style: app.lyric_prefs.style(app.look()),
-        accent: app.accent_color(),
+        style,
+        accent,
         centered: false,
         own: super::karaoke::Own {
             scale: app.lyric_prefs.text_scale,
@@ -3186,7 +3195,7 @@ fn lyrics_pip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, win_h: f32, light_b
             active_row: false,
         },
         fullscreen: false,
-        glass_chip: app.look().app.glass.instrumental,
+        glass_chip,
         quick_scroll: app.quick_lyric_scroll,
         soft: false,
         copy_menu: true,
@@ -3207,6 +3216,74 @@ fn lyrics_pip_lyrics(app: &mut App, ui: &mut Ui, area: Rect, win_h: f32, light_b
         } else {
             super::pace::repaint_after(ui.ctx(), Duration::from_millis(16));
         }
+    }
+    resume_autoscroll_button(ui, area, "mini-pip-resume", out.user_scrolling, style, resume_glass, accent, light_bg, &mut app.mini.pip_lyric_view);
+}
+
+/// The "Resume autoscroll" pill under the top edge of a mini-player lyrics view after the
+/// user scrolls manually, matching Now playing's behavior and look.
+#[allow(clippy::too_many_arguments)]
+fn resume_autoscroll_button(
+    ui: &mut Ui,
+    rect: Rect,
+    id: &str,
+    user_scrolling: bool,
+    style: &crate::preset::LyricStyle,
+    glass: Option<[f32; 3]>,
+    accent: Color32,
+    light_bg: bool,
+    view: &mut super::karaoke::View,
+) {
+    let shown = theme::anim_bool(ui.ctx(), id, user_scrolling, 0.2);
+    if shown <= 0.0 {
+        return;
+    }
+    let text_px = style.resume_text_px.unwrap_or(17.5).min(13.5);
+    let font = theme::lyric_font(&style.font, crate::preset::Weight::Semibold, text_px);
+    let ink = if light_bg { theme::text() } else { Color32::WHITE };
+    let g = widgets::galley(ui, crate::tr!("player-resume-autoscroll"), font, ink, (rect.width() - 24.0).max(40.0));
+    let size = g.size() + vec2(18.0, 8.0) + Vec2::splat(2.0);
+    let em = text_px;
+    let y = rect.top() + 4.0 + egui::lerp(-3.0 * em..=0.35 * em, theme::ease_out(shown));
+    let r = Rect::from_min_size(pos2(rect.center().x - size.x / 2.0, y), size);
+    let resp = ui.interact(r, ui.scope_id().with((id, "btn")), if user_scrolling { Sense::click() } else { Sense::hover() });
+    let resp = named(resp, crate::tr!("player-resume-autoscroll")).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hover = theme::anim_bool(ui.ctx(), (id, "h"), resp.hovered() && user_scrolling, 0.25);
+    let p = ui.painter().with_clip_rect(rect.expand2(vec2(0.0, 4.0)));
+    let [res_r, res_fill, res_line] = style.resume_look;
+    let radius = res_r.min(size.y / 2.0);
+    if let Some([sy, blur, a]) = style.resume_shadow {
+        p.add(egui::epaint::Shadow { offset: [0, sy as i8], blur: blur as u8, spread: 0, color: theme::shade(a * shown) }.as_shape(r, egui::CornerRadius::same(radius.min(255.0) as u8)));
+    }
+    let frosted = !light_bg && glass.is_some() && crate::shader::glass_ready();
+    if frosted
+        && let Some(glass) = glass
+    {
+        crate::shader::frost(&p, r, crate::shader::Frost { look: glass, radius, opacity: shown, fade: 0.0 });
+    }
+    let fill = if light_bg {
+        Color32::from_rgba_unmultiplied(240, 240, 244, (220.0 * shown) as u8)
+    } else if frosted {
+        theme::with_alpha(if style.resume_black { Color32::BLACK } else { Color32::WHITE }, res_fill * shown)
+    } else {
+        Color32::from_rgba_unmultiplied(24, 24, 28, (205.0 * shown) as u8)
+    };
+    let line = theme::with_alpha(ink, res_line.max(0.14) * shown);
+    p.rect_filled(r, radius, fill);
+    p.rect_stroke(r, radius, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    let at = r.center() - g.size() / 2.0;
+    if hover > 0.0
+        && let Some((tex, glow_rect, uv)) = view.text_glow(ui.ctx(), g.clone(), at, 12.0)
+    {
+        let glow = if light_bg { ink } else { crate::preset::paint(&style.glow_color, accent) };
+        p.image(tex, glow_rect, uv, theme::with_alpha(glow, hover * shown));
+    }
+    p.galley_with_override_text_color(at, g, theme::with_alpha(ink, shown));
+    if shown < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    if resp.clicked() {
+        view.resume();
     }
 }
 

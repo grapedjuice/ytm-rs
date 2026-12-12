@@ -401,6 +401,8 @@ fn artist_text(
         let end = start + name.len();
         // A shorter linked name can also occur inside a preceding unlinked name.
         search_from = end;
+        // An unlinked credit is looked up by name, which can't tell it from a namesake in the row.
+        let video_id = video_id.filter(|_| l.id.is_some() || !has_namesake(links, i));
         if l.id.is_none() && video_id.is_none() {
             continue;
         }
@@ -431,6 +433,14 @@ fn artist_text(
         tip_if_elided(ui, rect, &g, text);
     }
     rect
+}
+
+/// Whether another credit in the row has the same name as credit `i`: a name lookup
+/// for it could answer with the other one's profile.
+fn has_namesake(links: &[Link], i: usize) -> bool {
+    let key = |l: &Link| l.name.trim().to_lowercase();
+    let name = key(&links[i]);
+    links.iter().enumerate().any(|(j, l)| j != i && key(l) == name)
 }
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
@@ -2603,6 +2613,20 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+    }
+}
+
+#[cfg(test)]
+mod artist_link_tests {
+    use crate::model::Link;
+
+    #[test]
+    fn an_unlinked_namesake_of_a_linked_credit_is_not_looked_up() {
+        let link = |name: &str, id: Option<&str>| Link { name: name.into(), id: id.map(Into::into) };
+        let row = [link("Nova", Some("UCnova")), link("Ash", None), link(" nova ", None)];
+        assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
+        assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
+        assert!(!super::has_namesake(&[link("Nova", None)], 0));
     }
 }
 

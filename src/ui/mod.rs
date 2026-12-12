@@ -963,6 +963,9 @@ pub struct App {
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
     extras_asked: Option<(String, String, String)>,
+    /// Bumped when the shown lyrics change under an ask still on its way (a custom pick, a
+    /// reset), so an answer about the lyrics that were shown before is dropped.
+    lyrics_extras_gen: u64,
     /// When the playing song's lyrics are asked for (`ask_lyrics`).
     lyrics_ask: lyrics_ask::LyricsAsk,
     show_roman: bool,
@@ -1530,6 +1533,7 @@ impl App {
             manual_lyrics_gen: 0,
             lyrics_extras: None,
             extras_asked: None,
+            lyrics_extras_gen: 0,
             lyrics_ask: Default::default(),
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
@@ -2070,6 +2074,7 @@ impl App {
             generation: 0,
             results: None,
             import_error: None,
+            picked_import: std::sync::Arc::default(),
         }));
     }
 

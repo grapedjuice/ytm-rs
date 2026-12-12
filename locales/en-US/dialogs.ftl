@@ -70,6 +70,9 @@ dialog-lyrics-searching = Searching…
 dialog-lyrics-no-results = No lyrics found. Try adjusting the title or artist, or import a file.
 dialog-lyrics-import-empty = That file doesn't contain any usable lyrics.
 dialog-lyrics-import-failed = Couldn't read file: { $error }
+dialog-lyrics-import-too-large = That file is too large for lyrics (over { $limit } MB).
+dialog-lyrics-import-not-utf8 = That file isn't UTF-8 or UTF-16 text, so it can't be read as lyrics.
+lyrics-source-local-file = Local file
 dialog-lyrics-lines =
     { $count ->
         [one] { $count } line

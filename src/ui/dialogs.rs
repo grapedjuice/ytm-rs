@@ -23,6 +23,38 @@ pub(super) struct ManualLyrics {
     pub(super) generation: u64,
     pub(super) results: Option<Result<crate::lyrics::LyricsSet, String>>,
     pub(super) import_error: Option<String>,
+    /// The import picker and the file's text run on their own thread; this is where it
+    /// hands back the lyrics text, or why it couldn't.
+    pub(super) picked_import: std::sync::Arc<std::sync::Mutex<Option<Result<String, String>>>>,
+}
+
+/// The most a lyrics file may be: a `.lrc` is a few KiB, and the picker shouldn't read
+/// something huge into memory because it was pointed at the wrong file.
+const IMPORT_LIMIT: u64 = 2 * 1024 * 1024;
+
+/// Read a picked lyrics file off the UI thread: its size, its encoding (UTF-8 with or
+/// without a BOM, or UTF-16 by its BOM), and a message that says which part went wrong.
+fn read_import_file(path: &std::path::Path) -> Result<String, String> {
+    let io = |e: std::io::Error| crate::tr!("dialog-lyrics-import-failed", error = e.to_string());
+    let size = std::fs::metadata(path).map(|m| m.len()).map_err(io)?;
+    if size > IMPORT_LIMIT {
+        return Err(crate::tr!("dialog-lyrics-import-too-large", limit = (IMPORT_LIMIT / 1024 / 1024).to_string()));
+    }
+    let bytes = std::fs::read(path).map_err(io)?;
+    let bytes = bytes.strip_prefix(&[0xEF, 0xBB, 0xBF]).unwrap_or(&bytes);
+    if let Some(rest) = bytes.strip_prefix(&[0xFF, 0xFE]) {
+        return Ok(utf16(rest, true));
+    }
+    if let Some(rest) = bytes.strip_prefix(&[0xFE, 0xFF]) {
+        return Ok(utf16(rest, false));
+    }
+    String::from_utf8(bytes.to_vec()).map_err(|_| crate::tr!("dialog-lyrics-import-not-utf8").to_owned())
+}
+
+/// A UTF-16 file's text, little or big endian, by its BOM.
+fn utf16(bytes: &[u8], le: bool) -> String {
+    let units: Vec<u16> = bytes.as_chunks::<2>().0.iter().map(|c| if le { u16::from_le_bytes(*c) } else { u16::from_be_bytes(*c) }).collect();
+    String::from_utf16_lossy(&units)
 }
 
 /// A large download asked about before it starts, even while another dialog is open.
@@ -169,6 +201,34 @@ impl App {
         }
         let Some(mut dialog) = self.dialog.take() else { return };
         let accent = self.accent_color();
+        // The lyrics search is a fixed-size window rather than a modal: its body changes
+        // height as results arrive, and a modal sized from its content once clips whatever
+        // grows past that. A window keeps the room the same, so the list can fill it.
+        if let Dialog::ManualLyrics(d) = &mut dialog {
+            let mut done = false;
+            let id = egui::Id::unique(("lyrics-search-window", d.video_id.as_str()));
+            let mut open = true;
+            let window = egui::Window::new(crate::tr!("dialog-lyrics-title"))
+                .id(id)
+                .fixed_size(egui::vec2(440.0_f32.min(ctx.content_rect().width() - 48.0), (ctx.content_rect().height() - 120.0).clamp(360.0, 620.0)))
+                .collapsible(false)
+                .resizable(false)
+                .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+                .open(&mut open)
+                .show(ctx, |ui| {
+                    egui::Frame::new().inner_margin(egui::Margin { left: 22, right: 22, top: 6, bottom: 18 }).show(ui, |ui| {
+                        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
+                        done = self.manual_lyrics_dialog(ui, d, accent);
+                    });
+                });
+            if window.is_none() || !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                done = true;
+            }
+            if !done {
+                self.dialog = Some(dialog);
+            }
+            return;
+        }
         let mut done = false;
         let heading = match &dialog {
             Dialog::PickPlaylist { .. } => crate::tr!("ui-add-playlist"),
@@ -343,8 +403,7 @@ impl App {
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
                     Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
-                    Dialog::ManualLyrics(d) => done = self.manual_lyrics_dialog(ui, d, accent),
-                    Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
+                    Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
             });
         });
@@ -411,64 +470,72 @@ impl App {
         }
         if import_clicked {
             d.import_error = None;
-            if let Some(path) = rfd::FileDialog::new()
-                .set_title(crate::tr!("dialog-lyrics-import"))
-                .add_filter("Lyrics", &["lrc", "txt"])
-                .pick_file()
-            {
-                match std::fs::read_to_string(&path) {
-                    Ok(text) => {
-                        if let Some(parsed) = crate::lyrics::from_local_file(&text, d.track_duration_ms) {
-                            self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics: parsed });
-                            return true;
-                        }
-                        d.import_error = Some(crate::tr!("dialog-lyrics-import-empty").to_owned());
-                    }
-                    Err(e) => {
-                        let msg = e.to_string();
-                        d.import_error = Some(crate::tr!("dialog-lyrics-import-failed", error = msg.as_str()));
-                    }
+            let (slot, ctx) = (d.picked_import.clone(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                let path = super::picking(|| {
+                    rfd::FileDialog::new().set_title(crate::tr!("dialog-lyrics-import")).add_filter("Lyrics", &["lrc", "txt"]).pick_file()
+                });
+                if let Some(path) = path {
+                    *slot.lock().unwrap() = Some(read_import_file(&path));
+                    ctx.request_repaint();
                 }
-            }
-        }
-        if let Some(err) = &d.import_error {
-            ui.add_space(12.0);
-            ui.add(egui::Label::new(egui::RichText::new(err).font(theme::regular(13.0)).color(theme::RED)).wrap());
-        }
-        if d.searching {
-            ui.add_space(16.0);
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = 10.0;
-                widgets::loader(ui);
-                ui.label(egui::RichText::new(crate::tr!("dialog-lyrics-searching")).font(theme::regular(13.5)).color(theme::text_dim()));
             });
-        } else if let Some(res) = &d.results {
-            ui.add_space(14.0);
-            pages::divider(ui);
-            ui.add_space(10.0);
-            match res {
-                Err(e) => {
-                    ui.add(egui::Label::new(egui::RichText::new(e).font(theme::regular(13.0)).color(theme::RED)).wrap());
-                }
-                Ok(set) if set.sources.is_empty() => {
-                    ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-lyrics-no-results")).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
-                }
-                Ok(set) => {
-                    let mut chosen = None;
-                    egui::ScrollArea::vertical().max_height(240.0).show(ui, |ui| {
-                        ui.spacing_mut().item_spacing.y = 6.0;
-                        for (idx, l) in set.sources.iter().enumerate() {
-                            if lyrics_result_row(ui, idx, l) {
-                                chosen = Some(l.clone());
-                            }
-                        }
-                    });
-                    if let Some(lyrics) = chosen {
-                        self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics });
+        }
+        if let Some(picked) = d.picked_import.lock().unwrap().take() {
+            match picked {
+                Ok(text) => match crate::lyrics::from_local_file(&text, d.track_duration_ms) {
+                    Some(parsed) => {
+                        self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics: parsed });
                         return true;
                     }
+                    None => d.import_error = Some(crate::tr!("dialog-lyrics-import-empty").to_owned()),
+                },
+                Err(msg) => d.import_error = Some(msg),
+            }
+        }
+        ui.add_space(14.0);
+        pages::divider(ui);
+        ui.add_space(10.0);
+        // A slice of the dialog that is always there, whatever it holds: the modal is sized
+        // from its content once, so a region that only appears with results makes the dialog
+        // grow while it's open and egui clips the grown part away rather than resizing.
+        let tall = ui.available_height().max(120.0);
+        let mut chosen = None;
+        ui.allocate_ui_with_layout(egui::vec2(ui.available_width(), tall), egui::Layout::top_down(egui::Align::Min), |ui| {
+            if let Some(err) = &d.import_error {
+                ui.add(egui::Label::new(egui::RichText::new(err).font(theme::regular(13.0)).color(theme::RED)).wrap());
+            }
+            if d.searching {
+                ui.add_space(16.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    widgets::loader(ui);
+                    ui.label(egui::RichText::new(crate::tr!("dialog-lyrics-searching")).font(theme::regular(13.5)).color(theme::text_dim()));
+                });
+            } else if let Some(res) = &d.results {
+                match res {
+                    Err(e) => {
+                        ui.add(egui::Label::new(egui::RichText::new(e).font(theme::regular(13.0)).color(theme::RED)).wrap());
+                    }
+                    Ok(set) if set.sources.is_empty() => {
+                        ui.add(egui::Label::new(egui::RichText::new(crate::tr!("dialog-lyrics-no-results")).font(theme::regular(13.5)).color(theme::text_dim())).wrap());
+                    }
+                    Ok(set) => {
+                        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 6.0;
+                            for (idx, l) in set.sources.iter().enumerate() {
+                                if lyrics_result_row(ui, idx, l) {
+                                    chosen = Some(l.clone());
+                                }
+                            }
+                        });
+                    }
                 }
             }
+        });
+        if let Some(lyrics) = chosen {
+            self.backend.request(Req::SaveCustomLyrics { video_id: d.video_id.clone(), lyrics });
+            return true;
         }
         false
     }
@@ -771,7 +838,7 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
         .take(2)
         .map(|l| l.text.trim())
         .collect();
-    let count = lyrics.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).count().max(lyrics.lines.len());
+    let count = lyrics.lines.iter().filter(|l| !l.instrumental && !l.text.trim().is_empty()).count();
     let h = if preview.is_empty() { 40.0 } else if preview.len() == 1 { 56.0 } else { 72.0 };
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), h), Sense::click());
     let resp = widgets::named(resp, lyrics.provider.name()).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1277,7 +1344,7 @@ fn draw_album_cover(ctx: &egui::Context, thumbs: &[crate::model::Thumb], now: f6
 mod tests {
     use std::collections::HashSet;
 
-    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, Membership, Target, Tick, Ticks, Track, forget_account};
+    use super::{Dialog, DoneAdds, DownloadConfirmation, DownloadConfirmations, IMPORT_LIMIT, Membership, Target, Tick, Ticks, Track, forget_account, read_import_file};
 
     fn songs(ids: &[&str]) -> Vec<Track> {
         ids.iter().map(|id| Track { id: (*id).to_owned(), ..Default::default() }).collect()
@@ -1436,5 +1503,41 @@ mod tests {
         assert_eq!(next.count, 105);
         assert_eq!(next.kept_id(), None);
         assert!(confirmations.is_empty());
+    }
+
+    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("ytm-rs-import-{name}"));
+        std::fs::write(&path, bytes).unwrap();
+        path
+    }
+
+    #[test]
+    fn import_reads_utf8_and_utf16_and_says_what_it_cannot_read() {
+        let utf8 = temp("utf8.lrc", "[00:01.00]Xin chào\n[00:05.00]Thế giới\n".as_bytes());
+        assert_eq!(read_import_file(&utf8).unwrap(), "[00:01.00]Xin chào\n[00:05.00]Thế giới\n");
+
+        // A UTF-8 BOM is stripped, not left on the first line.
+        let bom = temp("bom.lrc", b"\xEF\xBB\xBF[00:01.00]one\n");
+        assert_eq!(read_import_file(&bom).unwrap(), "[00:01.00]one\n");
+
+        // UTF-16, both byte orders, by its BOM.
+        let mut le = vec![0xFF, 0xFE];
+        le.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(read_import_file(&temp("le.lrc", &le)).unwrap(), "[00:01.00]một\n");
+        let mut be = vec![0xFE, 0xFF];
+        be.extend("[00:01.00]một\n".encode_utf16().flat_map(u16::to_be_bytes));
+        assert_eq!(read_import_file(&temp("be.lrc", &be)).unwrap(), "[00:01.00]một\n");
+
+        // Something that isn't text at all says so, instead of a raw UTF-8 error.
+        let bad = temp("bad.lrc", &[0xFF, 0x00, 0xC3, 0x28]);
+        assert_eq!(read_import_file(&bad).unwrap_err(), crate::tr!("dialog-lyrics-import-not-utf8"));
+
+        // A file past the limit is refused rather than read.
+        let big = temp("big.lrc", &vec![b'a'; IMPORT_LIMIT as usize + 1]);
+        assert!(read_import_file(&big).unwrap_err().contains("2 MB"));
+
+        for p in [utf8, bom, bad, big] {
+            let _ = std::fs::remove_file(p);
+        }
     }
 }

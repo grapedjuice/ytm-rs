@@ -13,6 +13,9 @@ use crate::lyrics::LyricsSet;
 
 /// Bumped when what an entry holds changes, so old entries read as misses.
 const VERSION: u32 = 1;
+/// Custom lyrics are the user's own data, not a disposable cache: they get their own
+/// version, so bumping the cache's never touches them.
+const CUSTOM_VERSION: u32 = 1;
 
 /// The folder's size, past which the least recently used entries go.
 const CAP: u64 = 50 * 1024 * 1024;
@@ -80,19 +83,18 @@ impl DiskCache {
         Self::safe_video_id(video_id).then(|| self.custom_dir.join(format!("{video_id}.json.gz")))
     }
 
-    /// Load user-saved custom lyrics for `video_id`, if any. Never expires.
+    /// Load user-saved custom lyrics for `video_id`, if any. Never expires, and a file that
+    /// can't be read is left alone: it's the user's own lyrics, not a cache to throw away.
     pub fn load_custom(&self, video_id: &str) -> Option<LyricsSet> {
         let path = self.custom_file(video_id)?;
         let bytes = std::fs::read(&path).ok()?;
-        let entry = match decode::<CustomEntry>(&bytes) {
-            Some(e) if e.version == VERSION && e.video_id == video_id => e,
+        match decode::<CustomEntry>(&bytes) {
+            Some(e) if e.version == CUSTOM_VERSION && e.video_id == video_id => Some(e.set),
             _ => {
-                log::debug!("lyrics custom: {video_id} unreadable or old, dropped");
-                let _ = std::fs::remove_file(&path);
-                return None;
+                log::warn!("lyrics custom: {video_id} unreadable or from another version, kept but not used");
+                None
             }
-        };
-        Some(entry.set)
+        }
     }
 
     /// Whether `video_id` has saved custom lyrics on disk.
@@ -103,7 +105,7 @@ impl DiskCache {
     /// Atomically save user-chosen custom lyrics for `video_id` outside the TTL/LRU cache.
     pub fn save_custom(&self, video_id: &str, set: &LyricsSet) -> anyhow::Result<()> {
         let path = self.custom_file(video_id).ok_or_else(|| anyhow::anyhow!("invalid video id"))?;
-        let entry = CustomEntry { version: VERSION, video_id: video_id.to_owned(), set: set.clone() };
+        let entry = CustomEntry { version: CUSTOM_VERSION, video_id: video_id.to_owned(), set: set.clone() };
         let bytes = encode(&entry).ok_or_else(|| anyhow::anyhow!("failed to encode custom lyrics"))?;
         std::fs::create_dir_all(&self.custom_dir)?;
         static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -407,6 +409,21 @@ mod tests {
         // ...while custom lyrics remain intact.
         assert!(c.has_custom("cached"));
         assert_eq!(text(&c.load_custom("cached").unwrap()), "user chosen");
+        let _ = std::fs::remove_dir_all(c.dir.parent().unwrap());
+    }
+
+    #[test]
+    fn a_custom_entry_of_another_version_is_kept_not_read() {
+        let c = cache("custom-other-version");
+        let path = c.custom_file("song1").unwrap();
+        std::fs::create_dir_all(&c.custom_dir).unwrap();
+        let newer = CustomEntry { version: CUSTOM_VERSION + 1, video_id: "song1".to_owned(), set: set("from the future") };
+        std::fs::write(&path, encode(&newer).unwrap()).unwrap();
+
+        // Not read as if it were this version's...
+        assert!(c.load_custom("song1").is_none());
+        // ...but still the user's, so it stays on disk.
+        assert!(path.is_file());
         let _ = std::fs::remove_dir_all(c.dir.parent().unwrap());
     }
 }

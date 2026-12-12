@@ -98,6 +98,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            generation: self.lyrics_extras_gen,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {

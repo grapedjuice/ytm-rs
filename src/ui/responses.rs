@@ -455,7 +455,10 @@ impl App {
             }
             Resp::Lyrics { video_id, lyrics, custom } => {
                 self.lyrics_ask.got(&video_id);
-                if self.playing_id() == Some(video_id.as_str()) {
+                // An automatic look already in flight when custom lyrics were saved comes
+                // back without them: it must not replace what the user picked.
+                let superseded = !custom && self.lyrics_custom && self.lyrics.as_ref().is_some_and(|(id, _)| *id == video_id);
+                if self.playing_id() == Some(video_id.as_str()) && !superseded {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -485,6 +488,11 @@ impl App {
                     self.lyrics = Some((video_id, lyrics));
                     self.lyrics_custom = true;
                     self.lyrics_extras = None;
+                    // The picked lyrics may share a source key with what was shown before,
+                    // so the ask has to be forgotten for them to be asked for again, and an
+                    // answer still on its way for the old ones must not land on these.
+                    self.extras_asked = None;
+                    self.lyrics_extras_gen += 1;
                     self.lyric_view.reset();
                 }
                 self.toast(crate::tr!("toast-lyrics-saved"));
@@ -513,8 +521,10 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
-            Resp::LyricsExtras { video_id, source, target, extras } => {
-                if self.playing_id() == Some(video_id.as_str()) {
+            Resp::LyricsExtras { video_id, source, target, extras, generation } => {
+                // The lyrics may have been picked anew (or reset) while this was on its
+                // way, so an answer about the ones shown before is dropped.
+                if self.playing_id() == Some(video_id.as_str()) && generation == self.lyrics_extras_gen {
                     self.lyrics_extras = Some((video_id, source, target, extras));
                 }
             }

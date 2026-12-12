@@ -163,7 +163,7 @@ impl Provider {
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
             Provider::MusixmatchSaved => "Musixmatch",
-            Provider::LocalSynced | Provider::LocalPlain => "Local file",
+            Provider::LocalSynced | Provider::LocalPlain => crate::tr!("lyrics-source-local-file"),
         }
     }
 
@@ -669,13 +669,15 @@ impl Client {
 
     /// Manually search lyrics providers using user-supplied metadata without reading or
     /// writing the automatic `recent` or disk TTL cache.
-    pub async fn search_manual(&self, title: &str, artist: &str, album: Option<&str>, duration: Option<u32>) -> anyhow::Result<LyricsSet> {
+    pub async fn search_manual(&self, video_id: &str, title: &str, artist: &str, album: Option<&str>, duration: Option<u32>) -> anyhow::Result<LyricsSet> {
         let title = title.trim();
         let artist = artist.trim();
         let album = album.map(str::trim).filter(|a| !a.is_empty());
         let duration = duration.filter(|d| *d > 0);
         let q = Query {
-            video_id: "",
+            // Better Lyrics and Unison both need the song's own id: the lyrics server
+            // rejects an empty `videoId`, and Unison matches on `v` too.
+            video_id,
             song: title,
             artist,
             album,
@@ -696,23 +698,42 @@ impl Client {
         };
         let (stream, unison, lrclib, netease) = tokio::join!(self.fetch_stream(&q), self.fetch_unison(&q), lrclib, netease);
         let mut sources = Vec::new();
+        let mut failures = Vec::new();
         match stream {
             Ok((s, _)) => sources.extend(s),
-            Err(e) => log::warn!("manual search: better lyrics failed: {e:#}"),
+            Err(e) => {
+                log::warn!("manual search: better lyrics failed: {e:#}");
+                failures.push(e);
+            }
         }
         match unison {
             Ok(s) => sources.extend(s),
-            Err(e) => log::info!("manual search: unison: {e:#}"),
+            Err(e) => {
+                log::info!("manual search: unison: {e:#}");
+                failures.push(e);
+            }
         }
         match lrclib {
             Ok(s) => sources.extend(s),
-            Err(e) => log::info!("manual search: lrclib: {e:#}"),
+            Err(e) => {
+                log::info!("manual search: lrclib: {e:#}");
+                failures.push(e);
+            }
         }
         match netease {
             Ok(s) => sources.extend(s),
-            Err(e) => log::info!("manual search: NetEase: {e:#}"),
+            Err(e) => {
+                log::info!("manual search: NetEase: {e:#}");
+                failures.push(e);
+            }
         }
         sources.retain(usable);
+        // Nothing found because nothing answered is not the same as nothing found: say so
+        // instead of claiming there are no lyrics.
+        if sources.is_empty() && !failures.is_empty() {
+            let why = failures.iter().map(|e| format!("{e:#}")).collect::<Vec<_>>().join("; ");
+            anyhow::bail!("no lyrics source answered: {why}");
+        }
         sources.sort_by_key(|l| Provider::ALL.iter().position(|p| *p == l.provider));
         let mut seen = std::collections::HashSet::new();
         sources.retain(|l| seen.insert(l.provider));

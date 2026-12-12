@@ -2565,6 +2565,8 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
         app.lyrics = None;
         app.lyrics_custom = false;
         app.lyrics_extras = None;
+        app.extras_asked = None;
+        app.lyrics_extras_gen += 1;
         app.lyric_view.reset();
         app.backend.request(crate::backend::Req::ClearCustomLyrics { track });
     }

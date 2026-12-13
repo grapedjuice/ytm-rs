@@ -14,17 +14,39 @@ use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-use fluent_templates::fluent_bundle::FluentValue;
-use fluent_templates::{LanguageIdentifier, Loader};
+use fluent_templates::fluent_bundle::concurrent::FluentBundle;
+use fluent_templates::fluent_bundle::{FluentArgs, FluentResource, FluentValue};
 
-fluent_templates::static_loader! {
-    static LOCALES = {
-        locales: "./locales",
-        fallback_language: "en-US",
+/// Every language's files, as written (see build.rs).
+static FILES: &[(&str, &[&str])] = include!(concat!(env!("OUT_DIR"), "/locales.rs"));
+
+/// `lang`'s messages, read the first time they're asked for. A run reads only its own
+/// language and English: each language read keeps over a megabyte.
+fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
+    static BUNDLES: [OnceLock<FluentBundle<FluentResource>>; FILES.len()] = [const { OnceLock::new() }; FILES.len()];
+    let i = FILES.iter().position(|(l, _)| *l == lang)?;
+    Some(BUNDLES[i].get_or_init(|| {
+        let mut bundle = FluentBundle::new_concurrent(vec![lang.parse().unwrap_or_default()]);
         // The marks Fluent puts around a variable keep it in order in right-to-left text,
         // which the interface's text already lays out by itself; drawn, they'd show as boxes.
-        customise: |bundle| bundle.set_use_isolating(false),
-    };
+        bundle.set_use_isolating(false);
+        for src in FILES[i].1 {
+            // A test checks every file reads cleanly; a mistake still keeps the messages around it.
+            let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
+            let _ = bundle.add_resource(resource);
+        }
+        bundle
+    }))
+}
+
+/// The message `id` in `lang`, else in English.
+fn lookup(lang: &str, id: &str, args: Option<&FluentArgs>) -> String {
+    [lang, "en-US"].into_iter().filter_map(bundle).find_map(|bundle| {
+        let pattern = bundle.get_message(id)?.value()?;
+        let mut errors = Vec::new();
+        let text = bundle.format_pattern(pattern, args, &mut errors);
+        errors.is_empty().then(|| text.into_owned())
+    }).unwrap_or_else(|| format!("Unknown localization key: {id:?}"))
 }
 
 pub struct Language {
@@ -69,7 +91,7 @@ pub const LANGUAGES: &[Language] = &[
 const PSEUDO: &str = "YTM_PSEUDO_LOCALE";
 
 struct Active {
-    lang: LanguageIdentifier,
+    lang: &'static str,
     pseudo: bool,
 }
 
@@ -80,7 +102,7 @@ static ACTIVE: OnceLock<Active> = OnceLock::new();
 pub fn init(picked: Option<&str>) {
     let lang = resolve(picked);
     log::info!("language: {lang}");
-    let _ = ACTIVE.set(Active { lang: lang.parse().unwrap_or_else(|_| english()), pseudo: std::env::var_os(PSEUDO).is_some() });
+    let _ = ACTIVE.set(Active { lang, pseudo: std::env::var_os(PSEUDO).is_some() });
 }
 
 /// The language a start with `picked` shows (see [`init`]).
@@ -88,29 +110,99 @@ pub fn resolve(picked: Option<&str>) -> &'static str {
     choose(picked, &sys_locale::get_locales().collect::<Vec<_>>())
 }
 
-fn english() -> LanguageIdentifier {
-    fluent_templates::langid!("en-US")
-}
-
 fn active() -> &'static Active {
-    ACTIVE.get_or_init(|| Active { lang: english(), pseudo: false })
+    ACTIVE.get_or_init(|| Active { lang: "en-US", pseudo: false })
 }
 
 /// The language this run shows (one of [`LANGUAGES`]).
 pub fn current() -> String {
-    active().lang.to_string()
+    active().lang.to_owned()
 }
 
 /// Whether this run's language reads right to left: its sentences do, even one that
 /// starts with a Latin name ("YouTube Premium …").
 pub fn rtl() -> bool {
-    matches!(active().lang.language.as_str(), "ar" | "fa" | "he" | "ur" | "ps" | "sd" | "ug" | "ckb" | "dv" | "yi")
+    matches!(primary(), "ar" | "fa" | "he" | "ur" | "ps" | "sd" | "ug" | "ckb" | "dv" | "yi")
 }
 
 /// `n`, written with a decimal point ("1.5", "1.2M"), with this run's language's decimal
 /// mark: "1,5" in German. Fluent prints numbers with a point whatever the language.
 pub fn decimal(n: &str) -> String {
-    decimal_in(active().lang.language.as_str(), n)
+    decimal_in(primary(), n)
+}
+
+/// How `locale` shortens a large count: each unit's size and what's written after the
+/// number, smallest first (CLDR's short forms). Below the first unit a count is written
+/// in full. English's K, M and B mean other sizes elsewhere: "M" is a billion in
+/// Indonesian, "B" a thousand in Turkish (#845).
+fn count_units(locale: &str) -> &'static [(f64, &'static str)] {
+    match locale {
+        "zh-TW" => return &[(1e4, "萬"), (1e8, "億"), (1e12, "兆")],
+        "pt-PT" => return &[(1e3, " mil"), (1e6, " M"), (1e9, " mM")],
+        _ => {}
+    }
+    match locale.split('-').next().unwrap_or_default() {
+        "ar" => &[(1e3, " ألف"), (1e6, " مليون"), (1e9, " مليار")],
+        "de" => &[(1e3, " Tsd."), (1e6, " Mio."), (1e9, " Mrd.")],
+        "es" => &[(1e3, " mil"), (1e6, " M"), (1e9, " mil M")],
+        "fr" => &[(1e3, " k"), (1e6, " M"), (1e9, " Md")],
+        "hi" => &[(1e3, " हज़ार"), (1e5, " लाख"), (1e7, " क॰"), (1e9, " अ॰")],
+        "id" => &[(1e3, " rb"), (1e6, " jt"), (1e9, " M")],
+        "it" => &[(1e6, " Mln"), (1e9, " Mrd")],
+        "ja" => &[(1e4, "万"), (1e8, "億"), (1e12, "兆")],
+        "ko" => &[(1e3, "천"), (1e4, "만"), (1e8, "억"), (1e12, "조")],
+        "nl" => &[(1e3, "K"), (1e6, " mln."), (1e9, " mld.")],
+        "pl" => &[(1e3, " tys."), (1e6, " mln"), (1e9, " mld")],
+        "pt" => &[(1e3, " mil"), (1e6, " mi"), (1e9, " bi")],
+        "ru" => &[(1e3, " тыс."), (1e6, " млн"), (1e9, " млрд")],
+        "tr" => &[(1e3, " B"), (1e6, " Mn"), (1e9, " Mr")],
+        "uk" => &[(1e3, " тис."), (1e6, " млн"), (1e9, " млрд")],
+        "vi" => &[(1e3, " N"), (1e6, " Tr"), (1e9, " T")],
+        "zh" => &[(1e4, "万"), (1e8, "亿")],
+        // English, and the languages that write it the same way (Hebrew, Thai).
+        _ => &[(1e3, "K"), (1e6, "M"), (1e9, "B")],
+    }
+}
+
+/// `n` shortened as this run's language writes it: "1.3K", "1,3 Mio.", "55 jt", "37億".
+pub fn count(n: u64) -> String {
+    count_in(active().lang, n)
+}
+
+fn count_in(locale: &str, n: u64) -> String {
+    let language = locale.split('-').next().unwrap_or_default();
+    let units = count_units(locale);
+    // The largest unit it reaches; none, and it's written in full.
+    let Some(mut at) = units.iter().rposition(|u| n as f64 >= u.0) else {
+        // "12.345" in Italian, "9,999" in Japanese.
+        let digits = n.to_string();
+        let mark = if decimal_in(language, ".") == "," { '.' } else { ',' };
+        let mut s = String::new();
+        for (i, c) in digits.chars().enumerate() {
+            if i > 0 && (digits.len() - i).is_multiple_of(3) {
+                s.push(mark);
+            }
+            s.push(c);
+        }
+        return s;
+    };
+    let rounded = |at: usize| {
+        let v = n as f64 / units[at].0;
+        // "6M", not "6.0M"; three significant figures and up need no decimal.
+        if v >= 99.95 { format!("{v:.0}") } else { format!("{v:.1}") }
+    };
+    let mut s = rounded(at);
+    // The unit the number rounds into: 999,950 is "1M", not "1000K".
+    if at + 1 < units.len() && s.parse::<f64>().is_ok_and(|v| v * units[at].0 >= units[at + 1].0) {
+        at += 1;
+        s = rounded(at);
+    }
+    format!("{}{}", decimal_in(language, s.strip_suffix(".0").unwrap_or(&s)), units[at].1)
+}
+
+/// This run's language without its region: "de" for "de-DE".
+fn primary() -> &'static str {
+    active().lang.split('-').next().unwrap_or_default()
 }
 
 fn decimal_in(language: &str, n: &str) -> String {
@@ -150,10 +242,12 @@ fn choose(picked: Option<&str>, system: &[String]) -> &'static str {
     "en-US"
 }
 
-/// A language's own name for itself, for the picker.
+/// A language's own name for itself, for the picker. Found by its line in the files, so
+/// listing every language doesn't read them all.
 pub fn name(lang: &str) -> String {
-    let id: LanguageIdentifier = lang.parse().unwrap_or_else(|_| english());
-    LOCALES.lookup(&id, "language-name")
+    let files = FILES.iter().find(|(l, _)| *l == lang).map_or(&[][..], |(_, files)| *files);
+    files.iter().flat_map(|src| src.lines()).find_map(|line| line.strip_prefix("language-name ="))
+        .map_or_else(|| lookup("en-US", "language-name", None), |name| name.trim().to_owned())
 }
 
 /// The same name in the lyrics picker and the player's translation tooltip.
@@ -164,11 +258,11 @@ pub fn lyrics_name(code: &str) -> Cow<'_, str> {
 
 /// Names in the Song info pickers, in the interface language.
 pub fn content_language_name(code: &str) -> String {
-    shown(LOCALES.lookup(&active().lang, &format!("content-language-{}", code.to_ascii_lowercase())))
+    shown(lookup(active().lang, &format!("content-language-{}", code.to_ascii_lowercase()), None))
 }
 
 pub fn country_name(code: &str) -> String {
-    shown(LOCALES.lookup(&active().lang, &format!("content-country-{}", code.to_ascii_lowercase())))
+    shown(lookup(active().lang, &format!("content-country-{}", code.to_ascii_lowercase()), None))
 }
 
 /// The message `id`. Each is looked up once a run and kept, so it's cheap every frame.
@@ -179,15 +273,15 @@ pub fn text(id: &'static str) -> &'static str {
     if let Some(t) = kept.get(id) {
         return t;
     }
-    let t: &'static str = Box::leak(shown(LOCALES.lookup(&active().lang, id)).into_boxed_str());
+    let t: &'static str = Box::leak(shown(lookup(active().lang, id, None)).into_boxed_str());
     kept.insert(id, t);
     t
 }
 
 /// The message `id` with its variables filled in.
 pub fn format(id: &'static str, args: &[(&'static str, FluentValue<'_>)]) -> String {
-    let args: HashMap<Cow<'static, str>, FluentValue> = args.iter().map(|(k, v)| (Cow::Borrowed(*k), v.clone())).collect();
-    shown(LOCALES.lookup_with_args(&active().lang, id, &args))
+    let args: FluentArgs = args.iter().map(|(k, v)| (*k, v.clone())).collect();
+    shown(lookup(active().lang, id, Some(&args)))
 }
 
 /// For `tr!`: a variable's value.
@@ -295,7 +389,7 @@ mod tests {
             }
         }
         // And loaded: a message with no variables, in English.
-        assert_eq!(LOCALES.lookup(&english(), "settings-language"), "Language");
+        assert_eq!(lookup("en-US", "settings-language", None), "Language");
     }
 
     #[test]
@@ -316,10 +410,12 @@ mod tests {
             let extra: Vec<_> = distinct.difference(&english).collect();
             // A contributor can land a partial catalog. Missing messages fall back to English.
             assert!(extra.is_empty(), "{lang}: unknown messages {extra:?}");
-            let locale = lang.parse().unwrap();
-            let label = LOCALES.lookup_single_language::<&str>(&locale, "language-name", None)
-                .unwrap_or_else(|e| panic!("{lang}/language-name: {e}"));
+            // The picker's quick read of the name matches Fluent's.
+            let bundle = bundle(lang).unwrap();
+            let pattern = bundle.get_message("language-name").and_then(|m| m.value()).unwrap_or_else(|| panic!("{lang}: no language-name"));
+            let label = bundle.format_pattern(pattern, None, &mut Vec::new()).into_owned();
             assert!(!label.is_empty(), "{lang} has an empty picker label");
+            assert_eq!(name(lang), label);
             assert_eq!(lyrics_name(language.lyrics), label);
             assert!(names.insert(label), "{lang} has a duplicate picker label");
             assert_eq!(choose(Some(lang), &[]), lang);
@@ -349,27 +445,25 @@ mod tests {
         assert_eq!(format("likes-removed", &[("count", arg(1))]), "Removed 1 like");
         assert_eq!(format("likes-removed", &[("count", arg(3))]), "Removed 3 likes");
 
-        let polish = fluent_templates::langid!("pl-PL");
         for (count, expected) in [
             (1, "Cofnięto 1 polubienie"),
             (2, "Cofnięto 2 polubienia"),
             (5, "Cofnięto 5 polubień"),
         ] {
-            let args = HashMap::from([(Cow::Borrowed("count"), arg(count))]);
-            assert_eq!(LOCALES.lookup_with_args(&polish, "likes-removed", &args), expected);
+            let args = FluentArgs::from_iter([("count", arg(count))]);
+            assert_eq!(lookup("pl-PL", "likes-removed", Some(&args)), expected);
         }
     }
 
     /// The plural follows the count, not its short form, which Fluent can't read as a number.
     #[test]
     fn a_short_count_still_picks_its_plural() {
-        let german = fluent_templates::langid!("de-DE");
         for (count, shown, expected) in [(1_u64, "1", "1 Wiedergabe"), (5, "5", "5 Wiedergaben"), (1_500, "1,5K", "1,5K Wiedergaben")] {
-            let args = HashMap::from([(Cow::Borrowed("count"), arg(count)), (Cow::Borrowed("shown"), arg(shown))]);
-            assert_eq!(LOCALES.lookup_with_args(&german, "status-plays", &args), expected);
+            let args = FluentArgs::from_iter([("count", arg(count)), ("shown", arg(shown))]);
+            assert_eq!(lookup("de-DE", "status-plays", Some(&args)), expected);
         }
-        let args = HashMap::from([(Cow::Borrowed("count"), arg(1_u64)), (Cow::Borrowed("shown"), arg("1"))]);
-        assert_eq!(LOCALES.lookup_with_args(&english(), "status-subscribers", &args), "1 subscriber");
+        let args = FluentArgs::from_iter([("count", arg(1_u64)), ("shown", arg("1"))]);
+        assert_eq!(lookup("en-US", "status-subscribers", Some(&args)), "1 subscriber");
     }
 
     #[test]
@@ -379,6 +473,56 @@ mod tests {
         assert_eq!(decimal_in("en", "1.5"), "1.5");
         assert_eq!(decimal_in("ja", "1.5"), "1.5");
         assert_eq!(decimal_in("de", "12"), "12");
+    }
+
+    #[test]
+    fn counts_round_into_the_next_unit() {
+        let en = |n| count_in("en-US", n);
+        assert_eq!(en(999), "999");
+        assert_eq!(en(1_000), "1K");
+        assert_eq!(en(1_260), "1.3K");
+        assert_eq!(en(99_960), "100K");
+        assert_eq!(en(123_456), "123K");
+        assert_eq!(en(999_499), "999K");
+        assert_eq!(en(999_500), "1M");
+        assert_eq!(en(999_950), "1M");
+        assert_eq!(en(6_000_000), "6M");
+        assert_eq!(en(999_960_000), "1B");
+        assert_eq!(en(3_600_000_000), "3.6B");
+        assert_eq!(en(1_234_000_000_000), "1234B");
+    }
+
+    #[test]
+    fn counts_take_the_languages_units() {
+        // The two that English's letters got wrong (#845).
+        assert_eq!(count_in("id-ID", 55_000_000), "55 jt");
+        assert_eq!(count_in("tr-TR", 3_700_000_000), "3,7 Mr");
+        assert_eq!(count_in("tr-TR", 3_700), "3,7 B");
+        // The decimal mark changes, the unit's own full stop doesn't.
+        assert_eq!(count_in("de-DE", 1_500_000), "1,5 Mio.");
+        assert_eq!(count_in("ru-RU", 1_500), "1,5 тыс.");
+        assert_eq!(count_in("fr-FR", 2_400_000), "2,4 M");
+        // Brazil's and Portugal's differ, and so do the two Chinese scripts.
+        assert_eq!(count_in("pt-BR", 2_000_000), "2 mi");
+        assert_eq!(count_in("pt-PT", 2_000_000), "2 M");
+        assert_eq!(count_in("zh-CN", 3_700_000_000), "37亿");
+        assert_eq!(count_in("zh-TW", 3_700_000_000), "37億");
+    }
+
+    #[test]
+    fn counts_group_by_ten_thousands_where_the_language_does() {
+        assert_eq!(count_in("ja-JP", 9_999), "9,999");
+        assert_eq!(count_in("ja-JP", 15_000), "1.5万");
+        assert_eq!(count_in("ja-JP", 99_960_000), "9996万");
+        assert_eq!(count_in("ja-JP", 99_996_000), "1億");
+        assert_eq!(count_in("ja-JP", 3_700_000_000), "37億");
+        assert_eq!(count_in("ko-KR", 1_500), "1.5천");
+        assert_eq!(count_in("ko-KR", 9_960), "1만");
+        assert_eq!(count_in("hi-IN", 99_960), "1 लाख");
+        assert_eq!(count_in("hi-IN", 25_000_000), "2.5 क॰");
+        // Italian has no short word for thousands: they're written in full.
+        assert_eq!(count_in("it-IT", 12_345), "12.345");
+        assert_eq!(count_in("it-IT", 1_500_000), "1,5 Mln");
     }
 
     #[test]

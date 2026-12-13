@@ -50,6 +50,7 @@ mod node;
 mod notify;
 mod open;
 mod opus;
+mod playlist_export;
 mod preset;
 mod recognize;
 mod remote;
@@ -62,6 +63,7 @@ mod translate;
 mod tray;
 #[cfg(target_os = "macos")]
 mod mac_recognition;
+mod trim;
 mod turnstile;
 mod ui;
 mod update;
@@ -212,7 +214,7 @@ fn main() -> eframe::Result {
             started.set(true);
             // The fallback drew: keep it, as a wgpu failure keeps OpenGL, so later launches
             // don't fail on OpenGL first and Settings shows what's in use.
-            if renderer::retrying() && cc.wgpu_render_state.is_some() {
+            if renderer::retry() == Some(renderer::Renderer::Wgpu) && cc.wgpu_render_state.is_some() {
                 log::info!("renderer: {} works where OpenGL didn't; keeping it", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::Wgpu);
             }
@@ -277,14 +279,15 @@ fn main() -> eframe::Result {
             ctx.add_bytes_loader(Arc::new(images::HttpImages::new(backend.clone())));
 
             // Which GL driver this is, for reports of drawing problems (Windows on ARM runs
-            // GL through Mesa's D3D12 layer), and for the title bar's driver workaround.
+            // GL through Mesa's D3D12 layer), and for the title bar's driver workaround, which
+            // has to tell one Intel chip's driver from another's.
             let gl_vendor = cc.gl.as_ref().map(|gl| {
                 use eframe::glow::HasContext;
                 // SAFETY: plain string queries on the current context.
                 let (vendor, renderer, version) =
                     unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
                 log::info!("gl: {renderer} ({version}, {vendor})");
-                vendor
+                format!("{renderer} ({vendor})")
             });
 
             let (media_tx, media_rx) = unbounded();
@@ -311,7 +314,7 @@ fn main() -> eframe::Result {
             // Settings… (⌘,), Close (⌘W), Quit and the Dock icon (see `macos`).
             #[cfg(target_os = "macos")]
             macos::install(wake);
-            let media = media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake);
+            let media = Some(media::Media::new(hwnd(cc), media_tx, media::Direct::new(audio.clone()), wake));
 
             if let Some(rs) = &cc.wgpu_render_state {
                 let info = rs.adapter.get_info();
@@ -340,38 +343,100 @@ fn main() -> eframe::Result {
             )))
         }),
     );
+    // Start a fresh process on the other renderer: eframe's event loop and GPU state
+    // cannot be reset after a failed start. Pass on this launch's arguments, such as a
+    // jam link waiting to be joined.
+    let relaunch_on = |on| {
+        let args = renderer::retry_args(std::env::args_os().skip(1), on);
+        let args: Vec<&str> = args.iter().map(String::as_str).collect();
+        std::env::current_exe().is_ok_and(|exe| update::start_after_exit_with_args(&exe, &args))
+    };
     if let Err(error) = &run {
         match renderer {
-            renderer::Renderer::Wgpu if renderer::retrying() => {
+            renderer::Renderer::Wgpu if renderer::retry().is_some() => {
                 log::error!("renderer: {} fallback failed: {error}", renderer::api_name());
             }
-            // A wgpu window that won't open would fail the same way at every launch: go
-            // back to OpenGL for the next one.
-            renderer::Renderer::Wgpu => {
-                log::error!("renderer: {} failed to start; switching back to OpenGL", renderer::api_name());
+            // A wgpu window that won't open (no adapter, say) would fail the same way at
+            // every launch: go back to OpenGL for this one and the next.
+            renderer::Renderer::Wgpu if !started.get() && matches!(error, eframe::Error::Wgpu(_)) => {
+                log::error!("renderer: {} failed to start ({error}); switching back to OpenGL", renderer::api_name());
                 let _ = renderer::save(&data_dir(), renderer::Renderer::OpenGl);
+                if relaunch_on(renderer::Renderer::OpenGl) {
+                    return Ok(());
+                }
             }
-            // Start a fresh process: eframe's event loop and GPU state cannot be reset
-            // after a failed OpenGL startup.
+            renderer::Renderer::OpenGl if renderer::retry().is_some() => {
+                log::error!("renderer: OpenGL fallback failed: {error}");
+            }
             renderer::Renderer::OpenGl if !started.get()
-                && !renderer::retrying()
+                && renderer::retry().is_none()
                 && matches!(error, eframe::Error::Glutin(_) | eframe::Error::NoGlutinConfigs(..) | eframe::Error::OpenGL(_))
                 && renderer::available() =>
             {
                 log::warn!("renderer: OpenGL failed to start ({error}); trying {}", renderer::api_name());
-                // Pass on this launch's arguments, such as a jam link waiting to be joined.
-                let args = renderer::retry_args(std::env::args_os().skip(1));
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                if let Ok(exe) = std::env::current_exe()
-                    && update::start_after_exit_with_args(&exe, &args)
-                {
+                if relaunch_on(renderer::Renderer::Wgpu) {
                     return Ok(());
                 }
             }
-            _ => {}
+            _ => log::error!("failed to start: {error}"),
+        }
+        log::logger().flush();
+        // Only when the window never came up: an error later on (a failed `swap_buffers`
+        // an hour in) isn't a start that failed.
+        if !started.get() {
+            show_startup_error(&error.to_string(), background);
         }
     }
     run
+}
+
+fn should_show_startup_dialog(background: bool, display: bool) -> bool {
+    !background && display
+}
+
+fn has_display() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        ["WAYLAND_DISPLAY", "WAYLAND_SOCKET", "DISPLAY", "YTM_WAYLAND_DISPLAY"]
+            .iter()
+            .any(|k| std::env::var_os(k).is_some_and(|v| !v.is_empty()))
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        true
+    }
+}
+
+fn startup_error_description(error: &str, log: Option<&std::path::Path>) -> String {
+    match log {
+        Some(path) => format!("{error}\n\n{}", tr!("window-startup-error-log", path = path.display().to_string())),
+        None => error.to_owned(),
+    }
+}
+
+fn show_startup_error(error: &str, background: bool) {
+    if !should_show_startup_dialog(background, has_display()) {
+        return;
+    }
+    // `run_native` may fail before its creation callback initializes localization.
+    i18n::init(None);
+    let log = log_file_path().filter(|path| path.exists());
+    rfd::MessageDialog::new()
+        .set_level(rfd::MessageLevel::Error)
+        .set_title(tr!("window-startup-error-title"))
+        .set_description(startup_error_description(error, log.as_deref()))
+        .set_buttons(rfd::MessageButtons::Ok)
+        .show();
+}
+
+fn log_file_path() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("YTM_LOG").filter(|p| !p.is_empty()) {
+        return Some(path.into());
+    }
+    if cfg!(debug_assertions) {
+        return None;
+    }
+    Some(data_dir().join("ytm-rs.log"))
 }
 
 #[cfg(windows)]
@@ -395,17 +460,15 @@ fn init_logging() {
         // A test build can be made more talkative: YTM_DEFAULT_LOG=warn,ytm_rs=debug cargo build.
         env_logger::Env::default().default_filter_or(option_env!("YTM_DEFAULT_LOG").unwrap_or("warn,ytm_rs=info")),
     );
-    // Dev hook: YTM_LOG=<path> logs there (test runs beside a running copy).
-    if let Some(path) = std::env::var_os("YTM_LOG") {
-        if let Ok(file) = std::fs::File::create(path) {
-            builder.target(env_logger::Target::Pipe(Box::new(file)));
+    if let Some(path) = log_file_path() {
+        if let Some(dir) = path.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(dir);
         }
-    } else if !cfg!(debug_assertions) {
-        let dir = data_dir();
-        let _ = std::fs::create_dir_all(&dir);
         // The last run's log too: reopening the app after a problem would otherwise wipe it.
-        let _ = std::fs::rename(dir.join("ytm-rs.log"), dir.join("ytm-rs.prev.log"));
-        if let Ok(file) = std::fs::File::create(dir.join("ytm-rs.log")) {
+        if std::env::var_os("YTM_LOG").is_none_or(|v| v.is_empty()) {
+            let _ = std::fs::rename(data_dir().join("ytm-rs.log"), data_dir().join("ytm-rs.prev.log"));
+        }
+        if let Ok(file) = std::fs::File::create(&path) {
             builder.target(env_logger::Target::Pipe(Box::new(file)));
         }
     }
@@ -579,7 +642,8 @@ pub fn data_dir() -> std::path::PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::{saved_on, use_x11};
+    use super::{saved_on, should_show_startup_dialog, startup_error_description, use_x11};
+    use std::path::Path;
 
     #[test]
     fn an_x11_window_on_wayland_only_when_wanted() {
@@ -598,5 +662,20 @@ mod tests {
         assert!(!saved_on(ron, "mini_x11"));
         assert!(saved_on("{\n    \"mini_x11\": \"1\",\n}", "mini_x11"));
         assert!(!saved_on("", "close_to_tray"));
+    }
+
+    #[test]
+    fn startup_dialog_skips_background_and_headless_launches() {
+        assert!(should_show_startup_dialog(false, true));
+        assert!(!should_show_startup_dialog(true, true));
+        assert!(!should_show_startup_dialog(false, false));
+    }
+
+    #[test]
+    fn startup_error_description_includes_log_path_only_when_present() {
+        assert_eq!(startup_error_description("OpenGL 2.0 required", None), "OpenGL 2.0 required");
+        let with_log = startup_error_description("OpenGL 2.0 required", Some(Path::new("/tmp/ytm-rs.log")));
+        assert!(with_log.contains("OpenGL 2.0 required"));
+        assert!(with_log.contains("/tmp/ytm-rs.log"));
     }
 }

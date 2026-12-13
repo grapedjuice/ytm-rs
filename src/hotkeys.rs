@@ -23,11 +23,12 @@ pub enum Cmd {
     VolumeUp,
     VolumeDown,
     Recognize,
+    ToggleWindow,
     OpenSettings,
 }
 
 impl Cmd {
-    pub const GLOBAL: [Cmd; 6] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize];
+    pub const GLOBAL: [Cmd; 7] = [Self::TogglePlay, Self::Next, Self::Prev, Self::VolumeUp, Self::VolumeDown, Self::Recognize, Self::ToggleWindow];
 
     fn all() -> impl Iterator<Item = Cmd> {
         Self::GLOBAL.into_iter().chain([Self::OpenSettings])
@@ -41,6 +42,7 @@ impl Cmd {
             Self::VolumeUp => crate::tr!("window-keyboard-volume-up"),
             Self::VolumeDown => crate::tr!("window-keyboard-volume-down"),
             Self::Recognize => crate::tr!("recognize-song"),
+            Self::ToggleWindow => crate::tr!("settings-shortcut-toggle-window"),
             Self::OpenSettings => crate::tr!("settings-shortcut-open-settings"),
         }
     }
@@ -56,9 +58,13 @@ pub struct Bindings {
     volume_up: String,
     volume_down: String,
     recognize: String,
+    toggle_window: String,
     open_settings: String,
     /// Off: none of them is registered, and each keeps its combination.
     pub enabled: bool,
+    /// On: they're let go while another app is in front, so it gets the keys. Show or
+    /// hide the window stays, or nothing could bring the window back.
+    pub focused_only: bool,
     /// The commands switched off one by one.
     off: Vec<Cmd>,
 }
@@ -74,9 +80,11 @@ impl Default for Bindings {
             volume_down: combo("Minus"),
             // None until it's set: a combination taken from every app on upgrade isn't asked for.
             recognize: String::new(),
+            toggle_window: String::new(),
             // The Mac app menu already has Settings… on ⌘,.
             open_settings: if cfg!(target_os = "macos") { String::new() } else { "control+Comma".to_owned() },
             enabled: true,
+            focused_only: false,
             off: Vec::new(),
         }
     }
@@ -91,6 +99,7 @@ impl Bindings {
             Cmd::VolumeUp => &self.volume_up,
             Cmd::VolumeDown => &self.volume_down,
             Cmd::Recognize => &self.recognize,
+            Cmd::ToggleWindow => &self.toggle_window,
             Cmd::OpenSettings => &self.open_settings,
         }
     }
@@ -103,6 +112,7 @@ impl Bindings {
             Cmd::VolumeUp => &mut self.volume_up,
             Cmd::VolumeDown => &mut self.volume_down,
             Cmd::Recognize => &mut self.recognize,
+            Cmd::ToggleWindow => &mut self.toggle_window,
             Cmd::OpenSettings => &mut self.open_settings,
         };
         *slot = combo;
@@ -284,16 +294,16 @@ impl GlobalHotkeys {
         Ok(Self { manager, events, bound: Vec::new(), failed: Vec::new() })
     }
 
-    /// Replaces what's registered with `bindings`. Another app holding a combination is
-    /// common: the others still register, and [`Self::failed`] says which didn't.
-    pub fn register(&mut self, bindings: &Bindings) {
+    /// Replaces what's registered with `bindings`; `away`, another app is in front with
+    /// [`Bindings::focused_only`] on. Another app holding a combination is common: the
+    /// others still register, and [`Self::failed`] says which didn't.
+    pub fn register(&mut self, bindings: &Bindings, away: bool) {
         self.unregister_all();
         for cmd in Cmd::GLOBAL {
-            let combo = bindings.get(cmd);
-            // Not set, or switched off: nothing to take.
-            if combo.is_empty() || !bindings.enabled || !bindings.is_on(cmd) {
+            if !wanted(bindings, cmd, away) {
                 continue;
             }
+            let combo = bindings.get(cmd);
             let result = combo.parse::<HotKey>().map_err(|e| e.to_string()).and_then(|hotkey| {
                 self.manager.register(hotkey).map(|()| hotkey).map_err(|e| e.to_string())
             });
@@ -332,6 +342,13 @@ impl GlobalHotkeys {
     }
 }
 
+/// Whether `cmd` is to be registered: not when it's unset or switched off, nor while
+/// `away`, apart from Show or hide the window.
+fn wanted(bindings: &Bindings, cmd: Cmd, away: bool) -> bool {
+    let set = !bindings.get(cmd).is_empty() && bindings.enabled && bindings.is_on(cmd);
+    set && (!away || cmd == Cmd::ToggleWindow)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,10 +379,12 @@ mod tests {
     #[test]
     fn every_default_is_a_distinct_valid_combination() {
         let d = Bindings::default();
-        // Recognize song starts unset.
-        assert_eq!(d.get(Cmd::Recognize), "");
-        assert!(keycaps(d.get(Cmd::Recognize)).is_empty());
-        for cmd in Cmd::all().filter(|c| *c != Cmd::Recognize && !d.get(*c).is_empty()) {
+        // Recognize song and showing or hiding the window start unset.
+        for cmd in [Cmd::Recognize, Cmd::ToggleWindow] {
+            assert_eq!(d.get(cmd), "");
+            assert!(keycaps(d.get(cmd)).is_empty());
+        }
+        for cmd in Cmd::all().filter(|c| !d.get(*c).is_empty()) {
             let hotkey: HotKey = d.get(cmd).parse().unwrap();
             assert!(safe_to_grab(hotkey.mods));
             assert_eq!(d.used_by(hotkey, cmd), None);
@@ -397,10 +416,28 @@ mod tests {
     }
 
     #[test]
+    fn away_keeps_only_show_or_hide_the_window() {
+        let mut b = Bindings { focused_only: true, ..Bindings::default() };
+        b.set(Cmd::ToggleWindow, "shift+alt+KeyY".to_owned());
+        assert!(Cmd::GLOBAL.iter().all(|&c| wanted(&b, c, false) == !b.get(c).is_empty()));
+        let away: Vec<Cmd> = Cmd::GLOBAL.into_iter().filter(|&c| wanted(&b, c, true)).collect();
+        assert_eq!(away, [Cmd::ToggleWindow]);
+        // Unset or switched off, it isn't kept either.
+        b.set_on(Cmd::ToggleWindow, false);
+        assert!(!wanted(&b, Cmd::ToggleWindow, true));
+        b.set_on(Cmd::ToggleWindow, true);
+        b.enabled = false;
+        assert!(Cmd::GLOBAL.iter().all(|&c| !wanted(&b, c, false) && !wanted(&b, c, true)));
+        b.enabled = true;
+        b.set(Cmd::ToggleWindow, String::new());
+        assert!(!wanted(&b, Cmd::ToggleWindow, true));
+    }
+
+    #[test]
     fn switches_round_trip_and_an_old_file_has_them_on() {
         let old: Bindings = serde_json::from_str(r#"{ "next": "control+alt+KeyJ" }"#).unwrap();
-        assert!(old.enabled && Cmd::all().all(|c| old.is_on(c)));
-        let mut b = Bindings { enabled: false, ..Bindings::default() };
+        assert!(old.enabled && !old.focused_only && Cmd::all().all(|c| old.is_on(c)));
+        let mut b = Bindings { enabled: false, focused_only: true, ..Bindings::default() };
         b.set_on(Cmd::Next, false);
         b.set_on(Cmd::Prev, false);
         b.set_on(Cmd::Prev, true);

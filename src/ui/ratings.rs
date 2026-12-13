@@ -10,6 +10,7 @@ use crate::model::Track;
 use crate::theme;
 use crate::ytm::SongRating;
 
+use super::lists::LIKED_MUSIC;
 use super::{Action, App, widgets};
 
 const MAX_READS: usize = 3;
@@ -312,11 +313,41 @@ impl Ratings {
         self.entries.clear();
     }
 
+    /// `id`'s rating, read back after a change shown for it didn't go (a music video left
+    /// as it was by an unlike of both versions): over what was shown. No rating read: read
+    /// again when shown.
+    pub fn read_back(&mut self, id: &str, rating: Option<SongRating>) {
+        match rating {
+            Some(rating) => self.confirm(id, rating),
+            None => self.invalidate(id),
+        }
+    }
+
     pub fn get(&self, id: &str) -> Option<SongRating> {
         match self.entries.get(id) {
             Some(Entry::Ready(rating)) => *rating,
             Some(Entry::Confirmed(rating)) => Some(*rating),
             _ => None,
+        }
+    }
+
+    /// Whether `id` should show as liked. A rating changed here, or a like or dislike read
+    /// back, overrides the Liked Music cache, which may not have finished loading. A read
+    /// with no rating doesn't: Liked Music lists a liked music video under its song
+    /// version, which itself reads as unrated.
+    pub fn is_liked(&self, id: &str, liked: &HashSet<String>) -> bool {
+        match self.entries.get(id) {
+            Some(Entry::Confirmed(rating) | Entry::Ready(Some(rating @ (SongRating::Like | SongRating::Dislike)))) => *rating == SongRating::Like,
+            _ => liked.contains(id),
+        }
+    }
+
+    /// What a song row shows for `id`. As with [`Self::is_liked`], a read with no rating
+    /// leaves Liked Music's heart showing.
+    pub fn shown(&self, id: &str, liked: &HashSet<String>) -> Option<SongRating> {
+        match self.entries.get(id) {
+            Some(Entry::Ready(Some(SongRating::Indifferent))) if liked.contains(id) => None,
+            _ => self.get(id),
         }
     }
 
@@ -455,32 +486,33 @@ impl App {
         let visible = ctx.data_mut(|d| std::mem::take(&mut d.get_temp_mut_or_default::<Rows>(rows_id()).visible));
         let enabled = self.logged_in && (settings.list_icons || settings.dim_disliked);
         let mut wanted = Vec::new();
-        let playing = self.playing_id().filter(|id| self.logged_in && (settings.player_button || self.remote_enabled) && !id.is_empty());
-        let changed = playing.map(|id| (id, self.generation)) != self.ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
+        let playing = self.playing_id().filter(|id| self.logged_in && !id.is_empty()).map(str::to_owned);
+        let listed = self.current_id().filter(|id| self.logged_in && !id.is_empty() && Some(*id) != playing.as_deref()).map(str::to_owned);
+        let changed = playing.as_deref().map(|id| (id, self.generation)) != self.ratings.playing.as_ref().map(|(id, g)| (id.as_str(), *g));
         if changed {
-            self.ratings.playing = playing.map(|id| (id.to_owned(), self.generation));
-            if let Some((id, _)) = &self.ratings.playing
-                && !matches!(self.ratings.entries.get(id), Some(Entry::Confirmed(_)))
-            {
-                self.ratings.entries.remove(id);
+            self.ratings.playing = playing.clone().map(|id| (id, self.generation));
+            for id in [&playing, &listed].into_iter().flatten() {
+                if !matches!(self.ratings.entries.get(id), Some(Entry::Confirmed(_))) {
+                    self.ratings.entries.remove(id);
+                }
             }
         }
-        if let Some((id, _)) = &self.ratings.playing {
-            wanted.push(id.clone());
-        }
+        let liked_whole = self.lists.get(LIKED_MUSIC).is_some_and(|o| o.complete);
+        let playing = self.ratings.playing.as_ref().map(|(id, _)| id.as_str());
+        let always = player_reads(&mut wanted, playing, listed.as_deref(), settings.player_button || self.remote_enabled, &self.liked, liked_whole);
         if enabled {
             wanted.extend(visible);
         }
         // A liked song can't also be disliked: its rating is known without asking, which
-        // spares a request for every row of Liked Music. What's playing is always asked.
+        // spares a request for every row of Liked Music.
         let fetch: Vec<String> = wanted
             .iter()
             .enumerate()
-            .filter(|(i, id)| (*i == 0 && self.ratings.playing.is_some()) || !self.liked.contains(*id))
+            .filter(|(i, id)| *i < always || !self.liked.contains(*id))
             .map(|(_, id)| id.clone())
             .collect();
         self.ratings.sync(&self.backend, ctx, now, &fetch);
-        let mut ratings: HashMap<_, _> = wanted.iter().filter_map(|id| Some((id.clone(), self.ratings.get(id)?))).collect();
+        let mut ratings: HashMap<_, _> = wanted.iter().filter_map(|id| Some((id.clone(), self.ratings.shown(id, &self.liked)?))).collect();
         ratings.extend(self.pending_unlikes().iter().map(|id| (id.clone(), SongRating::Indifferent)));
         ctx.data_mut(|d| d.insert_temp(rows_id(), Rows {
             enabled,
@@ -491,6 +523,25 @@ impl App {
             visible: Vec::new(),
         }));
     }
+}
+
+/// The player's songs whose ratings are wanted, put first in `wanted`; returns how many of
+/// them are asked even when liked. What's playing always is, for the dislike button or a
+/// remote. Otherwise only a heart that Liked Music can't tell is asked for: a song not in
+/// it while not all of it is here, as when one resumes before it loads (#933).
+fn player_reads(wanted: &mut Vec<String>, playing: Option<&str>, listed: Option<&str>, button: bool, liked: &HashSet<String>, liked_whole: bool) -> usize {
+    let unknown = |id: &str| !liked_whole && !liked.contains(id);
+    let mut always = 0;
+    if let Some(id) = playing
+        && (button || unknown(id))
+    {
+        wanted.push(id.to_owned());
+        always = usize::from(button);
+    }
+    if let Some(id) = listed.filter(|id| unknown(id)) {
+        wanted.push(id.to_owned());
+    }
+    always
 }
 
 #[cfg(test)]
@@ -579,6 +630,23 @@ mod tests {
     }
 
     #[test]
+    fn a_music_video_left_alone_by_an_unlike_shows_as_it_was_read() {
+        let liked: HashSet<String> = ["video".to_owned()].into();
+        let mut ratings = Ratings::default();
+        // Unliking both versions shows both unrated at once.
+        ratings.confirm("video", SongRating::Indifferent);
+        ratings.read_back("video", Some(SongRating::Dislike));
+        assert_eq!(ratings.get("video"), Some(SongRating::Dislike));
+        assert_eq!(ratings.shown("video", &liked), Some(SongRating::Dislike));
+        assert!(!ratings.is_liked("video", &liked));
+        // Read with no rating: nothing assumed for it any more, so it's read again.
+        ratings.confirm("video", SongRating::Indifferent);
+        ratings.read_back("video", None);
+        assert!(!ratings.entries.contains_key("video"));
+        assert!(ratings.is_liked("video", &liked), "Liked Music's word until it's read");
+    }
+
+    #[test]
     fn a_rating_from_before_an_edit_cannot_replace_a_new_read() {
         let mut ratings = Ratings::default();
         ratings.entries.insert("song".into(), Entry::Reading { round: 1, retry_on_failure: true });
@@ -615,6 +683,18 @@ mod tests {
     }
 
     #[test]
+    fn a_row_keeps_the_heart_of_a_liked_video_read_as_unrated() {
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["video".to_owned()]);
+        ratings.entries.insert("video".into(), Entry::Reading { round: 1, retry_on_failure: false });
+        ratings.finish("video".into(), 1, Some(SongRating::Indifferent), 0.0);
+        assert_eq!(ratings.shown("video", &liked), None, "Liked Music's heart shows");
+        assert_eq!(ratings.shown("video", &HashSet::new()), Some(SongRating::Indifferent));
+        ratings.confirm("video", SongRating::Indifferent);
+        assert_eq!(ratings.shown("video", &liked), Some(SongRating::Indifferent), "unliked here");
+    }
+
+    #[test]
     fn row_rating_shows_liked_music_first_and_prefers_the_fresh_answer() {
         let mut rows = Rows::default();
         assert_eq!(rows.rating("song", true), Some(SongRating::Like));
@@ -622,6 +702,73 @@ mod tests {
         assert_eq!(rows.rating("song", true), Some(SongRating::Dislike));
         rows.ratings.insert("song".into(), SongRating::Indifferent);
         assert_eq!(rows.rating("song", true), Some(SongRating::Indifferent));
+    }
+
+    #[test]
+    fn ratings_is_liked_prefers_known_rating_over_liked_set() {
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["cached".to_owned()]);
+        assert!(ratings.is_liked("cached", &liked));
+        assert!(!ratings.is_liked("resumed", &liked));
+
+        // Resumed song whose rating comes back as Like before or without Liked Music loading.
+        ratings.entries.insert("resumed".into(), Entry::Reading { round: 1, retry_on_failure: true });
+        ratings.finish("resumed".into(), 1, Some(SongRating::Like), 0.0);
+        assert!(ratings.is_liked("resumed", &liked));
+
+        // A confirmed unlike or dislike overrides a stale entry in the Liked Music set.
+        ratings.confirm("cached", SongRating::Indifferent);
+        assert!(!ratings.is_liked("cached", &liked));
+        ratings.confirm("cached", SongRating::Dislike);
+        assert!(!ratings.is_liked("cached", &liked));
+    }
+
+    #[test]
+    fn a_liked_video_read_as_unrated_stays_liked_through_its_song_version() {
+        // Liked Music lists a liked music video under its song version (stands_for), and the
+        // video's own read comes back unrated.
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["video".to_owned()]);
+        for read in [Some(SongRating::Indifferent), None] {
+            ratings.entries.insert("video".into(), Entry::Reading { round: 1, retry_on_failure: false });
+            ratings.finish("video".into(), 1, read, 0.0);
+            assert!(ratings.is_liked("video", &liked));
+        }
+        ratings.entries.insert("video".into(), Entry::Reading { round: 2, retry_on_failure: false });
+        ratings.finish("video".into(), 2, Some(SongRating::Dislike), 0.0);
+        assert!(!ratings.is_liked("video", &liked));
+    }
+
+    #[test]
+    fn a_failed_dislike_shows_what_it_was_again() {
+        // Disliking confirms at once; failing, the rating is read again and Liked Music shows
+        // meanwhile.
+        let mut ratings = Ratings::default();
+        let liked = HashSet::from(["song".to_owned()]);
+        ratings.confirm("song", SongRating::Dislike);
+        assert!(!ratings.is_liked("song", &liked));
+        ratings.invalidate("song");
+        assert_eq!(ratings.get("song"), None);
+        assert!(ratings.is_liked("song", &liked));
+    }
+
+    #[test]
+    fn the_player_asks_for_a_heart_only_when_liked_music_cannot_tell() {
+        let liked = HashSet::from(["liked".to_owned()]);
+        let reads = |playing, listed, button, whole| {
+            let mut wanted = Vec::new();
+            let always = player_reads(&mut wanted, playing, listed, button, &liked, whole);
+            (wanted, always)
+        };
+        // The dislike button (or a remote) wants what's playing, liked or not.
+        assert_eq!(reads(Some("liked"), None, true, true), (vec!["liked".to_owned()], 1));
+        // Otherwise a liked song needs no read.
+        assert_eq!(reads(Some("liked"), Some("liked"), false, false), (vec![], 0));
+        // Nor does any song once all of Liked Music is here.
+        assert_eq!(reads(Some("other"), Some("other"), false, true), (vec![], 0));
+        // A song not (yet) in it is asked for: playing, or resumed with the queue.
+        assert_eq!(reads(Some("other"), Some("next"), false, false), (vec!["other".to_owned(), "next".to_owned()], 0));
+        assert_eq!(reads(None, Some("next"), true, false), (vec!["next".to_owned()], 0));
     }
 
     #[test]

@@ -80,7 +80,8 @@ impl Track {
 
 /// Smallest thumbnail at least `min_px` wide (falls back to the largest).
 pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
-    thumbs.iter().filter(|t| t.width >= min_px).min_by_key(|t| t.width).or_else(|| thumbs.iter().max_by_key(|t| t.width))
+    let square_side = |t: &&Thumb| square_crop_px(t.width, t.height).map_or(t.width, |(_, _, side)| side);
+    thumbs.iter().filter(|t| square_side(t) >= min_px).min_by_key(square_side).or_else(|| thumbs.iter().max_by_key(square_side))
 }
 
 /// The square region of a `w × h` image that [`Thumb::square_uv`] shows, as
@@ -140,7 +141,16 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::{sized, ytimg_max};
+    use super::{pick_thumb, sized, ytimg_max, Thumb};
+
+    #[test]
+    fn pick_thumb_uses_the_square_crop_size() {
+        let thumbs = [
+            Thumb { url: "small-square".into(), width: 480, height: 480 },
+            Thumb { url: "large-wide".into(), width: 1280, height: 720 },
+        ];
+        assert_eq!(pick_thumb(&thumbs, 600).map(|t| t.url.as_str()), Some("large-wide"));
+    }
 
     #[test]
     fn a_video_thumbnail_has_a_biggest_size() {

@@ -20,7 +20,14 @@ transfer-start = Start transfer
 transfer-sign-in-liked = Sign in to Spotify to copy your Liked Songs.
 transfer-estimate = Search time for { $count } tracks: about { $time }. You can keep listening.
 transfer-listen-while-running = You can keep listening while it runs.
-transfer-pick-playlist = Pick a playlist to copy.
+transfer-pick-playlist = Select playlists to copy, or paste a Spotify playlist link.
+transfer-start-batch = Start { $count } transfers
+transfer-batch-destination = Each playlist gets a separate private playlist. Spotify Liked Songs goes to YouTube Music Liked Music.
+transfer-batch-sequence = Transfers run one at a time and pause when a match needs review.
+transfer-batch-pending = { $count ->
+    [one] 1 transfer queued
+   *[other] { $count } transfers queued
+    }
 transfer-playlist = Playlist
 # Spotify's list of the songs you liked, as it shows among your playlists.
 transfer-liked-songs = Liked Songs
@@ -87,6 +94,7 @@ transfer-back = Back to transfer
 transfer-another = Transfer another
 transfer-open-liked = Open Liked Music
 transfer-open-playlist = Open playlist
+transfer-open-playlist-part = Open part { $part }
 transfer-liked = Liked
 transfer-added = Added
 transfer-already-liked = Already liked
@@ -124,6 +132,7 @@ transfer-pick-youtube-match = Pick the right one on YouTube Music
 transfer-choosing-for = Choosing a match for
 transfer-views = Views: { $count }
 transfer-complete = Transfer complete
+transfer-batch-complete = Batch transfer complete
 transfer-finished-time = finished in { $time }
 transfer-not-added = Not added
 transfer-sidebar-status = Spotify transfer: { $status }
@@ -165,3 +174,62 @@ transfer-error-no-songs = That Spotify playlist has no songs
 transfer-error-library-sign-in = Spotify didn't return your library; sign in to Spotify again
 transfer-error-liked-sign-in = Spotify didn't return Liked Songs; sign in to Spotify again
 transfer-error-expired = Your Spotify sign-in has expired. Sign in to Spotify again
+
+## Playlists kept in sync with Spotify
+sync-title = Synced playlists
+sync-keep = Keep in sync
+sync-keep-desc = Songs added on Spotify later are added here too.
+sync-check-now = Check now
+sync-open-playlist = Open the playlist
+sync-stop = Stop syncing
+sync-review = Review
+sync-use-sign-in = Use this sign-in
+sync-other-sign-in = Made with another YouTube Music sign-in
+sync-checking = Checking Spotify…
+sync-up-to-date = Up to date
+sync-never-checked = not checked yet
+sync-checked-now = checked just now
+sync-checked-minutes = checked { $count } minutes ago
+sync-checked-hours = { $count ->
+    [one] checked 1 hour ago
+   *[other] checked { $count } hours ago
+}
+sync-checked-days = { $count ->
+    [one] checked yesterday
+   *[other] checked { $count } days ago
+}
+sync-added = { $count ->
+    [one] 1 song added
+   *[other] { $count } songs added
+}
+sync-to-review = { $count ->
+    [one] 1 new song needs a look
+   *[other] { $count } new songs need a look
+}
+sync-nothing-to-review = No songs are waiting for a review
+sync-error-other-account = This playlist was synced with another YouTube Music sign-in
+sync-paused-sign-in = Paused · sign in to Spotify again
+sync-unreadable = Can't be read: the Spotify playlist was deleted or made private
+sync-playlist-gone = The YouTube Music playlist was deleted
+sync-needs-you = Needs a look
+sync-notice = { $count ->
+    [one] Added 1 song to { $name }
+   *[other] Added { $count } songs to { $name }
+}
+sync-auto = Check synced playlists
+sync-auto-desc = Looks for new songs on Spotify while the app is open.
+sync-auto-off = Off
+sync-auto-start = When the app starts
+sync-auto-hours = Every 6 hours
+sync-remove = Remove songs removed on Spotify
+sync-removed = { $count ->
+    [one] 1 song removed
+   *[other] { $count } songs removed
+}
+sync-notice-removed = { $count ->
+    [one] Removed 1 song from { $name }
+   *[other] Removed { $count } songs from { $name }
+}
+sync-error-empty = Spotify returned an empty playlist, so nothing was removed
+sync-error-remove = Couldn't remove songs from the YouTube Music playlist
+sync-tag = Synced from Spotify

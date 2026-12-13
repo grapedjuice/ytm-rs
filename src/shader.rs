@@ -776,6 +776,22 @@ pub fn destroy_glass(gl: &glow::Context) {
     }
 }
 
+/// The window hidden for a while: the blur's textures shrink to a pixel. The next frosted
+/// frame makes them again at the window's size.
+pub fn shrink_glass(gl: &glow::Context) {
+    let Some(glass) = GLASS.get() else { return };
+    let mut guard = glass.lock().unwrap();
+    let Some(g) = guard.as_mut().filter(|g| g.size != [0, 0]) else { return };
+    g.size = [0, 0];
+    unsafe {
+        for t in g.tex {
+            gl.bind_texture(glow::TEXTURE_2D, Some(t));
+            gl.tex_image_2d(glow::TEXTURE_2D, 0, glow::RGBA8 as i32, 1, 1, 0, glow::RGBA, glow::UNSIGNED_BYTE, glow::PixelUnpackData::Slice(None));
+        }
+        gl.bind_texture(glow::TEXTURE_2D, None);
+    }
+}
+
 fn make_glass(gl: &glow::Context) -> anyhow::Result<GlassGl> {
     let version = eframe::egui_glow::ShaderVersion::get(gl);
     anyhow::ensure!(version.is_new_shader_interface(), "needs a newer OpenGL");

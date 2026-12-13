@@ -229,6 +229,70 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
     (last.starts_with('…') && !orig_last.starts_with('…')) || (last.ends_with('…') && !orig_last.ends_with('…'))
 }
 
+/// A description's closing credit, as YouTube Music writes one under text that's
+/// Wikipedia's: "From Wikipedia (https://…) under Creative Commons … (http://…)". Returns
+/// the text above that line, and the line itself in pieces: each run of words with the
+/// address that followed it in brackets, if one did. No pieces when there's no such line.
+pub fn split_credit(text: &str) -> (&str, Vec<(&str, Option<&str>)>) {
+    let text = text.trim_end();
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[start..];
+    if !line.contains("wikipedia.org/") {
+        return (text, Vec::new());
+    }
+    let mut parts = Vec::new();
+    let mut rest = line;
+    while let Some(open) = ["(https://", "(http://"].iter().filter_map(|p| rest.find(p)).min() {
+        // An article's address can have brackets of its own ("Prince_(musician)").
+        let mut depth = 0usize;
+        let close = rest[open..].char_indices().find_map(|(i, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(open + i)
+        });
+        let Some(close) = close else { break };
+        parts.push((rest[..open].trim(), Some(&rest[open + 1..close])));
+        rest = &rest[close + 1..];
+    }
+    if parts.is_empty() {
+        return (text, parts);
+    }
+    if !rest.trim().is_empty() {
+        parts.push((rest.trim(), None));
+    }
+    (text[..start].trim_end(), parts)
+}
+
+/// [`split_credit`]'s pieces on a line of their own, small and dim: the ones with an
+/// address open it when clicked.
+pub fn credit_line(ui: &mut Ui, parts: &[(&str, Option<&str>)]) {
+    if parts.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        for &(words, url) in parts.iter().filter(|(w, _)| !w.is_empty()) {
+            let g = galley(ui, words, theme::regular(12.5), theme::text_dim(), f32::INFINITY);
+            let Some(url) = url else {
+                ui.label(g);
+                continue;
+            };
+            let (r, resp) = ui.allocate_exact_size(g.size(), Sense::click());
+            let resp = named(resp, words).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(url);
+            let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
+            ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color.gamma_multiply(if resp.hovered() { 1.0 } else { 0.5 })));
+            ui.painter().galley(r.min, g, color);
+            if resp.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    });
+}
+
 /// Show `text` in a hover tooltip when `g` was truncated to fit `rect`.
 /// Uses `Sense::hover()` so parent rows, cards, and buttons keep their click and hover
 /// states, and works on disabled widgets too (such as disabled settings rows).
@@ -371,22 +435,39 @@ pub fn linked_text(
     width: f32,
     acts: &mut Vec<Action>,
 ) -> Rect {
+    artist_text(ui, pos, text, links, None, font, color, width, acts)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn artist_text(
+    ui: &Ui,
+    pos: Pos2,
+    text: &str,
+    links: &[Link],
+    video_id: Option<&str>,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+    acts: &mut Vec<Action>,
+) -> Rect {
     let g = galley(ui, text, font, color, width);
     let rect = Rect::from_min_size(pos, g.size());
-    // Names are found in the text as shown: right-to-left text is reordered, its names
-    // with it, and they no longer come in reading order.
+    // Names are found in reading order, then followed to where they're shown: right-to-left
+    // text is reordered, its names with it. A right-to-left row too long for its space
+    // shows its start and "…" (see `rtl_fit`), as long as the whole.
     let shown = g.job.text.clone();
-    let rtl = crate::bidi::has_rtl(text);
-    let mut search_from = 0;
-    for (i, l) in links.iter().enumerate() {
-        let name = crate::bidi::visual(&l.name);
-        let from = if rtl { 0 } else { search_from };
-        let Some(off) = shown[from..].find(name.as_ref()) else { continue };
-        let start = from + off;
-        let end = start + name.len();
-        // A shorter linked name can also occur inside a preceding unlinked name.
-        search_from = end;
-        let Some(id) = &l.id else { continue };
+    let kept = match text.get(..shown.len().saturating_sub('…'.len_utf8())) {
+        Some(start) if crate::bidi::visual(text) != shown => start.len(),
+        _ => text.len(),
+    };
+    let spans = credit_spans(text, kept, crate::bidi::rtl_base(text), links);
+    for (i, (l, span)) in links.iter().zip(spans).enumerate() {
+        let Some(std::ops::Range { start, end }) = span else { continue };
+        // An unlinked credit is looked up by name, which can't tell it from a namesake in the row.
+        let video_id = video_id.filter(|_| l.id.is_some() || !has_namesake(links, i));
+        if l.id.is_none() && video_id.is_none() {
+            continue;
+        }
         let c0 = shown[..start].chars().count();
         let c1 = shown[..end].chars().count();
         let x0 = g.pos_from_cursor(egui::text::CCursor::new(c0)).min.x;
@@ -401,7 +482,12 @@ pub fn linked_text(
             ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color));
         }
         if resp.clicked() {
-            acts.push(Action::Open(Target::Artist(id.clone())));
+            if let Some(id) = &l.id {
+                acts.push(Action::Open(Target::Artist(id.clone())));
+            } else if let Some(video_id) = video_id {
+                let link = crate::link::Link::SongArtist { video_id: video_id.to_owned(), name: l.name.clone(), ask: 0 };
+                acts.push(Action::OpenLink(link, false));
+            }
         }
     }
     ui.painter().galley(pos, g.clone(), color);
@@ -409,6 +495,37 @@ pub fn linked_text(
         tip_if_elided(ui, rect, &g, text);
     }
     rect
+}
+
+/// Where each credit's name sits in `text` as displayed (read right to left if
+/// `rtl_base`), in byte offsets. Only the first `kept` bytes of `text` show, then "…"
+/// when that's not all of it. The names are found in reading order in the whole text,
+/// each after the one before (a shorter name can also occur inside a preceding one), and
+/// then followed through the reordering, so namesakes each keep their own place. A name
+/// that doesn't show in full gets none: what's left of it may be just a namesake's
+/// spelling (Bob of "Bobby").
+fn credit_spans(text: &str, kept: usize, rtl_base: bool, links: &[Link]) -> Vec<Option<std::ops::Range<usize>>> {
+    let shown = if kept < text.len() { std::borrow::Cow::Owned(format!("{}…", &text[..kept])) } else { std::borrow::Cow::Borrowed(text) };
+    let mut search_from = 0;
+    links
+        .iter()
+        .map(|l| {
+            if l.name.is_empty() {
+                return None;
+            }
+            let start = search_from + text[search_from..].find(l.name.as_str())?;
+            search_from = start + l.name.len();
+            (search_from <= kept).then(|| crate::bidi::visual_range(&shown, rtl_base, start..search_from))
+        })
+        .collect()
+}
+
+/// Whether another credit in the row has the same name as credit `i`: a name lookup
+/// for it could answer with the other one's profile.
+fn has_namesake(links: &[Link], i: usize) -> bool {
+    let key = |l: &Link| l.name.trim().to_lowercase();
+    let name = key(&links[i]);
+    links.iter().enumerate().any(|(j, l)| j != i && key(l) == name)
 }
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
@@ -948,7 +1065,7 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
 
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
-pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
+pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     let height = width + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
@@ -1101,8 +1218,16 @@ pub fn download_veil(ui: &Ui, img: Rect, radius: f32, id: &str) {
     ui.painter().with_clip_rect(Rect::from_min_max(img.min, pos2(img.right(), y))).rect_filled(img, radius, theme::shade(0.62 * on));
 }
 
-/// A card's menu. `pin`: whether the playlist is pinned, where pinning it is offered.
-pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>, acts: &mut Vec<Action>) {
+/// A playlist's place in the sidebar, where its menu can change it.
+#[derive(Clone, Copy, Default)]
+pub struct Side {
+    pub pinned: bool,
+    /// Left out of the sidebar.
+    pub hidden: bool,
+}
+
+/// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
+pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     match &c.target {
         Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
         t => {
@@ -1147,10 +1272,13 @@ pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<bool>,
             {
                 crate::downloads::show_list(id, &[]);
             }
-            if let (Some(pinned), Target::Playlist(id)) = (pin, t)
-                && menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") })
-            {
-                acts.push(Action::Pin(id.clone(), !pinned));
+            if let (Some(Side { pinned, hidden }), Target::Playlist(id)) = (pin, t) {
+                if menu_action(ui, Some(if pinned { icon::PIN_OFF } else { icon::PIN }), if pinned { crate::tr!("widget-unpin-playlist") } else { crate::tr!("widget-pin-playlist") }) {
+                    acts.push(Action::Pin(id.clone(), !pinned));
+                }
+                if menu_action(ui, None, if hidden { crate::tr!("widget-show-in-sidebar") } else { crate::tr!("widget-hide-from-sidebar") }) {
+                    acts.push(Action::HideInSidebar(id.clone(), !hidden));
+                }
             }
             if super::actions::shareable(t) {
                 menu_divider(ui);
@@ -1181,8 +1309,7 @@ pub fn more_button(ui: &mut Ui, rect: Rect, id: egui::Id, label: &str) -> Respon
 }
 
 /// Frosts behind an open popup and lets it pop in, as the theme has it.
-fn popup_extras(ctx: &egui::Context, id: egui::Id) {
-    let open = egui::Popup::is_id_open(ctx, id);
+fn popup_extras(ctx: &egui::Context, id: egui::Id, open: bool) {
     let opened = id.with("opened");
     if !open {
         ctx.data_mut(|d| d.remove::<f64>(opened));
@@ -1241,7 +1368,8 @@ pub fn modal_extras(ctx: &egui::Context, id: egui::Id) {
 
 /// A button's menu, in the theme's look.
 pub fn menu_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
+    let id = egui::Popup::default_response_id(resp);
+    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     egui::Popup::menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
@@ -1262,7 +1390,8 @@ pub fn right_click_menu<'a>(resp: &Response) -> egui::Popup<'a> {
 
 /// A right-click menu, in the theme's look.
 pub fn context_popup<'a>(resp: &Response) -> egui::Popup<'a> {
-    popup_extras(&resp.ctx, egui::Popup::default_response_id(resp));
+    let id = egui::Popup::default_response_id(resp);
+    popup_extras(&resp.ctx, id, egui::Popup::is_id_open(&resp.ctx, id));
     egui::Popup::context_menu(resp).frame(theme::menu_frame(&resp.ctx.global_style()))
 }
 
@@ -1303,13 +1432,50 @@ pub fn menu_choice(ui: &mut Ui, label: &str, on: bool) -> bool {
     menu_row(ui, on.then_some(icon::CHECK), label, false, None)
 }
 
+/// A menu row with only its label: no icon, and no arrow in its place.
+pub fn menu_plain(ui: &mut Ui, label: &str) -> bool {
+    menu_row(ui, None, label, false, None)
+}
+
+/// A menu row that opens `contents` beside the menu, on hover or click; an arrow at its
+/// end says so. Looks like [`menu_action`]'s rows, and what it opens like [`menu_popup`].
+pub fn menu_submenu(ui: &mut Ui, glyph: Option<char>, label: &str, contents: impl FnOnce(&mut Ui)) {
+    use egui::containers::menu::{MenuConfig, SubMenu};
+    let (response, _) = menu_row_at(ui, glyph, label, true, None, true);
+    let id = SubMenu::id_from_widget_id(response.id);
+    // The menu's own rows below this one keep the time it opened, so they don't slide in
+    // again with the submenu's.
+    let menu_opened = ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened")));
+    popup_extras(ui.ctx(), id, submenu_open(ui, id));
+    // egui frames a submenu with the window's fill; the menu's frame differs from it only there.
+    let config = MenuConfig::find(ui).style(|s: &mut egui::Style| {
+        egui::containers::menu::menu_style(s);
+        s.visuals.window_fill = theme::menu_fill();
+    });
+    SubMenu::new().config(config).show(ui, &response, contents);
+    if let Some(since) = menu_opened {
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::unique("menu-opened"), since));
+    }
+}
+
+/// Whether the submenu `id` is open: egui keeps that in the menu, not with its popups.
+fn submenu_open(ui: &Ui, id: egui::Id) -> bool {
+    egui::containers::menu::MenuState::from_ui(ui, |state, _| state.open_item == Some(id))
+}
+
 /// A menu row; without a glyph, an arrow in its place when `arrow`, else nothing.
 fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>) -> bool {
+    menu_row_at(ui, glyph, label, arrow, unlike, false).1
+}
+
+/// [`menu_row`], with whether it was picked; one that `opens` a submenu stays lit while
+/// that's open, has a chevron at its end, and isn't picked itself.
+fn menu_row_at(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: Option<&Track>, opens: bool) -> (Response, bool) {
     let m = crate::preset::active().app.menu_look;
     let text = ui.painter().layout_no_wrap(label.to_owned(), theme::regular(14.0), theme::text());
     // The label after its icon (or before it, on the right), with room at the end, and as
     // far as the slides below move it: what the menu must be wide enough for.
-    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
+    let need = text.size().x + if m.icon_right { 52.0 } else { 56.0 } + if opens { 22.0 } else { 0.0 } + m.item_slide.max(0.0) + m.row_slide.max(0.0);
     let (id, pass) = (widest_id(ui), ui.ctx().cumulative_pass_nr());
     ui.ctx().data_mut(|d| {
         let widest = d.get_temp_mut_or_default::<(u64, f32)>(id);
@@ -1317,13 +1483,14 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
     });
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width().max(need), m.row_px.max(26.0)), Sense::click());
     let response = named(response, label).on_hover_cursor(egui::CursorIcon::PointingHand);
-    if response.hovered() {
+    let lit = response.hovered() || (opens && submenu_open(ui, egui::containers::menu::SubMenu::id_from_widget_id(response.id)));
+    if lit {
         ui.painter().rect_filled(rect, theme::menu_row_radius(), theme::glass(m.hover));
     }
     if m.separator > 0.0 {
         ui.painter().hline(rect.x_range(), rect.bottom() + ui.spacing().item_spacing.y / 2.0, egui::Stroke::new(1.0, theme::glass(m.separator)));
     }
-    let color = if response.hovered() { theme::text() } else { theme::text_dim() };
+    let color = if lit { theme::text() } else { theme::text_dim() };
     // Rows slide in as the menu opens.
     let slide = if m.item_slide > 0.0 && !theme::anim_off() {
         let since = ui.ctx().input(|i| i.time) - ui.ctx().data(|d| d.get_temp::<f64>(egui::Id::unique("menu-opened"))).unwrap_or(0.0);
@@ -1341,13 +1508,17 @@ fn menu_row(ui: &mut Ui, glyph: Option<char>, label: &str, arrow: bool, unlike: 
         }
     } else if let Some(glyph) = glyph {
         icon_at(ui, pos2(icon_x, rect.center().y), glyph, 16.0, color);
-    } else if arrow {
+    } else if arrow && !(opens && m.icon_right) {
         ui.painter().text(pos2(icon_x, rect.center().y), Align2::CENTER_CENTER, "↗", theme::semibold(17.0), color);
     }
     ui.painter().galley(pos2(text_x, rect.center().y - text.size().y / 2.0), text, theme::text());
+    if opens {
+        icon_at(ui, pos2(rect.right() - 18.0, rect.center().y), icon::CHEVRON_RIGHT, 14.0, color);
+        return (response, false);
+    }
     let activate = gesture.map_or_else(|| response.clicked(), |gesture| gesture.activate);
     if activate { ui.close(); }
-    activate
+    (response, activate)
 }
 
 /// Where `Remove from playlist` in a song menu takes the song out from.
@@ -1759,6 +1930,10 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
+    track_row_with_artist_links(ui, t, o, None, acts)
+}
+
+pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -1875,7 +2050,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         (true, false, true) => (avail * 0.78, Some(x + avail * 0.82), None),
         _ => (avail, None, None),
     };
-    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&crate::backend::compact(n))));
+    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // On light pages the accent is deepened against the page, not the playing row's darker
     // fill: a pale one fell to 2:1 there.
     let title_col = if dimmed {
@@ -1909,7 +2084,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, theme::regular(13.0), dim, title_w - mark_w, acts);
+        artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
@@ -2269,6 +2444,16 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     (left, right || (more && left))
 }
 
+fn shelf_reveal_id(id: &str) -> egui::Id {
+    egui::Id::unique(("hscroll", id)).with("reveal")
+}
+
+/// Has the [`h_scroll`] of this `id` glide to its item `index` when it's next laid out:
+/// items added at its far end are out of sight until then.
+pub fn shelf_reveal(ctx: &egui::Context, id: &str, index: usize) {
+    ctx.data_mut(|d| d.insert_temp(shelf_reveal_id(id), index));
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
@@ -2301,9 +2486,17 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // page on from where it is now, not from where a flick would have stopped.
     let mut target: Option<f32> = ui.ctx().data(|d| d.get_temp(target_id));
     let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut go = None;
     if nudge != 0 {
         let t = shelf_page_target(&starts, step, target.unwrap_or(current), nudge);
         reached_end = nudge > 0 && count > visible && (t - last_start as f32 * step).abs() < 0.5;
+        go = Some(t);
+    }
+    // An item asked into view leads the shelf, or is on its last page.
+    if let Some(index) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id))) {
+        go = Some(index.min(last_start) as f32 * step);
+    }
+    if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
         ui.ctx().animate_value_with_time(anim_id, current, 0.0);
         (target, coast) = (Some(t), None);
@@ -2566,6 +2759,20 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+    }
+}
+
+#[cfg(test)]
+mod artist_link_tests {
+    use crate::model::Link;
+
+    #[test]
+    fn an_unlinked_namesake_of_a_linked_credit_is_not_looked_up() {
+        let link = |name: &str, id: Option<&str>| Link { name: name.into(), id: id.map(Into::into) };
+        let row = [link("Nova", Some("UCnova")), link("Ash", None), link(" nova ", None)];
+        assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
+        assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
+        assert!(!super::has_namesake(&[link("Nova", None)], 0));
     }
 }
 
@@ -3161,5 +3368,127 @@ mod menu_width_tests {
         for (_, rows, _) in open_menu(&["Play next", "Add to queue"]) {
             assert_eq!(rows, 190.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod credit_tests {
+    use super::*;
+
+    fn link(name: &str, id: Option<&str>) -> Link {
+        Link { name: name.into(), id: id.map(Into::into) }
+    }
+
+    /// The row as shown, and where each credit's name sits in it.
+    fn spans(text: &str, links: &[Link]) -> (String, Vec<Option<std::ops::Range<usize>>>) {
+        (crate::bidi::visual(text).into_owned(), credit_spans(text, text.len(), crate::bidi::rtl_base(text), links))
+    }
+
+    #[test]
+    fn a_credit_cut_short_gets_no_span() {
+        // Cut to "דנה, Bob…": that Bob is the start of Bobby, not the Bob credit.
+        let text = "דנה, Bobby & Bob";
+        let kept = "דנה, Bob".len();
+        let shown = crate::bidi::visual("דנה, Bob…").into_owned();
+        let s = credit_spans(text, kept, true, &[link("דנה", None), link("Bobby", None), link("Bob", Some("UC1"))]);
+        let dana = s[0].clone().expect("the name that shows keeps its span");
+        assert_eq!(&shown[dana], "דנה");
+        assert_eq!(s[1], None, "Bobby is cut short");
+        assert_eq!(s[2], None, "Bob isn't shown at all");
+    }
+
+    #[test]
+    fn namesakes_in_right_to_left_credits_each_get_their_own_place() {
+        // Linked first, then an unlinked namesake: shown right to left, the linked one is
+        // on the right.
+        let text = "דנה ודנה";
+        let links = [link("דנה", Some("UC1")), link("דנה", None)];
+        let (shown, s) = spans(text, &links);
+        assert_eq!(shown, "ודנה דנה");
+        let right = shown.rfind("דנה").unwrap();
+        assert_eq!(s[0], Some(right..right + "דנה".len()), "linked credit must be the right-hand one");
+        let unlinked = s[1].clone().unwrap();
+        assert_eq!(&shown[unlinked.clone()], "דנה");
+        assert!(unlinked.end <= right, "unlinked credit must not overlap the linked one: {unlinked:?}");
+
+        // The other way round, the linked one is the left-hand namesake.
+        let links = [link("דנה", None), link("דנה", Some("UC1"))];
+        let (_, s) = spans(text, &links);
+        assert_eq!(s[0], Some(right..right + "דנה".len()));
+        assert!(s[1].clone().unwrap().end <= right);
+    }
+
+    #[test]
+    fn identical_right_to_left_names_never_share_a_span() {
+        let text = "נועה, נועה";
+        for links in [[link("נועה", Some("UC1")), link("נועה", None)], [link("נועה", None), link("נועה", Some("UC1"))]] {
+            let (shown, s) = spans(text, &links);
+            let (a, b) = (s[0].clone().unwrap(), s[1].clone().unwrap());
+            assert_eq!((&shown[a.clone()], &shown[b.clone()]), ("נועה", "נועה"));
+            assert!(a.start >= b.end, "first credit reads first, on the right: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn latin_namesakes_in_a_right_to_left_row_keep_their_order() {
+        // The Latin names stay left to right among themselves: the first Bob is on the left.
+        let text = "דנה, Bob & Bob";
+        let (shown, s) = spans(text, &[link("דנה", None), link("Bob", Some("UC1")), link("Bob", None)]);
+        assert_eq!(shown, "Bob & Bob ,דנה");
+        assert_eq!(s, vec![Some(11..17), Some(0..3), Some(6..9)]);
+        let (_, s) = spans(text, &[link("דנה", None), link("Bob", None), link("Bob", Some("UC1"))]);
+        assert_eq!(s, vec![Some(11..17), Some(0..3), Some(6..9)]);
+
+        // Started in Latin, the row reads left to right: the first Bob on the left.
+        let text = "Bob, דנה, Bob";
+        let (shown, s) = spans(text, &[link("Bob", Some("UC1")), link("דנה", None), link("Bob", None)]);
+        assert_eq!(shown, text);
+        assert_eq!(s, vec![Some(0..3), Some(5..11), Some(13..16)]);
+    }
+
+    #[test]
+    fn left_to_right_credits_come_in_order() {
+        let (_, s) = spans("Bobby & Bob", &[link("Bobby", None), link("Bob", Some("UC1"))]);
+        assert_eq!(s, vec![Some(0..5), Some(8..11)]);
+        let (_, s) = spans("Bob & Bob", &[link("Bob", Some("UC1")), link("Bob", None)]);
+        assert_eq!(s, vec![Some(0..3), Some(6..9)]);
+    }
+}
+
+#[cfg(test)]
+mod wiki_credit_tests {
+    use super::split_credit;
+
+    #[test]
+    fn wikipedia_credit_comes_off_the_end_in_pieces() {
+        let d = "A singer.\nBorn in 1977.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Shakira) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/legalcode)\n";
+        let (body, parts) = split_credit(d);
+        assert_eq!(body, "A singer.\nBorn in 1977.");
+        assert_eq!(
+            parts,
+            vec![
+                ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Shakira")),
+                ("under Creative Commons Attribution CC-BY-SA 3.0", Some("http://creativecommons.org/licenses/by-sa/3.0/legalcode")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_address_with_brackets_stays_whole() {
+        let (body, parts) = split_credit("Bio\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Prince_(musician)) under CC (http://c.org/x).");
+        assert_eq!(body, "Bio");
+        assert_eq!(parts[0], ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Prince_(musician)")));
+        assert_eq!(parts[2], (".", None));
+    }
+
+    #[test]
+    fn text_without_a_credit_is_left_alone() {
+        assert_eq!(split_credit("Shaggy aka Mr. Boombastic O.D."), ("Shaggy aka Mr. Boombastic O.D.", Vec::new()));
+        // A link to Wikipedia in someone's own words isn't the credit line.
+        let own = "Read more at wikipedia.org/wiki/Me";
+        assert_eq!(split_credit(own), (own, Vec::new()));
+        // Nor is a line cut off before its address closed.
+        let cut = "Bio\nFrom Wikipedia (https://en.wikipedia.org/wiki/Sh";
+        assert_eq!(split_credit(cut), (cut, Vec::new()));
     }
 }

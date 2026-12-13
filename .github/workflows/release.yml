@@ -62,6 +62,16 @@ jobs:
 
   # One job per architecture, side by side: each build takes most of the job.
   # ARM64 is cross-compiled on the x64 runner, whose Visual Studio has the ARM64 tools.
+  #
+  # Code signing: tagged releases are signed through SignPath (free for open source,
+  # certificate by SignPath Foundation; see CODE_SIGNING.md). The app exe is signed
+  # right after the build, so the installer and the portable zip both carry the signed
+  # one, then the setup exe is signed too. Each file is uploaded as an artifact, sent to
+  # SignPath, and the signed copy replaces it. Nightlies are never signed: every
+  # release-signing request has to be approved by hand in SignPath. Signing needs the
+  # secret SIGNPATH_API_TOKEN and the variables SIGNPATH_ORGANIZATION_ID and (optionally)
+  # SIGNPATH_PROJECT_SLUG, and the artifact configurations in .signpath/. Without the
+  # SIGNPATH_ORGANIZATION_ID variable, nothing is signed and the build is as it was.
   windows:
     needs: prepare
     if: needs.prepare.outputs.skip != 'true'
@@ -85,6 +95,8 @@ jobs:
       YTM_VERSION: ${{ needs.prepare.outputs.version }}
       YTM_LASTFM_API_KEY: ${{ secrets.LASTFM_API_KEY }}
       YTM_LASTFM_API_SECRET: ${{ secrets.LASTFM_API_SECRET }}
+      # Whether to sign: a tagged release, not a nightly, with SignPath set up.
+      SIGN: ${{ needs.prepare.outputs.nightly == '' && github.ref_type == 'tag' && vars.SIGNPATH_ORGANIZATION_ID != '' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -112,6 +124,46 @@ jobs:
       - name: Build
         run: cargo build --release --locked ${{ matrix.target && format('--target {0}', matrix.target) }}
 
+      # Sign the app exe before the installer and the portable zip are built from it.
+      # SignPath hands back a zip with the signed ytm-rs.exe in it (see
+      # .signpath/artifact-configurations/exe.xml); it goes over the unsigned one.
+      - name: Upload the unsigned exe
+        id: unsigned-exe
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned-exe-${{ matrix.name }}
+          path: ${{ matrix.bin }}\ytm-rs.exe
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - name: Sign the exe with SignPath
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ytm-rs' }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: exe
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          # Release signing is approved by hand in SignPath, so give it time.
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ runner.temp }}\signed-exe
+
+      - name: Use the signed exe
+        if: env.SIGN == 'true'
+        run: |
+          $dir = "${{ runner.temp }}\signed-exe"
+          $zip = Get-ChildItem $dir -Filter *.zip -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($zip) { Expand-Archive $zip.FullName -DestinationPath $dir -Force }
+          $exe = Get-ChildItem $dir -Recurse -Filter ytm-rs.exe | Select-Object -First 1
+          if (-not $exe) { throw "no signed ytm-rs.exe in $dir" }
+          Copy-Item $exe.FullName "${{ matrix.bin }}\ytm-rs.exe" -Force
+          Get-AuthenticodeSignature "${{ matrix.bin }}\ytm-rs.exe" | Format-List Status, StatusMessage
+
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
@@ -119,6 +171,46 @@ jobs:
         run: |
           & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" /Q ${{ matrix.iscc }} "/DAppVersion=$env:VERSION" installer\ytm-rs.iss
           if ($LASTEXITCODE) { exit 1 }
+
+      # Sign the setup exe the same way, with its own artifact configuration
+      # (.signpath/artifact-configurations/installer.xml), and put it back where the
+      # upload below looks for it.
+      - name: Upload the unsigned installer
+        id: unsigned-installer
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v5
+        with:
+          name: unsigned-installer-${{ matrix.name }}
+          path: installer\Output\ytm-rs-setup-${{ env.VERSION }}${{ matrix.suffix }}.exe
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
+      - name: Sign the installer with SignPath
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG || 'ytm-rs' }}
+          signing-policy-slug: release-signing
+          artifact-configuration-slug: installer
+          github-artifact-id: ${{ steps.unsigned-installer.outputs.artifact-id }}
+          wait-for-completion: true
+          wait-for-completion-timeout-in-seconds: 7200
+          output-artifact-directory: ${{ runner.temp }}\signed-installer
+
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        run: |
+          $dir = "${{ runner.temp }}\signed-installer"
+          $name = "ytm-rs-setup-$env:VERSION${{ matrix.suffix }}.exe"
+          $zip = Get-ChildItem $dir -Filter *.zip -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($zip) { Expand-Archive $zip.FullName -DestinationPath $dir -Force }
+          $exe = Get-ChildItem $dir -Recurse -Filter $name | Select-Object -First 1
+          if (-not $exe) { throw "no signed $name in $dir" }
+          Copy-Item $exe.FullName "installer\Output\$name" -Force
+          Get-AuthenticodeSignature "installer\Output\$name" | Format-List Status, StatusMessage
 
       # The portable zip: the exe, the marker that makes it portable, README and LICENSE.
       - name: Build portable zip
@@ -357,6 +449,8 @@ jobs:
         with:
           path: files
           merge-multiple: true
+          # Only the release artifacts, not the unsigned-* ones uploaded for SignPath.
+          pattern: "{windows-*,linux,arch,macos-*}"
 
       - name: Attach to release
         env:
@@ -387,6 +481,8 @@ jobs:
         with:
           path: files
           merge-multiple: true
+          # Only the release artifacts, not the unsigned-* ones uploaded for SignPath.
+          pattern: "{windows-*,linux,arch,macos-*}"
 
       # A draft until every file is attached, so the updater never sees it without them.
       # The notes: the commits since the last release or nightly that changed the app

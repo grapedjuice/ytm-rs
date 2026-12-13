@@ -97,6 +97,34 @@ pub struct RoomState {
     /// Position in ms at `ts`.
     pub pos: u64,
     pub playing: bool,
+    /// Set by the host. Missing (older hosts): the old fixed cap.
+    #[serde(default)]
+    pub guest_waiting: GuestCap,
+}
+
+/// Songs one guest may have waiting in the queue at once. Sent as a number, or `null`
+/// for no limit. Defaults to 5, the cap before hosts could pick one (#775).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct GuestCap(Option<u32>);
+
+impl GuestCap {
+    pub const UNLIMITED: Self = Self(None);
+
+    pub const fn songs(n: u32) -> Self {
+        Self(Some(n))
+    }
+
+    /// The cap, or `None` when there's no limit.
+    pub fn limit(self) -> Option<u32> {
+        self.0
+    }
+}
+
+impl Default for GuestCap {
+    fn default() -> Self {
+        Self::songs(5)
+    }
 }
 
 /// Where playback is, without the queue (the host's periodic heartbeat).
@@ -609,5 +637,17 @@ mod tests {
         assert!(matches!(m, In::Req { cmd: Cmd::Seek { pos: 3000 }, .. }));
         let m: In = serde_json::from_str(r#"{"t":"welcome","you":"a","host":"a","control":false,"members":[{"id":"a","name":"Sam"}],"state":null,"tick":null,"now":1}"#).unwrap();
         assert!(matches!(m, In::Welcome { .. }));
+    }
+
+    #[test]
+    fn a_states_cap_survives_the_relays_stamp() {
+        let cap = |extra: &str| {
+            let m: In = serde_json::from_str(&format!(r#"{{"t":"state","queue":[],"index":0,"by":{{}},"vid":"","pos":0,"playing":false,"ts":5{extra}}}"#)).unwrap();
+            let Some(In::State(s)) = m.checked() else { panic!("not a state") };
+            s.v.guest_waiting
+        };
+        assert_eq!(cap(""), GuestCap::songs(5));
+        assert_eq!(cap(r#","guest_waiting":null"#), GuestCap::UNLIMITED);
+        assert_eq!(cap(r#","guest_waiting":20"#), GuestCap::songs(20));
     }
 }

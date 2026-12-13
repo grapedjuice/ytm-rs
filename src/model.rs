@@ -24,6 +24,34 @@ impl Thumb {
             Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0))
         }
     }
+
+    /// UV rect that shows a centred 16:9 crop for an image of `width × height` pixels,
+    /// trimming 4:3 letterboxing and cropping square or wider images without stretching.
+    pub fn wide_uv_for(width: u32, height: u32) -> egui::Rect {
+        use egui::{pos2, Rect};
+        const TARGET: f32 = 16.0 / 9.0;
+        let ratio = if height > 0 { width as f32 / height as f32 } else { TARGET };
+        if ratio > 1.6 {
+            if ratio > TARGET {
+                let w = TARGET / ratio;
+                Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
+            } else {
+                let h = ratio / TARGET;
+                Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+            }
+        } else if ratio > 1.2 {
+            // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
+            Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875))
+        } else {
+            let h = ratio / TARGET;
+            Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
+        }
+    }
+
+    /// [`Thumb::wide_uv_for`] using this thumbnail's listed pixel dimensions.
+    pub fn wide_uv(&self) -> egui::Rect {
+        Self::wide_uv_for(self.width, self.height)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -117,13 +145,18 @@ pub fn ytimg_max(url: &str) -> Option<String> {
 /// Ask Google's image CDN for a specific size (`=w226-h226…` / `=s120` suffixes), so
 /// thumbnails are sharp at the size drawn without downloading huge originals.
 pub fn sized(url: &str, px: u32) -> String {
+    sized_for(url, px, false)
+}
+
+/// [`sized`], omitting `-p` square cropping when `wide` so landscape images on Google's
+/// host keep their aspect ratio instead of being returned cropped square.
+pub fn sized_for(url: &str, px: u32, wide: bool) -> String {
     if (url.contains("googleusercontent.com") || url.contains("ggpht.com"))
         && let Some(i) = url.rfind('=')
     {
         // A square one that asked to be cropped to fill (`-p`, `-c`; artist photos are
-        // often portrait) keeps that, or it comes back its own shape and is drawn
-        // stretched into the square.
-        let crop = square_crop(&url[i + 1..]);
+        // often portrait) keeps that unless a widescreen card wants the original frame.
+        let crop = !wide && square_crop(&url[i + 1..]);
         return format!("{}=w{px}-h{px}{}-l90-rj", &url[..i], if crop { "-p" } else { "" });
     }
     url.to_owned()
@@ -141,7 +174,30 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::{pick_thumb, sized, ytimg_max, Thumb};
+    use super::{Thumb, pick_thumb, sized, sized_for, ytimg_max};
+
+    #[test]
+    fn wide_uv_crops_without_stretching_and_strips_letterboxing() {
+        let hd = Thumb::wide_uv_for(1280, 720);
+        assert!((hd.width() - 1.0).abs() < 1e-4 && (hd.height() - 1.0).abs() < 1e-4);
+
+        // 4:3 YouTube thumbnail (480x360) trims top/bottom 12.5% bars to 16:9.
+        let hq = Thumb::wide_uv_for(480, 360);
+        assert!((hq.width() - 1.0).abs() < 1e-4);
+        assert!((hq.min.y - 0.125).abs() < 1e-4 && (hq.max.y - 0.875).abs() < 1e-4);
+
+        // Square cover crops vertically to 9/16.
+        let sq = Thumb::wide_uv_for(544, 544);
+        assert!((sq.width() - 1.0).abs() < 1e-4);
+        assert!((sq.height() - 9.0 / 16.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn wide_requests_omit_square_crop_on_google_hosts() {
+        let base = "https://yt3.ggpht.com/abc";
+        assert_eq!(sized_for(&format!("{base}=w120-h120-p-l90-rj"), 360, true), format!("{base}=w360-h360-l90-rj"));
+        assert_eq!(sized_for(&format!("{base}=s88-c-k-c0x00ffffff-no-rj"), 360, true), format!("{base}=w360-h360-l90-rj"));
+    }
 
     #[test]
     fn pick_thumb_uses_the_square_crop_size() {

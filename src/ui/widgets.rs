@@ -2464,6 +2464,12 @@ pub fn shelf_reveal(ctx: &egui::Context, id: &str, index: usize) {
     ctx.data_mut(|d| d.insert_temp(shelf_reveal_id(id), index));
 }
 
+/// How many whole items `item_width` wide, `gap` apart, a shelf `full` wide shows at once.
+pub fn shelf_visible(full: f32, item_width: f32, gap: f32) -> usize {
+    // The nudge keeps a grid sized to fit exactly (Quick picks) from losing a column to rounding.
+    ((full + gap) / (item_width + gap) + 1e-3).floor().max(1.0) as usize
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
@@ -2481,8 +2487,7 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     });
     let step = item_width + gap;
     let full = ui.available_width();
-    // The nudge keeps a grid sized to fit exactly (Quick picks) from losing a column to rounding.
-    let visible = ((full + gap) / step + 1e-3).floor().max(1.0) as usize;
+    let visible = shelf_visible(full, item_width, gap);
     // Only whole cards or columns show: one cut off at the edge looks broken, not like a
     // hint that there's more (the arrows say that).
     let viewport = (visible as f32 * step - gap).min(full);

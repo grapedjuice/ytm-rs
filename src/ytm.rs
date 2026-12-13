@@ -15,6 +15,9 @@ pub struct HomePage {
     pub chips: Vec<Chip>,
     pub shelves: Vec<Shelf>,
     pub continuation: Option<String>,
+    /// Parsed with music videos kept in (Show music videos on Home), so one asked for
+    /// before the switch changed is told apart.
+    pub videos: bool,
 }
 
 pub async fn home(api: &Api, params: Option<&str>, auth: bool) -> anyhow::Result<HomePage> {
@@ -75,7 +78,7 @@ fn parse_home_with(v: &Value, include_videos: bool) -> HomePage {
             Some(Chip { title: text(&c["text"])?, params: ep["browseEndpoint"]["params"].as_str().map(str::to_owned), selected })
         })
         .collect();
-    HomePage { chips, shelves: shelves(&sec["contents"], include_videos), continuation: continuation(sec) }
+    HomePage { chips, shelves: shelves(&sec["contents"], include_videos), continuation: continuation(sec), videos: include_videos }
 }
 
 /// Home's Podcasts chip: by its title in English, and in any language by what it selects.
@@ -89,7 +92,8 @@ fn podcasts_chip(c: &Value) -> bool {
 pub async fn home_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<HomePage> {
     let v = api.call("browse", json!({ "continuation": token }), auth).await?;
     let sec = &v["continuationContents"]["sectionListContinuation"];
-    Ok(HomePage { chips: vec![], shelves: shelves(&sec["contents"], home_videos()), continuation: continuation(sec) })
+    let videos = home_videos();
+    Ok(HomePage { chips: vec![], shelves: shelves(&sec["contents"], videos), continuation: continuation(sec), videos })
 }
 
 // --------------------------------------------------------------- moods & genres
@@ -5708,11 +5712,13 @@ mod podcast_tests {
         });
 
         let hidden = super::parse_home_with(&home, false);
+        assert!(!hidden.videos);
         assert_eq!(hidden.shelves.len(), 1);
         assert_eq!(hidden.shelves[0].title, "Listen again");
         assert!(matches!(&hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
 
         let shown = super::parse_home_with(&home, true);
+        assert!(shown.videos);
         assert_eq!(shown.shelves.len(), 2);
         assert!(matches!(&shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
         assert_eq!(shown.shelves[1].title, "Music videos for you");

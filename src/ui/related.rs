@@ -7,7 +7,7 @@ use egui::{RichText, Ui};
 
 use super::pages::{Rows, browse_label};
 use super::widgets;
-use super::{Action, App};
+use super::App;
 use crate::backend::Req;
 use crate::model::{Card, Shelf, ShelfKind, Target, Track};
 use crate::theme;
@@ -129,7 +129,7 @@ pub fn panel(app: &mut App, ui: &mut Ui, now: f64) {
                 ui.add_space(12.0);
             });
             if let Some(t) = picked {
-                app.actions.push(Action::Open(Target::Song(t)));
+                app.actions.push(rows.open_song(t));
             }
         }
     }

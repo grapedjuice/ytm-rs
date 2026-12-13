@@ -121,6 +121,12 @@ impl Rows {
         }
     }
 
+    /// What a click on a song grid's row (Home, Explore, Related) does: starts its radio,
+    /// or picks its song while a transfer match is being chosen, as a list's row does.
+    pub(super) fn open_song(&self, t: Track) -> Action {
+        if self.transfer_pick { Action::TransferPick(t) } else { Action::Open(Target::Song(t)) }
+    }
+
     /// Rows a click doesn't play from as a list (the queue, Related): the song playing keeps its bars.
     pub(super) fn without_replay(mut self) -> Self {
         self.replays = false;
@@ -301,7 +307,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
         }
     });
     if let Some(i) = picked {
-        acts.push(Action::Open(Target::Song(Track::clone(tracks[i]))));
+        acts.push(rows_ctx.open_song(Track::clone(tracks[i])));
     }
     reached_end
 }
@@ -5712,5 +5718,17 @@ mod transfer_pick_tests {
         }
         assert!(matches!(rows(false).play(Action::Play(list.clone(), 1)), Action::Play(_, 1)));
         assert!(matches!(rows(true).play(Action::Play(vec![], 0)), Action::Play(..)));
+        // Not a row: an album's Play, Shuffle and a radio still play.
+        assert!(matches!(rows(true).play(Action::PlayCollection(Target::Album("MPRE1".into()), false)), Action::PlayCollection(..)));
+        assert!(matches!(rows(true).play(Action::Shuffle(list.clone())), Action::Shuffle(_)));
+        assert!(matches!(rows(true).play(Action::Radio(track("a"))), Action::Radio(_)));
+    }
+
+    /// A Home or Explore song grid's row picks too, and otherwise starts the song's radio.
+    #[test]
+    fn a_song_grid_row_picks_a_transfer_match() {
+        let t = Track { id: "c".into(), ..Track::default() };
+        assert!(matches!(rows(true).open_song(t.clone()), Action::TransferPick(p) if p.id == "c"));
+        assert!(matches!(rows(false).open_song(t), Action::Open(Target::Song(p)) if p.id == "c"));
     }
 }

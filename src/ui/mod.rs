@@ -2428,6 +2428,7 @@ impl eframe::App for App {
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         self.trim_hidden(ctx);
+        comments::sweep_gifs();
         self.ask_lyrics(ctx);
         self.sync_spectrum();
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.

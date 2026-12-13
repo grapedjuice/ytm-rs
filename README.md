@@ -25,7 +25,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/readme/v2/hero.jpg" alt="ytm-rs playing Espresso by Sabrina Carpenter with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
+  <img src="docs/readme/v3/hero.jpg" alt="ytm-rs playing the cure by Olivia Rodrigo with synced lyrics in the Apple Music theme, in front of the Home page, with the mini player floating over both" width="100%">
 </p>
 
 ## Why ytm-rs
@@ -98,11 +98,11 @@ Most YouTube Music desktop apps are the website running in a hidden browser. ytm
 ## Screenshots
 
 <p align="center">
-  <img src="docs/readme/v2/themes-grid.jpg" alt="Six of the 30 themes in Now playing: ytm-rs, Apple Music, Material 3, Spicy, Spinning Record and reCover, each with synced lyrics" width="100%">
+  <img src="docs/readme/v3/themes-grid.jpg" alt="Nine of the 30 themes in Now playing: ytm-rs, Apple Music, Material 3, Spicy, Spinning Record, reCover, Apple Music Refine, Burn and Expressive, each with synced lyrics" width="100%">
 </p>
 
 <p align="center">
-  <img src="docs/readme/v2/features.jpg" alt="Light mode on the Home page, Listen together, the 10-band equalizer, the mini player, and the Last.fm and Discord connections in Settings" width="100%">
+  <img src="docs/readme/v3/features.jpg" alt="Light mode on the Home page, Listen together, comments, the Up next queue, the song menu with the sleep timer, the 10-band equalizer, the mini player, and the Discord Rich Presence preview" width="100%">
 </p>
 
 ## Installation

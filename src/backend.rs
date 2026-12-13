@@ -300,6 +300,8 @@ pub enum LinkTo {
 
 pub struct Explore {
     pub new_albums: Vec<Card>,
+    /// Every new album and single, as YouTube Music's own page lists them: Show all's.
+    pub new_all: Vec<Card>,
     pub charts: Vec<Card>,
     pub top: Vec<Track>,
     /// Moods & genres: the categories it opens.
@@ -2307,8 +2309,10 @@ impl Backend {
         let api = &*self.api;
         let (charts, new, moods) = tokio::join!(ytm::charts(api), ytm::new_albums(api, me), ytm::moods(api, me));
         let charts = charts?;
+        let new = distinct_releases(new.unwrap_or_default());
         Ok(Resp::Explore(Explore {
-            new_albums: popular_new_albums(&new.unwrap_or_default(), &charts.artists, preferred_artists),
+            new_albums: popular_new_albums(&new, &charts.artists, preferred_artists),
+            new_all: new,
             charts: charts.playlists,
             top: charts.top,
             moods: moods.unwrap_or_default(),
@@ -3985,6 +3989,18 @@ fn not_available(e: &anyhow::Error) -> bool {
     e.downcast_ref::<innertube::Refused>().is_some_and(|r| matches!(r.status.as_str(), "ERROR" | "UNPLAYABLE"))
 }
 
+/// The release feed without its repeats, in its own order.
+fn distinct_releases(albums: Vec<Card>) -> Vec<Card> {
+    let mut seen = std::collections::HashSet::new();
+    albums
+        .into_iter()
+        .filter(|album| seen.insert(match &album.target {
+            Target::Album(id) => id.clone(),
+            _ => album.title.clone(),
+        }))
+        .collect()
+}
+
 /// Keep the signed-in release feed's order, using US charts and the user's home artists.
 fn popular_new_albums(albums: &[Card], ranked_artists: &[String], preferred_artists: &[String]) -> Vec<Card> {
     let chart_ids: std::collections::HashSet<&str> = ranked_artists.iter().chain(preferred_artists).map(String::as_str).collect();
@@ -4433,6 +4449,13 @@ mod explore_tests {
             links: artist_id.map(|id| model::Link { name: "Artist".into(), id: Some(id.into()) }).into_iter().collect(),
             album: None,
         }
+    }
+
+    #[test]
+    fn show_all_lists_every_new_release_once_in_the_feeds_order() {
+        let album = |title: &str, id: &str| card(title, Target::Album(id.into()), None, "");
+        let found = distinct_releases(vec![album("One", "a"), album("Two", "b"), album("One again", "a"), album("Three", "c")]);
+        assert_eq!(found.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["One", "Two", "Three"]);
     }
 
     #[test]

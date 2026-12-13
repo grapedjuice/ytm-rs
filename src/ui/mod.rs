@@ -84,6 +84,8 @@ pub use queue::Repeat;
 pub enum Page {
     Home,
     Explore,
+    /// Explore's Show all for new releases: every new album and single.
+    NewReleases,
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Library(LibTab),
@@ -1620,6 +1622,7 @@ impl App {
         match std::env::var("YTM_PAGE").as_deref() {
             Ok("home") => app.go(Page::Home),
             Ok("explore") => app.go(Page::Explore),
+            Ok("new-releases") => app.go(Page::NewReleases),
             Ok("library") => app.go(Page::Library(LibTab::Playlists)),
             Ok("artists") => app.go(Page::Library(LibTab::Artists)),
             Ok("uploads") => app.go(Page::Library(LibTab::Uploads)),
@@ -1833,6 +1836,8 @@ impl App {
                 Some(Req::Home(None))
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            // Explore's own list: asked for only when opened without it (a restart, a link).
+            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
@@ -1866,7 +1871,7 @@ impl App {
         // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
-            Page::Explore => self.explore.is_some(),
+            Page::Explore | Page::NewReleases => self.explore.is_some(),
             Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),

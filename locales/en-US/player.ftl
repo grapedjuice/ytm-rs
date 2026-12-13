@@ -32,6 +32,7 @@ player-lyrics-copied = Lyrics copied
 player-sync-syllable = Syllable synced
 player-sync-word = Word synced
 player-sync-line = Line synced
+player-sync-mixed = Mixed timing
 player-sync-none = Not synced
 player-lyrics-source = Lyrics source
 player-only-lyrics-source = Lyrics source · only one found

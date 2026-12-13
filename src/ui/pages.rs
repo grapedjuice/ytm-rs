@@ -3422,6 +3422,7 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
                 crate::lyrics::SyncKind::Syllable => "syllable",
                 crate::lyrics::SyncKind::Word => "word",
                 crate::lyrics::SyncKind::Line => "line",
+                crate::lyrics::SyncKind::Mixed => "mixed",
                 crate::lyrics::SyncKind::Unsynced => "plain",
             };
             row.label(egui::RichText::new(p.name()).font(theme::semibold(13.5)).color(if on { theme::text() } else { theme::text_dim() }));

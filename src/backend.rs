@@ -104,7 +104,7 @@ pub enum Req {
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `generation` comes
     /// back with the answer, so one about lines the lyrics no longer are is never shown.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, generation: u64 },
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, starts: Vec<i32>, lang: Option<String>, target: String, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -1889,9 +1889,25 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target, generation } => {
+                Req::LyricsExtras { video_id, source, lines, starts, lang, target, generation } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
+                    let fallback = self.translate.extras(&key, &lines, lang.as_deref(), &target).await;
+                    let simpmusic = if source == "simpmusic" {
+                        self.translate.simpmusic(&video_id, &target, &lines, &starts).await
+                    } else {
+                        None
+                    };
+                    let Some(mut extras) = fallback.or_else(|| simpmusic.clone()) else { return Ok(None) };
+                    if let Some(simpmusic) = simpmusic {
+                        for (index, translation) in simpmusic.trans.into_iter().enumerate() {
+                            if let Some(translation) = translation.filter(|text| !text.trim().is_empty())
+                                && extras.trans.len() == lines.len()
+                                && index < lines.len()
+                            {
+                                extras.trans[index] = Some(translation);
+                            }
+                        }
+                    }
                     Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {

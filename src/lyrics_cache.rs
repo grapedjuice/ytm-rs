@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::lyrics::LyricsSet;
 
 /// Bumped when what an entry holds changes, so old entries read as misses.
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
 /// Custom lyrics are the user's own data, not a disposable cache: they get their own
 /// version, so bumping the cache's never touches them.
 const CUSTOM_VERSION: u32 = 1;
@@ -30,6 +30,7 @@ struct Entry {
     saved: u64,
     video_id: String,
     netease: bool,
+    simpmusic: bool,
     /// No sources: Better Lyrics answered and nobody had lyrics.
     set: LyricsSet,
 }
@@ -75,8 +76,8 @@ impl DiskCache {
         !video_id.is_empty() && video_id.len() <= 32 && video_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
     }
 
-    fn file(&self, video_id: &str, netease: bool) -> Option<PathBuf> {
-        Self::safe_video_id(video_id).then(|| self.dir.join(format!("{video_id}-{}.json.gz", u8::from(netease))))
+    fn file(&self, video_id: &str, netease: bool, simpmusic: bool) -> Option<PathBuf> {
+        Self::safe_video_id(video_id).then(|| self.dir.join(format!("{video_id}-{}-{}.json.gz", u8::from(netease), u8::from(simpmusic))))
     }
 
     fn custom_file(&self, video_id: &str) -> Option<PathBuf> {
@@ -129,11 +130,11 @@ impl DiskCache {
 
     /// The kept lyrics (`Some(empty)` for a kept "no lyrics"), unless there are none, they've
     /// expired or the file can't be read. Blocking IO: call from `spawn_blocking`.
-    pub fn load(&self, video_id: &str, netease: bool, now: u64) -> Option<LyricsSet> {
-        let path = self.file(video_id, netease)?;
+    pub fn load(&self, video_id: &str, netease: bool, simpmusic: bool, now: u64) -> Option<LyricsSet> {
+        let path = self.file(video_id, netease, simpmusic)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode::<Entry>(&bytes) {
-            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease => e,
+            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease && e.simpmusic == simpmusic => e,
             // A file of another version or that doesn't read is no use to anyone.
             _ => {
                 log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
@@ -155,9 +156,9 @@ impl DiskCache {
     }
 
     /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
-    pub fn store(&self, video_id: &str, netease: bool, set: &LyricsSet, now: u64) {
-        let Some(path) = self.file(video_id, netease) else { return };
-        let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, set: set.clone() };
+    pub fn store(&self, video_id: &str, netease: bool, simpmusic: bool, set: &LyricsSet, now: u64) {
+        let Some(path) = self.file(video_id, netease, simpmusic) else { return };
+        let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, simpmusic, set: set.clone() };
         let Some(bytes) = encode(&entry) else { return };
         let result = std::fs::create_dir_all(&self.dir).and_then(|_| {
             // Written whole beside it and moved in, so a crash leaves no half an entry.
@@ -270,36 +271,38 @@ mod tests {
     #[test]
     fn stores_then_loads() {
         let c = cache("roundtrip");
-        c.store("abc_DEF-123", false, &set("hello"), 10);
-        assert_eq!(text(&c.load("abc_DEF-123", false, 20).unwrap()), "hello");
+        c.store("abc_DEF-123", false, false, &set("hello"), 10);
+        assert_eq!(text(&c.load("abc_DEF-123", false, false, 20).unwrap()), "hello");
         // Another NetEase setting is another entry.
-        assert!(c.load("abc_DEF-123", true, 20).is_none());
-        assert!(c.load("other", false, 20).is_none());
+        assert!(c.load("abc_DEF-123", true, false, 20).is_none());
+        // SimpMusic's enabled state scopes the same song separately.
+        assert!(c.load("abc_DEF-123", false, true, 20).is_none());
+        assert!(c.load("other", false, false, 20).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
     #[test]
     fn expired_entries_are_misses() {
         let c = cache("expired");
-        c.store("found", false, &set("x"), 0);
-        c.store("none", false, &LyricsSet::default(), 0);
-        assert!(c.load("found", false, FOUND - 1).is_some());
-        assert!(c.load("none", false, NONE - 1).is_some());
-        assert!(c.load("found", false, FOUND).is_none());
-        assert!(c.load("none", false, NONE).is_none());
+        c.store("found", false, false, &set("x"), 0);
+        c.store("none", false, false, &LyricsSet::default(), 0);
+        assert!(c.load("found", false, false, FOUND - 1).is_some());
+        assert!(c.load("none", false, false, NONE - 1).is_some());
+        assert!(c.load("found", false, false, FOUND).is_none());
+        assert!(c.load("none", false, false, NONE).is_none());
         // They were deleted when met.
-        assert!(!c.file("found", false).unwrap().exists());
+        assert!(!c.file("found", false, false).unwrap().exists());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
     #[test]
     fn no_lyrics_is_served_within_its_ttl() {
         let c = cache("negative");
-        c.store("none", false, &LyricsSet::default(), 0);
-        let got = c.load("none", false, NONE - 1).expect("a kept 'no lyrics'");
+        c.store("none", false, false, &LyricsSet::default(), 0);
+        let got = c.load("none", false, false, NONE - 1).expect("a kept 'no lyrics'");
         assert!(got.sources.is_empty());
         // The longer wait is for lyrics that were found, not for these.
-        assert!(c.load("none", false, NONE + 1).is_none());
+        assert!(c.load("none", false, false, NONE + 1).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -307,18 +310,18 @@ mod tests {
     fn corrupt_files_are_ignored() {
         let c = cache("corrupt");
         std::fs::create_dir_all(&c.dir).unwrap();
-        std::fs::write(c.file("bad", false).unwrap(), b"not gzip at all").unwrap();
-        assert!(c.load("bad", false, 0).is_none());
+        std::fs::write(c.file("bad", false, false).unwrap(), b"not gzip at all").unwrap();
+        assert!(c.load("bad", false, false, 0).is_none());
         // Valid gzip around something that isn't an entry.
         let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
         gz.write_all(b"{\"version\":1}").unwrap();
-        std::fs::write(c.file("bad2", false).unwrap(), gz.finish().unwrap()).unwrap();
-        assert!(c.load("bad2", false, 0).is_none());
-        std::fs::write(c.file("empty", false).unwrap(), b"").unwrap();
-        assert!(c.load("empty", false, 0).is_none());
+        std::fs::write(c.file("bad2", false, false).unwrap(), gz.finish().unwrap()).unwrap();
+        assert!(c.load("bad2", false, false, 0).is_none());
+        std::fs::write(c.file("empty", false, false).unwrap(), b"").unwrap();
+        assert!(c.load("empty", false, false, 0).is_none());
         // And it still stores over them.
-        c.store("bad", false, &set("fine"), 0);
-        assert!(c.load("bad", false, 1).is_some());
+        c.store("bad", false, false, &set("fine"), 0);
+        assert!(c.load("bad", false, false, 1).is_some());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -326,9 +329,9 @@ mod tests {
     fn another_version_is_a_miss() {
         let c = cache("version");
         std::fs::create_dir_all(&c.dir).unwrap();
-        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, set: set("x") };
-        std::fs::write(c.file("v", false).unwrap(), encode(&old).unwrap()).unwrap();
-        assert!(c.load("v", false, 1).is_none());
+        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, simpmusic: false, set: set("x") };
+        std::fs::write(c.file("v", false, false).unwrap(), encode(&old).unwrap()).unwrap();
+        assert!(c.load("v", false, false, 1).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 
@@ -344,10 +347,10 @@ mod tests {
     #[test]
     fn unsafe_ids_name_no_file() {
         let c = cache("ids");
-        assert!(c.file("../x", false).is_none());
-        assert!(c.file("", false).is_none());
-        assert!(c.file("a/b", false).is_none());
-        c.store("../escape", false, &set("x"), 0);
+        assert!(c.file("../x", false, false).is_none());
+        assert!(c.file("", false, false).is_none());
+        assert!(c.file("a/b", false, false).is_none());
+        c.store("../escape", false, false, &set("x"), 0);
         assert!(!c.dir.exists());
     }
 
@@ -355,25 +358,25 @@ mod tests {
     fn eviction_keeps_the_folder_under_the_cap_oldest_first() {
         let c = cache("evict");
         for (i, id) in ["oldest", "middle", "newest"].into_iter().enumerate() {
-            c.store(id, false, &set(&"x".repeat(2000 + i)), 0);
+            c.store(id, false, false, &set(&"x".repeat(2000 + i)), 0);
             // Used one a minute apart, in this order.
-            let f = std::fs::File::options().write(true).open(c.file(id, false).unwrap()).unwrap();
+            let f = std::fs::File::options().write(true).open(c.file(id, false, false).unwrap()).unwrap();
             f.set_modified(SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + 60 * i as u64)).unwrap();
         }
-        let size = |id: &str| std::fs::metadata(c.file(id, false).unwrap()).unwrap().len();
+        let size = |id: &str| std::fs::metadata(c.file(id, false, false).unwrap()).unwrap().len();
         let (middle, newest) = (size("middle"), size("newest"));
         // Room for two: the oldest goes.
         c.sweep_to(1, middle + newest);
-        assert!(!c.file("oldest", false).unwrap().exists());
-        assert!(c.file("middle", false).unwrap().exists() && c.file("newest", false).unwrap().exists());
+        assert!(!c.file("oldest", false, false).unwrap().exists());
+        assert!(c.file("middle", false, false).unwrap().exists() && c.file("newest", false, false).unwrap().exists());
         // Room for one: the next oldest goes, and the total fits.
         c.sweep_to(1, newest);
-        assert!(!c.file("middle", false).unwrap().exists());
-        assert!(c.file("newest", false).unwrap().exists());
+        assert!(!c.file("middle", false, false).unwrap().exists());
+        assert!(c.file("newest", false, false).unwrap().exists());
         assert!(std::fs::read_dir(&c.dir).unwrap().flatten().map(|e| e.metadata().unwrap().len()).sum::<u64>() <= newest);
         // Expired ones go whatever the cap.
         c.sweep_to(FOUND + 1, u64::MAX);
-        assert!(!c.file("newest", false).unwrap().exists());
+        assert!(!c.file("newest", false, false).unwrap().exists());
         let _ = std::fs::remove_dir_all(c.dir.parent().unwrap());
     }
 
@@ -402,13 +405,13 @@ mod tests {
     #[test]
     fn sweep_does_not_delete_custom_lyrics() {
         let c = cache("custom-survives-sweep");
-        c.store("cached", false, &set("auto"), 0);
+        c.store("cached", false, false, &set("auto"), 0);
         c.save_custom("cached", &set("user chosen")).unwrap();
 
         // Sweep with zero cap and far-future timestamp wipes the TTL/LRU cache...
         c.sweep_to(FOUND + 10_000, 0);
-        assert!(c.load("cached", false, FOUND + 10_000).is_none());
-        assert!(!c.file("cached", false).unwrap().exists());
+        assert!(c.load("cached", false, false, FOUND + 10_000).is_none());
+        assert!(!c.file("cached", false, false).unwrap().exists());
 
         // ...while custom lyrics remain intact.
         assert!(c.has_custom("cached"));

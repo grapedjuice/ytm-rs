@@ -3241,6 +3241,16 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-folder-per-artist"), Some(tr!("settings-folder-per-artist-desc")), |ui| {
+            // Only albums in a folder of their own have one to put in an artist's.
+            ui.add_enabled_ui(crate::downloads::per_list(), |ui| {
+                let mut on = crate::downloads::per_artist();
+                if toggle(ui, &mut on, tr!("settings-folder-per-artist")).changed() {
+                    crate::downloads::set_per_artist(on);
+                }
+            });
+        });
+        divider(ui);
         use crate::downloads::FileLyrics;
         let label = |m: FileLyrics| match m {
             FileLyrics::Synced => tr!("settings-file-lyrics-synced"),

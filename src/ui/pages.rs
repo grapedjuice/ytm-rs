@@ -3138,6 +3138,12 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.hide_search_videos, tr!("settings-hide-videos-in-search"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-home-music-videos"), Some(tr!("settings-home-music-videos-desc")), |ui| {
+            if toggle(ui, &mut app.home_videos, tr!("settings-home-music-videos")).changed() {
+                app.set_home_videos();
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-skip-non-music-parts"), Some(tr!("settings-skip-non-music-parts-desc")), |ui| {
             if toggle(ui, &mut app.sponsorblock, tr!("settings-skip-non-music-parts")).changed() {
                 app.request_segments();

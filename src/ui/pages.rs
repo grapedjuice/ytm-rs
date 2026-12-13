@@ -1344,7 +1344,9 @@ fn radio(first: &Track, mix: &Option<String>) -> Action {
     }
 }
 
-/// A collection's total length, using at most its two largest nonzero units.
+/// A collection's total length in its largest unit plus the next one down when
+/// that is nonzero ("1 day, 3 hr"); smaller units are dropped, so seconds go
+/// from an hour up and minutes from a day up.
 fn collection_duration(seconds: u64) -> String {
     let days = seconds / 86_400;
     let hours = seconds / 3_600 % 24;
@@ -5676,5 +5678,14 @@ mod collection_duration_tests {
         assert_eq!(collection_duration(86_400), "1 day");
         assert_eq!(collection_duration(86_400 + 3 * 3_600 + 59 * 60 + 59), "1 day, 3 hr");
         assert_eq!(collection_duration(2 * 86_400 + 3_600), "2 days, 1 hr");
+    }
+
+    #[test]
+    fn edges_stay_in_the_smaller_unit() {
+        assert_eq!(collection_duration(0), "0 sec");
+        assert_eq!(collection_duration(59), "59 sec");
+        assert_eq!(collection_duration(3_599), "59 min, 59 sec");
+        assert_eq!(collection_duration(86_399), "23 hr, 59 min");
+        assert_eq!(collection_duration(86_400 + 5 * 60), "1 day");
     }
 }

@@ -63,6 +63,9 @@ impl App {
         if let Undo::Unlike { targets, .. } = &undo {
             self.confirm_unliked(targets);
         }
+        if let Undo::Delete { id, .. } = &undo {
+            self.made_playlists.retain(|(c, _)| !matches!(&c.target, Target::Playlist(p) if p == id));
+        }
         undo.into_req()
     }
 
@@ -274,7 +277,7 @@ impl App {
     }
 
     /// The playlists the sidebar and Library show: the library's, or last launch's.
-    fn playlist_cards(&mut self) -> Option<&mut Vec<Card>> {
+    pub(super) fn playlist_cards(&mut self) -> Option<&mut Vec<Card>> {
         self.library.as_mut().map(|l| &mut l.playlists).or(self.sidebar_cache.as_mut())
     }
 

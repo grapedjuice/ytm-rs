@@ -62,7 +62,10 @@ impl App {
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
-        set.get(self.lyric_prefs.choose(id, set)?)
+        self.lyric_prefs
+            .choose(id, set)
+            .and_then(|p| set.get(p))
+            .or_else(|| self.lyrics_custom.then(|| set.sources.first()).flatten())
     }
 
     /// Lyrics have loaded, and no enabled source has any.
@@ -95,6 +98,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            generation: self.lyrics_extras_gen,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {
@@ -205,6 +209,19 @@ impl App {
 
     pub(super) fn playing(&self) -> bool {
         self.audio.status.playing.load(Ordering::Relaxed)
+    }
+
+    /// Ask for the album of the song starting when its listing named none: a card's text
+    /// doesn't (Home's Listen again), and the media controls, Discord, scrobbles and the
+    /// animated cover all go by it. Once a play; not a video, which has no album.
+    pub(super) fn ask_album(&mut self) {
+        let Some(t) = self.current().filter(|t| t.album.is_none() && !t.has_video()) else { return };
+        if self.album_asked.as_deref() == Some(t.id.as_str()) {
+            return;
+        }
+        let id = t.id.clone();
+        self.album_asked = Some(id.clone());
+        self.backend.request(Req::SongAlbum(id));
     }
 
     /// Fetch the current song's art for the background and accent.
@@ -470,7 +487,7 @@ impl App {
         self.set_sleep(None);
         // At the end of what has come of a playlist still loading, `advance` marks the queue
         // to play on when the rest arrives: not while asleep, so this song waits instead.
-        if !self.repeats_one() && !self.queue.advance() {
+        if !self.repeats_one() && !self.advance_skipping_hidden() {
             self.queue.started();
         }
         self.playing_as = None;
@@ -707,6 +724,7 @@ impl App {
         }
         // Background art follows the track; lyrics and segments, what plays.
         self.request_art();
+        self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
         if let Some(at) = resumed {
@@ -769,6 +787,7 @@ impl App {
         };
         if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
             self.lyrics = None;
+            self.lyrics_custom = false;
             self.lyrics_extras = None;
             self.extras_asked = None;
         }
@@ -801,7 +820,8 @@ impl App {
         match self.lyrics_ask.poll(now, seen) {
             super::lyrics_ask::Due::Now(track) => {
                 log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
-                self.backend.request(Req::Lyrics(track));
+                let edit = self.lyric_edits.of(&track.id);
+                self.backend.request(Req::Lyrics { track, edit });
             }
             super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
             super::lyrics_ask::Due::Wait => {}
@@ -812,7 +832,8 @@ impl App {
     /// switched on): it isn't asked for a second time when it's due or wanted again.
     pub(super) fn ask_lyrics_now(&mut self, track: Track) {
         self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
-        self.backend.request(Req::Lyrics(track));
+        let edit = self.lyric_edits.of(&track.id);
+        self.backend.request(Req::Lyrics { track, edit });
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -869,18 +890,9 @@ impl App {
         self.gen_counter
     }
 
-    /// What track gapless handoff should stage after the current song. Returns `None` at
-    /// the end of a playlist still loading (`queue.fill.is_some()`), where `Queue::advance`
-    /// waits for more tracks instead of wrapping on Repeat All.
+    /// What track gapless handoff should stage after the current song (`Queue::gapless_next`).
     fn gapless_next(&self, repeat_one: bool) -> Option<&Track> {
-        let track = if repeat_one {
-            self.current()
-        } else if self.queue.fill.is_some() && self.queue.at_end() {
-            None
-        } else {
-            self.queue.upcoming()
-        }?;
-        (!(self.hide_explicit && track.explicit)).then_some(track)
+        self.queue.gapless_next(repeat_one, &self.hidden_tracks)
     }
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
@@ -964,6 +976,8 @@ impl App {
             }
             return;
         };
+        // The staged song is never a hidden one (`gapless_next`, `sync_staged`): the queue
+        // steps onto what the audio now plays.
         if !staged.repeat_one && !self.queue.advance() {
             self.stop_untracked_gapless();
             return;
@@ -1003,6 +1017,7 @@ impl App {
             m.start(Duration::ZERO);
         }
         self.request_art();
+        self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();
@@ -1017,10 +1032,10 @@ impl App {
         hidden
     }
 
-    /// Repeat One replays the song, unless it's an explicit one left to finish when those
-    /// were hidden.
+    /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish
+    /// when those were hidden.
     pub(super) fn repeats_one(&self) -> bool {
-        self.queue.repeat == Repeat::One && !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
+        self.queue.repeats_one(&self.hidden_tracks)
     }
 
     /// Applies Settings › Playback › Find speakers on your network: on, speakers are looked
@@ -1142,11 +1157,16 @@ impl App {
         }
     }
 
+    /// Advance the queue past hidden songs (`Queue::advance_past`).
+    fn advance_skipping_hidden(&mut self) -> bool {
+        self.queue.advance_past(&self.hidden_tracks)
+    }
+
     pub(super) fn next(&mut self) {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Skip);
         }
-        if !self.queue.advance() {
+        if !self.advance_skipping_hidden() {
             return;
         }
         let ending = self.handoff;
@@ -1190,7 +1210,7 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
-        if self.queue.back() {
+        if self.queue.back_past(&self.hidden_tracks) {
             self.play_current();
         }
     }

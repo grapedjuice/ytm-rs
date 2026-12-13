@@ -80,7 +80,8 @@ impl Track {
 
 /// Smallest thumbnail at least `min_px` wide (falls back to the largest).
 pub fn pick_thumb(thumbs: &[Thumb], min_px: u32) -> Option<&Thumb> {
-    thumbs.iter().filter(|t| t.width >= min_px).min_by_key(|t| t.width).or_else(|| thumbs.iter().max_by_key(|t| t.width))
+    let square_side = |t: &&Thumb| square_crop_px(t.width, t.height).map_or(t.width, |(_, _, side)| side);
+    thumbs.iter().filter(|t| square_side(t) >= min_px).min_by_key(square_side).or_else(|| thumbs.iter().max_by_key(square_side))
 }
 
 /// The square region of a `w × h` image that [`Thumb::square_uv`] shows, as
@@ -140,7 +141,16 @@ fn square_crop(opts: &str) -> bool {
 
 #[cfg(test)]
 mod sized_tests {
-    use super::{sized, ytimg_max};
+    use super::{pick_thumb, sized, ytimg_max, Thumb};
+
+    #[test]
+    fn pick_thumb_uses_the_square_crop_size() {
+        let thumbs = [
+            Thumb { url: "small-square".into(), width: 480, height: 480 },
+            Thumb { url: "large-wide".into(), width: 1280, height: 720 },
+        ];
+        assert_eq!(pick_thumb(&thumbs, 600).map(|t| t.url.as_str()), Some("large-wide"));
+    }
 
     #[test]
     fn a_video_thumbnail_has_a_biggest_size() {
@@ -190,7 +200,13 @@ pub enum ShelfKind {
     /// Square/round cards in one horizontal row.
     Cards(Vec<Card>),
     /// Song rows laid out in columns of `rows` (Quick picks).
-    Songs { tracks: Vec<Track>, rows: usize },
+    Songs {
+        tracks: Vec<Track>,
+        rows: usize,
+        /// Podcast episodes (Home › Podcasts), which don't queue together as Play all.
+        #[serde(default)]
+        episodes: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -226,7 +242,7 @@ mod quick_picks_tests {
     use super::{quick_picks, Shelf, ShelfKind};
 
     fn shelf(title: &str, songs: bool) -> Shelf {
-        let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4 } } else { ShelfKind::Cards(vec![]) };
+        let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
         Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind }
     }
 
@@ -237,6 +253,13 @@ mod quick_picks_tests {
         assert_eq!(quick_picks(&[shelf("Listen again", false), shelf("Covers", true)], "en"), None);
         assert_eq!(quick_picks(&[shelf("もう一度聴く", false), shelf("曲のミックス", true), shelf("カバー", true)], "ja"), Some(1));
         assert_eq!(quick_picks(&[shelf("Mixed for you", false)], "ja"), None);
+    }
+
+    #[test]
+    fn older_cached_song_shelves_default_to_songs() {
+        let json = r#"{"title":"Song mixes","strapline":null,"strap_thumb":null,"kind":{"Songs":{"tracks":[],"rows":4}}}"#;
+        let parsed: Shelf = serde_json::from_str(json).unwrap();
+        assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, .. }));
     }
 }
 

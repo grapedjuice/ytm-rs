@@ -658,6 +658,22 @@ fn count_of(part: &str) -> Option<(u64, &str)> {
     Some((n.replace(',', "").parse().ok()?, noun))
 }
 
+/// How long a playlist made here is kept in the library's list when YouTube Music's own
+/// list doesn't have it.
+const MADE_FOR: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// `listed` (the library's playlists) with the ones made here lately (`made`) that it
+/// lacks, newest first, ahead of the listener's other playlists and after Liked Music
+/// and the like. `made` forgets the ones `listed` has by itself, and the old ones.
+pub(super) fn keep_made(listed: &mut Vec<Card>, made: &mut Vec<(Card, std::time::Instant)>) {
+    let has = |cards: &[Card], card: &Card| cards.iter().any(|c| c.target == card.target);
+    made.retain(|(card, at)| at.elapsed() < MADE_FOR && !has(listed, card));
+    let at = listed.iter().position(|c| matches!(&c.target, Target::Playlist(id) if id.starts_with("PL"))).unwrap_or(listed.len());
+    for (card, _) in made.iter() {
+        listed.insert(at, card.clone());
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::lists::Lists;
@@ -706,6 +722,7 @@ mod tests {
             description: None,
             thumbs: vec![],
             tracks: rows.iter().map(|(v, _)| track(v)).collect(),
+            album_credit_videos: Vec::new(),
             set_ids: rows.iter().map(|(_, s)| s.map(str::to_owned)).collect(),
             count: Some(rows.len() as u64),
             owned,
@@ -836,5 +853,36 @@ mod tests {
         let ids: Vec<_> = super::track_liked_ids(&t).collect();
         assert_eq!(ids, ["song", "video"]);
         assert_eq!(super::track_liked_ids(&track("plain")).collect::<Vec<_>>(), ["plain"]);
+    }
+
+    #[test]
+    fn a_playlist_made_here_stays_listed_until_the_library_has_it() {
+        use super::{MADE_FOR, keep_made};
+        use std::time::{Duration, Instant};
+        let card = |id: &str| Card { title: id.into(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Playlist(id.into()), round: false, links: Vec::new(), album: None };
+        let ids = |cards: &[Card]| cards.iter().map(|c| c.title.clone()).collect::<Vec<_>>();
+        // A library loaded before YouTube Music lists them: both are put in, the newer
+        // first, after Liked Music.
+        let mut made = vec![(card("PLa"), Instant::now()), (card("PLb"), Instant::now())];
+        let mut listed = vec![card("LM"), card("PLold")];
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM", "PLb", "PLa", "PLold"]);
+        assert_eq!(made.len(), 2);
+        // Putting them in again doesn't double them.
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM", "PLb", "PLa", "PLold"]);
+        // Once the library lists one itself, its own card is the one shown.
+        let mut made = vec![(card("PLa"), Instant::now())];
+        let mut listed = vec![card("LM"), card("PLa"), card("PLold")];
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM", "PLa", "PLold"]);
+        assert!(made.is_empty());
+        // One it never lists (deleted elsewhere, say) is let go after a while.
+        let Some(long_ago) = Instant::now().checked_sub(MADE_FOR + Duration::from_secs(1)) else { return };
+        let mut made = vec![(card("PLa"), long_ago)];
+        let mut listed = vec![card("LM")];
+        keep_made(&mut listed, &mut made);
+        assert_eq!(ids(&listed), ["LM"]);
+        assert!(made.is_empty());
     }
 }

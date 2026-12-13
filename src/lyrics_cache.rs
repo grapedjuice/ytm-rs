@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use crate::lyrics::LyricsSet;
 
 /// Bumped when what an entry holds changes, so old entries read as misses.
-const VERSION: u32 = 2;
+const VERSION: u32 = 3;
 /// Custom lyrics are the user's own data, not a disposable cache: they get their own
 /// version, so bumping the cache's never touches them.
 const CUSTOM_VERSION: u32 = 1;
@@ -278,6 +278,39 @@ mod tests {
         // SimpMusic's enabled state scopes the same song separately.
         assert!(c.load("abc_DEF-123", false, true, 20).is_none());
         assert!(c.load("other", false, false, 20).is_none());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn cached_simpmusic_formats_keep_distinct_sources() {
+        let c = cache("simpmusic-formats");
+        let sources = [
+            (Provider::SimpMusic, Sync::Word),
+            (Provider::SimpMusicSynced, Sync::Line),
+            (Provider::SimpMusicPlain, Sync::None),
+        ]
+        .into_iter()
+        .map(|(provider, sync)| Lyrics {
+            lines: vec![Line { start: 1000, dur: 1000, text: provider.key().into(), ..Default::default() }],
+            sync,
+            provider,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        })
+        .collect();
+        let set = LyricsSet { sources, incomplete: false };
+        c.store("song", false, true, &set, 10);
+        let got = c.load("song", false, true, 20).unwrap();
+        assert_eq!(
+            got.sources.iter().map(|lyrics| lyrics.provider).collect::<Vec<_>>(),
+            [
+                Provider::SimpMusic,
+                Provider::SimpMusicSynced,
+                Provider::SimpMusicPlain,
+            ]
+        );
+        assert!(c.load("song", false, false, 20).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
     }
 

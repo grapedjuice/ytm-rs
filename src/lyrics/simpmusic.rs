@@ -4,7 +4,7 @@
 //! match for search results. Requests keep ytm-rs's own identity; no application
 //! credential or official-client User-Agent is used.
 
-use super::{Line, Lyrics, Part, Provider, Query, parse_lrc, parse_plain};
+use super::{Line, Lyrics, Part, Provider, Query, Sync, parse_lrc, parse_plain, usable};
 use anyhow::Context;
 use reqwest::{Client, StatusCode, header};
 use serde::Deserialize;
@@ -78,6 +78,7 @@ fn backoff_active(until: Option<Instant>, now: Instant) -> bool {
 #[derive(Debug, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 struct Response {
+    #[serde(alias = "plainLyrics")]
     plain_lyric: Option<String>,
     synced_lyrics: Option<String>,
     rich_sync_lyrics: Option<String>,
@@ -88,6 +89,20 @@ struct Response {
     #[serde(alias = "durationSeconds")]
     #[serde(alias = "duration")]
     duration_seconds: Option<f64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RichLine {
+    ts: f64,
+    te: f64,
+    l: Option<Vec<RichWord>>,
+    x: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RichWord {
+    c: String,
+    o: f64,
 }
 
 fn records(value: Value) -> Vec<Response> {
@@ -166,9 +181,12 @@ async fn fetch_at(
             timeout,
         )
         .await?
-        && let Some(result) = records(value).iter().find_map(map)
+        && let Some(results) = records(value)
+            .into_iter()
+            .map(|record| map(&record, q.duration))
+            .find(|results| !results.is_empty())
     {
-        return Ok(vec![result]);
+        return Ok(results);
     }
 
     let query = format!("{} {}", q.bare_song, q.main_artist)
@@ -189,8 +207,10 @@ async fn fetch_at(
     let found = records(value)
         .into_iter()
         .filter(|record| matches_query(record, q))
-        .find_map(|record| map(&record));
-    Ok(found.into_iter().collect())
+        .map(|record| map(&record, q.duration))
+        .find(|results| !results.is_empty())
+        .unwrap_or_default();
+    Ok(found)
 }
 
 async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Option<Value>> {
@@ -243,26 +263,43 @@ async fn get(http: &Client, url: String, timeout: Duration) -> anyhow::Result<Op
     }
 }
 
-fn map(record: &Response) -> Option<Lyrics> {
+fn map(record: &Response, query_duration: Option<u32>) -> Vec<Lyrics> {
+    let mut found = Vec::new();
     if let Some(rich) = record.rich_sync_lyrics.as_deref()
-        && let Some(lines) = rich_lines(rich)
+        && let Some((lines, sync)) = rich_lines(
+            rich,
+            record
+                .duration_seconds
+                .filter(|duration| duration.is_finite() && *duration > 0.0)
+                .or_else(|| query_duration.map(f64::from)),
+        )
     {
-        let sync = super::derive_sync(&lines);
-        return Some(Lyrics {
+        let lyrics = Lyrics {
             lines,
             sync,
             provider: Provider::SimpMusic,
             language: None,
             songwriters: vec![],
             unison: None,
-        });
+        };
+        if usable(&lyrics) {
+            found.push(lyrics);
+        }
     }
     if let Some(synced) = record.synced_lyrics.as_deref()
         && !synced.trim().is_empty()
     {
         let lines = parse_lrc(synced, 0);
-        if let Some(lyrics) = Lyrics::new(Provider::SimpMusic, lines, None, vec![]) {
-            return Some(lyrics);
+        let lyrics = Lyrics {
+            lines,
+            sync: Sync::Line,
+            provider: Provider::SimpMusicSynced,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        if usable(&lyrics) {
+            found.push(lyrics);
         }
     }
     if let Some(plain) = record.plain_lyric.as_deref()
@@ -272,71 +309,58 @@ fn map(record: &Response) -> Option<Lyrics> {
             .into_iter()
             .filter(|line| !line.text.trim().is_empty())
             .collect::<Vec<_>>();
-        if let Some(lyrics) = Lyrics::new(Provider::SimpMusic, lines, None, vec![]) {
-            return Some(lyrics);
+        let lyrics = Lyrics {
+            lines,
+            sync: Sync::None,
+            provider: Provider::SimpMusicPlain,
+            language: None,
+            songwriters: vec![],
+            unison: None,
+        };
+        if usable(&lyrics) {
+            found.push(lyrics);
         }
     }
-    None
+    found
 }
 
-fn rich_lines(value: &str) -> Option<Vec<Line>> {
+fn rich_lines(value: &str, duration_seconds: Option<f64>) -> Option<(Vec<Line>, Sync)> {
     if value.len() > MAX_RESPONSE_BYTES {
         return None;
     }
-    let raw_lines = value
-        .lines()
-        .filter(|raw| !raw.trim().is_empty())
-        .take(MAX_RICH_LINES + 1)
-        .collect::<Vec<_>>();
-    if raw_lines.len() > MAX_RICH_LINES {
+    let raw_lines = serde_json::from_str::<Vec<RichLine>>(value).ok()?;
+    if raw_lines.is_empty() || raw_lines.len() > MAX_RICH_LINES {
         return None;
     }
 
-    let mut parsed = Vec::with_capacity(raw_lines.len());
-    let mut previous = None;
+    let mut lines = Vec::with_capacity(raw_lines.len());
+    let mut previous_line_start = None;
+    let mut words = 0usize;
+    let mut word_timed = false;
     for raw in raw_lines {
-        let (stamp, body) = raw.split_once(']')?;
-        let line_start = parse_stamp(stamp.trim_start_matches('['))?;
-        if previous.is_some_and(|previous| line_start < previous) {
+        let line_start = timestamp_ms(raw.ts, duration_seconds)?;
+        let line_end = timestamp_ms(raw.te, duration_seconds)?;
+        if line_end <= line_start || previous_line_start.is_some_and(|previous| line_start < previous) {
             return None;
         }
-        previous = Some(line_start);
-        parsed.push((line_start, body));
-    }
-
-    let mut words = 0usize;
-    let mut lines = Vec::<Line>::new();
-    for (line_index, (line_start, body)) in parsed.iter().enumerate() {
-        let line_start = *line_start;
-        let next_line_start = parsed.get(line_index + 1).map(|(start, _)| *start);
-        let mut entries = Vec::new();
-        let mut rest = *body;
-        while let Some(open) = rest.find('<') {
-            let after = &rest[open + 1..];
-            let close = after.find('>')?;
-            let stamp = parse_stamp(&after[..close])?;
-            let tail_start = open + 1 + close + 1;
-            let tail = &rest[tail_start..];
-            let next_open = tail.find('<').unwrap_or(tail.len());
-            let word = &tail[..next_open];
-            if !word.is_empty() {
-                words = words.checked_add(1)?;
-                if words > MAX_RICH_WORDS {
-                    return None;
-                }
-                if !word.trim().is_empty() {
-                    entries.push((stamp, word.to_owned()));
-                }
-            }
-            rest = &tail[next_open..];
+        previous_line_start = Some(line_start);
+        let raw_words = raw.l.unwrap_or_default();
+        words = words.checked_add(raw_words.len())?;
+        if words > MAX_RICH_WORDS {
+            return None;
         }
-        if entries.is_empty() {
-            continue;
+        let entries = raw_words
+            .into_iter()
+            .filter(|word| !word.c.trim().is_empty())
+            .map(|word| Some((word_start(line_start, line_end, timestamp_ms(word.o, duration_seconds)?)?, word.c)))
+            .collect::<Option<Vec<_>>>()?;
+        if entries.windows(2).any(|pair| pair[1].0 < pair[0].0) {
+            return None;
         }
         let mut line = Line {
             start: line_start,
-            dur: 0,
-            text: String::new(),
+            dur: line_end.checked_sub(line_start)?,
+            text: raw.x.filter(|text| !text.trim().is_empty()).unwrap_or_default(),
             parts: vec![],
             agent: None,
             instrumental: false,
@@ -344,56 +368,55 @@ fn rich_lines(value: &str) -> Option<Vec<Line>> {
             romanization: None,
             timed_roman: vec![],
         };
+        if line.text.is_empty() {
+            line.text = entries.iter().map(|(_, text)| text.trim()).collect::<Vec<_>>().join(" ");
+        }
         for (index, (start, text)) in entries.iter().enumerate() {
-            if *start < line_start
-                || entries.get(index + 1).is_some_and(|next| next.0 < *start)
-                || next_line_start.is_some_and(|next| next < *start)
-            {
+            if *start < line_start || *start > line_end {
                 return None;
             }
             let end = entries
                 .get(index + 1)
                 .map(|(next, _)| *next)
-                .unwrap_or_else(|| {
-                    start
-                        .saturating_add(500)
-                        .min(next_line_start.unwrap_or(i32::MAX))
-                });
-            line.text.push_str(text);
+                .unwrap_or(line_end)
+                .min(line_end);
             line.parts.push(Part {
                 start: *start - line_start,
                 dur: end.checked_sub(*start)?,
-                text: text.to_owned(),
+                text: text.trim().to_owned(),
                 bg: false,
             });
-            line.dur = line.dur.max(end.checked_sub(line_start)?);
         }
+        word_timed |= !line.parts.is_empty();
         lines.push(line);
     }
-    (!lines.is_empty()).then_some(lines)
+    Some((lines, if word_timed { Sync::Word } else { Sync::Line }))
 }
 
-fn parse_stamp(stamp: &str) -> Option<i32> {
-    let (minutes, rest) = stamp.split_once(':')?;
-    let (seconds, fraction) = rest.split_once('.')?;
-    if !fraction.bytes().all(|byte| byte.is_ascii_digit()) {
+fn timestamp_ms(value: f64, duration_seconds: Option<f64>) -> Option<i32> {
+    if !value.is_finite() || value < 0.0 {
         return None;
     }
-    let fraction = match fraction.len() {
-        2 => fraction.parse::<i32>().ok()? * 10,
-        3 => fraction.parse::<i32>().ok()?,
-        _ => return None,
+    let milliseconds = if value > 1_000.0 || duration_seconds.is_some_and(|duration| value > duration) {
+        value
+    } else {
+        value * 1_000.0
     };
-    let minutes = minutes.parse::<i32>().ok()?;
-    let seconds = seconds.parse::<i32>().ok()?;
-    if minutes < 0 || !(0..60).contains(&seconds) || !(0..1_000).contains(&fraction) {
+    if milliseconds > f64::from(MAX_TIMESTAMP_MS) {
         return None;
     }
-    let timestamp = minutes
-        .checked_mul(60_000)?
-        .checked_add(seconds.checked_mul(1_000)?)?
-        .checked_add(fraction)?;
-    (timestamp <= MAX_TIMESTAMP_MS).then_some(timestamp)
+    Some(milliseconds.round() as i32)
+}
+
+fn word_start(line_start: i32, line_end: i32, offset: i32) -> Option<i32> {
+    let lower = line_start.saturating_sub(1000);
+    let upper = line_end.saturating_add(1000);
+    let absolute = if (lower..=upper).contains(&offset) {
+        offset
+    } else {
+        line_start.checked_add(offset)?
+    };
+    Some(absolute.clamp(line_start, line_end))
 }
 
 fn normalize(value: &str) -> String {
@@ -450,6 +473,17 @@ fn urlencoding(value: &str) -> String {
 mod tests {
     use super::*;
 
+    const MULTI_FORMAT_RESPONSE: &str = r#"{
+        "data": [{
+            "songTitle": "Never Gonna Give You Up",
+            "artistName": "Rick Astley",
+            "durationSeconds": 213,
+            "plainLyric": "Never gonna give you up\nNever gonna let you down",
+            "syncedLyrics": "[00:01.00]Never gonna give you up\n[00:04.25]Never gonna let you down",
+            "richSyncLyrics": "[{\"ts\":1,\"te\":2.7,\"x\":\"Never gonna give you up\",\"l\":[{\"c\":\"Never\",\"o\":1},{\"c\":\"gonna give you up\",\"o\":1.4}]},{\"ts\":4.25,\"te\":6,\"x\":\"Never gonna let you down\",\"l\":[{\"c\":\"Never\",\"o\":4.25},{\"c\":\"gonna let you down\",\"o\":4.55}]}]"
+        }]
+    }"#;
+
     async fn mock_api(
         responses: Vec<(u16, &'static str)>,
     ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
@@ -489,20 +523,41 @@ mod tests {
     }
 
     #[test]
-    fn response_envelope_is_tolerant() {
-        let value = serde_json::json!({
-            "data": [{
-                "songTitle": "Never Gonna Give You Up",
-                "artistName": "Rick Astley",
-                "durationSeconds": 213,
-                "plainLyric": "Never gonna give you up",
-                "syncedLyrics": "[00:01.00]Never gonna give you up",
-                "richSyncLyrics": "[00:01.00]<00:01.00>Never <00:01.40>gonna"
-            }]
-        });
+    fn response_fixture_preserves_all_formats_and_timing() {
+        let value: Value = serde_json::from_str(MULTI_FORMAT_RESPONSE).unwrap();
         let found = records(value);
         assert_eq!(found.len(), 1);
-        assert!(map(&found[0]).is_some());
+        let mapped = map(&found[0], Some(213));
+        assert_eq!(
+            mapped.iter().map(|lyrics| lyrics.provider).collect::<Vec<_>>(),
+            [
+                Provider::SimpMusic,
+                Provider::SimpMusicSynced,
+                Provider::SimpMusicPlain,
+            ]
+        );
+
+        let rich = &mapped[0];
+        assert_eq!(rich.sync, Sync::Word);
+        assert_eq!(rich.sync_kind(), super::super::SyncKind::Word);
+        assert_eq!(rich.display_name(), "SimpMusic (word)");
+        assert_eq!(rich.lines[0].text, "Never gonna give you up");
+        assert_eq!(
+            rich.lines[0].parts.iter().map(|part| (part.start, part.dur, part.text.as_str())).collect::<Vec<_>>(),
+            [(0, 400, "Never"), (400, 1300, "gonna give you up")]
+        );
+
+        let synced = &mapped[1];
+        assert_eq!(synced.sync, Sync::Line);
+        assert_eq!(synced.sync_kind(), super::super::SyncKind::Line);
+        assert_eq!(synced.display_name(), "SimpMusic (line)");
+        assert_eq!(synced.lines.iter().map(|line| line.start).collect::<Vec<_>>(), [1000, 4250]);
+
+        let plain = &mapped[2];
+        assert_eq!(plain.sync, Sync::None);
+        assert_eq!(plain.sync_kind(), super::super::SyncKind::Unsynced);
+        assert_eq!(plain.display_name(), "SimpMusic (plain)");
+        assert_eq!(plain.lines[1].text, "Never gonna let you down");
     }
 
     #[test]
@@ -521,8 +576,30 @@ mod tests {
                 ..Response::default()
             },
         ] {
-            assert!(map(&record).is_none());
+            assert!(map(&record, Some(180)).is_empty());
         }
+    }
+
+    #[test]
+    fn malformed_or_unusable_formats_do_not_hide_usable_fallbacks() {
+        let malformed_rich = Response {
+            rich_sync_lyrics: Some("[broken]".into()),
+            synced_lyrics: Some("[00:01.00]line".into()),
+            plain_lyric: Some("plain".into()),
+            ..Response::default()
+        };
+        let mapped = map(&malformed_rich, Some(180));
+        assert_eq!(
+            mapped.iter().map(|lyrics| lyrics.provider).collect::<Vec<_>>(),
+            [Provider::SimpMusicSynced, Provider::SimpMusicPlain]
+        );
+
+        let instrumental_only = Response {
+            synced_lyrics: Some("[00:00.00]".into()),
+            plain_lyric: Some(" \n ".into()),
+            ..Response::default()
+        };
+        assert!(map(&instrumental_only, Some(180)).is_empty());
     }
 
     #[test]
@@ -557,12 +634,50 @@ mod tests {
 
     #[test]
     fn rich_sync_maps_word_parts() {
-        let lines = rich_lines("[00:01.00]<00:01.00>Never <00:01.40>gonna").unwrap();
+        let (lines, sync) = rich_lines(
+            r#"[{"ts":1,"te":2,"x":"Never gonna","l":[{"c":"Never","o":1},{"c":"gonna","o":1.4}]}]"#,
+            Some(180.0),
+        )
+        .unwrap();
         assert_eq!(lines.len(), 1);
+        assert_eq!(sync, Sync::Word);
         assert_eq!(lines[0].text, "Never gonna");
         assert_eq!(lines[0].parts.len(), 2);
         assert_eq!(lines[0].parts[0].start, 0);
         assert_eq!(lines[0].parts[1].start, 400);
+    }
+
+    #[test]
+    fn rich_sync_without_word_offsets_is_line_synced() {
+        let (lines, sync) = rich_lines(
+            r#"[{"ts":1,"te":2,"x":"line without word offsets"}]"#,
+            Some(180.0),
+        )
+        .unwrap();
+        assert_eq!(sync, Sync::Line);
+        assert_eq!(lines[0].text, "line without word offsets");
+    }
+
+    #[test]
+    fn plural_plain_lyrics_field_is_supported() {
+        let value: Value = serde_json::from_str(r#"{"data":[{"plainLyrics":"plain text"}]}"#).unwrap();
+        let record = records(value).pop().unwrap();
+        let mapped = map(&record, None);
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(mapped[0].provider, Provider::SimpMusicPlain);
+        assert_eq!(mapped[0].lines[0].text, "plain text");
+    }
+
+    #[test]
+    fn lrc_at_zero_is_still_line_synced() {
+        let record = Response {
+            synced_lyrics: Some("[00:00.00]first\n[00:03.00]second".into()),
+            ..Response::default()
+        };
+        let mapped = map(&record, Some(180));
+        assert_eq!(mapped.len(), 1);
+        assert_eq!(mapped[0].sync, Sync::Line);
+        assert_eq!(mapped[0].lines[0].start, 0);
     }
 
     #[test]
@@ -585,6 +700,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.len(), 1);
+        assert_eq!(result[0].provider, Provider::SimpMusicPlain);
         assert_eq!(result[0].lines[0].text, "line");
         let requests = server.await.unwrap();
         assert!(requests[0].contains("user-agent: ytm-rs/"));
@@ -599,6 +715,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.len(), 1);
+        assert_eq!(result[0].provider, Provider::SimpMusicPlain);
         assert_eq!(result[0].lines[0].text, "direct lyric");
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 1);

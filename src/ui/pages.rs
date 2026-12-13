@@ -4193,7 +4193,8 @@ fn settings_app_icon(app: &mut App, ui: &mut Ui) {
     } else {
         (tr!("settings-app-icon-note"), " A pinned taskbar icon can take a moment to catch up.")
     };
-    settings_section(ui, tr!("settings-app-icon"), Some(crate::appicon::get(app.app_icon).name()), Some(&format!("{what}.{more}")), |ui| {
+    let stuck = if crate::appicon::desktop_shortcut_stuck() { format!(" {}.", tr!("settings-app-icon-note-desktop")) } else { String::new() };
+    settings_section(ui, tr!("settings-app-icon"), Some(crate::appicon::get(app.app_icon).name()), Some(&format!("{what}.{more}{stuck}")), |ui| {
         if filter_show(ui, what) {
             ui.add_space(14.0);
             app_icons(app, ui);

@@ -75,12 +75,6 @@ impl App {
     }
 
     pub(super) fn apply(&mut self, a: Action) {
-        // Choosing a match for a transferred song follows onto every page: where a click
-        // would play a song, it picks it instead. The search page picks through its own
-        // rows, and there a cover keeps playing ("Click a cover to play it").
-        if self.xfer.picking.is_some() && !matches!(self.page, Page::Search(_)) && let Some(t) = picked_track(&a) {
-            return self.apply(Action::TransferPick(t));
-        }
         // In someone else's jam, playback changes become requests to the host.
         let a = if self.jam.guest() {
             match jam::guest_action(self, a) {
@@ -913,12 +907,12 @@ impl App {
     }
 }
 
-/// The song a click that would play one is for, while a transfer match is being chosen:
-/// a list row plays its song, a radio starts from one.
-fn picked_track(a: &Action) -> Option<Track> {
+/// The song a song row's click would play, for choosing a transfer match with it instead
+/// (`Rows::play`). Only rows ask: a page's Play, Resume and Radio pills, a menu's Start
+/// radio and the like still play while a match is being chosen.
+pub(super) fn picked_track(a: &Action) -> Option<Track> {
     match a {
         Action::Play(tracks, i) | Action::PlayFound(tracks, i) => tracks.get(*i).cloned(),
-        Action::Radio(t) => Some(t.clone()),
         _ => None,
     }
 }
@@ -1153,8 +1147,8 @@ mod transfer_pick_tests {
         let t = track("abc123");
         assert_eq!(picked_track(&Action::Play(vec![track("x"), t.clone()], 1)).unwrap().id, "abc123");
         assert_eq!(picked_track(&Action::PlayFound(vec![t.clone()], 0)).unwrap().id, "abc123");
-        assert_eq!(picked_track(&Action::Radio(t.clone())).unwrap().id, "abc123");
-        // Past a song row: an album's Play and Shuffle, a card opened, a page, no song.
+        // No one song: a radio, Shuffle, a whole album, a card opened, a page, no song.
+        assert_eq!(picked_track(&Action::Radio(t.clone())), None);
         assert_eq!(picked_track(&Action::Play(vec![], 0)), None);
         assert_eq!(picked_track(&Action::Shuffle(vec![t.clone()])), None);
         assert_eq!(picked_track(&Action::PlayCollection(Target::Album("MPRE123".into()), false)), None);

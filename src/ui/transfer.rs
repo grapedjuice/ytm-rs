@@ -1484,8 +1484,8 @@ fn review(app: &mut App, ui: &mut Ui) {
     }
 }
 
-/// On the search page while choosing a match: which Spotify song it's for, and the way
-/// back. Returns whether a match is being chosen.
+/// Above every page but the transfer's while choosing a match: which Spotify song it's
+/// for, and the way back. Returns whether a match is being chosen.
 pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
     let Some(at) = app.xfer.picking else { return false };
     let song = {
@@ -1516,7 +1516,8 @@ pub fn pick_banner(app: &mut App, ui: &mut Ui) -> bool {
                     ui.set_width(text_w);
                     ui.label(RichText::new(crate::tr!("transfer-choosing-for").to_uppercase()).font(theme::bold(11.5)).color(theme::text_faint()));
                     ui.add(egui::Label::new(RichText::new(format!("{} · {}", sp.name, sp.artist_line())).font(theme::semibold(15.0)).color(theme::text())).truncate());
-                    dim(ui, crate::tr!("transfer-pick-or-play"));
+                    // Only the search page's covers play; elsewhere the whole row picks.
+                    dim(ui, if matches!(app.page, Page::Search(_)) { crate::tr!("transfer-pick-or-play") } else { crate::tr!("transfer-pick-song") });
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     back = pill(ui, crate::tr!("transfer-back"), Some(icon::CHEVRON_LEFT), false).clicked();
@@ -1541,6 +1542,22 @@ pub fn use_pick(app: &mut App, t: YtTrack) {
     });
     app.xfer.pick = None;
     app.go(Page::Transfer);
+}
+
+impl Setup {
+    /// A page was gone to. Choosing a match follows onto every page (the banner, and a
+    /// song row that picks instead of playing), with the signed-out search it was opened
+    /// with, until the transfer's own page is back (its Back pill, or the sidebar): the
+    /// review picks there again. Without a match being chosen, that search belongs to the
+    /// search page alone.
+    pub fn page_shown(&mut self, page: &Page) {
+        if *page == Page::Transfer {
+            self.picking = None;
+        }
+        if !matches!(page, Page::Search(_)) && self.picking.is_none() {
+            self.signed_out_query = None;
+        }
+    }
 }
 
 /// One candidate; returns true when it was picked.
@@ -2062,6 +2079,26 @@ pub fn poll(app: &mut App, ctx: &egui::Context, now: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn choosing_a_match_follows_onto_pages_until_the_transfer_is_back() {
+        let mut setup = Setup { picking: Some(2), signed_out_query: Some("song".into()), ..Setup::default() };
+        setup.page_shown(&Page::Search("song".into()));
+        setup.page_shown(&Page::Album("MPRE1".into()));
+        setup.page_shown(&Page::Home);
+        assert_eq!((setup.picking, setup.signed_out_query.as_deref()), (Some(2), Some("song")));
+        // Back to transfer: the pick's over, and the banner doesn't come back elsewhere.
+        setup.page_shown(&Page::Transfer);
+        assert_eq!((setup.picking, setup.signed_out_query.as_deref()), (None, None));
+        setup.page_shown(&Page::Home);
+        assert_eq!(setup.picking, None);
+        // Not choosing: the signed-out search goes on leaving the search page.
+        let mut setup = Setup { signed_out_query: Some("song".into()), ..Setup::default() };
+        setup.page_shown(&Page::Search("song".into()));
+        assert_eq!(setup.signed_out_query.as_deref(), Some("song"));
+        setup.page_shown(&Page::Home);
+        assert_eq!(setup.signed_out_query, None);
+    }
 
     #[test]
     fn batch_done_shows_the_previous_playlists_missing_songs() {

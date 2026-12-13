@@ -95,6 +95,8 @@ pub(super) struct Rows {
     now: f64,
     hide_explicit: bool,
     replays: bool,
+    /// A match for a transferred song is being chosen: a song row picks its song.
+    transfer_pick: bool,
 }
 
 impl Rows {
@@ -106,6 +108,16 @@ impl Rows {
             now,
             hide_explicit: app.hide_explicit,
             replays: app.click_replays(),
+            transfer_pick: app.xfer.picking.is_some(),
+        }
+    }
+
+    /// What a song row's click does: plays, or picks its song while a transfer match is
+    /// being chosen (that follows onto every page, its banner above).
+    fn play(&self, a: Action) -> Action {
+        match super::actions::picked_track(&a) {
+            Some(t) if self.transfer_pick => Action::TransferPick(t),
+            _ => a,
         }
     }
 
@@ -360,9 +372,9 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 } else if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
                     // What's on show plays, in its order. (Hidden explicit songs alone: the queue
                     // leaves those out.)
-                    acts.push(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k));
+                    acts.push(rows.play(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k)));
                 } else {
-                    acts.push(Action::Play(tracks.to_vec(), i));
+                    acts.push(rows.play(Action::Play(tracks.to_vec(), i)));
                 }
             }
         });
@@ -1786,7 +1798,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         row_drag::grip(ui, drag, list, i, t);
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
                         if track_row(ui, t, &o, acts).clicked() {
-                            acts.push(Action::Play(top.clone(), i));
+                            acts.push(rows.play(Action::Play(top.clone(), i)));
                         }
                     });
                 }
@@ -1798,7 +1810,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 row_drag::grip(ui, drag, list, i, t);
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
                 if track_row(ui, t, &o, acts).clicked() {
-                    acts.push(Action::Play(top.clone(), i));
+                    acts.push(rows.play(Action::Play(top.clone(), i)));
                 }
             });
         }
@@ -5673,5 +5685,32 @@ mod speed_dial_tests {
         assert_eq!(speed_dial_columns(16), 8);
         assert_eq!(speed_dial_columns(1), 1);
         assert_eq!(speed_dial_columns(0), 0);
+    }
+}
+
+#[cfg(test)]
+mod transfer_pick_tests {
+    use super::*;
+
+    fn rows(transfer_pick: bool) -> Rows {
+        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, replays: false, transfer_pick }
+    }
+
+    /// While a transfer match is chosen, a song row picks its song; the header's Play,
+    /// Resume and Radio pills don't go through rows, so they still play.
+    #[test]
+    fn only_a_song_row_picks_a_transfer_match() {
+        let track = |id: &str| Track { id: id.into(), ..Track::default() };
+        let list = vec![track("a"), track("b")];
+        match rows(true).play(Action::Play(list.clone(), 1)) {
+            Action::TransferPick(t) => assert_eq!(t.id, "b"),
+            _ => panic!("a row picks"),
+        }
+        match rows(true).play(Action::PlayFound(list.clone(), 0)) {
+            Action::TransferPick(t) => assert_eq!(t.id, "a"),
+            _ => panic!("a found row picks"),
+        }
+        assert!(matches!(rows(false).play(Action::Play(list.clone(), 1)), Action::Play(_, 1)));
+        assert!(matches!(rows(true).play(Action::Play(vec![], 0)), Action::Play(..)));
     }
 }

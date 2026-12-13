@@ -1815,12 +1815,7 @@ impl App {
         // A page still looked up from a link isn't the newest place to go any more.
         self.link_pending.take_if(|l| matches!(l, Link::Resolve(_) | Link::SongArtist { .. }));
         self.settings_query.clear();
-        // The transfer's signed-out search belongs to the search page it opened. Choosing
-        // a match for a song follows onto every page now (the banner, and a song row that
-        // picks instead of playing), so browsing for the right version keeps it.
-        if !matches!(self.page, Page::Search(_)) && self.xfer.picking.is_none() {
-            self.xfer.signed_out_query = None;
-        }
+        self.xfer.page_shown(&self.page);
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
         }

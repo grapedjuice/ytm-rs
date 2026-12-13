@@ -1038,6 +1038,28 @@ impl App {
         self.queue.repeats_one(&self.hidden_tracks)
     }
 
+    /// Speakers are looked for while they may be wanted: the music plays on them (or
+    /// reconnects to them), or the "Play on" menu was up a moment ago. Otherwise the mDNS
+    /// listener stops: it wakes for every device announcing itself on the network, all day.
+    pub(super) fn sync_speaker_search(&mut self, ctx: &egui::Context) {
+        // Long enough that the menu opened again soon still has its speakers listed.
+        const KEEP: Duration = Duration::from_secs(30);
+        // Played on, they're kept looked for (the audio thread started it), and a while
+        // after the music comes back here.
+        if self.destination.is_remote() {
+            self.speakers_wanted = Some(std::time::Instant::now());
+            return;
+        }
+        let Some(at) = self.speakers_wanted else { return };
+        let left = KEEP.saturating_sub(at.elapsed());
+        if left.is_zero() {
+            crate::destination::stop_looking();
+            self.speakers_wanted = None;
+        } else {
+            ctx.request_repaint_after(left);
+        }
+    }
+
     /// Applies Settings › Playback › Find speakers on your network: on, speakers are looked
     /// for; off, they're forgotten, and ones playing hand the music back to Windows' default
     /// device.
@@ -1046,6 +1068,7 @@ impl App {
         destination::set_allowed(self.local_network);
         if self.local_network {
             destination::discover();
+            self.speakers_wanted = Some(std::time::Instant::now());
         } else if self.destination.is_remote() {
             self.destination = Destination::default();
             self.destination_name.clear();

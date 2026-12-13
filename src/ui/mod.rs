@@ -809,6 +809,9 @@ pub struct App {
     destination: crate::destination::Destination,
     destination_name: String,
     output_devices: Vec<crate::audio::OutputDevice>,
+    /// When speakers were last wanted here (the "Play on" menu up, or the setting turned on):
+    /// with the music playing on this computer, looking for them stops a while after.
+    speakers_wanted: Option<std::time::Instant>,
     /// The language picked in Settings (`None`: the system's), saved; this run shows
     /// [`crate::i18n::current`] until the next start.
     language: Option<String>,
@@ -1100,8 +1103,17 @@ pub struct App {
     tray_left_focus: bool,
     /// Closing for real (Quit from the tray, restart to update): don't hide.
     exiting: bool,
-    /// Minimized, or hidden in the tray: the window's geometry isn't worth saving.
+    /// Minimized, hidden in the tray, or out of sight behind other windows (`occluded`):
+    /// nothing is drawn.
     window_hidden: bool,
+    /// The full window is up but can't be seen: other windows cover it, or it's on
+    /// another virtual desktop. Its geometry is still worth saving.
+    occluded: bool,
+    /// Tells winit when the window gets covered or uncovered, where the OS doesn't (Windows).
+    occlusion: crate::occluded::Watch,
+    /// A fingerprint of what the last save wrote, and whether it matched the one before.
+    last_save: Option<u64>,
+    save_unchanged: bool,
     /// When the window was last hidden (`trim_hidden`).
     hidden_since: Option<std::time::Instant>,
     /// How far giving memory back has got while hidden.
@@ -1143,6 +1155,25 @@ fn parse_gains(s: &str) -> Option<crate::audio::eq::Gains> {
 }
 
 impl App {
+    /// While the window is hidden, when the next thing that goes by the clock is due.
+    /// `None`: nothing is, and only an event (the audio thread's, a click on the tray)
+    /// wakes it.
+    fn hidden_wait(&self, playing: bool) -> Option<Duration> {
+        let sleep = match self.sleep {
+            Some(Sleep::At(at)) => Some(at.saturating_duration_since(std::time::Instant::now())),
+            _ => None,
+        };
+        // A song loading: its stalls and retries are timed by frames.
+        let buffering = self.buffering.then_some(Duration::from_secs(1));
+        // A jam keeps in step with the others' positions.
+        let jam = self.jam.active().then_some(Duration::from_secs(1));
+        // MPRIS widgets count the position on themselves: now and then, it's checked for
+        // drift (`media.rs`, `sync`). Windows and macOS keep it themselves.
+        let mpris = (cfg!(all(unix, not(target_os = "macos"))) && playing && self.media.is_some())
+            .then_some(Duration::from_secs(5));
+        [self.scrobble_wait(), sleep, buffering, jam, mpris].into_iter().flatten().min()
+    }
+
     /// Keep the audio thread's spectrum work tied to the one surface that shows it: now
     /// playing's visualizer. The playing row's bars are drawn without it.
     fn sync_spectrum(&mut self) {
@@ -1403,6 +1434,7 @@ impl App {
             destination: crate::destination::Destination::parse(&get("output_device").unwrap_or_default()),
             destination_name: get("output_device_name").unwrap_or_default(),
             output_devices: Vec::new(),
+            speakers_wanted: None,
             language,
             updater: None,
             storage: Default::default(),
@@ -1436,6 +1468,10 @@ impl App {
             tray_left_focus: false,
             exiting: false,
             window_hidden: false,
+            occluded: false,
+            occlusion: crate::occluded::Watch::new(),
+            last_save: None,
+            save_unchanged: false,
             hidden_since: None,
             trim: Trim::No,
             good_window: get("window"),
@@ -2269,6 +2305,7 @@ impl eframe::App for App {
         theme::set_anim_speed(ctx, self.anim_speed);
         theme::set_rubber_band(ctx, self.rubber_band);
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
+        self.mini.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
         let focused = ctx.input(|i| i.focused);
         let pointer_over = ctx.input(|i| i.pointer.hover_pos()).is_some();
@@ -2432,7 +2469,16 @@ impl eframe::App for App {
         #[cfg(target_os = "macos")]
         self.mac_window(ctx);
         self.sync_title(ctx);
-        self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
+        let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
+        // Only the full window: the mini player is small and kept in sight, and switching
+        // to or from it changes the window under the check.
+        let shown = !self.in_tray && !minimized && !self.mini.busy();
+        if refocused {
+            self.occlusion.recheck();
+        }
+        self.occlusion.poll(ctx, frame, shown);
+        self.occluded = shown && ctx.input(|i| i.viewport().occluded == Some(true));
+        self.window_hidden = self.in_tray || minimized || self.occluded;
         self.trim_hidden(ctx);
         comments::sweep_gifs();
         self.ask_lyrics(ctx);
@@ -2448,6 +2494,7 @@ impl eframe::App for App {
             self.restore_art();
         }
         self.sync_remote(ctx);
+        self.sync_speaker_search(ctx);
         self.sync_tempo();
         self.sync_discord(ctx);
         self.sync_song_notification(ctx);
@@ -2500,9 +2547,11 @@ impl eframe::App for App {
         .min(1.0);
         let np_transition = (self.np_open && np_progress < 1.0) || (!self.np_open && np_progress > 0.0);
         if self.window_hidden {
-            // In the tray or minimized: nothing to draw, only the player bookkeeping.
-            if playing || self.buffering {
-                ctx.request_repaint_after(Duration::from_millis(1000));
+            // In the tray, minimized or covered: nothing to draw, only the player
+            // bookkeeping. The audio thread's events wake it; what goes by the clock asks
+            // for its own time (here, or where it's kept: trim, A-B loop, SponsorBlock).
+            if let Some(wait) = self.hidden_wait(playing) {
+                ctx.request_repaint_after(wait);
             }
         } else if np_transition {
             pace::repaint_after(ctx, Duration::from_millis(33));
@@ -2959,7 +3008,48 @@ impl eframe::App for App {
         false
     }
 
+    /// In the tray or minimized, eframe saves a made-up window size that `save` puts
+    /// back, so every save rewrites the file even when nothing changed. Paused there
+    /// with nothing new since the last save, save far less often; closing still saves.
+    fn auto_save_interval(&self) -> Duration {
+        if self.window_hidden && !self.occluded && !self.playing() && self.save_unchanged {
+            Duration::from_secs(600)
+        } else {
+            Duration::from_secs(30)
+        }
+    }
+
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        let mut seen = SeenSave { storage, hash: std::hash::DefaultHasher::new() };
+        self.save_to(&mut seen);
+        let saved = std::hash::Hasher::finish(&seen.hash);
+        self.save_unchanged = self.last_save == Some(saved);
+        self.last_save = Some(saved);
+    }
+
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        self.settle_now();
+        if let (Some(bg), Some(gl)) = (&self.bg, gl) {
+            bg.destroy(gl);
+            crate::shader::destroy_glass(gl);
+        }
+        // A downloaded update installs as the app closes (and relaunches it when the
+        // user asked to restart).
+        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
+        if let Some(u) = &self.updater
+            && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
+        {
+            u.install(self.restart_for_update || self.restart_app);
+        }
+        if self.restart_app && !update_ready {
+            relaunch();
+        }
+    }
+}
+
+impl App {
+    /// Everything the app keeps between runs, written to `storage`.
+    fn save_to(&mut self, storage: &mut dyn eframe::Storage) {
         // Where eframe reads it back from, before it sizes the window: the saved size is
         // in points at this zoom. Everything else in egui's memory starts fresh.
         storage.set_string("egui", format!("(options:(zoom_factor:{:?}))", self.zoom));
@@ -3025,7 +3115,8 @@ impl eframe::App for App {
         storage.set_string("update_channel", if self.update_nightly { "nightly" } else { "stable" }.to_owned());
         // eframe has just saved the window's geometry. Minimized or in the tray that's
         // 0×0 at -32000, which would reopen as a speck: keep the last real one instead.
-        if self.window_hidden {
+        // Covered by other windows, it's where it is.
+        if self.window_hidden && !self.occluded {
             if let Some(w) = &self.good_window {
                 storage.set_string("window", w.clone());
             }
@@ -3141,24 +3232,31 @@ impl eframe::App for App {
             storage.set_string(k, v.clone());
         }
     }
+}
 
-    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
-        self.settle_now();
-        if let (Some(bg), Some(gl)) = (&self.bg, gl) {
-            bg.destroy(gl);
-            crate::shader::destroy_glass(gl);
-        }
-        // A downloaded update installs as the app closes (and relaunches it when the
-        // user asked to restart).
-        let update_ready = self.updater.as_ref().is_some_and(|u| matches!(u.state(), crate::update::State::Ready { .. }));
-        if let Some(u) = &self.updater
-            && (self.restart_for_update || self.auto_update || (self.restart_app && update_ready))
-        {
-            u.install(self.restart_for_update || self.restart_app);
-        }
-        if self.restart_app && !update_ready {
-            relaunch();
-        }
+/// Passes a save through, noting what it wrote so the next one can tell if anything changed.
+struct SeenSave<'a> {
+    storage: &'a mut dyn eframe::Storage,
+    hash: std::hash::DefaultHasher,
+}
+
+impl eframe::Storage for SeenSave<'_> {
+    fn get_string(&self, key: &str) -> Option<String> {
+        self.storage.get_string(key)
+    }
+
+    fn set_string(&mut self, key: &str, value: String) {
+        std::hash::Hash::hash(&(key, &value), &mut self.hash);
+        self.storage.set_string(key, value);
+    }
+
+    fn remove_string(&mut self, key: &str) {
+        std::hash::Hash::hash(&(key, ()), &mut self.hash);
+        self.storage.remove_string(key);
+    }
+
+    fn flush(&mut self) {
+        self.storage.flush();
     }
 }
 

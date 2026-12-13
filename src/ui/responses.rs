@@ -410,8 +410,9 @@ impl App {
                 }).collect();
                 // One made here that it doesn't list yet stays in.
                 super::collections::keep_made(&mut l.playlists, &mut self.made_playlists);
-                // One deleted here, waiting on its Undo, stays out.
-                l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
+                // One deleted or removed from library here, waiting on its Undo, stays out.
+                l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p) || self.removing_playlist_from_library(p)));
+                l.albums.retain(|c| !matches!(&c.target, Target::Album(a) if self.removing_album_from_library(a)));
                 super::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
                     Target::Album(id) => Some(id.as_str()),
                     _ => None,
@@ -1202,13 +1203,12 @@ impl App {
         }
         let message = match change {
             // Their earlier toasts offer Undo.
-            PlaylistChange::Removed | PlaylistChange::Deleted => return,
+            PlaylistChange::Removed | PlaylistChange::Deleted | PlaylistChange::RemovedFromLibrary => return,
             PlaylistChange::Added => crate::tr!("status-playlist-added"),
             PlaylistChange::Updated => crate::tr!("status-playlist-updated"),
             PlaylistChange::Sorted => crate::tr!("status-playlist-sorted"),
             PlaylistChange::SortFailed => crate::tr!("status-playlist-sort-failed"),
             PlaylistChange::SavedToLibrary => crate::tr!("status-library-saved"),
-            PlaylistChange::RemovedFromLibrary => crate::tr!("status-library-removed"),
         };
         self.toast(message);
     }

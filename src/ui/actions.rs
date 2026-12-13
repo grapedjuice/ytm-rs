@@ -500,8 +500,12 @@ impl App {
             Action::SaveToLibrary(target, save) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-save"));
+                } else if !save {
+                    self.remove_from_library_soon(target);
+                } else if self.removing_from_library(&target) {
+                    self.undo();
                 } else {
-                    self.backend.request(Req::SaveToLibrary { target, save });
+                    self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
             Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),

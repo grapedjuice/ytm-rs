@@ -9,8 +9,8 @@ use std::collections::HashMap;
 use crate::backend::{Req, UnlikeVersions};
 use crate::model::{Card, Target, Track};
 
-use super::lists::{LIKED_MUSIC, Taken, Unliked};
-use super::{App, LibTab, Page, queue};
+use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC, Taken, Unliked};
+use super::{App, LibTab, Page, queue, saved};
 
 pub enum Undo {
     Queue(queue::Saved),
@@ -20,6 +20,16 @@ pub enum Undo {
     Removal { id: String, rows: Vec<Taken> },
     /// A playlist deleted, and its card with its place in the library.
     Delete { id: String, card: Option<(usize, Card)> },
+    /// A song, album or playlist removed from the library.
+    RemoveFromLibrary {
+        target: Box<Target>,
+        /// The album's browse id when removing an album (directly or via its `save_id` playlist).
+        album_id: Option<String>,
+        /// Its card and place in `library.albums` or `library.playlists` (or `sidebar_cache`).
+        card: Option<(usize, Box<Card>)>,
+        /// Rows taken out of `LIBRARY_SONGS` when removing a song.
+        rows: Vec<Taken>,
+    },
 }
 
 impl Undo {
@@ -30,6 +40,7 @@ impl Undo {
             Undo::Unlike { send, .. } => Some(*send),
             Undo::Removal { id, rows } => Some(Req::RemoveFromPlaylist { items: items(&rows), playlist_id: id }),
             Undo::Delete { id, .. } => Some(Req::DeletePlaylist(id)),
+            Undo::RemoveFromLibrary { target, .. } => Some(Req::SaveToLibrary { target: *target, save: false }),
         }
     }
 }
@@ -65,6 +76,9 @@ impl App {
         }
         if let Undo::Delete { id, .. } = &undo {
             self.made_playlists.retain(|(c, _)| !matches!(&c.target, Target::Playlist(p) if p == id));
+        }
+        if matches!(&undo, Undo::RemoveFromLibrary { target, .. } if matches!(target.as_ref(), Target::Song(_))) {
+            saved::set_pending_song(None);
         }
         undo.into_req()
     }
@@ -177,6 +191,94 @@ impl App {
         self.toast_undo(crate::tr!("status-playlist-deleted"), Undo::Delete { id, card });
     }
 
+    /// Taken out of the library here at once, and from YouTube Music once the Undo is gone.
+    pub(super) fn remove_from_library_soon(&mut self, target: Target) {
+        if self.removing_from_library(&target) {
+            return;
+        }
+        let song_id = match &target {
+            Target::Song(track) => Some(track.id.clone()),
+            _ => None,
+        };
+        let mut album_id = None;
+        let mut card = None;
+        let mut rows = Vec::new();
+        match &target {
+            Target::Song(track) => {
+                if let Some(c) = self.lists.collection_mut(LIBRARY_SONGS) {
+                    let indices: Vec<usize> = c.tracks.iter().enumerate().filter_map(|(i, t)| (t.id == track.id).then_some(i)).collect();
+                    if !indices.is_empty() {
+                        rows = lists::taken(c, &indices);
+                        self.after_put_back(LIBRARY_SONGS);
+                    }
+                }
+            }
+            Target::Album(id) => {
+                album_id = Some(id.clone());
+                saved::set_album(id, false);
+                card = self.take_album_card(id);
+            }
+            Target::Playlist(id) => {
+                if let Some(aid) = self.album_id_for_save(id) {
+                    saved::set_album(&aid, false);
+                    card = self.take_album_card(&aid);
+                    album_id = Some(aid);
+                } else {
+                    card = self.playlist_cards().and_then(|cards| {
+                        let i = cards.iter().position(|c| matches!(&c.target, Target::Playlist(p) if p == id))?;
+                        Some((i, Box::new(cards.remove(i))))
+                    });
+                }
+            }
+            Target::Artist(_) => return,
+        }
+        self.toast_undo(
+            crate::tr!("status-library-removed"),
+            Undo::RemoveFromLibrary { target: Box::new(target), album_id, card, rows },
+        );
+        if let Some(id) = song_id {
+            saved::set_pending_song(Some(id));
+        }
+    }
+
+    fn take_album_card(&mut self, id: &str) -> Option<(usize, Box<Card>)> {
+        let albums = &mut self.library.as_mut()?.albums;
+        let i = albums.iter().position(|c| matches!(&c.target, Target::Album(a) if a == id))?;
+        Some((i, Box::new(albums.remove(i))))
+    }
+
+    /// Album page Save/Remove passes `c.save_id` as `Target::Playlist(save_id)`.
+    fn album_id_for_save(&self, save_id: &str) -> Option<String> {
+        let id = self.page_list()?;
+        let c = &self.lists.get(id)?.c;
+        (c.is_album && c.save_id.as_deref() == Some(save_id)).then(|| c.id.clone())
+    }
+
+    /// Whether `target` is waiting on its Remove-from-library Undo.
+    pub(super) fn removing_from_library(&self, target: &Target) -> bool {
+        let Some(Undo::RemoveFromLibrary { target: pending, album_id, .. }) = &self.undo else {
+            return false;
+        };
+        if pending.as_ref() == target {
+            return true;
+        }
+        match (target, album_id.as_deref()) {
+            (Target::Album(id), Some(aid)) => id == aid,
+            (Target::Playlist(save_id), Some(aid)) => self.album_id_for_save(save_id).as_deref() == Some(aid),
+            _ => false,
+        }
+    }
+
+    /// Playlist `id` waits to be removed from the library: a library load still listing it leaves it out.
+    pub(super) fn removing_playlist_from_library(&self, id: &str) -> bool {
+        matches!(&self.undo, Some(Undo::RemoveFromLibrary { target, album_id: None, .. }) if matches!(target.as_ref(), Target::Playlist(p) if p == id))
+    }
+
+    /// Album `id` waits to be removed from the library: a library load still listing it leaves it out.
+    pub(super) fn removing_album_from_library(&self, id: &str) -> bool {
+        matches!(&self.undo, Some(Undo::RemoveFromLibrary { album_id: Some(aid), .. }) if aid == id)
+    }
+
     /// Off a deleted playlist's page, and Back and Forward skip it.
     pub(super) fn leave_playlist(&mut self, id: &str) {
         let gone = Page::Playlist(id.to_owned());
@@ -273,6 +375,33 @@ impl App {
                     _ => self.request_library(),
                 }
             }
+            Undo::RemoveFromLibrary { target, album_id, card, rows } => {
+                self.toast = None;
+                match *target {
+                    Target::Song(_) => {
+                        saved::set_pending_song(None);
+                        if !rows.is_empty() {
+                            self.lists.put_back(LIBRARY_SONGS, rows);
+                            self.after_put_back(LIBRARY_SONGS);
+                        }
+                    }
+                    Target::Album(_) | Target::Playlist(_) => {
+                        if let Some(aid) = album_id {
+                            saved::set_album(&aid, true);
+                            match (self.library.as_mut().map(|l| &mut l.albums), card) {
+                                (Some(albums), Some((i, card))) => albums.insert(i.min(albums.len()), *card),
+                                _ => self.request_library(),
+                            }
+                        } else {
+                            match (self.playlist_cards(), card) {
+                                (Some(cards), Some((i, card))) => cards.insert(i.min(cards.len()), *card),
+                                _ => self.request_library(),
+                            }
+                        }
+                    }
+                    Target::Artist(_) => {}
+                }
+            }
         }
     }
 
@@ -300,5 +429,12 @@ mod tests {
         let liked = |id: &str| id != "other";
         assert_eq!(liked_before(["audio", "other", "plain"], Some(&stand_ins), liked), ["audio", "video", "plain"]);
         assert_eq!(liked_before(["audio", "plain"], None, liked), ["audio", "plain"]);
+    }
+
+    #[test]
+    fn settling_library_removal_sends_save_false() {
+        let target = Target::Playlist("PL123".to_owned());
+        let undo = Undo::RemoveFromLibrary { target: Box::new(target.clone()), album_id: None, card: None, rows: Vec::new() };
+        assert!(matches!(undo.into_req(), Some(Req::SaveToLibrary { target: t, save: false }) if t == target));
     }
 }

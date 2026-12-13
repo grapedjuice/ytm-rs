@@ -921,7 +921,7 @@ pub struct App {
     sleep: Option<Sleep>,
     /// SponsorBlock segments for a video, and when one was last skipped.
     segments: Option<(String, Vec<crate::sponsorblock::Segment>)>,
-    segment_skipped: f64,
+    segment_skipped: Option<std::time::Instant>,
     /// A-B repeat's stretch, and when it last went back to its start.
     ab_loop: Option<ab_loop::AbLoop>,
     loop_sought: Option<std::time::Instant>,
@@ -1111,9 +1111,8 @@ pub struct App {
     occluded: bool,
     /// Tells winit when the window gets covered or uncovered, where the OS doesn't (Windows).
     occlusion: crate::occluded::Watch,
-    /// A fingerprint of what the last save wrote, and whether it matched the one before.
-    last_save: Option<u64>,
-    save_unchanged: bool,
+    /// When the app last saved (`save_hidden`).
+    last_saved: std::time::Instant,
     /// When the window was last hidden (`trim_hidden`).
     hidden_since: Option<std::time::Instant>,
     /// How far giving memory back has got while hidden.
@@ -1470,8 +1469,7 @@ impl App {
             window_hidden: false,
             occluded: false,
             occlusion: crate::occluded::Watch::new(),
-            last_save: None,
-            save_unchanged: false,
+            last_saved: std::time::Instant::now(),
             hidden_since: None,
             trim: Trim::No,
             good_window: get("window"),
@@ -1562,7 +1560,7 @@ impl App {
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
             segments: None,
-            segment_skipped: f64::NEG_INFINITY,
+            segment_skipped: None,
             ab_loop: None,
             loop_sought: None,
             hotkeys,
@@ -2189,6 +2187,14 @@ impl App {
 
 
 
+/// Seconds on a clock that keeps going while the window is hidden. egui's
+/// (`ctx.input(|i| i.time)`) stands still then, as only `logic` runs: this one is for what
+/// must run out unseen (a toast's Undo, the switch to the mini player).
+pub(super) fn clock() -> f64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed().as_secs_f64()
+}
+
 fn window_refocused(was_focused: &mut bool, focused: bool) -> bool {
     let previous = std::mem::replace(was_focused, focused);
     focused && !previous
@@ -2307,6 +2313,7 @@ impl eframe::App for App {
         self.lyric_view.release_hidden(ctx.cumulative_pass_nr());
         self.mini.release_hidden(ctx.cumulative_pass_nr());
         let now = ctx.input(|i| i.time);
+        let wall = clock();
         let focused = ctx.input(|i| i.focused);
         let pointer_over = ctx.input(|i| i.pointer.hover_pos()).is_some();
         let lost_focus = self.was_focused && !focused;
@@ -2332,12 +2339,12 @@ impl eframe::App for App {
                 hidden,
                 fullscreen: self.fullscreen,
             },
-            FocusChange { lost: lost_focus, regained: refocused, pointer_over, now },
+            FocusChange { lost: lost_focus, regained: refocused, pointer_over, now: wall },
         ) {
             self.mini.request(on);
         }
         for at in [self.focus_mini_restore_at, self.focus_mini_switch_at].into_iter().flatten() {
-            ctx.request_repaint_after(Duration::from_secs_f64((at - now).max(0.0)));
+            ctx.request_repaint_after(Duration::from_secs_f64((at - wall).max(0.0)));
         }
         if tray_interacting && self.focus_mini_active {
             self.focus_mini_interacted = true;
@@ -2354,7 +2361,7 @@ impl eframe::App for App {
         if let Some(t) = self.sorting.values().filter_map(lists::SortWait::due).reduce(f64::min) {
             ctx.request_repaint_after(Duration::from_secs_f64((t - now).max(0.0)));
         }
-        self.skip_segments(ctx, now);
+        self.skip_segments(ctx);
         self.keep_looping(ctx);
         hotkeys::poll(self, ctx, frame);
         // System media controls and taskbar buttons follow the player however it changed.
@@ -2471,14 +2478,16 @@ impl eframe::App for App {
         self.sync_title(ctx);
         let minimized = ctx.input(|i| i.viewport().minimized == Some(true));
         // Only the full window: the mini player is small and kept in sight, and switching
-        // to or from it changes the window under the check.
-        let shown = !self.in_tray && !minimized && !self.mini.busy();
+        // to or from it changes the window under the check. One about to turn into it (focus
+        // went to a window that may cover it) waits for that.
+        let shown = !self.in_tray && !minimized && !self.mini.busy() && self.focus_mini_switch_at.is_none();
         if refocused {
             self.occlusion.recheck();
         }
         self.occlusion.poll(ctx, frame, shown);
         self.occluded = shown && ctx.input(|i| i.viewport().occluded == Some(true));
         self.window_hidden = self.in_tray || minimized || self.occluded;
+        self.save_hidden(ctx, frame);
         self.trim_hidden(ctx);
         comments::sweep_gifs();
         self.ask_lyrics(ctx);
@@ -2508,27 +2517,30 @@ impl eframe::App for App {
             playing: self.playing() || self.buffering,
         };
         ctx.data_mut(|d| d.insert_temp(widgets::NowPlaying::id(), np));
+        // Toasts go by `clock`: an Undo's time runs out with the window hidden too.
         let hold = f64::from(self.toast_hold()) + theme::secs(0.4);
         let toast_hovered = !self.window_hidden && shell::toast_hovered(ctx);
         if let Some((_, t)) = &mut self.toast {
             if *t < 0.0 {
-                *t = now;
-            } else if toast_hovered && now - *t > 0.25 {
+                *t = wall;
+            } else if toast_hovered && wall - *t > 0.25 {
                 // The toast stays available while its Undo is under the pointer.
-                *t = now - 0.25;
-            } else if now - *t > hold {
+                *t = wall - 0.25;
+            } else if wall - *t > hold {
                 self.toast = None;
             }
         }
         if self.toast.is_none() {
             self.settle();
             if let Some(msg) = self.toast_after_unlike.take() {
-                self.toast = Some((msg, now));
+                self.toast = Some((msg, wall));
                 ctx.request_repaint();
             }
-        } else if self.undo.is_some() {
-            // Its time runs out even with the window hidden, when nothing else draws.
-            ctx.request_repaint_after(Duration::from_secs(1));
+        } else if self.undo.is_some()
+            && let Some((_, t)) = &self.toast
+        {
+            // Woken for it to run out when nothing else draws (hidden, say).
+            ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
         recognize::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, every page and the
@@ -2653,7 +2665,7 @@ impl eframe::App for App {
             mini::video_pip(self, ui, now);
             // Any shape: by every edge and corner, unlike the strip.
             titlebar::resize_edges(&ctx);
-            shell::toast(self, &ctx, now);
+            shell::toast(self, &ctx);
             self.mini.fade_in(&ctx, now, Color32::BLACK);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
@@ -2671,7 +2683,7 @@ impl eframe::App for App {
                 mini::strip(self, ui, now);
                 titlebar::resize_sides(&ctx);
                 // "Sign in to like songs" and such: shown here too, not timed out unseen.
-                shell::toast(self, &ctx, now);
+                shell::toast(self, &ctx);
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
             }
             dev_screenshot(&ctx, now);
@@ -2937,7 +2949,7 @@ impl eframe::App for App {
         notes::dialog(self, &ctx);
         shell::suggestions(self, &ctx);
         recognize::inline(self, &ctx);
-        shell::toast(self, &ctx, now);
+        shell::toast(self, &ctx);
 
         // Full screen may have come or gone this frame, and the buttons go with it.
         titlebar::set_fullscreen(&ctx, self.fullscreen);
@@ -3008,23 +3020,16 @@ impl eframe::App for App {
         false
     }
 
-    /// In the tray or minimized, eframe saves a made-up window size that `save` puts
-    /// back, so every save rewrites the file even when nothing changed. Paused there
-    /// with nothing new since the last save, save far less often; closing still saves.
+    /// Hidden, the app saves by itself (`save_hidden`). eframe would also write a made-up
+    /// window size (in the tray or minimized) that `save` puts back, rewriting the file
+    /// every time with nothing changed. Closing still saves.
     fn auto_save_interval(&self) -> Duration {
-        if self.window_hidden && !self.occluded && !self.playing() && self.save_unchanged {
-            Duration::from_secs(600)
-        } else {
-            Duration::from_secs(30)
-        }
+        if self.window_hidden { Duration::MAX } else { AUTO_SAVE }
     }
 
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        let mut seen = SeenSave { storage, hash: std::hash::DefaultHasher::new() };
-        self.save_to(&mut seen);
-        let saved = std::hash::Hasher::finish(&seen.hash);
-        self.save_unchanged = self.last_save == Some(saved);
-        self.last_save = Some(saved);
+        self.save_to(storage);
+        self.last_saved = std::time::Instant::now();
     }
 
     fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
@@ -3047,7 +3052,29 @@ impl eframe::App for App {
     }
 }
 
+/// How often what the app keeps is saved.
+const AUTO_SAVE: Duration = Duration::from_secs(30);
+
 impl App {
+    /// Saves while the window is hidden. eframe saves only on frames it draws, none of
+    /// which run then, so something changed meanwhile (from the tray, media keys, a remote)
+    /// would wait for the window to come back. Saved here instead, a while after the
+    /// frame that may have changed it: frames run hidden only when something happens.
+    /// The file is written only when something in it changed.
+    fn save_hidden(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        if !self.window_hidden {
+            return;
+        }
+        let left = AUTO_SAVE.saturating_sub(self.last_saved.elapsed());
+        if !left.is_zero() {
+            ctx.request_repaint_after(left);
+            return;
+        }
+        let Some(storage) = frame.storage_mut() else { return };
+        eframe::App::save(self, storage);
+        storage.flush();
+    }
+
     /// Everything the app keeps between runs, written to `storage`.
     fn save_to(&mut self, storage: &mut dyn eframe::Storage) {
         // Where eframe reads it back from, before it sizes the window: the saved size is
@@ -3231,32 +3258,6 @@ impl App {
         for (k, v) in self.imported.iter().flatten() {
             storage.set_string(k, v.clone());
         }
-    }
-}
-
-/// Passes a save through, noting what it wrote so the next one can tell if anything changed.
-struct SeenSave<'a> {
-    storage: &'a mut dyn eframe::Storage,
-    hash: std::hash::DefaultHasher,
-}
-
-impl eframe::Storage for SeenSave<'_> {
-    fn get_string(&self, key: &str) -> Option<String> {
-        self.storage.get_string(key)
-    }
-
-    fn set_string(&mut self, key: &str, value: String) {
-        std::hash::Hash::hash(&(key, &value), &mut self.hash);
-        self.storage.set_string(key, value);
-    }
-
-    fn remove_string(&mut self, key: &str) {
-        std::hash::Hash::hash(&(key, ()), &mut self.hash);
-        self.storage.remove_string(key);
-    }
-
-    fn flush(&mut self) {
-        self.storage.flush();
     }
 }
 

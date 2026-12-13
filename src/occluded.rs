@@ -41,6 +41,10 @@ impl Area {
 /// drawing for nothing is the safe mistake.
 const MAX_WINDOWS: usize = 1024;
 const MAX_PARTS: usize = 2048;
+/// The most windows looked at going up the z-order, hidden ones and the app's own
+/// included: past it, the window is taken as seen.
+#[cfg(windows)]
+const MAX_STEPS: usize = 512;
 
 /// What of `parts` is left showing with `cover` over them: each part that `cover` reaches
 /// splits into the bands above, below, left and right of it.
@@ -95,6 +99,9 @@ pub fn covered(window: Area, screens: &[Area], covers: impl IntoIterator<Item = 
 /// How often a shown window is looked at again, and how soon uncovering is noticed.
 #[cfg(windows)]
 const EVERY: Duration = Duration::from_secs(1);
+/// How soon telling winit is tried again when posting the message failed.
+#[cfg(windows)]
+const RETRY: Duration = Duration::from_millis(100);
 
 /// Looks at the window now and then and tells winit when that changes. Windows only;
 /// elsewhere it does nothing.
@@ -104,8 +111,9 @@ pub struct Watch {
     /// What winit was last told.
     #[cfg(windows)]
     reported: bool,
-    /// Never for screenshots and scripted runs (`YTM_SCREENSHOT`, `YTM_SCRIPT`,
-    /// `YTM_BACKGROUND`): they draw a window that may well be behind others.
+    /// Never for screenshots and scripted runs (`YTM_SCREENSHOT`, `YTM_SCRIPT`): they draw a
+    /// window that may well be behind others. `YTM_BACKGROUND`'s off-screen window needs
+    /// nothing of its own: what's on no screen is never taken as covered.
     #[cfg(windows)]
     off: bool,
 }
@@ -118,7 +126,7 @@ impl Watch {
             #[cfg(windows)]
             reported: false,
             #[cfg(windows)]
-            off: ["YTM_SCREENSHOT", "YTM_SCRIPT", "YTM_BACKGROUND"].iter().any(|v| std::env::var_os(v).is_some()),
+            off: ["YTM_SCREENSHOT", "YTM_SCRIPT"].iter().any(|v| std::env::var_os(v).is_some()),
         }
     }
 
@@ -144,9 +152,12 @@ impl Watch {
             let now = Instant::now();
             if !shown {
                 self.next = None;
-                if self.reported {
+                // Not told, winit would go on taking the window as covered: try again soon.
+                if self.reported && win::report(hwnd, false) {
                     self.reported = false;
-                    win::report(hwnd, false);
+                }
+                if self.reported {
+                    ctx.request_repaint_after(RETRY);
                 }
                 return;
             }
@@ -154,14 +165,15 @@ impl Watch {
                 Some(at) if now < at => at,
                 _ => {
                     let covered = win::covered(hwnd);
-                    if covered != self.reported {
+                    // What winit was told stands until telling it the change worked.
+                    if covered != self.reported && win::report(hwnd, covered) {
                         self.reported = covered;
-                        win::report(hwnd, covered);
                     }
-                    *self.next.insert(now + EVERY)
+                    let wait = if covered == self.reported { EVERY } else { RETRY };
+                    *self.next.insert(now + wait)
                 }
             };
-            if self.reported {
+            if self.reported || next - now < EVERY {
                 ctx.request_repaint_after(next - now);
             }
         }
@@ -189,13 +201,12 @@ mod win {
     }
 
     /// Tell winit (see vendor/winit's `OCCLUDED_MSG_ID`), which passes it on as `Occluded`.
-    pub fn report(hwnd: HWND, covered: bool) {
+    /// Whether the message went.
+    pub fn report(hwnd: HWND, covered: bool) -> bool {
         // SAFETY: a registered message's id, posted to the app's own window.
         unsafe {
             let id = RegisterWindowMessageW(w!("ytm-rs::Occluded"));
-            if id != 0 {
-                let _ = PostMessageW(Some(hwnd), id, WPARAM(usize::from(covered)), LPARAM(0));
-            }
+            id != 0 && PostMessageW(Some(hwnd), id, WPARAM(usize::from(covered)), LPARAM(0)).is_ok()
         }
     }
 
@@ -210,22 +221,29 @@ mod win {
         Area { left: r.left, top: r.top, right: r.right, bottom: r.bottom }
     }
 
-    /// Where the window shows: its frame without the invisible resize borders, if DWM
-    /// says, else its whole rectangle.
-    fn bounds(hwnd: HWND) -> Option<Area> {
+    /// Where the window shows: its frame without the invisible resize borders, as DWM
+    /// says. Its whole rectangle would take those borders for part of it.
+    fn frame(hwnd: HWND) -> Option<Area> {
         let mut r = RECT::default();
         // SAFETY: the attribute is a RECT, the size passed.
         let dwm = unsafe {
             DwmGetWindowAttribute(hwnd, DWMWA_EXTENDED_FRAME_BOUNDS, &mut r as *mut RECT as *mut _, size_of::<RECT>() as u32)
         };
-        if dwm.is_ok() {
-            return Some(area(r));
-        }
-        // SAFETY: a RECT to fill.
-        unsafe { GetWindowRect(hwnd, &mut r) }.ok().map(|()| area(r))
+        dwm.is_ok().then(|| area(r))
     }
 
-    fn screens() -> Vec<Area> {
+    /// The app's own window: its frame, else its whole rectangle (more of it to find
+    /// showing, the safe side).
+    fn own_bounds(hwnd: HWND) -> Option<Area> {
+        frame(hwnd).or_else(|| {
+            let mut r = RECT::default();
+            // SAFETY: a RECT to fill.
+            unsafe { GetWindowRect(hwnd, &mut r) }.ok().map(|()| area(r))
+        })
+    }
+
+    /// The monitors' rectangles; `None` if they couldn't all be listed.
+    fn screens() -> Option<Vec<Area>> {
         unsafe extern "system" fn each(_: HMONITOR, _: HDC, rect: *mut RECT, data: LPARAM) -> BOOL {
             // SAFETY: `data` is the Vec below, alive for the call; `rect` is the monitor's.
             unsafe {
@@ -238,8 +256,8 @@ mod win {
         }
         let mut screens: Vec<Area> = Vec::new();
         // SAFETY: the callback only runs within the call, while `screens` lives.
-        let _ = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut screens as *mut Vec<Area> as isize)) };
-        screens
+        let listed = unsafe { EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut screens as *mut Vec<Area> as isize)) };
+        listed.as_bool().then_some(screens)
     }
 
     /// Whether `hwnd`, a window above ours, hides what's under it: shown, not one of the
@@ -290,18 +308,30 @@ mod win {
         if cloaked(ours) & DWM_CLOAKED_SHELL != 0 {
             return true;
         }
-        let Some(window) = bounds(ours) else { return false };
+        let Some(window) = own_bounds(ours) else { return false };
+        // Some monitors missing, a window on them would be taken as covered there.
+        let Some(screens) = screens() else { return false };
         let mut at = ours;
+        let mut steps = 0;
+        // Ending the walk early leaves part of the window uncovered: taken as seen.
         let above = std::iter::from_fn(|| {
             loop {
+                steps += 1;
+                if steps > super::MAX_STEPS {
+                    return None;
+                }
                 // SAFETY: walking up the z-order; it ends with the top window (an error).
                 at = unsafe { GetWindow(at, GW_HWNDPREV) }.ok()?;
-                if hides(at) {
-                    return Some(bounds(at).unwrap_or(Area { left: 0, top: 0, right: 0, bottom: 0 }));
+                // One whose frame DWM won't give is skipped: its rectangle has invisible
+                // borders that hide nothing.
+                if hides(at)
+                    && let Some(cover) = frame(at)
+                {
+                    return Some(cover);
                 }
             }
         });
-        super::covered(window, &screens(), above)
+        super::covered(window, &screens, above)
     }
 }
 
@@ -371,6 +401,15 @@ mod tests {
         assert!(!covered(a(100, 100, 100, 700), &[SCREEN], [SCREEN]));
         assert!(!covered(a(900, 700, 100, 100), &[SCREEN], [SCREEN]));
         assert!(!covered(a(100, 100, 900, 700), &[], [SCREEN]));
+    }
+
+    #[test]
+    fn an_off_screen_window_is_never_covered() {
+        // Where `YTM_BACKGROUND` opens it: left of every monitor, whatever is above it.
+        let window = a(-4000, 0, -2080, 1057);
+        let right = a(1920, 0, 3840, 1080);
+        assert!(!covered(window, &[SCREEN, right], [a(-9000, -9000, 9000, 9000)]));
+        assert!(!covered(window, &[SCREEN, right], [window, SCREEN, right]));
     }
 
     #[test]

@@ -436,6 +436,54 @@ impl Queue {
         }
     }
 
+    /// `advance`, past the songs in `hidden` (a song's Hide song). False when none is left
+    /// to play, and then the queue stays on the song it was on.
+    pub fn advance_past(&mut self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.step_past(hidden, Self::advance)
+    }
+
+    /// `back`, past the songs in `hidden`, as `advance_past`.
+    pub fn back_past(&mut self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.step_past(hidden, Self::back)
+    }
+
+    fn step_past(&mut self, hidden: &std::collections::HashSet<String>, step: fn(&mut Self) -> bool) -> bool {
+        let (from, len) = (self.index, self.entries.len());
+        for _ in 0..len.max(1) {
+            if !step(self) {
+                break;
+            }
+            if !self.current().is_some_and(|t| hidden.contains(&t.id)) {
+                return true;
+            }
+        }
+        // An explicit song left to finish may have gone on the way: then there's no going back.
+        if self.entries.len() == len {
+            self.index = from;
+        }
+        false
+    }
+
+    /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish when
+    /// those were hidden.
+    pub fn repeats_one(&self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.repeat == Repeat::One && !self.current().is_some_and(|t| (self.hide_explicit && t.explicit) || hidden.contains(&t.id))
+    }
+
+    /// What gapless handoff stages after the current song: none at the end of a playlist still
+    /// loading (`advance` waits for more there instead of wrapping on Repeat All), or when what
+    /// comes is explicit while those are hidden, or hidden itself (the song's end skips it).
+    pub fn gapless_next(&self, repeat_one: bool, hidden: &std::collections::HashSet<String>) -> Option<&Track> {
+        let track = if repeat_one {
+            self.current()
+        } else if self.fill.is_some() && self.at_end() {
+            None
+        } else {
+            self.upcoming()
+        }?;
+        (!(self.hide_explicit && track.explicit) && !hidden.contains(&track.id)).then_some(track)
+    }
+
     /// What plays after the current song, to fetch ahead.
     pub fn upcoming(&self) -> Option<&Track> {
         let i = self.index?;
@@ -1735,5 +1783,54 @@ mod tests {
         back.toggle_shuffle();
         assert!(!back.entries.iter().any(|e| e.track.id.starts_with('r')), "{:?}", ids(&back));
         assert_eq!(back.entries.len(), 8);
+    }
+
+    fn hidden(ids: &[&str]) -> std::collections::HashSet<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn next_and_previous_step_past_hidden_songs() {
+        let mut q = queue(&["a", "b", "c", "d"], 0, Repeat::Off);
+        let h = hidden(&["b", "c"]);
+        assert!(q.advance_past(&h));
+        assert_eq!(q.index, Some(3));
+        assert!(q.back_past(&h));
+        assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn with_only_hidden_songs_left_the_queue_stays_on_the_song_playing() {
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert!(!q.advance_past(&hidden(&["b", "c"])));
+        assert_eq!(q.index, Some(0));
+        q.index = Some(2);
+        assert!(!q.back_past(&hidden(&["a", "b"])));
+        assert_eq!(q.index, Some(2));
+        // Repeat All comes round to the song playing, and with every song hidden it stops.
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::All);
+        assert!(q.advance_past(&hidden(&["b", "c"])));
+        assert_eq!(q.index, Some(0));
+        assert!(!q.advance_past(&hidden(&["a", "b", "c"])));
+        assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn repeat_one_doesnt_replay_a_hidden_song() {
+        let q = queue(&["a", "b"], 0, Repeat::One);
+        assert!(q.repeats_one(&hidden(&[])));
+        assert!(q.repeats_one(&hidden(&["b"])));
+        assert!(!q.repeats_one(&hidden(&["a"])));
+    }
+
+    #[test]
+    fn gapless_doesnt_stage_a_hidden_song() {
+        let q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("b"));
+        // The song's end skips it instead, onto what plays.
+        assert!(q.gapless_next(false, &hidden(&["b"])).is_none());
+        let q = queue(&["a", "b"], 1, Repeat::All);
+        assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("a"));
+        assert!(q.gapless_next(false, &hidden(&["a"])).is_none());
     }
 }

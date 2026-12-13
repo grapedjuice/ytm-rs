@@ -336,12 +336,13 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
-            Action::ToggleHidden(id) => {
-                if !self.hidden_tracks.remove(&id) {
-                    if self.staged.as_ref().is_some_and(|s| s.track.id == id) {
-                        self.clear_staged();
-                    }
-                    self.hidden_tracks.insert(id);
+            Action::Hide(id, hide) => {
+                // A hidden song staged to follow gapless is dropped (`sync_staged`).
+                let hidden = std::sync::Arc::make_mut(&mut self.hidden_tracks);
+                if hide {
+                    hidden.insert(id);
+                } else {
+                    hidden.remove(&id);
                 }
             }
             Action::Share(target) => {

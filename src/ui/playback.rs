@@ -876,18 +876,9 @@ impl App {
         self.gen_counter
     }
 
-    /// What track gapless handoff should stage after the current song. Returns `None` at
-    /// the end of a playlist still loading (`queue.fill.is_some()`), where `Queue::advance`
-    /// waits for more tracks instead of wrapping on Repeat All.
+    /// What track gapless handoff should stage after the current song (`Queue::gapless_next`).
     fn gapless_next(&self, repeat_one: bool) -> Option<&Track> {
-        let track = if repeat_one {
-            self.current()
-        } else if self.queue.fill.is_some() && self.queue.at_end() {
-            None
-        } else {
-            self.queue.upcoming()
-        }?;
-        (!(self.hide_explicit && track.explicit)).then_some(track)
+        self.queue.gapless_next(repeat_one, &self.hidden_tracks)
     }
 
     /// Stage the next track's decoder ahead of the current song's end for gapless handoff.
@@ -971,7 +962,9 @@ impl App {
             }
             return;
         };
-        if !staged.repeat_one && !self.advance_skipping_hidden() {
+        // The staged song is never a hidden one (`gapless_next`, `sync_staged`): the queue
+        // steps onto what the audio now plays.
+        if !staged.repeat_one && !self.queue.advance() {
             self.stop_untracked_gapless();
             return;
         }
@@ -1024,10 +1017,10 @@ impl App {
         hidden
     }
 
-    /// Repeat One replays the song, unless it's an explicit one left to finish when those
-    /// were hidden.
+    /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish
+    /// when those were hidden.
     pub(super) fn repeats_one(&self) -> bool {
-        self.queue.repeat == Repeat::One && !self.current().is_some_and(|t| self.hide_explicit && t.explicit)
+        self.queue.repeats_one(&self.hidden_tracks)
     }
 
     /// Applies Settings › Playback › Find speakers on your network: on, speakers are looked
@@ -1149,32 +1142,9 @@ impl App {
         }
     }
 
-    /// Advance the queue, skipping any tracks in `hidden_tracks`.
+    /// Advance the queue past hidden songs (`Queue::advance_past`).
     fn advance_skipping_hidden(&mut self) -> bool {
-        let max = self.queue.entries.len().max(1);
-        for _ in 0..max {
-            if !self.queue.advance() {
-                return false;
-            }
-            if self.current().is_none_or(|t| !self.hidden_tracks.contains(&t.id)) {
-                return true;
-            }
-        }
-        false
-    }
-
-    /// Step back in the queue, skipping any tracks in `hidden_tracks`.
-    fn back_skipping_hidden(&mut self) -> bool {
-        let max = self.queue.entries.len().max(1);
-        for _ in 0..max {
-            if !self.queue.back() {
-                return false;
-            }
-            if self.current().is_none_or(|t| !self.hidden_tracks.contains(&t.id)) {
-                return true;
-            }
-        }
-        false
+        self.queue.advance_past(&self.hidden_tracks)
     }
 
     pub(super) fn next(&mut self) {
@@ -1225,7 +1195,7 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
-        if self.back_skipping_hidden() {
+        if self.queue.back_past(&self.hidden_tracks) {
             self.play_current();
         }
     }

@@ -858,7 +858,7 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
         }
         Action::Open(Target::Song(t)) | Action::Radio(t) | Action::Mix(t, _) | Action::Enqueue(t) => request(app, Cmd::Add { track: t }),
         Action::PlayNext(t) => request(app, Cmd::Next { track: t }),
-        Action::PlayCollection(..) | Action::QueueCollection(..) | Action::Shuffle(_) => app.toast(crate::tr!("jam-add-one")),
+        Action::PlayCollection(..) | Action::QueueCollection(..) | Action::Shuffle(_) | Action::PlayAll(_) => app.toast(crate::tr!("jam-add-one")),
         Action::QueueJump(i) => request(app, Cmd::Jump { index: i }),
         Action::QueueRemove(_) | Action::QueueNext(_) => app.toast(crate::tr!("jam-host-only-queue")),
         Action::QueueClear => app.toast(crate::tr!("jam-host-only-queue")),

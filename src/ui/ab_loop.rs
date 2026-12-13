@@ -12,6 +12,15 @@ use crate::theme::{self, icon};
 /// jam's guests (a jump of over 1.5 s) and comes after SponsorBlock's 1.5 s between skips.
 const MIN_LEN: f64 = 2.0;
 
+/// How long a seek takes to show in the position: no second one meanwhile.
+const SEEK_SETTLE: Duration = Duration::from_millis(500);
+
+/// What's left at `now` of a wait of `len` from `since`, if any. By the clock, not egui's:
+/// that one stands still while the window is hidden.
+pub(super) fn wait_left(since: Option<Instant>, len: Duration, now: Instant) -> Option<Duration> {
+    since.map(|t| len.saturating_sub(now.saturating_duration_since(t))).filter(|d| !d.is_zero())
+}
+
 /// A stretch of song `id`: from `start` (its beginning until one is set) to `end`, in
 /// seconds. It loops once it has an end.
 #[derive(Clone, Debug, PartialEq)]
@@ -119,9 +128,10 @@ impl App {
         if self.resume_at.is_some() || self.buffering || !self.playing() {
             return;
         }
-        // A seek takes a moment to show in the position: don't send it twice. By the clock,
-        // not egui's: that one stands still while the window is hidden.
-        if self.loop_sought.is_some_and(|t| t.elapsed() < Duration::from_millis(500)) {
+        // A seek takes a moment to show in the position: don't send it twice, but look again
+        // once it has (nothing else may wake it, hidden).
+        if let Some(left) = wait_left(self.loop_sought, SEEK_SETTLE, Instant::now()) {
+            ctx.request_repaint_after(left);
             return;
         }
         let Some((start, end)) = self.ab_stretch() else { return };
@@ -200,7 +210,20 @@ pub(super) fn paint_loop(app: &App, ui: &Ui, line: Rect, total: f32, pos: f32, r
 
 #[cfg(test)]
 mod tests {
-    use super::AbLoop;
+    use std::time::{Duration, Instant};
+
+    use super::{AbLoop, wait_left};
+
+    #[test]
+    fn a_wait_says_what_is_left_of_it() {
+        let now = Instant::now();
+        let len = Duration::from_millis(500);
+        assert_eq!(wait_left(None, len, now), None, "nothing waited for");
+        assert_eq!(wait_left(Some(now), len, now), Some(len));
+        assert_eq!(wait_left(Some(now - Duration::from_millis(200)), len, now), Some(Duration::from_millis(300)));
+        assert_eq!(wait_left(Some(now - len), len, now), None, "over: no wake asked for");
+        assert_eq!(wait_left(Some(now - Duration::from_secs(5)), len, now), None);
+    }
 
     fn song() -> AbLoop {
         AbLoop { id: "a".into(), start: 0.0, end: None }

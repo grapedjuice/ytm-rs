@@ -4827,6 +4827,7 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
     popup.close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         // Speakers turn up as they answer, and connect a while after they're picked.
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(250));
+        app.speakers_wanted = Some(std::time::Instant::now());
         widgets::menu_body(ui, width);
         // As tall as what's in it: it scrolls only past what the window has room for.
         let room = ui.ctx().content_rect().height() - 140.0;

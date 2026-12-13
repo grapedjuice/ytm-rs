@@ -938,6 +938,13 @@ impl Mini {
         self.lyrics
     }
 
+    /// Called every frame, as the full window's lyrics are: the card's and the pill's lyric
+    /// glows go once they aren't drawn (the full window is back, or the lyrics are off).
+    pub fn release_hidden(&mut self, pass: u64) {
+        self.lyric_view.release_hidden(pass);
+        self.pill_lyric_view.release_hidden(pass);
+    }
+
     /// The strip is showing (not mid-switch).
     pub fn showing(&self) -> bool {
         self.on && self.switch.is_none()

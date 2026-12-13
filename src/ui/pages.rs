@@ -48,9 +48,15 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     let out = area.show(ui, |ui| {
         ui.set_max_width((ui.available_width() - 20.0).max(0.0));
         ui.add_space(18.0 * (1.0 - t) + insets[0]);
+        // Choosing a match for a transferred song follows onto every page but the
+        // transfer's own, so hunting the right version never looks like it lost the pick.
+        if page != Page::Transfer {
+            super::transfer::pick_banner(app, ui);
+        }
         match &page {
             Page::Home => home(app, ui, now),
             Page::Explore => explore(app, ui, now),
+            Page::NewReleases => new_releases(app, ui, now),
             Page::Mood(p) => mood(app, ui, p, now),
             Page::Search(q) => search(app, ui, q, now),
             Page::Album(id) | Page::Playlist(id) => collection(app, ui, id, now),
@@ -76,7 +82,7 @@ pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
                 && let Some(token) = h.continuation.clone()
             {
                 h.loading_more = Some(now);
-                app.backend.request(crate::backend::Req::HomeMore(token));
+                app.backend.request(crate::backend::Req::HomeMore(token, app.home_videos));
             }
         }
     }
@@ -90,6 +96,8 @@ pub(super) struct Rows {
     now: f64,
     hide_explicit: bool,
     replays: bool,
+    /// A match for a transferred song is being chosen: a song row picks its song.
+    transfer_pick: bool,
 }
 
 impl Rows {
@@ -101,7 +109,23 @@ impl Rows {
             now,
             hide_explicit: app.hide_explicit,
             replays: app.click_replays(),
+            transfer_pick: app.xfer.picking.is_some(),
         }
+    }
+
+    /// What a song row's click does: plays, or picks its song while a transfer match is
+    /// being chosen (that follows onto every page, its banner above).
+    fn play(&self, a: Action) -> Action {
+        match super::actions::picked_track(&a) {
+            Some(t) if self.transfer_pick => Action::TransferPick(t),
+            _ => a,
+        }
+    }
+
+    /// What a click on a song grid's row (Home, Explore, Related) does: starts its radio,
+    /// or picks its song while a transfer match is being chosen, as a list's row does.
+    pub(super) fn open_song(&self, t: Track) -> Action {
+        if self.transfer_pick { Action::TransferPick(t) } else { Action::Open(Target::Song(t)) }
     }
 
     /// Rows a click doesn't play from as a list (the queue, Related): the song playing keeps its bars.
@@ -132,6 +156,7 @@ impl Rows {
             queue_remove: None,
             album_artists: false,
             replays: self.replays && self.current.is(&t.id),
+            hidden: false,
         }
     }
 }
@@ -238,6 +263,23 @@ fn card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<A
     release_card_row(ui, id, title, cards, acts, false);
 }
 
+/// [`card_row`] with Show all at the end of its heading: whether it was clicked.
+fn card_row_show_all(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>) -> bool {
+    if cards.is_empty() {
+        return false;
+    }
+    let g = arrive::group(ui, id);
+    let ((l, r), all) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, None, None, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-show-all")), None));
+    let nudge = r as i32 - l as i32;
+    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
+        ui.spacing_mut().item_spacing.x = 18.0;
+        for (i, c) in cards.iter().enumerate() {
+            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+        }
+    });
+    all
+}
+
 fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &mut Vec<Action>, more: bool) -> bool {
     if cards.is_empty() {
         return false;
@@ -257,15 +299,19 @@ fn release_card_row(ui: &mut Ui, id: &str, title: &str, cards: &[Card], acts: &m
 /// song starts its radio. Returns whether the arrows reached the end, where there can be
 /// `more` to bring in.
 #[allow(clippy::too_many_arguments)]
-fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, more: bool, hide: Option<&mut bool>) -> bool {
+fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, tracks: &[Track], rows: usize, play_all: bool, more: bool, hide: Option<&mut bool>) -> bool {
+    let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
     let g = arrive::group(ui, id);
-    let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, None, Some(shelf_arrows(ui, id, more)), hide));
+    let action = (play_all && !tracks.is_empty()).then_some(crate::tr!("ui-play-all"));
+    let ((l, r), play) = arrive::item(ui, g, 0, 10.0, |ui| shelf_header_action(ui, title, strap, None, Some(shelf_arrows(ui, id, more)), action, hide));
+    if play {
+        acts.push(Action::PlayAll(tracks.iter().copied().cloned().collect()));
+    }
     let nudge = r as i32 - l as i32;
     // Columns of about 360 that fill the width exactly, as the shelf shows whole ones only.
     let avail = ui.available_width();
     let cols = ((avail + 16.0) / (360.0 + 16.0)).round().max(1.0);
     let col_w = ((avail + 16.0) / cols - 16.0).max(1.0);
-    let tracks: Vec<&Track> = tracks.iter().filter(|t| rows_ctx.shows(t)).collect();
     let mut picked = None;
     let (_, reached_end) = h_scroll(ui, id, nudge, tracks.len().div_ceil(rows.max(1)), col_w, 16.0, |ui| {
         ui.spacing_mut().item_spacing.x = 16.0;
@@ -284,7 +330,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
         }
     });
     if let Some(i) = picked {
-        acts.push(Action::Open(Target::Song(Track::clone(tracks[i]))));
+        acts.push(rows_ctx.open_song(Track::clone(tracks[i])));
     }
     reached_end
 }
@@ -355,9 +401,9 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 } else if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
                     // What's on show plays, in its order. (Hidden explicit songs alone: the queue
                     // leaves those out.)
-                    acts.push(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k));
+                    acts.push(rows.play(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k)));
                 } else {
-                    acts.push(Action::Play(tracks.to_vec(), i));
+                    acts.push(rows.play(Action::Play(tracks.to_vec(), i)));
                 }
             }
         });
@@ -643,9 +689,9 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                     cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
                 }
             }
-            ShelfKind::Songs { tracks, rows: n } => {
+            ShelfKind::Songs { tracks, rows: n, episodes } => {
                 let more = picks == Some(i) && !h.picks_loading && !h.picks_expanded;
-                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, more, Some(&mut hide)) && more {
+                if song_grid(ui, &rows, &app.liked, &mut app.actions, &id, title, s.strapline.as_deref(), tracks, *n, !*episodes, more, Some(&mut hide)) && more {
                     more_picks = tracks.last().map(|t| t.id.clone());
                 }
             }
@@ -696,7 +742,8 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
 /// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
-/// hides the section like any other Home shelf.
+/// hides the section like any other Home shelf. On a page too wide for two rows to reach
+/// its edge the cards go in one row instead.
 #[allow(clippy::too_many_arguments)]
 fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
@@ -707,25 +754,27 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, speed_dial_columns(cards.len()), CARD, 18.0, |ui| {
+    let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
+    h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
-        for (col, pair) in cards.chunks(2).enumerate() {
+        for (col, stack) in cards.chunks(rows).enumerate() {
             ui.vertical(|ui| {
                 ui.set_width(CARD);
                 ui.spacing_mut().item_spacing.y = 18.0;
-                for (row, c) in pair.iter().enumerate() {
+                for (row, c) in stack.iter().enumerate() {
                     let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                    arrive::item(ui, g, 1 + col * 2 + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                    arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
                 }
             });
         }
     });
 }
 
-/// The speed dial's columns: two cards each, the last alone when the cards are odd. The
-/// sideways scroll pages whole columns, so a page shows two full rows.
-fn speed_dial_columns(cards: usize) -> usize {
-    cards.div_ceil(2)
+/// The speed dial's rows: two, its columns of two cards (the last alone when the cards are
+/// odd) paged whole, while those columns reach the page's edge. Where `visible` columns
+/// would leave it short, one row, which does reach it or shows every card.
+fn speed_dial_rows(cards: usize, visible: usize) -> usize {
+    if cards.div_ceil(2) >= visible { 2 } else { 1 }
 }
 
 // ------------------------------------------------------------------ explore
@@ -738,14 +787,42 @@ fn explore(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let rows = Rows::new(app, now);
     let Some(e) = &app.explore else { return };
-    card_row(ui, "ex-new", if app.logged_in { crate::tr!("nav-new-releases-for-you") } else { crate::tr!("nav-new-releases") }, &e.new_albums, &mut app.actions);
+    let new = if app.logged_in { crate::tr!("nav-new-releases-for-you") } else { crate::tr!("nav-new-releases") };
+    // Show all where YouTube Music lists more than the row's pick of them.
+    if e.new_all.len() > e.new_albums.len() {
+        if card_row_show_all(ui, "ex-new", new, &e.new_albums, &mut app.actions) {
+            app.actions.push(Action::Go(Page::NewReleases));
+        }
+    } else {
+        card_row(ui, "ex-new", new, &e.new_albums, &mut app.actions);
+    }
     if !e.top.is_empty() {
-        song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.top, 4, false, None);
+        song_grid(ui, &rows, &app.liked, &mut app.actions, "ex-top", crate::tr!("nav-top-songs"), None, &e.top, 4, true, false, None);
     }
     card_row(ui, "ex-charts", crate::tr!("nav-charts"), &e.charts, &mut app.actions);
     for g in &e.moods {
         mood_grid(ui, g, &mut app.actions);
     }
+}
+
+/// Explore's Show all for new releases: every new album and single YouTube Music lists,
+/// in a grid.
+fn new_releases(app: &mut App, ui: &mut Ui, now: f64) {
+    page_title(ui, crate::tr!("nav-new-albums-singles"));
+    if app.explore.is_none() {
+        placeholder(app, ui, now, 3, CARD);
+        return;
+    }
+    let Some(e) = &app.explore else { return };
+    let acts = &mut app.actions;
+    ui.add_space(14.0);
+    let g = arrive::group(ui, "new-releases");
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(20.0, 22.0);
+        for (i, c) in e.new_all.iter().enumerate() {
+            arrive::item(ui, g, i, 16.0, |ui| card(ui, c, CARD, false, None, acts));
+        }
+    });
 }
 
 /// Translate standard browse labels while keeping YouTube's titles and filter params intact.
@@ -859,8 +936,8 @@ fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
                     cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, None);
                 }
             }
-            ShelfKind::Songs { tracks, rows: n } => {
-                song_grid(ui, &rows, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), tracks, *n, false, None);
+            ShelfKind::Songs { tracks, rows: n, episodes } => {
+                song_grid(ui, &rows, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), tracks, *n, !*episodes, false, None);
             }
         }
     }
@@ -874,7 +951,8 @@ pub(super) fn page_title(ui: &mut Ui, title: &str) {
 // ------------------------------------------------------------------ search
 
 fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
-    let pick = super::transfer::pick_banner(app, ui);
+    // The pick banner draws above the page, in `page`; this page's rows pick for the match.
+    let pick = app.xfer.picking.is_some();
     if let Some(section) = app.search_all_shown() {
         search_all(app, ui, q, section, pick, now);
         return;
@@ -1346,6 +1424,25 @@ fn radio(first: &Track, mix: &Option<String>) -> Action {
     }
 }
 
+/// A collection's total length in its largest unit plus the next one down when
+/// that is nonzero ("1 day, 3 hr"); smaller units are dropped, so seconds go
+/// from an hour up and minutes from a day up.
+fn collection_duration(seconds: u64) -> String {
+    let days = seconds / 86_400;
+    let hours = seconds / 3_600 % 24;
+    let minutes = seconds / 60 % 60;
+    let remaining_seconds = seconds % 60;
+    if days > 0 {
+        if hours > 0 { tr!("ui-duration-days-hours", days = days, hours = hours) } else { tr!("ui-duration-days", days = days) }
+    } else if seconds >= 3_600 {
+        if minutes > 0 { tr!("ui-duration-hours-minutes", hours = hours, minutes = minutes) } else { tr!("ui-duration-hours", hours = hours) }
+    } else if seconds >= 60 {
+        if remaining_seconds > 0 { tr!("ui-duration-minutes-seconds", minutes = seconds / 60, seconds = remaining_seconds) } else { tr!("ui-duration-minutes", minutes = seconds / 60) }
+    } else {
+        tr!("ui-duration-seconds", seconds = seconds)
+    }
+}
+
 fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if app.opened(id).is_none() {
         placeholder(app, ui, now, 1, 232.0);
@@ -1441,10 +1538,10 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.add_space(2.0);
                 let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 20.0), Sense::hover());
                 widgets::linked_text(ui, r.min, &c.byline(), &c.artists, theme::regular(15.0), theme::text_dim(), r.width(), acts);
-                let total: u32 = tracks.iter().filter_map(|t| t.duration).sum();
-                if total > 0 {
+                let total_seconds: u64 = tracks.iter().filter_map(|t| t.duration).map(u64::from).sum();
+                if total_seconds > 0 {
                     ui.label(
-                        RichText::new(format!("{} • {}", c.item_count(tracks.len() as u64), tr!("transfer-minutes", count = total / 60))).font(theme::regular(13.5)).color(theme::text_faint()),
+                        RichText::new(format!("{} • {}", c.item_count(tracks.len() as u64), collection_duration(total_seconds))).font(theme::regular(13.5)).color(theme::text_faint()),
                     );
                 }
                 if let Some(d) = c.description.as_deref().filter(|d| !d.trim().is_empty()) {
@@ -1780,7 +1877,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         row_drag::grip(ui, drag, list, i, t);
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
                         if track_row(ui, t, &o, acts).clicked() {
-                            acts.push(Action::Play(top.clone(), i));
+                            acts.push(rows.play(Action::Play(top.clone(), i)));
                         }
                     });
                 }
@@ -1792,7 +1889,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 row_drag::grip(ui, drag, list, i, t);
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
                 if track_row(ui, t, &o, acts).clicked() {
-                    acts.push(Action::Play(top.clone(), i));
+                    acts.push(rows.play(Action::Play(top.clone(), i)));
                 }
             });
         }
@@ -3100,6 +3197,12 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             toggle(ui, &mut app.hide_search_videos, tr!("settings-hide-videos-in-search"));
         });
         divider(ui);
+        setting_row(ui, tr!("settings-home-music-videos"), Some(tr!("settings-home-music-videos-desc")), |ui| {
+            if toggle(ui, &mut app.home_videos, tr!("settings-home-music-videos")).changed() {
+                app.set_home_videos();
+            }
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-skip-non-music-parts"), Some(tr!("settings-skip-non-music-parts-desc")), |ui| {
             if toggle(ui, &mut app.sponsorblock, tr!("settings-skip-non-music-parts")).changed() {
                 app.request_segments();
@@ -3129,6 +3232,10 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        setting_row(ui, tr!("settings-keep-downloaded-playlists"), Some(tr!("settings-keep-downloaded-playlists-desc")), |ui| {
+            toggle(ui, &mut app.keep_downloaded_playlists, tr!("settings-keep-downloaded-playlists"));
+        });
+        divider(ui);
         setting_row(ui, tr!("settings-kept-cleanup"), Some(tr!("settings-kept-cleanup-desc")), |ui| {
             let mut on = crate::downloads::cleanup();
             if toggle(ui, &mut on, tr!("settings-kept-cleanup")).changed() {
@@ -3143,6 +3250,16 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut on, tr!("settings-folder-per-list")).changed() {
                 crate::downloads::set_per_list(on);
             }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-folder-per-artist"), Some(tr!("settings-folder-per-artist-desc")), |ui| {
+            // Only albums in a folder of their own have one to put in an artist's.
+            ui.add_enabled_ui(crate::downloads::per_list(), |ui| {
+                let mut on = crate::downloads::per_artist();
+                if toggle(ui, &mut on, tr!("settings-folder-per-artist")).changed() {
+                    crate::downloads::set_per_artist(on);
+                }
+            });
         });
         divider(ui);
         use crate::downloads::FileLyrics;
@@ -5692,15 +5809,175 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::speed_dial_columns;
+    use super::speed_dial_rows;
 
-    /// Cards go two to a column, so the shelf pages by as many cards as two rows show.
+    /// Two rows while their columns reach the page's edge, so the shelf pages by as many
+    /// cards as two rows show.
     #[test]
-    fn two_rows_page_by_whole_columns() {
+    fn two_rows_where_their_columns_fill_the_page() {
         // The account's shelf has 17 cards: nine columns, the last holding one.
-        assert_eq!(speed_dial_columns(17), 9);
-        assert_eq!(speed_dial_columns(16), 8);
-        assert_eq!(speed_dial_columns(1), 1);
-        assert_eq!(speed_dial_columns(0), 0);
+        assert_eq!(speed_dial_rows(17, 6), 2);
+        assert_eq!(speed_dial_rows(17, 9), 2);
+        assert_eq!(speed_dial_rows(20, 10), 2);
+    }
+
+    /// A wide page that two rows would leave empty at its end gets one row instead.
+    #[test]
+    fn one_row_where_two_would_end_short() {
+        assert_eq!(speed_dial_rows(20, 11), 1);
+        assert_eq!(speed_dial_rows(20, 12), 1);
+        // Every card fits in one row.
+        assert_eq!(speed_dial_rows(17, 20), 1);
+        assert_eq!(speed_dial_rows(1, 6), 1);
+    }
+}
+
+#[cfg(test)]
+mod transfer_pick_tests {
+    use super::*;
+
+    fn rows(transfer_pick: bool) -> Rows {
+        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, replays: false, transfer_pick }
+    }
+
+    /// While a transfer match is chosen, a song row picks its song; the header's Play,
+    /// Resume and Radio pills don't go through rows, so they still play.
+    #[test]
+    fn only_a_song_row_picks_a_transfer_match() {
+        let track = |id: &str| Track { id: id.into(), ..Track::default() };
+        let list = vec![track("a"), track("b")];
+        match rows(true).play(Action::Play(list.clone(), 1)) {
+            Action::TransferPick(t) => assert_eq!(t.id, "b"),
+            _ => panic!("a row picks"),
+        }
+        match rows(true).play(Action::PlayFound(list.clone(), 0)) {
+            Action::TransferPick(t) => assert_eq!(t.id, "a"),
+            _ => panic!("a found row picks"),
+        }
+        assert!(matches!(rows(false).play(Action::Play(list.clone(), 1)), Action::Play(_, 1)));
+        assert!(matches!(rows(true).play(Action::Play(vec![], 0)), Action::Play(..)));
+        // Not a row: an album's Play, Shuffle and a radio still play.
+        assert!(matches!(rows(true).play(Action::PlayCollection(Target::Album("MPRE1".into()), false)), Action::PlayCollection(..)));
+        assert!(matches!(rows(true).play(Action::Shuffle(list.clone())), Action::Shuffle(_)));
+        assert!(matches!(rows(true).play(Action::Radio(track("a"))), Action::Radio(_)));
+    }
+
+    /// A Home or Explore song grid's row picks too, and otherwise starts the song's radio.
+    #[test]
+    fn a_song_grid_row_picks_a_transfer_match() {
+        let t = Track { id: "c".into(), ..Track::default() };
+        assert!(matches!(rows(true).open_song(t.clone()), Action::TransferPick(p) if p.id == "c"));
+        assert!(matches!(rows(false).open_song(t), Action::Open(Target::Song(p)) if p.id == "c"));
+    }
+}
+
+#[cfg(test)]
+mod collection_duration_tests {
+    use super::collection_duration;
+
+    #[test]
+    fn uses_seconds_and_minutes_below_an_hour() {
+        assert_eq!(collection_duration(39), "39 sec");
+        assert_eq!(collection_duration(60), "1 min");
+        assert_eq!(collection_duration(256), "4 min, 16 sec");
+    }
+
+    #[test]
+    fn uses_hours_and_minutes_without_seconds() {
+        assert_eq!(collection_duration(3_600), "1 hr");
+        assert_eq!(collection_duration(3_600 + 23 * 60 + 59), "1 hr, 23 min");
+    }
+
+    #[test]
+    fn uses_days_and_hours_without_minutes() {
+        assert_eq!(collection_duration(86_400), "1 day");
+        assert_eq!(collection_duration(86_400 + 3 * 3_600 + 59 * 60 + 59), "1 day, 3 hr");
+        assert_eq!(collection_duration(2 * 86_400 + 3_600), "2 days, 1 hr");
+    }
+
+    #[test]
+    fn edges_stay_in_the_smaller_unit() {
+        assert_eq!(collection_duration(0), "0 sec");
+        assert_eq!(collection_duration(59), "59 sec");
+        assert_eq!(collection_duration(3_599), "59 min, 59 sec");
+        assert_eq!(collection_duration(86_399), "23 hr, 59 min");
+        assert_eq!(collection_duration(86_400 + 5 * 60), "1 day");
+    }
+}
+
+#[cfg(test)]
+mod song_grid_tests {
+    use std::collections::HashSet;
+
+    use egui::{Color32, Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+    use super::{Rows, song_grid};
+    use crate::model::Track;
+    use crate::ui::{Action, widgets::PlayingSong};
+
+    fn rows(hide_explicit: bool) -> Rows {
+        Rows {
+            current: PlayingSong::default(),
+            playing: false,
+            accent: Color32::WHITE,
+            now: 0.0,
+            hide_explicit,
+            replays: false,
+            transfer_pick: false,
+        }
+    }
+
+    fn track(id: &str, explicit: bool) -> Track {
+        Track { id: id.into(), title: id.into(), explicit, ..Track::default() }
+    }
+
+    fn play_all_center(ctx: &egui::Context, rows_ctx: &Rows, tracks: &[Track], play_all: bool) -> Option<Pos2> {
+        let liked = HashSet::new();
+        let mut acts = Vec::new();
+        let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 400.0))), ..Default::default() };
+        let mut out = ctx.run_ui(raw, |ui| {
+            song_grid(ui, rows_ctx, &liked, &mut acts, "test-shelf", "Song mixes", None, tracks, 4, play_all, false, None);
+        });
+        out.textures_delta.clear();
+        let label = crate::tr!("ui-play-all");
+        out.platform_output.accesskit_update.as_ref().and_then(|u| {
+            u.nodes.iter().find_map(|(_, node)| {
+                (node.label() == Some(label)).then_some(node.bounds()?).map(|b| pos2((b.x0 as f32 + b.x1 as f32) * 0.5, (b.y0 as f32 + b.y1 as f32) * 0.5))
+            })
+        })
+    }
+
+    #[test]
+    fn play_all_queues_only_visible_songs_and_skips_podcasts() {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        let liked = HashSet::new();
+        let tracks = [track("a", false), track("b", true), track("c", false)];
+        let rows_ctx = rows(true);
+
+        // First render finds the Play all pill; clicking it queues only the non-explicit songs.
+        let center = play_all_center(&ctx, &rows_ctx, &tracks, true).expect("Play all button missing");
+        let mut acts = Vec::new();
+        for events in [
+            vec![Event::PointerMoved(center), Event::PointerButton { pos: center, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }],
+            vec![Event::PointerButton { pos: center, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }],
+        ] {
+            let raw = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(900.0, 400.0))), events, ..Default::default() };
+            ctx.run_ui(raw, |ui| {
+                song_grid(ui, &rows_ctx, &liked, &mut acts, "test-shelf", "Song mixes", None, &tracks, 4, true, false, None);
+            }).textures_delta.clear();
+        }
+        assert_eq!(acts.len(), 1);
+        match &acts[0] {
+            Action::PlayAll(queued) => {
+                let ids: Vec<&str> = queued.iter().map(|t| t.id.as_str()).collect();
+                assert_eq!(ids, ["a", "c"]);
+            }
+            _ => panic!("expected PlayAll"),
+        }
+
+        // Podcast episode shelves and shelves with every track hidden don't show Play all.
+        assert!(play_all_center(&ctx, &rows_ctx, &tracks, false).is_none());
+        assert!(play_all_center(&ctx, &rows_ctx, &[track("b", true)], true).is_none());
     }
 }

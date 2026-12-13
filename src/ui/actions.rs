@@ -100,6 +100,13 @@ impl App {
                 self.queue_list = self.page_queue_list();
                 self.play_offline_list(tracks, i);
             }
+            Action::PlayAll(tracks) => {
+                self.queue_source = None;
+                self.queue_list = None;
+                // A radio still on its way was for the queue this replaces, even if its song is in it.
+                self.radio_pending = None;
+                self.play_list(tracks, 0);
+            }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
@@ -336,6 +343,15 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
+            Action::Hide(id, hide) => {
+                // A hidden song staged to follow gapless is dropped (`sync_staged`).
+                let hidden = std::sync::Arc::make_mut(&mut self.hidden_tracks);
+                if hide {
+                    hidden.insert(id);
+                } else {
+                    hidden.remove(&id);
+                }
+            }
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));
@@ -360,7 +376,15 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                if self.keep_downloaded_playlists
+                    && self.logged_in
+                    && let Some(Target::Playlist(id)) = &target
+                    && !self.wants_downloaded(id)
+                {
+                    self.keep_downloaded(id, true);
+                } else {
+                    self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                }
             }
             Action::ExportPlaylist { id, title, format } => self.backend.request(Req::ExportPlaylist { id, title, format }),
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),
@@ -907,6 +931,16 @@ impl App {
     }
 }
 
+/// The song a song row's click would play, for choosing a transfer match with it instead
+/// (`Rows::play`). Only rows ask: a page's Play, Resume and Radio pills, a menu's Start
+/// radio and the like still play while a match is being chosen.
+pub(super) fn picked_track(a: &Action) -> Option<Track> {
+    match a {
+        Action::Play(tracks, i) | Action::PlayFound(tracks, i) => tracks.get(*i).cloned(),
+        _ => None,
+    }
+}
+
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
 /// only for the account that uploaded it.
 pub(super) fn shareable(target: &Target) -> bool {
@@ -1124,5 +1158,25 @@ mod unlike_tests {
         let versions = unlike_versions(&tracks, |id| id == "disliked");
         assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
         assert_eq!(versions.keep, ["disliked".to_owned()].into());
+    }
+}
+
+#[cfg(test)]
+mod transfer_pick_tests {
+    use super::*;
+
+    #[test]
+    fn a_click_that_plays_a_song_names_it_for_the_match() {
+        let track = |id: &str| Track { id: id.into(), ..Track::default() };
+        let t = track("abc123");
+        assert_eq!(picked_track(&Action::Play(vec![track("x"), t.clone()], 1)).unwrap().id, "abc123");
+        assert_eq!(picked_track(&Action::PlayFound(vec![t.clone()], 0)).unwrap().id, "abc123");
+        // No one song: a radio, Shuffle, a whole album, a card opened, a page, no song.
+        assert_eq!(picked_track(&Action::Radio(t.clone())), None);
+        assert_eq!(picked_track(&Action::Play(vec![], 0)), None);
+        assert_eq!(picked_track(&Action::Shuffle(vec![t.clone()])), None);
+        assert_eq!(picked_track(&Action::PlayCollection(Target::Album("MPRE123".into()), false)), None);
+        assert_eq!(picked_track(&Action::Open(Target::Song(t))), None);
+        assert_eq!(picked_track(&Action::Go(Page::Transfer)), None);
     }
 }

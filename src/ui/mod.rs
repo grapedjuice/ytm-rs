@@ -84,6 +84,8 @@ pub use queue::Repeat;
 pub enum Page {
     Home,
     Explore,
+    /// Explore's Show all for new releases: every new album and single.
+    NewReleases,
     /// A Moods & genres category, by its browse params.
     Mood(String),
     Library(LibTab),
@@ -244,6 +246,8 @@ pub enum Action {
     /// the list comes in.
     PlayFound(Vec<Track>, usize),
     PlayOffline(Vec<Track>, usize),
+    /// A song shelf's Play all button: its visible songs in order, replacing the queue.
+    PlayAll(Vec<Track>),
     /// A page's Shuffle button: its songs shuffled, with shuffle on.
     Shuffle(Vec<Track>),
     PlayCollection(Target, bool),
@@ -298,6 +302,8 @@ pub enum Action {
     Dislike(Track),
     RemoveLike(Track),
     RemoveDislike(String),
+    /// A song's Hide song (true) or Unhide song (false), by its id.
+    Hide(String, bool),
     Share(Target),
     /// Keep a playlist at the top of the sidebar and Library › Playlists (true), or not.
     Pin(String, bool),
@@ -676,6 +682,8 @@ pub struct App {
     liked: HashSet<String>,
     /// Settings › Downloads › Download liked songs: Liked Music kept downloaded.
     download_liked: bool,
+    /// Settings › Downloads › Keep downloaded playlists synced: Download on a playlist also turns on Keep downloaded.
+    keep_downloaded_playlists: bool,
     /// The other playlists kept downloaded (their page's More › Keep downloaded): songs
     /// that join them are downloaded too.
     kept_downloaded: Vec<String>,
@@ -775,6 +783,8 @@ pub struct App {
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
+    /// Show music videos and video shelves in the Home feed.
+    home_videos: bool,
     /// Leave explicit songs out of lists and the queue.
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
@@ -1110,6 +1120,9 @@ pub struct App {
     youtube_links: bool,
     /// Home sections hidden from their ⋮ menu, by their title as shown.
     hidden_home: Vec<String>,
+    /// Songs hidden from their menu, by id: the queue skips them. Shared with the menus
+    /// (`widgets::song_hidden`).
+    pub hidden_tracks: Arc<HashSet<String>>,
     share_pending: Option<String>,
     smoke: Option<String>,
     /// The one part of egui's memory that's saved (see `save`).
@@ -1179,6 +1192,7 @@ impl App {
             crate::downloads::FileFormat::from_key(&get("download_format").unwrap_or_default()),
             get("download_opus_only").is_some_and(|v| v == "1"),
         );
+        crate::downloads::set_per_artist(get("download_folder_per_artist").is_some_and(|v| v == "1"));
         crate::downloads::set_cleanup(get("kept_cleanup").is_some_and(|v| v == "1"));
         crate::lastfm::init(backend.data_dir());
         let logged_in = backend.is_logged_in();
@@ -1195,9 +1209,10 @@ impl App {
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
+        let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
         // Load 1, which Home waits for (`home_load`).
-        backend.request_load(Req::Home(None), 1);
+        backend.request_load(Req::Home(None, home_videos), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
         // Opening on the Library asks for it below, as visiting the page does.
@@ -1317,6 +1332,7 @@ impl App {
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
+            keep_downloaded_playlists: get("keep_downloaded_playlists").is_some_and(|v| v == "1"),
             kept_downloaded: get("kept_downloaded").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
             kept_pending: HashMap::new(),
             kept_followup: HashMap::new(),
@@ -1376,6 +1392,7 @@ impl App {
             album_asked: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
+            home_videos,
             hide_explicit,
             show_podcasts,
             show_comments,
@@ -1528,7 +1545,7 @@ impl App {
             np_open: false,
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
-            queue_open: false,
+            queue_open: get("queue_open").is_some_and(|v| v == "1"),
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
@@ -1582,6 +1599,7 @@ impl App {
             download_confirmations: Default::default(),
             youtube_links: get("youtube_links").is_some_and(|v| v == "1"),
             hidden_home: get("hidden_home_sections").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+            hidden_tracks: Arc::new(get("hidden_tracks").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default()),
             share_pending: None,
             smoke: None,
             zoom: 1.0,
@@ -1620,6 +1638,7 @@ impl App {
         match std::env::var("YTM_PAGE").as_deref() {
             Ok("home") => app.go(Page::Home),
             Ok("explore") => app.go(Page::Explore),
+            Ok("new-releases") => app.go(Page::NewReleases),
             Ok("library") => app.go(Page::Library(LibTab::Playlists)),
             Ok("artists") => app.go(Page::Library(LibTab::Artists)),
             Ok("uploads") => app.go(Page::Library(LibTab::Uploads)),
@@ -1681,7 +1700,7 @@ impl App {
         if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
             .ok()
             .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
-            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && !c.shelves.is_empty())
+            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && c.videos == app.home_videos && !c.shelves.is_empty())
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
         }
@@ -1818,11 +1837,7 @@ impl App {
         // A page still looked up from a link isn't the newest place to go any more.
         self.link_pending.take_if(|l| matches!(l, Link::Resolve(_) | Link::SongArtist { .. }));
         self.settings_query.clear();
-        // Choosing a transfer match lasts while searching; any other page ends it.
-        if !matches!(self.page, Page::Search(_)) {
-            self.xfer.picking = None;
-            self.xfer.signed_out_query = None;
-        }
+        self.xfer.page_shown(&self.page);
         if let Some(id) = self.page_list().map(str::to_owned) {
             self.lists.move_to_front(&id);
         }
@@ -1830,9 +1845,11 @@ impl App {
             Page::Home if !self.home_loading => {
                 self.home_loading = true;
                 self.home_mood = false;
-                Some(Req::Home(None))
+                Some(Req::Home(None, self.home_videos))
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
+            // Explore's own list: asked for only when opened without it (a restart, a link).
+            Page::NewReleases if self.explore.is_none() => Some(Req::Explore(self.preferred_artist_ids())),
             Page::Mood(p) if self.mood.as_ref().is_none_or(|m| &m.params != p) => Some(Req::Mood(p.clone())),
             Page::Search(q) if self.search.as_ref().is_none_or(|s| &s.query != q) => Some(self.search_req(q)),
             Page::Album(id) | Page::Playlist(id) => {
@@ -1866,7 +1883,7 @@ impl App {
         // The spinner is only for a page with nothing to show yet.
         let cached = match &self.page {
             Page::Home => self.home.is_some(),
-            Page::Explore => self.explore.is_some(),
+            Page::Explore | Page::NewReleases => self.explore.is_some(),
             Page::Mood(p) => self.mood.as_ref().is_some_and(|m| &m.params == p),
             Page::Album(id) | Page::Playlist(id) => self.opened(id).is_some(),
             Page::Artist(id) => self.artist.as_ref().is_some_and(|a| &a.id == id),
@@ -1886,7 +1903,7 @@ impl App {
         // playlist's says so with its own load number (`Resp::CollectionMore`).
         self.page_load = self.next_load();
         match req {
-            Some(Req::Home(params)) => self.request_home(params),
+            Some(Req::Home(params, _)) => self.request_home(params),
             Some(Req::Library) => {
                 self.library_requested = std::time::Instant::now();
                 self.backend.request_load(Req::Library, self.page_load);
@@ -1914,7 +1931,7 @@ impl App {
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
     pub(super) fn request_home(&mut self, params: Option<String>) {
         self.home_load = self.next_load();
-        self.backend.request_load(Req::Home(params), self.home_load);
+        self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
     }
 
     /// The Show all open on the search page shown.
@@ -2425,6 +2442,7 @@ impl eframe::App for App {
         self.sync_title(ctx);
         self.window_hidden = self.in_tray || ctx.input(|i| i.viewport().minimized == Some(true));
         self.trim_hidden(ctx);
+        comments::sweep_gifs();
         self.ask_lyrics(ctx);
         self.sync_spectrum();
         // Nothing takes a video's frames now, while its decoder would go on working in bursts.
@@ -2585,6 +2603,8 @@ impl eframe::App for App {
         }
         // Before the mini player's early returns: its card's menu copies links too.
         if let Some(url) = self.share_pending.take() { ctx.copy_text(url); }
+        // Mini player menus need the latest Hide/Unhide state too.
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::clone(&self.hidden_tracks)));
         let app_style = &look.app;
         // Once now playing has slid all the way up it hides everything but the player
         // bar, so the pages and the full-screen background under it aren't drawn.
@@ -3009,6 +3029,7 @@ impl eframe::App for App {
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
+        storage.set_string("home_videos", b(self.home_videos));
         storage.set_string("hide_explicit", b(self.hide_explicit));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
@@ -3022,6 +3043,7 @@ impl eframe::App for App {
         let folder = crate::downloads::folder();
         storage.set_string("download_dir", if folder == crate::downloads::default_folder() { String::new() } else { folder.display().to_string() });
         storage.set_string("download_folder_per_list", b(crate::downloads::per_list()));
+        storage.set_string("download_folder_per_artist", b(crate::downloads::per_artist()));
         storage.set_string("download_lyrics", crate::downloads::file_lyrics().key().to_owned());
         storage.set_string("download_format", crate::downloads::format().key().to_owned());
         storage.set_string("download_opus_only", b(crate::downloads::opus_only()));
@@ -3060,6 +3082,7 @@ impl eframe::App for App {
         storage.set_string("sidebar_collapsed", b(self.sidebar_collapsed));
         storage.set_string("youtube_links", b(self.youtube_links));
         storage.set_string("hidden_home_sections", serde_json::to_string(&self.hidden_home).unwrap_or_default());
+        storage.set_string("hidden_tracks", serde_json::to_string(&*self.hidden_tracks).unwrap_or_default());
         // Pretend versions (dev hook) mustn't decide the real "what's new".
         if std::env::var_os("YTM_UPDATE_AS").is_none() {
             storage.set_string("last_version", crate::update::current_version());
@@ -3084,6 +3107,8 @@ impl eframe::App for App {
         storage.set_string("lyric_font", theme::lyric_font_choice());
         storage.set_string("accent_controls", b(self.accent_controls));
         storage.set_string("anim_bg", b(self.anim_bg));
+        // The drawer comes back the way the app was left, like its width does.
+        storage.set_string("queue_open", b(self.queue_open));
         storage.set_string("queue_width", format!("{:.0}", self.queue_w));
         storage.set_string("bg_speed", format!("{:.2}", self.bg_speed));
         storage.set_string("bg_brightness", format!("{:.2}", self.bg_brightness));
@@ -3104,6 +3129,7 @@ impl eframe::App for App {
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
+        storage.set_string("keep_downloaded_playlists", b(self.keep_downloaded_playlists));
         storage.set_string("kept_cleanup", b(crate::downloads::cleanup()));
         storage.set_string("kept_downloaded", serde_json::to_string(&self.kept_downloaded).unwrap_or_default());
         storage.set_string("gapless", b(self.gapless));
@@ -3213,6 +3239,8 @@ pub(super) struct HomeCache {
     pub hl: String,
     #[serde(default = "us")]
     pub gl: String,
+    #[serde(default)]
+    pub videos: bool,
     pub chips: Vec<crate::model::Chip>,
     pub shelves: Vec<crate::model::Shelf>,
 }

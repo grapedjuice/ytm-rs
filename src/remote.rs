@@ -37,6 +37,10 @@ pub enum RepeatMode {
 /// What a client is told, as one JSON text frame, on connect and whenever it changes.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Snapshot {
+    /// The playing song's video id.
+    pub id: Option<String>,
+    /// Where the playing song sits in the queue.
+    pub index: Option<usize>,
     pub title: String,
     pub artist: String,
     pub album: Option<String>,
@@ -72,6 +76,8 @@ pub struct QueueItem {
     pub title: String,
     pub artist: String,
     pub cover_url: Option<String>,
+    /// Seconds, when known.
+    pub duration: Option<u32>,
 }
 
 /// The rows for `tracks`, the first of which sits at `first` in the queue.
@@ -85,6 +91,7 @@ fn items(tracks: &[crate::model::Track], first: usize) -> Vec<QueueItem> {
             title: t.title.clone(),
             artist: t.artist_line(),
             cover_url: crate::backend::art_url(t),
+            duration: t.duration,
         })
         .collect()
 }
@@ -101,6 +108,8 @@ struct UpNext {
 impl Default for Snapshot {
     fn default() -> Self {
         Self {
+            id: None,
+            index: None,
             title: String::new(),
             artist: String::new(),
             album: None,
@@ -138,6 +147,15 @@ pub enum Cmd {
     Jump { index: usize, id: Option<String> },
     /// Seek the playing song to this far in.
     Seek(Duration),
+    /// Look up the song with this video id and add it to the queue: after the one
+    /// playing with `next`, else at the end.
+    Enqueue { id: String, next: bool },
+    /// Take the queue's song at `index` out (not the one playing); with `id`, only if
+    /// that song is still there.
+    Remove { index: usize, id: Option<String> },
+    /// Move the queue's song at `from` so it ends up at `to`; with `id`, only if that
+    /// song is still at `from`.
+    Move { from: usize, to: usize, id: Option<String> },
 }
 
 pub struct Remote {
@@ -386,6 +404,12 @@ fn preview(text: &str) -> String {
     s
 }
 
+/// A YouTube video id: 11 of `A-Z a-z 0-9 - _`.
+fn video_id(v: &Value) -> Option<String> {
+    let id = v.as_str()?;
+    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_owned())
+}
+
 /// `None` for a frame that isn't a command. The connection stays up.
 fn parse_cmd(text: &str) -> Option<Cmd> {
     let v: Value = serde_json::from_str(text).ok()?;
@@ -431,6 +455,28 @@ fn parse_cmd(text: &str) -> Option<Cmd> {
         },
         // Not `from_secs_f64`: it panics on a negative, endless or too large number.
         "seek" => Cmd::Seek(Duration::try_from_secs_f64(value?.as_f64()?).ok()?),
+        "enqueue" => Cmd::Enqueue {
+            id: video_id(value?)?,
+            next: match v.get("next") {
+                None => false,
+                Some(n) => n.as_bool()?,
+            },
+        },
+        "remove" => Cmd::Remove {
+            index: usize::try_from(value?.as_u64()?).ok()?,
+            id: match v.get("id") {
+                None => None,
+                Some(id) => Some(id.as_str()?.to_owned()),
+            },
+        },
+        "move" => Cmd::Move {
+            from: usize::try_from(value?.as_u64()?).ok()?,
+            to: usize::try_from(v.get("to")?.as_u64()?).ok()?,
+            id: match v.get("id") {
+                None => None,
+                Some(id) => Some(id.as_str()?.to_owned()),
+            },
+        },
         _ => return None,
     })
 }
@@ -450,6 +496,36 @@ mod tests {
             Some(Cmd::Jump { index: 7, id: Some("abc".into()) })
         );
         assert_eq!(parse_cmd(r#"{"cmd":"seek","value":42.5}"#), Some(Cmd::Seek(Duration::from_millis(42_500))));
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ"}"#),
+            Some(Cmd::Enqueue { id: "dQw4w9WgXcQ".into(), next: false })
+        );
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ","next":true}"#),
+            Some(Cmd::Enqueue { id: "dQw4w9WgXcQ".into(), next: true })
+        );
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"not an id!"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue"}"#), None);
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"remove","value":4,"id":"abc"}"#),
+            Some(Cmd::Remove { index: 4, id: Some("abc".into()) })
+        );
+        assert_eq!(
+            parse_cmd(r#"{"cmd":"move","value":5,"to":2}"#),
+            Some(Cmd::Move { from: 5, to: 2, id: None })
+        );
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":5}"#), None);
+        // Not a place in the queue, an id that isn't text, or Next that isn't true or false.
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":-1}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":1.5}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":"3"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":4,"id":7}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":1,"to":-2}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":1,"to":2,"id":null}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ","next":"yes"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQQ"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXc/"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":42}"#), None);
         assert_eq!(parse_cmd(r#"{"cmd":"volume_up"}"#), Some(Cmd::VolumeUp));
         assert_eq!(parse_cmd(r#"{"cmd":"volume_down"}"#), Some(Cmd::VolumeDown));
         assert_eq!(
@@ -538,7 +614,7 @@ mod tests {
         tracks[70].title = "Changed far away".into();
         assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
         // Nor a change to a listed song the rows don't show.
-        tracks[10].duration = Some(200);
+        tracks[10].plays = Some(200);
         assert!(Arc::ptr_eq(&first, &remote.up_next(&tracks, Some(3))));
         // A listed song's title, the next song playing, or songs moving do.
         tracks[10].title = "Renamed".into();
@@ -560,7 +636,7 @@ mod tests {
             title: "Song".into(),
             artist: "Artist".into(),
             playing: true,
-            up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None }]),
+            up_next: Arc::new(vec![QueueItem { index: 3, id: "abc".into(), title: "Next".into(), artist: "B".into(), cover_url: None, duration: None }]),
             ..Snapshot::default()
         };
         let v: Value = serde_json::from_str(&snapshot_json(&snap)).unwrap();

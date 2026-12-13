@@ -23,13 +23,13 @@ pub const KEYS: &[&str] = &[
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "keep_pitch", "reverb_room",
     // Content
-    "hide_search_videos", "hide_explicit", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
-    "hidden_home_sections", "start_page", "youtube_links",
+    "hide_search_videos", "home_videos", "hide_explicit", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
+    "hidden_home_sections", "hidden_tracks", "start_page", "youtube_links",
     // Likes and dislikes
     "ratings_player_button", "ratings_list_icons", "ratings_dim_disliked", "ratings_skip_disliked", "ratings_confirm_unlike",
     "ratings_unlike_notices", "ratings_dislike_notices", "ratings_unlike_hold_ms",
     // Downloads
-    "download_liked", "kept_cleanup", "download_folder_per_list", "download_lyrics", "download_format", "download_opus_only",
+    "download_liked", "keep_downloaded_playlists", "kept_cleanup", "download_folder_per_list", "download_folder_per_artist", "download_lyrics", "download_format", "download_opus_only",
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
@@ -40,7 +40,7 @@ pub const KEYS: &[&str] = &[
     // Window, mini player, tray
     "close_to_tray", "tray_click_plays", "song_notifications", "media_controls", "auto_mini_on_focus_loss", "mini_pinned",
     "mini_all_spaces", "mini_lyrics", "mini_lyrics_autohide", "mini_swipe_to_corner", "mini_cover_bg", "mini_pill_extended", "mini_cover_blur",
-    "mini_cover_opacity", "mini_pill_opacity",
+    "mini_cover_opacity", "mini_pill_opacity", "mini_notch",
     // Updates and Discord
     "auto_update", "update_channel", "discord_enabled", "discord",
 ];
@@ -66,7 +66,7 @@ fn fits(k: &str, v: &str) -> bool {
     let number = |v: &str| v.parse::<f64>().is_ok_and(f64::is_finite);
     match k {
         "eq_gains" => v.split(',').all(number),
-        "hidden_home_sections" | "discord" => serde_json::from_str::<serde_json::Value>(v).is_ok(),
+        "hidden_home_sections" | "hidden_tracks" | "discord" => serde_json::from_str::<serde_json::Value>(v).is_ok(),
         "flat_color" => crate::preset::hex(v).is_some(),
         "anim_speed" => v == "off" || number(v),
         _ if NUMBERS.contains(&k) => number(v),
@@ -218,6 +218,52 @@ pub fn parse(text: &str) -> Result<BTreeMap<String, String>, Bad> {
 mod tests {
     use super::*;
 
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn top_edge_player_and_mini_preferences_survive_export_and_import() {
+        use super::super::mini::Mini;
+        use eframe::Storage;
+
+        #[derive(Default)]
+        struct Store(BTreeMap<String, String>);
+        impl Storage for Store {
+            fn get_string(&self, key: &str) -> Option<String> {
+                self.0.get(key).cloned()
+            }
+            fn set_string(&mut self, key: &str, value: String) {
+                self.0.insert(key.to_owned(), value);
+            }
+            fn remove_string(&mut self, key: &str) {
+                self.0.remove(key);
+            }
+            fn flush(&mut self) {}
+        }
+
+        for on in [false, true] {
+            let mut mini = Mini::load(|k| (k == "mini_lyrics").then(|| "1".to_owned()));
+            mini.notch = on;
+            mini.pinned = false;
+            mini.pill_extended = true;
+            mini.cover_opacity = 45.0;
+            mini.pill_opacity = 60.0;
+            let mut store = Store::default();
+            mini.save(&mut store);
+
+            let imported = parse(&export(|k| store.get_string(k))).unwrap();
+            assert_eq!(imported.get("mini_notch").map(String::as_str), Some(if on { "1" } else { "0" }));
+            let restored = Mini::load(|k| imported.get(k).cloned());
+            assert_eq!(restored.notch, on);
+            assert_eq!(imported.get("mini_lyrics").map(String::as_str), Some("1"));
+            assert!(!restored.pinned);
+            assert!(restored.pill_extended);
+            assert_eq!(restored.cover_opacity, 45.0);
+            assert_eq!(restored.pill_opacity, 60.0);
+            let mut saved_again = Store::default();
+            restored.save(&mut saved_again);
+            assert_eq!(saved_again.0, store.0);
+        }
+    }
+
     #[test]
     fn a_file_holds_preferences_and_never_the_account_or_this_computers() {
         let saved: BTreeMap<&str, &str> = BTreeMap::from([
@@ -274,6 +320,7 @@ mod tests {
         };
         for (k, v) in [
             ("autoplay", "yes"),
+            ("mini_notch", "true"),
             ("crossfade_secs", "NaN"),
             ("balance", "lots"),
             ("eq_gains", "1,x,3"),
@@ -287,6 +334,7 @@ mod tests {
         assert_eq!(with("lyric_providers", &"x".repeat(MAX_TEXT + 1)), Err(Bad::Value("lyric_providers".to_owned())));
         let fine = [
             ("autoplay", "0"),
+            ("mini_notch", "1"),
             ("crossfade_secs", "5"),
             ("bg_speed", "1.25"),
             ("eq_gains", "0,-3.5,2"),
@@ -314,7 +362,7 @@ mod tests {
         for k in NUMBERS.iter().chain(TEXT) {
             assert!(KEYS.contains(k), "{k}");
         }
-        let special = ["eq_gains", "hidden_home_sections", "discord", "flat_color", "anim_speed"];
+        let special = ["eq_gains", "hidden_home_sections", "hidden_tracks", "discord", "flat_color", "anim_speed"];
         for k in KEYS.iter().filter(|k| !NUMBERS.contains(k) && !TEXT.contains(k) && !special.contains(k)) {
             let flag = [format!("\"{k}\", b("), format!("\"{k}\", if self."), format!("(\"{k}\", self.")];
             assert!(flag.iter().any(|f| sources.contains(f.as_str())), "{k} isn't saved as 1 or 0");

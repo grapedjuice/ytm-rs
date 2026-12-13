@@ -278,6 +278,16 @@ impl App {
                     c.url = clip;
                 }
             }
+            Resp::SongAlbum { video_id, album } => {
+                if self.queue.name_album(&video_id, &album) && self.current_id() == Some(video_id.as_str()) {
+                    // What shows the song follows: the media controls here, Discord at its
+                    // next sync, and the animated cover, not looked for without an album.
+                    if let Some(shown) = self.playing_track().cloned() {
+                        self.show_in_media(&shown);
+                    }
+                    self.cover_clip.take_if(|c| c.id == video_id && c.url.is_none());
+                }
+            }
             Resp::Search(r) => {
                 if self.smoke.as_ref() == Some(&r.query) {
                     self.smoke = None;

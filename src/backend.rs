@@ -138,6 +138,8 @@ pub enum Req {
     MusicVideo(Track),
     /// The animated cover standing in for a song's cover, if it has one.
     Canvas(Track),
+    /// The album of a song whose listing didn't name one (a song played from a card).
+    SongAlbum(String),
     /// Resolve and download a track ahead of time so skipping to it is instant.
     Prefetch { video_id: String, song_of: Option<Track> },
     /// Open and queue the next track's decoder ahead of the current song's end for gapless playback.
@@ -194,7 +196,7 @@ impl Req {
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
             Req::Suggest { .. } => crate::tr!("settings-search"),
             Req::ForgetSearch(_) => crate::tr!("nav-remove-recent-search"),
-            Req::Album { .. } => crate::tr!("ui-album"),
+            Req::Album { .. } | Req::SongAlbum(_) => crate::tr!("ui-album"),
             Req::Artist(_) | Req::ArtistReleases { .. } => crate::tr!("ui-artist"),
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
@@ -250,7 +252,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -591,6 +593,8 @@ pub enum Resp {
     VideoStream { video_id: String, max_height: u32, stream: Option<innertube::VideoStream> },
     /// `clip`: the HLS playlist of the song's animated cover; `None`: it has none.
     Canvas { video_id: String, clip: Option<String> },
+    /// `Req::SongAlbum`'s answer, when the song has an album.
+    SongAlbum { video_id: String, album: crate::model::Link },
     Suggest { query: String, round: u64, terms: Vec<ytm::Suggestion>, hits: Vec<Card> },
     /// An album or playlist; `more`: the rest of its songs follow in `CollectionMore`.
     Collection { load: u64, c: Collection, more: bool },
@@ -1753,6 +1757,10 @@ impl Backend {
                 },
                 Req::ServerQueue => match ytm::server_queue(api).await? {
                     Some(q) => Resp::ServerQueue(q),
+                    None => return Ok(None),
+                },
+                Req::SongAlbum(video_id) => match ytm::song(api, &video_id, me).await?.and_then(|t| t.album).filter(|a| !a.name.trim().is_empty()) {
+                    Some(album) => Resp::SongAlbum { video_id, album },
                     None => return Ok(None),
                 },
                 Req::SongRating { video_id, round } => {

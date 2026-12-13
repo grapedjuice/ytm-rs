@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::jam::QueueEntry as JamEntry;
-use crate::model::Track;
+use crate::model::{Link, Track};
 
 /// A song at one place in the playback queue.
 #[derive(Clone, Default)]
@@ -272,6 +272,17 @@ impl Queue {
 
     pub fn current_entry(&self) -> Option<&Entry> {
         self.index.and_then(|i| self.entries.get(i))
+    }
+
+    /// `album` for every copy of song `id` that has none (a song played from a card, whose
+    /// text doesn't name its album). Whether any took it.
+    pub fn name_album(&mut self, id: &str, album: &Link) -> bool {
+        let mut named = false;
+        for e in self.entries.iter_mut().filter(|e| e.track.id == id && e.track.album.is_none()) {
+            e.track.album = Some(album.clone());
+            named = true;
+        }
+        named
     }
 
     /// The song playing joined after the queue started, rather than being what it was
@@ -1110,6 +1121,21 @@ mod tests {
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
+    }
+
+    #[test]
+    fn a_song_without_an_album_takes_the_one_looked_up() {
+        let album = |name: &str| crate::model::Link { name: name.into(), id: Some(format!("MPREb_{name}")) };
+        let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
+        q.entries[1].track.album = Some(album("Own"));
+        assert!(q.name_album("a", &album("Found")));
+        let albums: Vec<_> = q.entries.iter().map(|e| e.track.album.as_ref().map(|a| a.name.as_str())).collect();
+        assert_eq!(albums, [Some("Found"), Some("Own"), Some("Found")]);
+        // The album a song came with stays, and so does one already found.
+        assert!(!q.name_album("b", &album("Found")));
+        assert!(!q.name_album("a", &album("Other")));
+        assert!(!q.name_album("gone", &album("Found")));
+        assert_eq!(q.current().and_then(|t| t.album.as_ref()).map(|a| a.name.as_str()), Some("Found"));
     }
 
     fn queue(songs: &[&str], index: usize, repeat: Repeat) -> Queue {

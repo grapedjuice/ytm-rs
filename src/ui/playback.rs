@@ -211,6 +211,19 @@ impl App {
         self.audio.status.playing.load(Ordering::Relaxed)
     }
 
+    /// Ask for the album of the song starting when its listing named none: a card's text
+    /// doesn't (Home's Listen again), and the media controls, Discord, scrobbles and the
+    /// animated cover all go by it. Once a play; not a video, which has no album.
+    pub(super) fn ask_album(&mut self) {
+        let Some(t) = self.current().filter(|t| t.album.is_none() && !t.has_video()) else { return };
+        if self.album_asked.as_deref() == Some(t.id.as_str()) {
+            return;
+        }
+        let id = t.id.clone();
+        self.album_asked = Some(id.clone());
+        self.backend.request(Req::SongAlbum(id));
+    }
+
     /// Fetch the current song's art for the background and accent.
     pub(super) fn request_art(&mut self) {
         let Some(track) = self.current() else { return };
@@ -711,6 +724,7 @@ impl App {
         }
         // Background art follows the track; lyrics and segments, what plays.
         self.request_art();
+        self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
         if let Some(at) = resumed {
@@ -1010,6 +1024,7 @@ impl App {
             m.start(Duration::ZERO);
         }
         self.request_art();
+        self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();

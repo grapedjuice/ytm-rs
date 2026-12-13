@@ -436,10 +436,8 @@ fn matches_query(record: &Response, q: &Query<'_>) -> bool {
     let duration_ok = record
         .duration_seconds
         .zip(q.duration)
-        .is_none_or(|(seconds, millis)| {
-            seconds.is_finite()
-                && seconds >= 0.0
-                && ((seconds * 1000.0) - millis as f64).abs() <= 5_000.0
+        .is_none_or(|(seconds, duration)| {
+            seconds.is_finite() && seconds >= 0.0 && (seconds - f64::from(duration)).abs() <= 5.0
         });
     title_key == query_title_key && artist_key == query_artist_key && duration_ok
 }
@@ -451,6 +449,44 @@ fn urlencoding(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    async fn mock_api(
+        responses: Vec<(u16, &'static str)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<String>>) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let mut bytes = vec![0; 4096];
+                let size = socket.read(&mut bytes).await.unwrap();
+                requests.push(String::from_utf8_lossy(&bytes[..size]).to_lowercase());
+                let reason = if status == 404 { "Not Found" } else { "OK" };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                socket.write_all(response.as_bytes()).await.unwrap();
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
+
+    fn query() -> Query<'static> {
+        Query {
+            video_id: "video",
+            song: "Song",
+            artist: "Artist",
+            album: None,
+            duration: Some(180),
+            bare_song: "Song",
+            main_artist: "Artist",
+        }
+    }
 
     #[test]
     fn response_envelope_is_tolerant() {
@@ -491,7 +527,7 @@ mod tests {
 
     #[test]
     fn search_match_is_strict() {
-        let record = Response {
+        let mut record = Response {
             title: Some("Never Gonna Give You Up".into()),
             artist: Some(Value::String("Rick Astley".into())),
             duration_seconds: Some(213.0),
@@ -507,9 +543,16 @@ mod tests {
             main_artist: "Rick Astley",
         };
         assert!(matches_query(&record, &q));
-        let mut wrong = record;
-        wrong.title = Some("Never Gonna Give You Down".into());
-        assert!(!matches_query(&wrong, &q));
+        record.duration_seconds = Some(218.0);
+        assert!(matches_query(&record, &q));
+        record.duration_seconds = Some(218.01);
+        assert!(!matches_query(&record, &q));
+        record.duration_seconds = Some(213.0);
+        record.title = Some("Never Gonna Give You Down".into());
+        assert!(!matches_query(&record, &q));
+        record.title = Some("Never Gonna Give You Up".into());
+        record.artist = Some(Value::String("Rick Astley Jr.".into()));
+        assert!(!matches_query(&record, &q));
     }
 
     #[test]
@@ -535,45 +578,30 @@ mod tests {
 
     #[tokio::test]
     async fn direct_lookup_falls_back_to_search_and_uses_ytm_user_agent() {
-        use tokio::io::{AsyncReadExt, AsyncWriteExt};
-
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let server = tokio::spawn(async move {
-            let mut requests = Vec::new();
-            for response in [
-                "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n",
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 95\r\n\r\n{\"data\":[{\"songTitle\":\"Song\",\"artistName\":\"Artist\",\"durationSeconds\":180,\"plainLyric\":\"line\"}]}",
-            ] {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut bytes = vec![0; 4096];
-                let size = socket.read(&mut bytes).await.unwrap();
-                requests.push(String::from_utf8_lossy(&bytes[..size]).to_lowercase());
-                socket.write_all(response.as_bytes()).await.unwrap();
-            }
-            requests
-        });
+        let body = r#"{"data":[{"songTitle":"Song","artistName":"Artist","durationSeconds":180,"plainLyric":"line"}]}"#;
+        let (base, server) = mock_api(vec![(404, ""), (200, body)]).await;
         let http = Client::new();
-        let q = Query {
-            video_id: "video",
-            song: "Song",
-            artist: "Artist",
-            album: None,
-            duration: Some(180),
-            bare_song: "Song",
-            main_artist: "Artist",
-        };
-        let result = fetch_at(
-            &http,
-            &q,
-            &format!("http://{address}"),
-            Duration::from_secs(1),
-        )
-        .await
-        .unwrap();
+        let result = fetch_at(&http, &query(), &base, Duration::from_secs(1))
+            .await
+            .unwrap();
         assert_eq!(result.len(), 1);
+        assert_eq!(result[0].lines[0].text, "line");
         let requests = server.await.unwrap();
         assert!(requests[0].contains("user-agent: ytm-rs/"));
         assert!(requests[1].contains("/v1/search?q=song+artist"));
+    }
+
+    #[tokio::test]
+    async fn direct_lookup_returns_matching_lyrics_without_search() {
+        let body = r#"{"data":{"plainLyric":"direct lyric"}}"#;
+        let (base, server) = mock_api(vec![(200, body)]).await;
+        let result = fetch_at(&Client::new(), &query(), &base, Duration::from_secs(1))
+            .await
+            .unwrap();
+        assert_eq!(result.len(), 1);
+        assert_eq!(result[0].lines[0].text, "direct lyric");
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 1);
+        assert!(requests[0].contains("get /v1/video "));
     }
 }

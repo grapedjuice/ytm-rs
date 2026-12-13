@@ -1,28 +1,22 @@
-//! The mini player on the notch, drawn the way native notch apps do it: the window is
-//! laid once over the whole screen, see-through and letting clicks pass, and never
-//! changes size again while the player is up. The black shape, the cover and the
-//! waveform all move inside it, so opening on hover is just drawing: nothing waits on
-//! AppKit to resize a window.
-//!
-//! AppKit's real notch is a hole in the panel, so nothing can be drawn over it: the
-//! player fills the two areas beside it and the band under it, which reads as one shape
-//! with the notch itself. The size of that hole is asked from `NSScreen`, never assumed,
-//! and a Mac without one gets a floating pill in the middle of the menu bar's row.
-//!
-//! The window keeps AppKit's own borderless style while this is up, saved in full before
-//! it is changed and put back on every way out.
+//! The top-edge mini player's rendering and interaction. Native window placement and
+//! input regions live in the platform modules.
 
-use std::cell::{Cell, RefCell};
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+use macos::{focus_dialog, mouse, primary_down};
+#[cfg(target_os = "macos")]
+pub(in crate::ui) use macos::{FADE_IN_SECS, FADE_OUT_SECS, enter, frame_is, geometry, restore, restore_hidden, set_alpha, set_click_through, set_frame, set_place_frame};
+
+#[cfg(windows)]
+pub(super) mod windows;
+#[cfg(windows)]
+use windows::{focus_dialog, geometry, mouse, primary_down};
+
+use std::cell::Cell;
 use std::time::Duration;
 
 use egui::{Color32, CornerRadius, Pos2, Rect, Sense, Ui, Vec2, pos2, vec2};
-use objc2::rc::Retained;
-use objc2::runtime::NSObjectProtocol;
-use objc2::{MainThreadMarker, msg_send, sel};
-use objc2_app_kit::{
-    NSColor, NSEvent, NSMainMenuWindowLevel, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWindowStyleMask, NSWindowTitleVisibility,
-};
-
 use super::super::widgets::{self, icon_at, named, paint_cover, paint_disc, text_at, title_at};
 use crate::backend::Library;
 use crate::model::{Card, Target};
@@ -46,7 +40,7 @@ const QUEUE_EXTRA_H: f32 = 130.0;
 const LYRICS_H: f32 = 160.0;
 const LYRIC_RESUME_SECS: f64 = 3.0;
 const ROW_H: f32 = 40.0;
-/// A Mac without a notch: a Dynamic Island-like pill under the middle of the menu bar.
+/// The floating pill on a display without a hardware notch.
 const PILL_W: f32 = 220.0;
 const PILL_H: f32 = 34.0;
 /// How far past the open card the pointer may stray before it closes, so a click near
@@ -61,7 +55,7 @@ const VOLUME_SECS: f64 = 1.5;
 /// virtual desktop (the coordinate space winit asks for positions in).
 #[derive(Clone, Copy, Debug)]
 pub struct Geometry {
-    /// The whole screen with the notch: the window covers it while the player is up.
+    /// The area occupied by the native window, in desktop coordinates.
     pub screen: Rect,
     /// The idle strip: the notch's hole and its two wings.
     pub idle: Rect,
@@ -70,97 +64,13 @@ pub struct Geometry {
     /// The hole itself, for laying the content out below it.
     pub notch_h: f32,
     pub has_notch: bool,
-    /// AppKit points to egui points, for content inside the hardware-sized strip.
+    /// Platform points to egui points, for the contents of the idle strip.
     native_to_ui: f32,
-}
-
-/// What the window was before the notch took it over, put back on the way out. AppKit
-/// objects aren't `Send`, so this lives on the main thread with the window it describes.
-struct Saved {
-    level: isize,
-    mask: NSWindowStyleMask,
-    opaque: bool,
-    background: Option<Retained<NSColor>>,
-    movable: bool,
-    shadow: bool,
-    behavior: NSWindowCollectionBehavior,
-    titlebar_transparent: bool,
-    title_visibility: NSWindowTitleVisibility,
-    min_size: objc2_foundation::NSSize,
-    max_size: objc2_foundation::NSSize,
-    content_min_size: objc2_foundation::NSSize,
-    content_max_size: objc2_foundation::NSSize,
 }
 
 thread_local! {
     /// Bumped to start the hover animation over from closed.
     static HOVER_GEN: Cell<u32> = const { Cell::new(0) };
-    static SAVED: RefCell<Option<Saved>> = const { RefCell::new(None) };
-    /// Whether clicks pass through the window now, so AppKit is only told on a change.
-    static THROUGH: Cell<Option<bool>> = const { Cell::new(None) };
-    static DIALOG_PREVENTS_ACTIVATION: Cell<Option<bool>> = const { Cell::new(None) };
-    /// The `constrainFrameRect:toScreen:` IMP the notch swizzled away, put back on the
-    /// way out.
-    static CONSTRAIN_IMP: Cell<Option<objc2::runtime::Imp>> = const { Cell::new(None) };
-}
-
-/// The screen with the notch (else the one holding the menu bar), as AppKit sees it.
-fn notch_screen(mtm: MainThreadMarker) -> Option<(Retained<NSScreen>, f32)> {
-    let screens = NSScreen::screens(mtm);
-    let count = screens.count();
-    let primary_h = if count > 0 { screens.objectAtIndex(0).frame().size.height as f32 } else { 0.0 };
-    let mut first = None;
-    for i in 0..count {
-        let screen = screens.objectAtIndex(i);
-        if first.is_none() {
-            first = Some(screen.clone());
-        }
-        if screen.safeAreaInsets().top > 0.0 {
-            return Some((screen, primary_h));
-        }
-    }
-    NSScreen::mainScreen(mtm).or(first).map(|screen| (screen, primary_h))
-}
-
-/// Where the screen, the strip and its card are, in egui points. `ppp` is the window's
-/// pixels per point, so the AppKit sizes (points, which the notch is measured in) come
-/// out at the size the UI draws the rest at whatever the app's zoom.
-pub fn geometry(ppp: f32) -> Option<Geometry> {
-    let mtm = MainThreadMarker::new()?;
-    let (screen, primary_h) = notch_screen(mtm)?;
-    let scale = screen.backingScaleFactor() as f32;
-    let frame = screen.frame();
-    // AppKit counts up from the primary screen's bottom; winit counts down from its top.
-    let top = primary_h - (frame.origin.y as f32 + frame.size.height as f32);
-    let safe = screen.safeAreaInsets().top as f32;
-    let left = screen.auxiliaryTopLeftArea();
-    let right = screen.auxiliaryTopRightArea();
-    let has_notch = safe > 0.0 && left.size.width > 0.0 && right.size.width > 0.0;
-    let points = |v: f32| v * scale / ppp;
-
-    let (notch_h, idle_w, idle_h, idle_x, center_x, y) = if has_notch {
-        let x = left.origin.x as f32 + left.size.width as f32;
-        let w = ((right.origin.x as f32) - x).max(80.0);
-        let center = x + w / 2.0;
-        // The wings are the width the shape wants on each side, so the strip is not
-        // quite centred on the hole; the open card is.
-        let left_wing = safe + 12.0;
-        (safe, left_wing + w + WING_R, safe, center - w / 2.0 - left_wing, center, top)
-    } else {
-        let w = frame.size.width as f32;
-        let center = frame.origin.x as f32 + w / 2.0;
-        (PILL_H, PILL_W, PILL_H, center - PILL_W / 2.0, center, top + 4.0)
-    };
-
-    let at = |x: f32, y: f32, w: f32, h: f32| Rect::from_min_size(pos2(points(x), points(y)), vec2(points(w), points(h)));
-    Some(Geometry {
-        screen: at(frame.origin.x as f32, top, frame.size.width as f32, frame.size.height as f32),
-        idle: at(idle_x, y, idle_w, idle_h),
-        hover: hover_rect(pos2(points(center_x), points(y)), points(notch_h), has_notch),
-        notch_h: points(notch_h),
-        has_notch,
-        native_to_ui: scale / ppp,
-    })
 }
 
 /// Only the hardware strip follows AppKit's scale. The open card needs room for
@@ -168,17 +78,6 @@ pub fn geometry(ppp: f32) -> Option<Geometry> {
 fn hover_rect(top_center: Pos2, notch_h: f32, has_notch: bool) -> Rect {
     let height = if has_notch { HOVER_H.max(notch_h + CONTENT_H) } else { HOVER_H };
     Rect::from_min_size(top_center - vec2(HOVER_W / 2.0, 0.0), vec2(HOVER_W, height))
-}
-
-/// The pointer, in the same egui points as [`geometry`]. Asked of the system rather than
-/// egui: the window lets clicks through while the pointer is off the player, and gets
-/// no events then.
-fn mouse(ppp: f32) -> Option<Pos2> {
-    let mtm = MainThreadMarker::new()?;
-    let (screen, primary_h) = notch_screen(mtm)?;
-    let scale = screen.backingScaleFactor() as f32;
-    let p = NSEvent::mouseLocation();
-    Some(pos2(p.x as f32 * scale / ppp, (primary_h - p.y as f32) * scale / ppp))
 }
 
 /// The painted shape, excluding its transparent corners and the hover grace area.
@@ -277,8 +176,8 @@ pub fn hover(ctx: &egui::Context, g: &Geometry) -> (bool, f32) {
     ctx.data_mut(|d| d.insert_temp(menu_id, menus));
     let on_menu = local.is_some_and(|p| menus.contains(p));
     // Outside the card and its menu, clicks still pass to the app underneath.
-    // AppKit sees that press even though egui receives no event for it.
-    if egui::Popup::is_any_open(ctx) && NSEvent::pressedMouseButtons() & 1 != 0
+    // The system sees that press even though egui receives no event for it.
+    if egui::Popup::is_any_open(ctx) && primary_down()
         && pointer.is_some_and(|p| !area.contains(p) && !popup_over(ctx, p - g.screen.min.to_vec2()))
     {
         egui::Popup::close_all(ctx);
@@ -320,105 +219,6 @@ pub fn reset_hover(ctx: &egui::Context) {
     });
     ctx.animate_bool_with_time(egui::Id::unique("notch-lyrics-t"), false, 0.0);
     ctx.animate_bool_with_time(egui::Id::unique("notch-list-t"), false, 0.0);
-}
-
-/// While set, the window's frame is its own: AppKit must not push it below the menu bar.
-static NOTCH_FRAME: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-/// A borderless window as tall as the screen is moved down by AppKit to clear the menu
-/// bar (`constrainFrameRect:toScreen:`, run again whenever the app is activated, a Space
-/// changes or the menu bar shows or hides). That is the strip floating below the notch.
-/// While the notch has the window, the window's class method is swizzled to hand the
-/// frame back as it was asked for; otherwise it calls the saved original IMP directly.
-fn keep_out_of_menu_bar(window: &objc2_app_kit::NSWindow) {
-    use objc2::runtime::{AnyObject, Imp, Sel};
-    use objc2_foundation::NSRect;
-    use std::sync::atomic::Ordering;
-
-    unsafe extern "C-unwind" fn constrain(this: *mut AnyObject, sel: Sel, frame: NSRect, screen: *mut AnyObject) -> NSRect {
-        if NOTCH_FRAME.load(Ordering::Relaxed) {
-            return frame;
-        }
-        let Some(original) = CONSTRAIN_IMP.with(Cell::get) else { return frame };
-        let call: unsafe extern "C-unwind" fn(*mut AnyObject, Sel, NSRect, *mut AnyObject) -> NSRect = unsafe { std::mem::transmute(original) };
-        unsafe { call(this, sel, frame, screen) }
-    }
-
-    NOTCH_FRAME.store(true, Ordering::Relaxed);
-    let Some(method) = constrain_method(window) else { return };
-    CONSTRAIN_IMP.with(|slot| {
-        if slot.get().is_some() {
-            return;
-        }
-        let imp: Imp = unsafe { std::mem::transmute(constrain as unsafe extern "C-unwind" fn(*mut AnyObject, Sel, NSRect, *mut AnyObject) -> NSRect) };
-        let original = unsafe { method.set_implementation(imp) };
-        slot.set(Some(original));
-    });
-}
-
-/// The window's own `constrainFrameRect:toScreen:`, where the swizzled IMP goes.
-fn constrain_method(window: &objc2_app_kit::NSWindow) -> Option<&'static objc2::runtime::Method> {
-    use objc2::runtime::AnyObject;
-    let object: &AnyObject = window.as_ref();
-    let class = object.class();
-    let method = unsafe { objc2::ffi::class_getInstanceMethod(class, objc2::sel!(constrainFrameRect:toScreen:)) };
-    unsafe { method.as_ref() }
-}
-
-/// Put `constrainFrameRect:toScreen:` back the way it was, and let AppKit constrain the
-/// window again.
-fn release_menu_bar(window: &objc2_app_kit::NSWindow) {
-    use std::sync::atomic::Ordering;
-
-    NOTCH_FRAME.store(false, Ordering::Relaxed);
-    let Some(original) = CONSTRAIN_IMP.with(|slot| slot.replace(None)) else { return };
-    let Some(method) = constrain_method(window) else { return };
-    unsafe {
-        method.set_implementation(original);
-    }
-}
-
-/// Whether the window is where the screen-covering frame says: AppKit's own frame, not
-/// winit's report of it.
-pub fn frame_is(ppp: f32, r: Rect) -> bool {
-    let Some(mtm) = MainThreadMarker::new() else { return true };
-    let Some((screen, primary_h)) = notch_screen(mtm) else { return true };
-    let Some(window) = crate::ui::titlebar::ns_window() else { return true };
-    let k = ppp / screen.backingScaleFactor() as f32;
-    let h = f64::from(r.height() * k);
-    let (x, y) = (f64::from(r.min.x * k), f64::from(primary_h - r.min.y * k) - h);
-    let f = window.frame();
-    (f.origin.x - x).abs() < 1.0 && (f.origin.y - y).abs() < 1.0 && (f.size.width - f64::from(r.width() * k)).abs() < 1.0 && (f.size.height - h).abs() < 1.0
-}
-
-/// Put the window at `r` (egui points) now, rather than when winit gets to it.
-pub fn set_frame(ppp: f32, r: Rect) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some((screen, primary_h)) = notch_screen(mtm) else { return };
-    let Some(window) = crate::ui::titlebar::ns_window() else { return };
-    let k = ppp / screen.backingScaleFactor() as f32;
-    let (w, h) = (f64::from(r.width() * k), f64::from(r.height() * k));
-    let (x, y) = (f64::from(r.min.x * k), f64::from(primary_h - r.min.y * k) - h);
-    window.setFrame_display(objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, y), objc2_foundation::NSSize::new(w, h)), false);
-}
-
-/// Put the window at `target` with `inner_size` (egui points) in one AppKit call, using
-/// the window's current style mask to compute the outer frame size.
-pub fn set_place_frame(ppp: f32, target: super::Place, inner_size: Vec2) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let screens = NSScreen::screens(mtm);
-    if screens.count() == 0 {
-        return;
-    }
-    let primary_h = screens.objectAtIndex(0).frame().size.height;
-    let Some(window) = crate::ui::titlebar::ns_window() else { return };
-    let scale = target.scale.max(0.01);
-    let k = f64::from(ppp / scale);
-    let content = objc2_foundation::NSSize::new(f64::from(inner_size.x) * k, f64::from(inner_size.y) * k);
-    let outer = window.frameRectForContentRect(objc2_foundation::NSRect::new(objc2_foundation::NSPoint::ZERO, content)).size;
-    let x = f64::from(target.x / scale);
-    let y = primary_h - f64::from(target.y / scale) - outer.height;
-    window.setFrame_display(objc2_foundation::NSRect::new(objc2_foundation::NSPoint::new(x, y), outer), false);
 }
 
 /// The card grows to fit the queue or lyrics.
@@ -473,153 +273,6 @@ fn smooth(t: f32) -> f32 {
 
 fn lerp_rect(a: Rect, b: Rect, t: f32) -> Rect {
     Rect::from_min_max(a.min.lerp(b.min, t), a.max.lerp(b.max, t))
-}
-
-/// Let clicks through to what's under the window, or take them.
-pub fn set_click_through(on: bool) {
-    if THROUGH.get() == Some(on) {
-        return;
-    }
-    if let Some(window) = crate::ui::titlebar::ns_window() {
-        window.setIgnoresMouseEvents(on);
-        THROUGH.set(Some(on));
-    }
-}
-
-/// Set the window's opacity (0 hides it, 1 shows it) without touching its size: the
-/// moments it is moved or resized happen while hidden, so a stale frame is never seen.
-/// Fades are made of these, one per frame, from the clock (`Mini::tick`).
-pub fn set_alpha(alpha: f64) {
-    if let Some(window) = crate::ui::titlebar::ns_window() {
-        window.setAlphaValue(alpha.clamp(0.0, 1.0));
-    }
-}
-
-/// How long the window takes to fade out and back in when switching mini player and
-/// full window, in real seconds.
-pub const FADE_OUT_SECS: f64 = 0.14;
-pub const FADE_IN_SECS: f64 = 0.2;
-
-/// Take the window over for the notch, saving what it was first. The geometry for the
-/// place to move it to, when AppKit has a window to move.
-pub fn enter(ppp: f32) -> Option<Geometry> {
-    let geometry = geometry(ppp)?;
-    let window = crate::ui::titlebar::ns_window()?;
-    if SAVED.with(|saved| saved.borrow().is_some()) {
-        set_alpha(0.0);
-        return Some(geometry);
-    }
-    let saved = Saved {
-        level: window.level(),
-        mask: window.styleMask(),
-        opaque: window.isOpaque(),
-        background: Some(window.backgroundColor()),
-        movable: window.isMovable(),
-        shadow: window.hasShadow(),
-        behavior: window.collectionBehavior(),
-        titlebar_transparent: window.titlebarAppearsTransparent(),
-        title_visibility: window.titleVisibility(),
-        min_size: window.minSize(),
-        max_size: window.maxSize(),
-        content_min_size: window.contentMinSize(),
-        content_max_size: window.contentMaxSize(),
-    };
-    SAVED.with(|slot| *slot.borrow_mut() = Some(saved));
-
-    // Hide before changing style/size so no intermediate AppKit transition frame shows.
-    set_alpha(0.0);
-    keep_out_of_menu_bar(&window);
-    let no_min = objc2_foundation::NSSize::new(0.0, 0.0);
-    let no_max = objc2_foundation::NSSize::new(f64::from(f32::MAX), f64::from(f32::MAX));
-    window.setMinSize(no_min);
-    window.setContentMinSize(no_min);
-    window.setMaxSize(no_max);
-    window.setContentMaxSize(no_max);
-
-    window.setLevel(NSMainMenuWindowLevel + 1);
-    window.setStyleMask(NSWindowStyleMask::Borderless);
-    window.setOpaque(false);
-    window.setBackgroundColor(Some(&NSColor::clearColor()));
-    window.setMovable(false);
-    window.setHasShadow(false);
-    window.setCollectionBehavior(
-        NSWindowCollectionBehavior::CanJoinAllSpaces | NSWindowCollectionBehavior::Stationary | NSWindowCollectionBehavior::FullScreenAuxiliary,
-    );
-    window.setTitlebarAppearsTransparent(true);
-    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-    // Hidden, it covers the whole screen: it must not swallow a click meanwhile.
-    set_click_through(true);
-    Some(geometry)
-}
-
-/// While a playlist dialog is open its text field needs a key window.
-fn dialog_keyboard(window: &NSWindow, editing: bool) -> bool {
-    DIALOG_PREVENTS_ACTIVATION.with(|saved| {
-        if saved.get().is_some() == editing {
-            return false;
-        }
-        if !window.respondsToSelector(sel!(_preventsActivation)) || !window.respondsToSelector(sel!(_setPreventsActivation:)) {
-            return false;
-        }
-        match (editing, saved.get()) {
-            (true, None) => {
-                // SAFETY: AppKit's BOOL getter and setter were checked on the UI thread.
-                unsafe {
-                    saved.set(Some(msg_send![window, _preventsActivation]));
-                    let _: () = msg_send![window, _setPreventsActivation: false];
-                }
-                true
-            }
-            (false, Some(previous)) => {
-                saved.set(None);
-                // SAFETY: restore the value saved from this AppKit window.
-                unsafe { let _: () = msg_send![window, _setPreventsActivation: previous]; }
-                false
-            }
-            _ => false,
-        }
-    })
-}
-
-fn restore_with_alpha(alpha: f64) {
-    let Some(window) = crate::ui::titlebar::ns_window() else { return };
-    dialog_keyboard(&window, false);
-    let Some(saved) = SAVED.with(|slot| slot.borrow_mut().take()) else {
-        set_alpha(alpha);
-        return;
-    };
-    THROUGH.set(None);
-    release_menu_bar(&window);
-    window.setIgnoresMouseEvents(false);
-    set_alpha(alpha);
-    window.setLevel(saved.level);
-    window.setStyleMask(saved.mask);
-    if let Some(view) = window.contentView() {
-        let _ = window.makeFirstResponder(Some(&view));
-    }
-    window.setOpaque(saved.opaque);
-    window.setBackgroundColor(saved.background.as_deref());
-    window.setMovable(saved.movable);
-    window.setHasShadow(saved.shadow);
-    window.setCollectionBehavior(saved.behavior);
-    window.setTitlebarAppearsTransparent(saved.titlebar_transparent);
-    window.setTitleVisibility(saved.title_visibility);
-    window.setMinSize(saved.min_size);
-    window.setMaxSize(saved.max_size);
-    window.setContentMinSize(saved.content_min_size);
-    window.setContentMaxSize(saved.content_max_size);
-}
-
-/// Give the window back what it was before the notch, once. Safe to call when it never
-/// was: nothing is saved then.
-pub fn restore() {
-    restore_with_alpha(1.0);
-}
-
-/// Give the window back what it was before the notch while keeping it hidden until the
-/// resized target frame has been painted and swapped.
-pub fn restore_hidden() {
-    restore_with_alpha(0.0);
 }
 
 /// The colour a track's sleeve leads with, or the app's accent when it has no colour
@@ -680,18 +333,21 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
     }
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("notch-modal"), app.dialog.is_some()));
     let Some(g) = geometry(ctx.pixels_per_point()) else { return };
-    // The window is laid over the screen, so its corner is the screen's: never read
-    // back from the window, whose reports can lag a frame and make everything jump.
+    // Native position reports can lag a frame during a display change.
     let origin = g.screen.min.to_vec2();
     let local = |r: Rect| r.translate(-origin);
 
     let l = list_t(&ctx);
     let y = lyrics_t(&ctx);
+    #[cfg(target_os = "macos")]
     let pass = ctx.cumulative_pass_nr();
+    #[cfg(target_os = "macos")]
     let (over, h) = match app.mini.notch_hover {
         Some((p, over, h)) if p == pass => (over, h),
         _ => hover(&ctx, &g),
     };
+    #[cfg(windows)]
+    let (over, h) = hover(&ctx, &g);
     if !over {
         set_list(&ctx, false);
     }
@@ -715,7 +371,11 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
     // Square top corners join the hardware notch at the screen edge.
     let radius = radius(&g, h) as u8;
     let top = if g.has_notch { 0 } else { radius };
-    ui.painter().rect_filled(shape, CornerRadius { nw: top, ne: top, sw: radius, se: radius }, Color32::BLACK);
+    let corners = CornerRadius { nw: top, ne: top, sw: radius, se: radius };
+    #[cfg(target_os = "macos")]
+    ui.painter().rect_filled(shape, corners, Color32::BLACK);
+    #[cfg(windows)]
+    windows::paint_surface(ui, shape, corners, colors);
     tint(ui, shape, shape.top() + below, f32::from(radius), colors[0], h);
 
     let track = app.current().cloned();
@@ -751,6 +411,18 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
     let wing_idle = Rect::from_min_max(pos2(idle.right() - WING_R * g.native_to_ui, idle.top()), idle.right_bottom());
     let wing_card = Rect::from_min_size(pos2(card.right() - pad - 44.0, content_top), vec2(44.0, 26.0));
     waveform(app, ui, lerp_rect(wing_idle, wing_card, h), colors, 1.0);
+    #[cfg(windows)]
+    if h < 0.65 {
+        let left = cover_idle.right() + 9.0;
+        let right = wing_idle.left() - 6.0;
+        let title = track.as_ref().map_or_else(|| crate::tr!("player-nothing-playing"), |t| t.title.as_str());
+        let font = theme::semibold(11.0);
+        let y = idle.center().y - font.size / 2.0;
+        let color = Color32::WHITE.gamma_multiply(1.0 - h / 0.65);
+        if !scrolling(ui, pos2(left, y), title, font.clone(), color, right - left, now) {
+            text_at(ui, pos2(left, y), title, font, color, right - left);
+        }
+    }
 
     // Everything else rides the shape's bottom edge: closing, it is drawn up into the
     // notch and fades on the way, so it never lingers over the real one.
@@ -870,19 +542,17 @@ pub fn ui(app: &mut App, ui: &mut Ui, now: f64) {
         }
     }
     ui.set_clip_rect(ctx.content_rect());
-    toast(app, ui, shape, now);
+    let _toast = toast(app, ui, shape, now);
 
-    if let Some(window) = crate::ui::titlebar::ns_window() {
-        let editing = matches!(app.dialog, Some(Dialog::PickPlaylist { .. } | Dialog::NewPlaylist { .. }));
-        if dialog_keyboard(&window, editing) {
-            ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
-        }
-    }
+    focus_dialog(&ctx, matches!(app.dialog, Some(Dialog::PickPlaylist { .. } | Dialog::NewPlaylist { .. })));
     if app.dialog.is_some() {
+        #[cfg(target_os = "macos")]
         set_click_through(false);
         draw_dialog(app, &ctx);
     }
     ctx.data_mut(|d| d.insert_temp(egui::Id::unique("notch-modal"), app.dialog.is_some()));
+    #[cfg(windows)]
+    windows::painted(&ctx, shape, f32::from(radius), _toast);
 
     // Kept after the controls: a click on the speaker changes the level, and must not be
     // read as a wheel turn by the next frame (which is what shows the number).
@@ -1238,6 +908,10 @@ fn disc_angle(ctx: &egui::Context, playing: bool) -> f32 {
 /// Text too long for `width`, run past it and around again, fading out at both ends.
 /// False when it fits: the caller draws it as usual.
 fn scrolling(ui: &Ui, pos: Pos2, text: &str, font: egui::FontId, color: Color32, width: f32, now: f64) -> bool {
+    if theme::anim_off() || width <= 0.0 {
+        return false;
+    }
+    let font_size = font.size.to_bits();
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, color);
     if galley.size().x <= width {
         return false;
@@ -1246,44 +920,51 @@ fn scrolling(ui: &Ui, pos: Pos2, text: &str, font: egui::FontId, color: Color32,
     const SPEED: f32 = 28.0;
     const PAUSE: f64 = 1.4;
     const FADE: f32 = 14.0;
+    let id = egui::Id::unique(("notch-marquee", text, font_size));
+    let elapsed = ui.ctx().data_mut(|data| {
+        let (mut start, last, old_width) = data.get_temp::<(f64, f64, f32)>(id).unwrap_or((now, now, width));
+        if now - last > 0.25 || (old_width - width).abs() > 0.5 {
+            start = now;
+        }
+        data.insert_temp(id, (start, now, width));
+        now - start
+    });
     let travel = galley.size().x + GAP;
     let cycle = f64::from(travel / SPEED) + PAUSE;
-    let t = now % cycle;
+    let t = elapsed % cycle;
     let off = if t < PAUSE { 0.0 } else { (t - PAUSE) as f32 * SPEED };
     let clip = Rect::from_min_size(pos, vec2(width, galley.size().y)).intersect(ui.clip_rect());
-    let painter = ui.painter().with_clip_rect(clip);
-    painter.galley(pos - vec2(off, 0.0), galley.clone(), color);
-    painter.galley(pos + vec2(travel - off, 0.0), galley.clone(), color);
-
-    // Black over the ends, since the card is black: the text dims into them. The start
-    // is clear while it rests there, and dims as it sets off.
-    let edge = Rect::from_min_size(pos, vec2(width, galley.size().y));
-    // Dims as it sets off and clears again as the second copy arrives, so the
-    // lap's end looks like its start: a jump there shows as a blink every lap.
     let left = (off / FADE).min((travel - off) / FADE).clamp(0.0, 1.0);
-    let mut mesh = egui::Mesh::default();
-    let mut fade = |x0: f32, x1: f32, a0: f32, a1: f32| {
-        let c = |a: f32| Color32::from_black_alpha((255.0 * a) as u8);
-        let i = mesh.vertices.len() as u32;
-        for (x, y, a) in [(x0, edge.top(), a0), (x1, edge.top(), a1), (x1, edge.bottom(), a1), (x0, edge.bottom(), a0)] {
-            mesh.colored_vertex(pos2(x, y), c(a));
+    let painter = ui.painter().with_clip_rect(clip);
+    // Fade glyph colors before egui tessellates them. This preserves both the real
+    // backdrop and font-atlas coordinates if later text grows the atlas this frame.
+    for at in [pos - vec2(off, 0.0), pos + vec2(travel - off, 0.0)] {
+        let mut faded = (*galley).clone();
+        for row in &mut faded.rows {
+            let origin = at.x + row.pos.x;
+            for vertex in &mut std::sync::Arc::make_mut(&mut row.row).visuals.mesh.vertices {
+                let x = origin + vertex.pos.x;
+                let start = ((x - pos.x) / FADE).clamp(0.0, 1.0);
+                let end = ((pos.x + width - x) / FADE).clamp(0.0, 1.0);
+                vertex.color = vertex.color.gamma_multiply((1.0 - left + left * start) * end);
+            }
         }
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i, i + 2, i + 3);
-    };
-    fade(edge.left(), edge.left() + FADE, left, 0.0);
-    fade(edge.right() - FADE, edge.right(), 0.0, 1.0);
-    painter.add(egui::Shape::mesh(mesh));
-    ui.ctx().request_repaint_after(Duration::from_millis(16));
+        painter.galley(at, std::sync::Arc::new(faded), color);
+    }
+    ui.ctx().request_repaint_after(if t < PAUSE {
+        Duration::from_secs_f64(PAUSE - t)
+    } else {
+        Duration::from_millis(16)
+    });
     true
 }
 
 /// A message under the card, the way the main window shows one: it comes up, waits,
 /// and goes (the app times it; `App::toast` starts it).
-fn toast(app: &App, ui: &Ui, shape: Rect, now: f64) {
-    let Some((msg, shown)) = &app.toast else { return };
+fn toast(app: &App, ui: &Ui, shape: Rect, now: f64) -> Option<Rect> {
+    let (msg, shown) = app.toast.as_ref()?;
     if *shown < 0.0 {
-        return;
+        return None;
     }
     let age = (now - shown) as f32;
     let hold = app.toast_hold();
@@ -1295,6 +976,7 @@ fn toast(app: &App, ui: &Ui, shape: Rect, now: f64) {
     ui.painter().rect_filled(rect, size.y / 2.0, Color32::BLACK.gamma_multiply(t));
     ui.painter().galley(rect.min + vec2(14.0, 9.0), galley, Color32::WHITE);
     ui.ctx().request_repaint();
+    Some(rect)
 }
 
 fn volume(app: &mut App, ui: &mut Ui, center: Pos2, opacity: f32, enabled: bool) {
@@ -1544,6 +1226,47 @@ fn seek(app: &mut App, ui: &mut Ui, bar: Rect, track: Option<&crate::model::Trac
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn marquee_fades_glyphs_at_both_edges_without_covering_the_backdrop() {
+        let ctx = egui::Context::default();
+        let mut output = None;
+        for frame in 0..=120 {
+            let mut out = ctx.run_ui(egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(360.0, 80.0))),
+                time: Some(frame as f64 / 60.0),
+                ..Default::default()
+            }, |ui| {
+                egui::CentralPanel::default().frame(egui::Frame::NONE).show(ui, |ui| {
+                    assert!(scrolling(ui, pos2(20.0, 20.0), "All I Want for Christmas Is You - a long song title", egui::FontId::proportional(11.0), Color32::WHITE, 140.0, frame as f64 / 60.0));
+                });
+            });
+            out.textures_delta.clear();
+            output = Some(out);
+        }
+        let output = output.unwrap();
+        let mut left = false;
+        let mut right = false;
+        let mut middle = false;
+        let mut titles = 0;
+        for shape in output.shapes {
+            assert!(!matches!(shape.shape, egui::Shape::Mesh(_)), "the marquee must not paint a background mask");
+            if let egui::Shape::Text(text) = shape.shape {
+                titles += 1;
+                for row in &text.galley.rows {
+                    for vertex in &row.visuals.mesh.vertices {
+                        let x = text.pos.x + row.pos.x + vertex.pos.x;
+                        let alpha = vertex.color.a();
+                        left |= (20.0..34.0).contains(&x) && alpha > 0 && alpha < 255;
+                        right |= (146.0..160.0).contains(&x) && alpha > 0 && alpha < 255;
+                        middle |= (40.0..140.0).contains(&x) && alpha == 255;
+                    }
+                }
+            }
+        }
+        assert_eq!(titles, 2, "a second copy makes the title wrap continuously");
+        assert!(left && right && middle, "both edges fade while the middle stays readable");
+    }
 
     #[test]
     fn zoom_keeps_controls_and_queue_inside_the_card() {

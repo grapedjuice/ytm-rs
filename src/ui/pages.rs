@@ -2374,6 +2374,10 @@ fn restart_reasons(app: &App) -> Vec<&'static str> {
     if opengl && !mini::notch_this_run() && app.mini.notch {
         why.push(tr!("settings-notch-player-restart-desc"));
     }
+    #[cfg(windows)]
+    if opengl && !mini::notch_this_run() && app.mini.notch {
+        why.push(tr!("settings-floating-pill-restart"));
+    }
     if opengl && crate::backdrop::supported() && crate::backdrop::load(dir) != crate::backdrop::active() {
         why.push(tr!("settings-window-material-restart-desc"));
     }
@@ -3866,6 +3870,16 @@ fn settings_mini(app: &mut App, ui: &mut Ui) {
             ui.add_enabled_ui(opengl, |ui| {
                 setting_row(ui, tr!("settings-mini-player-on-notch"), Some(desc), |ui| {
                     toggle(ui, &mut app.mini.notch, tr!("settings-mini-player-on-notch"));
+                });
+            });
+            divider(ui);
+        }
+        #[cfg(windows)]
+        {
+            let desc = if opengl { tr!("settings-floating-pill-desc") } else { tr!("settings-floating-pill-needs-opengl") };
+            ui.add_enabled_ui(opengl, |ui| {
+                setting_row(ui, tr!("settings-floating-pill"), Some(desc), |ui| {
+                    toggle(ui, &mut app.mini.notch, tr!("settings-floating-pill"));
                 });
             });
             divider(ui);

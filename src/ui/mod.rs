@@ -2343,6 +2343,8 @@ impl eframe::App for App {
         if let Some(on) = self.mini.take_request() {
             self.set_mini(ctx, on, now);
         }
+        #[cfg(windows)]
+        self.mini.sync_floating(ctx, frame, now, hidden);
         self.mini.tick(ctx, now, self.fullscreen);
         // The notch player's waveform needs the visualizer while it's up, even when the
         // Now playing visualizer is off; switching it back off when the notch goes.
@@ -2491,7 +2493,11 @@ impl eframe::App for App {
         // The mini player, or nothing but the background while the window changes size.
         let layout = self.mini.layout(&ctx);
         // Only the player bar shows the window's material once the pages are covered.
-        crate::backdrop::follow(crate::backdrop::shows() && !self.mini.pill_showing(), light && (np < 1.0 || layout != mini::Layout::Full));
+        crate::backdrop::follow(
+            crate::backdrop::shows() && !self.mini.pill_showing(),
+            light && (np < 1.0 || layout != mini::Layout::Full),
+            self.mini.notch_showing(),
+        );
         #[cfg(target_os = "linux")]
         theme::sync_window_theme(&ctx, self.light_pages(&ctx));
         // The installed fonts arrived: the theme's can be loaded now. Not the first frame,
@@ -2531,13 +2537,13 @@ impl eframe::App for App {
             titlebar::resize_edges(&ctx);
             shell::toast(self, &ctx, now);
             self.mini.fade_in(&ctx, now, Color32::BLACK);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
             return;
         }
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         if layout == mini::Layout::Mini && self.mini.notch_showing() {
             mini::notch::ui(self, ui, now);
             self.mini.mark_notch_painted(&ctx);
@@ -2547,7 +2553,7 @@ impl eframe::App for App {
         }
         if layout == mini::Layout::Mini && mini::pill_active() {
             mini::pill(self, ui, frame, now);
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             self.autoscroll.after_frame(&ctx);
@@ -2562,7 +2568,7 @@ impl eframe::App for App {
                 shell::toast(self, &ctx, now);
                 self.mini.fade_in(&ctx, now, shell::base_color(self));
             }
-            #[cfg(target_os = "macos")]
+            #[cfg(any(target_os = "macos", windows))]
             self.mini.mark_notch_painted(&ctx);
             dev_screenshot(&ctx, now);
             // The mini player's middle clicks too.
@@ -2833,7 +2839,7 @@ impl eframe::App for App {
         titlebar::resize_edges(&ctx);
         // Back from the mini player.
         self.mini.fade_in(&ctx, now, shell::base_color(self));
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", windows))]
         self.mini.mark_notch_painted(&ctx);
 
         if dev_var("YTM_THEME_TOUR").is_some() {

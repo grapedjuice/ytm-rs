@@ -172,8 +172,9 @@ fn main() -> eframe::Result {
         viewport = viewport.with_active(false);
     }
     let renderer = renderer::init(&data_dir());
-    // Both, so each settles this run's choice.
-    if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) | ui::init_notch(&data_dir(), renderer) {
+    let top_edge_player = ui::init_notch(&data_dir(), renderer);
+    // Both initializers settle their startup choice.
+    if backdrop::init(&data_dir(), renderer) | ui::init_pill(&data_dir(), renderer) | top_edge_player {
         viewport = viewport.with_transparent(true);
     }
     let options = eframe::NativeOptions {
@@ -281,6 +282,8 @@ fn main() -> eframe::Result {
                 let (vendor, renderer, version) =
                     unsafe { (gl.get_parameter_string(eframe::glow::VENDOR), gl.get_parameter_string(eframe::glow::RENDERER), gl.get_parameter_string(eframe::glow::VERSION)) };
                 log::info!("gl: {renderer} ({version}, {vendor})");
+                #[cfg(windows)]
+                backdrop::set_gl_renderer(renderer.clone());
                 format!("{renderer} ({vendor})")
             });
 
@@ -295,7 +298,7 @@ fn main() -> eframe::Result {
                 }
                 ui::set_titlebar_hwnd(h, gl_vendor.as_deref());
                 ui::set_mini_hwnd(h);
-                backdrop::prepare(h);
+                backdrop::prepare(h, top_edge_player);
                 // eframe sets only the small icon; the taskbar button wants the big one.
                 appicon::set_window_icon(appicon::get(appicon::load(backend.data_dir())));
             }
@@ -547,7 +550,7 @@ fn use_x11(wayland: bool, x11: bool, wanted: bool, keep_wayland: bool) -> bool {
 
 /// Whether the switch `key` was last saved on: read from the settings file itself, since
 /// this is decided before the window, and so the settings, exist.
-fn saved_on(app_ron: &str, key: &str) -> bool {
+pub(crate) fn saved_on(app_ron: &str, key: &str) -> bool {
     app_ron.split_whitespace().collect::<String>().contains(&format!("\"{key}\":\"1\""))
 }
 

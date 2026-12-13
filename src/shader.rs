@@ -570,7 +570,12 @@ impl eframe::egui_wgpu::CallbackTrait for WgpuPaint {
         let draw = s.next;
         s.next = (s.next + 1) % s.draws.len();
         self.draw.store(draw, std::sync::atomic::Ordering::Relaxed);
-        queue.write_buffer(&s.draws[draw].uniforms, 0, &u.iter().flat_map(|f| f.to_ne_bytes()).collect::<Vec<u8>>());
+        // The 48 bytes on the stack: this runs for every draw of every frame.
+        let mut bytes = [0u8; 48];
+        for (b, f) in bytes.as_chunks_mut::<4>().0.iter_mut().zip(u) {
+            *b = f.to_ne_bytes();
+        }
+        queue.write_buffer(&s.draws[draw].uniforms, 0, &bytes);
         Vec::new()
     }
 
@@ -864,6 +869,16 @@ fn frost_with(painter: &egui::Painter, rect: egui::Rect, f: Frost, bright: f32, 
     painter.add(egui::PaintCallback { rect, callback: Arc::new(cb) });
 }
 
+/// The part of `vp` inside `clip` and the screen, as left, bottom, right, top pixels (GL's,
+/// from the bottom); `None` if nothing of it is left.
+fn visible_px(vp: &egui::epaint::ViewportInPixels, clip: &egui::epaint::ViewportInPixels, [sw, sh]: [i32; 2]) -> Option<[i32; 4]> {
+    let l = vp.left_px.max(clip.left_px).max(0);
+    let b = vp.from_bottom_px.max(clip.from_bottom_px).max(0);
+    let r = (vp.left_px + vp.width_px).min(clip.left_px + clip.width_px).min(sw);
+    let t = (vp.from_bottom_px + vp.height_px).min(clip.from_bottom_px + clip.height_px).min(sh);
+    (r > l && t > b).then_some([l, b, r, t])
+}
+
 unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32, edges: Edges) {
     unsafe {
         let [sw, sh] = info.screen_size_px.map(|v| v as i32);
@@ -879,18 +894,31 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
             }
         }
         let vp = info.viewport_in_pixels();
+        // What of the panel can show: inside its clip and on the screen. egui hands every
+        // callback over, scrolled out of sight or not, and the show pass below is scissored to
+        // the clip, so with nothing of it left there is nothing to draw.
+        let clip = info.clip_rect_in_pixels();
+        let Some([cl, cb, cr, ct]) = visible_px(&vp, &clip, [sw, sh]) else { return };
         let sigma = (f.look[0] * info.pixels_per_point).max(1.0);
         // Each level about doubles the blur; the sample distance covers what's in between.
         let n = ((sigma / 1.5).log2().ceil() as i32).clamp(1, LEVELS as i32 - 1) as usize;
         let offset = (sigma / (1.5 * (1u32 << (n - 1)) as f32)).clamp(0.6, 2.0);
         let pad = if edges.contained { 0 } else { (sigma * 2.5) as i32 + (2 << n) };
         // The region to read, with room around it so its edges have something to blur with,
-        // on a grid so every level lines up.
+        // on a grid so every level lines up. Only around what can show: a panel half
+        // scrolled out of its list blurs only its visible half (the grid is the screen's, so
+        // the pixels that show come out the same). Contained, the panel's own edges are what
+        // it repeats, so all of it is read.
         let snap = 1 << n;
-        let x0 = ((vp.left_px - pad).max(0) / snap) * snap;
-        let y0 = ((vp.from_bottom_px - pad).max(0) / snap) * snap;
-        let x1 = (((vp.left_px + vp.width_px + pad).min(sw) + snap - 1) / snap * snap).min(sw);
-        let y1 = (((vp.from_bottom_px + vp.height_px + pad).min(sh) + snap - 1) / snap * snap).min(sh);
+        let [l, b, r, t] = if edges.contained {
+            [vp.left_px, vp.from_bottom_px, vp.left_px + vp.width_px, vp.from_bottom_px + vp.height_px]
+        } else {
+            [cl, cb, cr, ct]
+        };
+        let x0 = ((l - pad).max(0) / snap) * snap;
+        let y0 = ((b - pad).max(0) / snap) * snap;
+        let x1 = (((r + pad).min(sw) + snap - 1) / snap * snap).min(sw);
+        let y1 = (((t + pad).min(sh) + snap - 1) / snap * snap).min(sh);
         if x1 <= x0 || y1 <= y0 {
             return;
         }
@@ -959,7 +987,6 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         gl.bind_framebuffer(glow::FRAMEBUFFER, None);
         gl.enable(glow::BLEND);
         gl.enable(glow::SCISSOR_TEST);
-        let clip = info.clip_rect_in_pixels();
         gl.scissor(clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px);
         gl.viewport(vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px);
         gl.bind_texture(glow::TEXTURE_2D, Some(g.tex[0]));

@@ -448,8 +448,11 @@ impl Queue {
     }
 
     fn step_past(&mut self, hidden: &std::collections::HashSet<String>, step: fn(&mut Self) -> bool) -> bool {
-        let (from, len) = (self.index, self.entries.len());
-        for _ in 0..len.max(1) {
+        let from = self.index;
+        // An explicit song left to finish goes once the queue steps off it (`drop_explicit`):
+        // kept here, it comes back if no song is found to step to.
+        let leaving = self.current().is_some_and(|t| self.hide_explicit && t.explicit).then(|| (self.entries.clone(), self.sel.clone()));
+        for _ in 0..self.entries.len().max(1) {
             if !step(self) {
                 break;
             }
@@ -457,10 +460,10 @@ impl Queue {
                 return true;
             }
         }
-        // An explicit song left to finish may have gone on the way: then there's no going back.
-        if self.entries.len() == len {
-            self.index = from;
+        if let Some((entries, sel)) = leaving {
+            (self.entries, self.sel) = (entries, sel);
         }
+        self.index = from;
         false
     }
 
@@ -1813,6 +1816,25 @@ mod tests {
         assert_eq!(q.index, Some(0));
         assert!(!q.advance_past(&hidden(&["a", "b", "c"])));
         assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn an_explicit_song_left_to_finish_stays_when_only_hidden_songs_follow() {
+        for repeat in [Repeat::Off, Repeat::All] {
+            let mut q = queue(&["a", "b", "c", "d"], 1, repeat);
+            q.entries[1].track.explicit = true;
+            q.hide_explicit = true;
+            q.sel.rows = [2].into();
+            assert!(!q.advance_past(&hidden(&["a", "c", "d"])));
+            assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d"], Some(1)));
+            assert_eq!(q.current().map(|t| t.id.as_str()), Some("b"));
+            assert_eq!(q.sel.rows, [2].into());
+            assert!(!q.back_past(&hidden(&["a", "c", "d"])));
+            assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d"], Some(1)));
+            // With a song to go to, it goes as it always did.
+            assert!(q.advance_past(&hidden(&["c"])));
+            assert_eq!((ids(&q), q.current().map(|t| t.id.as_str())), (vec!["a", "c", "d"], Some("d")));
+        }
     }
 
     #[test]

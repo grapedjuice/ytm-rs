@@ -343,6 +343,15 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
+            Action::Hide(id, hide) => {
+                // A hidden song staged to follow gapless is dropped (`sync_staged`).
+                let hidden = std::sync::Arc::make_mut(&mut self.hidden_tracks);
+                if hide {
+                    hidden.insert(id);
+                } else {
+                    hidden.remove(&id);
+                }
+            }
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));

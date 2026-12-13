@@ -1081,7 +1081,10 @@ impl App {
     /// Settings › Music videos › Show music videos on Home: re-fetch Home with or without
     /// music videos, and strip any already shown when turned off.
     pub(super) fn set_home_videos(&mut self) {
-        crate::ytm::set_home_videos(self.home_videos);
+        // Its next page would be the old feed's: the new Home brings its own.
+        if let Some(h) = &mut self.home {
+            h.continuation = None;
+        }
         if !self.home_videos
             && let Some(h) = &mut self.home
         {

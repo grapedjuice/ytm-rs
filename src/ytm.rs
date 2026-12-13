@@ -20,12 +20,14 @@ pub struct HomePage {
     pub videos: bool,
 }
 
-pub async fn home(api: &Api, params: Option<&str>, auth: bool) -> anyhow::Result<HomePage> {
+/// `videos`: Show music videos on Home as it was when Home was asked for, so the page is
+/// told apart from one asked for after the switch changed.
+pub async fn home(api: &Api, params: Option<&str>, auth: bool, videos: bool) -> anyhow::Result<HomePage> {
     let mut body = json!({ "browseId": "FEmusic_home" });
     if let Some(p) = params {
         body["params"] = json!(p);
     }
-    Ok(parse_home(&api.call("browse", body, auth).await?))
+    Ok(parse_home_with(&api.call("browse", body, auth).await?, videos))
 }
 
 /// Whether podcasts are shown (Settings › Playback › Show podcasts). Off, the app is as
@@ -49,21 +51,6 @@ pub fn list_id(id: &str) -> &str {
 }
 
 const SHOW_PREFIX: &str = "MPSP";
-
-/// Whether music videos and other video items are shown in the Home feed.
-static HOME_VIDEOS: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn set_home_videos(on: bool) {
-    HOME_VIDEOS.store(on, std::sync::atomic::Ordering::Relaxed);
-}
-
-pub fn home_videos() -> bool {
-    HOME_VIDEOS.load(std::sync::atomic::Ordering::Relaxed)
-}
-
-fn parse_home(v: &Value) -> HomePage {
-    parse_home_with(v, home_videos())
-}
 
 fn parse_home_with(v: &Value, include_videos: bool) -> HomePage {
     let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
@@ -89,11 +76,14 @@ fn podcasts_chip(c: &Value) -> bool {
     text(&c["text"]).as_deref() == Some("Podcasts") || params.strip_prefix("ggNC").is_some_and(|p| p.as_bytes().chunks(8).any(|e| e == b"SgQIDBAD"))
 }
 
-pub async fn home_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<HomePage> {
-    let v = api.call("browse", json!({ "continuation": token }), auth).await?;
+/// `videos` as for [`home`]: as it was when the next page was asked for.
+pub async fn home_more(api: &Api, token: &str, auth: bool, videos: bool) -> anyhow::Result<HomePage> {
+    Ok(parse_home_more(&api.call("browse", json!({ "continuation": token }), auth).await?, videos))
+}
+
+fn parse_home_more(v: &Value, videos: bool) -> HomePage {
     let sec = &v["continuationContents"]["sectionListContinuation"];
-    let videos = home_videos();
-    Ok(HomePage { chips: vec![], shelves: shelves(&sec["contents"], videos), continuation: continuation(sec), videos })
+    HomePage { chips: vec![], shelves: shelves(&sec["contents"], videos), continuation: continuation(sec), videos }
 }
 
 // --------------------------------------------------------------- moods & genres
@@ -5543,9 +5533,9 @@ mod podcast_tests {
     async fn podcasts_live() {
         set_podcasts(true);
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-podcasts-test"));
-        let page = home(&api, None, false).await.unwrap();
+        let page = home(&api, None, false, false).await.unwrap();
         let chip = page.chips.iter().find(|c| c.title == "Podcasts").expect("no Podcasts chip on Home");
-        let feed = home(&api, chip.params.as_deref(), false).await.unwrap();
+        let feed = home(&api, chip.params.as_deref(), false, false).await.unwrap();
         let episodes: usize = feed.shelves.iter().map(|s| if let ShelfKind::Songs { tracks, .. } = &s.kind { tracks.len() } else { 0 }).sum();
         println!("podcasts feed: {} shelves, {episodes} episodes", feed.shelves.len());
         assert!(episodes > 0, "no episodes in Home's Podcasts feed");
@@ -5560,7 +5550,7 @@ mod podcast_tests {
         assert!(show.tracks.len() > 20, "the show's second page didn't load");
         assert!(show.tracks.iter().all(|t| t.duration.is_some()));
         set_podcasts(false);
-        assert!(home(&api, None, false).await.unwrap().chips.iter().all(|c| c.title != "Podcasts"));
+        assert!(home(&api, None, false, false).await.unwrap().chips.iter().all(|c| c.title != "Podcasts"));
     }
 
     #[test]
@@ -5726,5 +5716,15 @@ mod podcast_tests {
             &shown.shelves[1].kind,
             ShelfKind::Cards(c) if matches!(&c[0].target, Target::Song(t) if t.has_video())
         ));
+
+        // A next page keeps to the setting it was asked with, not the one at its reply.
+        let sec = &home["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+        let more = json!({ "continuationContents": { "sectionListContinuation": { "contents": sec["contents"].clone() } } });
+        let hidden = super::parse_home_more(&more, false);
+        assert!(!hidden.videos);
+        assert_eq!(hidden.shelves.len(), 1);
+        let shown = super::parse_home_more(&more, true);
+        assert!(shown.videos);
+        assert_eq!(shown.shelves.len(), 2);
     }
 }

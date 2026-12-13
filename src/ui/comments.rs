@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -37,12 +38,23 @@ enum Gif {
     Animated {
         frames: Vec<GifFrame>,
         total_ms: u64,
+        /// What the frames take, against `GIF_TOTAL_BUDGET`.
+        bytes: usize,
         texture: Option<egui::TextureHandle>,
         shown: Option<usize>,
         started: Option<f64>,
     },
-    /// Not an animated WebP (or failed): fall back to `widgets::paint_remote`.
+    /// Not animated, or no room left for more frames: the first frame through
+    /// `widgets::paint_remote`.
     Static,
+    /// Too big, or not a picture: the placeholder stays.
+    Failed,
+}
+
+/// An attachment and when it was last on screen: one unseen for `GIF_KEEP` goes.
+struct GifSlot {
+    gif: Gif,
+    seen: Instant,
 }
 
 #[derive(Clone)]
@@ -117,7 +129,7 @@ struct State {
     /// Likes clicked here, by comment id, over what YouTube sent.
     liked: HashMap<String, bool>,
     /// Decoded animated WebP attachments for the current song, by URL.
-    gifs: HashMap<String, Gif>,
+    gifs: HashMap<String, GifSlot>,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -278,24 +290,47 @@ fn fetch(st: &mut State, app: &App, token: String) {
     }
 }
 
-/// Cap decoded RGBA frames per animated comment attachment so a huge WebP cannot OOM the app.
-const GIF_BYTES_BUDGET: usize = 64 * 1024 * 1024;
+/// Decoded frames one attachment may take: past it, it shows still.
+const GIF_BYTES_BUDGET: usize = 24 * 1024 * 1024;
+/// Decoded frames all attachments may take together. Ones not seen for a second make
+/// room; if that isn't enough, the new one shows still.
+const GIF_TOTAL_BUDGET: usize = 96 * 1024 * 1024;
+/// The largest file fetched.
+const GIF_MAX_DOWNLOAD: usize = 8 * 1024 * 1024;
 const GIF_MAX_DIM: u32 = 320;
+/// Every frame is decoded at the full canvas size before it's scaled down, so a larger
+/// canvas (WebP allows 16384 x 16384, 1 GiB a frame) is turned down up front.
+const GIF_MAX_CANVAS: u32 = 2048;
+/// Tiny frames stay under the byte budget, but each one still costs a texture upload.
+const GIF_MAX_FRAMES: usize = 500;
+/// Off screen this long (scrolled away, Comments closed, the window hidden), an
+/// attachment's frames and texture go. Back on screen, it's fetched again.
+const GIF_KEEP: Duration = Duration::from_secs(10);
 
-fn decode_webp_animation(bytes: &[u8]) -> Option<(Vec<GifFrame>, u64)> {
-    use image::AnimationDecoder;
+enum Decoded {
+    Animated(Vec<GifFrame>, u64),
+    Still,
+    Bad,
+}
+
+fn decode_webp_animation(bytes: &[u8]) -> Decoded {
     use image::codecs::webp::WebPDecoder;
     use image::imageops::{FilterType, resize};
+    use image::{AnimationDecoder, ImageDecoder};
 
-    let decoder = WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    let Ok(decoder) = WebPDecoder::new(std::io::Cursor::new(bytes)) else { return Decoded::Bad };
+    let (cw, ch) = decoder.dimensions();
+    if cw > GIF_MAX_CANVAS || ch > GIF_MAX_CANVAS {
+        return Decoded::Bad;
+    }
     if !decoder.has_animation() {
-        return None;
+        return Decoded::Still;
     }
     let mut frames = Vec::new();
     let mut total_ms = 0u64;
     let mut decoded_bytes = 0usize;
-    for frame in decoder.into_frames() {
-        let frame = frame.ok()?;
+    for frame in decoder.into_frames().take(GIF_MAX_FRAMES) {
+        let Ok(frame) = frame else { return Decoded::Bad };
         let (num, den) = frame.delay().numer_denom_ms();
         let ms = if den == 0 { 100 } else { u64::from(num) / u64::from(den) };
         let ms = if ms < 16 { 100 } else { ms };
@@ -312,32 +347,105 @@ fn decode_webp_animation(bytes: &[u8]) -> Option<(Vec<GifFrame>, u64)> {
         };
         decoded_bytes = decoded_bytes.saturating_add(rgba.len());
         if decoded_bytes > GIF_BYTES_BUDGET {
-            return None;
+            return Decoded::Still;
         }
         let size = [rgba.width() as usize, rgba.height() as usize];
         let image = Arc::new(egui::ColorImage::from_rgba_unmultiplied(size, &rgba));
         frames.push(GifFrame { image, end_ms: total_ms });
     }
-    (frames.len() > 1 && total_ms > 0).then_some((frames, total_ms))
+    if frames.len() > 1 && total_ms > 0 { Decoded::Animated(frames, total_ms) } else { Decoded::Still }
+}
+
+fn frames_bytes(frames: &[GifFrame]) -> usize {
+    frames.iter().map(|f| f.image.pixels.len() * 4).sum()
+}
+
+/// Make room for `bytes` more of frames under `GIF_TOTAL_BUDGET`, dropping the attachments
+/// seen longest ago (not `keep`, nor one seen within the last second: still on screen).
+fn make_room(gifs: &mut HashMap<String, GifSlot>, keep: &str, bytes: usize, now: Instant) -> bool {
+    let size = |g: &Gif| if let Gif::Animated { bytes, .. } = g { *bytes } else { 0 };
+    let mut used: usize = gifs.iter().filter(|(u, _)| u.as_str() != keep).map(|(_, s)| size(&s.gif)).sum();
+    let mut old: Vec<(Instant, String, usize)> = gifs
+        .iter()
+        .filter(|(u, s)| u.as_str() != keep && size(&s.gif) > 0 && now.saturating_duration_since(s.seen) >= Duration::from_secs(1))
+        .map(|(u, s)| (s.seen, u.clone(), size(&s.gif)))
+        .collect();
+    old.sort();
+    for (_, url, b) in old {
+        if used + bytes <= GIF_TOTAL_BUDGET {
+            break;
+        }
+        gifs.remove(&url);
+        used -= b;
+    }
+    used + bytes <= GIF_TOTAL_BUDGET
+}
+
+/// What came back for `url`, unless the song changed (or it went unseen) since.
+fn store_gif(gifs: &mut HashMap<String, GifSlot>, url: &str, decoded: Decoded, now: Instant) {
+    if !gifs.contains_key(url) {
+        return;
+    }
+    let gif = match decoded {
+        Decoded::Animated(frames, total_ms) => {
+            let bytes = frames_bytes(&frames);
+            if make_room(gifs, url, bytes, now) {
+                Gif::Animated { frames, total_ms, bytes, texture: None, shown: None, started: None }
+            } else {
+                Gif::Static
+            }
+        }
+        Decoded::Still => Gif::Static,
+        Decoded::Bad => Gif::Failed,
+    };
+    if let Some(slot) = gifs.get_mut(url) {
+        slot.gif = gif;
+    }
+}
+
+/// Drop the attachments not on screen for `GIF_KEEP`.
+fn sweep(gifs: &mut HashMap<String, GifSlot>, now: Instant) {
+    gifs.retain(|_, s| now.saturating_duration_since(s.seen) < GIF_KEEP);
+}
+
+/// Every frame: attachments no longer on screen give their frames and textures back.
+pub fn sweep_gifs() {
+    let mut st = STATE.lock().unwrap();
+    if !st.gifs.is_empty() {
+        sweep(&mut st.gifs, Instant::now());
+    }
+}
+
+/// Drop the decoded attachments (the window stays hidden: `trim_hidden`). Shown again,
+/// the ones on screen are fetched anew.
+pub fn forget_gifs() {
+    STATE.lock().unwrap().gifs.clear();
+}
+
+async fn download_capped(http: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
+    let mut resp = http.get(url).send().await.ok()?.error_for_status().ok()?;
+    if resp.content_length().is_some_and(|n| n > GIF_MAX_DOWNLOAD as u64) {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.ok()? {
+        if bytes.len() + chunk.len() > GIF_MAX_DOWNLOAD {
+            return None;
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Some(bytes)
 }
 
 fn fetch_gif(app: &App, url: String) {
     let http = app.backend.http();
     let backend = app.backend.clone();
     app.backend.spawn(async move {
-        let decoded = async {
-            let bytes = http.get(&url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
-            tokio::task::spawn_blocking(move || decode_webp_animation(&bytes)).await.ok()?
-        }
-        .await;
-        let mut guard = STATE.lock().unwrap();
-        if let Some(slot) = guard.gifs.get_mut(&url) {
-            *slot = match decoded {
-                Some((frames, total_ms)) => Gif::Animated { frames, total_ms, texture: None, shown: None, started: None },
-                None => Gif::Static,
-            };
-        }
-        drop(guard);
+        let decoded = match download_capped(&http, &url).await {
+            Some(bytes) => tokio::task::spawn_blocking(move || decode_webp_animation(&bytes)).await.unwrap_or(Decoded::Bad),
+            None => Decoded::Bad,
+        };
+        store_gif(&mut STATE.lock().unwrap().gifs, &url, decoded, Instant::now());
         backend.wake();
     });
 }
@@ -346,18 +454,22 @@ fn paint_attachment(ui: &Ui, st: &mut State, url: &str, rect: Rect, acts: &mut V
     if !ui.is_rect_visible(rect) {
         return;
     }
-    if !st.gifs.contains_key(url) {
-        st.gifs.insert(url.to_owned(), Gif::Loading);
-        acts.push(Act::FetchGif(url.to_owned()));
-    }
+    let seen = Instant::now();
     match st.gifs.get_mut(url) {
-        Some(Gif::Animated { frames, total_ms, texture, shown, started }) => {
+        Some(slot) => slot.seen = seen,
+        None => {
+            st.gifs.insert(url.to_owned(), GifSlot { gif: Gif::Loading, seen });
+            acts.push(Act::FetchGif(url.to_owned()));
+        }
+    }
+    match st.gifs.get_mut(url).map(|s| &mut s.gif) {
+        Some(Gif::Animated { frames, total_ms, texture, shown, started, .. }) => {
             let now = ui.ctx().input(|i| i.time);
             let t0 = *started.get_or_insert(now);
             let elapsed_ms = (((now - t0).max(0.0) * 1000.0) as u64) % (*total_ms).max(1);
             let idx = frames.partition_point(|f| f.end_ms <= elapsed_ms).min(frames.len() - 1);
             let remain_ms = frames[idx].end_ms.saturating_sub(elapsed_ms).max(16);
-            ui.ctx().request_repaint_after(std::time::Duration::from_millis(remain_ms));
+            ui.ctx().request_repaint_after(Duration::from_millis(remain_ms));
             if *shown != Some(idx) {
                 let data = egui::ImageData::Color(frames[idx].image.clone());
                 match texture {
@@ -370,7 +482,7 @@ fn paint_attachment(ui: &Ui, st: &mut State, url: &str, rect: Rect, acts: &mut V
                 egui::Image::from_texture(&*tex).corner_radius(egui::CornerRadius::same(10)).paint_at(ui, rect);
             }
         }
-        Some(Gif::Loading) => {
+        Some(Gif::Loading | Gif::Failed) => {
             ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
         }
         Some(Gif::Static) | None => {
@@ -983,6 +1095,64 @@ mod tests {
 
     #[test]
     fn decode_webp_animation_rejects_invalid_bytes() {
-        assert!(decode_webp_animation(b"not a webp").is_none());
+        assert!(matches!(decode_webp_animation(b"not a webp"), Decoded::Bad));
+    }
+
+    fn animated(bytes: usize, seen: Instant) -> GifSlot {
+        GifSlot { gif: Gif::Animated { frames: Vec::new(), total_ms: 100, bytes, texture: None, shown: None, started: None }, seen }
+    }
+
+    fn frames(n: usize, side: usize) -> Vec<GifFrame> {
+        (0..n).map(|i| GifFrame { image: Arc::new(egui::ColorImage::filled([side, side], Color32::RED)), end_ms: 100 * (i as u64 + 1) }).collect()
+    }
+
+    #[test]
+    fn a_new_gif_makes_room_by_dropping_the_ones_seen_longest_ago() {
+        let now = Instant::now();
+        let ago = |s: u64| now.checked_sub(Duration::from_secs(s)).unwrap();
+        let mb = 1024 * 1024;
+        let mut gifs = HashMap::new();
+        gifs.insert("old".to_owned(), animated(40 * mb, ago(8)));
+        gifs.insert("older".to_owned(), animated(40 * mb, ago(9)));
+        gifs.insert("new".to_owned(), GifSlot { gif: Gif::Loading, seen: now });
+        // 40 + 40 + 20 is over 96: the one seen longest ago goes.
+        let side = 1024;
+        let f = frames(5, side);
+        assert_eq!(frames_bytes(&f), 5 * side * side * 4);
+        store_gif(&mut gifs, "new", Decoded::Animated(f, 500), now);
+        assert!(!gifs.contains_key("older"));
+        assert!(gifs.contains_key("old"));
+        assert!(matches!(gifs["new"].gif, Gif::Animated { .. }));
+    }
+
+    #[test]
+    fn gifs_still_on_screen_are_kept_and_the_new_one_shows_still() {
+        let now = Instant::now();
+        let mb = 1024 * 1024;
+        let mut gifs = HashMap::new();
+        gifs.insert("a".to_owned(), animated(50 * mb, now));
+        gifs.insert("b".to_owned(), animated(40 * mb, now));
+        gifs.insert("new".to_owned(), GifSlot { gif: Gif::Loading, seen: now });
+        store_gif(&mut gifs, "new", Decoded::Animated(frames(5, 1024), 500), now);
+        assert!(gifs.contains_key("a") && gifs.contains_key("b"));
+        assert!(matches!(gifs["new"].gif, Gif::Static));
+    }
+
+    #[test]
+    fn a_gif_for_a_song_left_since_is_not_stored() {
+        let mut gifs = HashMap::new();
+        store_gif(&mut gifs, "gone", Decoded::Animated(frames(2, 4), 200), Instant::now());
+        assert!(gifs.is_empty());
+    }
+
+    #[test]
+    fn gifs_off_screen_for_a_while_go() {
+        let now = Instant::now();
+        let mut gifs = HashMap::new();
+        gifs.insert("seen".to_owned(), animated(1, now));
+        gifs.insert("unseen".to_owned(), animated(1, now.checked_sub(GIF_KEEP).unwrap()));
+        gifs.insert("loading".to_owned(), GifSlot { gif: Gif::Loading, seen: now.checked_sub(GIF_KEEP + Duration::from_secs(1)).unwrap() });
+        sweep(&mut gifs, now);
+        assert_eq!(gifs.keys().collect::<Vec<_>>(), ["seen"]);
     }
 }

@@ -631,6 +631,7 @@ impl App {
                     return;
                 }
                 ctx.forget_all_images();
+                super::comments::forget_gifs();
                 // eframe paints nothing for a minimized window, and the textures would only
                 // go with the next painted frame: when it's back.
                 ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);

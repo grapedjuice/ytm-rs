@@ -1229,7 +1229,7 @@ pub struct Side {
 /// A card's menu. `pin`: the playlist's place in the sidebar, where pinning or hiding it is offered.
 pub fn card_menu_contents(ui: &mut Ui, c: &Card, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
     match &c.target {
-        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, None, None, acts),
+        Target::Song(t) => song_menu(ui, t, c.album.as_deref(), liked, false, None, None, acts),
         t => {
             menu_body(ui, crate::preset::active().app.menu_look.min_px);
             if menu_action(ui, Some(icon::PLAY), crate::tr!("ui-play")) {
@@ -1532,18 +1532,23 @@ pub enum PlaylistRemove {
 
 /// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
 /// where it is in the queue, for a row of the queue's own.
-pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
+#[allow(clippy::too_many_arguments)]
+pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, hidden: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     menu_body(ui, crate::preset::active().app.menu_look.min_px);
-    song_actions(ui, t, album, liked, remove, queued, acts);
+    song_actions(ui, t, album, liked, hidden, remove, queued, acts);
 }
 
 /// The song menu's items, for menus that add their own (now playing's options).
-pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
+#[allow(clippy::too_many_arguments)]
+pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, hidden: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
     if menu_row(ui, Some(icon::HEART), if liked { crate::tr!("ui-unlike") } else { crate::tr!("ui-like-song") }, true, liked.then_some(t)) {
         acts.push(Action::Like(t.clone(), !liked));
     }
     if menu_action(ui, Some(icon::THUMBS_DOWN), crate::tr!("ui-dislike-song")) {
         acts.push(Action::Dislike(t.clone()));
+    }
+    if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
+        acts.push(Action::ToggleHidden(t.id.clone()));
     }
     if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
         acts.push(Action::AddToPlaylist(vec![t.clone()]));
@@ -1890,6 +1895,7 @@ pub struct RowOpts {
     pub album_artists: bool,
     /// The song playing, in another list than the queue's: a click plays it again from this one, so on hover it shows play, not the bars.
     pub replays: bool,
+    pub hidden: bool,
 }
 
 
@@ -1934,6 +1940,10 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
 }
 
 pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
+    ui.scope(|ui| {
+    if o.hidden {
+        ui.multiply_opacity(0.45);
+    }
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -1953,7 +1963,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let like_on_hover = !o.pick && o.selected.is_none();
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
-    let opacity = if dimmed { 0.58 } else { 1.0 };
+    let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
     let dur_w = 52.0;
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
@@ -2175,15 +2185,16 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let open_id = more_id.with("open");
     if !rl.hover_menu || hovered || ui.data(|d| d.get_temp::<bool>(open_id).unwrap_or(false)) {
         let more = more_button(ui, more_rect, more_id, crate::tr!("ui-song-options"));
-        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+        menu_popup(&more).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.hidden, o.remove.as_ref(), o.queue_remove, acts));
         if rl.hover_menu {
             let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&more));
             ui.data_mut(|d| d.insert_temp(open_id, open));
         }
     }
     // Right-click anywhere on the row opens the same menu.
-    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.remove.as_ref(), o.queue_remove, acts));
+    context_popup(&resp).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| song_menu(ui, t, None, o.liked, o.hidden, o.remove.as_ref(), o.queue_remove, acts));
     resp
+    }).inner
 }
 
 /// A time ending at `right`, in even-width digits when the theme has them.

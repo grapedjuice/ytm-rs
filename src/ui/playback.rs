@@ -474,7 +474,7 @@ impl App {
         self.set_sleep(None);
         // At the end of what has come of a playlist still loading, `advance` marks the queue
         // to play on when the rest arrives: not while asleep, so this song waits instead.
-        if !self.repeats_one() && !self.queue.advance() {
+        if !self.repeats_one() && !self.advance_skipping_hidden() {
             self.queue.started();
         }
         self.playing_as = None;
@@ -971,7 +971,7 @@ impl App {
             }
             return;
         };
-        if !staged.repeat_one && !self.queue.advance() {
+        if !staged.repeat_one && !self.advance_skipping_hidden() {
             self.stop_untracked_gapless();
             return;
         }
@@ -1149,11 +1149,39 @@ impl App {
         }
     }
 
+    /// Advance the queue, skipping any tracks in `hidden_tracks`.
+    fn advance_skipping_hidden(&mut self) -> bool {
+        let max = self.queue.entries.len().max(1);
+        for _ in 0..max {
+            if !self.queue.advance() {
+                return false;
+            }
+            if self.current().is_none_or(|t| !self.hidden_tracks.contains(&t.id)) {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// Step back in the queue, skipping any tracks in `hidden_tracks`.
+    fn back_skipping_hidden(&mut self) -> bool {
+        let max = self.queue.entries.len().max(1);
+        for _ in 0..max {
+            if !self.queue.back() {
+                return false;
+            }
+            if self.current().is_none_or(|t| !self.hidden_tracks.contains(&t.id)) {
+                return true;
+            }
+        }
+        false
+    }
+
     pub(super) fn next(&mut self) {
         if self.jam.guest() {
             return jam::request(self, crate::jam::Cmd::Skip);
         }
-        if !self.queue.advance() {
+        if !self.advance_skipping_hidden() {
             return;
         }
         let ending = self.handoff;
@@ -1197,7 +1225,7 @@ impl App {
             self.seek_to(Duration::ZERO);
             return;
         }
-        if self.queue.back() {
+        if self.back_skipping_hidden() {
             self.play_current();
         }
     }

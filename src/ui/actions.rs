@@ -336,6 +336,14 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
+            Action::ToggleHidden(id) => {
+                if !self.hidden_tracks.remove(&id) {
+                    if self.staged.as_ref().is_some_and(|s| s.track.id == id) {
+                        self.clear_staged();
+                    }
+                    self.hidden_tracks.insert(id);
+                }
+            }
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));

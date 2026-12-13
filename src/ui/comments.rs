@@ -7,7 +7,7 @@
 //! Comments come as entities (`frameworkUpdates`) that each thread points to by key.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::{LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
 
 use egui::{Color32, Rect, RichText, Sense, Ui, pos2, vec2};
 use serde_json::{Value, json};
@@ -21,12 +21,38 @@ const THUMBS_UP: char = '\u{e18a}';
 const INDENT: f32 = 44.0;
 
 #[derive(Clone)]
+struct Attachment {
+    url: String,
+    aspect: f32,
+}
+
+struct GifFrame {
+    image: Arc<egui::ColorImage>,
+    /// Cumulative end time in milliseconds from the start of the loop.
+    end_ms: u64,
+}
+
+enum Gif {
+    Loading,
+    Animated {
+        frames: Vec<GifFrame>,
+        total_ms: u64,
+        texture: Option<egui::TextureHandle>,
+        shown: Option<usize>,
+        started: Option<f64>,
+    },
+    /// Not an animated WebP (or failed): fall back to `widgets::paint_remote`.
+    Static,
+}
+
+#[derive(Clone)]
 struct Comment {
     id: String,
     author: String,
     avatar: String,
     published: String,
     text: String,
+    image: Option<Attachment>,
     likes: String,
     /// The count once liked (YouTube sends both).
     likes_liked: String,
@@ -90,6 +116,8 @@ struct State {
     sending: bool,
     /// Likes clicked here, by comment id, over what YouTube sent.
     liked: HashMap<String, bool>,
+    /// Decoded animated WebP attachments for the current song, by URL.
+    gifs: HashMap<String, Gif>,
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Default::default);
@@ -128,6 +156,22 @@ fn token_of(cir: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
+fn attachment(v: &Value) -> Option<Attachment> {
+    let sources = v["image"]["sources"].as_array()?;
+    let src = sources.iter().find(|s| s["url"].as_str().is_some_and(|u| !u.is_empty()))?;
+    let url = src["url"].as_str()?.to_owned();
+    let aspect = v["aspectRatio"]
+        .as_f64()
+        .filter(|&a| a.is_finite() && a > 0.0)
+        .or_else(|| {
+            let w = v["width"].as_f64().or_else(|| src["width"].as_f64())?;
+            let h = v["height"].as_f64().or_else(|| src["height"].as_f64())?;
+            (w > 0.0 && h > 0.0).then_some(w / h)
+        })
+        .unwrap_or(1.0) as f32;
+    Some(Attachment { url, aspect })
+}
+
 fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<Comment> {
     if vm["commentKey"].is_null() && !vm["commentViewModel"].is_null() {
         return comment(&vm["commentViewModel"], muts, replies_token);
@@ -138,6 +182,8 @@ fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<
     // Signed out, the toolbar's commands are sign-ins; signed in, Reply opens a dialog that
     // carries `createReplyParams`, and like / unlike are comment actions.
     let surface = by_key(&vm["toolbarSurfaceKey"]).map(|p| &p["engagementToolbarSurfaceEntityPayload"]);
+    let comment_surface = by_key(&vm["commentSurfaceKey"]).map(|p| &p["commentSurfaceEntityPayload"]);
+    let image = comment_surface.and_then(|p| attachment(&p["imageAttachmentViewModel"]["commentImageAttachmentViewModel"]));
     let action = |k: &str| surface.and_then(|p| p[k]["innertubeCommand"]["performCommentActionEndpoint"]["action"].as_str()).map(str::to_owned);
     Some(Comment {
         id: s(&vm["commentId"]),
@@ -145,6 +191,7 @@ fn comment(vm: &Value, muts: &[Value], replies_token: Option<String>) -> Option<
         avatar: s(&e["author"]["avatarThumbnailUrl"]),
         published: s(&e["properties"]["publishedTime"]),
         text: s(&e["properties"]["content"]["content"]),
+        image,
         likes: s(&e["toolbar"]["likeCountNotliked"]),
         likes_liked: s(&e["toolbar"]["likeCountLiked"]),
         replies: s(&e["toolbar"]["replyCount"]),
@@ -219,6 +266,7 @@ fn fill(st: &mut State, v: &Value) {
     nodes(&items, &mutations(v), 0, &mut st.root);
     st.threads.clear();
     st.open.clear();
+    st.gifs.clear();
     st.reply_to = None;
     st.load = Load::Ready;
 }
@@ -227,6 +275,107 @@ fn fetch(st: &mut State, app: &App, token: String) {
     st.failed.remove(&token);
     if st.pending.insert(token.clone()) {
         app.backend.request(Req::CommentsPage { token });
+    }
+}
+
+/// Cap decoded RGBA frames per animated comment attachment so a huge WebP cannot OOM the app.
+const GIF_BYTES_BUDGET: usize = 64 * 1024 * 1024;
+const GIF_MAX_DIM: u32 = 320;
+
+fn decode_webp_animation(bytes: &[u8]) -> Option<(Vec<GifFrame>, u64)> {
+    use image::AnimationDecoder;
+    use image::codecs::webp::WebPDecoder;
+    use image::imageops::{FilterType, resize};
+
+    let decoder = WebPDecoder::new(std::io::Cursor::new(bytes)).ok()?;
+    if !decoder.has_animation() {
+        return None;
+    }
+    let mut frames = Vec::new();
+    let mut total_ms = 0u64;
+    let mut decoded_bytes = 0usize;
+    for frame in decoder.into_frames() {
+        let frame = frame.ok()?;
+        let (num, den) = frame.delay().numer_denom_ms();
+        let ms = if den == 0 { 100 } else { u64::from(num) / u64::from(den) };
+        let ms = if ms < 16 { 100 } else { ms };
+        total_ms += ms;
+        let rgba = frame.into_buffer();
+        let (w, h) = (rgba.width(), rgba.height());
+        let rgba = if w > GIF_MAX_DIM || h > GIF_MAX_DIM {
+            let scale = (f64::from(GIF_MAX_DIM) / f64::from(w.max(h))).min(1.0);
+            let nw = ((f64::from(w) * scale).round() as u32).max(1);
+            let nh = ((f64::from(h) * scale).round() as u32).max(1);
+            resize(&rgba, nw, nh, FilterType::Triangle)
+        } else {
+            rgba
+        };
+        decoded_bytes = decoded_bytes.saturating_add(rgba.len());
+        if decoded_bytes > GIF_BYTES_BUDGET {
+            return None;
+        }
+        let size = [rgba.width() as usize, rgba.height() as usize];
+        let image = Arc::new(egui::ColorImage::from_rgba_unmultiplied(size, &rgba));
+        frames.push(GifFrame { image, end_ms: total_ms });
+    }
+    (frames.len() > 1 && total_ms > 0).then_some((frames, total_ms))
+}
+
+fn fetch_gif(app: &App, url: String) {
+    let http = app.backend.http();
+    let backend = app.backend.clone();
+    app.backend.spawn(async move {
+        let decoded = async {
+            let bytes = http.get(&url).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?;
+            tokio::task::spawn_blocking(move || decode_webp_animation(&bytes)).await.ok()?
+        }
+        .await;
+        let mut guard = STATE.lock().unwrap();
+        if let Some(slot) = guard.gifs.get_mut(&url) {
+            *slot = match decoded {
+                Some((frames, total_ms)) => Gif::Animated { frames, total_ms, texture: None, shown: None, started: None },
+                None => Gif::Static,
+            };
+        }
+        drop(guard);
+        backend.wake();
+    });
+}
+
+fn paint_attachment(ui: &Ui, st: &mut State, url: &str, rect: Rect, acts: &mut Vec<Act>) {
+    if !ui.is_rect_visible(rect) {
+        return;
+    }
+    if !st.gifs.contains_key(url) {
+        st.gifs.insert(url.to_owned(), Gif::Loading);
+        acts.push(Act::FetchGif(url.to_owned()));
+    }
+    match st.gifs.get_mut(url) {
+        Some(Gif::Animated { frames, total_ms, texture, shown, started }) => {
+            let now = ui.ctx().input(|i| i.time);
+            let t0 = *started.get_or_insert(now);
+            let elapsed_ms = (((now - t0).max(0.0) * 1000.0) as u64) % (*total_ms).max(1);
+            let idx = frames.partition_point(|f| f.end_ms <= elapsed_ms).min(frames.len() - 1);
+            let remain_ms = frames[idx].end_ms.saturating_sub(elapsed_ms).max(16);
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(remain_ms));
+            if *shown != Some(idx) {
+                let data = egui::ImageData::Color(frames[idx].image.clone());
+                match texture {
+                    Some(tex) => tex.set(data, egui::TextureOptions::LINEAR),
+                    None => *texture = Some(ui.ctx().load_texture(format!("comment-gif-{url}"), data, egui::TextureOptions::LINEAR)),
+                }
+                *shown = Some(idx);
+            }
+            if let Some(tex) = texture {
+                egui::Image::from_texture(&*tex).corner_radius(egui::CornerRadius::same(10)).paint_at(ui, rect);
+            }
+        }
+        Some(Gif::Loading) => {
+            ui.painter().rect_filled(rect, 10.0, theme::glass(0.08));
+        }
+        Some(Gif::Static) | None => {
+            widgets::paint_remote(ui, url, rect, 10.0, Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0)), Color32::WHITE);
+        }
     }
 }
 
@@ -341,6 +490,7 @@ enum Act {
     Like(String, Option<String>, bool),
     SignIn,
     Retry,
+    FetchGif(String),
 }
 
 /// The panel: the count and Top / Newest, the comment box, then the comments.
@@ -436,6 +586,7 @@ pub fn panel(app: &mut App, ui: &mut Ui) {
                 None => st.note = Some(crate::tr!("comment-like-unavailable").into()),
             },
             Act::SignIn => app.start_sign_in(ui.ctx()),
+            Act::FetchGif(url) => fetch_gif(app, url),
         }
     }
 }
@@ -584,8 +735,22 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
     job.wrap.max_width = tw;
     job.wrap.max_rows = 6;
     let body = ui.fonts_mut(|f| f.layout_job(job));
+    let body_h = if c.text.is_empty() { 0.0 } else { body.size().y };
+    let img_size = c.image.as_ref().map(|img| {
+        let max_w = tw.min(260.0);
+        let max_h = 180.0;
+        let aspect = img.aspect.clamp(0.25, 4.0);
+        let (mut w, mut h) = (max_h * aspect, max_h);
+        if w > max_w {
+            w = max_w;
+            h = w / aspect;
+        }
+        vec2(w, h)
+    });
+    let img_gap = if !c.text.is_empty() && img_size.is_some() { 6.0 } else { 0.0 };
+    let content_h = body_h + img_gap + img_size.map_or(0.0, |s| s.y);
     let toggle = depth == 0 && c.replies_token.is_some() && !c.replies.is_empty() && c.replies != "0";
-    let h = pad + 18.0 + 4.0 + body.size().y + 8.0 + 18.0 + if toggle { 30.0 } else { 0.0 } + pad;
+    let h = pad + 18.0 + 4.0 + content_h + 8.0 + 18.0 + if toggle { 30.0 } else { 0.0 } + pad;
     let rect = Rect::from_min_size(pos2(left, top), vec2(w - indent, h));
     let resp = ui.allocate_rect(rect, Sense::hover());
     let hk = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
@@ -613,10 +778,16 @@ fn comment_row(ui: &mut Ui, st: &mut State, c: &Comment, thread: &str, depth: u8
         text_at(ui, pos2(x, y), &c.author, name_font, theme::text(), tw * 0.7)
     };
     text_at(ui, pos2(name_r.right() + 6.0, y + 1.0), &c.published, theme::regular(12.0), theme::text_dim(), tw * 0.3);
-    ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
+    if !c.text.is_empty() {
+        ui.painter().galley(pos2(x, y + 22.0), body.clone(), theme::text());
+    }
+    if let (Some(img), Some(sz)) = (&c.image, img_size) {
+        let img_rect = Rect::from_min_size(pos2(x, y + 22.0 + body_h + img_gap), sz);
+        paint_attachment(ui, st, &img.url, img_rect, acts);
+    }
     // The like: the thumb and count are a button. Liked, the thumb is filled and white;
     // hover only brightens it.
-    let ty = y + 22.0 + body.size().y + 8.0;
+    let ty = y + 22.0 + content_h + 8.0;
     let liked = st.liked.get(&c.id).copied().unwrap_or(c.liked);
     let count = if liked && !c.likes_liked.is_empty() { &c.likes_liked } else { &c.likes };
     let cw = widgets::galley(ui, count, theme::regular(12.5), Color32::PLACEHOLDER, 80.0).size().x;
@@ -746,4 +917,72 @@ fn more_row(ui: &mut Ui, st: &State, token: &str, label: &str, depth: u8, row: &
         acts.push(Act::Fetch(token.to_owned()));
     }
     ui.allocate_rect(Rect::from_min_size(pos2(x, top), vec2(200.0, 34.0)), Sense::hover());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn comment_parses_image_attachment_from_surface_entity() {
+        let vm = json!({
+            "commentId": "c1",
+            "commentKey": "k-comment",
+            "commentSurfaceKey": "k-surface"
+        });
+        let muts = vec![
+            json!({
+                "entityKey": "k-comment",
+                "payload": {
+                    "commentEntityPayload": {
+                        "author": { "displayName": "@user" },
+                        "properties": { "content": { "content": "" }, "publishedTime": "1 day ago" },
+                        "toolbar": { "likeCountNotliked": "42" }
+                    }
+                }
+            }),
+            json!({
+                "entityKey": "k-surface",
+                "payload": {
+                    "commentSurfaceEntityPayload": {
+                        "imageAttachmentViewModel": {
+                            "commentImageAttachmentViewModel": {
+                                "width": 498,
+                                "height": 464,
+                                "aspectRatio": 1.0732758,
+                                "image": {
+                                    "sources": [{
+                                        "url": "https://i.ytimg.com/c_exp/c1/gif.webp",
+                                        "width": 498,
+                                        "height": 464
+                                    }]
+                                }
+                            }
+                        }
+                    }
+                }
+            }),
+        ];
+        let c = comment(&vm, &muts, None).expect("comment parsed");
+        assert!(c.text.is_empty());
+        let img = c.image.expect("attachment parsed");
+        assert_eq!(img.url, "https://i.ytimg.com/c_exp/c1/gif.webp");
+        assert!((img.aspect - 1.0732758).abs() < 1e-4);
+    }
+
+    #[test]
+    fn attachment_falls_back_to_source_dimensions_without_aspect_ratio() {
+        let v = json!({
+            "image": {
+                "sources": [{ "url": "https://i.ytimg.com/c_exp/c2/img.webp", "width": 320, "height": 160 }]
+            }
+        });
+        let img = attachment(&v).expect("attachment parsed");
+        assert!((img.aspect - 2.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn decode_webp_animation_rejects_invalid_bytes() {
+        assert!(decode_webp_animation(b"not a webp").is_none());
+    }
 }

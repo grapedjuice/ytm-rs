@@ -67,6 +67,12 @@ impl VolumeWheel {
         self.over = Some(Cover { rect, disc });
     }
 
+    /// The cover pointed at last frame, if any: the wheel over it is the volume's, never a
+    /// swipe's (`trackpad`).
+    pub(super) fn cover_rect(&self) -> Option<Rect> {
+        self.over.map(|c| c.rect)
+    }
+
     /// Takes the wheel events of a scroll that started on the cover pointed at last frame out
     /// of one frame's `events`, at `time`, the pointer starting at `pointer`; a scroll starting
     /// on one of `bars` (the seek bars drawn last frame) isn't the cover's. Ctrl+wheel zoom

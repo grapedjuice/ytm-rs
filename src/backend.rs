@@ -286,6 +286,8 @@ pub enum LinkUse {
     Open,
     /// Its song goes to the queue's end.
     Queue,
+    /// Its song goes right after the one playing.
+    PlayNext,
     /// Its song shows under the search box.
     Preview,
 }

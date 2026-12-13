@@ -234,6 +234,23 @@ impl App {
                     self.apply(Action::Seek(at.as_secs_f32().min(len)));
                 }
             }
+            Cmd::Enqueue { id, next } => {
+                let link = Link::Song { id, list: None, start: None };
+                let to = if next { LinkUse::PlayNext } else { LinkUse::Queue };
+                self.backend.request(Req::Link { link, to });
+            }
+            Cmd::Remove { index, id } => {
+                if remote_jump(&self.queue.entries, self.queue.index, index, id.as_deref(), self.jam.guest()).is_some() {
+                    self.apply(Action::QueueRemove(index));
+                }
+            }
+            Cmd::Move { from, to, id } => {
+                if remote_move(&mut self.queue, from, to, id.as_deref(), self.jam.guest()) {
+                    // The host's own order, which By listener would undo.
+                    self.jam.order = super::jam::Order::Added;
+                    self.prefetch_next();
+                }
+            }
         }
     }
 
@@ -608,7 +625,8 @@ impl App {
                 }
             }
             Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::Queue, .. } => self.apply(Action::Enqueue(t)),
-            Resp::Link { found: Err(e), to: LinkUse::Queue, .. } => self.toast(e),
+            Resp::Link { found: Ok(LinkTo::Song(t)), to: LinkUse::PlayNext, .. } => self.apply(Action::PlayNext(t)),
+            Resp::Link { found: Err(e), to: LinkUse::Queue | LinkUse::PlayNext, .. } => self.toast(e),
             Resp::Link { link, found, .. } => {
                 // Unless something else was asked for meanwhile.
                 if self.link_pending.take_if(|l| *l == link).is_none() {
@@ -1474,6 +1492,21 @@ fn remote_jump(
     (!jam_guest && !moved && Some(index) != playing).then_some(index)
 }
 
+/// The gap `move_track` takes for a remote's move, which names where the song ends up:
+/// before the song at `to`, or after it when moving down, as that song shifts up.
+fn remote_move_gap(from: usize, to: usize) -> usize {
+    if to > from { to + 1 } else { to }
+}
+
+/// A remote client's move of the song at `from` to `to`: only to a place in the queue,
+/// with `id` only while that song is still at `from`, and never for a jam guest (the
+/// host's queue is the host's to order). Whether the queue changed.
+fn remote_move(queue: &mut super::queue::Queue, from: usize, to: usize, id: Option<&str>, jam_guest: bool) -> bool {
+    to < queue.entries.len()
+        && remote_jump(&queue.entries, None, from, id, jam_guest).is_some()
+        && queue.move_track(from, remote_move_gap(from, to))
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::queue::Entry;
@@ -1494,6 +1527,56 @@ mod tests {
         assert_eq!(remote_jump(&q, Some(0), 3, None, false), None);
         // The playing song isn't started over.
         assert_eq!(remote_jump(&q, Some(2), 2, Some("c"), false), None);
+    }
+
+    #[test]
+    fn a_remote_move_puts_the_song_where_it_asked() {
+        for (from, to, order) in [(1, 3, ["a", "c", "d", "b"]), (3, 1, ["a", "d", "b", "c"]), (0, 1, ["b", "a", "c", "d"])] {
+            let mut q = super::super::queue::Queue::new(Repeat::Off);
+            q.entries = queue(&["a", "b", "c", "d"]);
+            assert!(q.move_track(from, remote_move_gap(from, to)));
+            assert_eq!(q.entries.iter().map(|e| e.track.id.as_str()).collect::<Vec<_>>(), order);
+        }
+    }
+
+    #[test]
+    fn a_remote_move_out_of_place_or_stale_changes_nothing() {
+        let ids = |q: &super::super::queue::Queue| q.entries.iter().map(|e| e.track.id.clone()).collect::<Vec<_>>();
+        let mut q = super::super::queue::Queue::new(Repeat::Off);
+        q.entries = queue(&["a", "b", "c", "d"]);
+        q.index = Some(1);
+        // Past the end, from or to; onto itself; a song that moved since; a jam guest.
+        assert!(!remote_move(&mut q, 4, 0, None, false));
+        assert!(!remote_move(&mut q, 0, 4, None, false));
+        assert!(!remote_move(&mut q, usize::MAX, usize::MAX, None, false));
+        assert!(!remote_move(&mut q, 2, 2, None, false));
+        assert!(!remote_move(&mut q, 2, 0, Some("b"), false));
+        assert!(!remote_move(&mut q, 2, 0, Some("c"), true));
+        assert_eq!(ids(&q), ["a", "b", "c", "d"]);
+        assert_eq!(q.index, Some(1));
+        // A song moved past the one playing: that one goes on playing.
+        assert!(remote_move(&mut q, 3, 0, Some("d"), false));
+        assert_eq!(ids(&q), ["d", "a", "b", "c"]);
+        assert_eq!(q.index, Some(2));
+        // The playing song itself, to the end: it's still the one playing.
+        assert!(remote_move(&mut q, 2, 3, Some("b"), false));
+        assert_eq!(ids(&q), ["d", "a", "c", "b"]);
+        assert_eq!(q.index, Some(3));
+        // Empty queue.
+        let mut empty = super::super::queue::Queue::new(Repeat::Off);
+        assert!(!remote_move(&mut empty, 0, 0, None, false));
+    }
+
+    #[test]
+    fn a_remote_remove_spares_the_playing_song_and_stale_rows() {
+        let q = queue(&["a", "b", "c"]);
+        // What `Cmd::Remove` checks before it takes a song out, as a jump does.
+        assert_eq!(remote_jump(&q, Some(1), 1, None, false), None);
+        assert_eq!(remote_jump(&q, Some(1), 3, None, false), None);
+        assert_eq!(remote_jump(&q, Some(1), 2, Some("b"), false), None);
+        assert_eq!(remote_jump(&q, Some(1), 2, Some("c"), true), None);
+        assert_eq!(remote_jump(&q, Some(1), 2, Some("c"), false), Some(2));
+        assert_eq!(remote_jump(&[], None, 0, None, false), None);
     }
 
     #[test]

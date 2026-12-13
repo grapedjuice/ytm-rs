@@ -11,7 +11,8 @@
 //!
 //! With `per_list` on, an album's or playlist's own download puts its songs in a folder
 //! of their own under the downloads folder. A song is saved once: one downloaded already
-//! (loose, or in another list's folder) stays where it is.
+//! (loose, or in another list's folder) stays where it is. With `per_artist` on too, an
+//! album's folder goes in one named after its artist.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -59,12 +60,25 @@ impl Entry {
     }
 }
 
-/// An album or playlist whose songs go in a folder of their own: its id, and the name
-/// its folder takes (`list_name`).
+/// An album or playlist whose songs go in a folder of their own: its id, the name its
+/// folder takes, and the artist whose folder that one goes in (none: the downloads
+/// folder itself).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ListFolder {
     pub id: String,
     pub name: String,
+    pub artist: Option<String>,
+}
+
+impl ListFolder {
+    /// The folder of the album (`album`) or playlist `id`, titled `title`, of `tracks`.
+    /// `by_artist` (the setting): an album with an artist on all its songs goes in that
+    /// artist's folder, under its title alone.
+    pub fn of(id: &str, title: &str, album: bool, tracks: &[Track], by_artist: bool) -> Self {
+        let artist = if album && by_artist { list_artist(tracks) } else { None };
+        let name = if artist.is_some() { title.to_owned() } else { list_name(title, album, tracks) };
+        Self { id: id.to_owned(), name, artist: artist.map(str::to_owned) }
+    }
 }
 
 struct State {
@@ -74,6 +88,8 @@ struct State {
     folder: PathBuf,
     /// Albums and playlists get a folder each (the setting).
     per_list: bool,
+    /// Albums' folders go in one for their artist (the setting).
+    per_artist: bool,
     /// What goes in a file's lyrics tag (the setting).
     file_lyrics: FileLyrics,
     /// The format songs are downloaded in (the setting).
@@ -104,7 +120,7 @@ impl State {
 }
 
 static STATE: LazyLock<RwLock<State>> =
-    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new() }));
+    LazyLock::new(|| RwLock::new(State { index: HashMap::new(), file: PathBuf::new(), folder: default_folder(), per_list: false, per_artist: false, file_lyrics: FileLyrics::Synced, format: FileFormat::Aac, opus_only: false, gone: HashSet::new(), saved: Vec::new(), by_video: HashMap::new() }));
 
 /// Music\ytm-rs.
 pub fn default_folder() -> PathBuf {
@@ -295,6 +311,15 @@ pub fn per_list() -> bool {
 
 pub fn set_per_list(on: bool) {
     STATE.write().unwrap().per_list = on;
+}
+
+/// Whether an album's folder goes in one named after its artist.
+pub fn per_artist() -> bool {
+    STATE.read().unwrap().per_artist
+}
+
+pub fn set_per_artist(on: bool) {
+    STATE.write().unwrap().per_artist = on;
 }
 
 /// Settings › Downloads › Delete songs that leave kept playlists.
@@ -503,11 +528,11 @@ enum Shown {
 }
 
 /// What Show in folder shows of a list: the folder its songs were saved in (`own`), one
-/// right under the downloads folder `root` before one elsewhere; else the first of its
+/// under the downloads folder `root` (`is_list_dir`) before one elsewhere; else the first of its
 /// songs' files (`files`, in its order) in the folder that has most of them.
 fn to_show(own: Vec<PathBuf>, files: Vec<PathBuf>, root: &Path) -> Option<Shown> {
     let dirs = || own.iter().filter_map(|p| p.parent());
-    if let Some(dir) = dirs().filter(|d| d.parent().is_some_and(|r| same_dir(r, root))).min().or_else(|| dirs().min()) {
+    if let Some(dir) = dirs().filter(|d| is_list_dir(d, root)).min().or_else(|| dirs().min()) {
         return Some(Shown::Folder(dir.to_path_buf()));
     }
     // Each file once (two rows can be one song), in the list's order.
@@ -1187,7 +1212,7 @@ pub fn save(t: &Track, audio: &[u8], duration_ms: u64, loudness_db: Option<f32>,
         (st.index.get(&t.id).map(|e| (e.path.clone(), e.list.clone())), folders(&st.index), st.folder.clone())
     };
     // Saved again, a song of a list's folder goes back in it (it stays that list's).
-    let kept = mine.as_ref().and_then(|(p, list)| Some((p.parent()?, list.as_ref()?))).filter(|(d, _)| d.parent().is_some_and(|r| same_dir(r, &root)));
+    let kept = mine.as_ref().and_then(|(p, list)| Some((p.parent()?, list.as_ref()?))).filter(|(d, _)| is_list_dir(d, &root));
     let (folder, list) = match (kept, list) {
         (Some((dir, id)), _) => (dir.to_path_buf(), Some(id.clone())),
         (None, Some(l)) => (list_dir(&dirs, &root, l), Some(l.id.clone())),
@@ -1429,22 +1454,37 @@ fn file_stem(t: &Track) -> String {
 /// The name an album's or playlist's folder takes: "Artist - Album" for an album with an
 /// artist on all its songs (the first song's first such), else its title.
 pub fn list_name(title: &str, album: bool, tracks: &[Track]) -> String {
-    let on_all = |a: &str| tracks.iter().all(|t| t.artists.iter().any(|b| b.name.trim() == a));
-    let artist = tracks.first().and_then(|t| t.artists.iter().map(|a| a.name.trim()).find(|a| !a.is_empty() && on_all(a)));
-    match artist {
+    match list_artist(tracks) {
         Some(a) if album => format!("{a} - {title}"),
         _ => title.to_owned(),
     }
 }
 
-/// The folder for `list`'s songs, right under `root`: the one its songs were saved in
-/// before (renamed since, it keeps it), else one by its name that's free, "Name (2)" and
-/// on when it's taken (on disk, or by another list's songs).
+/// The artist on all of `tracks` (the first song's first such), if there's one.
+fn list_artist(tracks: &[Track]) -> Option<&str> {
+    let on_all = |a: &str| tracks.iter().all(|t| t.artists.iter().any(|b| b.name.trim() == a));
+    tracks.first().and_then(|t| t.artists.iter().map(|a| a.name.trim()).find(|a| !a.is_empty() && on_all(a)))
+}
+
+/// Whether `dir` is where a list's folder goes: right under `root`, or under an artist's
+/// folder there.
+fn is_list_dir(dir: &Path, root: &Path) -> bool {
+    let under = |d: &Path| d.parent().is_some_and(|r| same_dir(r, root));
+    under(dir) || dir.parent().is_some_and(under)
+}
+
+/// The folder for `list`'s songs, under `root` (in its artist's folder there, given one):
+/// the one its songs were saved in before (renamed since, or the setting changed, it keeps
+/// it), else one by its name that's free, "Name (2)" and on when it's taken (on disk, or
+/// by another list's songs).
 fn list_dir(dirs: &HashSet<(PathBuf, Option<String>)>, root: &Path, list: &ListFolder) -> PathBuf {
-    let before = dirs.iter().filter(|(d, l)| l.as_deref() == Some(list.id.as_str()) && d.parent().is_some_and(|r| same_dir(r, root))).map(|(d, _)| d).min();
+    let before = dirs.iter().filter(|(d, l)| l.as_deref() == Some(list.id.as_str()) && is_list_dir(d, root)).map(|(d, _)| d).min();
     if let Some(dir) = before {
         return dir.to_path_buf();
     }
+    // Shorter still: it's one more name in every path below.
+    let artist = list.artist.as_deref().map(|a| safe_name(a, 40)).filter(|a| !a.is_empty());
+    let root = &artist.map_or_else(|| root.to_path_buf(), |a| root.join(a));
     // Short, so its songs' paths stay within Windows' 260 characters most programs need.
     let name = Some(safe_name(&list.name, 60)).filter(|n| !n.is_empty()).unwrap_or_else(|| safe_name(&list.id, 60));
     // An empty folder isn't (one left by a save that failed).
@@ -1618,6 +1658,43 @@ mod tests {
         assert_eq!(list_name("Hits", true, &[by("Queen"), guest]), "Queen - Hits");
         assert_eq!(list_name("Mix", false, &[by("Queen")]), "Mix");
         assert_eq!(list_name("Empty", true, &[]), "Empty");
+
+        // With the artist's folder above it, an album's is its title alone.
+        let of = |title: &str, album: bool, tracks: &[Track], by_artist: bool| {
+            let l = ListFolder::of("id", title, album, tracks, by_artist);
+            (l.artist, l.name)
+        };
+        assert_eq!(of("Hits", true, &[by("Queen"), by("Queen")], true), (Some("Queen".into()), "Hits".into()));
+        assert_eq!(of("Hits", true, &[by("Queen")], false), (None, "Queen - Hits".into()));
+        // No one artist on all of it, or a playlist: as without.
+        assert_eq!(of("Now 100", true, &[by("A"), by("B")], true), (None, "Now 100".into()));
+        assert_eq!(of("Mix", false, &[by("Queen")], true), (None, "Mix".into()));
+    }
+
+    #[test]
+    fn an_album_goes_in_its_artists_folder() {
+        let root = std::env::temp_dir().join(format!("ytm-rs-artist-dir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let album = |id: &str, name: &str, artist: Option<&str>| ListFolder { id: id.into(), name: name.into(), artist: artist.map(str::to_owned) };
+        let mut index = HashMap::new();
+
+        let hits = root.join("Queen").join("Hits");
+        assert_eq!(list_dir(&folders(&index), &root, &album("A1", "Hits", Some("Queen"))), hits);
+        // Its songs went there: so do the next, with the setting off since too.
+        index.insert("s1".into(), entry(hits.join("s1.m4a"), Some("A1")));
+        assert_eq!(list_dir(&folders(&index), &root, &album("A1", "Queen - Hits", None)), hits);
+        // Another of the artist's albums, and one of the same name.
+        assert_eq!(list_dir(&folders(&index), &root, &album("A2", "Jazz", Some("Queen"))), root.join("Queen").join("Jazz"));
+        assert_eq!(list_dir(&folders(&index), &root, &album("A3", "Hits", Some("Queen"))), root.join("Queen").join("Hits (2)"));
+        // Another artist's album of that name is free to take it.
+        assert_eq!(list_dir(&folders(&index), &root, &album("A4", "Hits", Some("ABBA"))), root.join("ABBA").join("Hits"));
+        // An album saved before the setting was on stays where it is.
+        index.insert("s2".into(), entry(root.join("Queen - Jazz").join("s2.m4a"), Some("A2")));
+        assert_eq!(list_dir(&folders(&index), &root, &album("A2", "Jazz", Some("Queen"))), root.join("Queen - Jazz"));
+        // An artist's name that leaves nothing: no folder for it.
+        assert_eq!(list_dir(&folders(&index), &root, &album("A5", "Dots", Some(" . "))), root.join("Dots"));
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     fn entry(path: PathBuf, list: Option<&str>) -> Entry {
@@ -1629,7 +1706,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("ytm-rs-list-dir-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
-        let list = |id: &str, name: &str| ListFolder { id: id.into(), name: name.into() };
+        let list = |id: &str, name: &str| ListFolder { id: id.into(), name: name.into(), artist: None };
         let mut index = HashMap::new();
 
         // A new list: its name.
@@ -1650,7 +1727,7 @@ mod tests {
         std::fs::create_dir_all(root.join("Left")).unwrap();
         assert_eq!(list_dir(&folders(&index), &root, &list("PL5", "Left")), root.join("Left"));
         // A list's folder under a downloads folder that's no longer the one: a new one here.
-        index.insert("s2".into(), entry(root.join("old").join("Jazz").join("s2.m4a"), Some("PL4")));
+        index.insert("s2".into(), entry(root.with_extension("old").join("Jazz").join("s2.m4a"), Some("PL4")));
         assert_eq!(list_dir(&folders(&index), &root, &list("PL4", "Jazz")), root.join("Jazz"));
         // A folder by the same name but for case is the same one on Windows.
         #[cfg(windows)]
@@ -1774,7 +1851,7 @@ mod tests {
         // Lists' songs go in their own folders, two lists of one name in one each; the
         // loose songs stay where they are.
         let music = dir.join("music");
-        let mix = |id: &str| ListFolder { id: id.into(), name: "Mix".into() };
+        let mix = |id: &str| ListFolder { id: id.into(), name: "Mix".into(), artist: None };
         let c = save(&song("c", "C"), b"not mp4", 0, None, None, None, Some(&mix("PL1"))).unwrap();
         let d = save(&song("d", "D"), b"not mp4", 0, None, None, None, Some(&mix("PL2"))).unwrap();
         let e = save(&song("e", "E"), b"not mp4", 0, None, None, None, Some(&mix("PL1"))).unwrap();

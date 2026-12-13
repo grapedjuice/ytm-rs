@@ -742,7 +742,8 @@ fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id:
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
 /// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
-/// hides the section like any other Home shelf.
+/// hides the section like any other Home shelf. On a page too wide for two rows to reach
+/// its edge the cards go in one row instead.
 #[allow(clippy::too_many_arguments)]
 fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
@@ -753,25 +754,27 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, speed_dial_columns(cards.len()), CARD, 18.0, |ui| {
+    let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
+    h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
-        for (col, pair) in cards.chunks(2).enumerate() {
+        for (col, stack) in cards.chunks(rows).enumerate() {
             ui.vertical(|ui| {
                 ui.set_width(CARD);
                 ui.spacing_mut().item_spacing.y = 18.0;
-                for (row, c) in pair.iter().enumerate() {
+                for (row, c) in stack.iter().enumerate() {
                     let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                    arrive::item(ui, g, 1 + col * 2 + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                    arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
                 }
             });
         }
     });
 }
 
-/// The speed dial's columns: two cards each, the last alone when the cards are odd. The
-/// sideways scroll pages whole columns, so a page shows two full rows.
-fn speed_dial_columns(cards: usize) -> usize {
-    cards.div_ceil(2)
+/// The speed dial's rows: two, its columns of two cards (the last alone when the cards are
+/// odd) paged whole, while those columns reach the page's edge. Where `visible` columns
+/// would leave it short, one row, which does reach it or shows every card.
+fn speed_dial_rows(cards: usize, visible: usize) -> usize {
+    if cards.div_ceil(2) >= visible { 2 } else { 1 }
 }
 
 // ------------------------------------------------------------------ explore
@@ -5771,16 +5774,26 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::speed_dial_columns;
+    use super::speed_dial_rows;
 
-    /// Cards go two to a column, so the shelf pages by as many cards as two rows show.
+    /// Two rows while their columns reach the page's edge, so the shelf pages by as many
+    /// cards as two rows show.
     #[test]
-    fn two_rows_page_by_whole_columns() {
+    fn two_rows_where_their_columns_fill_the_page() {
         // The account's shelf has 17 cards: nine columns, the last holding one.
-        assert_eq!(speed_dial_columns(17), 9);
-        assert_eq!(speed_dial_columns(16), 8);
-        assert_eq!(speed_dial_columns(1), 1);
-        assert_eq!(speed_dial_columns(0), 0);
+        assert_eq!(speed_dial_rows(17, 6), 2);
+        assert_eq!(speed_dial_rows(17, 9), 2);
+        assert_eq!(speed_dial_rows(20, 10), 2);
+    }
+
+    /// A wide page that two rows would leave empty at its end gets one row instead.
+    #[test]
+    fn one_row_where_two_would_end_short() {
+        assert_eq!(speed_dial_rows(20, 11), 1);
+        assert_eq!(speed_dial_rows(20, 12), 1);
+        // Every card fits in one row.
+        assert_eq!(speed_dial_rows(17, 20), 1);
+        assert_eq!(speed_dial_rows(1, 6), 1);
     }
 }
 

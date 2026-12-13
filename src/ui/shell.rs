@@ -185,11 +185,11 @@ pub fn background_clock(app: &mut App, now: f64) {
 
 /// Whether the pages and player bar move on their own while a song plays, beyond its
 /// progress line and time: a drifting or music-swelling background, or the bar's
-/// spinning record. Without, browsing needs far fewer frames.
+/// spinning record or thumbnail. Without, browsing needs far fewer frames.
 pub fn browse_moves(app: &App) -> bool {
     use crate::preset::BgMode;
     let look = app.look();
-    if look.chrome.disc_secs.is_some() {
+    if look.chrome.disc_secs.is_some() || look.chrome.thumb_disc_secs.is_some() {
         return true;
     }
     if app.flat_bg || app.bg.is_none() || crate::backdrop::shows() || !matches!(page_mode(look), BgMode::Kawarp | BgMode::CoverFullbleed) {

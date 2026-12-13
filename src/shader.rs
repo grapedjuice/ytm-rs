@@ -879,6 +879,46 @@ fn visible_px(vp: &egui::epaint::ViewportInPixels, clip: &egui::epaint::Viewport
     (r > l && t > b).then_some([l, b, r, t])
 }
 
+/// How far, in screen pixels, a shown pixel's blur reaches back into the copied frame: the
+/// outermost taps of every pass of the `n`-level pyramid with sample distance `offset`, each
+/// widened by a texel for linear filtering, plus the copy and the show pass.
+fn blur_reach(n: usize, offset: f32) -> i32 {
+    // Level `i`'s texels are 2^(i+1) screen pixels wide.
+    let unit = |i: usize| (2u32 << i) as f32;
+    // The copy into level 0 and the show pass reading it, a texel each.
+    let mut reach = 2.0 * unit(0);
+    // Down: level `i` from `i - 1`, taps `offset` of its texels out.
+    for i in 1..n {
+        reach += (offset + 1.0) * unit(i - 1);
+    }
+    // Up: level `i` from `i + 1`, taps twice half `offset` out.
+    for i in 0..n.saturating_sub(1) {
+        reach += (offset + 1.0) * unit(i + 1);
+    }
+    reach.ceil() as i32
+}
+
+/// The screen region to copy and blur, as left, bottom, right, top pixels: `show` (what
+/// must come out right) with `pad` around it, on the `snap` grid so every level lines up.
+/// Where an end lands on the screen's edge off the grid, the last texel of each level
+/// covers fewer pixels, and how much fewer hangs on where the other end is; so on that
+/// axis it takes the crop `full` (the whole panel) would, and the pixels sample the same
+/// as uncut.
+fn crop_px(show: [i32; 4], full: [i32; 4], pad: i32, snap: i32, [sw, sh]: [i32; 2]) -> Option<[i32; 4]> {
+    let axis = |lo: i32, hi: i32, len: i32| {
+        let a = ((lo - pad).max(0) / snap) * snap;
+        let b = (((hi + pad).min(len) + snap - 1) / snap * snap).min(len);
+        (a, b)
+    };
+    let pick = |lo: i32, hi: i32, flo: i32, fhi: i32, len: i32| {
+        let (a, b) = axis(lo, hi, len);
+        if b == len && len % snap != 0 { axis(flo, fhi, len) } else { (a, b) }
+    };
+    let (x0, x1) = pick(show[0], show[2], full[0], full[2], sw);
+    let (y0, y1) = pick(show[1], show[3], full[1], full[3], sh);
+    (x1 > x0 && y1 > y0).then_some([x0, y0, x1, y1])
+}
+
 unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCallbackInfo, f: Frost, bright: f32, edges: Edges) {
     unsafe {
         let [sw, sh] = info.screen_size_px.map(|v| v as i32);
@@ -903,25 +943,14 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         // Each level about doubles the blur; the sample distance covers what's in between.
         let n = ((sigma / 1.5).log2().ceil() as i32).clamp(1, LEVELS as i32 - 1) as usize;
         let offset = (sigma / (1.5 * (1u32 << (n - 1)) as f32)).clamp(0.6, 2.0);
-        let pad = if edges.contained { 0 } else { (sigma * 2.5) as i32 + (2 << n) };
+        let pad = if edges.contained { 0 } else { blur_reach(n, offset) };
         // The region to read, with room around it so its edges have something to blur with,
         // on a grid so every level lines up. Only around what can show: a panel half
         // scrolled out of its list blurs only its visible half (the grid is the screen's, so
         // the pixels that show come out the same). Contained, the panel's own edges are what
         // it repeats, so all of it is read.
-        let snap = 1 << n;
-        let [l, b, r, t] = if edges.contained {
-            [vp.left_px, vp.from_bottom_px, vp.left_px + vp.width_px, vp.from_bottom_px + vp.height_px]
-        } else {
-            [cl, cb, cr, ct]
-        };
-        let x0 = ((l - pad).max(0) / snap) * snap;
-        let y0 = ((b - pad).max(0) / snap) * snap;
-        let x1 = (((r + pad).min(sw) + snap - 1) / snap * snap).min(sw);
-        let y1 = (((t + pad).min(sh) + snap - 1) / snap * snap).min(sh);
-        if x1 <= x0 || y1 <= y0 {
-            return;
-        }
+        let full = [vp.left_px, vp.from_bottom_px, vp.left_px + vp.width_px, vp.from_bottom_px + vp.height_px];
+        let Some([x0, y0, x1, y1]) = crop_px(if edges.contained { full } else { [cl, cb, cr, ct] }, full, pad, 1 << n, [sw, sh]) else { return };
         // Level `i`'s region and its texture's size.
         let lv = |i: usize| (x0 >> (i + 1), y0 >> (i + 1), (x1 >> (i + 1)).max((x0 >> (i + 1)) + 1), (y1 >> (i + 1)).max((y0 >> (i + 1)) + 1));
         let tex_size = |i: usize| ((sw >> (i + 1)).max(1) as f32, (sh >> (i + 1)).max(1) as f32);
@@ -935,7 +964,10 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         // mixed in.
         let lim = |i: usize| {
             if !edges.contained {
-                return src_box(i);
+                // The middle of the region's edge texels: what's past them is last frame's.
+                let (a, b, c, d) = lv(i);
+                let (w, h) = tex_size(i);
+                return [(a as f32 + 0.5) / w, (b as f32 + 0.5) / h, (c as f32 - 0.5).max(a as f32 + 0.5) / w, (d as f32 - 0.5).max(b as f32 + 0.5) / h];
             }
             let s = (2u32 << i) as f32;
             let (w, h) = tex_size(i);
@@ -1005,5 +1037,48 @@ unsafe fn draw_frost(gl: &glow::Context, g: &mut GlassGl, info: &egui::PaintCall
         gl.uniform_1_f32(brightness.as_ref(), bright);
         gl.uniform_1_f32(feather.as_ref(), edges.feather * ppp);
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn crop_at_odd_screen_edge_keeps_full_crop() {
+        // 1007 px wide, 4 levels' grid (16): a panel running off the right edge, cut to
+        // its right half by a clip.
+        let full = [600, 100, 1100, 300];
+        let show = [850, 100, 1007, 300];
+        let (pad, snap) = (40, 16);
+        let uncut = crop_px(full, full, pad, snap, [1007, 800]).unwrap();
+        let cut = crop_px(show, full, pad, snap, [1007, 800]).unwrap();
+        // x ends on the odd edge: the same crop as uncut, so the same pixel-to-texel mapping.
+        assert_eq!([cut[0], cut[2]], [uncut[0], uncut[2]]);
+        assert_eq!(cut[2], 1007);
+        // y doesn't reach an edge: cut and on the grid.
+        assert_eq!([cut[1], cut[3]], [48, 352]);
+        // Away from the edge, the cut crop is smaller and on the grid.
+        let mid = crop_px([300, 100, 400, 300], [200, 100, 700, 300], pad, snap, [1007, 800]).unwrap();
+        assert_eq!([mid[0], mid[2]], [256, 448]);
+        assert!(mid.iter().all(|v| v % snap == 0));
+        // An even, aligned edge keeps the cut crop.
+        let even = crop_px(show, full, pad, snap, [1024, 800]).unwrap();
+        assert_eq!([even[0], even[2]], [800, 1024]);
+    }
+
+    #[test]
+    fn blur_reach_covers_every_pass() {
+        // One level: copy and show only.
+        assert_eq!(blur_reach(1, 1.0), 4);
+        // Two levels, offset 1: down from level 0 (2 px texels) and up from level 1 (4 px).
+        assert_eq!(blur_reach(2, 1.0), 4 + 2 * 2 + 2 * 4);
+        // Five levels, offset 2: 4 + 3*(2+4+8+16) + 3*(4+8+16+32).
+        assert_eq!(blur_reach(5, 2.0), 4 + 90 + 180);
+        // Grows with every level and with the sample distance.
+        for n in 1..LEVELS {
+            assert!(blur_reach(n + 1, 1.0) > blur_reach(n, 1.0));
+            assert!(blur_reach(n, 2.0) >= blur_reach(n, 0.6));
+        }
     }
 }

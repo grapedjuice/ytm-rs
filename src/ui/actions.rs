@@ -360,7 +360,15 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                if self.keep_downloaded_playlists
+                    && self.logged_in
+                    && let Some(Target::Playlist(id)) = &target
+                    && !self.wants_downloaded(id)
+                {
+                    self.keep_downloaded(id, true);
+                } else {
+                    self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                }
             }
             Action::ExportPlaylist { id, title, format } => self.backend.request(Req::ExportPlaylist { id, title, format }),
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),

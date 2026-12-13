@@ -1267,8 +1267,11 @@ impl Mini {
                     }
                     self.switch = None;
                     self.shown_at = now;
-                    // Shown again with the fade-in's first frame.
-                    if self.cloaked {
+                    // Shown again with the fade-in's first frame; the pill a frame later (the
+                    // check above), drawn and clipped by then.
+                    if to_mini && pill_now() {
+                        ctx.request_repaint();
+                    } else if self.cloaked {
                         self.cloaked = false;
                         crate::fullscreen::set_cloaked(false);
                     }
@@ -1382,11 +1385,10 @@ impl Mini {
         }
         if pill_now() {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
-            // Hidden first: the frame comes back at once, the size a frame or two later.
-            if !to_mini {
-                self.cloaked = true;
-                crate::fullscreen::set_cloaked(true);
-            }
+            // Hidden first: the frame comes back at once, the size a frame or two later; and
+            // on the way in, the window has the pill's size before it's clipped to the pill.
+            self.cloaked = true;
+            crate::fullscreen::set_cloaked(true);
             self.shape = None;
             crate::fullscreen::set_window_shape(None);
         }

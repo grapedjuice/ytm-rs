@@ -200,7 +200,13 @@ pub enum ShelfKind {
     /// Square/round cards in one horizontal row.
     Cards(Vec<Card>),
     /// Song rows laid out in columns of `rows` (Quick picks).
-    Songs { tracks: Vec<Track>, rows: usize },
+    Songs {
+        tracks: Vec<Track>,
+        rows: usize,
+        /// Podcast episodes (Home › Podcasts), which don't queue together as Play all.
+        #[serde(default)]
+        episodes: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -236,7 +242,7 @@ mod quick_picks_tests {
     use super::{quick_picks, Shelf, ShelfKind};
 
     fn shelf(title: &str, songs: bool) -> Shelf {
-        let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4 } } else { ShelfKind::Cards(vec![]) };
+        let kind = if songs { ShelfKind::Songs { tracks: vec![], rows: 4, episodes: false } } else { ShelfKind::Cards(vec![]) };
         Shelf { title: title.into(), strapline: None, strap_thumb: None, own: false, speed_dial: false, kind }
     }
 
@@ -247,6 +253,13 @@ mod quick_picks_tests {
         assert_eq!(quick_picks(&[shelf("Listen again", false), shelf("Covers", true)], "en"), None);
         assert_eq!(quick_picks(&[shelf("もう一度聴く", false), shelf("曲のミックス", true), shelf("カバー", true)], "ja"), Some(1));
         assert_eq!(quick_picks(&[shelf("Mixed for you", false)], "ja"), None);
+    }
+
+    #[test]
+    fn older_cached_song_shelves_default_to_songs() {
+        let json = r#"{"title":"Song mixes","strapline":null,"strap_thumb":null,"kind":{"Songs":{"tracks":[],"rows":4}}}"#;
+        let parsed: Shelf = serde_json::from_str(json).unwrap();
+        assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, .. }));
     }
 }
 

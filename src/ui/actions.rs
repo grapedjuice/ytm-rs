@@ -100,6 +100,13 @@ impl App {
                 self.queue_list = self.page_queue_list();
                 self.play_offline_list(tracks, i);
             }
+            Action::PlayAll(tracks) => {
+                self.queue_source = None;
+                self.queue_list = None;
+                // A radio still on its way was for the queue this replaces, even if its song is in it.
+                self.radio_pending = None;
+                self.play_list(tracks, 0);
+            }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();

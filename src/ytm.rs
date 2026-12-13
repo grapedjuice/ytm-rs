@@ -2821,6 +2821,10 @@ fn shelves(contents: &Value) -> Vec<Shelf> {
 }
 
 fn shelf(s: &Value) -> Option<Shelf> {
+    shelf_with(s, podcasts())
+}
+
+fn shelf_with(s: &Value, show_podcasts: bool) -> Option<Shelf> {
     let r = &s["musicCarouselShelfRenderer"];
     if r.is_null() {
         return None;
@@ -2835,14 +2839,14 @@ fn shelf(s: &Value) -> Option<Shelf> {
     let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
     let speed_dial = listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
     let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).collect();
-    let kind = if podcasts() && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
+    let kind = if show_podcasts && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
-        ShelfKind::Songs { tracks, rows }
+        ShelfKind::Songs { tracks, rows, episodes: true }
     } else if items.iter().any(|i| !i["musicResponsiveListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| list_item(&i["musicResponsiveListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(4);
-        ShelfKind::Songs { tracks, rows }
+        ShelfKind::Songs { tracks, rows, episodes: false }
     } else {
         ShelfKind::Cards(items.iter().filter_map(|i| two_row(&i["musicTwoRowItemRenderer"])).collect())
     };
@@ -5006,6 +5010,26 @@ mod tests {
         let elsewhere = json!({"title": {"runs": [{"text": "Listen again"}]},
             "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_liked_playlists"}}}}});
         assert!(!shelf(&shelf_with(elsewhere)).unwrap().speed_dial);
+    }
+
+    #[test]
+    fn song_shelves_are_told_apart_from_podcast_episode_shelves() {
+        let songs = json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Song mixes"}]}}},
+            "contents": [serde_json::from_str::<Value>(QUICK_PICK).unwrap()],
+        }});
+        let parsed = shelf_with(&songs, true).unwrap();
+        assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, ref tracks } if tracks.len() == 1));
+
+        let episodes = json!({"musicCarouselShelfRenderer": {
+            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "History"}]}}},
+            "contents": [{"musicMultiRowListItemRenderer": {
+                "title": {"runs": [{"text": "Episode 1"}]},
+                "onTap": {"watchEndpoint": {"videoId": "ep1"}},
+            }}],
+        }});
+        let parsed = shelf_with(&episodes, true).unwrap();
+        assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: true, rows: 3, ref tracks } if tracks.len() == 1));
     }
 
     #[test]

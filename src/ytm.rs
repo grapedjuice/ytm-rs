@@ -1189,6 +1189,63 @@ fn owned(two: &Value) -> bool {
     !two["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"]["contents"][0]["musicEditablePlaylistDetailHeaderRenderer"].is_null()
 }
 
+/// Songs YouTube Music suggests for one of your own playlists, and the token that asks for
+/// the next batch.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SuggestedSongs {
+    pub tracks: Vec<Track>,
+    pub next: Option<String>,
+}
+
+/// The first batch of playlist `id`'s suggestions, or the one `refresh` asks for. Nothing
+/// for a playlist that isn't yours. It takes three asks: the playlist page names a token
+/// for its extra sections, that holds an empty Suggestions shelf with a reload token, and
+/// the reload token brings the songs and the next reload token.
+pub async fn playlist_suggestions(api: &Api, id: &str, refresh: Option<&str>) -> anyhow::Result<SuggestedSongs> {
+    if let Some(token) = refresh {
+        return suggestions_batch(api, token).await;
+    }
+    let page = api.call_signed_in("browse", json!({ "browseId": format!("VL{id}") })).await?;
+    let Some(token) = suggestions_token(&page) else { return Ok(SuggestedSongs::default()) };
+    let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+    let first = parse_suggested_section(&v["continuationContents"]["sectionListContinuation"]["contents"]);
+    match first.next.as_deref() {
+        Some(next) if first.tracks.is_empty() => suggestions_batch(api, next).await,
+        _ => Ok(first),
+    }
+}
+
+async fn suggestions_batch(api: &Api, token: &str) -> anyhow::Result<SuggestedSongs> {
+    let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
+    let shelf = &v["continuationContents"]["musicShelfContinuation"];
+    anyhow::ensure!(!shelf.is_null(), "no suggestions page");
+    Ok(suggested_songs(shelf))
+}
+
+/// The token of an own playlist's extra sections; other pages have none.
+fn suggestions_token(page: &Value) -> Option<String> {
+    let two = &page["contents"]["twoColumnBrowseResultsRenderer"];
+    owned(two).then(|| continuation(&two["secondaryContents"]["sectionListRenderer"]))?
+}
+
+/// The Suggestions shelf of the extra sections: any songs it already holds, and its token.
+fn parse_suggested_section(sections: &Value) -> SuggestedSongs {
+    let shelf = arr(sections).iter().map(|s| &s["musicShelfRenderer"]).find(|s| !s.is_null());
+    shelf.map(suggested_songs).unwrap_or_default()
+}
+
+fn suggested_songs(shelf: &Value) -> SuggestedSongs {
+    let c = &shelf["continuations"][0];
+    let next = c["reloadContinuationData"]["continuation"].as_str().or_else(|| c["nextContinuationData"]["continuation"].as_str());
+    let tracks = arr(&shelf["contents"])
+        .iter()
+        .map(|i| &i["musicResponsiveListItemRenderer"])
+        .filter(|r| r["musicItemRendererDisplayPolicy"].as_str() != Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"))
+        .filter_map(list_item)
+        .collect();
+    SuggestedSongs { tracks, next: next.map(str::to_owned) }
+}
+
 /// A page of a list's songs: the songs, their entry ids, and the next page's token.
 type ListPage = (Vec<Track>, Vec<Option<String>>, Option<String>);
 
@@ -5474,6 +5531,46 @@ mod tests {
             let found = searched_video(&api, &s).await.unwrap();
             println!("{} -> {:?}", s.title, found.as_ref().map(|v| (&v.id, &v.title, v.artist_line(), v.duration)));
         }
+    }
+
+    fn suggestion_row(id: &str) -> Value {
+        json!({"musicResponsiveListItemRenderer": {
+            "flexColumns": [
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": format!("Song {id}"), "navigationEndpoint": {"watchEndpoint": {"videoId": id}}}]}}},
+                {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": "Some Artist"}]}}},
+            ],
+            "playlistItemData": {"videoId": id},
+        }})
+    }
+
+    fn playlist_page(header: Option<&str>) -> Value {
+        let head = header.map_or(json!({}), |h| json!({h: {}}));
+        json!({"contents": {"twoColumnBrowseResultsRenderer": {
+            "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [head]}}}}],
+            "secondaryContents": {"sectionListRenderer": {"continuations": [{"nextContinuationData": {"continuation": "SECTIONS"}}]}},
+        }}})
+    }
+
+    #[test]
+    fn only_your_own_playlist_names_a_suggestions_token() {
+        let own = playlist_page(Some("musicEditablePlaylistDetailHeaderRenderer"));
+        assert_eq!(suggestions_token(&own).as_deref(), Some("SECTIONS"));
+        assert_eq!(suggestions_token(&playlist_page(Some("musicResponsiveHeaderRenderer"))), None);
+    }
+
+    #[test]
+    fn suggestions_shelf_gives_its_songs_and_the_reload_token() {
+        let empty = json!([{"musicShelfRenderer": {"contents": [], "continuations": [{"reloadContinuationData": {"continuation": "RELOAD1"}}]}}]);
+        let first = parse_suggested_section(&empty);
+        assert!(first.tracks.is_empty());
+        assert_eq!(first.next.as_deref(), Some("RELOAD1"));
+
+        let grey = json!({"musicResponsiveListItemRenderer": {"musicItemRendererDisplayPolicy": "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT"}});
+        let batch = json!({"contents": [suggestion_row("aaaaaaaaaaa"), grey, suggestion_row("bbbbbbbbbbb")], "continuations": [{"reloadContinuationData": {"continuation": "RELOAD2"}}]});
+        let got = suggested_songs(&batch);
+        let ids: Vec<&str> = got.tracks.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(ids, ["aaaaaaaaaaa", "bbbbbbbbbbb"]);
+        assert_eq!(got.next.as_deref(), Some("RELOAD2"));
     }
 }
 

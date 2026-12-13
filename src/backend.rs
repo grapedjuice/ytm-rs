@@ -30,6 +30,8 @@ pub struct UnlikeVersions {
 }
 
 pub enum Req {
+    /// An own playlist's suggested songs; `refresh` is the token of the next batch.
+    Suggestions { playlist_id: String, refresh: Option<String> },
     /// Home feed, optionally filtered by a mood chip's params, and whether music videos are
     /// kept in (Show music videos on Home, as it is when asked).
     Home(Option<String>, bool),
@@ -221,6 +223,7 @@ impl Req {
             Req::Radio { .. } => crate::tr!("ui-radio"),
             Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } => crate::tr!("player-comments"),
             Req::Related { .. } => crate::tr!("player-related"),
+            Req::Suggestions { .. } => crate::tr!("ui-suggested-songs"),
             Req::Link { .. } => crate::tr!("link-open"),
             Req::PlayCollection { .. } => crate::tr!("settings-playback"),
             Req::Play { .. } => crate::tr!("settings-playback"),
@@ -254,7 +257,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -663,6 +666,8 @@ pub enum Resp {
     CommentsPage { token: String, page: Option<serde_json::Value> },
     /// Related shelves for this request generation and account epoch. `None` means it failed.
     Related { generation: u64, epoch: u64, shelves: Option<Vec<crate::model::Shelf>> },
+    /// A playlist's suggested songs; `None` means it failed.
+    Suggestions { id: String, batch: Option<ytm::SuggestedSongs> },
     /// Or why it can't be opened.
     Link { link: Link, to: LinkUse, found: Result<LinkTo, String> },
     /// What was asked to play (a `Req::PlayCollection`), its name, and its songs.
@@ -758,6 +763,7 @@ impl Resp {
                 | Resp::Link { .. }
                 | Resp::Subscribed { .. }
                 | Resp::Related { .. }
+                | Resp::Suggestions { .. }
                 | Resp::SpeedDialChanged { .. }
         )
     }
@@ -1869,6 +1875,13 @@ impl Backend {
                         log::warn!("related for {video_id}: {e:#}");
                     }
                     Resp::Related { generation, epoch, shelves: shelves.ok() }
+                }
+                Req::Suggestions { playlist_id, refresh } => {
+                    let batch = ytm::playlist_suggestions(api, &playlist_id, refresh.as_deref()).await;
+                    if let Err(e) = &batch {
+                        log::warn!("suggestions for {playlist_id}: {e:#}");
+                    }
+                    Resp::Suggestions { id: playlist_id, batch: batch.ok() }
                 }
                 Req::CommentAction { endpoint, body, tag } => {
                     // As the account: only ever from a click (Comment, Reply, the thumb).

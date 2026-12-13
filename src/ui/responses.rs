@@ -552,6 +552,7 @@ impl App {
             Resp::Related { generation, epoch, shelves } => {
                 self.related.on_page(generation, epoch, self.backend.api().epoch(), shelves);
             }
+            Resp::Suggestions { id, batch } => self.suggested.on_resp(&id, batch, now),
             Resp::ArtistPicture { id, pic } => {
                 self.artist_pics.insert(id, pic);
             }
@@ -1266,6 +1267,7 @@ impl App {
         self.toast_after_unlike = None;
         self.ratings.reset();
         self.related.sync_account(self.backend.api().epoch());
+        self.suggested.clear();
         self.logged_in = v;
         super::saved::reset(v);
         self.switch_offline_playlists();

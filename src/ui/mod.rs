@@ -13,6 +13,7 @@ mod collections;
 mod colorpick;
 mod comments;
 mod related;
+mod suggested;
 mod dev;
 mod dialogs;
 mod find;
@@ -953,6 +954,9 @@ pub struct App {
     np_open: bool,
     np_tab: NpTab,
     related: related::State,
+    suggested: suggested::State,
+    /// Settings › Content: the suggested songs under your own playlists.
+    playlist_suggestions: bool,
     queue_open: bool,
     /// The side Up next's width, as its left edge was last dragged to.
     queue_w: f32,
@@ -1580,6 +1584,8 @@ impl App {
             np_tab: if get("np_art").is_some_and(|v| v == "1") { NpTab::Art } else { NpTab::Lyrics },
             related: Default::default(),
             queue_open: get("queue_open").is_some_and(|v| v == "1"),
+            suggested: Default::default(),
+            playlist_suggestions: get("playlist_suggestions").is_none_or(|v| v == "1"),
             queue_w: shell::load_queue_w(get("queue_width")),
             queue_float: None,
             row_drag: None,
@@ -3127,6 +3133,7 @@ impl App {
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
         storage.set_string("home_videos", b(self.home_videos));
         storage.set_string("hide_explicit", b(self.hide_explicit));
+        storage.set_string("playlist_suggestions", b(self.playlist_suggestions));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
         storage.set_string("pinned_playlists", serde_json::to_string(&self.pinned).unwrap_or_default());

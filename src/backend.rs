@@ -280,6 +280,10 @@ fn lyrics_edit_now(edits: &Option<HashMap<String, u64>>, video_id: &str) -> Opti
     edits.as_ref().and_then(|e| e.get(video_id)).copied()
 }
 
+fn simpmusic_refresh_edit_current(started: Option<u64>, latest: Option<u64>, edit: u64) -> bool {
+    latest == Some(edit) || (edit == 0 && started.is_none() && latest.is_none())
+}
+
 /// What a link is looked up for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum LinkUse {
@@ -634,6 +638,8 @@ pub enum Resp {
     /// Every source's lyrics for a song (empty when nobody has them). `custom`: saved by the
     /// user. `edit`: the request's, older than the song's newest edit when it's out of date.
     Lyrics { video_id: String, lyrics: LyricsSet, custom: bool, edit: u64 },
+    /// A background refresh of saved lyrics; it does not complete another lyrics request.
+    LyricsRefresh { video_id: String, lyrics: LyricsSet, edit: u64 },
     /// Results of a manual lyrics search (`generation` matches the request).
     ManualLyricsSearch { video_id: String, generation: u64, results: Result<LyricsSet, String> },
     /// User-chosen or imported lyrics saved for `video_id` (`edit`: the request's).
@@ -2607,15 +2613,16 @@ impl Backend {
                         if simpmusic_missing
                             && let Some(edit) = edit
                             && fresh.sources.iter().any(|l| l.provider.is_simpmusic())
-                            && lyrics_edit_now(&lyrics_edits(), &update_id) == Some(edit)
                         {
-                            let _ = this.tx.send(Resp::Lyrics {
-                                video_id: update_id.clone(),
-                                lyrics: fresh.clone(),
-                                custom: false,
-                                edit,
-                            });
-                            this.wake();
+                            let latest = lyrics_edit_now(&lyrics_edits(), &update_id);
+                            if simpmusic_refresh_edit_current(started, latest, edit) {
+                                let _ = this.tx.send(Resp::LyricsRefresh {
+                                    video_id: update_id.clone(),
+                                    lyrics: fresh.clone(),
+                                    edit,
+                                });
+                                this.wake();
+                            }
                         }
                         let credits: Vec<_> = uncredited
                             .iter()
@@ -4165,6 +4172,15 @@ mod lyrics_edit_tests {
         // An older edit arriving late changes nothing.
         assert!(!newest_edit(&mut edits, "v", 1));
         assert_eq!(lyrics_edit_now(&edits, "v"), started);
+    }
+
+    #[test]
+    fn simpmusic_refresh_accepts_the_default_edit_but_rejects_a_stale_edit() {
+        assert!(simpmusic_refresh_edit_current(None, None, 0));
+        assert!(!simpmusic_refresh_edit_current(None, None, 1));
+        assert!(simpmusic_refresh_edit_current(Some(1), Some(1), 1));
+        assert!(!simpmusic_refresh_edit_current(None, Some(1), 0));
+        assert!(!simpmusic_refresh_edit_current(None, Some(2), 1));
     }
 }
 

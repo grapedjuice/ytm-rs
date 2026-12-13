@@ -16,6 +16,16 @@ use crate::remote::{Cmd, RepeatMode};
 use super::dialogs::DownloadConfirmation;
 use super::{Action, App, Dialog, HomeState, LibTab, Page, PlayingAs, Repeat, Sleep, SongCredits, dev_var};
 
+fn complete_lyrics_request(ask: &mut super::lyrics_ask::LyricsAsk, response: &Resp) {
+    if let Resp::Lyrics { video_id, .. } = response {
+        ask.got(video_id);
+    }
+}
+
+fn lyric_response_is_current(playing_id: Option<&str>, video_id: &str, edit_is_current: bool) -> bool {
+    playing_id == Some(video_id) && edit_is_current
+}
+
 impl App {
     pub(super) fn pump(&mut self, ctx: &egui::Context, now: f64) {
         let cover = self.media_cover.lock().unwrap().take();
@@ -238,6 +248,7 @@ impl App {
     }
 
     fn on_resp(&mut self, r: Resp, now: f64) {
+        complete_lyrics_request(&mut self.lyrics_ask, &r);
         match r {
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {
@@ -466,10 +477,9 @@ impl App {
                 });
             }
             Resp::Lyrics { video_id, lyrics, custom, edit } => {
-                self.lyrics_ask.got(&video_id);
                 // A look already on its way when custom lyrics were saved or reset comes
                 // back from before: it must not replace what the user picked or reset.
-                if self.playing_id() == Some(video_id.as_str()) && self.lyric_edits.current(&video_id, edit) {
+                if lyric_response_is_current(self.playing_id(), &video_id, self.lyric_edits.current(&video_id, edit)) {
                     let available = self.lyric_prefs.available(&lyrics);
                     let shown = self.lyric_prefs.choose(&video_id, &lyrics);
                     let missing: Vec<&str> = self.lyric_prefs.order.iter().filter(|(p, on)| *on && !available.contains(p)).map(|(p, _)| p.key()).collect();
@@ -483,6 +493,12 @@ impl App {
                     );
                     self.lyrics = Some((video_id, lyrics));
                     self.lyrics_custom = custom;
+                }
+            }
+            Resp::LyricsRefresh { video_id, lyrics, edit } => {
+                if lyric_response_is_current(self.playing_id(), &video_id, self.lyric_edits.current(&video_id, edit)) {
+                    self.lyrics = Some((video_id, lyrics));
+                    self.lyrics_custom = false;
                 }
             }
             Resp::ManualLyricsSearch { video_id, generation, results } => {
@@ -1477,6 +1493,7 @@ fn remote_jump(
 #[cfg(test)]
 mod tests {
     use super::super::queue::Entry;
+    use super::super::lyrics_ask::{Held, LyricsAsk};
     use super::*;
 
     fn queue(ids: &[&str]) -> Vec<Entry> {
@@ -1502,5 +1519,35 @@ mod tests {
         let q = queue(&["a", "b", "c"]);
         assert_eq!(remote_jump(&q, Some(0), 2, Some("c"), true), None);
         assert_eq!(remote_jump(&q, Some(0), 1, None, true), None);
+    }
+
+    #[test]
+    fn background_lyrics_refresh_does_not_complete_a_normal_request() {
+        let now = std::time::Instant::now();
+        let mut ask = LyricsAsk::default();
+        ask.asked_elsewhere("song", now);
+        let refresh = Resp::LyricsRefresh { video_id: "song".into(), lyrics: Default::default(), edit: 0 };
+        complete_lyrics_request(&mut ask, &refresh);
+        assert!(!ask.want(Track { id: "song".into(), ..Default::default() }, Held::Empty, now + Duration::from_secs(1)));
+    }
+
+    #[test]
+    fn overlapping_normal_lyrics_requests_each_complete_once() {
+        let now = std::time::Instant::now();
+        let mut ask = LyricsAsk::default();
+        ask.asked_elsewhere("song", now);
+        ask.asked_elsewhere("song", now + Duration::from_millis(1));
+        let response = || Resp::Lyrics { video_id: "song".into(), lyrics: Default::default(), custom: false, edit: 0 };
+        complete_lyrics_request(&mut ask, &response());
+        assert!(!ask.want(Track { id: "song".into(), ..Default::default() }, Held::Empty, now + Duration::from_secs(1)));
+        complete_lyrics_request(&mut ask, &response());
+        assert!(ask.want(Track { id: "song".into(), ..Default::default() }, Held::Empty, now + Duration::from_secs(2)));
+    }
+
+    #[test]
+    fn lyrics_response_keeps_song_and_edit_checks() {
+        assert!(lyric_response_is_current(Some("song"), "song", true));
+        assert!(!lyric_response_is_current(Some("other"), "song", true));
+        assert!(!lyric_response_is_current(Some("song"), "song", false));
     }
 }

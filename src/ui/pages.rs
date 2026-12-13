@@ -157,6 +157,8 @@ impl Rows {
             album_artists: false,
             replays: self.replays && self.current.is(&t.id),
             hidden: false,
+            artist_col: false,
+            serial: None,
         }
     }
 }
@@ -391,6 +393,9 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
                 album_artists: album.is_some_and(|c| by_album_artists(&t.artists, &c.artists)),
+                // Albums already have track numbers in the cover's place, so only the rest get one.
+                artist_col: true,
+                serial: album.is_none().then_some(i + 1),
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));

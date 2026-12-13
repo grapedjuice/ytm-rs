@@ -1900,6 +1900,10 @@ pub struct RowOpts {
     /// The song playing, in another list than the queue's: a click plays it again from this one, so on hover it shows play, not the bars.
     pub replays: bool,
     pub hidden: bool,
+    /// On a wide row, the artists in a column of their own instead of under the title.
+    pub artist_col: bool,
+    /// The row's place in its list, drawn before the cover.
+    pub serial: Option<usize>,
 }
 
 
@@ -2014,6 +2018,11 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         checkbox(ui, base.id.with("pick"), pos2(x + 10.0, cy), on, resp.hovered(), resp.is_pointer_button_down_on());
         x += 30.0;
     }
+    if let Some(n) = o.serial {
+        // Its place in the list, before the cover.
+        ui.painter().text(pos2(x + 18.0, cy), Align2::RIGHT_CENTER, n.to_string(), theme::regular(13.0), theme::with_alpha(theme::text_dim(), opacity));
+        x += 26.0;
+    }
     if let Some(n) = o.number {
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
         if bars {
@@ -2054,11 +2063,17 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let text_right = right - dur_w - rating_w;
     let avail = text_right - x;
     let wide = avail > 520.0;
-    let (title_w, plays_x, album_x) = match (wide, o.show_album, o.plays_col) {
-        (true, true, true) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
-        (true, true, false) => (avail * 0.55, None, Some(x + avail * 0.6)),
-        (true, false, true) => (avail * 0.78, Some(x + avail * 0.82), None),
-        _ => (avail, None, None),
+    // On a wide row, the artists get a column of their own, and the title makes room for it.
+    let artist_x = (o.artist_col && wide && !o.album_artists).then_some(x + avail * 0.35);
+    let (title_w, plays_x, album_x) = if artist_x.is_some() {
+        (avail * 0.32, o.plays_col.then_some(x + avail * 0.85), o.show_album.then_some(x + avail * 0.62))
+    } else {
+        match (wide, o.show_album, o.plays_col) {
+            (true, true, true) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
+            (true, true, false) => (avail * 0.55, None, Some(x + avail * 0.6)),
+            (true, false, true) => (avail * 0.78, Some(x + avail * 0.82), None),
+            _ => (avail, None, None),
+        }
     };
     let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // On light pages the accent is deepened against the page, not the playing row's darker
@@ -2070,7 +2085,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     } else {
         theme::text()
     };
-    let artists = if o.album_artists { String::new() } else { t.artist_line() };
+    let artists = if o.album_artists || artist_x.is_some() { String::new() } else { t.artist_line() };
     let sub = match (&plays, plays_x) {
         (Some(p), None) if artists.is_empty() => Some(p.clone()),
         (Some(p), None) => Some(format!("{artists} \u{2022} {p}")),
@@ -2095,6 +2110,11 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
         artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+    }
+    if let Some(ax) = artist_x {
+        // Its own column: the names still link, and it stops before the next column.
+        let room = album_x.or(plays_x).unwrap_or(text_right) - ax - 12.0;
+        artist_text(ui, pos2(ax, cy - 8.0), &t.artist_line(), &t.artists, video_id, theme::regular(13.0), dim, room, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);

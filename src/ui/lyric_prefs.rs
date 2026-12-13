@@ -38,17 +38,22 @@ impl Prefs {
     pub fn load(get: &dyn Fn(&str) -> Option<String>) -> Self {
         // Stored like the extension's `preferredProviderList`: keys in order, "d_" = off;
         // sources it doesn't list are merged in next to their default neighbours.
-        let mut order: Vec<(Provider, bool)> = get("lyric_providers")
-            .unwrap_or_default()
-            .split(',')
-            .filter_map(|k| {
-                let (k, on) = match k.strip_prefix("d_") {
-                    Some(k) => (k, false),
-                    None => (k, true),
-                };
-                Provider::from_key(k).map(|p| (p, on))
-            })
-            .collect();
+        let mut order = Vec::new();
+        for key in get("lyric_providers").unwrap_or_default().split(',') {
+            let (key, on) = match key.strip_prefix("d_") {
+                Some(key) => (key, false),
+                None => (key, true),
+            };
+            if key == "simpmusic" {
+                order.extend([
+                    Provider::SimpMusicRichSynced,
+                    Provider::SimpMusicSynced,
+                    Provider::SimpMusicPlain,
+                ].map(|provider| (provider, on)));
+            } else if let Some(provider) = Provider::from_key(key) {
+                order.push((provider, on));
+            }
+        }
         for (di, p) in Provider::ALL.iter().enumerate() {
             if order.iter().any(|(q, _)| q == p) {
                 continue;
@@ -63,7 +68,7 @@ impl Prefs {
                     .or_else(|| Provider::ALL[di + 1..].iter().find_map(|next| order.iter().position(|(q, _)| q == next)))
                     .unwrap_or(order.len())
             };
-            order.insert(at, (*p, !p.is_netease() && *p != Provider::SimpMusic));
+            order.insert(at, (*p, !p.is_netease() && !p.is_simpmusic()));
         }
         let num = |k: &str| get(k).and_then(|v| v.parse::<f32>().ok()).unwrap_or(0.0);
         Self {
@@ -136,7 +141,7 @@ impl Prefs {
     /// this setup's playback (Bluetooth delay and the like), not the lyrics themselves.
     pub fn share(&self) {
         crate::lyrics::set_netease_enabled(self.order.iter().any(|(p, on)| p.is_netease() && *on));
-        crate::lyrics::set_simpmusic_enabled(self.order.iter().any(|(p, on)| *p == Provider::SimpMusic && *on));
+        crate::lyrics::set_simpmusic_enabled(self.order.iter().any(|(p, on)| p.is_simpmusic() && *on));
         crate::downloads::set_lyric_choice(self.order.clone(), self.pins.clone(), self.song_offsets.clone());
     }
 
@@ -208,6 +213,7 @@ impl Clock {
 /// lyrics its download saved.
 fn saved_offset_key(k: String) -> String {
     match k.rsplit_once('|') {
+        Some((song, "simpmusic")) => format!("{song}|{}", Provider::SimpMusicRichSynced.key()),
         Some((song, source)) if Provider::saved_key(source) => format!("{song}|{}", Provider::MusixmatchSaved.key()),
         _ => k,
     }
@@ -266,6 +272,7 @@ mod tests {
         let get = |k: &str| match k {
             "lyric_providers" => Some("musixmatch-richsync,lrclib-synced,d_musixmatch-synced,d_bLyrics-richsynced".to_owned()),
             "lyric_pins" => Some(r#"{"a":"musixmatch-synced","b":"lrclib-synced"}"#.to_owned()),
+            "lyric_song_offsets" => Some(r#"{"v|simpmusic":1.5}"#.to_owned()),
             _ => None,
         };
         let p = Prefs::load(&get);
@@ -273,6 +280,7 @@ mod tests {
         assert_eq!(p.order[0], (Provider::LrclibSynced, true));
         assert!(p.order.contains(&(Provider::BLyricsRich, false)));
         assert_eq!(p.pins, HashMap::from([("a".to_owned(), Provider::MusixmatchSaved), ("b".to_owned(), Provider::LrclibSynced)]));
+        assert_eq!(p.song_offset("v", Provider::SimpMusicRichSynced), 1.5);
     }
 
     #[test]
@@ -281,7 +289,7 @@ mod tests {
         for p in [Prefs::load(&|_| None), Prefs::load(&saved)] {
             assert!(p.order.iter().filter(|(x, _)| x.is_netease()).count() == 3);
             assert!(p.order.iter().all(|(provider, enabled)| {
-                if provider.is_netease() || *provider == Provider::SimpMusic {
+                if provider.is_netease() || provider.is_simpmusic() {
                     !*enabled
                 } else {
                     *enabled
@@ -291,11 +299,56 @@ mod tests {
     }
 
     #[test]
-    fn simpmusic_starts_off_and_can_be_enabled_from_saved_order() {
+    fn simpmusic_variants_start_off_and_legacy_order_migrates() {
         let default = Prefs::load(&|_| None);
-        assert!(default.order.contains(&(Provider::SimpMusic, false)));
-        let saved = |k: &str| (k == "lyric_providers").then(|| "simpmusic,lrclib-synced".to_owned());
-        assert!(Prefs::load(&saved).order.contains(&(Provider::SimpMusic, true)));
+        for provider in [
+            Provider::SimpMusicRichSynced,
+            Provider::SimpMusicSynced,
+            Provider::SimpMusicPlain,
+        ] {
+            assert!(default.order.contains(&(provider, false)));
+        }
+        let saved = |k: &str| match k {
+            "lyric_providers" => Some("unknown-provider,lrclib-synced,simpmusic,d_bLyrics-richsynced".to_owned()),
+            "lyric_pins" => Some(r#"{"v":"simpmusic"}"#.to_owned()),
+            _ => None,
+        };
+        let migrated = Prefs::load(&saved);
+        assert_eq!(migrated.order.len(), Provider::ALL.len());
+        let simpmusic = [
+            Provider::SimpMusicRichSynced,
+            Provider::SimpMusicSynced,
+            Provider::SimpMusicPlain,
+        ];
+        let positions: Vec<_> = simpmusic.iter().map(|provider| {
+            migrated.order.iter().position(|(stored, _)| stored == provider).unwrap()
+        }).collect();
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(simpmusic.iter().all(|provider| migrated.order[positions[0]..=positions[2]].contains(&(*provider, true))));
+        assert!(!migrated.order.iter().find(|(provider, _)| *provider == Provider::BLyricsRich).unwrap().1);
+        assert_eq!(migrated.pins.get("v"), Some(&Provider::SimpMusicRichSynced));
+        assert_eq!(Provider::from_pin_key("simpmusic"), Some(Provider::SimpMusicRichSynced));
+
+        let disabled = |k: &str| (k == "lyric_providers").then(|| "d_simpmusic,lrclib-synced".to_owned());
+        let disabled = Prefs::load(&disabled);
+        assert!(simpmusic.iter().all(|provider| !disabled.order.iter().find(|(stored, _)| stored == provider).unwrap().1));
+    }
+
+    #[test]
+    fn each_simpmusic_setting_controls_the_shared_fetch() {
+        for enabled in [
+            Provider::SimpMusicRichSynced,
+            Provider::SimpMusicSynced,
+            Provider::SimpMusicPlain,
+        ] {
+            let mut prefs = Prefs::load(&|_| None);
+            prefs.order.iter_mut().find(|(provider, _)| *provider == enabled).unwrap().1 = true;
+            prefs.share();
+            assert!(crate::lyrics::simpmusic_enabled());
+            prefs.order.iter_mut().find(|(provider, _)| *provider == enabled).unwrap().1 = false;
+            prefs.share();
+            assert!(!crate::lyrics::simpmusic_enabled());
+        }
     }
 
     #[test]

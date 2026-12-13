@@ -2408,7 +2408,6 @@ pub(super) fn sync_color(k: SyncKind) -> Color32 {
         SyncKind::Syllable => Color32::from_rgb(196, 160, 255),
         SyncKind::Word => Color32::from_rgb(130, 200, 255),
         SyncKind::Line => Color32::from_rgb(255, 205, 110),
-        SyncKind::Mixed => Color32::from_rgb(255, 205, 110),
         SyncKind::Unsynced => Color32::from_rgb(170, 170, 170),
     }
 }
@@ -2418,7 +2417,6 @@ pub(super) fn sync_label(k: SyncKind) -> &'static str {
         SyncKind::Syllable => crate::tr!("player-sync-syllable"),
         SyncKind::Word => crate::tr!("player-sync-word"),
         SyncKind::Line => crate::tr!("player-sync-line"),
-        SyncKind::Mixed => crate::tr!("player-sync-mixed"),
         SyncKind::Unsynced => crate::tr!("player-sync-none"),
     }
 }

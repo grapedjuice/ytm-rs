@@ -284,6 +284,10 @@ fn simpmusic_refresh_edit_current(started: Option<u64>, latest: Option<u64>, edi
     latest == Some(edit) || (edit == 0 && started.is_none() && latest.is_none())
 }
 
+fn simpmusic_source(source: &str) -> bool {
+    lyrics::Provider::from_pin_key(source).is_some_and(lyrics::Provider::is_simpmusic)
+}
+
 /// What a link is looked up for.
 #[derive(Clone, Copy, PartialEq)]
 pub enum LinkUse {
@@ -1898,7 +1902,7 @@ impl Backend {
                 Req::LyricsExtras { video_id, source, lines, starts, lang, target, generation } => {
                     let key = format!("{video_id}_{source}");
                     let fallback = self.translate.extras(&key, &lines, lang.as_deref(), &target).await;
-                    let simpmusic = if source == "simpmusic" {
+                    let simpmusic = if simpmusic_source(&source) {
                         self.translate.simpmusic(&video_id, &target, &lines, &starts).await
                     } else {
                         None
@@ -4181,6 +4185,14 @@ mod lyrics_edit_tests {
         assert!(simpmusic_refresh_edit_current(Some(1), Some(1), 1));
         assert!(!simpmusic_refresh_edit_current(None, Some(1), 0));
         assert!(!simpmusic_refresh_edit_current(None, Some(2), 1));
+    }
+
+    #[test]
+    fn lyrics_extras_recognizes_every_simpmusic_provider_key() {
+        for source in ["simpmusic-richsynced", "simpmusic-synced", "simpmusic-plain", "simpmusic"] {
+            assert!(simpmusic_source(source));
+        }
+        assert!(!simpmusic_source("lrclib-synced"));
     }
 }
 

@@ -31,6 +31,10 @@ struct Entry {
     video_id: String,
     netease: bool,
     simpmusic: bool,
+    /// Old entries made while SimpMusic was enabled may have cached a partial answer.
+    /// Missing in legacy entries, so those remain readable when the provider is off.
+    #[serde(default)]
+    simpmusic_checked: bool,
     /// No sources: Better Lyrics answered and nobody had lyrics.
     set: LyricsSet,
 }
@@ -134,7 +138,16 @@ impl DiskCache {
         let path = self.file(video_id, netease, simpmusic)?;
         let bytes = std::fs::read(&path).ok()?;
         let entry = match decode::<Entry>(&bytes) {
-            Some(e) if e.version == VERSION && e.video_id == video_id && e.netease == netease && e.simpmusic == simpmusic => e,
+            Some(e)
+                if e.version == VERSION
+                    && e.video_id == video_id
+                    && e.netease == netease
+                    && e.simpmusic == simpmusic
+                    && (!simpmusic || e.simpmusic_checked)
+                    && !e.set.incomplete =>
+            {
+                e
+            }
             // A file of another version or that doesn't read is no use to anyone.
             _ => {
                 log::debug!("lyrics cache: {video_id} unreadable or old, dropped");
@@ -157,8 +170,20 @@ impl DiskCache {
 
     /// Keep `set` (empty for "no lyrics"). Blocking IO: call from `spawn_blocking`.
     pub fn store(&self, video_id: &str, netease: bool, simpmusic: bool, set: &LyricsSet, now: u64) {
+        if set.incomplete {
+            log::debug!("lyrics cache: not keeping incomplete answer for {video_id}");
+            return;
+        }
         let Some(path) = self.file(video_id, netease, simpmusic) else { return };
-        let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, simpmusic, set: set.clone() };
+        let entry = Entry {
+            version: VERSION,
+            saved: now,
+            video_id: video_id.to_owned(),
+            netease,
+            simpmusic,
+            simpmusic_checked: simpmusic,
+            set: set.clone(),
+        };
         let Some(bytes) = encode(&entry) else { return };
         let result = std::fs::create_dir_all(&self.dir).and_then(|_| {
             // Written whole beside it and moved in, so a crash leaves no half an entry.
@@ -285,7 +310,7 @@ mod tests {
     fn cached_simpmusic_formats_keep_distinct_sources() {
         let c = cache("simpmusic-formats");
         let sources = [
-            (Provider::SimpMusic, Sync::Word),
+            (Provider::SimpMusicRichSynced, Sync::Word),
             (Provider::SimpMusicSynced, Sync::Line),
             (Provider::SimpMusicPlain, Sync::None),
         ]
@@ -305,7 +330,7 @@ mod tests {
         assert_eq!(
             got.sources.iter().map(|lyrics| lyrics.provider).collect::<Vec<_>>(),
             [
-                Provider::SimpMusic,
+                Provider::SimpMusicRichSynced,
                 Provider::SimpMusicSynced,
                 Provider::SimpMusicPlain,
             ]
@@ -362,7 +387,7 @@ mod tests {
     fn another_version_is_a_miss() {
         let c = cache("version");
         std::fs::create_dir_all(&c.dir).unwrap();
-        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, simpmusic: false, set: set("x") };
+        let old = Entry { version: VERSION + 1, saved: 0, video_id: "v".to_owned(), netease: false, simpmusic: false, simpmusic_checked: false, set: set("x") };
         std::fs::write(c.file("v", false, false).unwrap(), encode(&old).unwrap()).unwrap();
         assert!(c.load("v", false, false, 1).is_none());
         let _ = std::fs::remove_dir_all(&c.dir);
@@ -375,6 +400,50 @@ mod tests {
         assert!(!cacheable(false, Some(200)));
         assert!(!cacheable(true, None));
         assert!(!cacheable(true, Some(0)));
+    }
+
+    #[test]
+    fn incomplete_answers_are_never_written_to_disk() {
+        let c = cache("incomplete");
+        let partial = LyricsSet { incomplete: true, ..set("other source") };
+        c.store("song", false, true, &partial, 10);
+        assert!(c.load("song", false, true, 20).is_none());
+        assert!(!c.file("song", false, true).unwrap().exists());
+        let _ = std::fs::remove_dir_all(&c.dir);
+    }
+
+    #[test]
+    fn legacy_cache_entries_remain_readable_without_simpmusic_but_are_refetched_when_enabled() {
+        let c = cache("legacy-simpmusic");
+        std::fs::create_dir_all(&c.dir).unwrap();
+        let old_disabled = Entry {
+            version: VERSION,
+            saved: 10,
+            video_id: "off".to_owned(),
+            netease: false,
+            simpmusic: false,
+            simpmusic_checked: false,
+            set: set("legacy complete"),
+        };
+        let old_enabled = Entry {
+            version: VERSION,
+            saved: 10,
+            video_id: "on".to_owned(),
+            netease: false,
+            simpmusic: true,
+            simpmusic_checked: false,
+            set: set("possibly incomplete"),
+        };
+        let legacy_bytes = |entry: &Entry| {
+            let mut value = serde_json::to_value(entry).unwrap();
+            value.as_object_mut().unwrap().remove("simpmusic_checked");
+            encode(&value).unwrap()
+        };
+        std::fs::write(c.file("off", false, false).unwrap(), legacy_bytes(&old_disabled)).unwrap();
+        std::fs::write(c.file("on", false, true).unwrap(), legacy_bytes(&old_enabled)).unwrap();
+        assert_eq!(text(&c.load("off", false, false, 20).unwrap()), "legacy complete");
+        assert!(c.load("on", false, true, 20).is_none());
+        let _ = std::fs::remove_dir_all(&c.dir);
     }
 
     #[test]

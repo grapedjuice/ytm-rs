@@ -75,7 +75,8 @@ pub enum Provider {
     LrclibPlain,
     NeteasePlain,
     YoutubePlain,
-    SimpMusic,
+    #[serde(alias = "SimpMusic")]
+    SimpMusicRichSynced,
     SimpMusicSynced,
     SimpMusicPlain,
     /// Musixmatch lyrics a downloaded song kept from when it was a source. Never asked
@@ -88,19 +89,17 @@ pub enum Provider {
     LocalPlain,
 }
 
-/// How finely a provider's lyrics are timed; `Mixed` means that provider can return
-/// different timing formats, not that any one result has mixed timing.
+/// How finely a provider's lyrics are timed.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum SyncKind {
     Syllable,
     Word,
     Line,
     Unsynced,
-    Mixed,
 }
 
 impl Provider {
-    pub const ALL: [Provider; 18] = [
+    pub const ALL: [Provider; 20] = [
         Provider::BLyricsRich,
         Provider::UnisonRich,
         Provider::BinimumRich,
@@ -113,7 +112,9 @@ impl Provider {
         Provider::LrclibSynced,
         Provider::LegatoSynced,
         Provider::NeteaseSynced,
-        Provider::SimpMusic,
+        Provider::SimpMusicRichSynced,
+        Provider::SimpMusicSynced,
+        Provider::SimpMusicPlain,
         Provider::OriginalRetimed,
         Provider::UnisonPlain,
         Provider::LrclibPlain,
@@ -136,7 +137,7 @@ impl Provider {
             Provider::LrclibSynced => "lrclib-synced",
             Provider::LegatoSynced => "legato-synced",
             Provider::NeteaseSynced => "netease-synced",
-            Provider::SimpMusic => "simpmusic",
+            Provider::SimpMusicRichSynced => "simpmusic-richsynced",
             Provider::SimpMusicSynced => "simpmusic-synced",
             Provider::SimpMusicPlain => "simpmusic-plain",
             Provider::OriginalRetimed => "original-retimed",
@@ -158,6 +159,7 @@ impl Provider {
     /// song was pinned to or timed for, under its key now or either it had as a source.
     pub fn from_pin_key(key: &str) -> Option<Self> {
         Self::from_key(key).or_else(|| match key {
+            "simpmusic" => Some(Provider::SimpMusicRichSynced),
             "local-synced" => Some(Provider::LocalSynced),
             "local-plain" => Some(Provider::LocalPlain),
             "simpmusic-synced" => Some(Provider::SimpMusicSynced),
@@ -182,8 +184,7 @@ impl Provider {
             Provider::LrclibSynced | Provider::LrclibPlain => "LRCLib",
             Provider::LegatoSynced => "KuGou (Legato)",
             Provider::NeteaseWord | Provider::NeteaseSynced | Provider::NeteasePlain => "NetEase Cloud Music",
-            Provider::SimpMusic => "SimpMusic",
-            Provider::SimpMusicSynced | Provider::SimpMusicPlain => "SimpMusic",
+            Provider::SimpMusicRichSynced | Provider::SimpMusicSynced | Provider::SimpMusicPlain => "SimpMusic",
             Provider::OriginalRetimed => crate::tr!("player-lyrics-original-retimed"),
             Provider::YoutubePlain => "YouTube Music",
             Provider::MusixmatchSaved => "Musixmatch",
@@ -201,14 +202,14 @@ impl Provider {
     }
 
     pub fn is_simpmusic(self) -> bool {
-        matches!(self, Provider::SimpMusic | Provider::SimpMusicSynced | Provider::SimpMusicPlain)
+        matches!(self, Provider::SimpMusicRichSynced | Provider::SimpMusicSynced | Provider::SimpMusicPlain)
     }
 
     pub fn sync(self) -> SyncKind {
         match self {
             Provider::BLyricsRich | Provider::UnisonRich | Provider::BinimumRich => SyncKind::Syllable,
             Provider::UnisonWord | Provider::PortatoRich | Provider::NeteaseWord => SyncKind::Word,
-            Provider::SimpMusic => SyncKind::Mixed,
+            Provider::SimpMusicRichSynced => SyncKind::Word,
             Provider::SimpMusicSynced => SyncKind::Line,
             Provider::SimpMusicPlain => SyncKind::Unsynced,
             Provider::BLyricsSynced
@@ -229,12 +230,7 @@ impl Provider {
     }
 
     fn priority(self) -> usize {
-        let provider = if self.is_simpmusic() {
-            Provider::SimpMusic
-        } else {
-            self
-        };
-        Provider::ALL.iter().position(|p| *p == provider).unwrap_or(usize::MAX)
+        Provider::ALL.iter().position(|p| *p == self).unwrap_or(usize::MAX)
     }
 }
 
@@ -337,7 +333,6 @@ impl Lyrics {
                 SyncKind::Line => "line",
                 SyncKind::Unsynced => "plain",
                 SyncKind::Syllable => "syllable",
-                SyncKind::Mixed => "mixed",
             };
             format!("SimpMusic ({kind})")
         } else {
@@ -416,13 +411,7 @@ pub fn available(order: &[(Provider, bool)], set: &LyricsSet) -> Vec<Provider> {
         if !on {
             continue;
         }
-        if *provider == Provider::SimpMusic {
-            available.extend(
-                [Provider::SimpMusic, Provider::SimpMusicSynced, Provider::SimpMusicPlain]
-                    .into_iter()
-                    .filter(|p| set.get(*p).is_some_and(usable)),
-            );
-        } else if set.get(*provider).is_some_and(usable) {
+        if set.get(*provider).is_some_and(usable) {
             available.push(*provider);
         }
     }
@@ -3250,7 +3239,10 @@ Two");
     }
 
     #[test]
-    fn simpmusic_formats_remain_separately_selectable_under_one_provider_order() {
+    fn simpmusic_formats_have_independent_order_categories_and_pins() {
+        let rich_provider = Provider::SimpMusicRichSynced;
+        let synced_provider = Provider::SimpMusicSynced;
+        let plain_provider = Provider::SimpMusicPlain;
         let line = |provider, sync, start| Lyrics {
             lines: vec![Line { start, dur: 1000, text: "lyrics".into(), ..Default::default() }],
             sync,
@@ -3261,35 +3253,41 @@ Two");
         };
         let set = LyricsSet {
             sources: vec![
-                line(Provider::SimpMusic, Sync::Word, 1000),
-                line(Provider::SimpMusicSynced, Sync::Line, 1000),
-                line(Provider::SimpMusicPlain, Sync::None, 0),
+                line(rich_provider, Sync::Word, 1000),
+                line(synced_provider, Sync::Line, 1000),
+                line(plain_provider, Sync::None, 0),
                 line(Provider::LrclibSynced, Sync::Line, 1000),
             ],
             incomplete: false,
         };
-        let order = [(Provider::SimpMusic, true), (Provider::LrclibSynced, true)];
-        assert_eq!(
-            available(&order, &set),
-            [
-                Provider::SimpMusic,
-                Provider::SimpMusicSynced,
-                Provider::SimpMusicPlain,
-                Provider::LrclibSynced,
-            ]
-        );
-        assert_eq!(choose(&order, &HashMap::new(), "v", &set), Some(Provider::SimpMusic));
-        let pins = HashMap::from([("v".to_owned(), Provider::SimpMusicPlain)]);
-        assert_eq!(choose(&order, &pins, "v", &set), Some(Provider::SimpMusicPlain));
+        let order = [
+            (synced_provider, true),
+            (Provider::LrclibSynced, true),
+            (rich_provider, true),
+            (plain_provider, false),
+        ];
+        assert_eq!(available(&order, &set), [synced_provider, Provider::LrclibSynced, rich_provider]);
+        assert_eq!(choose(&order, &HashMap::new(), "v", &set), Some(synced_provider));
+        let pins = HashMap::from([("v".to_owned(), rich_provider)]);
+        assert_eq!(choose(&order, &pins, "v", &set), Some(rich_provider));
+        assert_eq!(Provider::from_pin_key("simpmusic"), Some(rich_provider));
         assert_eq!(Provider::from_pin_key("simpmusic-synced"), Some(Provider::SimpMusicSynced));
         assert_eq!(Provider::from_pin_key("simpmusic-plain"), Some(Provider::SimpMusicPlain));
-        assert_eq!(Provider::SimpMusic.sync(), SyncKind::Mixed);
-        assert_eq!(available(&[(Provider::SimpMusic, false)], &set), []);
+        assert_eq!(Provider::from_key("simpmusic"), None);
+        assert_eq!(rich_provider.sync(), SyncKind::Word);
+        assert_eq!(synced_provider.sync(), SyncKind::Line);
+        assert_eq!(plain_provider.sync(), SyncKind::Unsynced);
+        let positions = [rich_provider, synced_provider, plain_provider].map(|provider| provider.priority());
+        assert_ne!(positions[0], positions[1]);
+        assert_ne!(positions[1], positions[2]);
+        assert!(available(&[(rich_provider, false), (synced_provider, false), (plain_provider, false)], &set).is_empty());
+        assert_eq!(Provider::SimpMusicRichSynced.name(), "SimpMusic");
+        assert_eq!(serde_json::from_str::<Provider>(r#""SimpMusic""#).unwrap(), rich_provider);
     }
 
     #[test]
     fn deduplication_keeps_each_simpmusic_format() {
-        let mut sources = [Provider::SimpMusic, Provider::SimpMusicSynced, Provider::SimpMusicPlain]
+        let mut sources = [Provider::SimpMusicRichSynced, Provider::SimpMusicSynced, Provider::SimpMusicPlain]
             .into_iter()
             .map(|provider| Lyrics {
                 lines: vec![Line { text: provider.key().into(), ..Default::default() }],
@@ -3302,7 +3300,7 @@ Two");
             .collect::<Vec<_>>();
         dedup_sources(&mut sources);
         assert_eq!(sources.iter().map(|lyrics| lyrics.provider).collect::<Vec<_>>(), [
-            Provider::SimpMusic,
+            Provider::SimpMusicRichSynced,
             Provider::SimpMusicSynced,
             Provider::SimpMusicPlain,
         ]);

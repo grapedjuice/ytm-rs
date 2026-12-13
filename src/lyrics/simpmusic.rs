@@ -50,17 +50,10 @@ pub(super) fn unavailable_status(error: &anyhow::Error) -> Option<StatusCode> {
         .map(|failure| failure.0)
 }
 
-/// 403/429 do not make other providers' answers incomplete. Backoff, malformed JSON,
-/// network failures, and server errors can invalidate a cache entry.
-pub(super) fn invalidates_cache(error: &anyhow::Error) -> bool {
-    if error.downcast_ref::<BackoffActive>().is_some() {
-        return false;
-    }
-    match unavailable_status(error) {
-        Some(StatusCode::FORBIDDEN | StatusCode::TOO_MANY_REQUESTS) => false,
-        Some(_) => true,
-        None => true,
-    }
+/// Any failed request leaves the provider's result unknown, so a partial set cannot be
+/// cached as a complete answer.
+pub(super) fn invalidates_cache(_error: &anyhow::Error) -> bool {
+    true
 }
 
 fn retry_until(status: StatusCode, now: Instant) -> Option<Instant> {
@@ -277,7 +270,7 @@ fn map(record: &Response, query_duration: Option<u32>) -> Vec<Lyrics> {
         let lyrics = Lyrics {
             lines,
             sync,
-            provider: Provider::SimpMusic,
+            provider: Provider::SimpMusicRichSynced,
             language: None,
             songwriters: vec![],
             unison: None,
@@ -531,7 +524,7 @@ mod tests {
         assert_eq!(
             mapped.iter().map(|lyrics| lyrics.provider).collect::<Vec<_>>(),
             [
-                Provider::SimpMusic,
+                Provider::SimpMusicRichSynced,
                 Provider::SimpMusicSynced,
                 Provider::SimpMusicPlain,
             ]
@@ -686,9 +679,8 @@ mod tests {
         assert!(retry_until(StatusCode::FORBIDDEN, now).is_some());
         assert!(retry_until(StatusCode::TOO_MANY_REQUESTS, now).is_some());
         assert!(retry_until(StatusCode::NOT_FOUND, now).is_none());
-        assert!(!invalidates_cache(&anyhow::Error::new(StatusFailure(
-            StatusCode::FORBIDDEN
-        ))));
+        assert!(invalidates_cache(&anyhow::Error::new(StatusFailure(StatusCode::FORBIDDEN))));
+        assert!(invalidates_cache(&anyhow::Error::new(BackoffActive)));
     }
 
     #[tokio::test]
@@ -720,5 +712,112 @@ mod tests {
         let requests = server.await.unwrap();
         assert_eq!(requests.len(), 1);
         assert!(requests[0].contains("get /v1/video "));
+    }
+
+    #[tokio::test]
+    async fn forbidden_response_backs_off_then_retries_and_returns_lyrics() {
+        let body = r#"{"data":{"plainLyric":"lyrics after retry"}}"#;
+        let (base, server) = mock_api(vec![(403, ""), (200, body)]).await;
+        let http = Client::new();
+        let unavailable = Mutex::new(None);
+        let started = Instant::now();
+
+        let first = fetch_backoff_at(
+            &http,
+            &query(),
+            &base,
+            &unavailable,
+            started,
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert_eq!(unavailable_status(&first), Some(StatusCode::FORBIDDEN));
+        assert!(invalidates_cache(&first));
+
+        let during_backoff = fetch_backoff_at(
+            &http,
+            &query(),
+            &base,
+            &unavailable,
+            started + Duration::from_secs(1),
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        assert!(during_backoff.downcast_ref::<BackoffActive>().is_some());
+        assert!(invalidates_cache(&during_backoff));
+
+        let retried = fetch_backoff_at(
+            &http,
+            &query(),
+            &base,
+            &unavailable,
+            started + UNAVAILABLE_RETRY,
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        assert_eq!(retried[0].provider, Provider::SimpMusicPlain);
+        assert_eq!(retried[0].lines[0].text, "lyrics after retry");
+        let requests = server.await.unwrap();
+        assert_eq!(requests.len(), 2);
+        assert!(requests.iter().all(|request| request.contains("user-agent: ytm-rs/")));
+    }
+
+    #[tokio::test]
+    async fn forbidden_result_is_not_cached_and_same_song_fetches_simp_music_again() {
+        use super::super::{Client as LyricsClient, LyricsSet};
+
+        let body = r#"{"data":{"plainLyric":"new SimpMusic lyrics"}}"#;
+        let (base, server) = mock_api(vec![(403, ""), (200, body)]).await;
+        let dir = std::env::temp_dir().join(format!("ytm-rs-simpmusic-retry-{}", std::process::id()));
+        let client = LyricsClient::new(Client::new(), &dir);
+        let unavailable = Mutex::new(None);
+        let started = Instant::now();
+
+        let error = fetch_backoff_at(
+            &client.http,
+            &query(),
+            &base,
+            &unavailable,
+            started,
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap_err();
+        let mut all_ok = true;
+        all_ok &= !invalidates_cache(&error);
+        let partial = LyricsSet {
+            sources: vec![Lyrics::new(Provider::YoutubePlain, parse_plain("other lyrics"), None, vec![]).unwrap()],
+            incomplete: !all_ok,
+        };
+        client.disk.store("video", false, true, &partial, 10);
+        client.remember("video", false, true, &partial);
+        assert!(client.disk.load("video", false, true, 20).is_none());
+        assert!(client.recent.lock().unwrap().is_empty());
+
+        let fresh = fetch_backoff_at(
+            &client.http,
+            &query(),
+            &base,
+            &unavailable,
+            started + UNAVAILABLE_RETRY,
+            Duration::from_secs(1),
+            Duration::from_secs(2),
+        )
+        .await
+        .unwrap();
+        let complete = LyricsSet { sources: fresh, incomplete: false };
+        client.disk.store("video", false, true, &complete, 20);
+        client.remember("video", false, true, &complete);
+        assert_eq!(client.disk.load("video", false, true, 30).unwrap().sources[0].lines[0].text, "new SimpMusic lyrics");
+        assert!(client.recent.lock().unwrap().iter().any(|(id, _, _, _)| id == "video"));
+        assert_eq!(server.await.unwrap().len(), 2);
+        let _ = std::fs::remove_dir_all(dir);
     }
 }

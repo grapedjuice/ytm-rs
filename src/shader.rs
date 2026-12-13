@@ -900,10 +900,10 @@ fn blur_reach(n: usize, offset: f32) -> i32 {
 
 /// The screen region to copy and blur, as left, bottom, right, top pixels: `show` (what
 /// must come out right) with `pad` around it, on the `snap` grid so every level lines up.
-/// Where an end lands on the screen's edge off the grid, the last texel of each level
-/// covers fewer pixels, and how much fewer hangs on where the other end is; so on that
-/// axis it takes the crop `full` (the whole panel) would, and the pixels sample the same
-/// as uncut.
+/// Where the crop `full` (the whole panel) would take ends on the screen's edge off the
+/// grid, the last texel of each level covers fewer pixels, and how much fewer hangs on
+/// where the other end is; so on that axis it takes that crop, even when the clip hides
+/// the edge, and the pixels sample the same as uncut.
 fn crop_px(show: [i32; 4], full: [i32; 4], pad: i32, snap: i32, [sw, sh]: [i32; 2]) -> Option<[i32; 4]> {
     let axis = |lo: i32, hi: i32, len: i32| {
         let a = ((lo - pad).max(0) / snap) * snap;
@@ -911,8 +911,8 @@ fn crop_px(show: [i32; 4], full: [i32; 4], pad: i32, snap: i32, [sw, sh]: [i32; 
         (a, b)
     };
     let pick = |lo: i32, hi: i32, flo: i32, fhi: i32, len: i32| {
-        let (a, b) = axis(lo, hi, len);
-        if b == len && len % snap != 0 { axis(flo, fhi, len) } else { (a, b) }
+        let whole = axis(flo, fhi, len);
+        if whole.1 == len && len % snap != 0 { whole } else { axis(lo, hi, len) }
     };
     let (x0, x1) = pick(show[0], show[2], full[0], full[2], sw);
     let (y0, y1) = pick(show[1], show[3], full[1], full[3], sh);
@@ -1065,6 +1065,10 @@ mod tests {
         // An even, aligned edge keeps the cut crop.
         let even = crop_px(show, full, pad, snap, [1024, 800]).unwrap();
         assert_eq!([even[0], even[2]], [800, 1024]);
+        // The clip hides the odd edge, but the whole panel's crop still ends there: keep it.
+        let hidden = crop_px([650, 100, 750, 300], full, pad, snap, [1007, 800]).unwrap();
+        assert_eq!([hidden[0], hidden[2]], [uncut[0], uncut[2]]);
+        assert_eq!([hidden[1], hidden[3]], [48, 352]);
     }
 
     #[test]

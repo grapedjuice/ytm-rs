@@ -183,6 +183,24 @@ pub fn background_clock(app: &mut App, now: f64) {
     }
 }
 
+/// Whether the pages and player bar move on their own while a song plays, beyond its
+/// progress line and time: a drifting or music-swelling background, or the bar's
+/// spinning record or thumbnail. Without, browsing needs far fewer frames.
+pub fn browse_moves(app: &App) -> bool {
+    use crate::preset::BgMode;
+    let look = app.look();
+    if look.chrome.disc_secs.is_some() || look.chrome.thumb_disc_secs.is_some() {
+        return true;
+    }
+    if app.flat_bg || app.bg.is_none() || crate::backdrop::shows() || !matches!(page_mode(look), BgMode::Kawarp | BgMode::CoverFullbleed) {
+        return false;
+    }
+    // As `background_clock` and `background` move it.
+    let b = &look.background;
+    let drifts = app.anim_bg && matches!(b.mode, BgMode::Kawarp | BgMode::CoverFullbleed) && b.speed > 0.0 && app.bg_speed > 0.0;
+    drifts || (app.reactive_bg && b.reactive > 0.0)
+}
+
 /// The background's flat colour, under its art and gradients.
 pub fn base_color(app: &App) -> Color32 {
     // The listener's colour, else a theme file's background, else the theme's own.
@@ -235,9 +253,13 @@ pub fn background(app: &mut App, ui: &mut Ui, screen: Rect, now: f64) {
         painter.rect_filled(screen, 0.0, if light { Color32::from_white_alpha(40) } else { Color32::from_black_alpha(40) });
         return;
     }
-    painter.rect_filled(screen, 0.0, base_color(app));
     let art = matches!(mode, BgMode::Kawarp | BgMode::CoverStatic | BgMode::CoverFullbleed);
-    if let Some(bg) = app.bg.as_ref().filter(|_| art) {
+    let bg = app.bg.as_ref().filter(|_| art);
+    // The art is drawn opaque over all of it (alpha 1): the colour would never show.
+    if bg.is_none() {
+        painter.rect_filled(screen, 0.0, base_color(app));
+    }
+    if let Some(bg) = bg {
         let blend = theme::ease_in_out(((now - app.art_changed - b.crossfade_delay as f64) / b.crossfade_secs.max(0.05) as f64) as f32);
         if blend < 1.0 {
             // The crossfade to new art finishes even while paused.

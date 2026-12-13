@@ -18,6 +18,14 @@ use crate::theme::{self, icon};
 
 /// Guests further than this from the host jump to where the host is.
 const MAX_DRIFT: Duration = Duration::from_millis(350);
+/// A song with no more than this left was ending when the host moved on: the longest
+/// crossfade a host can have, and some for a guest playing a little behind.
+const ENDING: Duration = Duration::from_secs(super::CROSSFADE_MAX as u64 + 3);
+/// How far from the host a guest may be while it crossfades, which a seek would end.
+const FADE_DRIFT: Duration = Duration::from_secs(3);
+/// How long a guest's song plays on for the host's next one to start before it stops
+/// anyway: as long as a song waits for the next to load anywhere else.
+const FADE_WAIT: Duration = Duration::from_secs(3);
 /// The host re-sends its position this often while playing, so drift gets corrected.
 const TICK_EVERY: Duration = Duration::from_secs(15);
 /// Songs before / after the current one sent to guests (liked-songs queues are huge).
@@ -74,6 +82,10 @@ pub struct Session {
     /// The last song reported to YouTube as played, so pauses don't count it twice.
     reported: Option<String>,
     load_started: Option<Instant>,
+    /// Since when our song has played on for the host's next one to start, to fade into it.
+    fade_wait: Option<Instant>,
+    /// When the crossfade into the song we started for the room is over.
+    fading: Option<Instant>,
     /// How long songs take to start here, so they're opened that far ahead.
     load_ms: u64,
     /// Steps of the YTM_JAM_SCRIPT dev hook already run.
@@ -740,6 +752,13 @@ fn room_entries(state: RoomState) -> Vec<Entry> {
     }).collect()
 }
 
+/// Whether a guest crossfades into the room's next song: from a song that was ending,
+/// which a host that crossfades leaves early, or from one the host skipped when skips
+/// crossfade here too. `left` is how much of the guest's song was still to play.
+fn fades_in(left: Option<Duration>, skips: bool) -> bool {
+    skips || left.is_some_and(|l| l <= ENDING)
+}
+
 /// Get playback to where the host is.
 fn sync(app: &mut App) {
     let Some((tick, at)) = app.jam.last.clone() else { return };
@@ -755,7 +774,16 @@ fn sync(app: &mut App) {
     }
     let target = tick.position_at(at);
     if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at.is_some() {
+        // The room moved on while our song was still playing: crossfade into the next
+        // one, as the host's app did. Joining or resuming cuts over.
+        let fade = app.crossfade
+            && app.jam.loaded.is_some()
+            && app.resume_at.is_none()
+            && !app.buffering
+            && app.playing()
+            && fades_in(app.audio.status.duration().map(|d| d.saturating_sub(app.audio.status.position())), app.crossfade_skips);
         if tick.playing {
+            app.jam.fade_wait = None;
             // Opened a little ahead: by the time it starts, the host is there.
             let ahead = Duration::from_millis(app.jam.load_ms);
             // Joining a song counts as a play; catching up on the same one doesn't.
@@ -763,8 +791,16 @@ fn sync(app: &mut App) {
             app.jam.reported = Some(tick.vid.clone());
             app.jam.loaded = Some(tick.vid.clone());
             app.jam.load_started = Some(Instant::now());
+            app.jam.fading = fade.then(|| Instant::now() + Duration::from_secs(app.crossfade_secs as u64));
+            let was = std::mem::replace(&mut app.handoff, fade);
             app.play_current_at(target + ahead, report);
+            app.handoff = was;
+        } else if fade && app.jam.fade_wait.get_or_insert_with(Instant::now).elapsed() < FADE_WAIT {
+            // The host's next song is still loading: ours plays on until it starts, as
+            // the host's does, to be faded out of then.
         } else if app.jam.loaded.as_deref() != Some(tick.vid.as_str()) || app.resume_at != Some(target) {
+            app.jam.fade_wait = None;
+            app.jam.fading = None;
             // Paused: show the song at the host's position without loading it.
             app.audio.send(AudioCmd::Stop);
             app.jam.loaded = None;
@@ -778,6 +814,7 @@ fn sync(app: &mut App) {
         }
         return;
     }
+    app.jam.fade_wait = None;
     if app.buffering {
         return;
     }
@@ -787,13 +824,26 @@ fn sync(app: &mut App) {
     let pos = app.audio.status.position_smooth();
     let off = pos.as_millis() as i64 - target.as_millis() as i64;
     log::debug!("jam: {off:+} ms from the host (at {} ms, host {} ms)", pos.as_millis(), target.as_millis());
-    if off.unsigned_abs() > MAX_DRIFT.as_millis() as u64 {
+    // A seek ends a crossfade: until ours is over, only a host that went elsewhere in
+    // the song is followed. `guest_follow` lines up once it's done.
+    let fading = app.jam.fading.is_some_and(|until| Instant::now() < until);
+    let most = if fading { FADE_DRIFT } else { MAX_DRIFT };
+    if off.unsigned_abs() > most.as_millis() as u64 {
         log::info!("jam: {off:+} ms from the host, seeking");
         app.audio.send(if tick.playing { AudioCmd::SeekLive { pos: target, at: Instant::now() } } else { AudioCmd::Seek(target) });
     }
 }
 
 fn guest_follow(app: &mut App) {
+    // The host's next song never started: stop waiting to fade into it.
+    if app.jam.fade_wait.is_some_and(|t| t.elapsed() >= FADE_WAIT) {
+        sync(app);
+    }
+    // Faded in: line up with the host, which a seek during the crossfade would have cut.
+    if app.jam.fading.is_some_and(|until| Instant::now() >= until) {
+        app.jam.fading = None;
+        sync(app);
+    }
     // A song we started for the room just began: learn how long that took, and
     // line up with the host.
     if let Some(t) = app.jam.load_started
@@ -1199,6 +1249,21 @@ mod cap_tests {
         assert_eq!(cap_reached(&queued(100), "guest", GuestCap::UNLIMITED), None);
         // The cap went from 20 to 5 with 12 waiting: no more until they're under 5.
         assert_eq!(cap_reached(&queued(12), "guest", GuestCap::songs(5)), Some(5));
+    }
+}
+
+#[cfg(test)]
+mod fade_tests {
+    use std::time::Duration;
+
+    #[test]
+    fn a_guest_fades_out_of_an_ending_song_but_not_a_skipped_one() {
+        let left = |s| Some(Duration::from_secs(s));
+        assert!(super::fades_in(left(5), false));
+        assert!(super::fades_in(left(12), false));
+        assert!(!super::fades_in(left(90), false));
+        assert!(!super::fades_in(None, false));
+        assert!(super::fades_in(left(90), true));
     }
 }
 

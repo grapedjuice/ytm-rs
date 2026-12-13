@@ -783,6 +783,8 @@ pub struct App {
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
     hide_search_videos: bool,
+    /// Show music videos and video shelves in the Home feed.
+    home_videos: bool,
     /// Leave explicit songs out of lists and the queue.
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
@@ -1206,9 +1208,10 @@ impl App {
         backend.set_locale(locale);
         let show_podcasts = get("podcasts").is_some_and(|v| v == "1");
         let show_comments = get("comments").is_some_and(|v| v == "1");
+        let home_videos = get("home_videos").is_some_and(|v| v == "1");
         crate::ytm::set_podcasts(show_podcasts);
         // Load 1, which Home waits for (`home_load`).
-        backend.request_load(Req::Home(None), 1);
+        backend.request_load(Req::Home(None, home_videos), 1);
         let start_choice = start_choice(&get("start_page").unwrap_or_default());
         let start = start_page(&start_choice, logged_in, show_podcasts);
         // Opening on the Library asks for it below, as visiting the page does.
@@ -1388,6 +1391,7 @@ impl App {
             album_asked: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
+            home_videos,
             hide_explicit,
             show_podcasts,
             show_comments,
@@ -1695,7 +1699,7 @@ impl App {
         if let Some(c) = std::fs::read(app.backend.data_dir().join(HOME_CACHE))
             .ok()
             .and_then(|b| serde_json::from_slice::<HomeCache>(&b).ok())
-            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && !c.shelves.is_empty())
+            .filter(|c| c.logged_in == app.logged_in && c.hl == app.locale.hl && c.gl == app.locale.gl && c.videos == app.home_videos && !c.shelves.is_empty())
         {
             app.home = Some(HomeState { chips: c.chips, shelves: c.shelves, continuation: None, loading_more: None, picks_loading: false, picks_expanded: false });
         }
@@ -1844,7 +1848,7 @@ impl App {
             Page::Home if !self.home_loading => {
                 self.home_loading = true;
                 self.home_mood = false;
-                Some(Req::Home(None))
+                Some(Req::Home(None, self.home_videos))
             }
             Page::Explore => Some(Req::Explore(self.preferred_artist_ids())),
             // Explore's own list: asked for only when opened without it (a restart, a link).
@@ -1902,7 +1906,7 @@ impl App {
         // playlist's says so with its own load number (`Resp::CollectionMore`).
         self.page_load = self.next_load();
         match req {
-            Some(Req::Home(params)) => self.request_home(params),
+            Some(Req::Home(params, _)) => self.request_home(params),
             Some(Req::Library) => {
                 self.library_requested = std::time::Instant::now();
                 self.backend.request_load(Req::Library, self.page_load);
@@ -1930,7 +1934,7 @@ impl App {
     /// Ask for Home (`params`: a mood chip's): Home waits for this one now.
     pub(super) fn request_home(&mut self, params: Option<String>) {
         self.home_load = self.next_load();
-        self.backend.request_load(Req::Home(params), self.home_load);
+        self.backend.request_load(Req::Home(params, self.home_videos), self.home_load);
     }
 
     /// The Show all open on the search page shown.
@@ -3001,6 +3005,7 @@ impl eframe::App for App {
         storage.set_string("ambient_light", b(self.ambient_light));
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
+        storage.set_string("home_videos", b(self.home_videos));
         storage.set_string("hide_explicit", b(self.hide_explicit));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());
@@ -3207,6 +3212,8 @@ pub(super) struct HomeCache {
     pub hl: String,
     #[serde(default = "us")]
     pub gl: String,
+    #[serde(default)]
+    pub videos: bool,
     pub chips: Vec<crate::model::Chip>,
     pub shelves: Vec<crate::model::Shelf>,
 }

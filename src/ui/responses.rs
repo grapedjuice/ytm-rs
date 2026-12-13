@@ -256,6 +256,14 @@ impl App {
 
     fn on_resp(&mut self, r: Resp, now: f64) {
         match r {
+            // Parsed before Show music videos on Home changed: it would bring back what the
+            // switch took away (or the other way round), and be cached under the new setting.
+            Resp::Home(page) if home_is_stale(&page, self.home_videos) => {}
+            Resp::HomeMore(page) if home_is_stale(&page, self.home_videos) => {
+                if let Some(h) = &mut self.home {
+                    h.loading_more = None;
+                }
+            }
             Resp::Home(page) => self.on_home(page),
             Resp::HomeMore(page) => {
                 if let Some(h) = &mut self.home {
@@ -1025,7 +1033,7 @@ impl App {
         }
         // Kept for the next launch, unless a mood filters it.
         if let Some(h) = self.home.as_ref().filter(|h| !self.home_mood && !h.shelves.is_empty() && !h.chips.iter().any(|c| c.selected)) {
-            let cache = super::HomeCache { logged_in: self.logged_in, hl: self.locale.hl.to_owned(), gl: self.locale.gl.to_owned(), chips: h.chips.clone(), shelves: h.shelves.clone() };
+            let cache = super::HomeCache { logged_in: self.logged_in, hl: self.locale.hl.to_owned(), gl: self.locale.gl.to_owned(), videos: self.home_videos, chips: h.chips.clone(), shelves: h.shelves.clone() };
             super::HomeCache::store(self.backend.data_dir(), Some(cache));
         }
     }
@@ -1458,6 +1466,33 @@ fn account_block(msg: &str, logged_in: bool) -> Option<AccountBlock> {
         Some(AccountBlock::SignIn)
     } else {
         None
+    }
+}
+
+/// A Home page (or more of it) parsed under the other Show music videos on Home setting:
+/// asked for before it was switched, and answered after.
+fn home_is_stale(page: &HomePage, home_videos: bool) -> bool {
+    page.videos != home_videos
+}
+
+#[cfg(test)]
+mod home_videos_tests {
+    use super::home_is_stale;
+    use crate::ytm::HomePage;
+
+    fn page(videos: bool) -> HomePage {
+        HomePage { chips: vec![], shelves: vec![], continuation: None, videos }
+    }
+
+    #[test]
+    fn a_home_page_from_before_the_switch_is_dropped() {
+        // Asked for with videos shown, answered after they were hidden: dropped.
+        assert!(home_is_stale(&page(true), false));
+        // And the other way round.
+        assert!(home_is_stale(&page(false), true));
+        // Answered under the setting it was asked for with: kept.
+        assert!(!home_is_stale(&page(true), true));
+        assert!(!home_is_stale(&page(false), false));
     }
 }
 

@@ -15,14 +15,19 @@ pub struct HomePage {
     pub chips: Vec<Chip>,
     pub shelves: Vec<Shelf>,
     pub continuation: Option<String>,
+    /// Parsed with music videos kept in (Show music videos on Home), so one asked for
+    /// before the switch changed is told apart.
+    pub videos: bool,
 }
 
-pub async fn home(api: &Api, params: Option<&str>, auth: bool) -> anyhow::Result<HomePage> {
+/// `videos`: Show music videos on Home as it was when Home was asked for, so the page is
+/// told apart from one asked for after the switch changed.
+pub async fn home(api: &Api, params: Option<&str>, auth: bool, videos: bool) -> anyhow::Result<HomePage> {
     let mut body = json!({ "browseId": "FEmusic_home" });
     if let Some(p) = params {
         body["params"] = json!(p);
     }
-    Ok(parse_home(&api.call("browse", body, auth).await?))
+    Ok(parse_home_with(&api.call("browse", body, auth).await?, videos))
 }
 
 /// Whether podcasts are shown (Settings › Playback › Show podcasts). Off, the app is as
@@ -47,7 +52,7 @@ pub fn list_id(id: &str) -> &str {
 
 const SHOW_PREFIX: &str = "MPSP";
 
-fn parse_home(v: &Value) -> HomePage {
+fn parse_home_with(v: &Value, include_videos: bool) -> HomePage {
     let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
     let chips = arr(&sec["header"]["chipCloudRenderer"]["chips"])
         .iter()
@@ -60,7 +65,7 @@ fn parse_home(v: &Value) -> HomePage {
             Some(Chip { title: text(&c["text"])?, params: ep["browseEndpoint"]["params"].as_str().map(str::to_owned), selected })
         })
         .collect();
-    HomePage { chips, shelves: shelves(&sec["contents"]), continuation: continuation(sec) }
+    HomePage { chips, shelves: shelves(&sec["contents"], include_videos), continuation: continuation(sec), videos: include_videos }
 }
 
 /// Home's Podcasts chip: by its title in English, and in any language by what it selects.
@@ -71,10 +76,14 @@ fn podcasts_chip(c: &Value) -> bool {
     text(&c["text"]).as_deref() == Some("Podcasts") || params.strip_prefix("ggNC").is_some_and(|p| p.as_bytes().chunks(8).any(|e| e == b"SgQIDBAD"))
 }
 
-pub async fn home_more(api: &Api, token: &str, auth: bool) -> anyhow::Result<HomePage> {
-    let v = api.call("browse", json!({ "continuation": token }), auth).await?;
+/// `videos` as for [`home`]: as it was when the next page was asked for.
+pub async fn home_more(api: &Api, token: &str, auth: bool, videos: bool) -> anyhow::Result<HomePage> {
+    Ok(parse_home_more(&api.call("browse", json!({ "continuation": token }), auth).await?, videos))
+}
+
+fn parse_home_more(v: &Value, videos: bool) -> HomePage {
     let sec = &v["continuationContents"]["sectionListContinuation"];
-    Ok(HomePage { chips: vec![], shelves: shelves(&sec["contents"]), continuation: continuation(sec) })
+    HomePage { chips: vec![], shelves: shelves(&sec["contents"], videos), continuation: continuation(sec), videos }
 }
 
 // --------------------------------------------------------------- moods & genres
@@ -130,7 +139,7 @@ pub async fn mood(api: &Api, params: &str, auth: bool) -> anyhow::Result<MoodPag
 
 fn parse_mood(v: &Value, params: &str) -> MoodPage {
     let sec = &v["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
-    MoodPage { params: params.to_owned(), title: text(&v["header"]["musicHeaderRenderer"]["title"]).unwrap_or_default(), shelves: shelves(&sec["contents"]) }
+    MoodPage { params: params.to_owned(), title: text(&v["header"]["musicHeaderRenderer"]["title"]).unwrap_or_default(), shelves: shelves(&sec["contents"], false) }
 }
 
 // ----------------------------------------------------------------------- search
@@ -1453,7 +1462,7 @@ fn related_browse_id(watch: &Value) -> Option<&str> {
 
 /// Parses shelves from a `browse` response for a song's Related tab.
 fn parse_related(page: &Value) -> Vec<Shelf> {
-    shelves(&page["contents"]["sectionListRenderer"]["contents"])
+    shelves(&page["contents"]["sectionListRenderer"]["contents"], false)
 }
 
 /// Related songs, playlists, and artists for `video_id`, from its Related tab (`MPTR…`).
@@ -2816,15 +2825,15 @@ fn continuation(sec: &Value) -> Option<String> {
     sec["continuations"][0]["nextContinuationData"]["continuation"].as_str().map(str::to_owned)
 }
 
-fn shelves(contents: &Value) -> Vec<Shelf> {
-    arr(contents).iter().filter_map(shelf).collect()
+fn shelves(contents: &Value, include_videos: bool) -> Vec<Shelf> {
+    arr(contents).iter().filter_map(|s| shelf(s, include_videos)).collect()
 }
 
-fn shelf(s: &Value) -> Option<Shelf> {
-    shelf_with(s, podcasts())
+fn shelf(s: &Value, include_videos: bool) -> Option<Shelf> {
+    shelf_with(s, include_videos, podcasts())
 }
 
-fn shelf_with(s: &Value, show_podcasts: bool) -> Option<Shelf> {
+fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Shelf> {
     let r = &s["musicCarouselShelfRenderer"];
     if r.is_null() {
         return None;
@@ -2838,7 +2847,7 @@ fn shelf_with(s: &Value, show_podcasts: bool) -> Option<Shelf> {
     // The title is translated, so the id is what tells it apart.
     let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
     let speed_dial = listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
-    let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| !is_video(i)).collect();
+    let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| include_videos || !is_video(i)).collect();
     let kind = if show_podcasts && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
@@ -4987,8 +4996,8 @@ mod tests {
         let shelf_with = |on_tap: Value| json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {
             "title": {"runs": [{"text": "もう一度聴く"}]}, "thumbnail": {"musicThumbnailRenderer": {"onTap": on_tap}}}}, "contents": [card.clone()]}});
         let channel = json!({"browseEndpoint": {"browseId": "UCme", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
-        assert!(shelf(&shelf_with(channel)).unwrap().own);
-        assert!(!shelf(&shelf_with(Value::Null)).unwrap().own);
+        assert!(shelf(&shelf_with(channel), false).unwrap().own);
+        assert!(!shelf(&shelf_with(Value::Null), false).unwrap().own);
     }
 
     #[test]
@@ -5000,16 +5009,16 @@ mod tests {
         // More opens Listen again: its language-independent id.
         let more = json!({"title": {"runs": [{"text": "Listen again"}]},
             "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}}});
-        assert!(shelf(&shelf_with(more)).unwrap().speed_dial);
+        assert!(shelf(&shelf_with(more), false).unwrap().speed_dial);
         // So does the title when it is the one linked there.
         let linked = json!({"title": {"runs": [{"text": "Listen again",
             "navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_listen_again"}}}]}});
-        assert!(shelf(&shelf_with(linked)).unwrap().speed_dial);
+        assert!(shelf(&shelf_with(linked), false).unwrap().speed_dial);
         // A plain carousel, or one whose More goes elsewhere, keeps one row.
-        assert!(!shelf(&shelf_with(plain)).unwrap().speed_dial);
+        assert!(!shelf(&shelf_with(plain), false).unwrap().speed_dial);
         let elsewhere = json!({"title": {"runs": [{"text": "Listen again"}]},
             "moreContentButton": {"buttonRenderer": {"navigationEndpoint": {"browseEndpoint": {"browseId": "FEmusic_liked_playlists"}}}}});
-        assert!(!shelf(&shelf_with(elsewhere)).unwrap().speed_dial);
+        assert!(!shelf(&shelf_with(elsewhere), false).unwrap().speed_dial);
     }
 
     #[test]
@@ -5018,7 +5027,7 @@ mod tests {
             "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Song mixes"}]}}},
             "contents": [serde_json::from_str::<Value>(QUICK_PICK).unwrap()],
         }});
-        let parsed = shelf_with(&songs, true).unwrap();
+        let parsed = shelf_with(&songs, false, true).unwrap();
         assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: false, rows: 4, ref tracks } if tracks.len() == 1));
 
         let episodes = json!({"musicCarouselShelfRenderer": {
@@ -5028,7 +5037,7 @@ mod tests {
                 "onTap": {"watchEndpoint": {"videoId": "ep1"}},
             }}],
         }});
-        let parsed = shelf_with(&episodes, true).unwrap();
+        let parsed = shelf_with(&episodes, false, true).unwrap();
         assert!(matches!(parsed.kind, ShelfKind::Songs { episodes: true, rows: 3, ref tracks } if tracks.len() == 1));
     }
 
@@ -5548,9 +5557,9 @@ mod podcast_tests {
     async fn podcasts_live() {
         set_podcasts(true);
         let api = crate::ytmapi::Api::new(&std::env::temp_dir().join("ytm-rs-podcasts-test"));
-        let page = home(&api, None, false).await.unwrap();
+        let page = home(&api, None, false, false).await.unwrap();
         let chip = page.chips.iter().find(|c| c.title == "Podcasts").expect("no Podcasts chip on Home");
-        let feed = home(&api, chip.params.as_deref(), false).await.unwrap();
+        let feed = home(&api, chip.params.as_deref(), false, false).await.unwrap();
         let episodes: usize = feed.shelves.iter().map(|s| if let ShelfKind::Songs { tracks, .. } = &s.kind { tracks.len() } else { 0 }).sum();
         println!("podcasts feed: {} shelves, {episodes} episodes", feed.shelves.len());
         assert!(episodes > 0, "no episodes in Home's Podcasts feed");
@@ -5565,7 +5574,7 @@ mod podcast_tests {
         assert!(show.tracks.len() > 20, "the show's second page didn't load");
         assert!(show.tracks.iter().all(|t| t.duration.is_some()));
         set_podcasts(false);
-        assert!(home(&api, None, false).await.unwrap().chips.iter().all(|c| c.title != "Podcasts"));
+        assert!(home(&api, None, false, false).await.unwrap().chips.iter().all(|c| c.title != "Podcasts"));
     }
 
     #[test]
@@ -5664,5 +5673,82 @@ mod podcast_tests {
         assert!(matches!(&shelves[1].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Chill Mix"));
         assert_eq!(shelves[2].title, "Similar artists");
         assert!(matches!(&shelves[2].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Artist B"));
+    }
+
+    #[test]
+    fn parse_home_keeps_videos_only_when_requested() {
+        let card = |id: &str, title: &str, vtype: &str| json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "subtitle": {"runs": [{"text": "Artist"}]},
+                "navigationEndpoint": {
+                    "watchEndpoint": {
+                        "videoId": id,
+                        "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": {"musicVideoType": vtype}
+                        }
+                    }
+                }
+            }
+        });
+        let home = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Listen again"}]}}},
+                                                "contents": [
+                                                    card("song1", "Album Song", "MUSIC_VIDEO_TYPE_ATV"),
+                                                    card("vid1", "Live Video", "MUSIC_VIDEO_TYPE_UGC")
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Music videos for you"}]}}},
+                                                "contents": [
+                                                    card("vid2", "Official MV", "MUSIC_VIDEO_TYPE_OMV")
+                                                ]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+
+        let hidden = super::parse_home_with(&home, false);
+        assert!(!hidden.videos);
+        assert_eq!(hidden.shelves.len(), 1);
+        assert_eq!(hidden.shelves[0].title, "Listen again");
+        assert!(matches!(&hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
+
+        let shown = super::parse_home_with(&home, true);
+        assert!(shown.videos);
+        assert_eq!(shown.shelves.len(), 2);
+        assert!(matches!(&shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
+        assert_eq!(shown.shelves[1].title, "Music videos for you");
+        assert!(matches!(
+            &shown.shelves[1].kind,
+            ShelfKind::Cards(c) if matches!(&c[0].target, Target::Song(t) if t.has_video())
+        ));
+
+        // A next page keeps to the setting it was asked with, not the one at its reply.
+        let sec = &home["contents"]["singleColumnBrowseResultsRenderer"]["tabs"][0]["tabRenderer"]["content"]["sectionListRenderer"];
+        let more = json!({ "continuationContents": { "sectionListContinuation": { "contents": sec["contents"].clone() } } });
+        let hidden = super::parse_home_more(&more, false);
+        assert!(!hidden.videos);
+        assert_eq!(hidden.shelves.len(), 1);
+        let shown = super::parse_home_more(&more, true);
+        assert!(shown.videos);
+        assert_eq!(shown.shelves.len(), 2);
     }
 }

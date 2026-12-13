@@ -3073,6 +3073,11 @@ impl App {
         let Some(storage) = frame.storage_mut() else { return };
         eframe::App::save(self, storage);
         storage.flush();
+        // Playing, the place in the song moves on with no frame to save it: come back
+        // for it in a while. Paused, nothing changes until something wakes a frame.
+        if self.playing() {
+            ctx.request_repaint_after(AUTO_SAVE);
+        }
     }
 
     /// Everything the app keeps between runs, written to `storage`.

@@ -17,6 +17,9 @@
 
 mod swipe;
 
+#[cfg(any(target_os = "macos", windows))]
+pub(super) mod notch;
+
 use std::time::Duration;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2, ViewportCommand, WindowLevel, pos2, vec2};
@@ -156,8 +159,8 @@ mod shape {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
     use windows::Win32::UI::Shell::{DefSubclassProc, SetWindowSubclass};
     use windows::Win32::UI::WindowsAndMessaging::{
-        GWL_EXSTYLE, GetClientRect, GetWindowLongW, GetWindowRect, HWND_TOPMOST, IsIconic, PostMessageW, RegisterWindowMessageW, SC_MINIMIZE, SIZE_MINIMIZED, SW_SHOWNOACTIVATE,
-        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGED, WMSZ_BOTTOMLEFT,
+        GWL_EXSTYLE, GetClientRect, GetWindowLongW, GetWindowRect, HWND_TOPMOST, IsIconic, MA_NOACTIVATE, PostMessageW, RegisterWindowMessageW, SC_MINIMIZE, SIZE_MINIMIZED, SW_SHOWNOACTIVATE,
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos, ShowWindow, WM_ENTERSIZEMOVE, WM_EXITSIZEMOVE, WM_MOUSEACTIVATE, WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_WINDOWPOSCHANGED, WMSZ_BOTTOMLEFT,
         WMSZ_BOTTOM, WMSZ_LEFT, WMSZ_TOP, WMSZ_TOPLEFT, WMSZ_TOPRIGHT, WS_EX_TOPMOST,
     };
     use windows::core::w;
@@ -184,8 +187,13 @@ mod shape {
     }
 
     unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM, _: usize, _: usize) -> LRESULT {
+        // SAFETY: these are the live window's messages on its UI thread.
+        if let Some(result) = unsafe { super::notch::windows::frame_message(hwnd, msg, wparam, lparam) } {
+            return result;
+        }
         let on_top = super::ON_TOP.load(Ordering::Relaxed);
         match msg {
+            WM_MOUSEACTIVATE if super::notch::windows::non_activating() => return LRESULT(MA_NOACTIVATE as isize),
             WM_ENTERSIZEMOVE => super::MOVING.store(true, Ordering::Relaxed),
             WM_EXITSIZEMOVE => super::MOVING.store(false, Ordering::Relaxed),
             WM_SYSCOMMAND if wparam.0 as u32 & 0xFFF0 == SC_MINIMIZE => ASKED.store(true, Ordering::Relaxed),
@@ -301,6 +309,22 @@ pub fn pill_active() -> bool {
     *PILL.get_or_init(|| false)
 }
 
+static NOTCH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
+/// Whether this run's root window needs transparency for the top-edge player.
+pub fn init_notch(data_dir: &std::path::Path, renderer: crate::renderer::Renderer) -> bool {
+    let on = cfg!(any(target_os = "macos", windows))
+        && renderer == crate::renderer::Renderer::OpenGl
+        && std::fs::read_to_string(data_dir.join("app.ron")).is_ok_and(|s| crate::saved_on(&s, "mini_notch"));
+    let _ = NOTCH.set(on);
+    on
+}
+
+/// Turning the setting on needs a restart to create a window with transparency.
+pub fn notch_this_run() -> bool {
+    *NOTCH.get_or_init(|| false)
+}
+
 /// At either screen edge, the pill opens toward the middle of the screen.
 fn pill_rect(r: Rect, width: f32, alignment: f32) -> Rect {
     let left = egui::lerp(r.left() + 1.0..=r.right() - 1.0 - width, alignment);
@@ -369,6 +393,17 @@ enum CloseButton {
     LikeFullWindow,
     /// Back to the full window (the expand button's job too).
     Expand,
+}
+
+/// The top-edge player's window stays hidden through the style and geometry changes,
+/// then reveals after the first clean frame at the target layout.
+#[cfg(any(target_os = "macos", windows))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NotchReveal {
+    /// Wait for geometry and a clean frame while the native window is hidden.
+    WaitGeometry,
+    /// A clean frame was painted and the next `logic` can reveal it after the swap.
+    ReadyToShow,
 }
 
 /// Where a window was: its outer corner in physical pixels, its inner size in points,
@@ -514,6 +549,9 @@ fn up_next_key(index: Option<usize>, len: usize, id: impl Fn(usize) -> Option<u6
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Step {
+    /// The window fades out (macOS), so what follows happens unseen.
+    #[cfg(target_os = "macos")]
+    FadeOut,
     /// Waiting for a maximized full window to come down, so its normal place is known.
     Unmaximize,
     /// Move and resize now.
@@ -534,7 +572,7 @@ struct Switch {
 }
 
 /// What to draw this frame.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Layout {
     Full,
     Mini,
@@ -574,6 +612,32 @@ pub struct Mini {
     pub cover_bg: bool,
     /// The collapsed pill keeps its hover width while lyrics are showing.
     pub pill_extended: bool,
+    /// Use the top-edge mini player.
+    #[cfg(any(target_os = "macos", windows))]
+    pub notch: bool,
+    /// The window has been taken over for the notch and its original state saved.
+    #[cfg(any(target_os = "macos", windows))]
+    notch_entered: bool,
+    /// Screen rect last applied to the notch window, so `set_frame` only runs on display/scale changes.
+    #[cfg(any(target_os = "macos", windows))]
+    notch_screen: Option<Rect>,
+    /// Hover state computed once per frame in `keep_notch` and reused by `notch::ui`.
+    #[cfg(target_os = "macos")]
+    notch_hover: Option<(u64, bool, f32)>,
+    /// Two-step hidden reveal state when entering or leaving the notch window.
+    #[cfg(any(target_os = "macos", windows))]
+    notch_reveal: Option<NotchReveal>,
+    #[cfg(windows)]
+    floating_deadline: f64,
+    /// The window was faded out for a switch and has not been shown again yet.
+    #[cfg(target_os = "macos")]
+    faded: bool,
+    /// When the window began fading in (alpha follows the clock from there).
+    #[cfg(target_os = "macos")]
+    fade_in: Option<f64>,
+    /// The sleeve colours the notch's wings glow with, and the song they came from.
+    #[cfg(any(target_os = "macos", windows))]
+    notch_gradient: Option<(String, [Color32; 2])>,
     /// How blurred the card's cover background is, 0–10 (0: sharp).
     pub cover_blur: f32,
     /// How visible the card's cover background is, in percent.
@@ -691,6 +755,24 @@ impl Mini {
             swipe_to_corner: get("mini_swipe_to_corner").is_some_and(|v| v == "1"),
             cover_bg: get("mini_cover_bg").is_none_or(|v| v == "1"),
             pill_extended: get("mini_pill_extended").is_some_and(|v| v == "1"),
+            #[cfg(any(target_os = "macos", windows))]
+            notch: get("mini_notch").is_some_and(|v| v == "1"),
+            #[cfg(any(target_os = "macos", windows))]
+            notch_entered: false,
+            #[cfg(any(target_os = "macos", windows))]
+            notch_screen: None,
+            #[cfg(target_os = "macos")]
+            notch_hover: None,
+            #[cfg(any(target_os = "macos", windows))]
+            notch_reveal: None,
+            #[cfg(windows)]
+            floating_deadline: 0.0,
+            #[cfg(target_os = "macos")]
+            faded: false,
+            #[cfg(target_os = "macos")]
+            fade_in: None,
+            #[cfg(any(target_os = "macos", windows))]
+            notch_gradient: None,
             cover_blur: get("mini_cover_blur").and_then(|v| v.parse::<f32>().ok()).unwrap_or(3.0).clamp(0.0, 10.0),
             cover_opacity: get("mini_cover_opacity").and_then(|v| v.parse::<f32>().ok()).unwrap_or(69.0).clamp(0.0, 100.0),
             pill_opacity: get("mini_pill_opacity").and_then(|v| v.parse::<f32>().ok()).filter(|v| !v.is_nan()).unwrap_or(100.0).clamp(10.0, 100.0),
@@ -746,6 +828,10 @@ impl Mini {
 
     pub(super) fn cover_changed(&mut self) {
         self.cover_tex = None;
+        #[cfg(any(target_os = "macos", windows))]
+        {
+            self.notch_gradient = None;
+        }
     }
 
     /// Picture in picture takes the video's shape: Windows keeps it while an edge is
@@ -891,6 +977,8 @@ impl Mini {
         storage.set_string("mini_swipe_to_corner", if self.swipe_to_corner { "1" } else { "0" }.into());
         storage.set_string("mini_cover_bg", if self.cover_bg { "1" } else { "0" }.into());
         storage.set_string("mini_pill_extended", if self.pill_extended { "1" } else { "0" }.into());
+        #[cfg(any(target_os = "macos", windows))]
+        storage.set_string("mini_notch", if self.notch { "1" } else { "0" }.into());
         storage.set_string("mini_cover_blur", self.cover_blur.to_string());
         storage.set_string("mini_cover_opacity", self.cover_opacity.to_string());
         storage.set_string("mini_pill_opacity", self.pill_opacity.to_string());
@@ -946,7 +1034,40 @@ impl Mini {
     /// The pill is up, on the way back included (it's drawn until the window starts
     /// changing size): the window around it is see-through.
     pub fn pill_showing(&self) -> bool {
-        pill_now() && self.on
+        pill_now() && self.on && !self.notch_showing()
+    }
+
+    pub fn notch_active(&self) -> bool {
+        #[cfg(any(target_os = "macos", windows))]
+        { self.notch }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        { false }
+    }
+
+    #[cfg(any(target_os = "macos", windows))]
+    fn notch_wanted(&self) -> bool {
+        self.notch_in_use() && !video_active()
+    }
+
+    /// Whether the top-edge player owns the window's placement.
+    fn notch_style(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        { self.notch_entered || self.notch_wanted() }
+        #[cfg(windows)]
+        { self.notch_entered }
+        #[cfg(not(any(target_os = "macos", windows)))]
+        { false }
+    }
+
+    pub fn notch_showing(&self) -> bool {
+        #[cfg(target_os = "macos")]
+        { self.notch_entered || (self.notch_wanted() && self.showing()) }
+        #[cfg(not(target_os = "macos"))]
+        { self.notch_style() }
+    }
+
+    pub fn notch_in_use(&self) -> bool {
+        self.notch_active() && notch_this_run()
     }
 
     /// This mini player's last place.
@@ -964,6 +1085,16 @@ impl Mini {
 
     /// The old layout stays until the window starts changing size.
     pub fn layout(&self, ctx: &egui::Context) -> Layout {
+        // The notch player is drawn while the window shrinks into it, at the size it
+        // has at that moment.
+        #[cfg(any(target_os = "macos", windows))]
+        if self.notch_entered {
+            return Layout::Mini;
+        }
+        #[cfg(any(target_os = "macos", windows))]
+        if self.notch_reveal.is_some() && self.switch.is_some() {
+            return Layout::Blank;
+        }
         match &self.switch {
             Some(sw) if (ctx.content_rect().size() - sw.from).length() > 1.0 => Layout::Blank,
             _ if self.on => Layout::Mini,
@@ -1003,7 +1134,8 @@ impl Mini {
         use objc2_app_kit::{NSTrackingArea, NSTrackingAreaOptions as Track, NSView};
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        if self.showing() == self.full_prevents_activation.is_some() {
+        let non_activating = self.showing() || self.notch_entered || self.notch_reveal.is_some();
+        if non_activating == self.full_prevents_activation.is_some() {
             return;
         }
         let Ok(handle) = frame.window_handle() else { return };
@@ -1039,7 +1171,7 @@ impl Mini {
             }
             // A click on the mini player didn't make this the active app, so the full
             // window would come back behind the one in front.
-            if !self.showing() {
+            if !non_activating {
                 ctx.send_viewport_cmd(ViewportCommand::Focus);
             }
         }
@@ -1058,10 +1190,15 @@ impl Mini {
         // The switch keeps the full window's place from here.
         self.repaired = None;
         // The window's title follows (`App::sync_title`).
+        #[cfg(target_os = "macos")]
+        let mut step = Step::FadeOut;
+        #[cfg(not(target_os = "macos"))]
         let mut step = Step::Resize;
         self.card = false;
         // The strip opens without its Up next list, at its usual height.
         self.up_next = false;
+        // Faded out first (`Step::FadeOut`): the window is moved and resized unseen,
+        // then fades back in.
         if to_mini {
             self.was_maximized = ctx.input(|i| i.viewport().maximized == Some(true));
             if self.was_maximized {
@@ -1075,7 +1212,9 @@ impl Mini {
 
     pub fn set_pinned(&mut self, ctx: &egui::Context, on: bool) {
         self.pinned = on;
-        if self.active() {
+        // The notch sits at the menu bar's own level; pinned would take it over every
+        // window, which isn't what a notch player is.
+        if self.active() && !self.notch_style() {
             set_level(ctx, on);
         }
     }
@@ -1124,7 +1263,7 @@ impl Mini {
             SetWindowLongW, SetWindowPos, ShowWindow,
         };
 
-        let entering = self.on && self.switch.is_none() && self.pinned && self.all_spaces;
+        let entering = self.on && self.switch.is_none() && self.pinned && self.all_spaces && !self.notch_style();
         if !entering && self.full_ex_style.is_none() {
             return;
         }
@@ -1191,12 +1330,237 @@ impl Mini {
         }
     }
 
+    #[cfg(windows)]
+    fn enter_floating(&mut self, ctx: &egui::Context, now: f64) -> Option<Vec2> {
+        let geometry = notch::windows::geometry(ctx.pixels_per_point())?;
+        if !notch::windows::hide(true) {
+            return None;
+        }
+        notch::reset_hover(ctx);
+        self.notch_entered = true;
+        self.notch_screen = Some(geometry.screen);
+        self.notch_reveal = Some(NotchReveal::WaitGeometry);
+        self.floating_deadline = now + 1.5;
+        self.shape = None;
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(false));
+        set_level(ctx, true);
+        notch::windows::place(ctx, geometry);
+        Some(geometry.screen.size())
+    }
+
+    #[cfg(windows)]
+    fn leave_floating(&mut self, ctx: &egui::Context, to_mini: bool) {
+        let hidden = notch::windows::hide(false);
+        self.notch_entered = false;
+        self.notch_screen = None;
+        self.notch_reveal = hidden.then_some(NotchReveal::WaitGeometry);
+        self.limits_scale = None;
+        ctx.send_viewport_cmd(ViewportCommand::Decorations(!(titlebar::custom() || to_mini && pill_now())));
+        if !hidden {
+            notch::windows::restore();
+        }
+    }
+
+    #[cfg(windows)]
+    fn floating_fallback(&mut self, ctx: &egui::Context, now: f64) {
+        let size = ctx.content_rect().size();
+        let previous = self.full.map(|(p, _)| p).or_else(|| Place::current(ctx));
+        self.leave_floating(ctx, true);
+        let step = self.resize_mini(ctx, previous, if titlebar::custom() || pill_now() { Vec2::ZERO } else { frame(ctx) });
+        self.switch = Some(Switch { to_mini: true, step, since: now, from: size });
+        ctx.request_repaint();
+    }
+
+    #[cfg(windows)]
+    pub(super) fn sync_floating(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64, hidden: bool) {
+        let entering = self.notch_wanted() && self.switch.as_ref().is_some_and(|s| s.to_mini)
+            && std::env::var_os("YTM_BACKGROUND").is_none();
+        notch::windows::sync(frame, entering, self.notch_entered);
+        if self.notch_entered && !hidden {
+            let Some(g) = notch::windows::geometry(ctx.pixels_per_point()).filter(|_| self.notch_wanted() || self.switch.is_some()) else {
+                self.floating_fallback(ctx, now);
+                return;
+            };
+            if Some(g.screen) != self.notch_screen {
+                self.notch_screen = Some(g.screen);
+                if notch::windows::hide(true) {
+                    self.notch_reveal = Some(NotchReveal::WaitGeometry);
+                    self.floating_deadline = now + 1.5;
+                }
+                notch::windows::place(ctx, g);
+            }
+            if self.notch_reveal == Some(NotchReveal::WaitGeometry) {
+                if now >= self.floating_deadline {
+                    log::warn!("top-edge mini player: window placement did not settle");
+                    self.floating_fallback(ctx, now);
+                    return;
+                }
+                notch::windows::settle_position(ctx, g.screen);
+            }
+            ctx.request_repaint_after(Duration::from_millis(33));
+        } else if self.notch_entered {
+            self.floating_deadline = now + 1.5;
+        }
+        if self.notch_reveal == Some(NotchReveal::ReadyToShow) {
+            self.notch_reveal = None;
+            if !notch::windows::show(self.notch_entered) && self.notch_entered {
+                log::warn!("top-edge mini player: could not apply the window's shape");
+                self.floating_fallback(ctx, now);
+            } else if !self.on && !hidden {
+                ctx.send_viewport_cmd(ViewportCommand::Focus);
+            }
+        } else if hidden && !self.notch_entered && self.switch.is_none() && self.notch_reveal.take().is_some() {
+            notch::windows::restore();
+        }
+    }
+
+    #[cfg(windows)]
+    pub(super) fn mark_notch_painted(&mut self, ctx: &egui::Context) {
+        if self.notch_reveal == Some(NotchReveal::WaitGeometry) && self.switch.is_none()
+            && self.notch_screen.is_none_or(|screen| notch::windows::ready(ctx, screen))
+        {
+            self.notch_reveal = Some(NotchReveal::ReadyToShow);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Take the window over for the notch: hidden, laid over the whole screen once, then
+    /// shown at the strip. The size the window ends at, once AppKit has a window to style.
+    #[cfg(target_os = "macos")]
+    fn enter_notch(&mut self, ctx: &egui::Context) -> Option<Vec2> {
+        let ppp = ctx.pixels_per_point();
+        let geometry = notch::enter(ppp)?;
+        notch::reset_hover(ctx);
+        self.notch_entered = true;
+        self.notch_screen = Some(geometry.screen);
+        self.notch_hover = None;
+        self.notch_reveal = Some(NotchReveal::WaitGeometry);
+        self.shape = None;
+        crate::fullscreen::set_window_shape(None);
+        // Placed directly via AppKit in one atomic call so winit doesn't split position/size.
+        notch::set_frame(ppp, geometry.screen);
+        Some(geometry.screen.size())
+    }
+
+    /// Reveal the window at the start of `logic()` once the clean frame painted in `ui()`
+    /// has been swapped to screen by `eframe`.
+    #[cfg(target_os = "macos")]
+    pub fn reveal_notch_if_ready(&mut self, now: f64, hidden: bool) {
+        match self.notch_reveal {
+            Some(NotchReveal::ReadyToShow) => {
+                self.faded = false;
+                // Fades in from the clock (`tick`), a frame at a time.
+                self.fade_in = Some(now);
+                self.notch_reveal = None;
+            }
+            // If hidden in tray / minimized after leaving notch, `ui()` won't run: don't
+            // leave the window at alpha 0.0 for when it is shown again.
+            Some(NotchReveal::WaitGeometry) if hidden && !self.notch_entered && self.switch.is_none() => {
+                self.faded = false;
+                notch::set_alpha(1.0);
+                self.notch_reveal = None;
+            }
+            _ => {}
+        }
+    }
+
+    /// Called at the end of `App::ui()` after the target layout has been painted, to arm
+    /// `set_alpha(1.0)` for the next frame's `logic()` (after `swap_buffers()`).
+    #[cfg(target_os = "macos")]
+    pub fn mark_notch_painted(&mut self, ctx: &egui::Context) {
+        if self.notch_reveal != Some(NotchReveal::WaitGeometry) {
+            return;
+        }
+        let ready = self.notch_entered || self.switch.is_none();
+        if ready {
+            self.notch_reveal = Some(NotchReveal::ReadyToShow);
+            ctx.request_repaint();
+        }
+    }
+
+    /// The settled notch player: the window stays over the whole screen, and takes clicks
+    /// only while the pointer is on the player.
+    #[cfg(target_os = "macos")]
+    fn keep_notch(&mut self, ctx: &egui::Context) {
+        let Some(geometry) = notch::geometry(ctx.pixels_per_point()) else { return };
+        let changed = self.notch_screen.is_none_or(|prev| {
+            (prev.min - geometry.screen.min).length() > 0.5 || (prev.size() - geometry.screen.size()).length() > 0.5
+        });
+        // Also when AppKit or winit moved it meanwhile: the window is checked against its
+        // real frame, so it can't stay off the screen's top.
+        if changed || !notch::frame_is(ctx.pixels_per_point(), geometry.screen) {
+            self.notch_screen = Some(geometry.screen);
+            notch::set_frame(ctx.pixels_per_point(), geometry.screen);
+        }
+        let (over, h) = notch::hover(ctx, &geometry);
+        self.notch_hover = Some((ctx.cumulative_pass_nr(), over, h));
+        // Hover grace keeps the card open, but only the painted shape takes clicks.
+        // Keep receiving an existing drag until release, even outside the shape.
+        let dragging = ctx.input(|i| i.pointer.any_down());
+        notch::set_click_through(!notch::pointer_over(ctx, &geometry, h) && !dragging);
+        // The pointer is read from the system, so it is looked at often enough to open
+        // at once; faster while the card moves.
+        let moving = h > 0.001 && h < 0.999;
+        ctx.request_repaint_after(Duration::from_millis(if moving { 8 } else { 33 }));
+    }
+
+    /// The setting was switched while the strip was up: move it in or out of the notch
+    /// without a full switch.
+    #[cfg(target_os = "macos")]
+    fn notch_when_idle(&mut self, ctx: &egui::Context, now: f64) {
+        if self.notch_wanted() && self.on {
+            if self.notch_entered {
+                self.keep_notch(ctx);
+            } else {
+                let _ = self.enter_notch(ctx);
+            }
+        } else if self.notch_entered {
+            self.leave_notch(ctx, now);
+        }
+    }
+
+    /// Give the window back and put the strip where it was.
+    #[cfg(target_os = "macos")]
+    fn leave_notch(&mut self, ctx: &egui::Context, now: f64) {
+        if !self.notch_entered {
+            return;
+        }
+        self.notch_entered = false;
+        self.notch_screen = None;
+        self.notch_hover = None;
+        self.notch_reveal = Some(NotchReveal::WaitGeometry);
+        notch::restore_hidden();
+        self.limits(ctx, true);
+        let here = Place::current(ctx);
+        let full_frame = frame(ctx);
+        let target = match self.place().filter(|p| self.visible(*p, full_frame, pad())) {
+            Some(p) => p,
+            None => {
+                let scale = here.map_or(1.0, |h| h.scale);
+                let area = (self.screens.work_area)()
+                    .or_else(|| here.map(|h| h.rect_px(full_frame)))
+                    .unwrap_or(Rect::from_min_size(Pos2::ZERO, mini_size() * scale));
+                corner_place(area, full_frame, scale, ctx.zoom_factor())
+            }
+        };
+        let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
+        let step = if scale.is_none_or(|s| (s - target.scale).abs() < 0.01) {
+            let size = go_size(target, ctx.zoom_factor(), true);
+            notch::set_place_frame(ctx.pixels_per_point(), target, size);
+            Step::Settle(Some(size))
+        } else {
+            self.go(ctx, target, false, true)
+        };
+        self.switch = Some(Switch { to_mini: true, step, since: now, from: ctx.content_rect().size() });
+        ctx.request_repaint();
+    }
+
     /// Once a frame: drive a switch, note the strip's place, keep the size limits right.
     /// `fullscreen`: the app's own full screen, which winit doesn't know of.
     pub fn tick(&mut self, ctx: &egui::Context, now: f64, fullscreen: bool) {
         let scale = ctx.input(|i| i.viewport().native_pixels_per_point);
         // winit keeps the limits in pixels: again after a move to another scale or a zoom.
-        if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() {
+        if self.limits_scale.is_some_and(|s| s != ctx.pixels_per_point()) && self.switch.is_none() && !self.notch_style() {
             self.limits(ctx, self.on);
             // Nor through a zoom: the strip is asked for its own size again.
             if self.on && !video_active() && !pill_active() && let Some(p) = self.place {
@@ -1215,6 +1579,7 @@ impl Mini {
         if self.showing()
             && !minimized
             && !maximized
+            && !self.notch_style()
             && let Some(p) = Place::current(ctx).filter(|p| p.w >= width_limits().0 - 1.0)
         {
             let p = self.unlifted(ctx, clamp_size(p));
@@ -1234,7 +1599,28 @@ impl Mini {
             self.cloaked = false;
             crate::fullscreen::set_cloaked(false);
         }
-        let Some(sw) = &mut self.switch else { return };
+        #[cfg(target_os = "macos")]
+        if let Some(since) = self.fade_in {
+            let t = if theme::anim_off() { 1.0 } else { ((now - since) / notch::FADE_IN_SECS).clamp(0.0, 1.0) };
+            notch::set_alpha(f64::from(theme::ease_in_out(t as f32)));
+            if t >= 1.0 {
+                self.fade_in = None;
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        // Faded out for a switch that was cancelled (minimized, closed to the tray, no
+        // window to take over): nothing is going to reveal it, so it is shown again.
+        #[cfg(target_os = "macos")]
+        if self.faded && self.switch.is_none() && self.notch_reveal.is_none() {
+            self.faded = false;
+            notch::set_alpha(1.0);
+        }
+        let Some(sw) = &mut self.switch else {
+            #[cfg(target_os = "macos")]
+            self.notch_when_idle(ctx, now);
+            return;
+        };
         ctx.request_repaint_after(Duration::from_millis(16));
         let waited = now - sw.since;
         let to_mini = sw.to_mini;
@@ -1245,7 +1631,26 @@ impl Mini {
                 if down {
                     self.full = Place::current(ctx).map(|p| (self.full_place(p, frame(ctx)), true));
                 }
-                (down || waited > 0.5).then_some(Step::Resize)
+                #[cfg(target_os = "macos")]
+                let after = Step::FadeOut;
+                #[cfg(not(target_os = "macos"))]
+                let after = Step::Resize;
+                (down || waited > 0.5).then_some(after)
+            }
+            // The fade is set frame by frame from the clock, so the resize starts only
+            // once the window has really been put at 0: a stalled frame can't leave it
+            // partly shown while it moves.
+            #[cfg(target_os = "macos")]
+            Step::FadeOut => {
+                self.faded = true;
+                self.fade_in = None;
+                if self.notch_entered {
+                    // Covering the screen, it must not swallow a click while it goes.
+                    notch::set_click_through(true);
+                }
+                let t = if theme::anim_off() { 1.0 } else { (waited / notch::FADE_OUT_SECS).clamp(0.0, 1.0) };
+                notch::set_alpha(1.0 - f64::from(theme::ease_in_out(t as f32)));
+                (t >= 1.0).then_some(Step::Resize)
             }
             Step::Resize => Some(self.resize(ctx, to_mini)),
             Step::Rescale(target) => (scale.is_some_and(|s| (s - target.scale).abs() < 0.01) || waited > 0.6).then(|| {
@@ -1379,11 +1784,45 @@ impl Mini {
         let full_frame = frame(ctx);
         let hide_frame = cfg!(target_os = "macos") || pill_now();
         let frame = if to_mini && hide_frame { Vec2::ZERO } else { full_frame };
+        // Hidden until the new layout has painted, whichever mode it is (`reveal_notch_if_ready`).
         #[cfg(target_os = "macos")]
-        if !pill_now() {
+        {
+            self.notch_reveal = Some(NotchReveal::WaitGeometry);
+        }
+        #[cfg(target_os = "macos")]
+        let notch_left = !to_mini && self.notch_entered;
+        #[cfg(target_os = "macos")]
+        if notch_left {
+            // Back from the notch: keep the window hidden until restored, resized, and
+            // painted cleanly at the full window's size.
+            self.notch_entered = false;
+            self.notch_screen = None;
+            self.notch_hover = None;
+            self.notch_reveal = Some(NotchReveal::WaitGeometry);
+            notch::restore_hidden();
+        }
+        #[cfg(target_os = "macos")]
+        if !pill_now() && !self.notch_wanted() {
             titlebar::set_mini(to_mini);
         }
-        if pill_now() {
+        #[cfg(windows)]
+        let floating_left = !to_mini && self.notch_entered;
+        #[cfg(windows)]
+        if floating_left {
+            self.leave_floating(ctx, false);
+        }
+        #[cfg(windows)]
+        if to_mini && self.notch_wanted()
+            && let Some(size) = self.enter_floating(ctx, ctx.input(|i| i.time))
+        {
+            self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
+            return Step::Settle(Some(size));
+        }
+        #[cfg(windows)]
+        let legacy_pill = pill_now() && !floating_left;
+        #[cfg(not(windows))]
+        let legacy_pill = pill_now();
+        if legacy_pill {
             ctx.send_viewport_cmd(ViewportCommand::Decorations(!to_mini && !titlebar::custom()));
             // Hidden first: the frame comes back at once, the size a frame or two later; and
             // on the way in, the window has the pill's size before it's clipped to the pill.
@@ -1395,40 +1834,54 @@ impl Mini {
         if to_mini {
             self.up_next_lift = None;
             self.full = now_place.map(|p| (self.full_place(p, full_frame), self.was_maximized));
-            let target = match (self.place(), now_place) {
-                // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
-                (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
-                    let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
-                    clamp_size(Place { w, h: mini_size().y, ..here })
+            #[cfg(target_os = "macos")]
+            if self.notch_wanted() {
+                // Entering the notch: the full window's frame is gone at once, so the
+                // strip's place is its own.
+                if let Some(size) = self.enter_notch(ctx) {
+                    return Step::Settle(Some(size));
                 }
-                (Some(p), _) if self.visible(p, frame, pad()) => p,
-                (_, here) => {
-                    let scale = here.map_or(1.0, |h| h.scale);
-                    // Not Windows: the bottom right of the full window, where the player bar was.
-                    let area = (self.screens.work_area)()
-                        .or_else(|| here.map(|h| h.rect_px(frame)))
-                        .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
-                    corner_place(area, frame, scale, ctx.zoom_factor())
-                }
-            };
-            set_level(ctx, self.pinned);
-            self.go(ctx, target, false, true)
+            }
+            self.resize_mini(ctx, now_place, frame)
         } else {
-            if let Some(p) = now_place {
+            #[cfg(windows)]
+            let now_place_to_save = now_place.filter(|_| !floating_left);
+            #[cfg(not(windows))]
+            let now_place_to_save = now_place;
+            if let Some(p) = now_place_to_save {
                 let p = self.unlifted(ctx, clamp_size(p));
                 self.set_place(p);
             }
             self.up_next_lift = None;
             set_level(ctx, false);
             // Kept until the window has settled: a save meanwhile still writes it.
+            let saved_is_visible = |p: Place| {
+                #[cfg(windows)]
+                if floating_left && !notch::windows::on_a_monitor(p.rect_px(frame)) {
+                    return false;
+                }
+                self.visible(p, frame, 0.0)
+            };
             match self.full {
-                Some((p, max)) if self.visible(p, frame, 0.0) => self.go(ctx, p, max, false),
+                Some((p, max)) if saved_is_visible(p) => {
+                    #[cfg(target_os = "macos")]
+                    if notch_left && !max && ctx.input(|i| i.viewport().native_pixels_per_point).is_none_or(|s| (s - p.scale).abs() < 0.01) {
+                        let size = go_size(p, ctx.zoom_factor(), false);
+                        self.limits(ctx, false);
+                        notch::set_place_frame(ctx.pixels_per_point(), p, size);
+                        return Step::Settle(Some(size));
+                    }
+                    self.go(ctx, p, max, false)
+                }
                 // Its monitor is gone: its size, in the middle of the strip's monitor.
                 full => {
                     let zoom = ctx.zoom_factor();
                     let size = full.map_or(Vec2::from(crate::DEFAULT_SIZE), |(p, _)| p.size_at(zoom));
                     let max = full.is_some_and(|(_, max)| max);
-                    match ((self.screens.work_area)(), now_place) {
+                    let work = (self.screens.work_area)();
+                    #[cfg(windows)]
+                    let work = if floating_left { notch::windows::work_area().or(work) } else { work };
+                    match (work, now_place) {
                         (Some(area), Some(here)) => {
                             // Its new place is the one to save (and restore down to).
                             let target = centered(area, size, frame, here.scale, zoom);
@@ -1444,6 +1897,27 @@ impl Mini {
                 }
             }
         }
+    }
+
+    fn resize_mini(&mut self, ctx: &egui::Context, now_place: Option<Place>, frame: Vec2) -> Step {
+        let target = match (self.place(), now_place) {
+            // Test runs stay off-screen, where they are; YTM_MINI_W tries other widths.
+            (_, Some(here)) if std::env::var_os("YTM_BACKGROUND").is_some() => {
+                let w = std::env::var("YTM_MINI_W").ok().and_then(|w| w.parse().ok()).unwrap_or(mini_size().x);
+                clamp_size(Place { w, h: mini_size().y, ..here })
+            }
+            (Some(p), _) if self.visible(p, frame, pad()) => p,
+            (_, here) => {
+                let scale = here.map_or(1.0, |h| h.scale);
+                // Not Windows: the bottom right of the full window, where the player bar was.
+                let area = (self.screens.work_area)()
+                    .or_else(|| here.map(|h| h.rect_px(frame)))
+                    .unwrap_or(Rect::from_min_size(Pos2::ZERO, SIZE * scale));
+                corner_place(area, frame, scale, ctx.zoom_factor())
+            }
+        };
+        set_level(ctx, self.pinned);
+        self.go(ctx, target, false, true)
     }
 
     /// Move first, then the limits (changing them can resize the window at once, which
@@ -2226,11 +2700,15 @@ fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
 
 /// The card's lyrics: the line being sung (and, with the chrome hidden, the lines around
 /// it), drawn by the same renderer Now playing uses so its word-by-word sweep is kept.
-fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
+fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64, notch: bool) {
     let message = |ui: &Ui, msg: &str| {
-        let g = widgets::galley(ui, msg, theme::regular(13.0), theme::text_dim(), area.width() - 24.0);
-        ui.painter().galley(area.center() - g.size() / 2.0, g, theme::text_dim());
+        let color = if notch { Color32::from_gray(160) } else { theme::text_dim() };
+        let g = widgets::galley(ui, msg, theme::regular(13.0), color, area.width() - 24.0);
+        ui.painter().galley(area.center() - g.size() / 2.0, g, color);
     };
+    if notch && app.current().is_none() {
+        return message(ui, crate::tr!("player-nothing-playing"));
+    }
     let Some((id, set)) = app.lyrics.as_ref() else {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-loading-lyrics"));
@@ -2239,7 +2717,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-no-lyrics"));
     };
-    if lyrics.sync == crate::lyrics::Sync::None {
+    if lyrics.sync == crate::lyrics::Sync::None && !notch {
         app.mini.lyric_h = 0.0;
         return message(ui, crate::tr!("player-lyrics-unsynced"));
     }
@@ -2254,6 +2732,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        notch.hash(&mut h);
         super::nowplaying::hash_roman(&roman, &mut h);
         h.finish()
     };
@@ -2265,6 +2744,19 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
         app.mini.lyric_lines = Some(lyrics.clone());
     }
     let full = app.mini.lyric_lines.as_ref().expect("the lyrics were cached above");
+    if full.sync == crate::lyrics::Sync::None {
+        app.mini.lyric_h = 0.0;
+        // Untimed lines have no playback position to follow. Share the main player's
+        // reader and keep its manual scroll separate for each song and source.
+        let mut plain_ui = ui.new_child(egui::UiBuilder::new().id_salt(("notch-plain-lyrics", key)).max_rect(area));
+        let copied = super::nowplaying::plain_lyrics_view(app, &mut plain_ui, area, full, Some(20.0 * app.lyric_prefs.text_scale));
+        match copied {
+            Some(super::karaoke::Copied::Line) => app.toast(crate::tr!("player-lyric-line-copied")),
+            Some(super::karaoke::Copied::Lyrics) => app.toast(crate::tr!("player-lyrics-copied")),
+            None => {}
+        }
+        return;
+    }
     let playing = app.playing();
     let pos = app.audio.status.position_smooth().as_secs_f64() - app.audio.status.lyric_latency().as_secs_f64();
     let pos = app.lyric_clock.tick(pos, playing, now, app.audio.status.speed() as f64);
@@ -2282,7 +2774,7 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
     let band_h = egui::lerp(one_h..=area.height(), open.clamp(0.0, 1.0));
     let band = Rect::from_center_size(area.center(), vec2(area.width(), band_h));
     let mut line_ui = ui.new_child(egui::UiBuilder::new().max_rect(area));
-    line_ui.set_clip_rect(band.intersect(area));
+    line_ui.set_clip_rect(band.intersect(area).intersect(ui.clip_rect()));
     let frame = super::karaoke::Frame {
         lyrics: full,
         key,
@@ -2300,18 +2792,18 @@ fn card_lyrics(app: &mut App, ui: &mut Ui, area: Rect, open: f32, now: f64) {
             scale: app.lyric_prefs.text_scale,
             weight: app.lyric_prefs.weight,
             deco_scale: app.lyric_prefs.deco_scale,
-            size: None,
-            anchor: None,
-            padding: None,
+            size: notch.then_some(20.0),
+            anchor: notch.then_some(0.5),
+            padding: notch.then_some(8.0),
             // The card goes light in light mode: its lyrics go black to stay readable.
-            ink: theme::light().then_some(Color32::BLACK),
+            ink: theme::light().then_some(if notch { Color32::WHITE } else { Color32::BLACK }),
             follow: false,
             active_row: false,
         },
         fullscreen: false,
         glass_chip: app.look().app.glass.instrumental,
         quick_scroll: app.quick_lyric_scroll,
-        soft: true,
+        soft: !notch,
         // A right-click on the card opens its own menu.
         copy_menu: false,
     };
@@ -2457,7 +2949,7 @@ fn card_body(app: &mut App, ui: &mut Ui, cr: Rect, now: f64) {
         let area_top = egui::lerp(top + HEADER_H..=top + 12.0, 1.0 - chrome);
         let area_bottom = egui::lerp(bar.top() - 8.0..=cr.bottom() - 12.0, 1.0 - chrome);
         let area = Rect::from_min_max(pos2(l, area_top), pos2(cr.right() - 38.0, area_bottom));
-        card_lyrics(app, ui, area, open, now);
+        card_lyrics(app, ui, area, open, now, false);
         // The same capsule as the collapsed pill, sliding out the bottom of the card.
         if chrome > 0.001 {
             let bar = bar.translate(vec2(0.0, (1.0 - chrome) * (bar.height() + 16.0)));
@@ -3591,5 +4083,84 @@ mod tests {
         save_pill(&dir, false).unwrap();
         assert!(!pill_saved(&dir));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn notch_reveal_waits_for_settled_clean_frame_and_uses_blank_layout_while_hidden() {
+        let mut m = Mini::load(|_| None);
+        let ctx = egui::Context::default();
+        m.on = true;
+        m.notch_entered = false;
+        m.notch_reveal = Some(NotchReveal::WaitGeometry);
+        m.switch = Some(Switch { to_mini: false, step: Step::Settle(Some(vec2(1200.0, 780.0))), since: 0.0, from: vec2(1512.0, 982.0) });
+
+        // Even before winit reports the new content_rect size, leaving Notch stays Blank
+        // and does not arm ReadyToShow until the switch settles.
+        assert_eq!(m.layout(&ctx), Layout::Blank);
+        m.mark_notch_painted(&ctx);
+        assert_eq!(m.notch_reveal, Some(NotchReveal::WaitGeometry));
+
+        // Once settled, ui() paints Full and mark_notch_painted arms ReadyToShow for next logic().
+        m.switch = None;
+        m.on = false;
+        assert_eq!(m.layout(&ctx), Layout::Full);
+        m.mark_notch_painted(&ctx);
+        assert_eq!(m.notch_reveal, Some(NotchReveal::ReadyToShow));
+
+        // Next logic() reveals and clears notch_reveal.
+        m.reveal_notch_if_ready(1.0, false);
+        assert_eq!(m.notch_reveal, None);
+
+        // Hidden-window safety net also clears WaitGeometry when nothing is pending.
+        m.notch_reveal = Some(NotchReveal::WaitGeometry);
+        m.reveal_notch_if_ready(2.0, true);
+        assert_eq!(m.notch_reveal, None);
+    }
+
+    #[test]
+    fn notch_lyrics_allow_reader_scrolling_and_resume_following() {
+        use super::super::karaoke::{Frame, Own, View};
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+
+        let ctx = egui::Context::default();
+        crate::theme::install_fonts(&ctx, "Inter", &[]);
+        for _ in 0..2 {
+            ctx.run_ui(Default::default(), |_| {}).textures_delta.clear();
+        }
+        let lyrics = Lyrics {
+            lines: (0..8).map(|i| Line { start: i * 4000, dur: 4000, text: format!("Playback line {i}"), ..Default::default() }).collect(),
+            sync: Sync::Line,
+            provider: Provider::BLyricsSynced,
+            language: None,
+            songwriters: Vec::new(),
+            unison: None,
+        };
+        let area = Rect::from_min_size(pos2(20.0, 20.0), vec2(348.0, 150.0));
+        let mut view = View::default();
+        let mut draw = |now, t, wheel| {
+            let mut scrolling = false;
+            let input = egui::RawInput {
+                time: Some(now),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                events: vec![egui::Event::PointerMoved(area.center())],
+                ..Default::default()
+            };
+            ctx.run_ui(input, |ui| {
+                ui.input_mut(|i| i.smooth_scroll_delta = vec2(0.0, wheel));
+                let frame = Frame {
+                    lyrics: &lyrics, key: 1, roman: Vec::new(), trans: Vec::new(), romanized: &[], t, playing: true, now, rect: area,
+                    style: &crate::preset::get("ytm-rs").lyrics, accent: Color32::RED, centered: true,
+                    own: Own { size: Some(20.0), anchor: Some(0.5), padding: Some(8.0), ..Default::default() },
+                    fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false,
+                };
+                scrolling = view.show(ui, frame).user_scrolling;
+            }).textures_delta.clear();
+            scrolling
+        };
+        draw(100.0, 1.0, 0.0);
+        assert!(draw(100.1, 1.1, -120.0));
+        assert!(draw(108.0, 9.0, 0.0));
+        assert!(!draw(134.0, 13.0, 0.0));
     }
 }

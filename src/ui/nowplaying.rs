@@ -2345,13 +2345,18 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
 }
 
 fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
+    let copied = plain_lyrics_view(app, ui, rect, lyrics, None);
+    copied_toast(app, copied);
+}
+
+pub(super) fn plain_lyrics_view(app: &App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics, text_size: Option<f32>) -> Option<karaoke::Copied> {
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
     let mut copied = None;
     egui::ScrollArea::vertical().id_salt("plain-lyrics").auto_shrink(false).show(&mut child, |ui| {
         ui.label(egui::RichText::new(crate::tr!("player-lyrics-unsynced")).font(theme::regular(13.0)).color(theme::text_faint()));
         ui.add_space(14.0);
         let style = app.lyric_prefs.style(app.look());
-        let size = style.plain_size().min(rect.width() / 14.0).max(18.0);
+        let size = text_size.unwrap_or_else(|| style.plain_size().min(rect.width() / 14.0).max(18.0));
         for (i, l) in lyrics.lines.iter().enumerate() {
             let font = theme::lyric_line_font_for(&style.font, app.lyric_prefs.weight.unwrap_or(style.weight), size, &l.text);
             let color = theme::with_alpha(Color32::WHITE, 0.85);
@@ -2374,9 +2379,9 @@ fn plain_lyrics(app: &mut App, ui: &mut Ui, rect: Rect, lyrics: &Lyrics) {
             ui.add_space(14.0);
             unison_credit(ui, c);
         }
-        ui.add_space(80.0);
+        ui.add_space(if text_size.is_some() { 12.0 } else { 80.0 });
     });
-    copied_toast(app, copied);
+    copied
 }
 
 fn copied_toast(app: &mut App, copied: Option<karaoke::Copied>) {

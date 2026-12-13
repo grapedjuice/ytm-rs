@@ -515,6 +515,17 @@ mod tests {
             Some(Cmd::Move { from: 5, to: 2, id: None })
         );
         assert_eq!(parse_cmd(r#"{"cmd":"move","value":5}"#), None);
+        // Not a place in the queue, an id that isn't text, or Next that isn't true or false.
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":-1}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":1.5}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":"3"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"remove","value":4,"id":7}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":1,"to":-2}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"move","value":1,"to":2,"id":null}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQ","next":"yes"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXcQQ"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":"dQw4w9WgXc/"}"#), None);
+        assert_eq!(parse_cmd(r#"{"cmd":"enqueue","value":42}"#), None);
         assert_eq!(parse_cmd(r#"{"cmd":"volume_up"}"#), Some(Cmd::VolumeUp));
         assert_eq!(parse_cmd(r#"{"cmd":"volume_down"}"#), Some(Cmd::VolumeDown));
         assert_eq!(

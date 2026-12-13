@@ -298,7 +298,8 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
                 ui.vertical(|ui| {
                     for (i, t) in col.iter().enumerate() {
                         let o = rows_ctx.opts(liked, t, None, false);
-                        if arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                        let resp = arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts));
+                        if widgets::row_activated(ui, &resp, false) {
                             picked = Some(c * rows + i);
                         }
                     }
@@ -371,11 +372,12 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
-            if arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts)).clicked() {
-                if selecting || mods.command || mods.shift {
-                    // A run of picks is of the rows on show, in their order on screen.
-                    sel.pick(page, i, mods.shift, shown.as_deref());
-                } else if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
+            let resp = arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts));
+            if resp.clicked() && (selecting || mods.command || mods.shift) {
+                // A run of picks is of the rows on show, in their order on screen.
+                sel.pick(page, i, mods.shift, shown.as_deref());
+            } else if !selecting && !mods.command && !mods.shift && widgets::row_activated(ui, &resp, false) {
+                if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
                     // What's on show plays, in its order. (Hidden explicit songs alone: the queue
                     // leaves those out.)
                     acts.push(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k));
@@ -1040,7 +1042,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 ui.push_id(i, |ui| {
                     row_drag::grip(ui, drag, ids("songs"), i, t);
                     let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
-                    if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                    let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
+                    if widgets::row_activated(ui, &resp, pick) {
                         acts.push(play(t));
                     }
                 });
@@ -1079,7 +1082,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
-                if track_row(ui, t, &o, acts).clicked() {
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
                 }
             });
@@ -1098,7 +1102,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("more", i), |ui| {
                 row_drag::grip(ui, drag, ids("more"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, true) };
-                if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
+                if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
                 }
             });
@@ -1118,7 +1123,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("episodes", i), |ui| {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
                 let o = RowOpts { pick, ..rows.opts(liked, t, None, false) };
-                if track_row(ui, t, &o, acts).clicked() {
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, pick) {
                     // An episode plays alone: a radio from it would queue songs after it.
                     acts.push(match play(t) {
                         Action::Open(Target::Song(t)) => Action::Play(vec![t], 0),
@@ -1257,7 +1263,8 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         ui.push_id(i, |ui| {
             row_drag::grip(ui, drag, list, i, t);
             let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
-            if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+            let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
+            if widgets::row_activated(ui, &resp, pick) {
                 acts.push(search_play(t, pick, &current));
             }
         });
@@ -1849,7 +1856,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     c[i % 2].push_id(i, |ui| {
                         row_drag::grip(ui, drag, list, i, t);
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
-                        if track_row(ui, t, &o, acts).clicked() {
+                        let resp = track_row(ui, t, &o, acts);
+                        if widgets::row_activated(ui, &resp, false) {
                             acts.push(Action::Play(top.clone(), i));
                         }
                     });
@@ -1861,7 +1869,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             ui.push_id(i, |ui| {
                 row_drag::grip(ui, drag, list, i, t);
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
-                if track_row(ui, t, &o, acts).clicked() {
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, false) {
                     acts.push(Action::Play(top.clone(), i));
                 }
             });
@@ -2988,6 +2997,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         divider(ui);
         setting_row(ui, tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), |ui| {
             toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
+            toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
         });
     });
 }

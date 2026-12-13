@@ -1939,6 +1939,38 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
+fn double_click_id() -> egui::Id {
+    egui::Id::unique("double-click-to-play")
+}
+
+fn focused_row_id() -> egui::Id {
+    egui::Id::unique("focused-track-row")
+}
+
+/// Share Settings › Playback › Double-click to play songs with track rows.
+pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| {
+        d.insert_temp(double_click_id(), on);
+        if !on {
+            d.remove_temp::<Option<egui::Id>>(focused_row_id());
+        }
+    });
+}
+
+pub fn double_click_to_play(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<bool>(double_click_id())).unwrap_or(false)
+}
+
+/// Whether `resp` should play the track row: a double click when the setting is on (unless
+/// `pick` is choosing a song for another action), otherwise a single click.
+pub fn row_activated(ui: &Ui, resp: &Response, pick: bool) -> bool {
+    if !pick && double_click_to_play(ui) {
+        resp.double_clicked()
+    } else {
+        resp.clicked()
+    }
+}
+
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     track_row_with_artist_links(ui, t, o, None, acts)
 }
@@ -1970,6 +2002,14 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let hit_left = if o.pick && o.number.is_none() { rect.left() + 54.0 } else { rect.left() };
     let hit_rect = Rect::from_min_max(pos2(hit_left, rect.top()), pos2(rect.right() - 42.0, rect.bottom()));
     let resp = named(ui.interact(hit_rect, base.id.with("play"), Sense::click()), &song_name(&t.title, t.explicit)).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let double_click = !o.pick && o.selected.is_none() && double_click_to_play(ui);
+    if double_click {
+        let mods = ui.input(|i| i.modifiers);
+        if resp.clicked() && !mods.command && !mods.shift {
+            ui.data_mut(|d| d.insert_temp(focused_row_id(), Some(base.id)));
+        }
+    }
+    let focused = double_click && ui.data(|d| d.get_temp::<Option<egui::Id>>(focused_row_id())).flatten() == Some(base.id);
     let h = theme::anim_bool(ui.ctx(), base.id.with("h"), hovered, 0.15);
     // Grows or shrinks on the row's own place, the list around it staying put.
     let press = if resp.is_pointer_button_down_on() { crate::preset::active().app.controls.press_rows } else { 1.0 };
@@ -1999,7 +2039,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     // While selecting, the cover only shows the song (clicks pick) and picked rows are tinted.
     let h = if o.selected.is_some() { 0.0 } else { h };
     let bars = o.current && !(o.replays && h > 0.0);
-    if o.selected == Some(true) {
+    if o.selected == Some(true) || focused {
         ui.painter().rect_filled(rect, rl.radius, theme::with_alpha(o.accent, 0.14));
     }
     if o.pick {
@@ -3519,5 +3559,71 @@ mod hidden_song_tests {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
         assert!(song_hidden(&ctx, "a"));
         assert!(!song_hidden(&ctx, "b"));
+    }
+}
+
+#[cfg(test)]
+mod double_click_tests {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    use super::{RowOpts, focused_row_id, row_activated, set_double_click_to_play, track_row};
+    use crate::model::Track;
+
+    #[test]
+    fn single_click_selects_and_double_click_activates_when_enabled() {
+        let ctx = egui::Context::default();
+        set_double_click_to_play(&ctx, true);
+        let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        let opts = RowOpts {
+            number: None,
+            show_album: false,
+            plays_col: false,
+            current: false,
+            playing: false,
+            accent: egui::Color32::RED,
+            time: 0.0,
+            liked: false,
+            added: None,
+            pick: false,
+            selected: None,
+            remove: None,
+            queue_remove: None,
+            album_artists: false,
+            replays: false,
+            hidden: false,
+        };
+        let mut time = 0.0;
+        let mut frame = |events| {
+            time += 0.05;
+            let mut mid = Pos2::ZERO;
+            let mut activated = false;
+            let mut acts = Vec::new();
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), time: Some(time), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                mid = ui.cursor().min + vec2(120.0, 24.0);
+                let resp = track_row(ui, &track, &opts, &mut acts);
+                activated = row_activated(ui, &resp, false);
+            });
+            output.textures_delta.clear();
+            (mid, activated)
+        };
+        let (mid, activated) = frame(vec![]);
+        assert!(!activated);
+        assert!(ctx.data(|d| d.get_temp::<Option<egui::Id>>(focused_row_id())).flatten().is_none());
+
+        // First click: selects the row without activating it.
+        frame(vec![Event::PointerMoved(mid), Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        let (_, activated) = frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        assert!(!activated);
+        assert!(ctx.data(|d| d.get_temp::<Option<egui::Id>>(focused_row_id())).flatten().is_some());
+
+        // Second click (double click): activates playback.
+        frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }]);
+        let (_, activated) = frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }]);
+        assert!(activated);
+
+        // Turning the setting off clears the focused row.
+        set_double_click_to_play(&ctx, false);
+        assert!(ctx.data(|d| d.get_temp::<Option<egui::Id>>(focused_row_id())).flatten().is_none());
     }
 }

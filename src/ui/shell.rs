@@ -3028,15 +3028,13 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
             let o = widgets::RowOpts { current, added, remove, queue_remove, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
-            if resp.clicked() {
-                if picking || mods.command || mods.shift {
-                    // Ctrl-click picks one, Shift-click a run of them, a plain one while
-                    // picking toggles: the playing row picks like the rest.
-                    *picked_click = Some((i, mods.shift));
-                } else {
-                    // The playing row pauses/resumes instead of doing nothing.
-                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
-                }
+            if resp.clicked() && (picking || mods.command || mods.shift) {
+                // Ctrl-click picks one, Shift-click a run of them, a plain one while
+                // picking toggles: the playing row picks like the rest.
+                *picked_click = Some((i, mods.shift));
+            } else if !picking && !mods.command && !mods.shift && widgets::row_activated(ui, &resp, false) {
+                // The playing row pauses/resumes instead of doing nothing.
+                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
         });
         let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };

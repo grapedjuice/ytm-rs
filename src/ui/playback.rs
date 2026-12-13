@@ -62,7 +62,10 @@ impl App {
     /// The lyrics shown for the current song: the song's pick, then the listener's order.
     fn lyric_choice(&self) -> Option<&Lyrics> {
         let (id, set) = self.lyrics.as_ref()?;
-        set.get(self.lyric_prefs.choose(id, set)?)
+        self.lyric_prefs
+            .choose(id, set)
+            .and_then(|p| set.get(p))
+            .or_else(|| self.lyrics_custom.then(|| set.sources.first()).flatten())
     }
 
     /// Lyrics have loaded, and no enabled source has any.
@@ -95,6 +98,7 @@ impl App {
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
+            generation: self.lyrics_extras_gen,
         });
         self.extras_asked = Some(want);
         if let Some(r) = req {
@@ -205,6 +209,19 @@ impl App {
 
     pub(super) fn playing(&self) -> bool {
         self.audio.status.playing.load(Ordering::Relaxed)
+    }
+
+    /// Ask for the album of the song starting when its listing named none: a card's text
+    /// doesn't (Home's Listen again), and the media controls, Discord, scrobbles and the
+    /// animated cover all go by it. Once a play; not a video, which has no album.
+    pub(super) fn ask_album(&mut self) {
+        let Some(t) = self.current().filter(|t| t.album.is_none() && !t.has_video()) else { return };
+        if self.album_asked.as_deref() == Some(t.id.as_str()) {
+            return;
+        }
+        let id = t.id.clone();
+        self.album_asked = Some(id.clone());
+        self.backend.request(Req::SongAlbum(id));
     }
 
     /// Fetch the current song's art for the background and accent.
@@ -364,7 +381,7 @@ impl App {
         self.listened_at = s.listened_at;
         self.request_art();
         self.show_in_media(&shown);
-        self.backend.request(Req::Lyrics(shown));
+        self.want_lyrics(shown);
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
@@ -428,7 +445,7 @@ impl App {
         self.resume_counts = true;
         self.request_art();
         self.show_in_media(track);
-        self.backend.request(Req::Lyrics(track.clone()));
+        self.want_lyrics(track.clone());
     }
 
     /// Set the sleep timer, or call it off with `None`.
@@ -707,6 +724,7 @@ impl App {
         }
         // Background art follows the track; lyrics and segments, what plays.
         self.request_art();
+        self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
         if let Some(at) = resumed {
@@ -750,13 +768,72 @@ impl App {
 
     /// Lyrics and SponsorBlock segments for `playing`, which timing is its own.
     pub(super) fn refresh_lyrics(&mut self, playing: Track) {
-        self.lyrics = None;
-        self.lyrics_extras = None;
-        self.extras_asked = None;
-        self.lyric_view.reset();
-        self.backend.request(Req::Lyrics(playing));
+        self.want_lyrics(playing);
         self.segments = None;
         self.request_segments();
+    }
+
+    /// `playing`'s lyrics are the ones to show, asked for when `ask_lyrics` says. The same
+    /// song again keeps what it has, loaded or on its way; an empty answer (no lyrics, or
+    /// a lookup that failed offline) is asked for again.
+    fn want_lyrics(&mut self, playing: Track) {
+        use super::lyrics_ask::Held;
+        self.lyric_view.reset();
+        let held = match &self.lyrics {
+            Some((id, set)) if *id == playing.id => {
+                if set.sources.is_empty() { Held::Empty } else { Held::Lyrics }
+            }
+            _ => Held::Nothing,
+        };
+        if self.lyrics_ask.want(playing, held, std::time::Instant::now()) {
+            self.lyrics = None;
+            self.lyrics_custom = false;
+            self.lyrics_extras = None;
+            self.extras_asked = None;
+        }
+    }
+
+    /// Lyrics are on screen: now playing on them (or on a video, with its line), or the
+    /// mini player in its lyrics mode. The mini player is the window itself, so neither
+    /// shows while it's minimized or in the tray.
+    pub(super) fn lyrics_on_screen(&self) -> bool {
+        if self.window_hidden || self.current().is_none() {
+            return false;
+        }
+        if self.mini.busy() {
+            self.mini.lyrics_on()
+        } else {
+            self.np_open && (self.np_tab == super::NpTab::Lyrics || self.shown_video().is_some())
+        }
+    }
+
+    /// Every frame: ask for the playing song's lyrics once they're due (see `lyrics_ask`).
+    pub(super) fn ask_lyrics(&mut self, ctx: &egui::Context) {
+        let now = std::time::Instant::now();
+        let playing = self.playing() && !self.buffering;
+        // Stalled midway (the download fell behind): not heard, and looked at again soon.
+        let heard = self.lyrics_ask.moving(playing, self.audio.status.position(), now);
+        if playing && !heard && self.lyrics_ask.waiting() {
+            ctx.request_repaint_after(super::lyrics_ask::STALLED);
+        }
+        let seen = super::lyrics_ask::Seen { on_screen: self.lyrics_on_screen(), hidden: self.window_hidden, playing: heard };
+        match self.lyrics_ask.poll(now, seen) {
+            super::lyrics_ask::Due::Now(track) => {
+                log::debug!("lyrics: asking for {} (on screen: {}, playing: {})", track.id, seen.on_screen, seen.playing);
+                let edit = self.lyric_edits.of(&track.id);
+                self.backend.request(Req::Lyrics { track, edit });
+            }
+            super::lyrics_ask::Due::After(wait) => ctx.request_repaint_after(wait),
+            super::lyrics_ask::Due::Wait => {}
+        }
+    }
+
+    /// Ask for `track`'s lyrics now, outside the usual wait (Settings, as a source is
+    /// switched on): it isn't asked for a second time when it's due or wanted again.
+    pub(super) fn ask_lyrics_now(&mut self, track: Track) {
+        self.lyrics_ask.asked_elsewhere(&track.id, std::time::Instant::now());
+        let edit = self.lyric_edits.of(&track.id);
+        self.backend.request(Req::Lyrics { track, edit });
     }
 
     /// Keep the queue topped up so autoplay never stalls at the end; a playlist still
@@ -947,6 +1024,7 @@ impl App {
             m.start(Duration::ZERO);
         }
         self.request_art();
+        self.ask_album();
         self.refresh_lyrics(shown);
         self.top_up();
         self.prefetch_next();

@@ -577,6 +577,7 @@ impl App {
     }
 
     fn open_link(&mut self, link: Link, queue: bool) {
+        let Some(link) = ask_song_artist(self.link_pending.as_ref(), link, &mut self.link_asks) else { return };
         let known = self.link_preview.take().filter(|(l, _)| *l == link).and_then(|(_, song)| song.ok());
         if crate::link::parse(&self.search_text).is_some() {
             self.reset_search();
@@ -599,7 +600,7 @@ impl App {
                 }
                 self.drop_pending_play();
             }
-            (Link::Resolve(_), _) => {}
+            (Link::Resolve(_) | Link::SongArtist { .. }, _) => {}
         }
         self.link_pending = Some(link.clone());
         self.backend.request(Req::Link { link, to: LinkUse::Open });
@@ -1026,6 +1027,45 @@ mod subscription_tests {
         s.start("UCa", false);
         s.finish("UCa", false, false);
         assert!(s.shown("UCa", false, before));
+    }
+}
+
+/// `link`, a click on an unlinked artist credit numbered as a new ask: an answer to an
+/// earlier click on it (before going elsewhere and back) then isn't this one's. `None`:
+/// that credit is being looked up already. Other links as they are.
+fn ask_song_artist(pending: Option<&Link>, link: Link, asks: &mut u64) -> Option<Link> {
+    let Link::SongArtist { video_id, name, .. } = link else { return Some(link) };
+    if let Some(Link::SongArtist { video_id: v, name: n, .. }) = pending
+        && (v, n) == (&video_id, &name)
+    {
+        return None;
+    }
+    *asks += 1;
+    Some(Link::SongArtist { video_id, name, ask: *asks })
+}
+
+#[cfg(test)]
+mod song_artist_ask_tests {
+    use super::*;
+
+    /// Gone elsewhere and back, a second click on the same credit isn't answered by the
+    /// first one's lookup; a click while it's looked up asks nothing more.
+    #[test]
+    fn an_earlier_clicks_answer_is_not_taken_for_a_later_ones() {
+        let credit = || Link::SongArtist { video_id: "v".into(), name: "21 Savage".into(), ask: 0 };
+        let mut asks = 0;
+        let first = ask_song_artist(None, credit(), &mut asks).unwrap();
+        let mut pending = Some(first.clone());
+        assert!(ask_song_artist(pending.as_ref(), credit(), &mut asks).is_none(), "the same click again waits for its answer");
+        // Another page: the lookup is no longer wanted (`App::go`).
+        pending.take_if(|l| matches!(l, Link::SongArtist { .. }));
+        let second = ask_song_artist(pending.as_ref(), credit(), &mut asks).unwrap();
+        pending = Some(second.clone());
+        // The first lookup's answer arrives: not the one waited for (`Resp::Link`).
+        assert!(pending.take_if(|l| *l == first).is_none());
+        assert_eq!(pending.take_if(|l| *l == second), Some(second));
+        let other = Link::Song { id: "x".into(), list: None, start: None };
+        assert_eq!(ask_song_artist(None, other.clone(), &mut asks), Some(other));
     }
 }
 

@@ -88,13 +88,23 @@ pub enum Req {
     /// whole and settled (see `downloads::relist`): with every one there, songs downloaded
     /// for them alone that none lists any more go off disk.
     KeptListed { kept: Vec<String>, lists: Vec<(String, Vec<String>)> },
-    Lyrics(Track),
+    /// A song's lyrics. `edit`: the newest custom-lyrics edit the song had when asked
+    /// (see `lyrics_edit`), given back so a late answer doesn't undo a newer one.
+    Lyrics { track: Track, edit: u64 },
+    /// Manual lyrics search with user-supplied metadata (`generation` matches the response).
+    ManualLyricsSearch { video_id: String, title: String, artist: String, album: Option<String>, duration: Option<u32>, generation: u64 },
+    /// Save user-chosen or imported lyrics for a track. `edit` orders it among the song's
+    /// other saves and resets: an older one finishing later doesn't undo it.
+    SaveCustomLyrics { video_id: String, lyrics: lyrics::Lyrics, edit: u64 },
+    /// Clear saved custom lyrics for a track and re-fetch automatic lyrics (`edit` as above).
+    ClearCustomLyrics { track: Track, edit: u64 },
     /// SponsorBlock's parts of a video to skip.
     Segments { video_id: String },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
-    /// Romanization and translation for the lyric lines of one source.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String },
+    /// Romanization and translation for the lyric lines of one source. `generation` comes
+    /// back with the answer, so one about lines the lyrics no longer are is never shown.
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -128,6 +138,8 @@ pub enum Req {
     MusicVideo(Track),
     /// The animated cover standing in for a song's cover, if it has one.
     Canvas(Track),
+    /// The album of a song whose listing didn't name one (a song played from a card).
+    SongAlbum(String),
     /// Resolve and download a track ahead of time so skipping to it is instant.
     Prefetch { video_id: String, song_of: Option<Track> },
     /// Open and queue the next track's decoder ahead of the current song's end for gapless playback.
@@ -184,7 +196,7 @@ impl Req {
             Req::Search(_) | Req::SearchSignedOut(_) | Req::SearchIn { .. } | Req::SearchMore { .. } => crate::tr!("settings-search"),
             Req::Suggest { .. } => crate::tr!("settings-search"),
             Req::ForgetSearch(_) => crate::tr!("nav-remove-recent-search"),
-            Req::Album { .. } => crate::tr!("ui-album"),
+            Req::Album { .. } | Req::SongAlbum(_) => crate::tr!("ui-album"),
             Req::Artist(_) | Req::ArtistReleases { .. } => crate::tr!("ui-artist"),
             Req::Playlist { .. } => crate::tr!("transfer-playlist"),
             Req::Library => crate::tr!("nav-library"),
@@ -199,7 +211,7 @@ impl Req {
             Req::Download { .. } | Req::DownloadMany { .. } => crate::tr!("settings-download"),
             Req::ExportPlaylist { .. } => crate::tr!("dialog-export-playlist"),
             Req::Delete { .. } | Req::KeptListed { .. } => crate::tr!("widget-delete-download"),
-            Req::Lyrics(_) => crate::tr!("settings-lyrics"),
+            Req::Lyrics { .. } | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
@@ -240,8 +252,32 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics(_) | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. })
+        matches!(self, Req::Suggest { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(_) | Req::Lyrics { .. } | Req::Segments { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
+}
+
+/// The newest custom-lyrics edit (a save or reset) each song has had this run, so one that
+/// finishes after a newer one doesn't undo it. Held while an edit writes; taken before
+/// `downloads`' own lock.
+static LYRICS_EDITS: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+
+fn lyrics_edits() -> std::sync::MutexGuard<'static, Option<HashMap<String, u64>>> {
+    LYRICS_EDITS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Note `edit` as `video_id`'s newest, unless a newer one came first (false).
+fn newest_edit(edits: &mut Option<HashMap<String, u64>>, video_id: &str, edit: u64) -> bool {
+    let edits = edits.get_or_insert_default();
+    if edits.get(video_id).is_some_and(|&newest| newest > edit) {
+        return false;
+    }
+    edits.insert(video_id.to_owned(), edit);
+    true
+}
+
+/// `video_id`'s newest lyrics edit (save or reset), to tell later whether one came since.
+fn lyrics_edit_now(edits: &Option<HashMap<String, u64>>, video_id: &str) -> Option<u64> {
+    edits.as_ref().and_then(|e| e.get(video_id)).copied()
 }
 
 /// What a link is looked up for.
@@ -270,17 +306,27 @@ pub struct Explore {
     pub moods: Vec<ytm::MoodGroup>,
 }
 
-/// A search's song or video list, whose pages turn over independently.
+/// A search's list that opens in full from its Show all. The songs' and the videos' pages
+/// turn over independently.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum SearchSection {
     Songs,
     Videos,
+    /// Every artist, album or playlist found, where the page shows the few the search's
+    /// own answer ranked.
+    Artists,
+    Albums,
+    Playlists,
 }
 
 pub struct SearchResults {
     pub query: String,
     /// All of YouTube Music, or just your library or your uploads.
     pub scope: ytm::Scope,
+    /// YouTube Music's own Top result for the search, when it answered with one.
+    pub top: Option<Card>,
+    /// The spelling its answer went by, or offers.
+    pub spelling: Option<ytm::Spelling>,
     pub tracks: Vec<Track>,
     /// The token for the songs after these, while YouTube Music has more.
     pub tracks_more: Option<String>,
@@ -295,6 +341,11 @@ pub struct SearchResults {
     pub albums: Vec<Card>,
     pub artists: Vec<Card>,
     pub playlists: Vec<Card>,
+    /// Every artist, album and playlist the searches of each kind found, for Show all,
+    /// when the shelves above are the few the search's own answer ranked.
+    pub all_artists: Vec<Card>,
+    pub all_albums: Vec<Card>,
+    pub all_playlists: Vec<Card>,
     /// Playlists made by YouTube Music's listeners.
     pub community: Vec<Card>,
     /// Podcast shows and episodes, when podcasts are shown.
@@ -317,6 +368,9 @@ pub struct Collection {
     pub description: Option<String>,
     pub thumbs: Vec<Thumb>,
     pub tracks: Vec<Track>,
+    /// By row, the music video an album row stood for before its song took its place
+    /// (`None`: the row wasn't swapped). Its credits link artists the album only names.
+    pub album_credit_videos: Vec<Option<String>>,
     /// Each track's playlist entry id (`setVideoId`), for removing it; empty for albums.
     pub set_ids: Vec<Option<String>>,
     /// How many songs the playlist's header counts (unplayable ones too, so it can be more
@@ -342,6 +396,12 @@ pub struct PlaylistSort {
 }
 
 impl Collection {
+    /// The video whose credits row `row` (playing `playback_id`) links its artists by: the
+    /// music video it stood for, else the song itself. By row, as two rows can play one song.
+    pub fn artist_credit_video<'a>(&'a self, row: usize, playback_id: &'a str) -> &'a str {
+        self.album_credit_videos.get(row).and_then(Option::as_deref).unwrap_or(playback_id)
+    }
+
     /// A podcast show: its page lists episodes.
     pub fn is_show(&self) -> bool {
         ytm::list_id(&self.id) != self.id
@@ -533,6 +593,8 @@ pub enum Resp {
     VideoStream { video_id: String, max_height: u32, stream: Option<innertube::VideoStream> },
     /// `clip`: the HLS playlist of the song's animated cover; `None`: it has none.
     Canvas { video_id: String, clip: Option<String> },
+    /// `Req::SongAlbum`'s answer, when the song has an album.
+    SongAlbum { video_id: String, album: crate::model::Link },
     Suggest { query: String, round: u64, terms: Vec<ytm::Suggestion>, hits: Vec<Card> },
     /// An album or playlist; `more`: the rest of its songs follow in `CollectionMore`.
     Collection { load: u64, c: Collection, more: bool },
@@ -567,8 +629,13 @@ pub enum Resp {
     ConfirmDownload { target: Option<Target>, title: String, tracks: Vec<Track>, count: usize, kept: Option<KeptDownload> },
     /// A kept-list check ended, even when there was nothing to queue.
     KeptDownloadChecked(KeptDownload),
-    /// Every source's lyrics for a song (empty when nobody has them).
-    Lyrics { video_id: String, lyrics: LyricsSet },
+    /// Every source's lyrics for a song (empty when nobody has them). `custom`: saved by the
+    /// user. `edit`: the request's, older than the song's newest edit when it's out of date.
+    Lyrics { video_id: String, lyrics: LyricsSet, custom: bool, edit: u64 },
+    /// Results of a manual lyrics search (`generation` matches the request).
+    ManualLyricsSearch { video_id: String, generation: u64, results: Result<LyricsSet, String> },
+    /// User-chosen or imported lyrics saved for `video_id` (`edit`: the request's).
+    CustomLyricsSaved { video_id: String, lyrics: LyricsSet, edit: u64 },
     /// Who submitted a song's saved Unison lyrics, found after they were shown crediting
     /// Unison alone: each source's credit.
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
@@ -576,7 +643,7 @@ pub enum Resp {
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
-    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras },
+    LyricsExtras { video_id: String, source: String, target: String, extras: crate::translate::Extras, generation: u64 },
     /// `None`: there's no cover to take colours from (the song has none, or it couldn't
     /// be fetched).
     Art { key: String, art: Option<Art> },
@@ -608,7 +675,8 @@ pub enum Resp {
     LikedMany { video_ids: Vec<String>, failed: Vec<String>, like: bool, others: Vec<String> },
     /// A subscribe or unsubscribe went through (`ok`), or didn't.
     Subscribed { channel_id: String, on: bool, ok: bool },
-    PlaylistCreated { id: String, songs: usize },
+    /// A playlist was made: its id and name, and how many songs it started with.
+    PlaylistCreated { id: String, title: String, songs: usize },
     PlaylistChanged { id: String, change: PlaylistChange },
     /// Songs (`video_ids`) weren't taken out of this playlist, though they've left it here
     /// already.
@@ -702,6 +770,11 @@ fn search_in(found: ytm::ScopedResults, query: String, scope: ytm::Scope) -> Sea
     let mut r = SearchResults {
         query,
         scope,
+        top: None,
+        spelling: None,
+        all_artists: Vec::new(),
+        all_albums: Vec::new(),
+        all_playlists: Vec::new(),
         tracks,
         tracks_more: None,
         tracks_more_loading: false,
@@ -1600,6 +1673,10 @@ impl Backend {
                 Ok(ytm::song(api, id, me).await?.map(LinkTo::Song))
             }
             Link::Resolve(url) => Ok(ytm::resolve(api, url).await?.map(LinkTo::Page)),
+            Link::SongArtist { video_id, name, .. } => {
+                let id = ytm::song_artist(api, video_id, name, me).await?;
+                Ok(id.map(|id| LinkTo::Page(Target::Artist(id))))
+            }
             Link::Page(_) | Link::Jam(_) => Ok(None),
         }
     }
@@ -1682,6 +1759,10 @@ impl Backend {
                     Some(q) => Resp::ServerQueue(q),
                     None => return Ok(None),
                 },
+                Req::SongAlbum(video_id) => match ytm::song(api, &video_id, me).await?.and_then(|t| t.album).filter(|a| !a.name.trim().is_empty()) {
+                    Some(album) => Resp::SongAlbum { video_id, album },
+                    None => return Ok(None),
+                },
                 Req::SongRating { video_id, round } => {
                     let rating = match tokio::time::timeout(std::time::Duration::from_secs(10), ytm::song_rating(api, &video_id)).await {
                         Ok(Ok(rating)) => rating,
@@ -1694,9 +1775,77 @@ impl Backend {
                     Resp::SongRating { video_id, round, rating }
                 }
                 Req::Upload(files) => self.upload(&files).await?,
-                Req::Lyrics(track) => {
+                Req::Lyrics { track, edit } => {
                     let video_id = track.id.clone();
-                    Resp::Lyrics { lyrics: self.lyrics_for(&track).await, video_id }
+                    let (lyrics, custom) = self.lyrics_for(&track).await;
+                    Resp::Lyrics { lyrics, video_id, custom, edit }
+                }
+                Req::ManualLyricsSearch { video_id, title, artist, album, duration, generation } => {
+                    let results = self.lyrics.search_manual(&video_id, &title, &artist, album.as_deref(), duration).await.map_err(|e| {
+                        log::warn!("manual lyrics search for {video_id}: {e:#}");
+                        crate::tr!("dialog-lyrics-search-failed").to_owned()
+                    });
+                    Resp::ManualLyricsSearch { video_id, generation, results }
+                }
+                Req::SaveCustomLyrics { video_id, lyrics, edit } => {
+                    let set = LyricsSet { sources: vec![lyrics], incomplete: false };
+                    let (store, id, keep) = (self.lyrics.clone(), video_id.clone(), set.clone());
+                    tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+                        // Held to the end, so a reset or save after it waits its turn.
+                        let mut edits = lyrics_edits();
+                        if !newest_edit(&mut edits, &id, edit) {
+                            return Ok(());
+                        }
+                        store.save_custom(&id, &keep)?;
+                        store.invalidate_recent(&id);
+                        crate::downloads::save_lyrics(&id, &keep);
+                        Ok(())
+                    })
+                    .await??;
+                    Resp::CustomLyricsSaved { video_id, lyrics: set, edit }
+                }
+                Req::ClearCustomLyrics { track, edit } => {
+                    let (store, id) = (self.lyrics.clone(), track.id.clone());
+                    let cleared = tokio::task::spawn_blocking(move || {
+                        let mut edits = lyrics_edits();
+                        if !newest_edit(&mut edits, &id, edit) {
+                            return Ok(false);
+                        }
+                        store.clear_custom(&id)?;
+                        store.invalidate_recent(&id);
+                        Ok(true)
+                    })
+                    .await
+                    .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                    match cleared {
+                        // A newer save or reset came first: this one's answer is out of date.
+                        Ok(false) => Resp::Lyrics { video_id: track.id, lyrics: LyricsSet::default(), custom: false, edit },
+                        Err(e) => {
+                            log::warn!("couldn't clear the custom lyrics of {}: {e}", track.id);
+                            let _ = self.tx.send(Resp::Error(crate::tr!("toast-lyrics-reset-failed").to_owned()));
+                            let (lyrics, custom) = self.lyrics_for(&track).await;
+                            Resp::Lyrics { video_id: track.id, lyrics, custom, edit }
+                        }
+                        Ok(true) => {
+                            let set = self.fetch_lyrics(&track).await;
+                            let (store, id, keep) = (self.lyrics.clone(), track.id.clone(), set.clone());
+                            let reset = tokio::task::spawn_blocking(move || {
+                                let edits = lyrics_edits();
+                                if lyrics_edit_now(&edits, &id) == Some(edit) {
+                                    crate::downloads::reset_lyrics(&id, &keep, || !store.has_custom(&id))
+                                } else {
+                                    Ok(())
+                                }
+                            })
+                            .await
+                            .unwrap_or_else(|e| Err(std::io::Error::other(e)));
+                            if let Err(e) = reset {
+                                log::warn!("couldn't remove the downloaded lyrics of {}: {e}", track.id);
+                                let _ = self.tx.send(Resp::Error(crate::tr!("toast-lyrics-reset-failed").to_owned()));
+                            }
+                            Resp::Lyrics { video_id: track.id, lyrics: set, custom: false, edit }
+                        }
+                    }
                 }
                 Req::Comments { video_id } => {
                     let page = ytm::comments(api, &video_id, me).await.map(|p| p.unwrap_or_else(|| serde_json::json!({ "commentsOff": true })));
@@ -1738,10 +1887,10 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target } => {
+                Req::LyricsExtras { video_id, source, lines, lang, target, generation } => {
                     let key = format!("{video_id}_{source}");
                     let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
-                    Resp::LyricsExtras { video_id, source, target, extras }
+                    Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {
                     let fetched = async {
@@ -1795,7 +1944,11 @@ impl Backend {
                 Req::Link { link, to } => {
                     let found = match self.follow(&link, to, me).await {
                         Ok(Some(to)) => Ok(to),
-                        Ok(None) => Err(crate::tr!("link-not-found").to_owned()),
+                        Ok(None) => Err(if let Link::SongArtist { name, .. } = &link {
+                            crate::tr!("link-artist-not-found", artist = name.as_str())
+                        } else {
+                            crate::tr!("link-not-found").to_owned()
+                        }),
                         Err(e) => {
                             log::warn!("{what} failed: {e:#}");
                             Err(if !unreachable(&e) {
@@ -1836,7 +1989,7 @@ impl Backend {
                     // Its lyrics too, for offline; the download is done without waiting for them.
                     let (this, song) = (self.clone(), t.clone());
                     tokio::spawn(async move {
-                        let found = this.lyrics_for(&song).await.sources.len();
+                        let found = this.lyrics_for(&song).await.0.sources.len();
                         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
                     });
                     Resp::Downloaded { title: t.title, path }
@@ -1994,7 +2147,7 @@ impl Backend {
                         many => ytm::create_playlist_with(api, &title, many).await?,
                     };
                     note_new_playlist(&self.new_playlists, &id);
-                    Resp::PlaylistCreated { id, songs: video_ids.len() }
+                    Resp::PlaylistCreated { id, title, songs: video_ids.len() }
                 }
                 Req::EditPlaylist { id, title, description, privacy, cover } => {
                     ytm::edit_playlist(api, &id, &title, &description, privacy.as_deref()).await?;
@@ -2163,7 +2316,8 @@ impl Backend {
     }
 
     /// Songs, videos, albums, artists and playlists for a search, asked at once (podcast
-    /// shows and episodes too when those are shown). Only the songs must arrive.
+    /// shows and episodes too when those are shown), with the Top result and spelling of
+    /// the search's own answer. Only the songs must arrive.
     async fn search(&self, query: String, me: bool) -> anyhow::Result<Resp> {
         let api = &*self.api;
         let podcasts = async {
@@ -2173,7 +2327,8 @@ impl Backend {
             let (shows, episodes) = tokio::join!(ytm::search_cards(api, &query, ytm::Filter::Podcasts, me), ytm::search_episodes(api, &query, me));
             (shows.unwrap_or_default(), episodes.unwrap_or_default())
         };
-        let (t, v, al, ar, pl, cm, (podcasts, episodes)) = tokio::join!(
+        let (lead, t, v, al, ar, pl, cm, (podcasts, episodes)) = tokio::join!(
+            ytm::search_lead(api, &query, me),
             ytm::search_songs_page(api, &query, me),
             ytm::search_videos_page(api, &query, me),
             ytm::search_cards(api, &query, ytm::Filter::Albums, me),
@@ -2183,18 +2338,37 @@ impl Backend {
             podcasts,
         );
         let (t, v) = (t?, v.unwrap_or_default());
+        let (albums, artists, playlists) = (al.unwrap_or_default(), ar.unwrap_or_default(), pl.unwrap_or_default());
+        // Only playlists, should the reply carry another kind of shelf too.
+        let community: Vec<Card> = cm.unwrap_or_default().into_iter().filter(|c| matches!(c.target, Target::Playlist(_))).collect();
+        let lead = lead.inspect_err(|e| log::warn!("the search's own answer didn't load: {e:#}")).unwrap_or_default();
+        // A shelf is what the search's own answer ranked of its kind, and the search of
+        // that kind alone fills its Show all. Where the answer ranked none, the shelf is
+        // that search, as the whole page is without the answer.
+        let ranked = |picks: Vec<Card>, found: Vec<Card>| if picks.is_empty() { (found, Vec::new()) } else { (picks, found) };
+        let (albums, all_albums) = ranked(lead.albums, albums);
+        let (artists, all_artists) = ranked(lead.artists, artists);
+        let (playlists, community, all_playlists) = if lead.playlists.is_empty() {
+            (playlists, community, Vec::new())
+        } else {
+            (lead.playlists, Vec::new(), playlists.into_iter().chain(community).collect())
+        };
         Ok(Resp::Search(SearchResults {
+            top: lead.top,
+            spelling: lead.spelling,
             tracks: t.tracks,
             tracks_more: t.continuation,
             tracks_more_loading: false,
             videos: v.tracks,
             videos_more: v.continuation,
             videos_more_loading: false,
-            albums: al.unwrap_or_default(),
-            artists: ar.unwrap_or_default(),
-            playlists: pl.unwrap_or_default(),
-            // Only playlists, should the reply carry another kind of shelf too.
-            community: cm.unwrap_or_default().into_iter().filter(|c| matches!(c.target, Target::Playlist(_))).collect(),
+            albums,
+            artists,
+            playlists,
+            community,
+            all_albums,
+            all_artists,
+            all_playlists,
             podcasts,
             episodes,
             query,
@@ -2317,34 +2491,82 @@ impl Backend {
         Ok(())
     }
 
-    /// A song's lyrics. A downloaded song's are kept: shown at once from what was saved
-    /// (offline too), and saved again from a fresh look in the background.
-    async fn lyrics_for(&self, t: &Track) -> LyricsSet {
-        if crate::downloads::path(&t.id).is_none() {
-            return self.fetch_lyrics(t).await;
-        }
-        let saved = tokio::task::spawn_blocking({
+    /// A song's lyrics and whether they are user-saved custom lyrics. A downloaded song's
+    /// are kept: shown at once from what was saved (offline too), and saved again from a
+    /// fresh look in the background unless custom lyrics exist.
+    async fn lyrics_for(&self, t: &Track) -> (LyricsSet, bool) {
+        let custom = tokio::task::spawn_blocking({
+            let store = self.lyrics.clone();
             let id = t.id.clone();
-            move || crate::downloads::saved_lyrics(&id)
+            move || store.load_custom(&id)
         })
         .await
         .ok()
         .flatten();
+        if let Some(custom_set) = custom
+            && !custom_set.sources.is_empty()
+        {
+            if crate::downloads::path(&t.id).is_some() {
+                // The download keeps them too (set before it was downloaded, say).
+                let (store, id) = (self.lyrics.clone(), t.id.clone());
+                tokio::task::spawn_blocking(move || crate::downloads::keep_custom_lyrics(&id, || store.load_custom(&id)));
+                if crate::downloads::lacks_plays(&t.id) {
+                    let (this, t) = (self.clone(), t.clone());
+                    tokio::spawn(async move {
+                        if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
+                            crate::downloads::set_plays(&t.id, plays);
+                        }
+                    });
+                }
+            }
+            return (custom_set, true);
+        }
+        if crate::downloads::path(&t.id).is_none() {
+            return (self.fetch_lyrics(t).await, false);
+        }
+        let (saved, age) = tokio::task::spawn_blocking({
+            let id = t.id.clone();
+            move || (crate::downloads::saved_lyrics(&id), crate::downloads::saved_lyrics_age(&id))
+        })
+        .await
+        .unwrap_or_default();
+        // A download saved without its plays gets them now, while online.
+        if crate::downloads::lacks_plays(&t.id) {
+            let (this, t) = (self.clone(), t.clone());
+            tokio::spawn(async move {
+                if let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await {
+                    crate::downloads::set_plays(&t.id, plays);
+                }
+            });
+        }
+        let saved = match saved {
+            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => {
+                // The file's lyrics tag follows a source order changed since (no lookup).
+                let id = t.id.clone();
+                tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
+                return (saved, false);
+            }
+            saved => saved,
+        };
         let video_id = t.id.clone();
         let (this, t) = (self.clone(), t.clone());
+        // A save or reset after the look started wins over what it finds.
+        let started = lyrics_edit_now(&lyrics_edits(), &t.id);
         let fresh = tokio::spawn(async move {
-            // A download saved without its plays gets them now, while online.
-            if crate::downloads::lacks_plays(&t.id)
-                && let Ok(Some(plays)) = ytm::song_plays(&this.api, &t).await
-            {
-                crate::downloads::set_plays(&t.id, plays);
-            }
             let set = this.fetch_lyrics(&t).await;
             let keep = set.clone();
-            let _ = tokio::task::spawn_blocking(move || crate::downloads::save_lyrics(&t.id, &keep)).await;
+            let store = this.lyrics.clone();
+            // Custom lyrics saved meanwhile stay: checked once it's this write's turn.
+            let _ = tokio::task::spawn_blocking(move || {
+                let edits = lyrics_edits();
+                if lyrics_edit_now(&edits, &t.id) == started {
+                    crate::downloads::save_lyrics_if(&t.id, &keep, || !store.has_custom(&t.id));
+                }
+            })
+            .await;
             set
         });
-        match saved {
+        let set = match saved {
             // Unison lyrics saved before they carried its credit don't wait for the fresh
             // look, which can take long on a poor connection: they credit Unison alone
             // until it names who submitted the same lyrics.
@@ -2371,7 +2593,8 @@ impl Backend {
                 saved
             }
             None => fresh.await.unwrap_or_default(),
-        }
+        };
+        (set, false)
     }
 
     async fn fetch_lyrics(&self, t: &Track) -> LyricsSet {
@@ -2391,7 +2614,7 @@ impl Backend {
         };
         let mut set = self.lyrics.fetch(&query, ytm::lyrics(&self.api, &t.id)).await.unwrap_or_else(|e| {
             log::warn!("lyrics failed: {e:#}");
-            LyricsSet::default()
+            LyricsSet { incomplete: true, ..Default::default() }
         });
         // Dev hook: YTM_LYRICS_FAIL=<source key>[,<key>…] makes those sources come back empty.
         if let Ok(fail) = std::env::var("YTM_LYRICS_FAIL") {
@@ -3167,7 +3390,7 @@ impl Backend {
             return Ok(None);
         }
         // Its lyrics too, for offline: before the next song, so a long run doesn't pile them up.
-        let found = self.lyrics_for(&song).await.sources.len();
+        let found = self.lyrics_for(&song).await.0.sources.len();
         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
         Ok(Some(Saved { id: song.id, path, new }))
     }
@@ -3784,30 +4007,6 @@ fn saved_playlist_visible(card: &Card) -> bool {
     card.target != Target::Playlist("SE".into()) || card.subtitle.split(|c: char| !c.is_ascii_digit()).any(|w| w.parse::<u64>().is_ok_and(|n| n > 0))
 }
 
-pub fn compact(n: u64) -> String {
-    if n < 1_000 {
-        return n.to_string();
-    }
-    let units = [(1e3, "K"), (1e6, "M"), (1e9, "B")];
-    // The unit the number rounds into: 999,950 is "1M", not "1000K".
-    let mut at = match n {
-        1_000..1_000_000 => 0,
-        1_000_000..1_000_000_000 => 1,
-        _ => 2,
-    };
-    let rounded = |at: usize| {
-        let v = n as f64 / units[at].0;
-        // "6M", not "6.0M"; three significant figures and up need no decimal.
-        if v >= 99.95 { format!("{v:.0}") } else { format!("{v:.1}") }
-    };
-    let mut s = rounded(at);
-    if at + 1 < units.len() && s.parse::<f64>().is_ok_and(|v| v >= 1000.0) {
-        at += 1;
-        s = rounded(at);
-    }
-    format!("{}{}", s.strip_suffix(".0").unwrap_or(&s), units[at].1)
-}
-
 /// The picture of artist `id` among artists found by `name`: the one with that id, or else
 /// one with that very name (a channel's songs can name an id search doesn't list).
 fn artist_pic(found: &[Card], id: &str, name: &str) -> Option<crate::discord::Badge> {
@@ -3828,6 +4027,83 @@ fn unreachable(e: &anyhow::Error) -> bool {
 
 pub fn art_url(t: &Track) -> Option<String> {
     model::pick(&t.thumbs, 120).map(|u| sized(u, 544))
+}
+
+/// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
+/// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
+/// in while that source is on (it may just have been switched on). Lyrics saved while a
+/// source failed to answer are looked up again, to fill in what it missed.
+fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
+    age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
+        && !saved.incomplete
+        && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
+        && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
+}
+
+#[cfg(test)]
+mod saved_lyrics_tests {
+    use super::saved_lyrics_current;
+    use crate::lyrics::{Lyrics, LyricsSet, Provider, Sync, UnisonCredit};
+    use std::time::Duration;
+
+    fn set(provider: Provider, unison: Option<UnisonCredit>) -> LyricsSet {
+        let l = Lyrics { lines: vec![], sync: Sync::Line, provider, language: None, songwriters: vec![], unison };
+        LyricsSet { sources: vec![l], ..Default::default() }
+    }
+
+    const DAY: Duration = Duration::from_secs(24 * 3600);
+
+    #[test]
+    fn fresh_saved_lyrics_skip_the_fresh_look() {
+        let saved = set(Provider::LrclibSynced, None);
+        assert!(saved_lyrics_current(&saved, Some(DAY), false));
+        assert!(saved_lyrics_current(&saved, Some(27 * DAY), false));
+    }
+
+    #[test]
+    fn old_missing_or_uncredited_lyrics_are_looked_up_again() {
+        let saved = set(Provider::LrclibSynced, None);
+        // Older than the cache's 28 days, or of no known age.
+        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), false));
+        assert!(!saved_lyrics_current(&saved, None, false));
+        // NetEase on, and nothing of it saved: it may have just been switched on.
+        assert!(!saved_lyrics_current(&saved, Some(DAY), true));
+        // Unison's lyrics without its credit wait for the fresh look to name the submitter.
+        let unison = Provider::UnisonSynced;
+        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+    }
+
+    #[test]
+    fn lyrics_saved_while_a_source_failed_are_looked_up_again() {
+        // Still saved (and shown offline), but a fresh look fills in what the source missed.
+        let partial = LyricsSet { incomplete: true, ..set(Provider::LrclibSynced, None) };
+        assert!(!saved_lyrics_current(&partial, Some(DAY), false));
+    }
+}
+
+#[cfg(test)]
+mod lyrics_edit_tests {
+    use super::*;
+
+    /// A background look started before a reset (or save) doesn't write after it.
+    #[test]
+    fn a_look_started_before_a_newer_edit_is_stale() {
+        let mut edits = None;
+        // A look starts with no edits yet, and finishes with none: it writes.
+        let started = lyrics_edit_now(&edits, "v");
+        assert_eq!(lyrics_edit_now(&edits, "v"), started);
+        // Custom lyrics saved (1) and then cleared (2) while it looked: it doesn't.
+        assert!(newest_edit(&mut edits, "v", 1));
+        assert!(newest_edit(&mut edits, "v", 2));
+        assert_ne!(lyrics_edit_now(&edits, "v"), started);
+        // A look started after the reset writes, and another song's edits don't count.
+        let started = lyrics_edit_now(&edits, "v");
+        assert!(newest_edit(&mut edits, "w", 3));
+        assert_eq!(lyrics_edit_now(&edits, "v"), started);
+        // An older edit arriving late changes nothing.
+        assert!(!newest_edit(&mut edits, "v", 1));
+        assert_eq!(lyrics_edit_now(&edits, "v"), started);
+    }
 }
 
 #[cfg(test)]
@@ -4272,27 +4548,6 @@ mod resolve_tests {
         let (file, size) = stream::probe_feed(&http, &feed.url, webmusic::UA).await.unwrap();
         println!("  -> {file}: {size} bytes");
         assert!(size > 0);
-    }
-}
-
-#[cfg(test)]
-mod compact_tests {
-    use super::compact;
-
-    #[test]
-    fn counts_round_into_the_next_unit() {
-        assert_eq!(compact(999), "999");
-        assert_eq!(compact(1_000), "1K");
-        assert_eq!(compact(1_260), "1.3K");
-        assert_eq!(compact(99_960), "100K");
-        assert_eq!(compact(123_456), "123K");
-        assert_eq!(compact(999_499), "999K");
-        assert_eq!(compact(999_500), "1M");
-        assert_eq!(compact(999_950), "1M");
-        assert_eq!(compact(6_000_000), "6M");
-        assert_eq!(compact(999_960_000), "1B");
-        assert_eq!(compact(3_600_000_000), "3.6B");
-        assert_eq!(compact(1_234_000_000_000), "1234B");
     }
 }
 

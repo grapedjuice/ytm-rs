@@ -229,6 +229,70 @@ pub fn is_elided(g: &egui::Galley, text: &str) -> bool {
     (last.starts_with('…') && !orig_last.starts_with('…')) || (last.ends_with('…') && !orig_last.ends_with('…'))
 }
 
+/// A description's closing credit, as YouTube Music writes one under text that's
+/// Wikipedia's: "From Wikipedia (https://…) under Creative Commons … (http://…)". Returns
+/// the text above that line, and the line itself in pieces: each run of words with the
+/// address that followed it in brackets, if one did. No pieces when there's no such line.
+pub fn split_credit(text: &str) -> (&str, Vec<(&str, Option<&str>)>) {
+    let text = text.trim_end();
+    let start = text.rfind('\n').map_or(0, |i| i + 1);
+    let line = &text[start..];
+    if !line.contains("wikipedia.org/") {
+        return (text, Vec::new());
+    }
+    let mut parts = Vec::new();
+    let mut rest = line;
+    while let Some(open) = ["(https://", "(http://"].iter().filter_map(|p| rest.find(p)).min() {
+        // An article's address can have brackets of its own ("Prince_(musician)").
+        let mut depth = 0usize;
+        let close = rest[open..].char_indices().find_map(|(i, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(open + i)
+        });
+        let Some(close) = close else { break };
+        parts.push((rest[..open].trim(), Some(&rest[open + 1..close])));
+        rest = &rest[close + 1..];
+    }
+    if parts.is_empty() {
+        return (text, parts);
+    }
+    if !rest.trim().is_empty() {
+        parts.push((rest.trim(), None));
+    }
+    (text[..start].trim_end(), parts)
+}
+
+/// [`split_credit`]'s pieces on a line of their own, small and dim: the ones with an
+/// address open it when clicked.
+pub fn credit_line(ui: &mut Ui, parts: &[(&str, Option<&str>)]) {
+    if parts.is_empty() {
+        return;
+    }
+    ui.add_space(8.0);
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(4.0, 2.0);
+        for &(words, url) in parts.iter().filter(|(w, _)| !w.is_empty()) {
+            let g = galley(ui, words, theme::regular(12.5), theme::text_dim(), f32::INFINITY);
+            let Some(url) = url else {
+                ui.label(g);
+                continue;
+            };
+            let (r, resp) = ui.allocate_exact_size(g.size(), Sense::click());
+            let resp = named(resp, words).on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(url);
+            let color = if resp.hovered() { theme::text() } else { theme::text_dim() };
+            ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color.gamma_multiply(if resp.hovered() { 1.0 } else { 0.5 })));
+            ui.painter().galley(r.min, g, color);
+            if resp.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    });
+}
+
 /// Show `text` in a hover tooltip when `g` was truncated to fit `rect`.
 /// Uses `Sense::hover()` so parent rows, cards, and buttons keep their click and hover
 /// states, and works on disabled widgets too (such as disabled settings rows).
@@ -371,22 +435,39 @@ pub fn linked_text(
     width: f32,
     acts: &mut Vec<Action>,
 ) -> Rect {
+    artist_text(ui, pos, text, links, None, font, color, width, acts)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn artist_text(
+    ui: &Ui,
+    pos: Pos2,
+    text: &str,
+    links: &[Link],
+    video_id: Option<&str>,
+    font: egui::FontId,
+    color: Color32,
+    width: f32,
+    acts: &mut Vec<Action>,
+) -> Rect {
     let g = galley(ui, text, font, color, width);
     let rect = Rect::from_min_size(pos, g.size());
-    // Names are found in the text as shown: right-to-left text is reordered, its names
-    // with it, and they no longer come in reading order.
+    // Names are found in reading order, then followed to where they're shown: right-to-left
+    // text is reordered, its names with it. A right-to-left row too long for its space
+    // shows its start and "…" (see `rtl_fit`), as long as the whole.
     let shown = g.job.text.clone();
-    let rtl = crate::bidi::has_rtl(text);
-    let mut search_from = 0;
-    for (i, l) in links.iter().enumerate() {
-        let name = crate::bidi::visual(&l.name);
-        let from = if rtl { 0 } else { search_from };
-        let Some(off) = shown[from..].find(name.as_ref()) else { continue };
-        let start = from + off;
-        let end = start + name.len();
-        // A shorter linked name can also occur inside a preceding unlinked name.
-        search_from = end;
-        let Some(id) = &l.id else { continue };
+    let kept = match text.get(..shown.len().saturating_sub('…'.len_utf8())) {
+        Some(start) if crate::bidi::visual(text) != shown => start.len(),
+        _ => text.len(),
+    };
+    let spans = credit_spans(text, kept, crate::bidi::rtl_base(text), links);
+    for (i, (l, span)) in links.iter().zip(spans).enumerate() {
+        let Some(std::ops::Range { start, end }) = span else { continue };
+        // An unlinked credit is looked up by name, which can't tell it from a namesake in the row.
+        let video_id = video_id.filter(|_| l.id.is_some() || !has_namesake(links, i));
+        if l.id.is_none() && video_id.is_none() {
+            continue;
+        }
         let c0 = shown[..start].chars().count();
         let c1 = shown[..end].chars().count();
         let x0 = g.pos_from_cursor(egui::text::CCursor::new(c0)).min.x;
@@ -401,7 +482,12 @@ pub fn linked_text(
             ui.painter().hline(r.x_range(), r.bottom() - 1.0, egui::Stroke::new(1.0, color));
         }
         if resp.clicked() {
-            acts.push(Action::Open(Target::Artist(id.clone())));
+            if let Some(id) = &l.id {
+                acts.push(Action::Open(Target::Artist(id.clone())));
+            } else if let Some(video_id) = video_id {
+                let link = crate::link::Link::SongArtist { video_id: video_id.to_owned(), name: l.name.clone(), ask: 0 };
+                acts.push(Action::OpenLink(link, false));
+            }
         }
     }
     ui.painter().galley(pos, g.clone(), color);
@@ -409,6 +495,37 @@ pub fn linked_text(
         tip_if_elided(ui, rect, &g, text);
     }
     rect
+}
+
+/// Where each credit's name sits in `text` as displayed (read right to left if
+/// `rtl_base`), in byte offsets. Only the first `kept` bytes of `text` show, then "…"
+/// when that's not all of it. The names are found in reading order in the whole text,
+/// each after the one before (a shorter name can also occur inside a preceding one), and
+/// then followed through the reordering, so namesakes each keep their own place. A name
+/// that doesn't show in full gets none: what's left of it may be just a namesake's
+/// spelling (Bob of "Bobby").
+fn credit_spans(text: &str, kept: usize, rtl_base: bool, links: &[Link]) -> Vec<Option<std::ops::Range<usize>>> {
+    let shown = if kept < text.len() { std::borrow::Cow::Owned(format!("{}…", &text[..kept])) } else { std::borrow::Cow::Borrowed(text) };
+    let mut search_from = 0;
+    links
+        .iter()
+        .map(|l| {
+            if l.name.is_empty() {
+                return None;
+            }
+            let start = search_from + text[search_from..].find(l.name.as_str())?;
+            search_from = start + l.name.len();
+            (search_from <= kept).then(|| crate::bidi::visual_range(&shown, rtl_base, start..search_from))
+        })
+        .collect()
+}
+
+/// Whether another credit in the row has the same name as credit `i`: a name lookup
+/// for it could answer with the other one's profile.
+fn has_namesake(links: &[Link], i: usize) -> bool {
+    let key = |l: &Link| l.name.trim().to_lowercase();
+    let name = key(&links[i]);
+    links.iter().enumerate().any(|(j, l)| j != i && key(l) == name)
 }
 
 pub fn icon_at(ui: &Ui, center: Pos2, glyph: char, size: f32, color: Color32) {
@@ -1813,6 +1930,10 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
+    track_row_with_artist_links(ui, t, o, None, acts)
+}
+
+pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id: Option<&str>, acts: &mut Vec<Action>) -> Response {
     let in_queue;
     let rl = match ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).filter(|on| *on).map(|_| crate::preset::active().app.queue_look) {
         Some(q) => {
@@ -1929,7 +2050,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
         (true, false, true) => (avail * 0.78, Some(x + avail * 0.82), None),
         _ => (avail, None, None),
     };
-    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::decimal(&crate::backend::compact(n))));
+    let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // On light pages the accent is deepened against the page, not the playing row's darker
     // fill: a pale one fell to 2:1 there.
     let title_col = if dimmed {
@@ -1963,7 +2084,7 @@ pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) ->
     if let Some(sub) = &sub {
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
-        linked_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, theme::regular(13.0), dim, title_w - mark_w, acts);
+        artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
@@ -2323,6 +2444,16 @@ pub fn shelf_arrows(ui: &Ui, id: &str, more: bool) -> (bool, bool) {
     (left, right || (more && left))
 }
 
+fn shelf_reveal_id(id: &str) -> egui::Id {
+    egui::Id::unique(("hscroll", id)).with("reveal")
+}
+
+/// Has the [`h_scroll`] of this `id` glide to its item `index` when it's next laid out:
+/// items added at its far end are out of sight until then.
+pub fn shelf_reveal(ctx: &egui::Context, id: &str, index: usize) {
+    ctx.data_mut(|d| d.insert_temp(shelf_reveal_id(id), index));
+}
+
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
@@ -2355,9 +2486,17 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     // page on from where it is now, not from where a flick would have stopped.
     let mut target: Option<f32> = ui.ctx().data(|d| d.get_temp(target_id));
     let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
+    let mut go = None;
     if nudge != 0 {
         let t = shelf_page_target(&starts, step, target.unwrap_or(current), nudge);
         reached_end = nudge > 0 && count > visible && (t - last_start as f32 * step).abs() < 0.5;
+        go = Some(t);
+    }
+    // An item asked into view leads the shelf, or is on its last page.
+    if let Some(index) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id))) {
+        go = Some(index.min(last_start) as f32 * step);
+    }
+    if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
         ui.ctx().animate_value_with_time(anim_id, current, 0.0);
         (target, coast) = (Some(t), None);
@@ -2620,6 +2759,20 @@ pub fn skeleton(ui: &mut Ui, time: f64, rows: usize, card: f32) {
     // The shimmer needs frames only while it's on screen, and 15 fps is plenty.
     if ui.is_rect_visible(Rect::from_x_y_ranges(ui.max_rect().x_range(), top..=ui.cursor().top())) {
         ui.ctx().request_repaint_after(std::time::Duration::from_millis(66));
+    }
+}
+
+#[cfg(test)]
+mod artist_link_tests {
+    use crate::model::Link;
+
+    #[test]
+    fn an_unlinked_namesake_of_a_linked_credit_is_not_looked_up() {
+        let link = |name: &str, id: Option<&str>| Link { name: name.into(), id: id.map(Into::into) };
+        let row = [link("Nova", Some("UCnova")), link("Ash", None), link(" nova ", None)];
+        assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
+        assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
+        assert!(!super::has_namesake(&[link("Nova", None)], 0));
     }
 }
 
@@ -3215,5 +3368,127 @@ mod menu_width_tests {
         for (_, rows, _) in open_menu(&["Play next", "Add to queue"]) {
             assert_eq!(rows, 190.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod credit_tests {
+    use super::*;
+
+    fn link(name: &str, id: Option<&str>) -> Link {
+        Link { name: name.into(), id: id.map(Into::into) }
+    }
+
+    /// The row as shown, and where each credit's name sits in it.
+    fn spans(text: &str, links: &[Link]) -> (String, Vec<Option<std::ops::Range<usize>>>) {
+        (crate::bidi::visual(text).into_owned(), credit_spans(text, text.len(), crate::bidi::rtl_base(text), links))
+    }
+
+    #[test]
+    fn a_credit_cut_short_gets_no_span() {
+        // Cut to "דנה, Bob…": that Bob is the start of Bobby, not the Bob credit.
+        let text = "דנה, Bobby & Bob";
+        let kept = "דנה, Bob".len();
+        let shown = crate::bidi::visual("דנה, Bob…").into_owned();
+        let s = credit_spans(text, kept, true, &[link("דנה", None), link("Bobby", None), link("Bob", Some("UC1"))]);
+        let dana = s[0].clone().expect("the name that shows keeps its span");
+        assert_eq!(&shown[dana], "דנה");
+        assert_eq!(s[1], None, "Bobby is cut short");
+        assert_eq!(s[2], None, "Bob isn't shown at all");
+    }
+
+    #[test]
+    fn namesakes_in_right_to_left_credits_each_get_their_own_place() {
+        // Linked first, then an unlinked namesake: shown right to left, the linked one is
+        // on the right.
+        let text = "דנה ודנה";
+        let links = [link("דנה", Some("UC1")), link("דנה", None)];
+        let (shown, s) = spans(text, &links);
+        assert_eq!(shown, "ודנה דנה");
+        let right = shown.rfind("דנה").unwrap();
+        assert_eq!(s[0], Some(right..right + "דנה".len()), "linked credit must be the right-hand one");
+        let unlinked = s[1].clone().unwrap();
+        assert_eq!(&shown[unlinked.clone()], "דנה");
+        assert!(unlinked.end <= right, "unlinked credit must not overlap the linked one: {unlinked:?}");
+
+        // The other way round, the linked one is the left-hand namesake.
+        let links = [link("דנה", None), link("דנה", Some("UC1"))];
+        let (_, s) = spans(text, &links);
+        assert_eq!(s[0], Some(right..right + "דנה".len()));
+        assert!(s[1].clone().unwrap().end <= right);
+    }
+
+    #[test]
+    fn identical_right_to_left_names_never_share_a_span() {
+        let text = "נועה, נועה";
+        for links in [[link("נועה", Some("UC1")), link("נועה", None)], [link("נועה", None), link("נועה", Some("UC1"))]] {
+            let (shown, s) = spans(text, &links);
+            let (a, b) = (s[0].clone().unwrap(), s[1].clone().unwrap());
+            assert_eq!((&shown[a.clone()], &shown[b.clone()]), ("נועה", "נועה"));
+            assert!(a.start >= b.end, "first credit reads first, on the right: {a:?} {b:?}");
+        }
+    }
+
+    #[test]
+    fn latin_namesakes_in_a_right_to_left_row_keep_their_order() {
+        // The Latin names stay left to right among themselves: the first Bob is on the left.
+        let text = "דנה, Bob & Bob";
+        let (shown, s) = spans(text, &[link("דנה", None), link("Bob", Some("UC1")), link("Bob", None)]);
+        assert_eq!(shown, "Bob & Bob ,דנה");
+        assert_eq!(s, vec![Some(11..17), Some(0..3), Some(6..9)]);
+        let (_, s) = spans(text, &[link("דנה", None), link("Bob", None), link("Bob", Some("UC1"))]);
+        assert_eq!(s, vec![Some(11..17), Some(0..3), Some(6..9)]);
+
+        // Started in Latin, the row reads left to right: the first Bob on the left.
+        let text = "Bob, דנה, Bob";
+        let (shown, s) = spans(text, &[link("Bob", Some("UC1")), link("דנה", None), link("Bob", None)]);
+        assert_eq!(shown, text);
+        assert_eq!(s, vec![Some(0..3), Some(5..11), Some(13..16)]);
+    }
+
+    #[test]
+    fn left_to_right_credits_come_in_order() {
+        let (_, s) = spans("Bobby & Bob", &[link("Bobby", None), link("Bob", Some("UC1"))]);
+        assert_eq!(s, vec![Some(0..5), Some(8..11)]);
+        let (_, s) = spans("Bob & Bob", &[link("Bob", Some("UC1")), link("Bob", None)]);
+        assert_eq!(s, vec![Some(0..3), Some(6..9)]);
+    }
+}
+
+#[cfg(test)]
+mod wiki_credit_tests {
+    use super::split_credit;
+
+    #[test]
+    fn wikipedia_credit_comes_off_the_end_in_pieces() {
+        let d = "A singer.\nBorn in 1977.\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Shakira) under Creative Commons Attribution CC-BY-SA 3.0 (http://creativecommons.org/licenses/by-sa/3.0/legalcode)\n";
+        let (body, parts) = split_credit(d);
+        assert_eq!(body, "A singer.\nBorn in 1977.");
+        assert_eq!(
+            parts,
+            vec![
+                ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Shakira")),
+                ("under Creative Commons Attribution CC-BY-SA 3.0", Some("http://creativecommons.org/licenses/by-sa/3.0/legalcode")),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_address_with_brackets_stays_whole() {
+        let (body, parts) = split_credit("Bio\n\nFrom Wikipedia (https://en.wikipedia.org/wiki/Prince_(musician)) under CC (http://c.org/x).");
+        assert_eq!(body, "Bio");
+        assert_eq!(parts[0], ("From Wikipedia", Some("https://en.wikipedia.org/wiki/Prince_(musician)")));
+        assert_eq!(parts[2], (".", None));
+    }
+
+    #[test]
+    fn text_without_a_credit_is_left_alone() {
+        assert_eq!(split_credit("Shaggy aka Mr. Boombastic O.D."), ("Shaggy aka Mr. Boombastic O.D.", Vec::new()));
+        // A link to Wikipedia in someone's own words isn't the credit line.
+        let own = "Read more at wikipedia.org/wiki/Me";
+        assert_eq!(split_credit(own), (own, Vec::new()));
+        // Nor is a line cut off before its address closed.
+        let cut = "Bio\nFrom Wikipedia (https://en.wikipedia.org/wiki/Sh";
+        assert_eq!(split_credit(cut), (cut, Vec::new()));
     }
 }

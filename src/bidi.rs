@@ -8,6 +8,7 @@
 //! still left for harfrust to set.
 
 use std::borrow::Cow;
+use std::ops::Range;
 
 use unicode_bidi::{Level, ParagraphBidiInfo};
 
@@ -52,7 +53,7 @@ pub fn visual(text: &str) -> Cow<'_, str> {
     if !has_rtl(text) {
         return Cow::Borrowed(text);
     }
-    Cow::Owned(text.split('\n').map(|l| visual_pieces(l, rtl_base(l)).concat()).collect::<Vec<_>>().join("\n"))
+    Cow::Owned(text.split('\n').map(|l| visual_pieces(l, rtl_base(l)).into_iter().map(|(s, _)| s).collect::<String>()).collect::<Vec<_>>().join("\n"))
 }
 
 /// A layout job showing `text` in display order. Each RTL word is a section of its own:
@@ -82,19 +83,42 @@ pub fn job_based(text: &str, font: egui::FontId, color: egui::Color32, base: Opt
         if i > 0 {
             push(&mut job, "\n");
         }
-        for piece in visual_pieces(line, base.unwrap_or_else(|| rtl_base(line))) {
+        for (piece, _) in visual_pieces(line, base.unwrap_or_else(|| rtl_base(line))) {
             push(&mut job, &piece);
         }
     }
     job
 }
 
+/// Where bytes `range` of `text` land in its display order (the text of [`job_based`]
+/// with `Some(rtl)`): the smallest range there holding all of them. A left-to-right run
+/// and a stretch of RTL letters keep their order, so a name inside one maps exactly.
+pub fn visual_range(text: &str, rtl: bool, range: Range<usize>) -> Range<usize> {
+    let mut out: Option<Range<usize>> = None;
+    // Each line keeps its place and its length; only its pieces move.
+    let mut line_start = 0;
+    for line in text.split('\n') {
+        let mut at = line_start;
+        for (piece, logical) in visual_pieces(line, rtl) {
+            let (from, to) = (line_start + logical.start, line_start + logical.end);
+            let (a, b) = (range.start.max(from), range.end.min(to));
+            if a < b {
+                let r = at + (a - from)..at + (b - from);
+                out = Some(out.map_or(r.clone(), |o| o.start.min(r.start)..o.end.max(r.end)));
+            }
+            at += piece.len();
+        }
+        line_start += line.len() + 1;
+    }
+    out.unwrap_or(range.start..range.start)
+}
+
 /// A line in display order, in pieces: whole left-to-right runs, single RTL words (or
-/// stretches of RTL letters), and single other characters between them. `rtl`: the
-/// line reads right to left.
-fn visual_pieces(line: &str, rtl: bool) -> Vec<String> {
+/// stretches of RTL letters), and single other characters between them, each with the
+/// bytes of `line` it shows. `rtl`: the line reads right to left.
+fn visual_pieces(line: &str, rtl: bool) -> Vec<(String, Range<usize>)> {
     if !has_rtl(line) {
-        return vec![line.to_owned()];
+        return vec![(line.to_owned(), 0..line.len())];
     }
     let info = ParagraphBidiInfo::new(line, Some(if rtl { Level::rtl() } else { Level::ltr() }));
     let (levels, runs) = info.visual_runs(0..line.len());
@@ -102,12 +126,13 @@ fn visual_pieces(line: &str, rtl: bool) -> Vec<String> {
     for run in runs {
         let text = &line[run.clone()];
         if !levels[run.start].is_rtl() {
-            out.push(text.to_owned());
+            out.push((text.to_owned(), run));
             continue;
         }
         // Right to left: the pieces in reverse, where a piece is a stretch of RTL
         // letters (which the font sets right to left itself) or one other character.
-        let mut pieces: Vec<Cow<str>> = Vec::new();
+        // (A mirrored bracket is as long as the one it replaces.)
+        let mut pieces: Vec<(String, Range<usize>)> = Vec::new();
         let mut start: Option<usize> = None;
         for (i, c) in text.char_indices() {
             if rtl_letter(c) {
@@ -115,14 +140,14 @@ fn visual_pieces(line: &str, rtl: bool) -> Vec<String> {
                 continue;
             }
             if let Some(s) = start.take() {
-                pieces.push(Cow::Borrowed(&text[s..i]));
+                pieces.push((text[s..i].to_owned(), run.start + s..run.start + i));
             }
-            pieces.push(Cow::Owned(mirror(c).to_string()));
+            pieces.push((mirror(c).to_string(), run.start + i..run.start + i + c.len_utf8()));
         }
         if let Some(s) = start {
-            pieces.push(Cow::Borrowed(&text[s..]));
+            pieces.push((text[s..].to_owned(), run.start + s..run.end));
         }
-        out.extend(pieces.into_iter().rev().map(Cow::into_owned));
+        out.extend(pieces.into_iter().rev());
     }
     out
 }

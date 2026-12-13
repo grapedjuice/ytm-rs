@@ -75,15 +75,6 @@ pub fn window_shaped() -> bool {
     true
 }
 
-/// Move the window's corner to `x`, `y` (pixels) now, not after the frame the way eframe
-/// does: with its shape set in the same frame, what's drawn moves with it.
-pub fn move_window(x: i32, y: i32) {
-    #[cfg(windows)]
-    imp::move_window(x, y);
-    #[cfg(not(windows))]
-    let _ = (x, y);
-}
-
 /// How the window starts the system's move (winit's, which also lets go of the button
 /// afterwards), from `main`.
 pub fn set_drag(start: impl Fn() -> bool + Send + Sync + 'static) {
@@ -207,14 +198,6 @@ mod imp {
         let mut r = RECT::default();
         // SAFETY: the app's own window; `r` is ours. Zero is an error: no region.
         unsafe { GetWindowRgnBox(HWND(h as *mut _), &mut r) }.0 != 0
-    }
-
-    pub fn move_window(x: i32, y: i32) {
-        let Some(&h) = WINDOW.get() else { return };
-        // SAFETY: the app's own window.
-        unsafe {
-            let _ = SetWindowPos(HWND(h as *mut _), None, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-        }
     }
 
     static DRAG: OnceLock<Box<dyn Fn() -> bool + Send + Sync>> = OnceLock::new();

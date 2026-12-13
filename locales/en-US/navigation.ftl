@@ -34,6 +34,7 @@ nav-clear-search = Clear search
 # A YouTube Music or YouTube link pasted into the search box.
 link-open = Open link
 link-not-found = Nothing was found behind that link
+link-artist-not-found = Could not find an artist profile for { $artist }
 link-play-song = Play this song
 link-open-album = Open this album
 link-open-playlist = Open this playlist
@@ -54,6 +55,8 @@ nav-more-songs = More songs
 nav-more-releases = More releases
 nav-episodes = Episodes
 nav-top-result = Top result
+nav-showing-results-for = Showing results for { $query }
+nav-did-you-mean = Did you mean { $query }?
 nav-show-all = Show all
 nav-albums-singles = Albums & singles
 nav-from-library = From your library

@@ -1616,7 +1616,8 @@ pub struct NavItem {
     pub scroll_fill: bool,
     /// `selected` on now playing's bar... and over a page, as it differs.
     pub side_margin: f32,
-    /// A heading over the playlists, in place of PLAYLISTS, and whether it has a + for a new one.
+    /// A heading over the playlists, in place of PLAYLISTS, and whether it has a + for a new
+    /// one (it does unless the theme says `false`; never on the rail).
     pub playlists_label: String,
     pub playlists_plus: bool,
     /// The sidebar's top shows the blurred cover, fading out: `[alpha, px]`.
@@ -1633,7 +1634,7 @@ pub struct NavItem {
 
 impl Default for NavItem {
     fn default() -> Self {
-        Self { radius: None, height: 42.0, hover: 0.05, selected: 0.10, slide: 0.0, rail: false, rail_px: 76.0, rail_labels: false, width: None, press: 0.0, hide_divider: false, scroll_fill: false, side_margin: 0.0, playlists_label: String::new(), playlists_plus: false, cover_tint: None, selected_fill: String::new(), bar_px: 20.0, rail_height: None, hover_zoom: 1.0 }
+        Self { radius: None, height: 42.0, hover: 0.05, selected: 0.10, slide: 0.0, rail: false, rail_px: 76.0, rail_labels: false, width: None, press: 0.0, hide_divider: false, scroll_fill: false, side_margin: 0.0, playlists_label: String::new(), playlists_plus: true, cover_tint: None, selected_fill: String::new(), bar_px: 20.0, rail_height: None, hover_zoom: 1.0 }
     }
 }
 
@@ -2140,6 +2141,17 @@ mod tests {
         assert_eq!(get("nope").id, DEFAULT_ID);
         assert_eq!(all()[0].id, DEFAULT_ID);
         assert_eq!(all()[1].id, "classic");
+    }
+
+    /// The playlists' heading has its + unless a theme turns it off.
+    #[test]
+    fn playlists_plus_is_on_unless_a_theme_says_false() {
+        assert!(NavItem::default().playlists_plus);
+        let set = |json: &str| serde_json::from_str::<NavItem>(json).unwrap().playlists_plus;
+        assert!(set("{}"));
+        assert!(set(r#"{"playlists_plus": true}"#));
+        assert!(!set(r#"{"playlists_plus": false}"#));
+        assert!(all().iter().all(|p| p.app.nav_item.playlists_plus), "a built-in theme hides the +");
     }
 
     /// Every theme has a cover for its card in Settings.

@@ -3,6 +3,7 @@
 ui-try-again = Try again
 ui-new-playlist = New playlist
 ui-play = Play
+ui-play-all = Play all
 ui-pause = Pause
 ui-resume = Resume
 ui-resume-from = Continue from { $title }
@@ -44,6 +45,8 @@ ui-remove-library = Remove from library
 ui-like = Like
 ui-like-song = Like song
 ui-dislike-song = Dislike song
+ui-hide-song = Hide song
+ui-unhide-song = Unhide song
 ui-unlike = Remove like
 ui-remove-dislike = Remove dislike
 ui-undo = Undo

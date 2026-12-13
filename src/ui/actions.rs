@@ -100,6 +100,13 @@ impl App {
                 self.queue_list = self.page_queue_list();
                 self.play_offline_list(tracks, i);
             }
+            Action::PlayAll(tracks) => {
+                self.queue_source = None;
+                self.queue_list = None;
+                // A radio still on its way was for the queue this replaces, even if its song is in it.
+                self.radio_pending = None;
+                self.play_list(tracks, 0);
+            }
             Action::Play(tracks, i) => {
                 self.queue_source = self.page_source();
                 self.queue_list = self.page_queue_list();
@@ -336,6 +343,15 @@ impl App {
                 self.backend.request(Req::RemoveRating { video_id, was_disliked: true });
             }
             Action::RemoveLike(track) => self.request_unlike(Unlike::Rating(track)),
+            Action::Hide(id, hide) => {
+                // A hidden song staged to follow gapless is dropped (`sync_staged`).
+                let hidden = std::sync::Arc::make_mut(&mut self.hidden_tracks);
+                if hide {
+                    hidden.insert(id);
+                } else {
+                    hidden.remove(&id);
+                }
+            }
             Action::Share(target) => {
                 self.share_pending = Some(share_url(&target, self.youtube_links));
                 self.toast(crate::tr!("status-link-copied"));
@@ -360,7 +376,15 @@ impl App {
                 self.backend.request(Req::Download { track, for_video });
             }
             Action::DownloadMany(target, title, tracks) => {
-                self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                if self.keep_downloaded_playlists
+                    && self.logged_in
+                    && let Some(Target::Playlist(id)) = &target
+                    && !self.wants_downloaded(id)
+                {
+                    self.keep_downloaded(id, true);
+                } else {
+                    self.backend.request(Req::DownloadMany { target, title, tracks, confirmed: false, kept: None });
+                }
             }
             Action::ExportPlaylist { id, title, format } => self.backend.request(Req::ExportPlaylist { id, title, format }),
             Action::DeleteDownload(t) => self.backend.request(Req::Delete { track: t }),

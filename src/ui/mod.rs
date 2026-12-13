@@ -769,6 +769,8 @@ pub struct App {
     animated_covers: bool,
     /// The song's animated cover: looked up, then playing.
     cover_clip: Option<nowplaying::CoverClip>,
+    /// The song whose album was last asked for (`ask_album`): once a play.
+    album_asked: Option<String>,
     /// The colours of the animated cover's first frame (and its song's): the accent and
     /// background while it's on screen.
     clip_art: Option<(String, crate::art::Art)>,
@@ -1371,6 +1373,7 @@ impl App {
             glow: None,
             animated_covers: std::env::var_os("YTM_CANVAS").is_some() || get("animated_covers").is_some_and(|v| v == "1"),
             cover_clip: None,
+            album_asked: None,
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
             hide_explicit,

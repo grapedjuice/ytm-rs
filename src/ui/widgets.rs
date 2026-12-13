@@ -1530,6 +1530,11 @@ pub enum PlaylistRemove {
     Queued(std::sync::Arc<super::queue::Row>),
 }
 
+/// Whether the song `id` is hidden from its menu (Hide song): the queue skips it.
+pub fn song_hidden(ctx: &egui::Context, id: &str) -> bool {
+    ctx.data(|d| d.get_temp::<std::sync::Arc<std::collections::HashSet<String>>>(egui::Id::unique("hidden-tracks"))).is_some_and(|h| h.contains(id))
+}
+
 /// `remove`: the song's row in your own playlist, when the song can come out. `queued`:
 /// where it is in the queue, for a row of the queue's own.
 pub fn song_menu(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, remove: Option<&PlaylistRemove>, queued: Option<usize>, acts: &mut Vec<Action>) {
@@ -1544,6 +1549,10 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     if menu_action(ui, Some(icon::THUMBS_DOWN), crate::tr!("ui-dislike-song")) {
         acts.push(Action::Dislike(t.clone()));
+    }
+    let hidden = song_hidden(ui.ctx(), &t.id);
+    if menu_action(ui, Some(if hidden { icon::LIST_PLUS } else { icon::LIST_MINUS }), if hidden { crate::tr!("ui-unhide-song") } else { crate::tr!("ui-hide-song") }) {
+        acts.push(Action::Hide(t.id.clone(), !hidden));
     }
     if menu_action(ui, Some(icon::LIST_PLUS), crate::tr!("ui-add-playlist")) {
         acts.push(Action::AddToPlaylist(vec![t.clone()]));
@@ -1890,6 +1899,7 @@ pub struct RowOpts {
     pub album_artists: bool,
     /// The song playing, in another list than the queue's: a click plays it again from this one, so on hover it shows play, not the bars.
     pub replays: bool,
+    pub hidden: bool,
 }
 
 
@@ -1953,7 +1963,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let like_on_hover = !o.pick && o.selected.is_none();
     let (rating, show_rating, dimmed) = super::ratings::row(ui, t, o.liked, hovered && like_on_hover);
     let rating = rating.filter(|r| show_rating && (*r != SongRating::Indifferent || like_on_hover));
-    let opacity = if dimmed { 0.58 } else { 1.0 };
+    let opacity = if o.hidden { 0.45 } else if dimmed { 0.58 } else { 1.0 };
     let dur_w = 52.0;
     let rating_w = if show_rating { 28.0 } else { 0.0 };
     // Picking: the cover (left 54 px) plays, the rest of the row picks.
@@ -2053,7 +2063,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // On light pages the accent is deepened against the page, not the playing row's darker
     // fill: a pale one fell to 2:1 there.
-    let title_col = if dimmed {
+    let title_col = if dimmed || o.hidden {
         theme::with_alpha(theme::text_dim(), opacity)
     } else if o.current {
         if theme::light() { theme::deepen(o.accent, row_bg, 4.5) } else { o.accent }
@@ -3490,5 +3500,24 @@ mod wiki_credit_tests {
         // Nor is a line cut off before its address closed.
         let cut = "Bio\nFrom Wikipedia (https://en.wikipedia.org/wiki/Sh";
         assert_eq!(split_credit(cut), (cut, Vec::new()));
+    }
+}
+
+#[cfg(test)]
+mod hidden_song_tests {
+    use std::collections::HashSet;
+    use std::sync::Arc;
+
+    use super::song_hidden;
+
+    /// Every song menu (cards, lists, now playing) reads the same hidden songs: a hidden song's
+    /// menu offers Unhide, not Hide again (which would have unhidden it).
+    #[test]
+    fn song_menus_know_which_songs_are_hidden() {
+        let ctx = egui::Context::default();
+        assert!(!song_hidden(&ctx, "a"));
+        ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
+        assert!(song_hidden(&ctx, "a"));
+        assert!(!song_hidden(&ctx, "b"));
     }
 }

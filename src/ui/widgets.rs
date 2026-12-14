@@ -2005,7 +2005,9 @@ pub struct Click {
 /// a transfer, where a click picks it for that.
 pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bool) -> RowClick {
     let mods = ui.input(|i| i.modifiers);
-    let on_box = selecting && resp.clicked() && on_checkbox(ui, resp);
+    // Only the mouse clicks the checkbox: Enter or a screen reader's press plays the row
+    // wherever the pointer rests.
+    let on_box = selecting && resp.clicked_by(egui::PointerButton::Primary) && on_checkbox(ui, resp);
     let click = Click { clicked: resp.clicked(), mouse: resp.clicked_by(egui::PointerButton::Primary), double: resp.double_clicked(), on_box, command: mods.command, shift: mods.shift };
     row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
 }
@@ -2015,9 +2017,12 @@ pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bo
 /// still add to the picks. Without, a click plays unless songs are being picked.
 pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
     let plain = !c.command && !c.shift;
+    // The checkbox takes the mouse's clicks only, and with Double-click to play not the
+    // second of a double click: the first one picked the row, which put the box there.
+    let on_box = c.on_box && c.mouse && !(double_to_play && c.double);
     // Every click toggles a pick: in the Select button's mode, on the checkbox, or while
     // picking without Double-click to play.
-    let toggles = selecting && (mode || c.on_box || !double_to_play);
+    let toggles = selecting && (mode || on_box || !double_to_play);
     if c.clicked && (toggles || !plain) {
         return RowClick { pick: Some(if c.shift { RowPick::Range } else { RowPick::Toggle }), play: false };
     }
@@ -3699,7 +3704,16 @@ mod double_click_tests {
 
         /// Press and let go on the row; whether it played.
         fn click(&mut self, modifiers: Modifiers) -> bool {
-            let mid = self.mid;
+            self.click_at(self.mid, modifiers)
+        }
+
+        /// Where the checkbox leads the row while picking: the cover's or number's spot.
+        fn on_box(&self) -> Pos2 {
+            Pos2::new(self.mid.x - 190.0, self.mid.y)
+        }
+
+        /// Press and let go at `mid`; whether it played.
+        fn click_at(&mut self, mid: Pos2, modifiers: Modifiers) -> bool {
             // Held through the click, as egui reads them.
             let a = self.frame(vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(mid), Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers }], false);
             let b = self.frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers }], false);
@@ -3727,6 +3741,31 @@ mod double_click_tests {
         let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
         assert!(h.frame(vec![enter], false), "the keyboard has no double click: Enter plays");
         assert!(h.sel.rows.is_empty(), "and doesn't pick");
+    }
+
+    #[test]
+    fn with_double_click_to_play_a_double_click_on_the_cover_plays_and_keeps_the_row_picked() {
+        let mut h = Harness::new(true);
+        let at = h.on_box();
+        assert!(!h.click_at(at, Modifiers::NONE), "the first click picks the row, which shows its checkbox there");
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(h.click_at(at, Modifiers::NONE), "the second click lands on the new checkbox, yet plays");
+        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+    }
+
+    #[test]
+    fn with_double_click_to_play_enter_plays_with_the_pointer_on_the_checkbox() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::NONE));
+        assert_eq!(h.sel.rows, [0].into());
+        // Past the double click's time, with the pointer resting on the checkbox.
+        h.time += 1.0;
+        let (row, at) = (h.row.unwrap(), h.on_box());
+        h.ctx.memory_mut(|m| m.request_focus(row));
+        h.frame(vec![Event::PointerMoved(at)], false);
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert!(h.frame(vec![enter], false), "Enter plays, not the checkbox under the pointer");
+        assert_eq!(h.sel.rows, [0].into(), "and leaves the picks alone");
     }
 
     #[test]
@@ -3803,6 +3842,9 @@ mod double_click_tests {
         assert_eq!(row_click_does(shift, true, true, false), RowClick { pick: range, play: false });
         assert_eq!(row_click_does(on_box, true, true, false), RowClick { pick: toggle, play: false });
         assert_eq!(row_click_does(double, true, true, true), RowClick { pick: toggle, play: false });
+        // The checkbox doesn't take a double click's second click, nor Enter.
+        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(Click { on_box: true, ..keyed }, true, true, false), RowClick { pick: None, play: true });
         // Without it, as before: a click plays, or picks while picking.
         assert_eq!(row_click_does(mouse(), false, false, false), RowClick { pick: None, play: true });
         assert_eq!(row_click_does(keyed, false, false, false), RowClick { pick: None, play: true });

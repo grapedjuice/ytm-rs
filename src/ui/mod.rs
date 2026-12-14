@@ -1010,6 +1010,7 @@ pub struct App {
     /// When the playing song's lyrics are asked for (`ask_lyrics`).
     lyrics_ask: lyrics_ask::LyricsAsk,
     show_roman: bool,
+    roman_only: bool,
     show_trans: bool,
     /// Lines move on quickly, the extension's way, whatever the theme's timing.
     quick_lyric_scroll: bool,
@@ -1623,6 +1624,7 @@ impl App {
             extras_asked: None,
             lyrics_extras_gen: 0,
             lyrics_ask: Default::default(),
+            roman_only: get("roman_only").is_some_and(|v| v == "1"),
             show_roman: get("show_roman").is_none_or(|v| v == "1"),
             show_trans: get("show_trans").is_none_or(|v| v == "1"),
             quick_lyric_scroll: get("quick_lyric_scroll").is_some_and(|v| v == "1"),
@@ -3271,6 +3273,7 @@ impl App {
         storage.set_string("keep_pitch", b(self.keep_pitch));
         storage.set_string("reverb_room", self.reverb_room.key().to_owned());
         storage.set_string("show_roman", b(self.show_roman));
+        storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));
         storage.set_string("quick_lyric_scroll", b(self.quick_lyric_scroll));
         storage.set_string("lyrics_full_rate", b(self.lyrics_full_rate));

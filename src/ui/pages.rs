@@ -3442,6 +3442,12 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-romanization"), Some(tr!("settings-romanization-desc")), |ui| {
             toggle(ui, &mut app.show_roman, tr!("settings-romanization"));
         });
+        if app.show_roman {
+            divider(ui);
+            setting_row(ui, tr!("settings-roman-only"), Some(tr!("settings-roman-only-desc")), |ui| {
+                toggle(ui, &mut app.roman_only, tr!("settings-roman-only"));
+            });
+        }
         divider(ui);
         setting_row(ui, tr!("settings-translation"), Some(tr!("settings-translation-desc")), |ui| {
             toggle(ui, &mut app.show_trans, tr!("settings-translation"));

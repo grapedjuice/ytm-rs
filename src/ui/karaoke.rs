@@ -516,7 +516,7 @@ impl Cfg {
         }
     }
     // Each takes the text it sets, so a line in a script the font lacks is all Inter.
-    // A romanization sung in a line's place (the pill's) keeps the app font, as Settings
+    // A romanization sung in a line's place keeps the app font, as Settings
     // says romanizations do.
     fn main_font(&self, text: &str, romanized: bool) -> FontId {
         self.line_font(self.weight, self.size, text, romanized)
@@ -859,9 +859,59 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
 }
 
 /// Romanization for a line: timed (from the lyrics) or plain text.
+#[derive(Clone, Copy)]
 pub enum Roman<'a> {
     Timed(&'a [Part], &'a str),
     Text(&'a str),
+}
+
+impl<'a> Roman<'a> {
+    pub(super) fn text(self) -> &'a str {
+        match self {
+            Self::Timed(_, text) | Self::Text(text) => text,
+        }
+    }
+}
+
+/// A replacement for layout only. Seeking, copying and saved lyrics keep the source.
+fn main_line(line: &Line, roman: Option<Roman<'_>>, only: bool) -> Option<Line> {
+    if !only || line.instrumental {
+        return None;
+    }
+    let (text, parts) = match roman? {
+        Roman::Timed(parts, text) => (text, parts.to_vec()),
+        Roman::Text(text) => {
+            // Keep a line sweep for line-synced sources. For word sync, share the
+            // original line's duration across the new words.
+            let parts = if line.parts.is_empty() { Vec::new() } else { spread(text, line.start, line.dur) };
+            (text, parts)
+        }
+    };
+    Some(Line { start: line.start, dur: line.dur, text: text.to_owned(), parts, ..Default::default() })
+}
+
+/// `text`'s words as parts sharing `dur` from `start` by their length. Spaces take no
+/// time: they go with the word before them (or, at the start, the first word).
+fn spread(text: &str, start: i32, dur: i32) -> Vec<crate::lyrics::Part> {
+    let mut words: Vec<String> = Vec::new();
+    for w in text.split_inclusive(char::is_whitespace) {
+        match words.last_mut() {
+            Some(last) if w.trim().is_empty() || last.trim().is_empty() => last.push_str(w),
+            _ => words.push(w.to_owned()),
+        }
+    }
+    let weight = |w: &str| w.trim().chars().count() as i64;
+    let total: i64 = words.iter().map(|w| weight(w)).sum();
+    let at = |done: i64| start + (dur.max(0) as i64 * done / total.max(1)) as i32;
+    let mut done = 0;
+    words
+        .into_iter()
+        .map(|w| {
+            let from = at(done);
+            done += weight(&w);
+            crate::lyrics::Part { start: from, dur: at(done) - from, text: w, bg: false }
+        })
+        .collect()
 }
 
 fn hash<T: std::hash::Hash>(v: T) -> u64 {
@@ -1273,9 +1323,8 @@ pub struct Frame<'a> {
     pub key: u64,
     pub roman: Vec<Option<Roman<'a>>>,
     pub trans: Vec<Option<&'a str>>,
-    /// Lines whose text is their romanization, sung in their place (the pill's): set in
-    /// the app font, not the lyrics font. Empty: none.
-    pub romanized: &'a [bool],
+    /// Sing the romanization as the main line when available.
+    pub roman_only: bool,
     /// Audible song position (s), already corrected for output latency and the
     /// listener's offsets.
     pub t: f64,
@@ -2171,12 +2220,13 @@ impl View {
                 .enumerate()
                 .map(|(i, l)| {
                     let agent = if l.instrumental { nearest_agent(lyrics, i) } else { l.agent.clone() };
-                    let roman = f.roman.get(i).and_then(|r| r.as_ref()).map(|r| match r {
-                        Roman::Timed(p, t) => Roman::Timed(p, t),
-                        Roman::Text(t) => Roman::Text(t),
-                    });
+                    let roman = f.roman.get(i).copied().flatten();
                     let trans = f.trans.get(i).copied().flatten();
-                    build_block(fonts, cfg, l, i, width, roman, trans, agent.as_deref(), f.romanized.get(i).copied().unwrap_or(false))
+                    if let Some(main) = main_line(l, roman, f.roman_only) {
+                        build_block(fonts, cfg, &main, i, width, None, trans, agent.as_deref(), true)
+                    } else {
+                        build_block(fonts, cfg, l, i, width, roman, trans, agent.as_deref(), false)
+                    }
                 })
                 .collect()
         });
@@ -4006,7 +4056,63 @@ pub fn dev_off(what: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// The pill sings a romanization in a line's place: that line keeps the app font, as
+    #[test]
+    fn romanized_lines_keep_timing_and_fall_back_to_the_original() {
+        use crate::lyrics::{Line, Lyrics, Part, Provider, Sync};
+        let part = |start, text: &str| Part { start, dur: 400, text: text.to_owned(), bg: false };
+        let lines = vec![
+            // Shipped with its own timing.
+            Line { start: 0, dur: 800, text: "君に".into(), parts: vec![part(0, "君"), part(400, "に")], romanization: Some("kimi ni".into()), timed_roman: vec![part(0, "kimi "), part(400, "ni")], ..Default::default() },
+            // Only the translation service's, untimed.
+            Line { start: 1000, dur: 800, text: "会いたい".into(), parts: vec![part(1000, "会い"), part(1400, "たい")], ..Default::default() },
+            Line { start: 2000, dur: 800, text: "hello".into(), parts: vec![part(2000, "hello")], ..Default::default() },
+        ];
+        let lyrics = Lyrics { lines, sync: Sync::Word, provider: Provider::BLyricsRich, language: None, songwriters: vec![], unison: None };
+        let extras = crate::translate::Extras { roman: vec![None, Some("ai tai".into()), Some("hello".into())], trans: vec![], lines_hash: 0 };
+        let extras = ("v".to_owned(), Provider::BLyricsRich.key().to_owned(), "en".to_owned(), extras);
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", Some(&extras), "v", &lyrics);
+        let displayed = |i: usize, only| main_line(&lyrics.lines[i], roman[i], only);
+        assert!(displayed(0, false).is_none());
+        let timed = displayed(0, true).unwrap();
+        assert_eq!(timed.text, "kimi ni");
+        assert_eq!(timed.parts, lyrics.lines[0].timed_roman);
+        let untimed = displayed(1, true).unwrap();
+        assert_eq!(untimed.text, "ai tai");
+        let word = |start, dur, text: &str| Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(untimed.parts, vec![word(1000, 320, "ai "), word(1320, 480, "tai")]);
+        assert!(displayed(2, true).is_none());
+        let (off, _) = super::super::nowplaying::decorations(false, false, "en", Some(&extras), "v", &lyrics);
+        assert!(main_line(&lyrics.lines[0], off[0], true).is_none());
+        assert_eq!(lyrics.lines[0].text, "君に");
+    }
+
+    #[test]
+    fn spread_romanization_spaces_take_no_singing_time() {
+        let part = |start, dur, text: &str| crate::lyrics::Part { start, dur, text: text.to_owned(), bg: false };
+        assert_eq!(spread(" ai  tai", 0, 500), vec![part(0, 200, " ai  "), part(200, 300, "tai")]);
+    }
+
+    #[test]
+    fn romanized_only_keeps_missing_blank_and_instrumental_lines() {
+        let mut lyrics = Lyrics {
+            lines: vec![
+                Line { text: "朝".into(), romanization: Some("asa".into()), start: 500, dur: 700, ..Default::default() },
+                Line { text: "夜".into(), romanization: Some("  ".into()), ..Default::default() },
+                Line { instrumental: true, romanization: Some("music".into()), ..Default::default() },
+            ],
+            sync: Sync::Line, provider: crate::lyrics::Provider::BLyricsSynced, language: None, songwriters: vec![], unison: None,
+        };
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", None, "v", &lyrics);
+        let line = main_line(&lyrics.lines[0], roman[0], true).unwrap();
+        assert_eq!((line.text.as_str(), line.start, line.dur), ("asa", 500, 700));
+        assert!(line.parts.is_empty());
+        assert!(roman[1].is_none() && roman[2].is_none());
+        lyrics.lines[0].romanization = None;
+        let (roman, _) = super::super::nowplaying::decorations(true, false, "en", None, "v", &lyrics);
+        assert!(main_line(&lyrics.lines[0], roman[0], true).is_none());
+    }
+
+    /// When a romanization replaces a line it keeps the app font, as
     /// Settings promises for romanizations, while lyric lines take the lyrics font.
     #[test]
     fn a_romanization_sung_in_place_keeps_the_app_font() {
@@ -4169,7 +4275,7 @@ mod tests {
             let mut animating = false;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], romanized: &[], t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t, playing, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
                 animating = view.show(ui, f).animating;
             });
             out.textures_delta.clear();
@@ -4215,7 +4321,7 @@ mod tests {
             let mut seek = None;
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], romanized: &[], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: false };
                 seek = view.show(ui, f).seek;
             });
             out.textures_delta.clear();
@@ -4270,7 +4376,7 @@ mod tests {
             let (mut seek, mut copied) = (None, None);
             let mut out = ctx.run_ui(input, |ui| {
                 let n = lyrics.lines.len();
-                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], romanized: &[], t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
+                let f = Frame { lyrics: &lyrics, key: 1, roman: (0..n).map(|_| None).collect(), trans: vec![None; n], roman_only: false, t: 0.5, playing: false, now, rect: Rect::from_min_size(pos2(0.0, 0.0), vec2(600.0, 500.0)), style, accent: Color32::RED, centered: false, own: Own::default(), fullscreen: false, glass_chip: None, quick_scroll: false, soft: false, copy_menu: true };
                 let out = view.show(ui, f);
                 (seek, copied) = (out.seek, out.copied);
             });

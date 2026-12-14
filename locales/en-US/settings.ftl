@@ -212,6 +212,8 @@ settings-hide-videos-in-search = Hide videos in search
 settings-hide-videos-in-search-desc = Only songs, albums, artists and playlists in search results.
 settings-home-music-videos = Show music videos on Home
 settings-home-music-videos-desc = Include music video shelves and videos in your Home feed instead of hiding them.
+settings-widescreen-home-videos = Widescreen thumbnails on Home
+settings-widescreen-home-videos-desc = Show music videos on Home in 16:9 widescreen instead of cropping them into squares.
 settings-skip-non-music-parts = Skip non-music parts
 settings-skip-non-music-parts-desc = Jump over talking, skits and sponsor breaks in music videos, as marked by the SponsorBlock community. Album songs don't have any.
 

@@ -843,15 +843,19 @@ fn fetch_px(px: u32) -> u32 {
 /// window) keeps showing instead of blanking until the new size arrives, or for good
 /// if that download fails.
 fn steady_url(ctx: &egui::Context, base: &str, px: u32) -> String {
-    let want = sized(base, px);
-    let id = egui::Id::unique(("cover-shown", base));
+    steady_url_for(ctx, base, px, false)
+}
+
+fn steady_url_for(ctx: &egui::Context, base: &str, px: u32, wide: bool) -> String {
+    let want = crate::model::sized_for(base, px, wide);
+    let id = egui::Id::unique(("cover-shown", base, wide));
     let ready = matches!(egui::Image::new(want.as_str()).load_for_size(ctx, Vec2::splat(px as f32)), Ok(egui::load::TexturePoll::Ready { .. }));
     if ready {
         ctx.data_mut(|d| d.insert_temp(id, px));
         return want;
     }
     match ctx.data(|d| d.get_temp::<u32>(id)) {
-        Some(shown) if shown != px => sized(base, shown),
+        Some(shown) if shown != px => crate::model::sized_for(base, shown, wide),
         _ => want,
     }
 }
@@ -946,43 +950,58 @@ pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, rad
 /// [`paint_cover`], false when there's none to show: no thumbnail, or it couldn't be had.
 fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) -> bool {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px)
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, false)
 }
 
 /// [`paint_cover`] fetching the image at `px` rather than the drawn size. A cover that
 /// animates in size must ask for one fixed size: every new size is a new download,
 /// blank until it arrives.
 pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px);
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, false);
 }
 
-fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
+/// Whether a cover drawn `px` across needs YouTube's 720 thumbnail rather than `t`. A
+/// video's thumbnail is listed at most 480 tall, a square of 480 from it; a wide card
+/// shows its whole width, so there only the width counts (a 400×225 one does at 360).
+fn wants_bigger(px: u32, t: &Thumb, wide: bool) -> bool {
+    if wide { px > t.width } else { px > t.height }
+}
+
+/// Paint a 16:9 widescreen thumbnail into `rect` (cropping 4:3 letterboxing or square images).
+fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) {
+    let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()) as u32;
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, true);
+}
+
+fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
         return true;
     }
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+        icon_at(ui, rect.center(), icon::MUSIC, rect.width().min(rect.height()) * 0.3, theme::text_faint());
         return false;
     };
-    let mut uv = t.square_uv();
-    if zoom > 1.0 {
-        // Zoom by cropping the UV rect: stays inside the rounded corners.
-        let c = uv.center();
-        let half = uv.size() / (2.0 * zoom);
-        uv = Rect::from_center_size(c, half * 2.0);
-    }
-    let url = steady_url(ui.ctx(), &t.url, px);
-    let shown = remote_shown(ui, &url, rect, radius, uv, Color32::WHITE);
-    // A video's thumbnail is listed at most 480 tall, a square of 480 from it: a bigger
-    // cover gets YouTube's 720 one once it's there.
-    if px > t.height
+    let zoom_uv = |mut uv: Rect| {
+        if zoom > 1.0 {
+            let c = uv.center();
+            uv = Rect::from_center_size(c, uv.size() / zoom);
+        }
+        uv
+    };
+    let url = steady_url_for(ui.ctx(), &t.url, px, wide);
+    let shown = remote_shown_with(ui, &url, rect, radius, Color32::WHITE, |size| {
+        // Use the loaded texture's actual dimensions for widescreen so Google hosts never stretch.
+        let uv = if wide { Thumb::wide_uv_for(size.x.round() as u32, size.y.round() as u32) } else { t.square_uv() };
+        zoom_uv(uv)
+    });
+    if wants_bigger(px, t, wide)
         && let Some(big) = crate::model::ytimg_max(&t.url)
     {
-        // Always 16:9, whatever shape the listed one was.
-        let wide = Thumb { url: String::new(), width: 1280, height: 720 }.square_uv();
-        paint_when_ready(ui, &big, rect, radius, if zoom > 1.0 { Rect::from_center_size(wide.center(), wide.size() / zoom) } else { wide });
+        let full = Thumb { url: String::new(), width: 1280, height: 720 };
+        let big_uv = zoom_uv(if wide { full.wide_uv() } else { full.square_uv() });
+        paint_when_ready(ui, &big, rect, radius, big_uv);
     }
     shown
 }
@@ -1066,7 +1085,13 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
 pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
-    let height = width + 58.0;
+    card_sized(ui, c, Vec2::splat(width), false, liked, pin, acts);
+}
+
+/// [`card`] with an explicit image size (`size.x × size.y`), using 16:9 framing when `wide`.
+pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
+    let (width, img_h) = (size.x, size.y);
+    let height = img_h + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
@@ -1079,8 +1104,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
     let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
     let press = if resp.is_pointer_button_down_on() { look.controls.press_cards } else { 1.0 };
-    let img = Rect::from_center_size(rect.min + Vec2::splat(width / 2.0) - vec2(0.0, cl.lift_px * h), Vec2::splat(width * (1.0 + (cl.hover_scale - 1.0) * h) * press));
-    let radius = if c.round { width / 2.0 } else { theme::card_radius().min(width / 2.0) };
+    let img = Rect::from_center_size(rect.min + size / 2.0 - vec2(0.0, cl.lift_px * h), size * ((1.0 + (cl.hover_scale - 1.0) * h) * press));
+    let radius = if c.round { img_h / 2.0 } else { theme::card_radius().min(img_h / 2.0) };
     if let Some([y, blur, a]) = cl.shadow.filter(|_| cl.shadow_rest || h > 0.0) {
         soft_shadow(ui, img.translate(vec2(0.0, y)), radius, blur, if cl.shadow_rest { a } else { a * h });
     }
@@ -1090,7 +1115,12 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
     if look.card_stroke > 0.0 {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(look.card_stroke)), egui::StrokeKind::Inside);
     }
-    paint_cover(ui, img, &c.thumbs, radius, 1.0 + cl.image_zoom * h * theme::hover_k());
+    let zoom = 1.0 + cl.image_zoom * h * theme::hover_k();
+    if wide {
+        paint_cover_wide(ui, img, &c.thumbs, radius, zoom);
+    } else {
+        paint_cover(ui, img, &c.thumbs, radius, zoom);
+    }
     if h > 0.0 && !c.round {
         ui.painter().rect_filled(img, radius, theme::shade(cl.image_dim * h));
     }
@@ -2434,13 +2464,75 @@ fn shelf_page_starts(count: usize, visible: usize) -> Vec<usize> {
     starts
 }
 
-fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32 {
-    let next = if nudge > 0 {
-        starts.iter().copied().find(|&start| start as f32 * step > from + 0.5).unwrap_or(*starts.last().unwrap())
+fn shelf_offset_target(stops: &[f32], from: f32, nudge: i32) -> f32 {
+    if nudge > 0 {
+        stops.iter().copied().find(|&s| s > from + 0.5).unwrap_or(*stops.last().unwrap())
     } else {
-        starts.iter().copied().rev().find(|&start| (start as f32 * step) < from - 0.5).unwrap_or(starts[0])
-    };
-    next as f32 * step
+        stops.iter().copied().rev().find(|&s| s < from - 0.5).unwrap_or(stops[0])
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32 {
+    let stops: Vec<f32> = starts.iter().map(|&s| s as f32 * step).collect();
+    shelf_offset_target(&stops, from, nudge)
+}
+
+struct MixedLayout {
+    xs: Vec<f32>,
+    stops: Vec<f32>,
+    page_widths: Vec<f32>,
+    content_width: f32,
+}
+
+/// Whole-card page stops and exact per-page viewport widths for a mixed-width shelf so no
+/// card is ever sliced on the left or right edge when resting at a page stop.
+fn mixed_page_layout(widths: &[f32], gap: f32, full: f32) -> MixedLayout {
+    if widths.is_empty() {
+        return MixedLayout { xs: Vec::new(), stops: vec![0.0], page_widths: vec![0.0], content_width: 0.0 };
+    }
+    let mut xs = Vec::with_capacity(widths.len());
+    let mut x = 0.0;
+    for &w in widths {
+        xs.push(x);
+        x += w + gap;
+    }
+    let natural_width = (x - gap).max(0.0);
+    // Start of the final page: walk back from the last card while whole cards fit in `full`.
+    let mut last_start = widths.len() - 1;
+    while last_start > 0 && natural_width - xs[last_start - 1] <= full + 0.5 {
+        last_start -= 1;
+    }
+    let mut stops = Vec::new();
+    let mut page_widths = Vec::new();
+    let mut i = 0;
+    loop {
+        if i >= last_start {
+            stops.push(xs[last_start]);
+            page_widths.push((natural_width - xs[last_start]).min(full));
+            break;
+        }
+        stops.push(xs[i]);
+        let mut j = i + 1;
+        while j < widths.len() && xs[j] + widths[j] <= xs[i] + full + 0.5 {
+            j += 1;
+        }
+        let end_x = xs[j - 1] + widths[j - 1];
+        page_widths.push((end_x - xs[i]).min(full));
+        i = j;
+    }
+    let content_width = natural_width.max(*stops.last().unwrap() + *page_widths.last().unwrap());
+    MixedLayout { xs, stops, page_widths, content_width }
+}
+
+fn page_width_for(stops: &[f32], page_widths: &[f32], offset: f32, fallback: f32) -> f32 {
+    // Latch to the nearest page's whole-card width instead of falling back to `full` on
+    // tiny scroll offsets, so trackpad/inertia jitter never flickers cut-off cards at the edge.
+    stops
+        .iter()
+        .zip(page_widths)
+        .min_by(|(a, _), (b, _)| (*a - offset).abs().total_cmp(&(*b - offset).abs()))
+        .map_or(fallback, |(_, &w)| w)
 }
 
 fn shelf_arrows_id(id: &str) -> egui::Id {
@@ -2472,7 +2564,72 @@ pub fn shelf_visible(full: f32, item_width: f32, gap: f32) -> usize {
 
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let step = item_width + gap;
+    let full = ui.available_width();
+    let visible = shelf_visible(full, item_width, gap);
+    // Only whole cards or columns show: one cut off at the edge looks broken, not like a
+    // hint that there's more (the arrows say that).
+    let viewport = (visible as f32 * step - gap).min(full);
+    let starts = shelf_page_starts(count, visible);
+    let stops: Vec<f32> = starts.iter().map(|&s| s as f32 * step).collect();
+    let page_widths = vec![viewport; stops.len()];
+    let xs: Vec<f32> = (0..count).map(|i| i as f32 * step).collect();
+    let last_start = *starts.last().unwrap();
+    // Give the last page enough trailing room to land exactly on its first item.
+    let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
+    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, add)
+}
+
+/// Horizontal scroller supporting mixed card widths in a single shelf without cutting off cards.
+pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    if widths.is_empty() {
+        return h_scroll(ui, id, nudge, 0, 1.0, gap, add);
+    }
+    if widths.iter().all(|&w| (w - widths[0]).abs() < 0.1) {
+        return h_scroll(ui, id, nudge, widths.len(), widths[0], gap, add);
+    }
+    let full = ui.available_width();
+    let layout = mixed_page_layout(widths, gap, full);
+    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn h_scroll_with<R>(
+    ui: &mut Ui,
+    id: &str,
+    nudge: i32,
+    full: f32,
+    content_width: f32,
+    xs: &[f32],
+    stops: &[f32],
+    page_widths: &[f32],
+    has_more: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
+    let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
+    let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
+    if was != arrows {
+        ui.ctx().request_repaint();
+    }
+    (inner, reached_end)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scroll_strip<R>(
+    ui: &mut Ui,
+    sid: egui::Id,
+    reveal: Option<usize>,
+    nudge: i32,
+    full: f32,
+    content_width: f32,
+    xs: &[f32],
+    stops: &[f32],
+    page_widths: &[f32],
+    has_more: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, (bool, bool), bool) {
     let anim_id = sid.with("anim");
     // ScrollArea hashes its id_salt once more. Read that same ID, or left clicks
     // always appear to start from zero.
@@ -2485,17 +2642,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         d.remove::<f32>(target_id);
         d.remove::<f32>(coast_id);
     });
-    let step = item_width + gap;
-    let full = ui.available_width();
-    let visible = shelf_visible(full, item_width, gap);
-    // Only whole cards or columns show: one cut off at the edge looks broken, not like a
-    // hint that there's more (the arrows say that).
-    let viewport = (visible as f32 * step - gap).min(full);
-    let starts = shelf_page_starts(count, visible);
-    let last_start = *starts.last().unwrap();
-    // Give the last page enough trailing room to land exactly on its first item.
-    let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
-    let max_scroll = (content_width - viewport).max(0.0);
     let mut reached_end = false;
     // Where the arrows send it, and apart from that where a flick coasts to: the arrows
     // page on from where it is now, not from where a flick would have stopped.
@@ -2503,13 +2649,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
     let mut go = None;
     if nudge != 0 {
-        let t = shelf_page_target(&starts, step, target.unwrap_or(current), nudge);
-        reached_end = nudge > 0 && count > visible && (t - last_start as f32 * step).abs() < 0.5;
+        let t = shelf_offset_target(stops, target.unwrap_or(current), nudge);
+        reached_end = nudge > 0 && has_more && (t - *stops.last().unwrap()).abs() < 0.5;
         go = Some(t);
     }
     // An item asked into view leads the shelf, or is on its last page.
-    if let Some(index) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id))) {
-        go = Some(index.min(last_start) as f32 * step);
+    if let Some(index) = reveal
+        && let Some(&x) = xs.get(index)
+    {
+        go = Some(x.min(*stops.last().unwrap()));
     }
     if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
@@ -2520,42 +2668,45 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
             d.remove::<f32>(coast_id);
         });
     }
+    // Clip to whole cards for the active/target page rather than falling back to `full`.
+    let size_id = sid.with("size");
+    let mut held = None;
     // The shelf's own drag would take an up-and-down swipe too and the page wouldn't move,
     // so the drag is handled here instead, over the cards as last laid out (only as tall
     // as they are, so it doesn't reach the shelves below).
-    use egui::scroll_area::{DragScroll, ScrollSource};
-    let mut area = egui::ScrollArea::horizontal()
-        .id_salt(sid)
-        .max_width(viewport)
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
-    let size_id = sid.with("size");
-    let mut held = None;
     let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
+    let drag = cards.map_or(ShelfDrag::Idle, |rect| {
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        shelf_drag(ui, &resp, sid.with("axis"))
+    });
     // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
     // or the glide would put it back.
     if cards.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
-    if let Some(rect) = cards {
-        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
-        match shelf_drag(ui, &resp, sid.with("axis")) {
-            ShelfDrag::Move(dx) => {
-                // A drag takes over from any glide.
-                (target, coast) = (None, None);
-                stop_glide(ui.ctx());
-                held = Some((current - dx).clamp(0.0, max_scroll));
-            }
-            ShelfDrag::Coast(dx) => {
-                let c = (current - dx).clamp(0.0, max_scroll);
-                ui.ctx().animate_value_with_time(anim_id, current, 0.0);
-                coast = Some(c);
-                ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
-            }
-            ShelfDrag::Idle => {}
+    let viewport = page_width_for(stops, page_widths, target.unwrap_or(current), full);
+    let drag_max = (content_width - viewport).max(0.0);
+    match drag {
+        ShelfDrag::Move(dx) => {
+            (target, coast) = (None, None);
+            stop_glide(ui.ctx());
+            held = Some((current - dx).clamp(0.0, drag_max));
         }
+        ShelfDrag::Coast(dx) => {
+            let c = (current - dx).clamp(0.0, drag_max);
+            ui.ctx().animate_value_with_time(anim_id, current, 0.0);
+            coast = Some(c);
+            ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
+        }
+        ShelfDrag::Idle => {}
     }
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .max_width(viewport)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
     if let Some(x) = held {
         area = area.horizontal_scroll_offset(x);
     } else if let Some(t) = target.or(coast) {
@@ -2575,13 +2726,9 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     });
     // For the header's next frame: it's drawn before the shelf.
     let at = target.unwrap_or(out.state.clamped_offset().x);
-    let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
+    let goes = |nudge| shelf_offset_target(stops, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
-    let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
-    if was != arrows {
-        ui.ctx().request_repaint();
-    }
-    (out.inner, reached_end)
+    (out.inner, arrows, reached_end)
 }
 
 /// What a drag on a shelf asks of it this frame: move it by, or coast it on by, points.
@@ -2666,6 +2813,10 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
 
 /// [`paint_remote`], false when the image couldn't be had.
 fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Color32) -> bool {
+    remote_shown_with(ui, url, rect, radius, tint, |_| uv)
+}
+
+fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) -> bool {
     let fade = 0.22 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
@@ -2684,6 +2835,7 @@ fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Col
             if a < 1.0 {
                 ctx.request_repaint();
             }
+            let uv = uv_for(texture.size);
             let tint = tint.gamma_multiply(theme::ease_out(a));
             if crate::preset::active().app.squircle && radius >= 6.0 {
                 paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
@@ -2792,8 +2944,47 @@ mod artist_link_tests {
 }
 
 #[cfg(test)]
+mod wide_cover_tests {
+    use super::{Thumb, fetch_px, wants_bigger};
+
+    /// A 320-wide card at 1x asks for 360 px: a 400×225 thumbnail covers that across, so
+    /// it doesn't fetch `maxresdefault`. A square card of the same size does.
+    #[test]
+    fn wide_cards_compare_the_width_only() {
+        let t = Thumb { url: String::new(), width: 400, height: 225 };
+        let px = fetch_px(320);
+        assert_eq!(px, 360);
+        assert!(!wants_bigger(px, &t, true));
+        assert!(wants_bigger(px, &t, false));
+        assert!(wants_bigger(fetch_px(640), &t, true));
+    }
+}
+
+#[cfg(test)]
 mod shelf_scroll_tests {
-    use super::{shelf_page_starts, shelf_page_target};
+    use super::{mixed_page_layout, page_width_for, shelf_offset_target, shelf_page_starts, shelf_page_target};
+
+    #[test]
+    fn mixed_width_shelves_stop_on_whole_cards_without_cutting_any() {
+        let widths = [180.0, 320.0, 180.0, 320.0, 180.0, 320.0];
+        let layout = mixed_page_layout(&widths, 18.0, 900.0);
+        assert_eq!(layout.stops, [0.0, 734.0]);
+        assert_eq!(layout.page_widths, [716.0, 856.0]);
+        assert_eq!(layout.content_width, 1590.0);
+        assert_eq!(shelf_offset_target(&layout.stops, 0.0, 1), 734.0);
+        assert_eq!(shelf_offset_target(&layout.stops, 734.0, -1), 0.0);
+
+        // Micro scroll offsets keep the page's whole-card width instead of snapping to `full`.
+        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 0.0, 900.0), 716.0);
+        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 12.0, 900.0), 716.0);
+        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 733.0, 900.0), 856.0);
+
+        // Four cards: last page starts on card 1 (320, 180, 320) instead of leaving card 3 alone or slicing card 0.
+        let four = mixed_page_layout(&widths[..4], 18.0, 900.0);
+        assert_eq!(four.stops, [0.0, 198.0]);
+        assert_eq!(four.page_widths, [716.0, 856.0]);
+        assert_eq!(four.content_width, 1054.0);
+    }
 
     #[test]
     fn a_squircle_has_only_real_points(){

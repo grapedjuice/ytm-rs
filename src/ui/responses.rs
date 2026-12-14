@@ -799,6 +799,15 @@ impl App {
                     (false, false) => crate::tr!("status-unsubscribe-failed"),
                 });
             }
+            Resp::RemovedFromLibrary { target, result } => {
+                if let Target::Song(t) = &target {
+                    super::saved::set_removing_song(&t.id, false);
+                }
+                match result {
+                    Ok(id) => self.on_playlist_changed(id, PlaylistChange::RemovedFromLibrary, true),
+                    Err(error) => self.library_removal_failed(&target, error),
+                }
+            }
             Resp::DeleteFailed { error } => {
                 // It's still there: the library lists it again.
                 self.request_library();

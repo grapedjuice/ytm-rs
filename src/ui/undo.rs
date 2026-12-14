@@ -56,6 +56,15 @@ fn liked_before<'a>(ids: impl IntoIterator<Item = &'a str>, stand_ins: Option<&H
     liked
 }
 
+/// Whether two library items are the same one: a song by its video id, as the rows of
+/// different pages carry it with different details.
+fn same_library_item(a: &Target, b: &Target) -> bool {
+    match (a, b) {
+        (Target::Song(x), Target::Song(y)) => x.id == y.id,
+        _ => a == b,
+    }
+}
+
 /// Rows taken out, as YouTube Music is told of them.
 pub(super) fn items(rows: &[Taken]) -> Vec<(String, String)> {
     rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
@@ -77,9 +86,7 @@ impl App {
         if let Undo::Delete { id, .. } = &undo {
             self.made_playlists.retain(|(c, _)| !matches!(&c.target, Target::Playlist(p) if p == id));
         }
-        if matches!(&undo, Undo::RemoveFromLibrary { target, .. } if matches!(target.as_ref(), Target::Song(_))) {
-            saved::set_pending_song(None);
-        }
+        // A song removed from the library stays shown as removed until YouTube Music answers.
         undo.into_req()
     }
 
@@ -206,11 +213,10 @@ impl App {
         match &target {
             Target::Song(track) => {
                 if let Some(c) = self.lists.collection_mut(LIBRARY_SONGS) {
-                    let indices: Vec<usize> = c.tracks.iter().enumerate().filter_map(|(i, t)| (t.id == track.id).then_some(i)).collect();
-                    if !indices.is_empty() {
-                        rows = lists::taken(c, &indices);
-                        self.after_put_back(LIBRARY_SONGS);
-                    }
+                    rows = lists::take_song(c, &track.id);
+                }
+                if !rows.is_empty() {
+                    self.after_put_back(LIBRARY_SONGS);
                 }
             }
             Target::Album(id) => {
@@ -237,8 +243,37 @@ impl App {
             Undo::RemoveFromLibrary { target: Box::new(target), album_id, card, rows },
         );
         if let Some(id) = song_id {
-            saved::set_pending_song(Some(id));
+            saved::set_removing_song(&id, true);
         }
+    }
+
+    /// Library › Songs as kept, without the songs being removed from the library here: a
+    /// load from before YouTube Music took the removal still lists them.
+    pub(super) fn hide_removing_songs(&mut self) {
+        let Some(c) = self.lists.collection_mut(LIBRARY_SONGS) else { return };
+        let rows = lists::rows_of(&c.tracks, saved::removing_song);
+        if !rows.is_empty() {
+            c.remove_rows(&rows);
+            self.after_put_back(LIBRARY_SONGS);
+        }
+    }
+
+    /// YouTube Music didn't take a removal from the library, though it's gone from here
+    /// already: what it lists comes back with a reload.
+    pub(super) fn library_removal_failed(&mut self, target: &Target, error: String) {
+        match target {
+            Target::Song(t) => {
+                saved::set_removing_song(&t.id, false);
+                if self.lists.known(LIBRARY_SONGS) {
+                    self.load_list(LIBRARY_SONGS, false, true);
+                }
+            }
+            Target::Album(id) => saved::set_album(id, true),
+            Target::Playlist(_) | Target::Artist(_) => {}
+        }
+        // Its card, and which albums are saved.
+        self.request_library();
+        self.toast(error);
     }
 
     fn take_album_card(&mut self, id: &str) -> Option<(usize, Box<Card>)> {
@@ -259,7 +294,7 @@ impl App {
         let Some(Undo::RemoveFromLibrary { target: pending, album_id, .. }) = &self.undo else {
             return false;
         };
-        if pending.as_ref() == target {
+        if same_library_item(pending, target) {
             return true;
         }
         match (target, album_id.as_deref()) {
@@ -378,11 +413,14 @@ impl App {
             Undo::RemoveFromLibrary { target, album_id, card, rows } => {
                 self.toast = None;
                 match *target {
-                    Target::Song(_) => {
-                        saved::set_pending_song(None);
+                    Target::Song(t) => {
+                        saved::set_removing_song(&t.id, false);
                         if !rows.is_empty() {
                             self.lists.put_back(LIBRARY_SONGS, rows);
                             self.after_put_back(LIBRARY_SONGS);
+                        } else if self.lists.known(LIBRARY_SONGS) {
+                            // Loaded since and left out of it: it comes back with a reload.
+                            self.load_list(LIBRARY_SONGS, false, true);
                         }
                     }
                     Target::Album(_) | Target::Playlist(_) => {
@@ -429,6 +467,24 @@ mod tests {
         let liked = |id: &str| id != "other";
         assert_eq!(liked_before(["audio", "other", "plain"], Some(&stand_ins), liked), ["audio", "video", "plain"]);
         assert_eq!(liked_before(["audio", "plain"], None, liked), ["audio", "plain"]);
+    }
+
+    #[test]
+    fn a_song_waiting_on_its_library_removal_is_the_same_song_from_any_page() {
+        let song = |id: &str, title: &str, album: Option<&str>| {
+            Target::Song(Track {
+                id: id.into(),
+                title: title.into(),
+                album: album.map(|a| crate::model::Link { name: a.into(), id: Some(format!("MPRE{a}")) }),
+                ..Default::default()
+            })
+        };
+        // Removed from Library › Songs, saved again from an album page that lists it with more.
+        assert!(same_library_item(&song("v1", "Song", None), &song("v1", "Song (Remastered)", Some("Album"))));
+        assert!(!same_library_item(&song("v1", "Song", None), &song("v2", "Song", None)));
+        let playlist = |id: &str| Target::Playlist(id.into());
+        assert!(same_library_item(&playlist("PL1"), &playlist("PL1")));
+        assert!(!same_library_item(&playlist("PL1"), &Target::Album("PL1".into())));
     }
 
     #[test]

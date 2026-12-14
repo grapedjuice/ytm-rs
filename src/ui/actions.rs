@@ -505,6 +505,10 @@ impl App {
                 } else if self.removing_from_library(&target) {
                     self.undo();
                 } else {
+                    // Saved again while its removal is on its way: it shows as saved once more.
+                    if let Target::Song(t) = &target {
+                        super::saved::set_removing_song(&t.id, false);
+                    }
                     self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }

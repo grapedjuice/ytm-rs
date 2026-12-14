@@ -1968,6 +1968,111 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
     ui.add_space((n - last) as f32 * h + if last <= after { gap } else { 0.0 });
 }
 
+fn double_click_id() -> egui::Id {
+    egui::Id::unique("double-click-to-play")
+}
+
+/// Share Settings › Playback › Double-click to play songs with track rows.
+pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
+}
+
+pub fn double_click_to_play(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<bool>(double_click_id())).unwrap_or(false)
+}
+
+/// Whether `resp` should play the track row. With Double-click to play on (unless `pick`
+/// is choosing a song for another action): a double click, or Enter or a screen reader's
+/// press on the row, as those have no second click. Otherwise any click.
+pub fn row_activated(ui: &Ui, resp: &Response, pick: bool) -> bool {
+    if !pick && double_click_to_play(ui) {
+        resp.double_clicked() || keyed(resp)
+    } else {
+        resp.clicked()
+    }
+}
+
+/// A click that came from the keyboard or a screen reader, not the mouse.
+fn keyed(resp: &Response) -> bool {
+    resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary)
+}
+
+/// How a click picks a song row in a list that can pick songs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RowPick {
+    /// The row joins the picks, or leaves them (Ctrl-click, or any click while picking).
+    Toggle,
+    /// The rows from the last one picked to this one (Shift-click).
+    Range,
+    /// The row alone, as in a file list: Double-click to play's single click.
+    Only,
+}
+
+/// What a click on a song row in a list that can pick songs does: a pick, play, or both
+/// (a double click picks the row, then plays it).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RowClick {
+    pub pick: Option<RowPick>,
+    pub play: bool,
+}
+
+/// A click on a song row, as `row_click_does` reads it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Click {
+    /// Clicked in any way: the mouse, Enter, or a screen reader.
+    pub clicked: bool,
+    /// Clicked with the mouse's main button.
+    pub mouse: bool,
+    pub double: bool,
+    /// On the row's checkbox.
+    pub on_box: bool,
+    pub command: bool,
+    pub shift: bool,
+}
+
+/// What `resp`, a song row in a list that can pick songs, was clicked for. `selecting`:
+/// some are picked or the Select button is on, which is `mode`; `pick`: choosing a song for
+/// a transfer, where a click picks it for that.
+pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bool) -> RowClick {
+    let mods = ui.input(|i| i.modifiers);
+    // Only the mouse clicks the checkbox: Enter or a screen reader's press plays the row
+    // wherever the pointer rests.
+    let on_box = selecting && resp.clicked_by(egui::PointerButton::Primary) && on_checkbox(ui, resp);
+    let click = Click { clicked: resp.clicked(), mouse: resp.clicked_by(egui::PointerButton::Primary), double: resp.double_clicked(), on_box, command: mods.command, shift: mods.shift };
+    row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
+}
+
+/// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
+/// picks the row alone and a double one plays it, as in a file list, and Ctrl and Shift
+/// still add to the picks. Without, a click plays unless songs are being picked.
+pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
+    let plain = !c.command && !c.shift;
+    // The checkbox takes the mouse's clicks only, and with Double-click to play not the
+    // second of a double click: the first one picked the row, which put the box there.
+    let on_box = c.on_box && c.mouse && !(double_to_play && c.double);
+    // Every click toggles a pick: in the Select button's mode, on the checkbox, or while
+    // picking without Double-click to play.
+    let toggles = selecting && (mode || on_box || !double_to_play);
+    if c.clicked && (toggles || !plain) {
+        return RowClick { pick: Some(if c.shift { RowPick::Range } else { RowPick::Toggle }), play: false };
+    }
+    if !plain {
+        RowClick::default()
+    } else if double_to_play {
+        RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+    } else {
+        RowClick { pick: None, play: c.clicked && !selecting }
+    }
+}
+
+/// Whether the pointer is on a picking song row's checkbox, which leads the row.
+fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
+    let look = &crate::preset::active().app;
+    let in_queue = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).unwrap_or(false);
+    let pad = if in_queue { look.queue_look.pad.unwrap_or(look.row_look.pad) } else { look.row_look.pad };
+    ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
+}
+
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
 pub fn track_row(ui: &mut Ui, t: &Track, o: &RowOpts, acts: &mut Vec<Action>) -> Response {
     track_row_with_artist_links(ui, t, o, None, acts)
@@ -3715,5 +3820,264 @@ mod hidden_song_tests {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
         assert!(song_hidden(&ctx, "a"));
         assert!(!song_hidden(&ctx, "b"));
+    }
+}
+
+#[cfg(test)]
+mod double_click_tests {
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    use super::{Click, RowClick, RowOpts, RowPick, row_activated, row_click, row_click_does, set_double_click_to_play, track_row};
+    use crate::model::Track;
+    use crate::ui::queue::Picked;
+    use crate::ui::{LibTab, Page, Selection};
+
+    fn opts(selected: Option<bool>) -> RowOpts {
+        RowOpts {
+            number: None,
+            show_album: false,
+            plays_col: false,
+            current: false,
+            playing: false,
+            accent: egui::Color32::RED,
+            time: 0.0,
+            liked: false,
+            added: None,
+            pick: false,
+            selected,
+            remove: None,
+            queue_remove: None,
+            album_artists: false,
+            replays: false,
+            hidden: false,
+        }
+    }
+
+    /// One song row in a list that picks into `sel`, as `pages::list` has it, frame by frame.
+    struct Harness {
+        ctx: egui::Context,
+        time: f64,
+        page: Page,
+        sel: Selection,
+        mid: Pos2,
+        row: Option<egui::Id>,
+    }
+
+    impl Harness {
+        fn new(double_to_play: bool) -> Self {
+            let ctx = egui::Context::default();
+            set_double_click_to_play(&ctx, double_to_play);
+            let mut h = Self { ctx, time: 0.0, page: Page::Library(LibTab::Songs), sel: Selection::default(), mid: Pos2::ZERO, row: None };
+            h.frame(vec![], false);
+            h
+        }
+
+        /// A frame with `events`; whether the row played, and with `transfer` a click picks
+        /// for a transfer.
+        fn frame(&mut self, events: Vec<Event>, transfer: bool) -> bool {
+            self.time += 0.05;
+            let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+            let (sel, page) = (&mut self.sel, &self.page);
+            let (mut mid, mut row, mut played) = (Pos2::ZERO, None, false);
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), time: Some(self.time), events, ..Default::default() };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                mid = ui.cursor().min + vec2(200.0, 24.0);
+                let selecting = sel.on(page);
+                let resp = track_row(ui, &track, &opts(selecting.then(|| sel.rows.contains(&0))), &mut Vec::new());
+                row = Some(resp.id);
+                let click = row_click(ui, &resp, transfer, selecting, sel.active);
+                played = sel.click(page, 0, None, click);
+            });
+            output.textures_delta.clear();
+            (self.mid, self.row) = (mid, row);
+            played
+        }
+
+        /// Press and let go on the row; whether it played.
+        fn click(&mut self, modifiers: Modifiers) -> bool {
+            self.click_at(self.mid, modifiers)
+        }
+
+        /// Where the checkbox leads the row while picking: the cover's or number's spot.
+        fn on_box(&self) -> Pos2 {
+            Pos2::new(self.mid.x - 190.0, self.mid.y)
+        }
+
+        /// Press and let go at `mid`; whether it played.
+        fn click_at(&mut self, mid: Pos2, modifiers: Modifiers) -> bool {
+            // Held through the click, as egui reads them.
+            let a = self.frame(vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(mid), Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers }], false);
+            let b = self.frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers }], false);
+            a || b
+        }
+    }
+
+    #[test]
+    fn with_double_click_to_play_a_click_selects_the_row_and_a_second_one_plays_it_still_selected() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::NONE), "one click doesn't play");
+        assert!(h.sel.on(&h.page), "it selects the row, so the selection bar's actions take it");
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(!h.sel.active, "not the Select button's mode");
+        assert!(h.click(Modifiers::NONE), "the second click of a double one plays");
+        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+    }
+
+    #[test]
+    fn with_double_click_to_play_enter_on_the_row_plays_it() {
+        let mut h = Harness::new(true);
+        let row = h.row.unwrap();
+        h.ctx.memory_mut(|m| m.request_focus(row));
+        h.frame(vec![], false);
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert!(h.frame(vec![enter], false), "the keyboard has no double click: Enter plays");
+        assert!(h.sel.rows.is_empty(), "and doesn't pick");
+    }
+
+    #[test]
+    fn with_double_click_to_play_a_double_click_on_the_cover_plays_and_keeps_the_row_picked() {
+        let mut h = Harness::new(true);
+        let at = h.on_box();
+        assert!(!h.click_at(at, Modifiers::NONE), "the first click picks the row, which shows its checkbox there");
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(h.click_at(at, Modifiers::NONE), "the second click lands on the new checkbox, yet plays");
+        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+    }
+
+    #[test]
+    fn with_double_click_to_play_enter_plays_with_the_pointer_on_the_checkbox() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::NONE));
+        assert_eq!(h.sel.rows, [0].into());
+        // Past the double click's time, with the pointer resting on the checkbox.
+        h.time += 1.0;
+        let (row, at) = (h.row.unwrap(), h.on_box());
+        h.ctx.memory_mut(|m| m.request_focus(row));
+        h.frame(vec![Event::PointerMoved(at)], false);
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert!(h.frame(vec![enter], false), "Enter plays, not the checkbox under the pointer");
+        assert_eq!(h.sel.rows, [0].into(), "and leaves the picks alone");
+    }
+
+    #[test]
+    fn with_double_click_to_play_ctrl_click_still_adds_to_the_picks() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::COMMAND));
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(!h.click(Modifiers::COMMAND), "Ctrl-click takes it back out");
+        assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn choosing_a_transfer_match_a_single_click_picks_it_with_double_click_to_play_on() {
+        let mut h = Harness::new(true);
+        let mid = h.mid;
+        h.frame(vec![Event::PointerMoved(mid), Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], true);
+        assert!(h.frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], true));
+        assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn without_double_click_to_play_a_click_plays() {
+        let mut h = Harness::new(false);
+        assert!(h.click(Modifiers::NONE));
+        assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn row_activated_waits_for_the_double_click_unless_a_transfer_match_is_being_chosen() {
+        let ctx = egui::Context::default();
+        set_double_click_to_play(&ctx, true);
+        let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            time += 0.05;
+            let mut got = (Pos2::ZERO, false, false);
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), time: Some(time), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mid = ui.cursor().min + vec2(200.0, 24.0);
+                let resp = track_row(ui, &track, &opts(None), &mut Vec::new());
+                got = (mid, row_activated(ui, &resp, false), row_activated(ui, &resp, true));
+            });
+            output.textures_delta.clear();
+            got
+        };
+        let (mid, ..) = frame(vec![]);
+        let press = |pressed| Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![Event::PointerMoved(mid), press(true)]);
+        assert_eq!(frame(vec![press(false)]), (mid, false, true), "one click: only the transfer pick");
+        frame(vec![press(true)]);
+        assert!(frame(vec![press(false)]).1, "a double click plays");
+    }
+
+    fn mouse() -> Click {
+        Click { clicked: true, mouse: true, ..Click::default() }
+    }
+
+    #[test]
+    fn what_a_click_on_a_row_does() {
+        let (only, toggle, range) = (Some(RowPick::Only), Some(RowPick::Toggle), Some(RowPick::Range));
+        let double = Click { double: true, ..mouse() };
+        let ctrl = Click { command: true, ..mouse() };
+        let shift = Click { shift: true, ..mouse() };
+        let keyed = Click { clicked: true, ..Click::default() };
+        let on_box = Click { on_box: true, ..mouse() };
+        // Double-click to play: a click picks the row alone, a double one plays it.
+        assert_eq!(row_click_does(mouse(), true, false, false), RowClick { pick: only, play: false });
+        assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
+        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(keyed, true, true, false), RowClick { pick: None, play: true });
+        // Ctrl and Shift add to the picks, the checkbox toggles, and the Select button's
+        // mode picks with every click, a double one too.
+        assert_eq!(row_click_does(ctrl, true, false, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(shift, true, true, false), RowClick { pick: range, play: false });
+        assert_eq!(row_click_does(on_box, true, true, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(double, true, true, true), RowClick { pick: toggle, play: false });
+        // The checkbox doesn't take a double click's second click, nor Enter.
+        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(Click { on_box: true, ..keyed }, true, true, false), RowClick { pick: None, play: true });
+        // Without it, as before: a click plays, or picks while picking.
+        assert_eq!(row_click_does(mouse(), false, false, false), RowClick { pick: None, play: true });
+        assert_eq!(row_click_does(keyed, false, false, false), RowClick { pick: None, play: true });
+        assert_eq!(row_click_does(mouse(), false, true, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(ctrl, false, false, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(Click::default(), true, true, false), RowClick::default());
+    }
+
+    #[test]
+    fn a_click_picked_row_anchors_shift_click_runs_and_ctrl_click_picks() {
+        let page = Page::Library(LibTab::Songs);
+        let mut sel = Selection::default();
+        let click = |pick| RowClick { pick: Some(pick), play: false };
+        sel.click(&page, 2, None, click(RowPick::Only));
+        sel.click(&page, 5, None, click(RowPick::Range));
+        assert_eq!(sel.rows, (2..=5).collect());
+        sel.click(&page, 8, None, click(RowPick::Toggle));
+        assert_eq!(sel.rows, [2, 3, 4, 5, 8].into());
+        // A plain click picks the row alone again.
+        sel.click(&page, 3, None, click(RowPick::Only));
+        assert_eq!(sel.rows, [3].into());
+        assert!(sel.on(&page) && !sel.active);
+        assert!(!sel.on(&Page::Home), "the picks are the page's own");
+        // Esc and Done clear them.
+        sel.clear();
+        assert!(!sel.on(&page));
+    }
+
+    #[test]
+    fn in_the_queue_a_click_picks_the_row_alone_and_the_pick_button_still_toggles() {
+        let mut q = Picked::default();
+        q.click(4, RowPick::Only);
+        assert!(q.on && !q.mode);
+        assert_eq!(q.rows, [4].into());
+        q.click(6, RowPick::Range);
+        assert_eq!(q.rows, [4, 5, 6].into());
+        q.click(1, RowPick::Only);
+        assert_eq!((q.rows.clone(), q.anchor, q.cursor), ([1].into(), Some(1), Some(1)));
+        q.start();
+        assert!(q.mode && q.rows.is_empty());
+        q.click(2, RowPick::Toggle);
+        q.click(2, RowPick::Toggle);
+        assert!(q.rows.is_empty() && q.on);
     }
 }

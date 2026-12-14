@@ -467,6 +467,21 @@ impl Selection {
             }
         }
     }
+
+    /// Pick row `i` alone, as a click does with Double-click to play on.
+    pub fn only(&mut self, page: &Page, i: usize) {
+        *self = Self { page: Some(page.clone()), rows: [i].into(), anchor: Some(i), active: false };
+    }
+
+    /// Do what a click on row `i` was for (`widgets::row_click`): `true` when it plays.
+    pub fn click(&mut self, page: &Page, i: usize, shown: Option<&[usize]>, click: widgets::RowClick) -> bool {
+        match click.pick {
+            Some(widgets::RowPick::Only) => self.only(page, i),
+            Some(p) => self.pick(page, i, p == widgets::RowPick::Range, shown),
+            None => {}
+        }
+        click.play
+    }
 }
 
 pub struct HomeState {
@@ -737,6 +752,8 @@ pub struct App {
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
+    /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
+    double_click_to_play: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -1397,6 +1414,7 @@ impl App {
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
+            double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
@@ -2597,6 +2615,7 @@ impl eframe::App for App {
             self.set_fullscreen(&ctx, false);
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
+        widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
@@ -3101,6 +3120,7 @@ impl App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
+        storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());

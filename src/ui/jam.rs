@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use egui::{Align2, RichText, Sense, Ui, pos2, vec2};
 
 use super::pages::{divider, page_title, section_label, setting_row, setting_row_wide, settings_card, toggle};
-use super::queue::Entry;
+use super::queue::{Entry, Queue};
 use super::widgets::{icon_at, pill};
 use super::{Action, App, Page};
 use crate::audio::AudioCmd;
@@ -54,6 +54,9 @@ pub struct Session {
     control: bool,
     /// Guests may add songs.
     queue: bool,
+    /// Songs guests play start right away (the host's choice, sent with the state). Only
+    /// while guests may add songs: see `plays_now`.
+    play_now: bool,
     /// Songs one guest may have waiting: the host picks it, guests get it with the state.
     guest_waiting: GuestCap,
     members: Vec<Member>,
@@ -104,6 +107,24 @@ impl Session {
     /// In a room someone else hosts: playback follows the host.
     pub fn guest(&self) -> bool {
         self.active() && !self.is_host()
+    }
+
+    /// Songs guests play start right away: the host allows it, and guests may add songs.
+    fn plays_now(&self) -> bool {
+        self.queue && self.play_now
+    }
+
+    /// The host lets guests control playback (`control`) and add songs (`queue`). Without
+    /// adding, guests have no songs to play right away; turned back on, that starts off.
+    fn allow(&mut self, control: bool, queue: bool) {
+        self.control = control;
+        self.queue = queue;
+        if !queue {
+            self.play_now = false;
+        }
+        if let Some(c) = &self.conn {
+            c.set_control(control, queue);
+        }
     }
 
     /// A guest the host hasn't let control playback.
@@ -381,6 +402,7 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
         entry.jam.hash(&mut h);
     }
     (index - from).hash(&mut h);
+    app.jam.plays_now().hash(&mut h);
     vid.hash(&mut h);
     playing.hash(&mut h);
     app.generation.hash(&mut h);
@@ -388,7 +410,7 @@ fn host_tick(app: &App) -> (std::ops::Range<usize>, Tick, u64) {
     (from..to, Tick { vid, pos: pos.as_millis() as u64, playing }, h.finish() | 1)
 }
 
-fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap) -> RoomState {
+fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap, play_now: bool) -> RoomState {
     let queue = rows.iter().map(|e| e.track.clone()).collect();
     let by = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.by.clone()?))).collect();
     let owner = rows.iter().filter_map(|e| Some((e.track.id.clone(), e.jam.as_ref()?.owner.clone()))).collect();
@@ -397,7 +419,7 @@ fn host_state(rows: &[Entry], index: usize, tick: &Tick, guest_waiting: GuestCap
     } else {
         Vec::new()
     };
-    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting }
+    RoomState { queue, index, by, owner, entries, vid: tick.vid.clone(), pos: tick.pos, playing: tick.playing, guest_waiting, play_now }
 }
 
 fn host_send(app: &mut App) {
@@ -408,7 +430,7 @@ fn host_send(app: &mut App) {
     }
     let state = (sig != app.jam.sent_sig).then(|| {
         let index = app.queue.index.unwrap_or(0) - range.start;
-        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting)
+        host_state(app.queue.entries.get(range).unwrap_or_default(), index, &tick, app.jam.guest_waiting, app.jam.plays_now())
     });
     let s = &mut app.jam;
     let Some(conn) = &s.conn else { return };
@@ -458,26 +480,60 @@ fn owned_count(entries: &[Entry], member: &str) -> usize {
     entries.iter().filter(|e| e.jam.as_ref().is_some_and(|j| j.owner == member)).count()
 }
 
+/// Whether the host takes the song a guest `from` sent with `cmd`, and if so whether it
+/// plays right away (only while the host lets guests' songs do that) rather than wait in
+/// the queue. Their app checks too, but a request can cross the host's latest state: none
+/// while adding is off, and none past their cap of waiting songs, which a song that plays
+/// right away doesn't wait among.
+fn host_takes(jam: &Session, from: &str, cmd: &Cmd, upcoming: &[Entry]) -> Option<bool> {
+    let now = matches!(cmd, Cmd::Next { now: true, .. }) && jam.plays_now();
+    if from == jam.you {
+        return Some(now);
+    }
+    let over_cap = !now && cap_reached(upcoming, from, jam.guest_waiting).is_some();
+    (jam.queue && !over_cap).then_some(now)
+}
+
+/// A guest's song goes right after the one playing (Play next). Played `now`, it starts,
+/// as any song played does: the one it cut off stays behind it, for Previous. Whether it
+/// should start playing (also when nothing was).
+fn place_next(queue: &mut Queue, entry: Entry, now: bool) -> bool {
+    if queue.play_next(entry) {
+        return true;
+    }
+    let Some(i) = queue.index.filter(|_| now) else { return false };
+    queue.index = Some(i + 1);
+    queue.drop_explicit();
+    true
+}
+
+/// A guest's Play next is the latest, for By listener to keep in place. Playing at once, it
+/// isn't one, and an earlier Play next stays next.
+fn reserve_next(s: &mut Session, id: &str, now: bool) {
+    if !now {
+        s.next = Some(id.to_owned());
+    }
+}
+
 fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     if !app.jam.is_host() {
         return;
     }
-    if let Cmd::Add { track } | Cmd::Next { track } = &cmd {
+    let mut now = false;
+    if let Cmd::Add { track } | Cmd::Next { track, .. } = &cmd {
         // The host's setting decides what the jam plays.
         if app.hide_explicit && track.explicit {
             app.toast(crate::tr!("jam-explicit-skipped", name = name.as_str()));
             return;
         }
-        // Their app checks this too; two adds can cross the latest state, though.
-        if from != app.jam.you
-            && let Some(cap) = cap_reached(upcoming(app), &from, app.jam.guest_waiting)
-        {
-            log::info!("jam: {name} already has {cap} songs waiting");
+        let Some(right_away) = host_takes(&app.jam, &from, &cmd, upcoming(app)) else {
+            log::info!("jam: {name}'s song not taken: adding is off or their songs waiting reached the cap");
             return;
-        }
+        };
+        now = right_away;
     }
     match cmd {
-        Cmd::Add { track } | Cmd::Next { track } if track.id.is_empty() => {}
+        Cmd::Add { track } | Cmd::Next { track, .. } if track.id.is_empty() => {}
         Cmd::Add { track } => {
             app.toast(crate::tr!("jam-guest-added", name = name.as_str(), title = track.title.as_str()));
             let entry = Entry::new(track, Some(QueueEntry::new(from, Some(name))));
@@ -496,11 +552,15 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
             app.prefetch_next();
             reorder(app);
         }
-        Cmd::Next { track } => {
-            app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
+        Cmd::Next { track, .. } => {
+            if now {
+                app.toast(crate::tr!("jam-guest-played", name = name.as_str(), title = track.title.as_str()));
+            } else {
+                app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
+            }
             let jam = QueueEntry::new(from, Some(name));
-            app.jam.next = Some(jam.id.clone());
-            if app.queue.play_next(Entry::new(track, Some(jam))) {
+            reserve_next(&mut app.jam, &jam.id, now);
+            if place_next(&mut app.queue, Entry::new(track, Some(jam)), now) {
                 app.play_current();
             } else {
                 app.prefetch_next();
@@ -577,9 +637,15 @@ pub fn shuffle_once(app: &mut App) {
 /// By listener: the songs after the current one, and after the latest Play next, put in
 /// turns (`by_listener`) from the one after whoever added the song playing.
 pub fn reorder(app: &mut App) {
-    let (s, q) = (&mut app.jam, &mut app.queue);
-    if s.order != Order::ByListener || !s.is_host() {
-        return;
+    if app.jam.is_host() && reorder_queue(&mut app.jam, &mut app.queue) {
+        app.prefetch_next();
+    }
+}
+
+/// `reorder`'s work on the queue: whether the order changed.
+fn reorder_queue(s: &mut Session, q: &mut Queue) -> bool {
+    if s.order != Order::ByListener {
+        return false;
     }
     let mut from = q.index.map_or(0, |i| i + 1);
     let after = q.current_entry().and_then(|e| e.jam.as_ref()).map(|j| j.owner.as_str());
@@ -588,18 +654,18 @@ pub fn reorder(app: &mut App) {
     } else {
         s.next = None;
     }
-    let Some(rest) = q.entries.get(from..) else { return };
+    let Some(rest) = q.entries.get(from..) else { return false };
     let owners: Vec<Option<&str>> = rest.iter().map(|e| e.jam.as_ref().map(|j| j.owner.as_str())).collect();
     let listeners: Vec<&str> = s.members.iter().map(|m| m.id.as_str()).collect();
     let order = by_listener(&owners, &listeners, after);
     if order.iter().enumerate().all(|(i, &j)| i == j) {
-        return;
+        return false;
     }
     // The songs to come come back in turns: nothing stays picked.
     q.sel.clear();
     let mut rest: Vec<Option<_>> = q.entries.drain(from..).map(Some).collect();
     q.entries.extend(order.into_iter().filter_map(|j| rest[j].take()));
-    app.prefetch_next();
+    true
 }
 
 /// Host: a new queue replaced all or part of the old one.
@@ -704,11 +770,7 @@ fn jump_target(sent_from: usize, index: usize, len: usize) -> Option<usize> {
 
 /// Host: what guests may do (control playback, add songs).
 fn set_control(app: &mut App, on: bool, queue: bool) {
-    app.jam.control = on;
-    app.jam.queue = queue;
-    if let Some(c) = &app.jam.conn {
-        c.set_control(on, queue);
-    }
+    app.jam.allow(on, queue);
 }
 
 // ----------------------------------------------------------------------- guest
@@ -724,6 +786,7 @@ fn apply_state(app: &mut App, state: RoomState, at: Instant) {
     app.queue.sel.clear();
     app.play_pending = None;
     app.queue_pending.clear();
+    app.jam.play_now = state.play_now;
     if state.queue.is_empty() {
         app.queue.entries.clear();
         app.queue.index = None;
@@ -871,12 +934,14 @@ pub fn request(app: &mut App, cmd: Cmd) {
         app.toast(crate::tr!("jam-adding-off"));
         return;
     }
-    if let Cmd::Add { track } | Cmd::Next { track } = &cmd
+    if let Cmd::Add { track } | Cmd::Next { track, .. } = &cmd
         && app.explicit_hidden(track)
     {
         return;
     }
+    // A song played right away doesn't wait: the cap is for songs waiting their turn.
     if !cmd.is_control()
+        && !matches!(cmd, Cmd::Next { now: true, .. })
         && let Some(cap) = cap_reached(upcoming(app), &app.jam.you, app.jam.guest_waiting)
     {
         log::info!("jam: {cap} songs already waiting");
@@ -885,6 +950,7 @@ pub fn request(app: &mut App, cmd: Cmd) {
     }
     match &cmd {
         Cmd::Add { .. } => app.toast(crate::tr!("jam-added")),
+        Cmd::Next { now: true, .. } => app.toast(crate::tr!("jam-playing-now")),
         Cmd::Next { .. } => app.toast(crate::tr!("jam-next")),
         _ => {}
     }
@@ -899,15 +965,16 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
     match a {
         Action::Play(tracks, i) | Action::PlayFound(tracks, i) | Action::PlayOffline(tracks, i) => {
             if let Some(t) = tracks.into_iter().nth(i) {
-                if app.current_id() == Some(t.id.as_str()) {
-                    request(app, Cmd::Toggle);
-                } else {
-                    request(app, Cmd::Add { track: t });
-                }
+                let cmd = play_cmd(&app.jam, app.current_id(), t, false);
+                request(app, cmd);
             }
         }
-        Action::Open(Target::Song(t)) | Action::Radio(t) | Action::Mix(t, _) | Action::Enqueue(t) => request(app, Cmd::Add { track: t }),
-        Action::PlayNext(t) => request(app, Cmd::Next { track: t }),
+        Action::Open(Target::Song(t)) => {
+            let cmd = play_cmd(&app.jam, app.current_id(), t, true);
+            request(app, cmd);
+        }
+        Action::Radio(t) | Action::Mix(t, _) | Action::Enqueue(t) => request(app, Cmd::Add { track: t }),
+        Action::PlayNext(t) => request(app, Cmd::Next { track: t, now: false }),
         Action::PlayCollection(..) | Action::QueueCollection(..) | Action::Shuffle(_) | Action::PlayAll(_) => app.toast(crate::tr!("jam-add-one")),
         Action::QueueJump(i) => request(app, Cmd::Jump { index: i }),
         Action::QueueRemove(_) | Action::QueueNext(_) => app.toast(crate::tr!("jam-host-only-queue")),
@@ -918,6 +985,22 @@ pub fn guest_action(app: &mut App, a: Action) -> Option<Action> {
         a => return Some(a),
     }
     None
+}
+
+/// What a guest playing `t` asks the host for: the song playing (`current`) pauses or plays
+/// on, another one starts right away if the host lets guests' songs do that, or else goes
+/// in the queue. A song `card` (Home, Explore, search, Related) only ever adds, unless
+/// songs play right away; then it plays as a list's row does.
+fn play_cmd(jam: &Session, current: Option<&str>, t: Track, card: bool) -> Cmd {
+    if card && !jam.plays_now() {
+        Cmd::Add { track: t }
+    } else if current == Some(t.id.as_str()) {
+        Cmd::Toggle
+    } else if jam.plays_now() {
+        Cmd::Next { track: t, now: true }
+    } else {
+        Cmd::Add { track: t }
+    }
 }
 
 // ------------------------------------------------------------------------ page
@@ -1055,6 +1138,16 @@ fn room(app: &mut App, ui: &mut Ui) {
                     set_control(app, on, queue);
                 }
             });
+            if queue {
+                divider(ui);
+                let mut now = app.jam.play_now;
+                setting_row(ui, crate::tr!("jam-allow-play-now"), Some(crate::tr!("jam-allow-play-now-desc")), |ui| {
+                    if toggle(ui, &mut now, crate::tr!("jam-allow-play-now")).changed() {
+                        // Goes out with the next state: the change is in its fingerprint.
+                        app.jam.play_now = now;
+                    }
+                });
+            }
             divider(ui);
             if app.jam.queue {
                 guest_waiting_row(app, ui);
@@ -1140,7 +1233,7 @@ mod order_tests {
             Entry::new(song.clone(), Some(b.clone())),
         ];
         let tick = Tick { vid: song.id.clone(), pos: 0, playing: true };
-        let state = host_state(&entries, 0, &tick, GuestCap::default());
+        let state = host_state(&entries, 0, &tick, GuestCap::default(), false);
         assert_eq!(state.queue, vec![song; 3]);
         let wire = serde_json::to_vec(&state).unwrap();
         let queue = room_entries(serde_json::from_slice(&wire).unwrap());
@@ -1219,7 +1312,7 @@ mod cap_tests {
     fn the_hosts_cap_reaches_guests_including_unlimited() {
         let tick = Tick { vid: "dQw4w9WgXcQ".into(), pos: 0, playing: true };
         for cap in [GuestCap::songs(5), GuestCap::songs(20), GuestCap::UNLIMITED] {
-            let wire = serde_json::to_string(&host_state(&[], 0, &tick, cap)).unwrap();
+            let wire = serde_json::to_string(&host_state(&[], 0, &tick, cap, false)).unwrap();
             assert_eq!(serde_json::from_str::<RoomState>(&wire).unwrap().guest_waiting, cap, "{wire}");
         }
     }
@@ -1338,5 +1431,179 @@ mod leave_tests {
         let (session, mut commands) = connected(true, true, "me");
         drop(session);
         assert_eq!(commands(), vec![json!({ "t": "bye" })]);
+    }
+}
+
+#[cfg(test)]
+mod play_now_tests {
+    use super::*;
+
+    fn song(id: &str) -> Track {
+        Track { id: id.into(), ..Default::default() }
+    }
+
+    /// The host ("host"), with guests let to add songs or not, and to play them right away or not.
+    fn session(queue: bool, play_now: bool) -> Session {
+        Session { you: "host".into(), queue, play_now, ..Default::default() }
+    }
+
+    fn plays_now(cmd: &Cmd, id: &str) -> bool {
+        matches!(cmd, Cmd::Next { track, now: true } if track.id == id)
+    }
+
+    fn adds(cmd: &Cmd, id: &str) -> bool {
+        matches!(cmd, Cmd::Add { track } if track.id == id)
+    }
+
+    #[test]
+    fn a_guests_song_card_plays_right_away_only_while_the_host_lets_it() {
+        let on = session(true, true);
+        assert!(plays_now(&play_cmd(&on, Some("other"), song("new"), true), "new"));
+        assert!(plays_now(&play_cmd(&on, None, song("new"), true), "new"));
+        assert!(matches!(play_cmd(&on, Some("new"), song("new"), true), Cmd::Toggle));
+        // Not allowed, or no adding at all (the host's app sends play_now then, but no guest
+        // song plays right away): a card adds, as before, even the song playing.
+        for off in [session(true, false), session(false, true)] {
+            assert!(adds(&play_cmd(&off, Some("other"), song("new"), true), "new"));
+            assert!(adds(&play_cmd(&off, Some("new"), song("new"), true), "new"));
+        }
+    }
+
+    #[test]
+    fn a_guest_playing_a_lists_song_starts_it_or_adds_it() {
+        let on = session(true, true);
+        assert!(plays_now(&play_cmd(&on, Some("other"), song("new"), false), "new"));
+        assert!(matches!(play_cmd(&on, Some("new"), song("new"), false), Cmd::Toggle));
+        for off in [session(true, false), session(false, true)] {
+            assert!(adds(&play_cmd(&off, Some("other"), song("new"), false), "new"));
+            assert!(matches!(play_cmd(&off, Some("new"), song("new"), false), Cmd::Toggle));
+        }
+    }
+
+    /// `n` songs guest "g" has waiting.
+    fn waiting(n: usize) -> Vec<Entry> {
+        (0..n).map(|_| Entry::new(song("dQw4w9WgXcQ"), Some(QueueEntry::new("g".into(), None)))).collect()
+    }
+
+    #[test]
+    fn the_host_plays_a_guests_song_right_away_only_while_it_lets_them() {
+        let next = |now| Cmd::Next { track: song("new"), now };
+        assert_eq!(host_takes(&session(true, true), "g", &next(true), &[]), Some(true));
+        // Off: it waits next in line instead.
+        assert_eq!(host_takes(&session(true, false), "g", &next(true), &[]), Some(false));
+        // Play next stays Play next.
+        assert_eq!(host_takes(&session(true, true), "g", &next(false), &[]), Some(false));
+        // No adding: nothing a guest sends goes in, now or not.
+        for now in [true, false] {
+            assert_eq!(host_takes(&session(false, true), "g", &next(now), &[]), None);
+            assert_eq!(host_takes(&session(false, false), "g", &next(now), &[]), None);
+        }
+        assert_eq!(host_takes(&session(false, true), "g", &Cmd::Add { track: song("new") }, &[]), None);
+        // The host's own songs always go in.
+        assert_eq!(host_takes(&session(false, false), "host", &next(false), &waiting(9)), Some(false));
+    }
+
+    #[test]
+    fn a_song_played_right_away_is_not_held_by_the_waiting_cap() {
+        let full = waiting(5);
+        let mut on = session(true, true);
+        on.guest_waiting = GuestCap::songs(5);
+        assert_eq!(host_takes(&on, "g", &Cmd::Next { track: song("new"), now: true }, &full), Some(true));
+        assert_eq!(host_takes(&on, "g", &Cmd::Next { track: song("new"), now: false }, &full), None);
+        assert_eq!(host_takes(&on, "g", &Cmd::Add { track: song("new") }, &full), None);
+        // Not allowed: it would wait, so the cap holds it.
+        let mut off = session(true, false);
+        off.guest_waiting = GuestCap::songs(5);
+        assert_eq!(host_takes(&off, "g", &Cmd::Next { track: song("new"), now: true }, &full), None);
+        assert_eq!(host_takes(&off, "g", &Cmd::Next { track: song("new"), now: true }, &waiting(4)), Some(false));
+    }
+
+    fn queue_of(ids: &[&str], index: Option<usize>) -> Queue {
+        let mut q = Queue::new(super::super::queue::Repeat::Off);
+        q.entries = ids.iter().map(|id| Entry::from(song(id))).collect();
+        q.index = index;
+        q
+    }
+
+    fn ids(q: &Queue) -> Vec<&str> {
+        q.entries.iter().map(|e| e.track.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_song_played_right_away_keeps_an_earlier_play_next_next_in_by_listener() {
+        let mut s = Session { order: Order::ByListener, ..session(true, true) };
+        s.members = ["a", "b"].map(|id| Member { id: id.into(), name: id.into() }).to_vec();
+        let guest = |id: &str, owner: &str| Entry::new(song(id), Some(QueueEntry::new(owner.into(), None)));
+        let mut q = queue_of(&["cur"], Some(0));
+        // Guest a's Play next, then guest b's song after it.
+        let reserved = guest("reserved", "a");
+        reserve_next(&mut s, reserved.jam_id().unwrap(), false);
+        q.entries.extend([reserved, guest("other", "b")]);
+        // Guest a plays a song right away: By listener would give b the next turn.
+        let now = guest("now", "a");
+        reserve_next(&mut s, now.jam_id().unwrap(), true);
+        assert!(place_next(&mut q, now, true));
+        reorder_queue(&mut s, &mut q);
+        assert_eq!(ids(&q), ["cur", "now", "reserved", "other"]);
+        assert_eq!(q.index, Some(1));
+    }
+
+    #[test]
+    fn a_song_played_right_away_starts_and_the_one_it_cut_off_is_behind_it() {
+        let mut q = queue_of(&["a", "b", "c"], Some(1));
+        assert!(place_next(&mut q, Entry::from(song("new")), true));
+        assert_eq!(ids(&q), ["a", "b", "new", "c"]);
+        assert_eq!(q.index, Some(2));
+        // Play next: after the one playing, which plays on.
+        let mut q = queue_of(&["a", "b", "c"], Some(1));
+        assert!(!place_next(&mut q, Entry::from(song("new")), false));
+        assert_eq!(ids(&q), ["a", "b", "new", "c"]);
+        assert_eq!(q.index, Some(1));
+        // Nothing playing: it starts either way.
+        for now in [true, false] {
+            let mut q = queue_of(&[], None);
+            assert!(place_next(&mut q, Entry::from(song("new")), now));
+            assert_eq!(q.index, Some(0));
+        }
+    }
+
+    #[test]
+    fn play_now_goes_out_with_the_room_state_and_older_hosts_read_as_off() {
+        let tick = Tick { vid: "dQw4w9WgXcQ".into(), pos: 0, playing: true };
+        let entries = [Entry::from(song("dQw4w9WgXcQ"))];
+        for on in [true, false] {
+            let wire = serde_json::to_string(&host_state(&entries, 0, &tick, GuestCap::default(), on)).unwrap();
+            assert_eq!(wire.contains("play_now"), on, "{wire}");
+            assert_eq!(serde_json::from_str::<RoomState>(&wire).unwrap().play_now, on, "{wire}");
+        }
+        let older = r#"{"queue":[],"index":0,"vid":"","pos":0,"playing":false}"#;
+        assert!(!serde_json::from_str::<RoomState>(older).unwrap().play_now);
+    }
+
+    #[test]
+    fn turning_adding_off_turns_playing_right_away_off_too() {
+        let (conn, mut sent) = Jam::test_connection();
+        let mut s = Session { conn: Some(conn), ..session(true, true) };
+        assert!(s.plays_now());
+        s.allow(true, false);
+        assert!(!s.play_now && !s.plays_now());
+        assert!(!sent().is_empty());
+        // Adding back on: playing right away waits for the host to turn it on again.
+        s.allow(true, true);
+        assert!(!s.plays_now());
+        // Control alone leaves it as it was.
+        s.play_now = true;
+        s.allow(false, true);
+        assert!(s.plays_now());
+    }
+
+    #[test]
+    fn a_guest_reads_play_now_only_while_adding_is_on() {
+        let mut guest = session(false, false);
+        guest.you = "g".into();
+        // The state says on, but the host has since turned adding off.
+        guest.play_now = true;
+        assert!(!guest.plays_now());
+        assert!(adds(&play_cmd(&guest, Some("other"), song("new"), false), "new"));
     }
 }

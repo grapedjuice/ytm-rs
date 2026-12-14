@@ -176,6 +176,11 @@ fn start_page_label(page: &Page) -> String {
     }
 }
 
+/// Settings › Appearance › Artist column in song lists, from its saved key: off unless turned on.
+fn artist_column(saved: Option<&str>) -> bool {
+    saved == Some("1")
+}
+
 /// The page picked to open on, from the saved `start_page` key (Home for anything unknown).
 fn start_choice(saved: &str) -> Page {
     START_PAGES.into_iter().find(|(k, ..)| *k == saved).map_or(Page::Home, |(.., p)| p)
@@ -904,6 +909,8 @@ pub struct App {
     seek_knob_always: bool,
     /// Center the search box in the top bar when there is room.
     centered_search_bar: bool,
+    /// On a wide song list, the artists in a column of their own instead of under the title.
+    artist_column: bool,
     /// The time left in place of the song's length beside a running time (click the time).
     time_left: bool,
     /// Skip the parts of music videos SponsorBlock marks as not music.
@@ -1565,6 +1572,7 @@ impl App {
             rubber_band: get("rubber_band").is_none_or(|v| v == "1"),
             seek_knob_always: get("seek_knob_always").is_some_and(|v| v == "1"),
             centered_search_bar: get("centered_search_bar").is_some_and(|v| v == "1"),
+            artist_column: artist_column(get("artist_column").as_deref()),
             time_left: get("time_left").is_some_and(|v| v == "1"),
             sponsorblock: get("sponsorblock").is_some_and(|v| v == "1"),
             gapless: get("gapless").is_none_or(|v| v == "1"),
@@ -3259,6 +3267,7 @@ impl App {
         storage.set_string("rubber_band", b(self.rubber_band));
         storage.set_string("seek_knob_always", b(self.seek_knob_always));
         storage.set_string("centered_search_bar", b(self.centered_search_bar));
+        storage.set_string("artist_column", b(self.artist_column));
         storage.set_string("time_left", b(self.time_left));
         storage.set_string("sponsorblock", b(self.sponsorblock));
         storage.set_string("download_liked", b(self.download_liked));
@@ -3643,6 +3652,29 @@ fn without_urls(mut msg: String) -> String {
         msg.replace_range(start..end, "");
     }
     msg
+}
+
+#[cfg(test)]
+mod artist_column_tests {
+    #[test]
+    fn the_artist_column_is_off_unless_turned_on() {
+        // Never set (a new install, or one from before the setting), and turned off.
+        assert!(!super::artist_column(None));
+        assert!(!super::artist_column(Some("0")));
+        assert!(!super::artist_column(Some("")));
+        assert!(super::artist_column(Some("1")));
+    }
+
+    #[test]
+    fn the_artist_column_is_saved_and_goes_in_a_settings_file() {
+        let src = include_str!("mod.rs");
+        assert!(src.contains(concat!("storage.set_string(\"artist_column\"", ", b(self.artist_column));")));
+        assert!(super::settings_file::KEYS.contains(&"artist_column"));
+        let text = super::settings_file::export(|k| (k == "artist_column").then(|| "1".to_owned()));
+        let back = super::settings_file::parse(&text).unwrap();
+        assert_eq!(back.get("artist_column").map(String::as_str), Some("1"));
+        assert!(super::artist_column(back.get("artist_column").map(String::as_str)));
+    }
 }
 
 #[cfg(test)]

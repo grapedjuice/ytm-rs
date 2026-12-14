@@ -1930,6 +1930,41 @@ pub struct RowOpts {
     /// The song playing, in another list than the queue's: a click plays it again from this one, so on hover it shows play, not the bars.
     pub replays: bool,
     pub hidden: bool,
+    /// Settings › Appearance › Artist column in song lists: on a wide row, the artists in a
+    /// column of their own instead of under the title.
+    pub artist_col: bool,
+}
+
+/// Where a song row's text columns go, from the left of its text (`x`) over `avail` points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RowColumns {
+    title_w: f32,
+    artist_x: Option<f32>,
+    album_x: Option<f32>,
+    plays_x: Option<f32>,
+}
+
+/// A song row's columns. Narrow, everything is under the title. Wide, the album and plays
+/// get columns of their own, and the artists too with `artist_col` (and a credit worth
+/// showing): the title makes room for them. The plays column stays where it is either way.
+fn row_columns(x: f32, avail: f32, show_album: bool, plays_col: bool, artist_col: bool) -> RowColumns {
+    let wide = avail > 520.0;
+    let at = |f: f32| Some(x + avail * f);
+    if wide && artist_col {
+        return RowColumns {
+            title_w: avail * 0.32,
+            artist_x: at(0.35),
+            album_x: if show_album { at(0.6) } else { None },
+            plays_x: if plays_col { at(0.82) } else { None },
+        };
+    }
+    let (title_w, plays_x, album_x) = match (wide, show_album, plays_col) {
+        (true, true, true) => (avail * 0.45, at(0.82), at(0.5)),
+        (true, true, false) => (avail * 0.55, None, at(0.6)),
+        (true, false, true) => (avail * 0.78, at(0.82), None),
+        _ => (avail, None, None),
+    };
+    RowColumns { title_w, artist_x: None, album_x, plays_x }
 }
 
 
@@ -2188,13 +2223,8 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     let dim = theme::with_alpha(theme::text_dim(), rl.byline_alpha * opacity);
     let text_right = right - dur_w - rating_w;
     let avail = text_right - x;
-    let wide = avail > 520.0;
-    let (title_w, plays_x, album_x) = match (wide, o.show_album, o.plays_col) {
-        (true, true, true) => (avail * 0.45, Some(x + avail * 0.82), Some(x + avail * 0.5)),
-        (true, true, false) => (avail * 0.55, None, Some(x + avail * 0.6)),
-        (true, false, true) => (avail * 0.78, Some(x + avail * 0.82), None),
-        _ => (avail, None, None),
-    };
+    // An album's own artists are left out, so those rows keep the usual columns.
+    let RowColumns { title_w, artist_x, album_x, plays_x } = row_columns(x, avail, o.show_album, o.plays_col, o.artist_col && !o.album_artists);
     let plays = t.plays.map(|n| crate::tr!("status-plays", count = n, shown = crate::i18n::count(n)));
     // On light pages the accent is deepened against the page, not the playing row's darker
     // fill: a pale one fell to 2:1 there.
@@ -2205,7 +2235,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     } else {
         theme::text()
     };
-    let artists = if o.album_artists { String::new() } else { t.artist_line() };
+    let artists = if o.album_artists || artist_x.is_some() { String::new() } else { t.artist_line() };
     let sub = match (&plays, plays_x) {
         (Some(p), None) if artists.is_empty() => Some(p.clone()),
         (Some(p), None) => Some(format!("{artists} \u{2022} {p}")),
@@ -2230,6 +2260,11 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         // Left out, the artists aren't linked either: "M" would find the M of "1M plays".
         let links = if o.album_artists { &[][..] } else { &t.artists[..] };
         artist_text(ui, pos2(x + mark_w, cy + 2.0), sub, links, video_id, theme::regular(13.0), dim, title_w - mark_w, acts);
+    }
+    if let Some(ax) = artist_x {
+        // Its own column: the names still link, and it stops before the next column.
+        let room = album_x.or(plays_x).unwrap_or(text_right) - ax - 10.0;
+        artist_text(ui, pos2(ax, cy - 8.0), &t.artist_line(), &t.artists, video_id, theme::regular(13.0), dim, room, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
         ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
@@ -3832,7 +3867,7 @@ mod double_click_tests {
     use crate::ui::queue::Picked;
     use crate::ui::{LibTab, Page, Selection};
 
-    fn opts(selected: Option<bool>) -> RowOpts {
+    pub(super) fn opts(selected: Option<bool>) -> RowOpts {
         RowOpts {
             number: None,
             show_album: false,
@@ -3850,6 +3885,7 @@ mod double_click_tests {
             album_artists: false,
             replays: false,
             hidden: false,
+            artist_col: false,
         }
     }
 
@@ -4079,5 +4115,102 @@ mod double_click_tests {
         q.click(2, RowPick::Toggle);
         q.click(2, RowPick::Toggle);
         assert!(q.rows.is_empty() && q.on);
+    }
+}
+
+#[cfg(test)]
+mod artist_column_tests {
+    use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
+
+    use super::{RowColumns, RowOpts, row_columns, track_row};
+    use crate::model::{Link, Target, Track};
+    use crate::ui::Action;
+
+    #[test]
+    fn off_the_columns_are_as_they_were() {
+        let at = |f: f32| Some(10.0 + 800.0 * f);
+        for (show_album, plays_col, title_w, album_x, plays_x) in [
+            (true, true, 800.0 * 0.45, at(0.5), at(0.82)),
+            (true, false, 800.0 * 0.55, at(0.6), None),
+            (false, true, 800.0 * 0.78, None, at(0.82)),
+            (false, false, 800.0, None, None),
+        ] {
+            assert_eq!(row_columns(10.0, 800.0, show_album, plays_col, false), RowColumns { title_w, artist_x: None, album_x, plays_x });
+        }
+        // Narrow, everything stays under the title, with the setting on or not.
+        for (show_album, plays_col) in [(true, true), (true, false), (false, true), (false, false)] {
+            let narrow = RowColumns { title_w: 400.0, artist_x: None, album_x: None, plays_x: None };
+            assert_eq!(row_columns(10.0, 400.0, show_album, plays_col, false), narrow);
+            assert_eq!(row_columns(10.0, 400.0, show_album, plays_col, true), narrow);
+        }
+    }
+
+    #[test]
+    fn on_a_wide_row_the_artists_get_a_column_between_the_title_and_the_rest() {
+        let (x, avail) = (10.0, 600.0);
+        for (show_album, plays_col) in [(true, true), (true, false), (false, true), (false, false)] {
+            let c = row_columns(x, avail, show_album, plays_col, true);
+            let ax = c.artist_x.expect("an artist column");
+            assert!(x + c.title_w + 10.0 <= ax, "the title runs into the artists: {c:?}");
+            assert_eq!(c.album_x.is_some(), show_album, "{c:?}");
+            assert_eq!(c.plays_x.is_some(), plays_col, "{c:?}");
+            // The next column leaves the artists room, and the album room before the plays.
+            let next = c.album_x.or(c.plays_x).unwrap_or(x + avail);
+            assert!(next - ax >= 120.0, "{c:?}");
+            if let (Some(al), Some(p)) = (c.album_x, c.plays_x) {
+                assert!(p - al >= 100.0, "{c:?}");
+            }
+            // The plays column lines up with rows without the artist column.
+            assert_eq!(c.plays_x, row_columns(x, avail, show_album, plays_col, false).plays_x);
+        }
+    }
+
+    /// A click at `x` across the middle of a wide row (1200 points); what it did.
+    fn click_at(x: f32, artist_col: bool) -> (bool, bool) {
+        let ctx = egui::Context::default();
+        let track = Track {
+            id: "t1".into(),
+            title: "Song".into(),
+            artists: vec![Link { name: "Someone".into(), id: Some("UC1".into()) }, Link { name: "Another".into(), id: Some("UC2".into()) }],
+            ..Track::default()
+        };
+        let o = RowOpts { artist_col, ..super::double_click_tests::opts(None) };
+        let mut acts = Vec::new();
+        // The row's middle, and whether it was clicked.
+        let mut frame = |time: f64, events: Vec<Event>| {
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1200.0, 200.0))), time: Some(time), events, ..Default::default() };
+            let mut got = (0.0, false);
+            let mut output = ctx.run_ui(input, |ui| {
+                let resp = track_row(ui, &track, &o, &mut acts);
+                got = (resp.rect.center().y, resp.clicked());
+            });
+            output.textures_delta.clear();
+            got
+        };
+        let (cy, _) = frame(0.05, vec![]);
+        let at = pos2(x, cy);
+        let press = |pressed| Event::PointerButton { pos: at, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        let (_, a) = frame(0.1, vec![Event::PointerMoved(at), press(true)]);
+        let (_, b) = frame(0.15, vec![press(false)]);
+        let clicked = a || b;
+        let artist = acts.iter().any(|a| matches!(a, Action::Open(Target::Artist(_))));
+        (artist, clicked)
+    }
+
+    #[test]
+    fn the_artist_column_links_and_every_other_click_is_the_rows() {
+        let xs = (100..1000).step_by(20).map(|x| x as f32);
+        let hits: Vec<(f32, bool, bool)> = xs.clone().map(|x| { let (a, r) = click_at(x, true); (x, a, r) }).collect();
+        assert!(hits.iter().any(|&(_, a, _)| a), "no artist link in the column");
+        for &(x, artist, row) in &hits {
+            // A name opens its artist and not the row; everywhere else the row has the click.
+            assert!(artist != row, "at {x}: artist {artist}, row {row}");
+            // Not over the title, at the row's start.
+            assert!(!artist || x > 1200.0 * 0.3, "an artist link over the title at {x}");
+        }
+        // Off, the names are under the title, not across the row's middle.
+        for x in xs {
+            assert_eq!(click_at(x, false), (false, true), "at {x}");
+        }
     }
 }

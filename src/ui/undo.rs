@@ -153,6 +153,17 @@ impl LibraryRemovals {
         }
     }
 
+    /// The Undo of removing `target` is gone: `true` when the removal is to be sent, and it's
+    /// kept as on its way. Made `after_removal` an earlier one was on its way that has gone
+    /// through since: YouTube Music took it out already, nothing to send.
+    pub fn expired(&mut self, target: Target, taken: LibraryTaken, same: impl Fn(&Target, Option<&str>) -> bool, after_removal: bool) -> bool {
+        if after_removal && self.find(same).is_none() {
+            return false;
+        }
+        self.sent(target, taken);
+        true
+    }
+
     /// YouTube Music answered the removal of `target`: `ok`, it took it.
     pub fn answered(&mut self, target: &Target, ok: bool) -> Answered {
         let Some(i) = self.0.iter().position(|r| same_library_item(&r.target, target)) else {
@@ -211,6 +222,18 @@ fn put_back_library(lists: &mut Lists, library: Option<&mut Library>, sidebar: O
     done
 }
 
+/// The Undo standing, taken out with what it took out here, when it's of removing `target`
+/// (the target of a removal YouTube Music just refused) from the library again.
+fn removed_again(undo: &mut Option<Undo>, target: &Target) -> Option<(Target, LibraryTaken)> {
+    let Some(Undo::RemoveFromLibrary { target: pending, album_id, .. }) = undo else { return None };
+    let album = matches!(target, Target::Album(id) if album_id.as_deref() == Some(id));
+    if !(same_library_item(pending, target) || album) {
+        return None;
+    }
+    let Some(Undo::RemoveFromLibrary { target, album_id, card, rows, .. }) = undo.take() else { return None };
+    Some((*target, LibraryTaken { album_id, card, rows }))
+}
+
 /// Rows taken out, as YouTube Music is told of them.
 pub(super) fn items(rows: &[Taken]) -> Vec<(String, String)> {
     rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
@@ -234,9 +257,16 @@ impl App {
         }
         // A song removed from the library stays shown as removed until YouTube Music answers,
         // and what it took out is kept to put back if it refuses.
-        if let Undo::RemoveFromLibrary { target, album_id, card, rows, .. } = undo {
+        if let Undo::RemoveFromLibrary { target, album_id, card, rows, after_removal } = undo {
             let req = Req::SaveToLibrary { target: (*target).clone(), save: false };
-            self.library_removals.sent(*target, LibraryTaken { album_id, card, rows });
+            let same = self.same_removal(&target);
+            if !self.library_removals.expired(*target, LibraryTaken { album_id, card, rows }, same, after_removal) {
+                // Removed on YouTube Music already: no answer comes to show it removed.
+                if let Req::SaveToLibrary { target: Target::Song(t), .. } = &req {
+                    saved::set_removing_song(&t.id, false);
+                }
+                return None;
+            }
             return Some(req);
         }
         undo.into_req()
@@ -417,12 +447,9 @@ impl App {
     /// already: what it took out comes back here at once, offline too, and the library
     /// loads again to be sure.
     pub(super) fn library_removal_failed(&mut self, target: &Target, error: String) {
-        // Removed again meanwhile: its Undo has nothing to save on YouTube Music, it's still there.
-        if let Some(Undo::RemoveFromLibrary { target: pending, after_removal, .. }) = &mut self.undo
-            && same_library_item(pending, target)
-        {
-            *after_removal = false;
-        }
+        // Removed again meanwhile: YouTube Music still has it, so that removal's Undo goes too
+        // and it's put back here, rather than the error toast settling it into another removal.
+        let removed_again = removed_again(&mut self.undo, target);
         match self.library_removals.answered(target, false) {
             Answered::PutBack(taken) => self.put_back_library(target, taken),
             // Saved again meanwhile: put back then.
@@ -438,6 +465,10 @@ impl App {
                 Target::Album(id) => saved::set_album(id, true),
                 Target::Playlist(_) | Target::Artist(_) => {}
             },
+        }
+        if let Some((pending, taken)) = removed_again {
+            self.toast = None;
+            self.put_back_library(&pending, taken);
         }
         // Its card, and which albums are saved.
         self.request_library();
@@ -749,6 +780,63 @@ mod tests {
 
         // A plain removal's Undo sends nothing: it never left.
         assert_eq!(removals.undo_removal(&removed, same(&removed), false), None);
+    }
+
+    #[test]
+    fn a_removal_made_again_after_the_first_went_through_sends_nothing_when_its_undo_goes() {
+        let removed = song("reexpire01");
+        let same = |t: &Target| {
+            let t = t.clone();
+            move |pending: &Target, _: Option<&str>| same_library_item(pending, &t)
+        };
+        let mut removals = LibraryRemovals::default();
+        removals.sent(removed.clone(), LibraryTaken::default());
+        removals.save_again(&removed, same(&removed));
+        let after_removal = removals.remove_again(same(&removed));
+        // The first removal went through, then the second Undo goes: YouTube Music has it out.
+        assert_eq!(removals.answered(&removed, true), Answered::Done);
+        assert!(!removals.expired(removed.clone(), LibraryTaken::default(), same(&removed), after_removal), "no second save: false");
+        assert_eq!(removals.answered(&removed, true), Answered::Unknown, "nothing kept as on its way");
+
+        // The first still on its way when the second Undo goes: this one is sent too.
+        removals.sent(removed.clone(), LibraryTaken::default());
+        removals.save_again(&removed, same(&removed));
+        let after_removal = removals.remove_again(same(&removed));
+        assert!(removals.expired(removed.clone(), LibraryTaken::default(), same(&removed), after_removal));
+
+        // A plain removal is always sent.
+        let mut removals = LibraryRemovals::default();
+        assert!(removals.expired(removed.clone(), LibraryTaken::default(), same(&removed), false));
+    }
+
+    #[test]
+    fn a_first_removal_failing_while_the_second_undo_is_open_takes_that_undo_back() {
+        let removed = song("refail01");
+        let mut undo = Some(Undo::RemoveFromLibrary {
+            target: Box::new(removed.clone()),
+            album_id: None,
+            card: None,
+            rows: Vec::new(),
+            after_removal: true,
+        });
+        // Another item's failure leaves it standing.
+        assert!(removed_again(&mut undo, &song("other")).is_none());
+        assert!(undo.is_some());
+        // Its own: the Undo is gone, so the error toast settles nothing into a second removal.
+        let (target, _) = removed_again(&mut undo, &removed).expect("its Undo is taken back");
+        assert_eq!(target, removed);
+        assert!(undo.is_none(), "nothing left to send");
+
+        // An album removed again by its album page's playlist.
+        let mut undo = Some(Undo::RemoveFromLibrary {
+            target: Box::new(Target::Playlist("OLAK1".into())),
+            album_id: Some("MPRE1".into()),
+            card: None,
+            rows: Vec::new(),
+            after_removal: true,
+        });
+        assert!(removed_again(&mut undo, &Target::Album("MPRE1".into())).is_some());
+        assert!(undo.is_none());
     }
 
     #[test]

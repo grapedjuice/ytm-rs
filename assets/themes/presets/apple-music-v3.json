@@ -178,11 +178,11 @@
     "menu_radius": 16,
     "menu_border": 0.15,
     "search_radius": 100,
-    "search_alpha": 0,
+    "search_alpha": 0.12,
     "search_border": 0,
     "glass": {
-      "top_bar": [10, 2, 1],
       "bar": [25, 1.5, 1],
+      "search": [12, 1.5, 1],
       "menu": [80, 3, 1.1],
       "search_drop": [55, 2.2, 1.15],
       "title_card": [4, 1, 1]
@@ -215,7 +215,7 @@
       "item_radius": 4
     },
     "top_bar": {
-      "capsule_px": 1400.0,
+      "capsule_px": null,
       "capsule": [
         0.88,
         27

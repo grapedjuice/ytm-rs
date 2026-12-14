@@ -57,6 +57,15 @@ pub(super) fn shows_video_switch(songs_only: bool, choice: Option<bool>, has_vid
     has_video || choice.is_some() || playing_as || (!songs_only && song_video_found)
 }
 
+fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
+    lyrics.lines.iter().any(|x| {
+        !x.instrumental
+            && !x.text.trim().is_empty()
+            && ((romanize && x.romanization.is_none() && crate::translate::non_latin(&x.text))
+                || (translate && lyric_prefs::shipped_translation(x, target).is_none()))
+    })
+}
+
 impl App {
     pub fn current(&self) -> Option<&Track> {
         self.queue.current()
@@ -85,24 +94,24 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
+        let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
+        let want = (id.clone(), l.provider.key().to_owned(), target.clone(), self.show_roman, translate);
         if self.extras_asked.as_ref() == Some(&want) {
             return;
         }
-        let needs = l.lines.iter().any(|x| {
-            !x.instrumental
-                && !x.text.trim().is_empty()
-                && ((self.show_roman && x.romanization.is_none() && crate::translate::non_latin(&x.text))
-                    || (self.show_trans && lyric_prefs::shipped_translation(x, &target).is_none()))
-        });
+        let needs = needs_extras(l, &target, self.show_roman, translate);
+        let generation = self.lyrics_extras_gen + 1;
         let req = needs.then(|| Req::LyricsExtras {
             video_id: id.clone(),
             source: l.provider.key().to_owned(),
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
-            generation: self.lyrics_extras_gen,
+            translate,
+            generation,
         });
+        // A previous request may still be in flight when the language choices change.
+        self.lyrics_extras_gen = generation;
         self.extras_asked = Some(want);
         if let Some(r) = req {
             self.backend.request(r);
@@ -1338,6 +1347,22 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{as_song_version, has_song_version, has_stand_in, shows_video_switch, video_on};
+
+    #[test]
+    fn skipping_translation_only_requests_missing_romanization() {
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+        let mut lyrics = Lyrics {
+            lines: vec![Line { text: "Bună dimineața".into(), ..Default::default() }],
+            sync: Sync::Line, provider: Provider::BLyricsSynced, language: Some("ro".into()), songwriters: vec![], unison: None,
+        };
+        assert!(super::needs_extras(&lyrics, "en", true, true));
+        assert!(!super::needs_extras(&lyrics, "en", true, false));
+        lyrics.language = Some("ja".into());
+        lyrics.lines[0].text = "朝".into();
+        assert!(super::needs_extras(&lyrics, "en", true, false));
+        lyrics.lines[0].romanization = Some("asa".into());
+        assert!(!super::needs_extras(&lyrics, "en", true, false));
+    }
 
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video
     /// behind.

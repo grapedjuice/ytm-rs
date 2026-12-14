@@ -1014,7 +1014,7 @@ pub struct App {
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
     /// The extras last asked for, so each is requested once.
-    extras_asked: Option<(String, String, String)>,
+    extras_asked: Option<(String, String, String, bool, bool)>,
     /// Bumped when the shown lyrics change under an ask still on its way (a custom pick, a
     /// reset), so an answer about the lyrics that were shown before is dropped.
     lyrics_extras_gen: u64,

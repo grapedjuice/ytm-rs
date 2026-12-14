@@ -44,8 +44,10 @@ impl Client {
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
-    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
-        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+    pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str, translate: bool) -> Option<Extras> {
+        // A romanization-only result must not satisfy a later request for translations.
+        let suffix = if translate { "" } else { "_roman_only" };
+        let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}{suffix}"))));
         let hash = lines_hash(lines);
         if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
             && e.roman.len() == lines.len()
@@ -99,7 +101,7 @@ impl Client {
             }
         }
         let need_trans: Vec<usize> = (0..uniq.len()).filter(|&i| trans[i].is_none()).collect();
-        if !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
+        if translate && !need_trans.is_empty() && lang.is_none_or(|l| !same_lang(l, target) || need_trans.iter().any(|&i| non_latin(uniq[i]))) {
             // Non-Latin lines first, like the extension, so one language leads detection.
             let mut order = need_trans.clone();
             order.sort_by_key(|&i| !non_latin(uniq[i]));

@@ -23,7 +23,7 @@ pub const KEYS: &[&str] = &[
     "video_fill", "ambient_light", "animated_covers", "sponsorblock", "gapless", "crossfade", "crossfade_secs", "crossfade_style",
     "crossfade_skips", "eq", "eq_gains", "eq_no_clip", "crossfeed", "mono", "balance", "tempo", "keep_pitch", "reverb_room",
     // Content
-    "hide_search_videos", "home_videos", "home_video_widescreen", "hide_explicit", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
+    "hide_search_videos", "home_videos", "home_video_widescreen", "hide_explicit", "playlist_suggestions", "podcasts", "comments", "restricted_mode", "content_language", "content_country",
     "hidden_home_sections", "hidden_tracks", "start_page", "youtube_links",
     // Likes and dislikes
     "ratings_player_button", "ratings_list_icons", "ratings_dim_disliked", "ratings_skip_disliked", "ratings_confirm_unlike",

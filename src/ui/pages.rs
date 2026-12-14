@@ -116,7 +116,7 @@ impl Rows {
 
     /// What a song row's click does: plays, or picks its song while a transfer match is
     /// being chosen (that follows onto every page, its banner above).
-    fn play(&self, a: Action) -> Action {
+    pub(super) fn play(&self, a: Action) -> Action {
         match super::actions::picked_track(&a) {
             Some(t) if self.transfer_pick => Action::TransferPick(t),
             _ => a,
@@ -1769,10 +1769,15 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let own = app.logged_in && c.owned && !is_album;
     // Only with all of it here and no load that would bring the old order back.
     // And in the custom order, not one of YouTube Music's sorts.
+    let suggest = own && o.complete && !matches!(id, "LM" | "SE");
     let movable = own && o.complete && !app.lists.loading(id) && !matches!(id, "LM" | "SE") && c.sorts.iter().all(|s| !s.on || s.manual);
     list(ui, &rows, &app.liked, tracks, !is_album, number, ListCtx { sel: &mut app.selection, find: &app.find, drag: &mut app.row_drag, movable, page: &app.page, own, album: is_album.then_some(c) }, acts);
     if more {
         widgets::skeleton_rows(ui, now, 3);
+    }
+    // Only your whole playlists: Liked Music and Episodes for later aren't ones to add to.
+    if app.playlist_suggestions && suggest {
+        super::suggested::section(app, ui, id, now);
     }
 }
 
@@ -3121,6 +3126,10 @@ fn settings_content(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.show_podcasts, tr!("settings-show-podcasts")).changed() {
                 app.set_show_podcasts();
             }
+        });
+        divider(ui);
+        setting_row(ui, tr!("settings-playlist-suggestions"), Some(tr!("settings-playlist-suggestions-desc")), |ui| {
+            toggle(ui, &mut app.playlist_suggestions, tr!("settings-playlist-suggestions"));
         });
         divider(ui);
         setting_row(ui, tr!("settings-show-comments"), Some(tr!("settings-show-comments-desc")), |ui| {

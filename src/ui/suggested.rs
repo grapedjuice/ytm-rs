@@ -30,6 +30,8 @@ struct Ready {
     /// The token that asks for the next batch.
     next: Option<String>,
     refreshing: bool,
+    /// When the pending refresh was sent; one that never answers is given up on.
+    refresh_at: f64,
     /// Added to the playlist from here: they leave the list.
     added: HashSet<String>,
 }
@@ -66,10 +68,21 @@ impl State {
         Some(Req::Suggestions { playlist_id: id.to_owned(), refresh: None })
     }
 
-    fn refresh(&mut self, id: &str) -> Option<Req> {
+    /// Gives up on a refresh that never answered, so Refresh can be pressed again.
+    fn expire(&mut self, id: &str, now: f64) {
+        if let Some(Entry::Ready(r)) = self.lists.get_mut(id)
+            && r.refreshing
+            && now - r.refresh_at > RETRY_AFTER
+        {
+            r.refreshing = false;
+        }
+    }
+
+    fn refresh(&mut self, id: &str, now: f64) -> Option<Req> {
         let Some(Entry::Ready(r)) = self.lists.get_mut(id) else { return None };
         let token = r.next.clone().filter(|_| !r.refreshing)?;
         r.refreshing = true;
+        r.refresh_at = now;
         Some(Req::Suggestions { playlist_id: id.to_owned(), refresh: Some(token) })
     }
 
@@ -81,7 +94,7 @@ impl State {
                     Some(Entry::Ready(r)) => std::mem::take(&mut r.added),
                     _ => HashSet::new(),
                 };
-                self.lists.insert(id.to_owned(), Entry::Ready(Ready { tracks: b.tracks, next: b.next, refreshing: false, added }));
+                self.lists.insert(id.to_owned(), Entry::Ready(Ready { tracks: b.tracks, next: b.next, refreshing: false, refresh_at: 0.0, added }));
             }
             // A failed Refresh keeps the songs on offer, and can be pressed again.
             (None, Some(Entry::Ready(r))) => r.refreshing = false,
@@ -114,6 +127,7 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     if let Some(req) = app.suggested.want(id, now) {
         app.backend.request(req);
     }
+    app.suggested.expire(id, now);
     let rows = Rows::new(app, now);
     let Some(Entry::Ready(ready)) = app.suggested.lists.get(id) else {
         if matches!(app.suggested.lists.get(id), Some(Entry::Loading(_))) {
@@ -130,7 +144,12 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let refresh = heading(ui, (can_refresh || refreshing).then_some(can_refresh));
     let (mut add, mut play) = (None, None);
     let height = widgets::row_height(ui);
-    for (i, t) in ready.open().enumerate() {
+    // A refresh swaps the whole batch, so its placeholder takes the old rows' place (same
+    // count, nothing below moves) instead of sitting under songs about to go.
+    if refreshing {
+        widgets::skeleton_rows(ui, now, ready.open().count().max(1));
+    }
+    for (i, t) in ready.open().enumerate().filter(|_| !refreshing) {
         ui.push_id(("suggested", &t.id), |ui| {
             let o = rows.opts(&app.liked, t, None, false);
             ui.horizontal(|ui| {
@@ -145,9 +164,6 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             });
         });
     }
-    if refreshing {
-        widgets::skeleton_rows(ui, now, 2);
-    }
     if let Some(i) = play {
         app.actions.push(Action::Play(ready.open().cloned().collect(), i));
     }
@@ -158,7 +174,7 @@ pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
         app.add_to_playlist(id.to_owned(), std::slice::from_ref(&t), Duplicates::Skip, false);
     }
-    if refresh && let Some(req) = app.suggested.refresh(id) {
+    if refresh && let Some(req) = app.suggested.refresh(id, now) {
         app.backend.request(req);
     }
 }
@@ -186,12 +202,24 @@ mod tests {
         let Some(Entry::Ready(r)) = s.lists.get_mut("PL1") else { panic!("not ready") };
         r.added.insert("a".to_owned());
         assert_eq!(open(&s, "PL1"), ["b"]);
-        let Some(Req::Suggestions { refresh: Some(t), .. }) = s.refresh("PL1") else { panic!("no refresh") };
+        let Some(Req::Suggestions { refresh: Some(t), .. }) = s.refresh("PL1", 0.0) else { panic!("no refresh") };
         assert_eq!(t, "T1");
-        assert!(s.refresh("PL1").is_none(), "one refresh at a time");
+        assert!(s.refresh("PL1", 0.0).is_none(), "one refresh at a time");
         s.on_resp("PL1", Some(batch(&["a", "c"], None)), 3.0);
         assert_eq!(open(&s, "PL1"), ["c"]);
-        assert!(s.refresh("PL1").is_none(), "no token, no refresh");
+        assert!(s.refresh("PL1", 0.0).is_none(), "no token, no refresh");
+    }
+
+    #[test]
+    fn a_refresh_that_never_answers_is_given_up() {
+        let mut s = State::default();
+        s.want("PL1", 0.0);
+        s.on_resp("PL1", Some(batch(&["a"], Some("T1"))), 1.0);
+        assert!(s.refresh("PL1", 2.0).is_some());
+        s.expire("PL1", 30.0);
+        assert!(s.refresh("PL1", 30.0).is_none(), "still waiting");
+        s.expire("PL1", 2.0 + RETRY_AFTER + 1.0);
+        assert!(s.refresh("PL1", 100.0).is_some(), "given up, so Refresh works again");
     }
 
     #[test]

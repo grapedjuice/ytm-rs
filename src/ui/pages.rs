@@ -237,7 +237,7 @@ fn offline(app: &mut App, ui: &mut Ui) {
 
 /// A page's main Play button. Shows Pause while this page's album / playlist / artist
 /// is playing, and toggles instead of restarting when it's already loaded.
-fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, tracks: &[Track], find: &ListFind, page: &Page) {
+fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, start: impl FnOnce() -> Option<Action>) {
     let active = widgets::active_state(ui, target);
     let (label, glyph) = if active == Some(true) { (crate::tr!("ui-pause"), icon::PAUSE) } else { (crate::tr!("ui-play"), icon::PLAY) };
     // Under the button, placed once the button has said where it is.
@@ -251,8 +251,8 @@ fn play_pill(ui: &mut Ui, acts: &mut Vec<Action>, target: &Target, tracks: &[Tra
     if resp.clicked() {
         if active.is_some() {
             acts.push(Action::TogglePlay);
-        } else if !tracks.is_empty() {
-            acts.push(play_all(find, page, tracks));
+        } else if let Some(action) = start() {
+            acts.push(action);
         }
     }
 }
@@ -1668,7 +1668,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 ui.allocate_ui_with_layout(vec2(width, 38.0), egui::Layout::left_to_right(egui::Align::Center).with_main_wrap(true), |ui| {
                     ui.spacing_mut().item_spacing = vec2(10.0, 10.0);
                     let target = if is_album { Target::Album(id.to_owned()) } else { Target::Playlist(id.to_owned()) };
-                    play_pill(ui, acts, &target, tracks, find, page);
+                    play_pill(ui, acts, &target, || (!tracks.is_empty()).then(|| play_all(find, page, tracks)));
                     // Played partway and left for something else: on from the song it got
                     // to. Not from its first, which is Play's.
                     if !is_album
@@ -1876,8 +1876,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let subscribing = app.subscriptions.busy();
     let acts = &mut app.actions;
     let drag = &mut app.row_drag;
-    let top: Vec<Track> = a.top.iter().filter(|t| rows.shows(t)).cloned().collect();
-    let top = &top;
+    let top: Vec<&Track> = a.top.iter().filter(|t| rows.shows(t)).collect();
     // Videos stand in for Top songs on a channel with none shown (a user channel, a cover
     // artist), whose page would be empty without them; an artist's page has its songs.
     let videos: Vec<&Card> = if top.is_empty() {
@@ -1885,14 +1884,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     } else {
         Vec::new()
     };
-    let header_tracks: Vec<Track> = if !top.is_empty() {
-        top.clone()
-    } else {
-        videos.iter().filter_map(|c| match &c.target {
-            Target::Song(t) => Some(t.clone()),
-            _ => None,
-        }).collect()
-    };
+    // Only a click needs an owned queue. Radio just needs the first playable song.
+    let songs = || top.iter().copied().chain(videos.iter().filter_map(|c| match &c.target {
+        Target::Song(t) => Some(t),
+        _ => None,
+    }));
+    let queue = || songs().cloned().collect::<Vec<_>>();
     // An artist of your uploads: all your songs by them, as on the website.
     let uploaded = crate::ytm::uploaded(id);
     // Hero banner fading into the page.
@@ -1939,11 +1936,14 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     ui.add_space(18.0);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 10.0;
-        play_pill(ui, acts, &Target::Artist(id.to_owned()), &header_tracks, &app.find, &app.page);
-        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && !header_tracks.is_empty() {
-            acts.push(Action::Shuffle(header_tracks.clone()));
+        let first = songs().next();
+        play_pill(ui, acts, &Target::Artist(id.to_owned()), || {
+            first.map(|_| Action::Play(queue(), 0))
+        });
+        if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() && first.is_some() {
+            acts.push(Action::Shuffle(queue()));
         }
-        if let Some(first) = header_tracks.first()
+        if let Some(first) = first
             && pill(ui, crate::tr!("ui-radio"), Some(icon::RADIO), false).clicked() {
                 acts.push(radio(first, &a.mix));
             }
@@ -1981,7 +1981,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
                         let resp = track_row(ui, t, &o, acts);
                         if widgets::row_activated(ui, &resp, rows.transfer_pick) {
-                            acts.push(rows.play(Action::Play(top.clone(), i)));
+                            acts.push(rows.play(Action::Play(queue(), i)));
                         }
                     });
                 }
@@ -1994,7 +1994,7 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
                 let resp = track_row(ui, t, &o, acts);
                 if widgets::row_activated(ui, &resp, rows.transfer_pick) {
-                    acts.push(rows.play(Action::Play(top.clone(), i)));
+                    acts.push(rows.play(Action::Play(queue(), i)));
                 }
             });
         }

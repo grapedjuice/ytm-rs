@@ -960,6 +960,13 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
     cover_px_shown(ui, rect, thumbs, radius, zoom, px, false);
 }
 
+/// Whether a cover drawn `px` across needs YouTube's 720 thumbnail rather than `t`. A
+/// video's thumbnail is listed at most 480 tall, a square of 480 from it; a wide card
+/// shows its whole width, so there only the width counts (a 400×225 one does at 360).
+fn wants_bigger(px: u32, t: &Thumb, wide: bool) -> bool {
+    if wide { px > t.width } else { px > t.height }
+}
+
 /// Paint a 16:9 widescreen thumbnail into `rect` (cropping 4:3 letterboxing or square images).
 fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) {
     let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()) as u32;
@@ -989,10 +996,7 @@ fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32,
         let uv = if wide { Thumb::wide_uv_for(size.x.round() as u32, size.y.round() as u32) } else { t.square_uv() };
         zoom_uv(uv)
     });
-    // A video's thumbnail is listed at most 480 tall (or 400 wide for 16:9): only fetch
-    // YouTube's 720p one when the drawn pixel size actually exceeds it.
-    let too_small = if wide { px > t.width } else { px > t.height };
-    if too_small
+    if wants_bigger(px, t, wide)
         && let Some(big) = crate::model::ytimg_max(&t.url)
     {
         let full = Thumb { url: String::new(), width: 1280, height: 720 };
@@ -2604,58 +2608,12 @@ fn h_scroll_with<R>(
 ) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
     let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
-    let (inner, arrows, reached_end, _) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, None, add);
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
     let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
     if was != arrows {
         ui.ctx().request_repaint();
     }
     (inner, reached_end)
-}
-
-/// Horizontal two-row scroller where each row packs its own card widths cleanly without
-/// empty column gaps or cut-off cards, sharing header arrows and pointer drags.
-#[allow(clippy::too_many_arguments)]
-pub fn h_scroll_two_rows(
-    ui: &mut Ui,
-    id: &str,
-    nudge: i32,
-    widths0: &[f32],
-    widths1: &[f32],
-    gap: f32,
-    add0: impl FnOnce(&mut Ui),
-    add1: impl FnOnce(&mut Ui),
-) {
-    if widths1.is_empty() {
-        h_scroll_widths(ui, id, nudge, widths0, gap, add0);
-        return;
-    }
-    let sid = egui::Id::unique(("hscroll", id));
-    let full = ui.available_width();
-    let l0 = mixed_page_layout(widths0, gap, full);
-    let l1 = mixed_page_layout(widths1, gap, full);
-    let box_id = sid.with("rows-size");
-    let prev = ui.ctx().data(|d| d.get_temp::<Vec2>(box_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
-    let smooth_x = prev.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0);
-    let drag = prev.map_or(ShelfDrag::Idle, |rect| {
-        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
-        shelf_drag(ui, &resp, sid.with("axis"))
-    });
-    let shared = Some((drag, smooth_x));
-    let out = ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = gap;
-        let (_, a0, _, r0) = scroll_strip(ui, sid.with("r0"), None, nudge, full, l0.content_width, &l0.xs, &l0.stops, &l0.page_widths, l0.stops.len() > 1, shared, add0);
-        let (_, a1, _, r1) = scroll_strip(ui, sid.with("r1"), None, nudge, full, l1.content_width, &l1.xs, &l1.stops, &l1.page_widths, l1.stops.len() > 1, shared, add1);
-        (a0, a1, r0.union(r1))
-    });
-    let (a0, a1, combined_rect) = out.inner;
-    ui.ctx().data_mut(|d| {
-        d.insert_temp(box_id, combined_rect.size());
-    });
-    let arrows = (a0.0 || a1.0, a0.1 || a1.1);
-    let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
-    if was != arrows {
-        ui.ctx().request_repaint();
-    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2670,9 +2628,8 @@ fn scroll_strip<R>(
     stops: &[f32],
     page_widths: &[f32],
     has_more: bool,
-    shared_input: Option<(ShelfDrag, bool)>,
     add: impl FnOnce(&mut Ui) -> R,
-) -> (R, (bool, bool), bool, Rect) {
+) -> (R, (bool, bool), bool) {
     let anim_id = sid.with("anim");
     // ScrollArea hashes its id_salt once more. Read that same ID, or left clicks
     // always appear to start from zero.
@@ -2700,8 +2657,7 @@ fn scroll_strip<R>(
     if let Some(index) = reveal
         && let Some(&x) = xs.get(index)
     {
-        let last_stop = *stops.last().unwrap();
-        go = Some(if x >= last_stop { last_stop } else { *stops.iter().rev().find(|&&s| s <= x + 0.5).unwrap_or(&0.0) });
+        go = Some(x.min(*stops.last().unwrap()));
     }
     if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
@@ -2715,19 +2671,17 @@ fn scroll_strip<R>(
     // Clip to whole cards for the active/target page rather than falling back to `full`.
     let size_id = sid.with("size");
     let mut held = None;
-    let (drag, smooth_x) = match shared_input {
-        Some(input) => input,
-        None => {
-            let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
-            let sx = cards.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0);
-            let d = cards.map_or(ShelfDrag::Idle, |rect| {
-                let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
-                shelf_drag(ui, &resp, sid.with("axis"))
-            });
-            (d, sx)
-        }
-    };
-    if smooth_x {
+    // The shelf's own drag would take an up-and-down swipe too and the page wouldn't move,
+    // so the drag is handled here instead, over the cards as last laid out (only as tall
+    // as they are, so it doesn't reach the shelves below).
+    let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
+    let drag = cards.map_or(ShelfDrag::Idle, |rect| {
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        shelf_drag(ui, &resp, sid.with("axis"))
+    });
+    // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
+    // or the glide would put it back.
+    if cards.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
@@ -2766,20 +2720,18 @@ fn scroll_strip<R>(
         ui.set_min_width(content_width);
         add(ui)
     }).inner);
-    let shown_rect = Rect::from_min_size(out.inner_rect.min, vec2(out.inner_rect.width(), out.content_size.y));
     ui.ctx().data_mut(|d| {
         // Not `inner_rect`'s height: that's all the room left below, over the next shelves.
-        d.insert_temp(size_id, shown_rect.size());
+        d.insert_temp(size_id, vec2(out.inner_rect.width(), out.content_size.y));
     });
     // For the header's next frame: it's drawn before the shelf.
     let at = target.unwrap_or(out.state.clamped_offset().x);
     let goes = |nudge| shelf_offset_target(stops, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
-    (out.inner, arrows, reached_end, shown_rect)
+    (out.inner, arrows, reached_end)
 }
 
 /// What a drag on a shelf asks of it this frame: move it by, or coast it on by, points.
-#[derive(Clone, Copy)]
 pub(super) enum ShelfDrag {
     Idle,
     Move(f32),
@@ -2988,6 +2940,23 @@ mod artist_link_tests {
         assert!(super::has_namesake(&row, 2), "the unlinked Nova would open the linked one's profile");
         assert!(!super::has_namesake(&row, 1), "a name of its own is still looked up");
         assert!(!super::has_namesake(&[link("Nova", None)], 0));
+    }
+}
+
+#[cfg(test)]
+mod wide_cover_tests {
+    use super::{Thumb, fetch_px, wants_bigger};
+
+    /// A 320-wide card at 1x asks for 360 px: a 400×225 thumbnail covers that across, so
+    /// it doesn't fetch `maxresdefault`. A square card of the same size does.
+    #[test]
+    fn wide_cards_compare_the_width_only() {
+        let t = Thumb { url: String::new(), width: 400, height: 225 };
+        let px = fetch_px(320);
+        assert_eq!(px, 360);
+        assert!(!wants_bigger(px, &t, true));
+        assert!(wants_bigger(px, &t, false));
+        assert!(wants_bigger(fetch_px(640), &t, true));
     }
 }
 

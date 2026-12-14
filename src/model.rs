@@ -25,23 +25,17 @@ impl Thumb {
         }
     }
 
-    /// UV rect that shows a centred 16:9 crop for an image of `width × height` pixels,
-    /// trimming 4:3 letterboxing and cropping square or wider images without stretching.
+    /// UV rect of the centered 16:9 part of an image `width × height` pixels, from its own
+    /// shape: a 4:3 video thumbnail loses its letterbox bars (the middle 75%), a 3:2 one
+    /// its middle 84%, a square cover its top and bottom, a wider image its sides. Never
+    /// stretched.
     pub fn wide_uv_for(width: u32, height: u32) -> egui::Rect {
         use egui::{pos2, Rect};
         const TARGET: f32 = 16.0 / 9.0;
-        let ratio = if height > 0 { width as f32 / height as f32 } else { TARGET };
-        if ratio > 1.6 {
-            if ratio > TARGET {
-                let w = TARGET / ratio;
-                Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
-            } else {
-                let h = ratio / TARGET;
-                Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
-            }
-        } else if ratio > 1.2 {
-            // 16:9 picture inside a 4:3 frame: content is the middle 75% vertically.
-            Rect::from_min_max(pos2(0.0, 0.125), pos2(1.0, 0.875))
+        let ratio = if width > 0 && height > 0 { width as f32 / height as f32 } else { TARGET };
+        if ratio > TARGET {
+            let w = TARGET / ratio;
+            Rect::from_min_max(pos2(0.5 - w / 2.0, 0.0), pos2(0.5 + w / 2.0, 1.0))
         } else {
             let h = ratio / TARGET;
             Rect::from_min_max(pos2(0.0, 0.5 - h / 2.0), pos2(1.0, 0.5 + h / 2.0))
@@ -176,20 +170,37 @@ fn square_crop(opts: &str) -> bool {
 mod sized_tests {
     use super::{Thumb, pick_thumb, sized, sized_for, ytimg_max};
 
+    /// The part shown, in pixels, is always 16:9 and centered, whatever the image's shape.
     #[test]
-    fn wide_uv_crops_without_stretching_and_strips_letterboxing() {
-        let hd = Thumb::wide_uv_for(1280, 720);
+    fn wide_uv_is_an_exact_centered_16_9_crop() {
+        let shown = |w: u32, h: u32| {
+            let uv = Thumb::wide_uv_for(w, h);
+            assert!((uv.center().x - 0.5).abs() < 1e-4 && (uv.center().y - 0.5).abs() < 1e-4, "{w}x{h} off center");
+            assert!(uv.min.x >= 0.0 && uv.min.y >= 0.0 && uv.max.x <= 1.0 && uv.max.y <= 1.0, "{w}x{h} outside the image");
+            let (pw, ph) = (uv.width() * w as f32, uv.height() * h as f32);
+            assert!((pw / ph - 16.0 / 9.0).abs() < 1e-3, "{w}x{h} shows {pw}x{ph}");
+            uv
+        };
+        // 16:9: all of it.
+        let hd = shown(1280, 720);
         assert!((hd.width() - 1.0).abs() < 1e-4 && (hd.height() - 1.0).abs() < 1e-4);
-
-        // 4:3 YouTube thumbnail (480x360) trims top/bottom 12.5% bars to 16:9.
-        let hq = Thumb::wide_uv_for(480, 360);
+        // 4:3 YouTube thumbnail (480x360): its letterbox bars, 12.5% top and bottom, go.
+        let hq = shown(480, 360);
         assert!((hq.width() - 1.0).abs() < 1e-4);
         assert!((hq.min.y - 0.125).abs() < 1e-4 && (hq.max.y - 0.875).abs() < 1e-4);
-
-        // Square cover crops vertically to 9/16.
-        let sq = Thumb::wide_uv_for(544, 544);
+        // 3:2: the middle 27/32 of its height, not the 4:3 frame's 75%, which would stretch it.
+        let three_two = shown(600, 400);
+        assert!((three_two.width() - 1.0).abs() < 1e-4);
+        assert!((three_two.height() - 27.0 / 32.0).abs() < 1e-4);
+        // 1:1 cover: the middle 9/16 of its height.
+        let sq = shown(544, 544);
         assert!((sq.width() - 1.0).abs() < 1e-4);
         assert!((sq.height() - 9.0 / 16.0).abs() < 1e-4);
+        // Wider than 16:9: its sides go instead.
+        let banner = shown(1440, 600);
+        assert!((banner.height() - 1.0).abs() < 1e-4 && banner.width() < 1.0);
+        // An image with no size known yet is drawn whole.
+        assert_eq!(Thumb::wide_uv_for(0, 0), Thumb::wide_uv_for(16, 9));
     }
 
     #[test]

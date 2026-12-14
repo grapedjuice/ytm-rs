@@ -944,6 +944,7 @@ fn parse_album(v: &Value, id: &str) -> Option<(Collection, Vec<usize>)> {
         count: None,
         owned: false,
         sorts: Vec::new(),
+        suggestions_token: None,
     };
     Some((a, videos))
 }
@@ -1081,6 +1082,7 @@ fn parse_library_songs(v: &Value) -> (Collection, Option<String>) {
         count: None,
         owned: false,
         sorts: Vec::new(),
+        suggestions_token: None,
     };
     (c, token)
 }
@@ -1135,6 +1137,7 @@ fn parse_playlist(v: &Value, id: &str) -> Option<(Collection, Option<String>, Op
             set_ids,
             owned: owned(two),
             sorts: sorts(shelf),
+            suggestions_token: suggestions_token(v),
         },
         token,
         count,
@@ -1197,16 +1200,15 @@ pub struct SuggestedSongs {
     pub next: Option<String>,
 }
 
-/// The first batch of playlist `id`'s suggestions, or the one `refresh` asks for. Nothing
-/// for a playlist that isn't yours. It takes three asks: the playlist page names a token
-/// for its extra sections, that holds an empty Suggestions shelf with a reload token, and
-/// the reload token brings the songs and the next reload token.
-pub async fn playlist_suggestions(api: &Api, id: &str, refresh: Option<&str>) -> anyhow::Result<SuggestedSongs> {
-    if let Some(token) = refresh {
+/// A batch of an own playlist's suggestions. The playlist's page, loaded to show it, names
+/// the token of its extra sections ([`Collection::suggestions_token`]); with that, at most
+/// two asks: the sections hold a Suggestions shelf, usually empty, with a reload token,
+/// and the reload token brings the songs and the next one. With `refresh`, `token` is
+/// such a reload token, for the next batch: one ask.
+pub async fn playlist_suggestions(api: &Api, token: &str, refresh: bool) -> anyhow::Result<SuggestedSongs> {
+    if refresh {
         return suggestions_batch(api, token).await;
     }
-    let page = api.call_signed_in("browse", json!({ "browseId": format!("VL{id}") })).await?;
-    let Some(token) = suggestions_token(&page) else { return Ok(SuggestedSongs::default()) };
     let v = api.call_signed_in("browse", json!({ "continuation": token })).await?;
     let first = parse_suggested_section(&v["continuationContents"]["sectionListContinuation"]["contents"]);
     match first.next.as_deref() {
@@ -2160,6 +2162,7 @@ fn parse_upload_album(v: &Value, id: &str) -> Option<(Collection, Option<String>
         count: None,
         owned: false,
         sorts: Vec::new(),
+        suggestions_token: None,
     };
     Some((a, shelf.and_then(continuation)))
 }
@@ -5556,6 +5559,30 @@ mod tests {
         let own = playlist_page(Some("musicEditablePlaylistDetailHeaderRenderer"));
         assert_eq!(suggestions_token(&own).as_deref(), Some("SECTIONS"));
         assert_eq!(suggestions_token(&playlist_page(Some("musicResponsiveHeaderRenderer"))), None);
+    }
+
+    #[test]
+    fn your_own_playlist_page_keeps_its_suggestions_token_apart_from_its_next_page() {
+        let page = |header: Value| {
+            json!({"contents": {"twoColumnBrowseResultsRenderer": {
+                "tabs": [{"tabRenderer": {"content": {"sectionListRenderer": {"contents": [header]}}}}],
+                "secondaryContents": {"sectionListRenderer": {
+                    "contents": [{"musicPlaylistShelfRenderer": {"contents": [
+                        serde_json::from_str::<Value>(PLAYLIST_ROW).unwrap(),
+                        {"continuationItemRenderer": {"continuationEndpoint": {"continuationCommand": {"token": "NEXT"}}}}
+                    ]}}],
+                    "continuations": [{"nextContinuationData": {"continuation": "SECTIONS"}}],
+                }},
+            }}})
+        };
+        let head = json!({"musicResponsiveHeaderRenderer": {"title": {"runs": [{"text": "Mine"}]}}});
+        let (own, next, _) = parse_playlist(&page(json!({"musicEditablePlaylistDetailHeaderRenderer": {"header": head.clone()}})), "PLx").unwrap();
+        assert!(own.owned);
+        assert_eq!(own.suggestions_token.as_deref(), Some("SECTIONS"));
+        assert_eq!(next.as_deref(), Some("NEXT"), "the songs' next page is another token");
+        // Someone else's playlist: no suggestions to ask for, whatever its page holds.
+        let (theirs, _, _) = parse_playlist(&page(head), "PLx").unwrap();
+        assert!(!theirs.owned && theirs.suggestions_token.is_none());
     }
 
     #[test]

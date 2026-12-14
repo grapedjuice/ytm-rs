@@ -30,8 +30,9 @@ pub struct UnlikeVersions {
 }
 
 pub enum Req {
-    /// An own playlist's suggested songs; `refresh` is the token of the next batch.
-    Suggestions { playlist_id: String, refresh: Option<String> },
+    /// An own playlist's suggested songs, for request `generation` as the account of `epoch`:
+    /// the first batch from the token its page named, or with `refresh` the next batch.
+    Suggestions { playlist_id: String, token: String, refresh: bool, generation: u64, epoch: u64 },
     /// Home feed, optionally filtered by a mood chip's params, and whether music videos are
     /// kept in (Show music videos on Home, as it is when asked).
     Home(Option<String>, bool),
@@ -389,6 +390,10 @@ pub struct Collection {
     pub owned: bool,
     /// Your own playlist's sort orders, from YouTube Music's menu. Empty for anything else.
     pub sorts: Vec<PlaylistSort>,
+    /// The token that asks for your own playlist's suggested songs, from the page that
+    /// listed it (see `ytm::playlist_suggestions`). `None` for anything else, or when
+    /// YouTube Music offers none for it.
+    pub suggestions_token: Option<String>,
 }
 
 /// One of YouTube Music's orders for your own playlist. Picking one saves it to the
@@ -666,8 +671,8 @@ pub enum Resp {
     CommentsPage { token: String, page: Option<serde_json::Value> },
     /// Related shelves for this request generation and account epoch. `None` means it failed.
     Related { generation: u64, epoch: u64, shelves: Option<Vec<crate::model::Shelf>> },
-    /// A playlist's suggested songs; `None` means it failed.
-    Suggestions { id: String, batch: Option<ytm::SuggestedSongs> },
+    /// A playlist's suggested songs, for that request and account epoch; `None` means it failed.
+    Suggestions { id: String, generation: u64, epoch: u64, batch: Option<ytm::SuggestedSongs> },
     /// Or why it can't be opened.
     Link { link: Link, to: LinkUse, found: Result<LinkTo, String> },
     /// What was asked to play (a `Req::PlayCollection`), its name, and its songs.
@@ -1880,12 +1885,16 @@ impl Backend {
                     }
                     Resp::Related { generation, epoch, shelves: shelves.ok() }
                 }
-                Req::Suggestions { playlist_id, refresh } => {
-                    let batch = ytm::playlist_suggestions(api, &playlist_id, refresh.as_deref()).await;
+                Req::Suggestions { playlist_id, token, refresh, generation, epoch } => {
+                    // Asked as an account signed out of since: not asked as this one.
+                    if api.epoch() != epoch {
+                        return Ok(None);
+                    }
+                    let batch = ytm::playlist_suggestions(api, &token, refresh).await;
                     if let Err(e) = &batch {
                         log::warn!("suggestions for {playlist_id}: {e:#}");
                     }
-                    Resp::Suggestions { id: playlist_id, batch: batch.ok() }
+                    Resp::Suggestions { id: playlist_id, generation, epoch, batch: batch.ok() }
                 }
                 Req::CommentAction { endpoint, body, tag } => {
                     // As the account: only ever from a click (Comment, Reply, the thumb).

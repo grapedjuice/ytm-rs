@@ -116,7 +116,7 @@ impl Rows {
 
     /// What a song row's click does: plays, or picks its song while a transfer match is
     /// being chosen (that follows onto every page, its banner above).
-    fn play(&self, a: Action) -> Action {
+    pub(super) fn play(&self, a: Action) -> Action {
         match super::actions::picked_track(&a) {
             Some(t) if self.transfer_pick => Action::TransferPick(t),
             _ => a,

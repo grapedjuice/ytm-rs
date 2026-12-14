@@ -733,6 +733,7 @@ mod tests {
             count: Some(rows.len() as u64),
             owned,
             sorts: Vec::new(),
+            suggestions_token: None,
         }
     }
 

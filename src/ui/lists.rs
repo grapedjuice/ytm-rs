@@ -821,6 +821,7 @@ pub(super) mod tests {
             count: Some(songs.len() as u64),
             owned: true,
             sorts: Vec::new(),
+            suggestions_token: None,
         }
     }
 

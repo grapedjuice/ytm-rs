@@ -507,6 +507,14 @@ fn place_next(queue: &mut Queue, entry: Entry, now: bool) -> bool {
     true
 }
 
+/// A guest's Play next is the latest, for By listener to keep in place. Playing at once, it
+/// isn't one, and an earlier Play next stays next.
+fn reserve_next(s: &mut Session, id: &str, now: bool) {
+    if !now {
+        s.next = Some(id.to_owned());
+    }
+}
+
 fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
     if !app.jam.is_host() {
         return;
@@ -551,8 +559,7 @@ fn host_request(app: &mut App, from: String, name: String, cmd: Cmd) {
                 app.toast(crate::tr!("jam-guest-queued-next", name = name.as_str(), title = track.title.as_str()));
             }
             let jam = QueueEntry::new(from, Some(name));
-            // Playing at once, it isn't a Play next for By listener to keep in place.
-            app.jam.next = (!now).then(|| jam.id.clone());
+            reserve_next(&mut app.jam, &jam.id, now);
             if place_next(&mut app.queue, Entry::new(track, Some(jam)), now) {
                 app.play_current();
             } else {
@@ -630,9 +637,15 @@ pub fn shuffle_once(app: &mut App) {
 /// By listener: the songs after the current one, and after the latest Play next, put in
 /// turns (`by_listener`) from the one after whoever added the song playing.
 pub fn reorder(app: &mut App) {
-    let (s, q) = (&mut app.jam, &mut app.queue);
-    if s.order != Order::ByListener || !s.is_host() {
-        return;
+    if app.jam.is_host() && reorder_queue(&mut app.jam, &mut app.queue) {
+        app.prefetch_next();
+    }
+}
+
+/// `reorder`'s work on the queue: whether the order changed.
+fn reorder_queue(s: &mut Session, q: &mut Queue) -> bool {
+    if s.order != Order::ByListener {
+        return false;
     }
     let mut from = q.index.map_or(0, |i| i + 1);
     let after = q.current_entry().and_then(|e| e.jam.as_ref()).map(|j| j.owner.as_str());
@@ -641,18 +654,18 @@ pub fn reorder(app: &mut App) {
     } else {
         s.next = None;
     }
-    let Some(rest) = q.entries.get(from..) else { return };
+    let Some(rest) = q.entries.get(from..) else { return false };
     let owners: Vec<Option<&str>> = rest.iter().map(|e| e.jam.as_ref().map(|j| j.owner.as_str())).collect();
     let listeners: Vec<&str> = s.members.iter().map(|m| m.id.as_str()).collect();
     let order = by_listener(&owners, &listeners, after);
     if order.iter().enumerate().all(|(i, &j)| i == j) {
-        return;
+        return false;
     }
     // The songs to come come back in turns: nothing stays picked.
     q.sel.clear();
     let mut rest: Vec<Option<_>> = q.entries.drain(from..).map(Some).collect();
     q.entries.extend(order.into_iter().filter_map(|j| rest[j].take()));
-    app.prefetch_next();
+    true
 }
 
 /// Host: a new queue replaced all or part of the old one.
@@ -1514,6 +1527,25 @@ mod play_now_tests {
 
     fn ids(q: &Queue) -> Vec<&str> {
         q.entries.iter().map(|e| e.track.id.as_str()).collect()
+    }
+
+    #[test]
+    fn a_song_played_right_away_keeps_an_earlier_play_next_next_in_by_listener() {
+        let mut s = Session { order: Order::ByListener, ..session(true, true) };
+        s.members = ["a", "b"].map(|id| Member { id: id.into(), name: id.into() }).to_vec();
+        let guest = |id: &str, owner: &str| Entry::new(song(id), Some(QueueEntry::new(owner.into(), None)));
+        let mut q = queue_of(&["cur"], Some(0));
+        // Guest a's Play next, then guest b's song after it.
+        let reserved = guest("reserved", "a");
+        reserve_next(&mut s, reserved.jam_id().unwrap(), false);
+        q.entries.extend([reserved, guest("other", "b")]);
+        // Guest a plays a song right away: By listener would give b the next turn.
+        let now = guest("now", "a");
+        reserve_next(&mut s, now.jam_id().unwrap(), true);
+        assert!(place_next(&mut q, now, true));
+        reorder_queue(&mut s, &mut q);
+        assert_eq!(ids(&q), ["cur", "now", "reserved", "other"]);
+        assert_eq!(q.index, Some(1));
     }
 
     #[test]

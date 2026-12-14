@@ -29,6 +29,9 @@ pub enum Undo {
         card: Option<(usize, Box<Card>)>,
         /// Rows taken out of `LIBRARY_SONGS` when removing a song.
         rows: Vec<Taken>,
+        /// Removed again while an earlier removal was on its way (saved again meanwhile):
+        /// should that one go through, Undo must save it again on YouTube Music too.
+        after_removal: bool,
     },
 }
 
@@ -133,9 +136,20 @@ impl LibraryRemovals {
     }
 
     /// Removed again before the first removal was answered: it's no longer saved after.
-    pub fn remove_again(&mut self, same: impl Fn(&Target, Option<&str>) -> bool) {
-        if let Some(r) = self.find(same) {
-            r.resave = None;
+    /// `true`: one was on its way.
+    pub fn remove_again(&mut self, same: impl Fn(&Target, Option<&str>) -> bool) -> bool {
+        let Some(r) = self.find(same) else { return false };
+        r.resave = None;
+        true
+    }
+
+    /// The Undo of removing `target` again, made `after_removal` an earlier one was on its
+    /// way: saved once that one is answered, if it still is; the target to save now if that
+    /// one went through already, as YouTube Music took it out.
+    pub fn undo_removal(&mut self, target: &Target, same: impl Fn(&Target, Option<&str>) -> bool, after_removal: bool) -> Option<Target> {
+        match self.save_again(target, same) {
+            Some(_) => None,
+            None => after_removal.then(|| target.clone()),
         }
     }
 
@@ -186,6 +200,8 @@ fn put_back_library(lists: &mut Lists, library: Option<&mut Library>, sidebar: O
                 library.map(|l| &mut l.playlists).or(sidebar)
             };
             match (cards, card) {
+                // Listed again already (a library load meanwhile): not twice.
+                (Some(cards), Some((_, card))) if cards.iter().any(|c| c.target == card.target) => {}
                 (Some(cards), Some((i, card))) => cards.insert(i.min(cards.len()), *card),
                 _ => done.reload_library = true,
             }
@@ -218,7 +234,7 @@ impl App {
         }
         // A song removed from the library stays shown as removed until YouTube Music answers,
         // and what it took out is kept to put back if it refuses.
-        if let Undo::RemoveFromLibrary { target, album_id, card, rows } = undo {
+        if let Undo::RemoveFromLibrary { target, album_id, card, rows, .. } = undo {
             let req = Req::SaveToLibrary { target: (*target).clone(), save: false };
             self.library_removals.sent(*target, LibraryTaken { album_id, card, rows });
             return Some(req);
@@ -341,7 +357,7 @@ impl App {
         }
         // Saved again while its first removal is on its way, and now removed again.
         let same = self.same_removal(&target);
-        self.library_removals.remove_again(same);
+        let after_removal = self.library_removals.remove_again(same);
         let song_id = match &target {
             Target::Song(track) => Some(track.id.clone()),
             _ => None,
@@ -379,7 +395,7 @@ impl App {
         }
         self.toast_undo(
             crate::tr!("status-library-removed"),
-            Undo::RemoveFromLibrary { target: Box::new(target), album_id, card, rows },
+            Undo::RemoveFromLibrary { target: Box::new(target), album_id, card, rows, after_removal },
         );
         if let Some(id) = song_id {
             saved::set_removing_song(&id, true);
@@ -401,6 +417,12 @@ impl App {
     /// already: what it took out comes back here at once, offline too, and the library
     /// loads again to be sure.
     pub(super) fn library_removal_failed(&mut self, target: &Target, error: String) {
+        // Removed again meanwhile: its Undo has nothing to save on YouTube Music, it's still there.
+        if let Some(Undo::RemoveFromLibrary { target: pending, after_removal, .. }) = &mut self.undo
+            && same_library_item(pending, target)
+        {
+            *after_removal = false;
+        }
         match self.library_removals.answered(target, false) {
             Answered::PutBack(taken) => self.put_back_library(target, taken),
             // Saved again meanwhile: put back then.
@@ -599,11 +621,14 @@ impl App {
                     _ => self.request_library(),
                 }
             }
-            Undo::RemoveFromLibrary { target, album_id, card, rows } => {
+            Undo::RemoveFromLibrary { target, album_id, card, rows, after_removal } => {
                 self.toast = None;
-                // Removed again while an earlier removal is on its way: saved after that one.
+                // Removed again while an earlier removal is on its way: saved after that one,
+                // or now if YouTube Music took that one already.
                 let same = self.same_removal(&target);
-                self.library_removals.save_again(&target, same);
+                if let Some(save) = self.library_removals.undo_removal(&target, same, after_removal) {
+                    self.backend.request(Req::SaveToLibrary { target: save, save: true });
+                }
                 self.put_back_library(&target, LibraryTaken { album_id, card, rows });
             }
         }
@@ -656,7 +681,7 @@ mod tests {
     #[test]
     fn settling_library_removal_sends_save_false() {
         let target = Target::Playlist("PL123".to_owned());
-        let undo = Undo::RemoveFromLibrary { target: Box::new(target.clone()), album_id: None, card: None, rows: Vec::new() };
+        let undo = Undo::RemoveFromLibrary { target: Box::new(target.clone()), album_id: None, card: None, rows: Vec::new(), after_removal: false };
         assert!(matches!(undo.into_req(), Some(Req::SaveToLibrary { target: t, save: false }) if t == target));
     }
 
@@ -693,8 +718,49 @@ mod tests {
         // Removed again before the first removal was answered: no save after it.
         removals.sent(removed.clone(), LibraryTaken::default());
         removals.save_again(&again, same(&again));
-        removals.remove_again(same(&removed));
+        assert!(removals.remove_again(same(&removed)));
         assert_eq!(removals.answered(&removed, true), Answered::Done);
+        assert!(!removals.remove_again(same(&removed)), "none on its way");
+    }
+
+    #[test]
+    fn undoing_a_removal_made_again_after_the_first_went_through_saves_it_again() {
+        let removed = song("reundo01");
+        let same = |t: &Target| {
+            let t = t.clone();
+            move |pending: &Target, _: Option<&str>| same_library_item(pending, &t)
+        };
+        let mut removals = LibraryRemovals::default();
+        // Removed, saved again while that's on its way, and removed again (a new Undo).
+        removals.sent(removed.clone(), LibraryTaken::default());
+        removals.save_again(&removed, same(&removed));
+        let after_removal = removals.remove_again(same(&removed));
+        assert!(after_removal);
+        // The first removal went through before Undo: YouTube Music doesn't have it now.
+        assert_eq!(removals.answered(&removed, true), Answered::Done);
+        assert_eq!(removals.undo_removal(&removed, same(&removed), after_removal), Some(removed.clone()), "saved again now");
+
+        // Undo before the first removal is answered: saved once it is, not now.
+        removals.sent(removed.clone(), LibraryTaken::default());
+        removals.save_again(&removed, same(&removed));
+        let after_removal = removals.remove_again(same(&removed));
+        assert_eq!(removals.undo_removal(&removed, same(&removed), after_removal), None);
+        assert_eq!(removals.answered(&removed, true), Answered::Save(removed.clone()));
+
+        // A plain removal's Undo sends nothing: it never left.
+        assert_eq!(removals.undo_removal(&removed, same(&removed), false), None);
+    }
+
+    #[test]
+    fn a_card_listed_again_meanwhile_is_not_put_back_twice() {
+        let lists = &mut Lists::default();
+        let playlist = Target::Playlist("PLtwice".into());
+        // A library load meanwhile lists it again, where YouTube Music has it.
+        let mut sidebar = vec![card("PL0"), card("PLtwice"), card("PL2")];
+        let taken = LibraryTaken { album_id: None, card: Some((0, Box::new(card("PLtwice")))), rows: vec![] };
+        let done = put_back_library(lists, None, Some(&mut sidebar), &playlist, taken);
+        assert_eq!(done, PutBack::default());
+        assert_eq!(sidebar.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["PL0", "PLtwice", "PL2"]);
     }
 
     #[test]

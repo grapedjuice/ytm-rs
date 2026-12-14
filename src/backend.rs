@@ -760,6 +760,7 @@ impl Resp {
                 | Resp::Subscribed { .. }
                 | Resp::Related { .. }
                 | Resp::SpeedDialChanged { .. }
+                | Resp::RemovedFromLibrary { .. }
         )
     }
 

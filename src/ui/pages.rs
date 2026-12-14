@@ -97,7 +97,7 @@ pub(super) struct Rows {
     hide_explicit: bool,
     replays: bool,
     /// A match for a transferred song is being chosen: a song row picks its song.
-    transfer_pick: bool,
+    pub(super) transfer_pick: bool,
 }
 
 impl Rows {
@@ -322,7 +322,7 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
                     for (i, t) in col.iter().enumerate() {
                         let o = rows_ctx.opts(liked, t, None, false);
                         let resp = arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts));
-                        if widgets::row_activated(ui, &resp, false) {
+                        if widgets::row_activated(ui, &resp, rows_ctx.transfer_pick) {
                             picked = Some(c * rows + i);
                         }
                     }
@@ -369,7 +369,6 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let ListCtx { sel, find, drag, movable, page, own, album } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
-    let mods = ui.input(|i| i.modifiers);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
     // Only the whole list in its own order has an order to change. Hidden explicit songs
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
@@ -396,10 +395,9 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
             let resp = arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts));
-            if resp.clicked() && (selecting || mods.command || mods.shift) {
-                // A run of picks is of the rows on show, in their order on screen.
-                sel.pick(page, i, mods.shift, shown.as_deref());
-            } else if !selecting && !mods.command && !mods.shift && widgets::row_activated(ui, &resp, false) {
+            // A run of picks is of the rows on show, in their order on screen.
+            let click = widgets::row_click(ui, &resp, rows.transfer_pick, selecting, sel.active);
+            if sel.click(page, i, shown.as_deref(), click) {
                 if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
                     // What's on show plays, in its order. (Hidden explicit songs alone: the queue
                     // leaves those out.)

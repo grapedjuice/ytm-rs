@@ -1041,6 +1041,8 @@ pub struct App {
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
     undo: Option<undo::Undo>,
+    /// Removals from the library sent and not answered yet.
+    library_removals: undo::LibraryRemovals,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
 
@@ -1647,6 +1649,7 @@ impl App {
             toast: None,
             toast_after_unlike: None,
             undo: None,
+            library_removals: Default::default(),
             toast_folder: None,
             actions: Vec::new(),
             dialog: None,

@@ -1597,7 +1597,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
     // an upload's, an episode's and a signed-out one's don't.
-    if let Some(saved) = crate::ytm::in_library(&t.id)
+    if let Some(saved) = super::saved::song(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
         acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));

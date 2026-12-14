@@ -418,8 +418,9 @@ impl App {
                 }).collect();
                 // One made here that it doesn't list yet stays in.
                 super::collections::keep_made(&mut l.playlists, &mut self.made_playlists);
-                // One deleted here, waiting on its Undo, stays out.
-                l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p)));
+                // One deleted or removed from library here, waiting on its Undo, stays out.
+                l.playlists.retain(|c| !matches!(&c.target, Target::Playlist(p) if self.deleting_soon(p) || self.removing_playlist_from_library(p)));
+                l.albums.retain(|c| !matches!(&c.target, Target::Album(a) if self.removing_album_from_library(a)));
                 super::saved::albums_in(l.albums.iter().filter_map(|c| match &c.target {
                     Target::Album(id) => Some(id.as_str()),
                     _ => None,
@@ -805,6 +806,19 @@ impl App {
                     (false, true) => crate::tr!("status-subscribe-failed"),
                     (false, false) => crate::tr!("status-unsubscribe-failed"),
                 });
+            }
+            Resp::RemovedFromLibrary { target, result } => {
+                if let Target::Song(t) = &target {
+                    super::saved::set_removing_song(&t.id, false);
+                }
+                match result {
+                    Ok(id) => match self.library_removal_done(&target) {
+                        // Saved again meanwhile: its answer reloads the library.
+                        Some(save) => self.backend.request(save),
+                        None => self.on_playlist_changed(id, PlaylistChange::RemovedFromLibrary, true),
+                    },
+                    Err(error) => self.library_removal_failed(&target, error),
+                }
             }
             Resp::DeleteFailed { error } => {
                 // It's still there: the library lists it again.
@@ -1210,13 +1224,12 @@ impl App {
         }
         let message = match change {
             // Their earlier toasts offer Undo.
-            PlaylistChange::Removed | PlaylistChange::Deleted => return,
+            PlaylistChange::Removed | PlaylistChange::Deleted | PlaylistChange::RemovedFromLibrary => return,
             PlaylistChange::Added => crate::tr!("status-playlist-added"),
             PlaylistChange::Updated => crate::tr!("status-playlist-updated"),
             PlaylistChange::Sorted => crate::tr!("status-playlist-sorted"),
             PlaylistChange::SortFailed => crate::tr!("status-playlist-sort-failed"),
             PlaylistChange::SavedToLibrary => crate::tr!("status-library-saved"),
-            PlaylistChange::RemovedFromLibrary => crate::tr!("status-library-removed"),
         };
         self.toast(message);
     }
@@ -1268,6 +1281,7 @@ impl App {
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
         super::saved::reset(v);
+        self.library_removals = Default::default();
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;

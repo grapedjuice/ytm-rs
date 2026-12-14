@@ -30,6 +30,18 @@ fn bundle(lang: &str) -> Option<&'static FluentBundle<FluentResource>> {
         // The marks Fluent puts around a variable keep it in order in right-to-left text,
         // which the interface's text already lays out by itself; drawn, they'd show as boxes.
         bundle.set_use_isolating(false);
+        if lang == "ro-RO" {
+            // intl_pluralrules 7 checks only 2..=19, missing counts like 101 and 112.
+            // Romanian uses the last two digits for integer counts other than 0 and 1.
+            bundle.add_function("RO_PLURAL", |args, _| {
+                let [FluentValue::Number(n)] = args else { return FluentValue::Error };
+                match n.value as u64 {
+                    1 => "one",
+                    n if n == 0 || (1..=19).contains(&(n % 100)) => "few",
+                    _ => "other",
+                }.into()
+            }).unwrap();
+        }
         for src in FILES[i].1 {
             // A test checks every file reads cleanly; a mistake still keeps the messages around it.
             let resource = FluentResource::try_new((*src).to_owned()).unwrap_or_else(|(resource, _)| resource);
@@ -72,6 +84,7 @@ pub const LANGUAGES: &[Language] = &[
     language("it-IT", "it"),
     language("nl-NL", "nl"),
     language("pl-PL", "pl"),
+    language("ro-RO", "ro"),
     language("uk-UA", "uk"),
     language("tr-TR", "tr"),
     language("ar", "ar"),
@@ -154,6 +167,7 @@ fn count_units(locale: &str) -> &'static [(f64, &'static str)] {
         "nl" => &[(1e3, "K"), (1e6, " mln."), (1e9, " mld.")],
         "pl" => &[(1e3, " tys."), (1e6, " mln"), (1e9, " mld")],
         "pt" => &[(1e3, " mil"), (1e6, " mi"), (1e9, " bi")],
+        "ro" => &[(1e3, " K"), (1e6, " mil."), (1e9, " mld.")],
         "ru" => &[(1e3, " тыс."), (1e6, " млн"), (1e9, " млрд")],
         "tr" => &[(1e3, " B"), (1e6, " Mn"), (1e9, " Mr")],
         "uk" => &[(1e3, " тис."), (1e6, " млн"), (1e9, " млрд")],
@@ -207,7 +221,7 @@ fn primary() -> &'static str {
 
 fn decimal_in(language: &str, n: &str) -> String {
     // The languages offered that write a decimal comma (CLDR); Arabic here uses Western digits and a point.
-    if matches!(language, "de" | "es" | "fr" | "id" | "it" | "nl" | "pl" | "pt" | "ru" | "tr" | "uk" | "vi") { n.replace('.', ",") } else { n.to_owned() }
+    if matches!(language, "de" | "es" | "fr" | "id" | "it" | "nl" | "pl" | "pt" | "ro" | "ru" | "tr" | "uk" | "vi") { n.replace('.', ",") } else { n.to_owned() }
 }
 
 /// Of [`LANGUAGES`]: `picked`, else the first of the system's languages offered (its
@@ -430,6 +444,7 @@ mod tests {
         assert_eq!(choose(Some("xx-XX"), &sys(&["fr_CA.UTF-8"])), "fr-FR");
         assert_eq!(choose(None, &sys(&["sv-SE", "nl-BE", "en-US"])), "nl-NL");
         assert_eq!(choose(None, &sys(&["pt-PT"])), "pt-PT");
+        assert_eq!(choose(None, &sys(&["ro_MD.UTF-8"])), "ro-RO");
         assert_eq!(choose(None, &sys(&["pt"])), "pt-BR");
         assert_eq!(choose(None, &sys(&["sv-SE"])), "en-US");
         assert_eq!(choose(None, &sys(&["id"])), "id-ID");
@@ -452,6 +467,14 @@ mod tests {
         ] {
             let args = FluentArgs::from_iter([("count", arg(count))]);
             assert_eq!(lookup("pl-PL", "likes-removed", Some(&args)), expected);
+        }
+
+        for (days, expected) in [
+            (0, "0 zile"), (1, "1 zi"), (2, "2 zile"), (20, "20 de zile"),
+            (100, "100 de zile"), (101, "101 zile"), (119, "119 zile"), (120, "120 de zile"),
+        ] {
+            let args = FluentArgs::from_iter([("days", arg(days))]);
+            assert_eq!(lookup("ro-RO", "ui-duration-days", Some(&args)), expected);
         }
     }
 
@@ -501,6 +524,7 @@ mod tests {
         // The decimal mark changes, the unit's own full stop doesn't.
         assert_eq!(count_in("de-DE", 1_500_000), "1,5 Mio.");
         assert_eq!(count_in("ru-RU", 1_500), "1,5 тыс.");
+        assert_eq!(count_in("ro-RO", 1_500_000), "1,5 mil.");
         assert_eq!(count_in("fr-FR", 2_400_000), "2,4 M");
         // Brazil's and Portugal's differ, and so do the two Chinese scripts.
         assert_eq!(count_in("pt-BR", 2_000_000), "2 mi");

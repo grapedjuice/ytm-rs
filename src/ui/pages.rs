@@ -368,6 +368,14 @@ fn by_album_artists(song: &[Link], album: &[Link]) -> bool {
     !album.is_empty() && song.len() == album.len() && song.iter().all(|a| album.iter().any(|b| same(a, b)))
 }
 
+/// A row's artists: whether they're just the album's own (`album_artists`), and whether
+/// they get a column of their own (`artist_col`). The column is for lists of many artists'
+/// songs; an album's rows all keep them on the line under the title, features and
+/// compilations too, the same on every row.
+fn row_artists(song: &[Link], album: Option<&[Link]>, column: bool) -> (bool, bool) {
+    (album.is_some_and(|a| by_album_artists(song, a)), column && album.is_none())
+}
+
 /// A long song list; only the rows on screen are built. Clicking one plays `tracks` from it,
 /// or picks it while selecting: Ctrl-click picks one song, Shift-click a run of them.
 #[allow(clippy::too_many_arguments)]
@@ -392,12 +400,13 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
         ui.push_id(&t.id, |ui| {
             // Any song can be dragged onto a playlist in the sidebar.
             row_drag::grip(ui, drag, drag_list, k, t);
+            let (album_artists, artist_col) = row_artists(&t.artists, album.map(|c| c.artists.as_slice()), rows.artist_column);
             let o = RowOpts {
                 selected: selecting.then(|| sel.rows.contains(&i)),
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
-                album_artists: album.is_some_and(|c| by_album_artists(&t.artists, &c.artists)),
-                artist_col: rows.artist_column,
+                album_artists,
+                artist_col,
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
@@ -5847,7 +5856,7 @@ mod settings_search_tests {
 
 #[cfg(test)]
 mod album_artist_tests {
-    use super::by_album_artists;
+    use super::{by_album_artists, row_artists};
     use crate::model::Link;
 
     fn names(n: &[&str]) -> Vec<Link> {
@@ -5869,6 +5878,18 @@ mod album_artist_tests {
         let linked = |id: &str| vec![Link { name: "Nova".to_owned(), id: Some(id.to_owned()) }];
         assert!(by_album_artists(&linked("UC_a"), &linked("UC_a")));
         assert!(!by_album_artists(&linked("UC_b"), &linked("UC_a")));
+    }
+
+    /// With the artist column on, an album's rows still have none, a feature's and a
+    /// compilation's too; other lists get it.
+    #[test]
+    fn an_albums_rows_have_no_artist_column_even_when_it_is_on() {
+        let album = names(&["Lead"]);
+        assert_eq!(row_artists(&names(&["Lead"]), Some(&album), true), (true, false));
+        assert_eq!(row_artists(&names(&["Lead", "Guest"]), Some(&album), true), (false, false));
+        assert_eq!(row_artists(&names(&["Someone"]), Some(&names(&["Various Artists"])), true), (false, false));
+        assert_eq!(row_artists(&names(&["Lead", "Guest"]), None, true), (false, true));
+        assert_eq!(row_artists(&names(&["Lead", "Guest"]), None, false), (false, false));
     }
 }
 

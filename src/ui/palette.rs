@@ -23,6 +23,16 @@ pub(super) struct Palette {
     keys: (bool, bool, bool, bool, bool),
     /// The commands run lately, most recent first: for this run of the app only.
     recent: Vec<Command>,
+    cache: Option<Matches>,
+}
+
+/// Compare the actual commands and labels: a playlist can change without the
+/// query changing, and Enter must always run the command shown on screen.
+struct Matches {
+    entries: Vec<Entry>,
+    query: String,
+    recent: Vec<Command>,
+    ranked: Vec<Entry>,
 }
 
 fn id() -> egui::Id {
@@ -86,6 +96,7 @@ impl Group {
     }
 }
 
+#[derive(Clone, PartialEq)]
 struct Entry {
     cmd: Command,
     group: Group,
@@ -436,8 +447,23 @@ fn results(entries: Vec<Entry>, query: &str, recent: &[Command]) -> Vec<Entry> {
     list
 }
 
+fn matches_for<'a>(cache: &'a mut Option<Matches>, entries: Vec<Entry>, query: &str, recent: &[Command]) -> &'a [Entry] {
+    if let Some(m) = cache && m.entries == entries {
+        if m.query != query || m.recent != recent {
+            m.ranked = results(entries, query, recent);
+            query.clone_into(&mut m.query);
+            recent.clone_into(&mut m.recent);
+        }
+    } else {
+        let ranked = results(entries.clone(), query, recent);
+        *cache = Some(Matches { entries, query: query.to_owned(), recent: recent.to_vec(), ranked });
+    }
+    &cache.as_ref().unwrap().ranked
+}
+
 pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     if !app.palette.open {
+        app.palette.cache = None;
         return;
     }
     let all = entries(app);
@@ -474,7 +500,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
             p.selected = 0;
         }
         // Ranked after the text box takes this frame's typing: Enter runs what's shown.
-        let list = results(all, &p.query, &p.recent);
+        let list = matches_for(&mut p.cache, all, &p.query, &p.recent);
         let n = list.len();
         p.selected = p.selected.min(n.saturating_sub(1));
         if n > 0 && down {
@@ -527,7 +553,7 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
                 }
             });
         });
-        (edit.id, chosen, run.and_then(|i| list.into_iter().nth(i)))
+        (edit.id, chosen, run.and_then(|i| list.get(i).map(|e| e.cmd.clone())))
     });
     // Screen readers hear the row picked with the arrows, while the text box keeps the focus.
     let (edit, chosen, run) = modal.inner;
@@ -540,15 +566,15 @@ pub(super) fn show(app: &mut App, ctx: &egui::Context) {
     if esc || modal.backdrop_response.clicked() {
         app.palette.open = false;
     }
-    let Some(entry) = run else { return };
+    let Some(cmd) = run else { return };
     let p = &mut app.palette;
     p.open = false;
-    if !matches!(entry.cmd, Command::Search(_)) {
-        p.recent.retain(|c| *c != entry.cmd);
-        p.recent.insert(0, entry.cmd.clone());
+    if !matches!(cmd, Command::Search(_)) {
+        p.recent.retain(|c| *c != cmd);
+        p.recent.insert(0, cmd.clone());
         p.recent.truncate(RECENT);
     }
-    run_command(app, ctx, entry.cmd);
+    run_command(app, ctx, cmd);
     ctx.request_repaint();
 }
 
@@ -731,6 +757,31 @@ mod tests {
         assert_eq!(labels(&rank(list(), "", &recent).0), ["Pause", "Play", "Explore", "Home"]);
         // A better match still beats one run lately.
         assert_eq!(labels(&rank(list(), "pla", &recent).0)[0], "Play");
+    }
+
+    #[test]
+    fn the_same_query_follows_recent_commands_and_renamed_entries() {
+        let list = |name| vec![entry(Group::Pages, name), entry(Group::Actions, "Pause")];
+        let mut cache = None;
+        let recent = [Command::Search("Pause".into())];
+        assert_eq!(labels(matches_for(&mut cache, list("Home"), "", &[])), ["Home", "Pause"]);
+        assert_eq!(labels(matches_for(&mut cache, list("Home"), "", &recent)), ["Pause", "Home"]);
+        assert_eq!(labels(matches_for(&mut cache, list("Home"), "ho", &recent))[0], "Home");
+        assert_eq!(labels(matches_for(&mut cache, list("House"), "ho", &recent))[0], "House");
+    }
+
+    #[test]
+    fn a_replacement_playlist_with_the_same_name_runs_its_own_command() {
+        let list = |id: &str| {
+            let mut e = entry(Group::Playlists, "Morning");
+            e.cmd = Command::Open(Target::Playlist(id.to_owned()));
+            vec![e]
+        };
+        let mut cache = None;
+        for id in ["old", "old", "new"] {
+            let found = matches_for(&mut cache, list(id), "morning", &[]);
+            assert!(found[0].cmd == Command::Open(Target::Playlist(id.to_owned())));
+        }
     }
 
     #[test]

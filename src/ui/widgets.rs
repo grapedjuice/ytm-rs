@@ -956,8 +956,53 @@ pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: 
     cover_px_shown(ui, rect, thumbs, radius, zoom, px);
 }
 
+/// Lookahead margin around the viewport so covers begin loading just before scrolling in.
+const PREFETCH_MARGIN: Vec2 = vec2(260.0, 480.0);
+/// Cap speculative cover preloads per frame so visible tiles keep priority.
+const MAX_PRELOADS_PER_FRAME: usize = 12;
+
+#[derive(Clone, Default)]
+struct PendingPreloads {
+    seen: std::collections::HashSet<(String, u32)>,
+    items: Vec<(String, u32)>,
+}
+
+fn queue_preload(ctx: &egui::Context, thumbs: &[Thumb], px: u32) {
+    let px = fetch_px(px);
+    let Some(t) = pick_thumb(thumbs, px.min(544)) else { return };
+    let url = sized(&t.url, px);
+    ctx.data_mut(|d| {
+        let q = d.get_temp_mut_or_default::<PendingPreloads>(egui::Id::unique("pending-preloads"));
+        if q.items.len() < MAX_PRELOADS_PER_FRAME && q.seen.insert((url.clone(), px)) {
+            q.items.push((url, px));
+        }
+    });
+}
+
+/// Start loading nearby offscreen covers queued during this frame, after visible tiles
+/// have already had first claim on download and decode slots.
+pub(super) fn flush_preloads(ctx: &egui::Context) {
+    let items = ctx.data_mut(|d| {
+        let q = d.get_temp_mut_or_default::<PendingPreloads>(egui::Id::unique("pending-preloads"));
+        q.seen.clear();
+        std::mem::take(&mut q.items)
+    });
+    for (url, px) in items {
+        let _ = egui::Image::new(url).load_for_size(ctx, Vec2::splat(px as f32));
+    }
+}
+
+fn preload_near(ui: &Ui, rect: Rect, thumbs: &[Thumb], width: f32) {
+    if ui.clip_rect().expand2(PREFETCH_MARGIN).intersects(rect) {
+        queue_preload(ui.ctx(), thumbs, (width * ui.ctx().pixels_per_point()) as u32);
+    }
+}
+
 fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
     if !ui.is_rect_visible(rect) {
+        if ui.clip_rect().expand2(PREFETCH_MARGIN).intersects(rect) {
+            queue_preload(ui.ctx(), thumbs, px);
+        }
         return true;
     }
     let px = fetch_px(px);
@@ -1069,6 +1114,7 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
     let height = width + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
+        preload_near(ui, rect, &c.thumbs, width);
         return;
     }
     let resp = named(resp, &c.title).on_hover_cursor(egui::CursorIcon::PointingHand);
@@ -1955,6 +2001,9 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     };
     let (rect, base) = ui.allocate_exact_size(vec2(ui.available_width(), rl.height), Sense::hover());
     if !ui.is_rect_visible(rect) {
+        if o.number.is_none() {
+            preload_near(ui, rect, &t.thumbs, rl.thumb_px);
+        }
         return base;
     }
     // While dragging, only the drop place should show. Not from the press: the row's drag

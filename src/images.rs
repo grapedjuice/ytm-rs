@@ -7,8 +7,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use egui::load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImagePoll, LoadError, SizeHint, SizedTexture, TextureLoadResult, TextureLoader, TexturePoll};
-use egui::{TextureHandle, TextureOptions, Vec2};
+use egui::load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImageLoadResult, ImageLoader, ImagePoll, LoadError, SizeHint, SizedTexture, TextureLoadResult, TextureLoader, TexturePoll};
+use egui::{ColorImage, TextureHandle, TextureOptions, Vec2};
 
 use crate::backend::Backend;
 
@@ -20,14 +20,24 @@ const DISK_MAX_FILE: usize = 256 * 1024;
 /// The disk cache is trimmed to this, oldest first, at launch.
 const DISK_BUDGET: u64 = 64 * 1024 * 1024;
 /// A page full of covers doesn't ask for them all at once.
-const MAX_DOWNLOADS: usize = 8;
+const MAX_DOWNLOADS: usize = 16;
+/// Cap parallel raster decodes so fast scrolls stay smooth without saturating CPU cores.
+const MAX_DECODES: usize = 4;
 /// Downloaded pictures not made into textures yet, kept in memory.
 const BYTES_BUDGET: usize = 32 * 1024 * 1024;
+/// Decoded RGBA buffers waiting for GPU upload, kept in memory.
+const DECODED_BUDGET: usize = 32 * 1024 * 1024;
 
 enum Entry {
-    Pending,
+    Pending(u64),
     Ready(Arc<[u8]>, Option<String>),
     Failed(String, Instant),
+}
+
+#[derive(Default)]
+struct BytesState {
+    next_token: u64,
+    entries: HashMap<String, Entry>,
 }
 
 fn is_http(uri: &str) -> bool {
@@ -39,7 +49,7 @@ pub const FILE_COVER: &str = "song-cover://";
 
 pub struct HttpImages {
     backend: Backend,
-    cache: Arc<Mutex<HashMap<String, Entry>>>,
+    cache: Arc<Mutex<BytesState>>,
     dir: std::path::PathBuf,
     /// Downloads wait for one of these.
     turns: Arc<tokio::sync::Semaphore>,
@@ -54,18 +64,20 @@ impl HttpImages {
     }
 }
 
-/// A download's outcome, unless `uri` was forgotten while in flight. Pictures that never
-/// become a texture (one that can't be decoded) would otherwise stay: past the budget,
-/// others go. One still wanted just comes again, mostly from the disk.
-fn store(cache: &Mutex<HashMap<String, Entry>>, uri: &str, entry: Entry) {
-    let mut cache = cache.lock().unwrap();
-    let Some(slot) = cache.get_mut(uri) else { return };
-    *slot = entry;
-    let mut total: usize = cache.values().map(|e| if let Entry::Ready(b, _) = e { b.len() } else { 0 }).sum();
-    if total <= BYTES_BUDGET {
-        return;
+/// A download's outcome, unless `uri` was forgotten or superseded while in flight.
+/// Pictures that never become a texture (one that can't be decoded) would otherwise stay:
+/// past the budget, others go. One still wanted just comes again, mostly from the disk.
+fn store(cache: &Mutex<BytesState>, uri: &str, token: u64, entry: Entry) -> bool {
+    let mut state = cache.lock().unwrap();
+    if !matches!(state.entries.get(uri), Some(Entry::Pending(t)) if *t == token) {
+        return false;
     }
-    cache.retain(|k, e| {
+    state.entries.insert(uri.to_owned(), entry);
+    let mut total: usize = state.entries.values().map(|e| if let Entry::Ready(b, _) = e { b.len() } else { 0 }).sum();
+    if total <= BYTES_BUDGET {
+        return true;
+    }
+    state.entries.retain(|k, e| {
         let Entry::Ready(b, _) = e else { return true };
         if total <= BYTES_BUDGET || k == uri {
             return true;
@@ -73,6 +85,7 @@ fn store(cache: &Mutex<HashMap<String, Entry>>, uri: &str, entry: Entry) {
         total -= b.len();
         false
     });
+    true
 }
 
 /// Where `uri` is kept on disk. Thumbnail URLs change when the picture does.
@@ -114,8 +127,8 @@ impl BytesLoader for HttpImages {
         if !is_http(uri) && !uri.starts_with(FILE_COVER) {
             return Err(LoadError::NotSupported);
         }
-        let mut cache = self.cache.lock().unwrap();
-        match cache.get(uri) {
+        let mut state = self.cache.lock().unwrap();
+        match state.entries.get(uri) {
             Some(Entry::Ready(bytes, mime)) => {
                 return Ok(BytesPoll::Ready {
                     size: None,
@@ -123,12 +136,14 @@ impl BytesLoader for HttpImages {
                     mime: mime.clone(),
                 });
             }
-            Some(Entry::Pending) => return Ok(BytesPoll::Pending { size: None }),
+            Some(Entry::Pending(_)) => return Ok(BytesPoll::Pending { size: None }),
             Some(Entry::Failed(e, at)) if at.elapsed() < RETRY_AFTER => return Err(LoadError::Loading(e.clone())),
             Some(Entry::Failed(..)) | None => {}
         }
-        cache.insert(uri.to_owned(), Entry::Pending);
-        drop(cache);
+        state.next_token += 1;
+        let token = state.next_token;
+        state.entries.insert(uri.to_owned(), Entry::Pending(token));
+        drop(state);
 
         let (http, cache, uri, backend) =
             (self.backend.http(), self.cache.clone(), uri.to_owned(), self.backend.clone());
@@ -141,15 +156,25 @@ impl BytesLoader for HttpImages {
                     Ok(Some(bytes)) => Entry::Ready(Arc::from(bytes), None),
                     _ => Entry::Failed("no cover in the file".into(), Instant::now()),
                 };
-                store(&cache, &uri, entry);
-                backend.wake();
+                if store(&cache, &uri, token, entry) {
+                    backend.wake();
+                }
                 return;
             }
-            if let Ok(bytes) = std::fs::read(&file) {
-                // Touch it, so trimming drops pictures that aren't used any more.
-                let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
-                store(&cache, &uri, Entry::Ready(Arc::from(bytes), None));
-                backend.wake();
+            let disk_read = tokio::task::spawn_blocking({
+                let file = file.clone();
+                move || -> Option<Vec<u8>> {
+                    let bytes = std::fs::read(&file).ok()?;
+                    // Touch it, so trimming drops pictures that aren't used any more.
+                    let _ = std::fs::File::options().write(true).open(&file).and_then(|f| f.set_modified(std::time::SystemTime::now()));
+                    Some(bytes)
+                }
+            })
+            .await;
+            if let Ok(Some(bytes)) = disk_read {
+                if store(&cache, &uri, token, Entry::Ready(Arc::from(bytes), None)) {
+                    backend.wake();
+                }
                 return;
             }
             let res = async {
@@ -163,33 +188,41 @@ impl BytesLoader for HttpImages {
                 Ok::<_, reqwest::Error>((resp.bytes().await?, mime))
             }
             .await;
+            let mut to_disk = None;
             let entry = match res {
                 Ok((bytes, mime)) => {
                     if bytes.len() <= DISK_MAX_FILE {
-                        let _ = std::fs::write(&file, &bytes);
+                        to_disk = Some(bytes.clone());
                     }
                     Entry::Ready(Arc::from(&bytes[..]), mime)
                 }
                 Err(e) => Entry::Failed(e.to_string(), Instant::now()),
             };
-            store(&cache, &uri, entry);
-            backend.wake();
+            if store(&cache, &uri, token, entry) {
+                backend.wake();
+            }
+            if let Some(bytes) = to_disk {
+                tokio::task::spawn_blocking(move || {
+                    let _ = std::fs::write(&file, &bytes);
+                });
+            }
         });
         Ok(BytesPoll::Pending { size: None })
     }
 
     fn forget(&self, uri: &str) {
-        self.cache.lock().unwrap().remove(uri);
+        self.cache.lock().unwrap().entries.remove(uri);
     }
 
     fn forget_all(&self) {
-        self.cache.lock().unwrap().clear();
+        self.cache.lock().unwrap().entries.clear();
     }
 
     fn byte_size(&self) -> usize {
         self.cache
             .lock()
             .unwrap()
+            .entries
             .values()
             .map(|e| match e {
                 Entry::Ready(b, _) => b.len(),
@@ -199,7 +232,195 @@ impl BytesLoader for HttpImages {
     }
 
     fn has_pending(&self) -> bool {
-        self.cache.lock().unwrap().values().any(|e| matches!(e, Entry::Pending))
+        self.cache.lock().unwrap().entries.values().any(|e| matches!(e, Entry::Pending(_)))
+    }
+}
+
+type SpawnFn = Arc<dyn Fn(std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>) + Send + Sync>;
+
+enum DecodedEntry {
+    Pending(u64),
+    Ready { image: Arc<ColorImage>, bytes: usize, seq: u64 },
+    Failed(String, Instant),
+}
+
+#[derive(Default)]
+struct DecodeState {
+    next_token: u64,
+    seq: u64,
+    total_bytes: usize,
+    entries: HashMap<String, DecodedEntry>,
+}
+
+/// Decodes `https://` and `song-cover://` images on tokio's blocking thread pool instead
+/// of spawning an OS thread per cover on the UI scroll path, keeping decoded buffers under
+/// [`DECODED_BUDGET`] until [`Textures`] uploads and forgets them.
+pub struct AsyncImages {
+    spawn: SpawnFn,
+    wake: Arc<dyn Fn() + Send + Sync>,
+    cache: Arc<Mutex<DecodeState>>,
+    turns: Arc<tokio::sync::Semaphore>,
+}
+
+impl AsyncImages {
+    pub fn new(backend: Backend) -> Self {
+        let spawn_backend = backend.clone();
+        Self::with_hooks(
+            Arc::new(move |fut| spawn_backend.spawn(fut)),
+            Arc::new(move || backend.wake()),
+        )
+    }
+
+    fn with_hooks(spawn: SpawnFn, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        Self {
+            spawn,
+            wake,
+            cache: Default::default(),
+            turns: Arc::new(tokio::sync::Semaphore::new(MAX_DECODES)),
+        }
+    }
+}
+
+fn normalize_uri(uri: &str) -> &str {
+    egui::decode_animated_image_uri(uri).map_or(uri, |(base, _)| base)
+}
+
+fn decode_image(bytes: &[u8]) -> Result<Arc<ColorImage>, String> {
+    egui_extras::image::load_image_bytes(bytes)
+        .map(Arc::new)
+        .map_err(|e| e.to_string())
+}
+
+fn evict_decoded(state: &mut DecodeState, keep_uri: &str) {
+    if state.total_bytes <= DECODED_BUDGET {
+        return;
+    }
+    let mut old: Vec<(u64, String)> = state
+        .entries
+        .iter()
+        .filter_map(|(k, e)| match e {
+            DecodedEntry::Ready { seq, .. } if k != keep_uri => Some((*seq, k.clone())),
+            _ => None,
+        })
+        .collect();
+    old.sort_unstable();
+    for (_, key) in old {
+        if state.total_bytes <= DECODED_BUDGET {
+            break;
+        }
+        if let Some(DecodedEntry::Ready { bytes, .. }) = state.entries.remove(&key) {
+            state.total_bytes -= bytes;
+        }
+    }
+}
+
+fn store_decoded(state: &Mutex<DecodeState>, uri: &str, token: u64, result: Result<Arc<ColorImage>, String>) -> bool {
+    let mut state = state.lock().unwrap();
+    if !matches!(state.entries.get(uri), Some(DecodedEntry::Pending(t)) if *t == token) {
+        return false;
+    }
+    state.entries.retain(|_, e| !matches!(e, DecodedEntry::Failed(_, at) if at.elapsed() >= RETRY_AFTER));
+    match result {
+        Ok(image) => {
+            let bytes = image.pixels.len() * std::mem::size_of::<egui::Color32>();
+            state.seq += 1;
+            let seq = state.seq;
+            state.entries.insert(uri.to_owned(), DecodedEntry::Ready { image, bytes, seq });
+            state.total_bytes += bytes;
+            evict_decoded(&mut state, uri);
+        }
+        Err(err) => {
+            state.entries.insert(uri.to_owned(), DecodedEntry::Failed(err, Instant::now()));
+        }
+    }
+    true
+}
+
+impl ImageLoader for AsyncImages {
+    fn id(&self) -> &str {
+        egui::generate_loader_id!(AsyncImages)
+    }
+
+    fn load(&self, ctx: &egui::Context, uri: &str, _size_hint: SizeHint) -> ImageLoadResult {
+        let uri = normalize_uri(uri);
+        if !is_http(uri) && !uri.starts_with(FILE_COVER) {
+            return Err(LoadError::NotSupported);
+        }
+        {
+            let mut state = self.cache.lock().unwrap();
+            let next_seq = state.seq + 1;
+            match state.entries.get_mut(uri) {
+                Some(DecodedEntry::Ready { image, seq, .. }) => {
+                    *seq = next_seq;
+                    let image = image.clone();
+                    state.seq = next_seq;
+                    return Ok(ImagePoll::Ready { image });
+                }
+                Some(DecodedEntry::Pending(_)) => return Ok(ImagePoll::Pending { size: None }),
+                Some(DecodedEntry::Failed(e, at)) if at.elapsed() < RETRY_AFTER => {
+                    return Err(LoadError::Loading(e.clone()));
+                }
+                Some(DecodedEntry::Failed(..)) | None => {}
+            }
+        }
+        let bytes = match ctx.try_load_bytes(uri)? {
+            BytesPoll::Ready { bytes, .. } => bytes,
+            BytesPoll::Pending { size } => return Ok(ImagePoll::Pending { size }),
+        };
+        let token = {
+            let mut state = self.cache.lock().unwrap();
+            let next_seq = state.seq + 1;
+            match state.entries.get_mut(uri) {
+                Some(DecodedEntry::Ready { image, seq, .. }) => {
+                    *seq = next_seq;
+                    let image = image.clone();
+                    state.seq = next_seq;
+                    return Ok(ImagePoll::Ready { image });
+                }
+                Some(DecodedEntry::Pending(_)) => return Ok(ImagePoll::Pending { size: None }),
+                Some(DecodedEntry::Failed(..)) | None => {
+                    state.next_token += 1;
+                    let token = state.next_token;
+                    state.entries.insert(uri.to_owned(), DecodedEntry::Pending(token));
+                    token
+                }
+            }
+        };
+
+        let (cache, uri, wake, turns) =
+            (self.cache.clone(), uri.to_owned(), self.wake.clone(), self.turns.clone());
+        (self.spawn)(Box::pin(async move {
+            let _turn = turns.acquire().await;
+            let res = tokio::task::spawn_blocking(move || decode_image(&bytes))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+            if store_decoded(&cache, &uri, token, res) {
+                wake();
+            }
+        }));
+        Ok(ImagePoll::Pending { size: None })
+    }
+
+    fn forget(&self, uri: &str) {
+        let uri = normalize_uri(uri);
+        let mut state = self.cache.lock().unwrap();
+        if let Some(DecodedEntry::Ready { bytes, .. }) = state.entries.remove(uri) {
+            state.total_bytes -= bytes;
+        }
+    }
+
+    fn forget_all(&self) {
+        let mut state = self.cache.lock().unwrap();
+        state.entries.clear();
+        state.total_bytes = 0;
+    }
+
+    fn byte_size(&self) -> usize {
+        self.cache.lock().unwrap().total_bytes
+    }
+
+    fn has_pending(&self) -> bool {
+        self.cache.lock().unwrap().entries.values().any(|e| matches!(e, DecodedEntry::Pending(_)))
     }
 }
 
@@ -550,5 +771,188 @@ mod downscale_tests {
         assert_eq!(state.cache.len(), 1);
         assert!(state.cache.keys().all(|key| key.uri == "song-cover://two"));
         assert_eq!(state.total_bytes, 4);
+    }
+}
+
+#[cfg(test)]
+mod async_tests {
+    use super::{AsyncImages, DECODED_BUDGET, DecodeState, DecodedEntry, store_decoded};
+    use egui::load::{Bytes, BytesLoadResult, BytesLoader, BytesPoll, ImageLoader, ImagePoll, LoadError, SizeHint};
+    use egui::{Color32, ColorImage};
+    use std::io::Cursor;
+    use std::sync::{Arc, Mutex};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    struct StaticBytes(Arc<[u8]>);
+
+    impl BytesLoader for StaticBytes {
+        fn id(&self) -> &str { "images::async_tests::StaticBytes" }
+        fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
+            if uri.starts_with("https://") {
+                Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(self.0.clone()), mime: None })
+            } else {
+                Err(LoadError::NotSupported)
+            }
+        }
+        fn forget(&self, _uri: &str) {}
+        fn forget_all(&self) {}
+        fn byte_size(&self) -> usize { 0 }
+    }
+
+    fn png_bytes(w: u32, h: u32) -> Arc<[u8]> {
+        let img = image::RgbaImage::from_pixel(w, h, image::Rgba([255, 0, 0, 255]));
+        let mut buf = Vec::new();
+        img.write_to(&mut Cursor::new(&mut buf), image::ImageFormat::Png).unwrap();
+        Arc::from(buf)
+    }
+
+    fn test_loader() -> (tokio::runtime::Runtime, Arc<AtomicUsize>, AsyncImages) {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let handle = rt.handle().clone();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_flag = wakes.clone();
+        let loader = AsyncImages::with_hooks(
+            Arc::new(move |fut| { handle.spawn(fut); }),
+            Arc::new(move || { wakes_flag.fetch_add(1, Ordering::SeqCst); }),
+        );
+        (rt, wakes, loader)
+    }
+
+    fn wait_wakes(wakes: &AtomicUsize, target: usize) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while wakes.load(Ordering::SeqCst) < target {
+            assert!(Instant::now() < deadline, "timed out waiting for background decode");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn decodes_valid_image_off_thread_and_forget_frees_bytes() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let handle = rt.handle().clone();
+        let gate = Arc::new(tokio::sync::Notify::new());
+        let gate_spawn = gate.clone();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_flag = wakes.clone();
+        let loader = AsyncImages::with_hooks(
+            Arc::new(move |fut| {
+                let gate = gate_spawn.clone();
+                handle.spawn(async move {
+                    gate.notified().await;
+                    fut.await;
+                });
+            }),
+            Arc::new(move || { wakes_flag.fetch_add(1, Ordering::SeqCst); }),
+        );
+        let ctx = egui::Context::default();
+        ctx.add_bytes_loader(Arc::new(StaticBytes(png_bytes(4, 3))));
+        let uri = "https://example.com/cover.png";
+
+        assert!(matches!(loader.load(&ctx, uri, SizeHint::default()), Ok(ImagePoll::Pending { .. })));
+        assert!(loader.has_pending());
+        gate.notify_one();
+        wait_wakes(&wakes, 1);
+        assert!(!loader.has_pending());
+
+        match loader.load(&ctx, uri, SizeHint::default()) {
+            Ok(ImagePoll::Ready { image }) => assert_eq!(image.size, [4, 3]),
+            Ok(ImagePoll::Pending { .. }) => panic!("expected ready image, got pending"),
+            Err(err) => panic!("expected ready image, got error: {err:?}"),
+        }
+        assert_eq!(loader.byte_size(), 4 * 3 * std::mem::size_of::<Color32>());
+
+        loader.forget(uri);
+        assert_eq!(loader.byte_size(), 0);
+        assert!(matches!(loader.load(&ctx, "bytes://theme-cover/default.jpg", SizeHint::default()), Err(LoadError::NotSupported)));
+    }
+
+    #[test]
+    fn corrupt_bytes_return_loading_error_without_panicking() {
+        let (_rt, wakes, loader) = test_loader();
+        let ctx = egui::Context::default();
+        ctx.add_bytes_loader(Arc::new(StaticBytes(Arc::from(b"not an image".as_slice()))));
+        let uri = "https://example.com/broken.jpg";
+
+        assert!(matches!(loader.load(&ctx, uri, SizeHint::default()), Ok(ImagePoll::Pending { .. })));
+        wait_wakes(&wakes, 1);
+        assert!(matches!(loader.load(&ctx, uri, SizeHint::default()), Err(LoadError::Loading(_))));
+        assert_eq!(loader.byte_size(), 0);
+    }
+
+    #[test]
+    fn decoded_budget_evicts_oldest_entries() {
+        let state = Mutex::new(DecodeState::default());
+        // Each 2048x2048 RGBA image is 16 MiB; inserting 3 exceeds the 32 MiB budget.
+        let big = Arc::new(ColorImage::filled([2048, 2048], Color32::WHITE));
+        for (i, uri) in ["https://example.com/1", "https://example.com/2", "https://example.com/3"].into_iter().enumerate() {
+            let token = (i + 1) as u64;
+            state.lock().unwrap().entries.insert(uri.into(), DecodedEntry::Pending(token));
+            assert!(store_decoded(&state, uri, token, Ok(big.clone())));
+        }
+        let guard = state.lock().unwrap();
+        assert!(guard.total_bytes <= DECODED_BUDGET);
+        assert!(!guard.entries.contains_key("https://example.com/1"));
+        assert!(guard.entries.contains_key("https://example.com/2"));
+        assert!(guard.entries.contains_key("https://example.com/3"));
+    }
+
+    #[test]
+    fn stale_completion_after_forget_and_reload_is_ignored() {
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().unwrap();
+        let handle = rt.handle().clone();
+        let gates = Arc::new(Mutex::new(Vec::<Arc<tokio::sync::Notify>>::new()));
+        let gates_spawn = gates.clone();
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wakes_flag = wakes.clone();
+        let loader = AsyncImages::with_hooks(
+            Arc::new(move |fut| {
+                let gate = Arc::new(tokio::sync::Notify::new());
+                gates_spawn.lock().unwrap().push(gate.clone());
+                handle.spawn(async move {
+                    gate.notified().await;
+                    fut.await;
+                });
+            }),
+            Arc::new(move || { wakes_flag.fetch_add(1, Ordering::SeqCst); }),
+        );
+        let bytes = Arc::new(Mutex::new(png_bytes(2, 2)));
+        struct SwapBytes(Arc<Mutex<Arc<[u8]>>>);
+        impl BytesLoader for SwapBytes {
+            fn id(&self) -> &str { "images::async_tests::SwapBytes" }
+            fn load(&self, _ctx: &egui::Context, uri: &str) -> BytesLoadResult {
+                if uri.starts_with("https://") {
+                    Ok(BytesPoll::Ready { size: None, bytes: Bytes::Shared(self.0.lock().unwrap().clone()), mime: None })
+                } else {
+                    Err(LoadError::NotSupported)
+                }
+            }
+            fn forget(&self, _uri: &str) {}
+            fn forget_all(&self) {}
+            fn byte_size(&self) -> usize { 0 }
+        }
+        let ctx = egui::Context::default();
+        ctx.add_bytes_loader(Arc::new(SwapBytes(bytes.clone())));
+        let uri = "https://example.com/race.png";
+
+        assert!(matches!(loader.load(&ctx, uri, SizeHint::default()), Ok(ImagePoll::Pending { .. })));
+        loader.forget(uri);
+        *bytes.lock().unwrap() = png_bytes(5, 6);
+        assert!(matches!(loader.load(&ctx, uri, SizeHint::default()), Ok(ImagePoll::Pending { .. })));
+        assert_eq!(gates.lock().unwrap().len(), 2);
+
+        // Release the first (stale) decode first; it must not overwrite the second request.
+        gates.lock().unwrap()[0].notify_one();
+        rt.block_on(async { tokio::time::sleep(Duration::from_millis(50)).await });
+        assert_eq!(wakes.load(Ordering::SeqCst), 0);
+        assert!(matches!(loader.load(&ctx, uri, SizeHint::default()), Ok(ImagePoll::Pending { .. })));
+
+        gates.lock().unwrap()[1].notify_one();
+        wait_wakes(&wakes, 1);
+        match loader.load(&ctx, uri, SizeHint::default()) {
+            Ok(ImagePoll::Ready { image }) => assert_eq!(image.size, [5, 6]),
+            Ok(ImagePoll::Pending { .. }) => panic!("expected ready image, got pending"),
+            Err(err) => panic!("expected ready image, got error: {err:?}"),
+        }
     }
 }

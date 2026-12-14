@@ -504,8 +504,10 @@ impl App {
                     self.remove_from_library_soon(target);
                 } else if self.removing_from_library(&target) {
                     self.undo();
+                } else if self.save_again_after_removal(&target) {
+                    // Its removal is on its way: shown saved now, and saved once that's answered.
                 } else {
-                    // Saved again while its removal is on its way: it shows as saved once more.
+                    // Not shown as being removed any more (a removal this app no longer keeps).
                     if let Target::Song(t) = &target {
                         super::saved::set_removing_song(&t.id, false);
                     }

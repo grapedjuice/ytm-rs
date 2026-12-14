@@ -804,7 +804,11 @@ impl App {
                     super::saved::set_removing_song(&t.id, false);
                 }
                 match result {
-                    Ok(id) => self.on_playlist_changed(id, PlaylistChange::RemovedFromLibrary, true),
+                    Ok(id) => match self.library_removal_done(&target) {
+                        // Saved again meanwhile: its answer reloads the library.
+                        Some(save) => self.backend.request(save),
+                        None => self.on_playlist_changed(id, PlaylistChange::RemovedFromLibrary, true),
+                    },
                     Err(error) => self.library_removal_failed(&target, error),
                 }
             }
@@ -1269,6 +1273,7 @@ impl App {
         self.related.sync_account(self.backend.api().epoch());
         self.logged_in = v;
         super::saved::reset(v);
+        self.library_removals = Default::default();
         self.switch_offline_playlists();
         self.channels = None;
         self.channels_asked = None;

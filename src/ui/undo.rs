@@ -6,10 +6,10 @@
 
 use std::collections::HashMap;
 
-use crate::backend::{Req, UnlikeVersions};
+use crate::backend::{Library, Req, UnlikeVersions};
 use crate::model::{Card, Target, Track};
 
-use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC, Taken, Unliked};
+use super::lists::{self, LIBRARY_SONGS, LIKED_MUSIC, Lists, Taken, Unliked};
 use super::{App, LibTab, Page, queue, saved};
 
 pub enum Undo {
@@ -65,6 +65,136 @@ fn same_library_item(a: &Target, b: &Target) -> bool {
     }
 }
 
+/// What a removal from the library took out here, kept to put back.
+#[derive(Default)]
+pub struct LibraryTaken {
+    album_id: Option<String>,
+    card: Option<(usize, Box<Card>)>,
+    rows: Vec<Taken>,
+}
+
+/// A removal from the library sent to YouTube Music, not answered yet.
+struct InFlight {
+    target: Target,
+    album_id: Option<String>,
+    /// What it took out here; taken back out when it's saved again meanwhile.
+    taken: LibraryTaken,
+    /// Saved again meanwhile, by this target: saved once the removal is answered, as sent
+    /// now it could land first, and the song's toggle still says it's saved.
+    resave: Option<Target>,
+}
+
+/// What to do once YouTube Music answered a removal from the library.
+#[derive(Debug, PartialEq)]
+pub enum Answered {
+    /// Not one sent from here (signed out since, say).
+    Unknown,
+    /// It stands, or failed with what it took out already back.
+    Done,
+    /// Save it again, by this target: it was saved again while the removal was on its way.
+    Save(Target),
+    /// It failed: put back what it took out.
+    PutBack(LibraryTaken),
+}
+
+impl std::fmt::Debug for LibraryTaken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("LibraryTaken").field("album_id", &self.album_id).field("card", &self.card.is_some()).field("rows", &self.rows.len()).finish()
+    }
+}
+
+impl PartialEq for LibraryTaken {
+    fn eq(&self, other: &Self) -> bool {
+        self.album_id == other.album_id && self.card == other.card && items(&self.rows) == items(&other.rows)
+    }
+}
+
+/// Removals from the library sent to YouTube Music and not answered yet. Which one a
+/// target is goes by `same`: given the removal's target and album, whether it's that one.
+#[derive(Default)]
+pub struct LibraryRemovals(Vec<InFlight>);
+
+impl LibraryRemovals {
+    pub fn sent(&mut self, target: Target, taken: LibraryTaken) {
+        self.0.push(InFlight { album_id: taken.album_id.clone(), target, taken, resave: None });
+    }
+
+    fn find(&mut self, same: impl Fn(&Target, Option<&str>) -> bool) -> Option<&mut InFlight> {
+        self.0.iter_mut().find(|r| same(&r.target, r.album_id.as_deref()))
+    }
+
+    /// Saved again (as `target`) while its removal is on its way: the removal's target and
+    /// what it took out, to put back here now, and it's saved once the removal is answered.
+    /// `None`: none on its way.
+    pub fn save_again(&mut self, target: &Target, same: impl Fn(&Target, Option<&str>) -> bool) -> Option<(Target, LibraryTaken)> {
+        let r = self.find(same)?;
+        r.resave = Some(target.clone());
+        Some((r.target.clone(), std::mem::take(&mut r.taken)))
+    }
+
+    /// Removed again before the first removal was answered: it's no longer saved after.
+    pub fn remove_again(&mut self, same: impl Fn(&Target, Option<&str>) -> bool) {
+        if let Some(r) = self.find(same) {
+            r.resave = None;
+        }
+    }
+
+    /// YouTube Music answered the removal of `target`: `ok`, it took it.
+    pub fn answered(&mut self, target: &Target, ok: bool) -> Answered {
+        let Some(i) = self.0.iter().position(|r| same_library_item(&r.target, target)) else {
+            return Answered::Unknown;
+        };
+        let r = self.0.remove(i);
+        match (ok, r.resave) {
+            (true, Some(save)) => Answered::Save(save),
+            (true, None) | (false, Some(_)) => Answered::Done,
+            (false, None) => Answered::PutBack(r.taken),
+        }
+    }
+}
+
+/// What putting back a removal from the library leaves to do: Library › Songs got rows
+/// back (`songs`), or it or the library must load again to show it.
+#[derive(Debug, Default, PartialEq)]
+struct PutBack {
+    songs: bool,
+    reload_songs: bool,
+    reload_library: bool,
+}
+
+/// Put back here what removing `target` from the library took out: its rows in Library ›
+/// Songs, or its card in the library (or the sidebar's), and the album shown saved again.
+fn put_back_library(lists: &mut Lists, library: Option<&mut Library>, sidebar: Option<&mut Vec<Card>>, target: &Target, taken: LibraryTaken) -> PutBack {
+    let mut done = PutBack::default();
+    let LibraryTaken { album_id, card, rows } = taken;
+    match target {
+        Target::Song(t) => {
+            saved::set_removing_song(&t.id, false);
+            if !rows.is_empty() {
+                lists.put_back(LIBRARY_SONGS, rows);
+                done.songs = true;
+            } else if lists.known(LIBRARY_SONGS) {
+                // Loaded since and left out of it: it comes back with a reload.
+                done.reload_songs = true;
+            }
+        }
+        Target::Album(_) | Target::Playlist(_) => {
+            let cards = if let Some(aid) = &album_id {
+                saved::set_album(aid, true);
+                library.map(|l| &mut l.albums)
+            } else {
+                library.map(|l| &mut l.playlists).or(sidebar)
+            };
+            match (cards, card) {
+                (Some(cards), Some((i, card))) => cards.insert(i.min(cards.len()), *card),
+                _ => done.reload_library = true,
+            }
+        }
+        Target::Artist(_) => {}
+    }
+    done
+}
+
 /// Rows taken out, as YouTube Music is told of them.
 pub(super) fn items(rows: &[Taken]) -> Vec<(String, String)> {
     rows.iter().map(|t| (t.track.id.clone(), t.set_id.clone().unwrap_or_default())).collect()
@@ -86,7 +216,13 @@ impl App {
         if let Undo::Delete { id, .. } = &undo {
             self.made_playlists.retain(|(c, _)| !matches!(&c.target, Target::Playlist(p) if p == id));
         }
-        // A song removed from the library stays shown as removed until YouTube Music answers.
+        // A song removed from the library stays shown as removed until YouTube Music answers,
+        // and what it took out is kept to put back if it refuses.
+        if let Undo::RemoveFromLibrary { target, album_id, card, rows } = undo {
+            let req = Req::SaveToLibrary { target: (*target).clone(), save: false };
+            self.library_removals.sent(*target, LibraryTaken { album_id, card, rows });
+            return Some(req);
+        }
         undo.into_req()
     }
 
@@ -203,6 +339,9 @@ impl App {
         if self.removing_from_library(&target) {
             return;
         }
+        // Saved again while its first removal is on its way, and now removed again.
+        let same = self.same_removal(&target);
+        self.library_removals.remove_again(same);
         let song_id = match &target {
             Target::Song(track) => Some(track.id.clone()),
             _ => None,
@@ -259,21 +398,60 @@ impl App {
     }
 
     /// YouTube Music didn't take a removal from the library, though it's gone from here
-    /// already: what it lists comes back with a reload.
+    /// already: what it took out comes back here at once, offline too, and the library
+    /// loads again to be sure.
     pub(super) fn library_removal_failed(&mut self, target: &Target, error: String) {
-        match target {
-            Target::Song(t) => {
-                saved::set_removing_song(&t.id, false);
-                if self.lists.known(LIBRARY_SONGS) {
-                    self.load_list(LIBRARY_SONGS, false, true);
+        match self.library_removals.answered(target, false) {
+            Answered::PutBack(taken) => self.put_back_library(target, taken),
+            // Saved again meanwhile: put back then.
+            Answered::Done | Answered::Save(_) => {}
+            // Not kept (signed out since): it comes back with a reload.
+            Answered::Unknown => match target {
+                Target::Song(t) => {
+                    saved::set_removing_song(&t.id, false);
+                    if self.lists.known(LIBRARY_SONGS) {
+                        self.load_list(LIBRARY_SONGS, false, true);
+                    }
                 }
-            }
-            Target::Album(id) => saved::set_album(id, true),
-            Target::Playlist(_) | Target::Artist(_) => {}
+                Target::Album(id) => saved::set_album(id, true),
+                Target::Playlist(_) | Target::Artist(_) => {}
+            },
         }
         // Its card, and which albums are saved.
         self.request_library();
         self.toast(error);
+    }
+
+    /// YouTube Music took a removal from the library: the save to send now, if it was
+    /// saved again meanwhile.
+    pub(super) fn library_removal_done(&mut self, target: &Target) -> Option<Req> {
+        match self.library_removals.answered(target, true) {
+            Answered::Save(target) => Some(Req::SaveToLibrary { target, save: true }),
+            _ => None,
+        }
+    }
+
+    /// Saved again: `true` when its removal is on its way, and then it's put back here
+    /// now and saved once YouTube Music answered the removal.
+    pub(super) fn save_again_after_removal(&mut self, target: &Target) -> bool {
+        let same = self.same_removal(target);
+        let Some((removed, taken)) = self.library_removals.save_again(target, same) else { return false };
+        self.put_back_library(&removed, taken);
+        true
+    }
+
+    /// Put back here what removing `target` from the library took out.
+    fn put_back_library(&mut self, target: &Target, taken: LibraryTaken) {
+        let done = put_back_library(&mut self.lists, self.library.as_mut(), self.sidebar_cache.as_mut(), target, taken);
+        if done.songs {
+            self.after_put_back(LIBRARY_SONGS);
+        }
+        if done.reload_songs {
+            self.load_list(LIBRARY_SONGS, false, true);
+        }
+        if done.reload_library {
+            self.request_library();
+        }
     }
 
     fn take_album_card(&mut self, id: &str) -> Option<(usize, Box<Card>)> {
@@ -294,13 +472,24 @@ impl App {
         let Some(Undo::RemoveFromLibrary { target: pending, album_id, .. }) = &self.undo else {
             return false;
         };
-        if same_library_item(pending, target) {
-            return true;
-        }
-        match (target, album_id.as_deref()) {
-            (Target::Album(id), Some(aid)) => id == aid,
-            (Target::Playlist(save_id), Some(aid)) => self.album_id_for_save(save_id).as_deref() == Some(aid),
-            _ => false,
+        self.same_removal(target)(pending, album_id.as_deref())
+    }
+
+    /// Whether a removal from the library (of its target, and album) is of `target`: an
+    /// album page saves its album by the album's own playlist.
+    fn same_removal(&self, target: &Target) -> impl Fn(&Target, Option<&str>) -> bool + use<> {
+        let target = target.clone();
+        let save_album = match &target {
+            Target::Playlist(save_id) => self.album_id_for_save(save_id),
+            _ => None,
+        };
+        move |pending, album_id| {
+            same_library_item(pending, &target)
+                || match (&target, album_id) {
+                    (Target::Album(id), Some(aid)) => id == aid,
+                    (Target::Playlist(_), Some(aid)) => save_album.as_deref() == Some(aid),
+                    _ => false,
+                }
         }
     }
 
@@ -412,33 +601,10 @@ impl App {
             }
             Undo::RemoveFromLibrary { target, album_id, card, rows } => {
                 self.toast = None;
-                match *target {
-                    Target::Song(t) => {
-                        saved::set_removing_song(&t.id, false);
-                        if !rows.is_empty() {
-                            self.lists.put_back(LIBRARY_SONGS, rows);
-                            self.after_put_back(LIBRARY_SONGS);
-                        } else if self.lists.known(LIBRARY_SONGS) {
-                            // Loaded since and left out of it: it comes back with a reload.
-                            self.load_list(LIBRARY_SONGS, false, true);
-                        }
-                    }
-                    Target::Album(_) | Target::Playlist(_) => {
-                        if let Some(aid) = album_id {
-                            saved::set_album(&aid, true);
-                            match (self.library.as_mut().map(|l| &mut l.albums), card) {
-                                (Some(albums), Some((i, card))) => albums.insert(i.min(albums.len()), *card),
-                                _ => self.request_library(),
-                            }
-                        } else {
-                            match (self.playlist_cards(), card) {
-                                (Some(cards), Some((i, card))) => cards.insert(i.min(cards.len()), *card),
-                                _ => self.request_library(),
-                            }
-                        }
-                    }
-                    Target::Artist(_) => {}
-                }
+                // Removed again while an earlier removal is on its way: saved after that one.
+                let same = self.same_removal(&target);
+                self.library_removals.save_again(&target, same);
+                self.put_back_library(&target, LibraryTaken { album_id, card, rows });
             }
         }
     }
@@ -492,5 +658,73 @@ mod tests {
         let target = Target::Playlist("PL123".to_owned());
         let undo = Undo::RemoveFromLibrary { target: Box::new(target.clone()), album_id: None, card: None, rows: Vec::new() };
         assert!(matches!(undo.into_req(), Some(Req::SaveToLibrary { target: t, save: false }) if t == target));
+    }
+
+    fn song(id: &str) -> Target {
+        Target::Song(Track { id: id.into(), title: id.into(), ..Default::default() })
+    }
+
+    fn card(id: &str) -> Card {
+        Card { title: id.into(), subtitle: String::new(), thumbs: vec![], target: Target::Playlist(id.into()), round: false, links: vec![], album: None }
+    }
+
+    #[test]
+    fn saved_again_while_its_removal_is_on_its_way_it_is_saved_once_the_removal_is_answered() {
+        let removed = song("resave01");
+        let same = |t: &Target| {
+            let t = t.clone();
+            move |pending: &Target, _: Option<&str>| same_library_item(pending, &t)
+        };
+        let mut removals = LibraryRemovals::default();
+        removals.sent(removed.clone(), LibraryTaken::default());
+        // Saved again from another page, which carries more of the song.
+        let again = Target::Song(Track { id: "resave01".into(), title: "Song (Remastered)".into(), ..Default::default() });
+        assert!(removals.save_again(&again, same(&again)).is_some(), "its removal is on its way");
+        assert!(removals.save_again(&song("other"), same(&song("other"))).is_none());
+        // Not sent now: only once the removal is answered, so it can't land first.
+        assert_eq!(removals.answered(&removed, true), Answered::Save(again.clone()));
+        assert_eq!(removals.answered(&removed, true), Answered::Unknown, "answered once");
+
+        // The removal failed: it's still saved, and was put back when saved again.
+        removals.sent(removed.clone(), LibraryTaken::default());
+        removals.save_again(&again, same(&again));
+        assert_eq!(removals.answered(&removed, false), Answered::Done);
+
+        // Removed again before the first removal was answered: no save after it.
+        removals.sent(removed.clone(), LibraryTaken::default());
+        removals.save_again(&again, same(&again));
+        removals.remove_again(same(&removed));
+        assert_eq!(removals.answered(&removed, true), Answered::Done);
+    }
+
+    #[test]
+    fn a_failed_library_removal_puts_back_what_it_took_out_without_a_reload() {
+        use super::super::lists::tests::{ids, library_songs};
+        // A song: its row in Library › Songs, where it was.
+        let mut lists = library_songs(&["a", "libundo01", "b"]);
+        let removed = song("libundo01");
+        let rows = lists::take_song(lists.collection_mut(LIBRARY_SONGS).unwrap(), "libundo01");
+        saved::set_removing_song("libundo01", true);
+        let mut removals = LibraryRemovals::default();
+        removals.sent(removed.clone(), LibraryTaken { album_id: None, card: None, rows });
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "b"]);
+        let Answered::PutBack(taken) = removals.answered(&removed, false) else { panic!("its rows are kept") };
+        let done = put_back_library(&mut lists, None, None, &removed, taken);
+        assert_eq!(done, PutBack { songs: true, ..PutBack::default() }, "no reload");
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "libundo01", "b"]);
+        assert!(!saved::removing_song("libundo01"));
+
+        // A playlist: its card in the sidebar, where it was.
+        let playlist = Target::Playlist("PLundo".into());
+        let mut sidebar = vec![card("PL0"), card("PL2")];
+        removals.sent(playlist.clone(), LibraryTaken { album_id: None, card: Some((1, Box::new(card("PLundo")))), rows: vec![] });
+        let Answered::PutBack(taken) = removals.answered(&playlist, false) else { panic!("its card is kept") };
+        let done = put_back_library(&mut lists, None, Some(&mut sidebar), &playlist, taken);
+        assert_eq!(done, PutBack::default(), "no reload");
+        assert_eq!(sidebar.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["PL0", "PLundo", "PL2"]);
+
+        // It went through: nothing to put back.
+        removals.sent(playlist.clone(), LibraryTaken::default());
+        assert_eq!(removals.answered(&playlist, true), Answered::Done);
     }
 }

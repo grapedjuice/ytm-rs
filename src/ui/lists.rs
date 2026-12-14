@@ -794,7 +794,7 @@ impl SortWait {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::HashSet;
     use std::time::{Duration, Instant};
 
@@ -828,12 +828,12 @@ mod tests {
         lists.load(id, false, false).unwrap().load
     }
 
-    fn ids(lists: &Lists, id: &str) -> Vec<String> {
+    pub(crate) fn ids(lists: &Lists, id: &str) -> Vec<String> {
         lists.get(id).unwrap().c.tracks.iter().map(|t| t.id.clone()).collect()
     }
 
     /// Library › Songs as kept, with what YouTube Music lists in it: songs, no entry ids.
-    fn library_songs(songs: &[&str]) -> Lists {
+    pub(crate) fn library_songs(songs: &[&str]) -> Lists {
         let mut c = collection(LIBRARY_SONGS, songs);
         c.set_ids = vec![None; songs.len()];
         let mut lists = Lists::default();

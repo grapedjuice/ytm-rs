@@ -50,6 +50,20 @@ pub fn taken(c: &Collection, rows: &[usize]) -> Vec<Taken> {
         .collect()
 }
 
+/// Every row of song `video_id` taken out of `c` (and out of its count), to put back with
+/// an Undo.
+pub fn take_song(c: &mut Collection, video_id: &str) -> Vec<Taken> {
+    let rows = rows_of(&c.tracks, |id| id == video_id);
+    let gone = taken(c, &rows);
+    c.remove_rows(&rows);
+    gone
+}
+
+/// The rows (sorted) of the songs `gone` picks by video id.
+pub fn rows_of(tracks: &[Track], gone: impl Fn(&str) -> bool) -> Vec<usize> {
+    tracks.iter().enumerate().filter_map(|(i, t)| gone(&t.id).then_some(i)).collect()
+}
+
 /// Likes taken away here, to put back with an Undo: their rows in Liked Music, and
 /// their edits from before.
 pub struct Unliked {
@@ -780,11 +794,11 @@ impl SortWait {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::collections::HashSet;
     use std::time::{Duration, Instant};
 
-    use super::{Arrival, Collection, Done, LIKED_MUSIC, Lists, PlaylistSort, RecentEdits, SORT_TRIES, SortWait, Start, Taken, Track, taken};
+    use super::{Arrival, Collection, Done, LIBRARY_SONGS, LIKED_MUSIC, Lists, PlaylistSort, RecentEdits, SORT_TRIES, SortWait, Start, Taken, Track, rows_of, take_song, taken};
 
     fn track(id: &str) -> Track {
         Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
@@ -814,8 +828,73 @@ mod tests {
         lists.load(id, false, false).unwrap().load
     }
 
-    fn ids(lists: &Lists, id: &str) -> Vec<String> {
+    pub(crate) fn ids(lists: &Lists, id: &str) -> Vec<String> {
         lists.get(id).unwrap().c.tracks.iter().map(|t| t.id.clone()).collect()
+    }
+
+    /// Library › Songs as kept, with what YouTube Music lists in it: songs, no entry ids.
+    pub(crate) fn library_songs(songs: &[&str]) -> Lists {
+        let mut c = collection(LIBRARY_SONGS, songs);
+        c.set_ids = vec![None; songs.len()];
+        let mut lists = Lists::default();
+        let load = start(&mut lists, LIBRARY_SONGS);
+        lists.arrived(load, c, false, &[]);
+        lists
+    }
+
+    /// A load of Library › Songs coming in, with the songs being removed left out as the
+    /// app leaves them out (`App::hide_removing_songs`).
+    fn library_reload(lists: &mut Lists, songs: &[&str]) {
+        let mut c = collection(LIBRARY_SONGS, songs);
+        c.set_ids = vec![None; songs.len()];
+        let load = start(lists, LIBRARY_SONGS);
+        lists.arrived(load, c, false, &[]);
+        let c = lists.collection_mut(LIBRARY_SONGS).unwrap();
+        let rows = rows_of(&c.tracks, crate::ui::saved::removing_song);
+        c.remove_rows(&rows);
+    }
+
+    #[test]
+    fn a_song_removed_from_the_library_leaves_at_once_and_its_undo_puts_it_back_once() {
+        let mut lists = library_songs(&["a", "libgone01", "b"]);
+        let gone = take_song(lists.collection_mut(LIBRARY_SONGS).unwrap(), "libgone01");
+        assert_eq!(gone.len(), 1);
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "b"]);
+        assert_eq!(lists.get(LIBRARY_SONGS).unwrap().c.count, Some(2));
+        // Undo: back where it was, once, and counted again.
+        lists.put_back(LIBRARY_SONGS, gone);
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "libgone01", "b"]);
+        assert_eq!(lists.get(LIBRARY_SONGS).unwrap().c.count, Some(3));
+        // A song not in the list takes nothing out.
+        assert!(take_song(lists.collection_mut(LIBRARY_SONGS).unwrap(), "elsewhere").is_empty());
+        assert_eq!(ids(&lists, LIBRARY_SONGS).len(), 3);
+    }
+
+    #[test]
+    fn a_library_reload_leaves_out_a_song_being_removed_until_its_removal_is_answered() {
+        let mut lists = library_songs(&["a", "libreload01", "b"]);
+        let gone = take_song(lists.collection_mut(LIBRARY_SONGS).unwrap(), "libreload01");
+        crate::ui::saved::set_removing_song("libreload01", true);
+        // A load from before YouTube Music took it, while the Undo shows (or after).
+        library_reload(&mut lists, &["a", "libreload01", "b"]);
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "b"]);
+        // Undo: it's back once, where it was.
+        crate::ui::saved::set_removing_song("libreload01", false);
+        lists.put_back(LIBRARY_SONGS, gone);
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "libreload01", "b"]);
+    }
+
+    #[test]
+    fn a_failed_library_removal_brings_the_song_back_with_the_reload() {
+        let mut lists = library_songs(&["a", "libfail01"]);
+        take_song(lists.collection_mut(LIBRARY_SONGS).unwrap(), "libfail01");
+        crate::ui::saved::set_removing_song("libfail01", true);
+        assert_eq!(crate::ui::saved::song("libfail01"), Some(false));
+        // YouTube Music refused it: no longer being removed, and the reload lists it.
+        crate::ui::saved::set_removing_song("libfail01", false);
+        assert_eq!(crate::ui::saved::song("libfail01"), crate::ytm::in_library("libfail01"));
+        library_reload(&mut lists, &["a", "libfail01"]);
+        assert_eq!(ids(&lists, LIBRARY_SONGS), ["a", "libfail01"]);
     }
 
     /// Rows taken out of a kept playlist the way a removal does, kept to put back.

@@ -843,15 +843,19 @@ fn fetch_px(px: u32) -> u32 {
 /// window) keeps showing instead of blanking until the new size arrives, or for good
 /// if that download fails.
 fn steady_url(ctx: &egui::Context, base: &str, px: u32) -> String {
-    let want = sized(base, px);
-    let id = egui::Id::unique(("cover-shown", base));
+    steady_url_for(ctx, base, px, false)
+}
+
+fn steady_url_for(ctx: &egui::Context, base: &str, px: u32, wide: bool) -> String {
+    let want = crate::model::sized_for(base, px, wide);
+    let id = egui::Id::unique(("cover-shown", base, wide));
     let ready = matches!(egui::Image::new(want.as_str()).load_for_size(ctx, Vec2::splat(px as f32)), Ok(egui::load::TexturePoll::Ready { .. }));
     if ready {
         ctx.data_mut(|d| d.insert_temp(id, px));
         return want;
     }
     match ctx.data(|d| d.get_temp::<u32>(id)) {
-        Some(shown) if shown != px => sized(base, shown),
+        Some(shown) if shown != px => crate::model::sized_for(base, shown, wide),
         _ => want,
     }
 }
@@ -946,43 +950,58 @@ pub fn paint_preview_cover(ui: &Ui, rect: Rect, thumbs: &[Thumb], side: f32, rad
 /// [`paint_cover`], false when there's none to show: no thumbnail, or it couldn't be had.
 fn cover_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) -> bool {
     let px = (rect.width() * ui.ctx().pixels_per_point()) as u32;
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px)
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, false)
 }
 
 /// [`paint_cover`] fetching the image at `px` rather than the drawn size. A cover that
 /// animates in size must ask for one fixed size: every new size is a new download,
 /// blank until it arrives.
 pub fn paint_cover_px(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) {
-    cover_px_shown(ui, rect, thumbs, radius, zoom, px);
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, false);
 }
 
-fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32) -> bool {
+/// Whether a cover drawn `px` across needs YouTube's 720 thumbnail rather than `t`. A
+/// video's thumbnail is listed at most 480 tall, a square of 480 from it; a wide card
+/// shows its whole width, so there only the width counts (a 400×225 one does at 360).
+fn wants_bigger(px: u32, t: &Thumb, wide: bool) -> bool {
+    if wide { px > t.width } else { px > t.height }
+}
+
+/// Paint a 16:9 widescreen thumbnail into `rect` (cropping 4:3 letterboxing or square images).
+fn paint_cover_wide(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32) {
+    let px = (rect.width().max(rect.height()) * ui.ctx().pixels_per_point()) as u32;
+    cover_px_shown(ui, rect, thumbs, radius, zoom, px, true);
+}
+
+fn cover_px_shown(ui: &Ui, rect: Rect, thumbs: &[Thumb], radius: f32, zoom: f32, px: u32, wide: bool) -> bool {
     if !ui.is_rect_visible(rect) {
         return true;
     }
     let px = fetch_px(px);
     ui.painter().rect_filled(rect, radius, theme::glass_panel(0.07));
     let Some(t) = pick_thumb(thumbs, px.min(544)) else {
-        icon_at(ui, rect.center(), icon::MUSIC, rect.width() * 0.3, theme::text_faint());
+        icon_at(ui, rect.center(), icon::MUSIC, rect.width().min(rect.height()) * 0.3, theme::text_faint());
         return false;
     };
-    let mut uv = t.square_uv();
-    if zoom > 1.0 {
-        // Zoom by cropping the UV rect: stays inside the rounded corners.
-        let c = uv.center();
-        let half = uv.size() / (2.0 * zoom);
-        uv = Rect::from_center_size(c, half * 2.0);
-    }
-    let url = steady_url(ui.ctx(), &t.url, px);
-    let shown = remote_shown(ui, &url, rect, radius, uv, Color32::WHITE);
-    // A video's thumbnail is listed at most 480 tall, a square of 480 from it: a bigger
-    // cover gets YouTube's 720 one once it's there.
-    if px > t.height
+    let zoom_uv = |mut uv: Rect| {
+        if zoom > 1.0 {
+            let c = uv.center();
+            uv = Rect::from_center_size(c, uv.size() / zoom);
+        }
+        uv
+    };
+    let url = steady_url_for(ui.ctx(), &t.url, px, wide);
+    let shown = remote_shown_with(ui, &url, rect, radius, Color32::WHITE, |size| {
+        // Use the loaded texture's actual dimensions for widescreen so Google hosts never stretch.
+        let uv = if wide { Thumb::wide_uv_for(size.x.round() as u32, size.y.round() as u32) } else { t.square_uv() };
+        zoom_uv(uv)
+    });
+    if wants_bigger(px, t, wide)
         && let Some(big) = crate::model::ytimg_max(&t.url)
     {
-        // Always 16:9, whatever shape the listed one was.
-        let wide = Thumb { url: String::new(), width: 1280, height: 720 }.square_uv();
-        paint_when_ready(ui, &big, rect, radius, if zoom > 1.0 { Rect::from_center_size(wide.center(), wide.size() / zoom) } else { wide });
+        let full = Thumb { url: String::new(), width: 1280, height: 720 };
+        let big_uv = zoom_uv(if wide { full.wide_uv() } else { full.square_uv() });
+        paint_when_ready(ui, &big, rect, radius, big_uv);
     }
     shown
 }
@@ -1066,7 +1085,13 @@ pub fn paint_disc(ui: &Ui, center: Pos2, r: f32, thumbs: &[Thumb], angle: f32, t
 /// Album/playlist/artist/song card with hover zoom, scrim and a play button. `pin`: see
 /// `card_menu_contents`.
 pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
-    let height = width + 58.0;
+    card_sized(ui, c, Vec2::splat(width), false, liked, pin, acts);
+}
+
+/// [`card`] with an explicit image size (`size.x × size.y`), using 16:9 framing when `wide`.
+pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pin: Option<Side>, acts: &mut Vec<Action>) {
+    let (width, img_h) = (size.x, size.y);
+    let height = img_h + 58.0;
     let (rect, resp) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     if !ui.is_rect_visible(rect) {
         return;
@@ -1079,8 +1104,8 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
     let cl = &look.card_look;
     // The whole picture lifting on hover, inside the space it's been given.
     let press = if resp.is_pointer_button_down_on() { look.controls.press_cards } else { 1.0 };
-    let img = Rect::from_center_size(rect.min + Vec2::splat(width / 2.0) - vec2(0.0, cl.lift_px * h), Vec2::splat(width * (1.0 + (cl.hover_scale - 1.0) * h) * press));
-    let radius = if c.round { width / 2.0 } else { theme::card_radius().min(width / 2.0) };
+    let img = Rect::from_center_size(rect.min + size / 2.0 - vec2(0.0, cl.lift_px * h), size * ((1.0 + (cl.hover_scale - 1.0) * h) * press));
+    let radius = if c.round { img_h / 2.0 } else { theme::card_radius().min(img_h / 2.0) };
     if let Some([y, blur, a]) = cl.shadow.filter(|_| cl.shadow_rest || h > 0.0) {
         soft_shadow(ui, img.translate(vec2(0.0, y)), radius, blur, if cl.shadow_rest { a } else { a * h });
     }
@@ -1090,7 +1115,12 @@ pub fn card(ui: &mut Ui, c: &Card, width: f32, liked: bool, pin: Option<Side>, a
     if look.card_stroke > 0.0 {
         ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, theme::glass(look.card_stroke)), egui::StrokeKind::Inside);
     }
-    paint_cover(ui, img, &c.thumbs, radius, 1.0 + cl.image_zoom * h * theme::hover_k());
+    let zoom = 1.0 + cl.image_zoom * h * theme::hover_k();
+    if wide {
+        paint_cover_wide(ui, img, &c.thumbs, radius, zoom);
+    } else {
+        paint_cover(ui, img, &c.thumbs, radius, zoom);
+    }
     if h > 0.0 && !c.round {
         ui.painter().rect_filled(img, radius, theme::shade(cl.image_dim * h));
     }
@@ -1567,7 +1597,7 @@ pub fn song_actions(ui: &mut Ui, t: &Track, album: Option<&str>, liked: bool, re
     }
     // Only a song whose own row, signed in, carried YouTube Music's Save to library toggle:
     // an upload's, an episode's and a signed-out one's don't.
-    if let Some(saved) = crate::ytm::in_library(&t.id)
+    if let Some(saved) = super::saved::song(&t.id)
         && menu_action(ui, Some(icon::LIBRARY), if saved { crate::tr!("ui-remove-library") } else { crate::tr!("ui-save-library") })
     {
         acts.push(Action::SaveToLibrary(Target::Song(t.clone()), !saved));
@@ -1936,6 +1966,111 @@ pub fn visible_rows_gap(ui: &mut Ui, n: usize, after: usize, gap: f32, mut row: 
         }
     }
     ui.add_space((n - last) as f32 * h + if last <= after { gap } else { 0.0 });
+}
+
+fn double_click_id() -> egui::Id {
+    egui::Id::unique("double-click-to-play")
+}
+
+/// Share Settings › Playback › Double-click to play songs with track rows.
+pub fn set_double_click_to_play(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(double_click_id(), on));
+}
+
+pub fn double_click_to_play(ui: &Ui) -> bool {
+    ui.data(|d| d.get_temp::<bool>(double_click_id())).unwrap_or(false)
+}
+
+/// Whether `resp` should play the track row. With Double-click to play on (unless `pick`
+/// is choosing a song for another action): a double click, or Enter or a screen reader's
+/// press on the row, as those have no second click. Otherwise any click.
+pub fn row_activated(ui: &Ui, resp: &Response, pick: bool) -> bool {
+    if !pick && double_click_to_play(ui) {
+        resp.double_clicked() || keyed(resp)
+    } else {
+        resp.clicked()
+    }
+}
+
+/// A click that came from the keyboard or a screen reader, not the mouse.
+fn keyed(resp: &Response) -> bool {
+    resp.clicked() && !resp.clicked_by(egui::PointerButton::Primary)
+}
+
+/// How a click picks a song row in a list that can pick songs.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RowPick {
+    /// The row joins the picks, or leaves them (Ctrl-click, or any click while picking).
+    Toggle,
+    /// The rows from the last one picked to this one (Shift-click).
+    Range,
+    /// The row alone, as in a file list: Double-click to play's single click.
+    Only,
+}
+
+/// What a click on a song row in a list that can pick songs does: a pick, play, or both
+/// (a double click picks the row, then plays it).
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct RowClick {
+    pub pick: Option<RowPick>,
+    pub play: bool,
+}
+
+/// A click on a song row, as `row_click_does` reads it.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Click {
+    /// Clicked in any way: the mouse, Enter, or a screen reader.
+    pub clicked: bool,
+    /// Clicked with the mouse's main button.
+    pub mouse: bool,
+    pub double: bool,
+    /// On the row's checkbox.
+    pub on_box: bool,
+    pub command: bool,
+    pub shift: bool,
+}
+
+/// What `resp`, a song row in a list that can pick songs, was clicked for. `selecting`:
+/// some are picked or the Select button is on, which is `mode`; `pick`: choosing a song for
+/// a transfer, where a click picks it for that.
+pub fn row_click(ui: &Ui, resp: &Response, pick: bool, selecting: bool, mode: bool) -> RowClick {
+    let mods = ui.input(|i| i.modifiers);
+    // Only the mouse clicks the checkbox: Enter or a screen reader's press plays the row
+    // wherever the pointer rests.
+    let on_box = selecting && resp.clicked_by(egui::PointerButton::Primary) && on_checkbox(ui, resp);
+    let click = Click { clicked: resp.clicked(), mouse: resp.clicked_by(egui::PointerButton::Primary), double: resp.double_clicked(), on_box, command: mods.command, shift: mods.shift };
+    row_click_does(click, !pick && double_click_to_play(ui), selecting, mode)
+}
+
+/// What `c` does on a song row: with Double-click to play (`double_to_play`) a mouse click
+/// picks the row alone and a double one plays it, as in a file list, and Ctrl and Shift
+/// still add to the picks. Without, a click plays unless songs are being picked.
+pub fn row_click_does(c: Click, double_to_play: bool, selecting: bool, mode: bool) -> RowClick {
+    let plain = !c.command && !c.shift;
+    // The checkbox takes the mouse's clicks only, and with Double-click to play not the
+    // second of a double click: the first one picked the row, which put the box there.
+    let on_box = c.on_box && c.mouse && !(double_to_play && c.double);
+    // Every click toggles a pick: in the Select button's mode, on the checkbox, or while
+    // picking without Double-click to play.
+    let toggles = selecting && (mode || on_box || !double_to_play);
+    if c.clicked && (toggles || !plain) {
+        return RowClick { pick: Some(if c.shift { RowPick::Range } else { RowPick::Toggle }), play: false };
+    }
+    if !plain {
+        RowClick::default()
+    } else if double_to_play {
+        RowClick { pick: c.mouse.then_some(RowPick::Only), play: c.double || (c.clicked && !c.mouse) }
+    } else {
+        RowClick { pick: None, play: c.clicked && !selecting }
+    }
+}
+
+/// Whether the pointer is on a picking song row's checkbox, which leads the row.
+fn on_checkbox(ui: &Ui, resp: &Response) -> bool {
+    let look = &crate::preset::active().app;
+    let in_queue = ui.data(|d| d.get_temp::<bool>(egui::Id::unique("in-queue"))).unwrap_or(false);
+    let pad = if in_queue { look.queue_look.pad.unwrap_or(look.row_look.pad) } else { look.row_look.pad };
+    ui.input(|i| i.pointer.interact_pos()).is_some_and(|p| p.x < resp.rect.left() + pad + 30.0)
 }
 
 /// Song row: cover (or index), title, artists, album, duration. Click plays.
@@ -2434,13 +2569,75 @@ fn shelf_page_starts(count: usize, visible: usize) -> Vec<usize> {
     starts
 }
 
-fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32 {
-    let next = if nudge > 0 {
-        starts.iter().copied().find(|&start| start as f32 * step > from + 0.5).unwrap_or(*starts.last().unwrap())
+fn shelf_offset_target(stops: &[f32], from: f32, nudge: i32) -> f32 {
+    if nudge > 0 {
+        stops.iter().copied().find(|&s| s > from + 0.5).unwrap_or(*stops.last().unwrap())
     } else {
-        starts.iter().copied().rev().find(|&start| (start as f32 * step) < from - 0.5).unwrap_or(starts[0])
-    };
-    next as f32 * step
+        stops.iter().copied().rev().find(|&s| s < from - 0.5).unwrap_or(stops[0])
+    }
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+fn shelf_page_target(starts: &[usize], step: f32, from: f32, nudge: i32) -> f32 {
+    let stops: Vec<f32> = starts.iter().map(|&s| s as f32 * step).collect();
+    shelf_offset_target(&stops, from, nudge)
+}
+
+struct MixedLayout {
+    xs: Vec<f32>,
+    stops: Vec<f32>,
+    page_widths: Vec<f32>,
+    content_width: f32,
+}
+
+/// Whole-card page stops and exact per-page viewport widths for a mixed-width shelf so no
+/// card is ever sliced on the left or right edge when resting at a page stop.
+fn mixed_page_layout(widths: &[f32], gap: f32, full: f32) -> MixedLayout {
+    if widths.is_empty() {
+        return MixedLayout { xs: Vec::new(), stops: vec![0.0], page_widths: vec![0.0], content_width: 0.0 };
+    }
+    let mut xs = Vec::with_capacity(widths.len());
+    let mut x = 0.0;
+    for &w in widths {
+        xs.push(x);
+        x += w + gap;
+    }
+    let natural_width = (x - gap).max(0.0);
+    // Start of the final page: walk back from the last card while whole cards fit in `full`.
+    let mut last_start = widths.len() - 1;
+    while last_start > 0 && natural_width - xs[last_start - 1] <= full + 0.5 {
+        last_start -= 1;
+    }
+    let mut stops = Vec::new();
+    let mut page_widths = Vec::new();
+    let mut i = 0;
+    loop {
+        if i >= last_start {
+            stops.push(xs[last_start]);
+            page_widths.push((natural_width - xs[last_start]).min(full));
+            break;
+        }
+        stops.push(xs[i]);
+        let mut j = i + 1;
+        while j < widths.len() && xs[j] + widths[j] <= xs[i] + full + 0.5 {
+            j += 1;
+        }
+        let end_x = xs[j - 1] + widths[j - 1];
+        page_widths.push((end_x - xs[i]).min(full));
+        i = j;
+    }
+    let content_width = natural_width.max(*stops.last().unwrap() + *page_widths.last().unwrap());
+    MixedLayout { xs, stops, page_widths, content_width }
+}
+
+fn page_width_for(stops: &[f32], page_widths: &[f32], offset: f32, fallback: f32) -> f32 {
+    // Latch to the nearest page's whole-card width instead of falling back to `full` on
+    // tiny scroll offsets, so trackpad/inertia jitter never flickers cut-off cards at the edge.
+    stops
+        .iter()
+        .zip(page_widths)
+        .min_by(|(a, _), (b, _)| (*a - offset).abs().total_cmp(&(*b - offset).abs()))
+        .map_or(fallback, |(_, &w)| w)
 }
 
 fn shelf_arrows_id(id: &str) -> egui::Id {
@@ -2472,7 +2669,72 @@ pub fn shelf_visible(full: f32, item_width: f32, gap: f32) -> usize {
 
 /// Horizontal scroller that animates between aligned pages of cards or song columns.
 pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: f32, gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let step = item_width + gap;
+    let full = ui.available_width();
+    let visible = shelf_visible(full, item_width, gap);
+    // Only whole cards or columns show: one cut off at the edge looks broken, not like a
+    // hint that there's more (the arrows say that).
+    let viewport = (visible as f32 * step - gap).min(full);
+    let starts = shelf_page_starts(count, visible);
+    let stops: Vec<f32> = starts.iter().map(|&s| s as f32 * step).collect();
+    let page_widths = vec![viewport; stops.len()];
+    let xs: Vec<f32> = (0..count).map(|i| i as f32 * step).collect();
+    let last_start = *starts.last().unwrap();
+    // Give the last page enough trailing room to land exactly on its first item.
+    let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
+    h_scroll_with(ui, id, nudge, full, content_width, &xs, &stops, &page_widths, count > visible, add)
+}
+
+/// Horizontal scroller supporting mixed card widths in a single shelf without cutting off cards.
+pub fn h_scroll_widths<R>(ui: &mut Ui, id: &str, nudge: i32, widths: &[f32], gap: f32, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    if widths.is_empty() {
+        return h_scroll(ui, id, nudge, 0, 1.0, gap, add);
+    }
+    if widths.iter().all(|&w| (w - widths[0]).abs() < 0.1) {
+        return h_scroll(ui, id, nudge, widths.len(), widths[0], gap, add);
+    }
+    let full = ui.available_width();
+    let layout = mixed_page_layout(widths, gap, full);
+    h_scroll_with(ui, id, nudge, full, layout.content_width, &layout.xs, &layout.stops, &layout.page_widths, layout.stops.len() > 1, add)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn h_scroll_with<R>(
+    ui: &mut Ui,
+    id: &str,
+    nudge: i32,
+    full: f32,
+    content_width: f32,
+    xs: &[f32],
+    stops: &[f32],
+    page_widths: &[f32],
+    has_more: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, bool) {
     let sid = egui::Id::unique(("hscroll", id));
+    let reveal = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id)));
+    let (inner, arrows, reached_end) = scroll_strip(ui, sid, reveal, nudge, full, content_width, xs, stops, page_widths, has_more, add);
+    let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
+    if was != arrows {
+        ui.ctx().request_repaint();
+    }
+    (inner, reached_end)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn scroll_strip<R>(
+    ui: &mut Ui,
+    sid: egui::Id,
+    reveal: Option<usize>,
+    nudge: i32,
+    full: f32,
+    content_width: f32,
+    xs: &[f32],
+    stops: &[f32],
+    page_widths: &[f32],
+    has_more: bool,
+    add: impl FnOnce(&mut Ui) -> R,
+) -> (R, (bool, bool), bool) {
     let anim_id = sid.with("anim");
     // ScrollArea hashes its id_salt once more. Read that same ID, or left clicks
     // always appear to start from zero.
@@ -2485,17 +2747,6 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
         d.remove::<f32>(target_id);
         d.remove::<f32>(coast_id);
     });
-    let step = item_width + gap;
-    let full = ui.available_width();
-    let visible = shelf_visible(full, item_width, gap);
-    // Only whole cards or columns show: one cut off at the edge looks broken, not like a
-    // hint that there's more (the arrows say that).
-    let viewport = (visible as f32 * step - gap).min(full);
-    let starts = shelf_page_starts(count, visible);
-    let last_start = *starts.last().unwrap();
-    // Give the last page enough trailing room to land exactly on its first item.
-    let content_width = (last_start as f32 * step + viewport).max(count as f32 * step - gap);
-    let max_scroll = (content_width - viewport).max(0.0);
     let mut reached_end = false;
     // Where the arrows send it, and apart from that where a flick coasts to: the arrows
     // page on from where it is now, not from where a flick would have stopped.
@@ -2503,13 +2754,15 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     let mut coast: Option<f32> = ui.ctx().data(|d| d.get_temp(coast_id));
     let mut go = None;
     if nudge != 0 {
-        let t = shelf_page_target(&starts, step, target.unwrap_or(current), nudge);
-        reached_end = nudge > 0 && count > visible && (t - last_start as f32 * step).abs() < 0.5;
+        let t = shelf_offset_target(stops, target.unwrap_or(current), nudge);
+        reached_end = nudge > 0 && has_more && (t - *stops.last().unwrap()).abs() < 0.5;
         go = Some(t);
     }
     // An item asked into view leads the shelf, or is on its last page.
-    if let Some(index) = ui.ctx().data_mut(|d| d.remove_temp::<usize>(shelf_reveal_id(id))) {
-        go = Some(index.min(last_start) as f32 * step);
+    if let Some(index) = reveal
+        && let Some(&x) = xs.get(index)
+    {
+        go = Some(x.min(*stops.last().unwrap()));
     }
     if let Some(t) = go {
         // Snap the animator to the real position, then glide to the target.
@@ -2520,42 +2773,45 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
             d.remove::<f32>(coast_id);
         });
     }
+    // Clip to whole cards for the active/target page rather than falling back to `full`.
+    let size_id = sid.with("size");
+    let mut held = None;
     // The shelf's own drag would take an up-and-down swipe too and the page wouldn't move,
     // so the drag is handled here instead, over the cards as last laid out (only as tall
     // as they are, so it doesn't reach the shelves below).
-    use egui::scroll_area::{DragScroll, ScrollSource};
-    let mut area = egui::ScrollArea::horizontal()
-        .id_salt(sid)
-        .max_width(viewport)
-        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
-        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
-    let size_id = sid.with("size");
-    let mut held = None;
     let cards = ui.ctx().data(|d| d.get_temp::<Vec2>(size_id)).map(|size| Rect::from_min_size(ui.cursor().min, size));
+    let drag = cards.map_or(ShelfDrag::Idle, |rect| {
+        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
+        shelf_drag(ui, &resp, sid.with("axis"))
+    });
     // Sideways scrolling over the shelf (touchpad, Shift+wheel) takes over from any glide,
     // or the glide would put it back.
     if cards.is_some_and(|r| ui.rect_contains_pointer(r)) && ui.input(|i| i.smooth_scroll_delta.x != 0.0) {
         (target, coast) = (None, None);
         stop_glide(ui.ctx());
     }
-    if let Some(rect) = cards {
-        let resp = ui.interact(rect, sid.with("drag"), Sense::DRAG);
-        match shelf_drag(ui, &resp, sid.with("axis")) {
-            ShelfDrag::Move(dx) => {
-                // A drag takes over from any glide.
-                (target, coast) = (None, None);
-                stop_glide(ui.ctx());
-                held = Some((current - dx).clamp(0.0, max_scroll));
-            }
-            ShelfDrag::Coast(dx) => {
-                let c = (current - dx).clamp(0.0, max_scroll);
-                ui.ctx().animate_value_with_time(anim_id, current, 0.0);
-                coast = Some(c);
-                ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
-            }
-            ShelfDrag::Idle => {}
+    let viewport = page_width_for(stops, page_widths, target.unwrap_or(current), full);
+    let drag_max = (content_width - viewport).max(0.0);
+    match drag {
+        ShelfDrag::Move(dx) => {
+            (target, coast) = (None, None);
+            stop_glide(ui.ctx());
+            held = Some((current - dx).clamp(0.0, drag_max));
         }
+        ShelfDrag::Coast(dx) => {
+            let c = (current - dx).clamp(0.0, drag_max);
+            ui.ctx().animate_value_with_time(anim_id, current, 0.0);
+            coast = Some(c);
+            ui.ctx().data_mut(|d| d.insert_temp(coast_id, c));
+        }
+        ShelfDrag::Idle => {}
     }
+    use egui::scroll_area::{DragScroll, ScrollSource};
+    let mut area = egui::ScrollArea::horizontal()
+        .id_salt(sid)
+        .max_width(viewport)
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .scroll_source(ScrollSource { drag: DragScroll::Never, ..ScrollSource::default() });
     if let Some(x) = held {
         area = area.horizontal_scroll_offset(x);
     } else if let Some(t) = target.or(coast) {
@@ -2575,13 +2831,9 @@ pub fn h_scroll<R>(ui: &mut Ui, id: &str, nudge: i32, count: usize, item_width: 
     });
     // For the header's next frame: it's drawn before the shelf.
     let at = target.unwrap_or(out.state.clamped_offset().x);
-    let goes = |nudge| shelf_page_target(&starts, step, at, nudge);
+    let goes = |nudge| shelf_offset_target(stops, at, nudge);
     let arrows = (goes(-1) < at - 0.5, goes(1) > at + 0.5);
-    let was = ui.ctx().data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(shelf_arrows_id(id)), arrows));
-    if was != arrows {
-        ui.ctx().request_repaint();
-    }
-    (out.inner, reached_end)
+    (out.inner, arrows, reached_end)
 }
 
 /// What a drag on a shelf asks of it this frame: move it by, or coast it on by, points.
@@ -2666,6 +2918,10 @@ pub fn paint_remote(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint:
 
 /// [`paint_remote`], false when the image couldn't be had.
 fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Color32) -> bool {
+    remote_shown_with(ui, url, rect, radius, tint, |_| uv)
+}
+
+fn remote_shown_with(ui: &Ui, url: &str, rect: Rect, radius: f32, tint: Color32, uv_for: impl FnOnce(Vec2) -> Rect) -> bool {
     let fade = 0.22 / f64::from(theme::anim_speed());
     let ctx = ui.ctx();
     let now = ctx.input(|i| i.time);
@@ -2684,6 +2940,7 @@ fn remote_shown(ui: &Ui, url: &str, rect: Rect, radius: f32, uv: Rect, tint: Col
             if a < 1.0 {
                 ctx.request_repaint();
             }
+            let uv = uv_for(texture.size);
             let tint = tint.gamma_multiply(theme::ease_out(a));
             if crate::preset::active().app.squircle && radius >= 6.0 {
                 paint_squircle_image(ui.painter(), texture.id, rect, radius, uv, tint);
@@ -2792,8 +3049,47 @@ mod artist_link_tests {
 }
 
 #[cfg(test)]
+mod wide_cover_tests {
+    use super::{Thumb, fetch_px, wants_bigger};
+
+    /// A 320-wide card at 1x asks for 360 px: a 400×225 thumbnail covers that across, so
+    /// it doesn't fetch `maxresdefault`. A square card of the same size does.
+    #[test]
+    fn wide_cards_compare_the_width_only() {
+        let t = Thumb { url: String::new(), width: 400, height: 225 };
+        let px = fetch_px(320);
+        assert_eq!(px, 360);
+        assert!(!wants_bigger(px, &t, true));
+        assert!(wants_bigger(px, &t, false));
+        assert!(wants_bigger(fetch_px(640), &t, true));
+    }
+}
+
+#[cfg(test)]
 mod shelf_scroll_tests {
-    use super::{shelf_page_starts, shelf_page_target};
+    use super::{mixed_page_layout, page_width_for, shelf_offset_target, shelf_page_starts, shelf_page_target};
+
+    #[test]
+    fn mixed_width_shelves_stop_on_whole_cards_without_cutting_any() {
+        let widths = [180.0, 320.0, 180.0, 320.0, 180.0, 320.0];
+        let layout = mixed_page_layout(&widths, 18.0, 900.0);
+        assert_eq!(layout.stops, [0.0, 734.0]);
+        assert_eq!(layout.page_widths, [716.0, 856.0]);
+        assert_eq!(layout.content_width, 1590.0);
+        assert_eq!(shelf_offset_target(&layout.stops, 0.0, 1), 734.0);
+        assert_eq!(shelf_offset_target(&layout.stops, 734.0, -1), 0.0);
+
+        // Micro scroll offsets keep the page's whole-card width instead of snapping to `full`.
+        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 0.0, 900.0), 716.0);
+        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 12.0, 900.0), 716.0);
+        assert_eq!(page_width_for(&layout.stops, &layout.page_widths, 733.0, 900.0), 856.0);
+
+        // Four cards: last page starts on card 1 (320, 180, 320) instead of leaving card 3 alone or slicing card 0.
+        let four = mixed_page_layout(&widths[..4], 18.0, 900.0);
+        assert_eq!(four.stops, [0.0, 198.0]);
+        assert_eq!(four.page_widths, [716.0, 856.0]);
+        assert_eq!(four.content_width, 1054.0);
+    }
 
     #[test]
     fn a_squircle_has_only_real_points(){
@@ -3524,5 +3820,264 @@ mod hidden_song_tests {
         ctx.data_mut(|d| d.insert_temp(egui::Id::unique("hidden-tracks"), Arc::new(HashSet::from(["a".to_owned()]))));
         assert!(song_hidden(&ctx, "a"));
         assert!(!song_hidden(&ctx, "b"));
+    }
+}
+
+#[cfg(test)]
+mod double_click_tests {
+    use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, vec2};
+
+    use super::{Click, RowClick, RowOpts, RowPick, row_activated, row_click, row_click_does, set_double_click_to_play, track_row};
+    use crate::model::Track;
+    use crate::ui::queue::Picked;
+    use crate::ui::{LibTab, Page, Selection};
+
+    fn opts(selected: Option<bool>) -> RowOpts {
+        RowOpts {
+            number: None,
+            show_album: false,
+            plays_col: false,
+            current: false,
+            playing: false,
+            accent: egui::Color32::RED,
+            time: 0.0,
+            liked: false,
+            added: None,
+            pick: false,
+            selected,
+            remove: None,
+            queue_remove: None,
+            album_artists: false,
+            replays: false,
+            hidden: false,
+        }
+    }
+
+    /// One song row in a list that picks into `sel`, as `pages::list` has it, frame by frame.
+    struct Harness {
+        ctx: egui::Context,
+        time: f64,
+        page: Page,
+        sel: Selection,
+        mid: Pos2,
+        row: Option<egui::Id>,
+    }
+
+    impl Harness {
+        fn new(double_to_play: bool) -> Self {
+            let ctx = egui::Context::default();
+            set_double_click_to_play(&ctx, double_to_play);
+            let mut h = Self { ctx, time: 0.0, page: Page::Library(LibTab::Songs), sel: Selection::default(), mid: Pos2::ZERO, row: None };
+            h.frame(vec![], false);
+            h
+        }
+
+        /// A frame with `events`; whether the row played, and with `transfer` a click picks
+        /// for a transfer.
+        fn frame(&mut self, events: Vec<Event>, transfer: bool) -> bool {
+            self.time += 0.05;
+            let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+            let (sel, page) = (&mut self.sel, &self.page);
+            let (mut mid, mut row, mut played) = (Pos2::ZERO, None, false);
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), time: Some(self.time), events, ..Default::default() };
+            let mut output = self.ctx.run_ui(input, |ui| {
+                mid = ui.cursor().min + vec2(200.0, 24.0);
+                let selecting = sel.on(page);
+                let resp = track_row(ui, &track, &opts(selecting.then(|| sel.rows.contains(&0))), &mut Vec::new());
+                row = Some(resp.id);
+                let click = row_click(ui, &resp, transfer, selecting, sel.active);
+                played = sel.click(page, 0, None, click);
+            });
+            output.textures_delta.clear();
+            (self.mid, self.row) = (mid, row);
+            played
+        }
+
+        /// Press and let go on the row; whether it played.
+        fn click(&mut self, modifiers: Modifiers) -> bool {
+            self.click_at(self.mid, modifiers)
+        }
+
+        /// Where the checkbox leads the row while picking: the cover's or number's spot.
+        fn on_box(&self) -> Pos2 {
+            Pos2::new(self.mid.x - 190.0, self.mid.y)
+        }
+
+        /// Press and let go at `mid`; whether it played.
+        fn click_at(&mut self, mid: Pos2, modifiers: Modifiers) -> bool {
+            // Held through the click, as egui reads them.
+            let a = self.frame(vec![Event::ModifiersChanged(modifiers), Event::PointerMoved(mid), Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers }], false);
+            let b = self.frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers }], false);
+            a || b
+        }
+    }
+
+    #[test]
+    fn with_double_click_to_play_a_click_selects_the_row_and_a_second_one_plays_it_still_selected() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::NONE), "one click doesn't play");
+        assert!(h.sel.on(&h.page), "it selects the row, so the selection bar's actions take it");
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(!h.sel.active, "not the Select button's mode");
+        assert!(h.click(Modifiers::NONE), "the second click of a double one plays");
+        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+    }
+
+    #[test]
+    fn with_double_click_to_play_enter_on_the_row_plays_it() {
+        let mut h = Harness::new(true);
+        let row = h.row.unwrap();
+        h.ctx.memory_mut(|m| m.request_focus(row));
+        h.frame(vec![], false);
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert!(h.frame(vec![enter], false), "the keyboard has no double click: Enter plays");
+        assert!(h.sel.rows.is_empty(), "and doesn't pick");
+    }
+
+    #[test]
+    fn with_double_click_to_play_a_double_click_on_the_cover_plays_and_keeps_the_row_picked() {
+        let mut h = Harness::new(true);
+        let at = h.on_box();
+        assert!(!h.click_at(at, Modifiers::NONE), "the first click picks the row, which shows its checkbox there");
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(h.click_at(at, Modifiers::NONE), "the second click lands on the new checkbox, yet plays");
+        assert_eq!(h.sel.rows, [0].into(), "and doesn't take the row back out");
+    }
+
+    #[test]
+    fn with_double_click_to_play_enter_plays_with_the_pointer_on_the_checkbox() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::NONE));
+        assert_eq!(h.sel.rows, [0].into());
+        // Past the double click's time, with the pointer resting on the checkbox.
+        h.time += 1.0;
+        let (row, at) = (h.row.unwrap(), h.on_box());
+        h.ctx.memory_mut(|m| m.request_focus(row));
+        h.frame(vec![Event::PointerMoved(at)], false);
+        let enter = Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Modifiers::NONE };
+        assert!(h.frame(vec![enter], false), "Enter plays, not the checkbox under the pointer");
+        assert_eq!(h.sel.rows, [0].into(), "and leaves the picks alone");
+    }
+
+    #[test]
+    fn with_double_click_to_play_ctrl_click_still_adds_to_the_picks() {
+        let mut h = Harness::new(true);
+        assert!(!h.click(Modifiers::COMMAND));
+        assert_eq!(h.sel.rows, [0].into());
+        assert!(!h.click(Modifiers::COMMAND), "Ctrl-click takes it back out");
+        assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn choosing_a_transfer_match_a_single_click_picks_it_with_double_click_to_play_on() {
+        let mut h = Harness::new(true);
+        let mid = h.mid;
+        h.frame(vec![Event::PointerMoved(mid), Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: true, modifiers: Modifiers::NONE }], true);
+        assert!(h.frame(vec![Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed: false, modifiers: Modifiers::NONE }], true));
+        assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn without_double_click_to_play_a_click_plays() {
+        let mut h = Harness::new(false);
+        assert!(h.click(Modifiers::NONE));
+        assert!(h.sel.rows.is_empty());
+    }
+
+    #[test]
+    fn row_activated_waits_for_the_double_click_unless_a_transfer_match_is_being_chosen() {
+        let ctx = egui::Context::default();
+        set_double_click_to_play(&ctx, true);
+        let track = Track { id: "t1".into(), title: "Song".into(), ..Track::default() };
+        let mut time = 0.0;
+        let mut frame = |events: Vec<Event>| {
+            time += 0.05;
+            let mut got = (Pos2::ZERO, false, false);
+            let input = RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(600.0, 200.0))), time: Some(time), events, ..Default::default() };
+            let mut output = ctx.run_ui(input, |ui| {
+                let mid = ui.cursor().min + vec2(200.0, 24.0);
+                let resp = track_row(ui, &track, &opts(None), &mut Vec::new());
+                got = (mid, row_activated(ui, &resp, false), row_activated(ui, &resp, true));
+            });
+            output.textures_delta.clear();
+            got
+        };
+        let (mid, ..) = frame(vec![]);
+        let press = |pressed| Event::PointerButton { pos: mid, button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE };
+        frame(vec![Event::PointerMoved(mid), press(true)]);
+        assert_eq!(frame(vec![press(false)]), (mid, false, true), "one click: only the transfer pick");
+        frame(vec![press(true)]);
+        assert!(frame(vec![press(false)]).1, "a double click plays");
+    }
+
+    fn mouse() -> Click {
+        Click { clicked: true, mouse: true, ..Click::default() }
+    }
+
+    #[test]
+    fn what_a_click_on_a_row_does() {
+        let (only, toggle, range) = (Some(RowPick::Only), Some(RowPick::Toggle), Some(RowPick::Range));
+        let double = Click { double: true, ..mouse() };
+        let ctrl = Click { command: true, ..mouse() };
+        let shift = Click { shift: true, ..mouse() };
+        let keyed = Click { clicked: true, ..Click::default() };
+        let on_box = Click { on_box: true, ..mouse() };
+        // Double-click to play: a click picks the row alone, a double one plays it.
+        assert_eq!(row_click_does(mouse(), true, false, false), RowClick { pick: only, play: false });
+        assert_eq!(row_click_does(mouse(), true, true, false), RowClick { pick: only, play: false });
+        assert_eq!(row_click_does(double, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(keyed, true, true, false), RowClick { pick: None, play: true });
+        // Ctrl and Shift add to the picks, the checkbox toggles, and the Select button's
+        // mode picks with every click, a double one too.
+        assert_eq!(row_click_does(ctrl, true, false, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(shift, true, true, false), RowClick { pick: range, play: false });
+        assert_eq!(row_click_does(on_box, true, true, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(double, true, true, true), RowClick { pick: toggle, play: false });
+        // The checkbox doesn't take a double click's second click, nor Enter.
+        assert_eq!(row_click_does(Click { double: true, ..on_box }, true, true, false), RowClick { pick: only, play: true });
+        assert_eq!(row_click_does(Click { on_box: true, ..keyed }, true, true, false), RowClick { pick: None, play: true });
+        // Without it, as before: a click plays, or picks while picking.
+        assert_eq!(row_click_does(mouse(), false, false, false), RowClick { pick: None, play: true });
+        assert_eq!(row_click_does(keyed, false, false, false), RowClick { pick: None, play: true });
+        assert_eq!(row_click_does(mouse(), false, true, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(ctrl, false, false, false), RowClick { pick: toggle, play: false });
+        assert_eq!(row_click_does(Click::default(), true, true, false), RowClick::default());
+    }
+
+    #[test]
+    fn a_click_picked_row_anchors_shift_click_runs_and_ctrl_click_picks() {
+        let page = Page::Library(LibTab::Songs);
+        let mut sel = Selection::default();
+        let click = |pick| RowClick { pick: Some(pick), play: false };
+        sel.click(&page, 2, None, click(RowPick::Only));
+        sel.click(&page, 5, None, click(RowPick::Range));
+        assert_eq!(sel.rows, (2..=5).collect());
+        sel.click(&page, 8, None, click(RowPick::Toggle));
+        assert_eq!(sel.rows, [2, 3, 4, 5, 8].into());
+        // A plain click picks the row alone again.
+        sel.click(&page, 3, None, click(RowPick::Only));
+        assert_eq!(sel.rows, [3].into());
+        assert!(sel.on(&page) && !sel.active);
+        assert!(!sel.on(&Page::Home), "the picks are the page's own");
+        // Esc and Done clear them.
+        sel.clear();
+        assert!(!sel.on(&page));
+    }
+
+    #[test]
+    fn in_the_queue_a_click_picks_the_row_alone_and_the_pick_button_still_toggles() {
+        let mut q = Picked::default();
+        q.click(4, RowPick::Only);
+        assert!(q.on && !q.mode);
+        assert_eq!(q.rows, [4].into());
+        q.click(6, RowPick::Range);
+        assert_eq!(q.rows, [4, 5, 6].into());
+        q.click(1, RowPick::Only);
+        assert_eq!((q.rows.clone(), q.anchor, q.cursor), ([1].into(), Some(1), Some(1)));
+        q.start();
+        assert!(q.mode && q.rows.is_empty());
+        q.click(2, RowPick::Toggle);
+        q.click(2, RowPick::Toggle);
+        assert!(q.rows.is_empty() && q.on);
     }
 }

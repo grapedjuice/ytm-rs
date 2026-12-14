@@ -7,7 +7,7 @@ use std::sync::atomic::Ordering;
 use egui::{Align2, Color32, Rect, RichText, Sense, Ui, Vec2, pos2, vec2};
 
 use super::arrive;
-use super::widgets::{self, RowOpts, card, chip, h_scroll, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
+use super::widgets::{self, RowOpts, card, card_sized, chip, h_scroll, h_scroll_widths, named, paint_cover, pill, shelf_arrows, shelf_header, shelf_header_action, track_row};
 use super::find::{ListFind, Sort};
 use super::row_drag::{self, RowDrag};
 use super::{Action, App, LibTab, Page, Selection};
@@ -17,6 +17,7 @@ use crate::theme::{self, icon};
 use crate::ytm::{Scope, Spelling};
 
 const CARD: f32 = 180.0;
+const CARD_WIDE: f32 = 320.0;
 
 pub fn page(app: &mut App, ui: &mut Ui, now: f64) {
     arrive::page(ui.ctx(), app.page_changed);
@@ -97,7 +98,7 @@ pub(super) struct Rows {
     hide_explicit: bool,
     replays: bool,
     /// A match for a transferred song is being chosen: a song row picks its song.
-    transfer_pick: bool,
+    pub(super) transfer_pick: bool,
 }
 
 impl Rows {
@@ -321,7 +322,8 @@ fn song_grid(ui: &mut Ui, rows_ctx: &Rows, liked: &HashSet<String>, acts: &mut V
                 ui.vertical(|ui| {
                     for (i, t) in col.iter().enumerate() {
                         let o = rows_ctx.opts(liked, t, None, false);
-                        if arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                        let resp = arrive::item(ui, g, 1 + c + i, 10.0, |ui| track_row(ui, t, &o, acts));
+                        if widgets::row_activated(ui, &resp, rows_ctx.transfer_pick) {
                             picked = Some(c * rows + i);
                         }
                     }
@@ -368,7 +370,6 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
     let ListCtx { sel, find, drag, movable, page, own, album } = cx;
     let shown = find.rows(page, tracks);
     let selecting = sel.on(page);
-    let mods = ui.input(|i| i.modifiers);
     let plays_col = tracks.iter().any(|t| t.plays.is_some());
     // Only the whole list in its own order has an order to change. Hidden explicit songs
     // aside: rows are dragged among the ones on show, then counted back in the whole list.
@@ -394,11 +395,11 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
-            if arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts)).clicked() {
-                if selecting || mods.command || mods.shift {
-                    // A run of picks is of the rows on show, in their order on screen.
-                    sel.pick(page, i, mods.shift, shown.as_deref());
-                } else if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
+            let resp = arrive::item(ui, g, k, 10.0, |ui| widgets::track_row_with_artist_links(ui, t, &o, credit_video, acts));
+            // A run of picks is of the rows on show, in their order on screen.
+            let click = widgets::row_click(ui, &resp, rows.transfer_pick, selecting, sel.active);
+            if sel.click(page, i, shown.as_deref(), click) {
+                if let Some(s) = shown.as_ref().filter(|_| reordered || find.searching(page)) {
                     // What's on show plays, in its order. (Hidden explicit songs alone: the queue
                     // leaves those out.)
                     acts.push(rows.play(Action::PlayFound(s.iter().map(|&r| tracks[r].clone()).collect(), k)));
@@ -658,6 +659,7 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
         placeholder(app, ui, now, 3, CARD);
         return;
     }
+    let widescreen = app.home_videos && app.home_video_widescreen;
     let rows = Rows::new(app, now);
     let Some(h) = &app.home else { return };
     if h.shelves.is_empty() {
@@ -684,9 +686,9 @@ fn home(app: &mut App, ui: &mut Ui, now: f64) {
                 }
                 let (strap, thumb) = if s.own { (None, None) } else { (s.strapline.as_deref(), s.strap_thumb.as_deref()) };
                 if s.speed_dial {
-                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                    speed_dial_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 } else {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, Some(&mut hide));
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, title, strap, thumb, &cards, widescreen, Some(&mut hide));
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
@@ -725,27 +727,40 @@ fn home_label(title: &str) -> &str {
     }
 }
 
-/// Cards scrolling sideways under a shelf's title.
+/// Card width for a shelf entry: 16:9 widescreen (`CARD_WIDE`) for videos when enabled,
+/// otherwise square (`CARD`).
+fn card_width(c: &Card, widescreen: bool) -> f32 {
+    if widescreen && matches!(&c.target, Target::Song(t) if t.has_video()) { CARD_WIDE } else { CARD }
+}
+
+fn draw_card_row(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, g: Option<f64>, row: &[(usize, &Card, f32)]) {
+    ui.spacing_mut().item_spacing.x = 18.0;
+    for &(i, c, w) in row {
+        let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
+        arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(w, CARD), w > CARD, is_liked, None, acts));
+    }
+}
+
+/// Cards scrolling sideways under a shelf's title. When `widescreen` is true, video
+/// cards render in 16:9 (`CARD_WIDE × CARD`) alongside square `CARD × CARD` cards.
 #[allow(clippy::too_many_arguments)]
-fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], hide: Option<&mut bool>) {
+fn cards_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
     let (l, r) = arrive::item(ui, g, 0, 10.0, |ui| widgets::shelf_header_menu(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), hide));
     let nudge = r as i32 - l as i32;
-    h_scroll(ui, id, nudge, cards.len(), CARD, 18.0, |ui| {
-        ui.spacing_mut().item_spacing.x = 18.0;
-        for (i, c) in cards.iter().enumerate() {
-            let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-            arrive::item(ui, g, 1 + i, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
-        }
-    });
+    let row: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
+    let widths: Vec<f32> = row.iter().map(|(_, _, w)| *w).collect();
+    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &row));
 }
 
 /// The speed dial shelf: the same cards in two rows, so a page shows twice as many. Its
 /// columns scroll sideways as one shelf, and its History opens Library › History. Its ⋮
 /// hides the section like any other Home shelf. On a page too wide for two rows to reach
-/// its edge the cards go in one row instead.
+/// its edge the cards go in one row instead. With widescreen video cards on, a column
+/// holds two videos or two square cards, so both rows share one scroll position and every
+/// page stop is a whole column.
 #[allow(clippy::too_many_arguments)]
-fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], hide: Option<&mut bool>) {
+fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>, id: &str, title: &str, strap: Option<&str>, thumb: Option<&str>, cards: &[&Card], widescreen: bool, hide: Option<&mut bool>) {
     let g = arrive::group(ui, id);
     let ((l, r), history) = arrive::item(ui, g, 0, 10.0, |ui| {
         shelf_header_action(ui, title, strap, thumb, Some(shelf_arrows(ui, id, false)), Some(crate::tr!("nav-history")), hide)
@@ -754,16 +769,41 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
         acts.push(Action::Go(Page::Library(LibTab::History)));
     }
     let nudge = r as i32 - l as i32;
-    let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
-    h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
+    if !speed_dial_wide(cards, widescreen) {
+        let rows = speed_dial_rows(cards.len(), widgets::shelf_visible(ui.available_width(), CARD, 18.0));
+        h_scroll(ui, id, nudge, cards.len().div_ceil(rows), CARD, 18.0, |ui| {
+            ui.spacing_mut().item_spacing.x = 18.0;
+            for (col, stack) in cards.chunks(rows).enumerate() {
+                ui.vertical(|ui| {
+                    ui.set_width(CARD);
+                    ui.spacing_mut().item_spacing.y = 18.0;
+                    for (row, c) in stack.iter().enumerate() {
+                        let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
+                        arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                    }
+                });
+            }
+        });
+        return;
+    }
+    let columns = speed_dial_columns(cards, widescreen);
+    let widths: Vec<f32> = columns.iter().map(|(w, _)| *w).collect();
+    if !speed_dial_two_rows(&widths, ui.available_width(), 18.0) {
+        let single: Vec<(usize, &Card, f32)> = cards.iter().enumerate().map(|(i, &c)| (i, c, card_width(c, widescreen))).collect();
+        let widths: Vec<f32> = single.iter().map(|(_, _, w)| *w).collect();
+        h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| draw_card_row(ui, liked, acts, g, &single));
+        return;
+    }
+    h_scroll_widths(ui, id, nudge, &widths, 18.0, |ui| {
         ui.spacing_mut().item_spacing.x = 18.0;
-        for (col, stack) in cards.chunks(rows).enumerate() {
+        for (w, stack) in &columns {
             ui.vertical(|ui| {
-                ui.set_width(CARD);
+                ui.set_width(*w);
                 ui.spacing_mut().item_spacing.y = 18.0;
-                for (row, c) in stack.iter().enumerate() {
+                for &i in stack {
+                    let c = cards[i];
                     let is_liked = matches!(&c.target, Target::Song(t) if liked.contains(&t.id));
-                    arrive::item(ui, g, 1 + col * rows + row, 16.0, |ui| card(ui, c, CARD, is_liked, None, acts));
+                    arrive::item(ui, g, 1 + i, 16.0, |ui| card_sized(ui, c, vec2(*w, CARD), *w > CARD, is_liked, None, acts));
                 }
             });
         }
@@ -775,6 +815,44 @@ fn speed_dial_shelf(ui: &mut Ui, liked: &HashSet<String>, acts: &mut Vec<Action>
 /// would leave it short, one row, which does reach it or shows every card.
 fn speed_dial_rows(cards: usize, visible: usize) -> usize {
     if cards.div_ceil(2) >= visible { 2 } else { 1 }
+}
+
+/// Whether the speed dial needs the widescreen layout: only with widescreen cards on and
+/// a video among its cards. Otherwise it keeps its square columns.
+fn speed_dial_wide(cards: &[&Card], widescreen: bool) -> bool {
+    cards.iter().any(|c| card_width(c, widescreen) > CARD)
+}
+
+/// The widescreen speed dial's columns, as `(width, card indices)`: two videos stacked in
+/// a wide column, two square cards in a square one, each column where its first card
+/// falls. A card left without a partner of its shape goes in a column of its own at the
+/// end, so no column mid-shelf has an empty half.
+fn speed_dial_columns(cards: &[&Card], widescreen: bool) -> Vec<(f32, Vec<usize>)> {
+    let mut columns: Vec<(f32, Vec<usize>)> = Vec::new();
+    // The column waiting for a second card, square and wide.
+    let mut open: [Option<usize>; 2] = [None, None];
+    for (i, c) in cards.iter().enumerate() {
+        let w = card_width(c, widescreen);
+        let kind = usize::from(w > CARD);
+        match open[kind].take() {
+            Some(col) => columns[col].1.push(i),
+            None => {
+                open[kind] = Some(columns.len());
+                columns.push((w, vec![i]));
+            }
+        }
+    }
+    let (pairs, lone): (Vec<_>, Vec<_>) = columns.into_iter().partition(|(_, stack)| stack.len() == 2);
+    pairs.into_iter().chain(lone).collect()
+}
+
+/// Whether the widescreen speed dial's columns (`widths`) reach the page's edge (`full`
+/// wide); on a wide page where two rows would end short, one row goes instead.
+fn speed_dial_two_rows(widths: &[f32], full: f32, gap: f32) -> bool {
+    let visible = widgets::shelf_visible(full, CARD, gap);
+    let edge = visible as f32 * (CARD + gap) - gap;
+    let row = if widths.is_empty() { 0.0 } else { widths.iter().sum::<f32>() + gap * (widths.len() - 1) as f32 };
+    row + 1e-3 >= edge
 }
 
 // ------------------------------------------------------------------ explore
@@ -933,7 +1011,7 @@ fn mood(app: &mut App, ui: &mut Ui, params: &str, now: f64) {
             ShelfKind::Cards(cards) => {
                 let cards: Vec<&Card> = cards.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
                 if !cards.is_empty() {
-                    cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, None);
+                    cards_shelf(ui, &app.liked, &mut app.actions, &id, &s.title, s.strapline.as_deref(), s.strap_thumb.as_deref(), &cards, false, None);
                 }
             }
             ShelfKind::Songs { tracks, rows: n, episodes } => {
@@ -1067,7 +1145,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
                 ui.push_id(i, |ui| {
                     row_drag::grip(ui, drag, ids("songs"), i, t);
                     let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
-                    if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                    let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
+                    if widgets::row_activated(ui, &resp, pick) {
                         acts.push(play(t));
                     }
                 });
@@ -1106,7 +1185,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("videos", i), |ui| {
                 row_drag::grip(ui, drag, ids("videos"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, false) };
-                if track_row(ui, t, &o, acts).clicked() {
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
                 }
             });
@@ -1125,7 +1205,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("more", i), |ui| {
                 row_drag::grip(ui, drag, ids("more"), i, t);
                 let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, true) };
-                if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+                let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
+                if widgets::row_activated(ui, &resp, pick) {
                     acts.push(play(t));
                 }
             });
@@ -1145,7 +1226,8 @@ fn search(app: &mut App, ui: &mut Ui, q: &str, now: f64) {
             ui.push_id(("episodes", i), |ui| {
                 row_drag::grip(ui, drag, ids("episodes"), i, t);
                 let o = RowOpts { pick, ..rows.opts(liked, t, None, false) };
-                if track_row(ui, t, &o, acts).clicked() {
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, pick) {
                     // An episode plays alone: a radio from it would queue songs after it.
                     acts.push(match play(t) {
                         Action::Open(Target::Song(t)) => Action::Play(vec![t], 0),
@@ -1284,7 +1366,8 @@ fn search_all(app: &mut App, ui: &mut Ui, q: &str, section: SearchSection, pick:
         ui.push_id(i, |ui| {
             row_drag::grip(ui, drag, list, i, t);
             let o = RowOpts { pick, plays_col, ..rows.opts(liked, t, None, section == SearchSection::Songs) };
-            if arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts)).clicked() {
+            let resp = arrive::item(ui, g, i, 10.0, |ui| track_row(ui, t, &o, acts));
+            if widgets::row_activated(ui, &resp, pick) {
                 acts.push(search_play(t, pick, &current));
             }
         });
@@ -1881,7 +1964,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     c[i % 2].push_id(i, |ui| {
                         row_drag::grip(ui, drag, list, i, t);
                         let o = RowOpts { plays_col: false, ..rows.opts(&app.liked, t, None, true) };
-                        if track_row(ui, t, &o, acts).clicked() {
+                        let resp = track_row(ui, t, &o, acts);
+                        if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                             acts.push(rows.play(Action::Play(top.clone(), i)));
                         }
                     });
@@ -1893,7 +1977,8 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
             ui.push_id(i, |ui| {
                 row_drag::grip(ui, drag, list, i, t);
                 let o = RowOpts { plays_col, ..rows.opts(&app.liked, t, None, true) };
-                if track_row(ui, t, &o, acts).clicked() {
+                let resp = track_row(ui, t, &o, acts);
+                if widgets::row_activated(ui, &resp, rows.transfer_pick) {
                     acts.push(rows.play(Action::Play(top.clone(), i)));
                 }
             });
@@ -1933,12 +2018,12 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
         }
     }
     if !videos.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-videos-{id}"), crate::tr!("nav-videos"), None, None, &videos, false, None);
     }
     // Their songs you've saved, less those hidden as explicit.
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
-        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, None);
+        cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
         // The shelf's songs as one queue: the cards only play one each.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
         if !songs.is_empty() {
@@ -3021,6 +3106,10 @@ fn settings_playback(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-keep-screen-on"), Some(tr!("settings-keep-screen-on-desc")), |ui| {
             toggle(ui, &mut app.keep_screen_on, tr!("settings-keep-screen-on"));
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-double-click-play"), Some(tr!("settings-double-click-play-desc")), |ui| {
+            toggle(ui, &mut app.double_click_to_play, tr!("settings-double-click-play"));
+        });
     });
 }
 
@@ -3202,6 +3291,15 @@ fn settings_videos(app: &mut App, ui: &mut Ui) {
             if toggle(ui, &mut app.home_videos, tr!("settings-home-music-videos")).changed() {
                 app.set_home_videos();
             }
+        });
+        divider(ui);
+        ui.add_enabled_ui(app.home_videos, |ui| {
+            setting_row(ui, tr!("settings-widescreen-home-videos"), Some(tr!("settings-widescreen-home-videos-desc")), |ui| {
+                let mut on = app.home_videos && app.home_video_widescreen;
+                if toggle(ui, &mut on, tr!("settings-widescreen-home-videos")).changed() {
+                    app.home_video_widescreen = on;
+                }
+            });
         });
         divider(ui);
         setting_row(ui, tr!("settings-skip-non-music-parts"), Some(tr!("settings-skip-non-music-parts-desc")), |ui| {
@@ -5785,7 +5883,15 @@ mod eq_preset_tests {
 
 #[cfg(test)]
 mod speed_dial_tests {
-    use super::speed_dial_rows;
+    use super::{CARD, CARD_WIDE, Card, Target, Track, speed_dial_columns, speed_dial_rows, speed_dial_two_rows, speed_dial_wide};
+
+    fn item(video: bool) -> Card {
+        Card { title: String::new(), subtitle: String::new(), thumbs: Vec::new(), target: Target::Song(Track { video, ..Default::default() }), round: false, links: Vec::new(), album: None }
+    }
+
+    fn shelf_width(columns: usize) -> f32 {
+        columns as f32 * (CARD + 18.0) - 18.0
+    }
 
     /// Two rows while their columns reach the page's edge, so the shelf pages by as many
     /// cards as two rows show.
@@ -5805,6 +5911,48 @@ mod speed_dial_tests {
         // Every card fits in one row.
         assert_eq!(speed_dial_rows(17, 20), 1);
         assert_eq!(speed_dial_rows(1, 6), 1);
+    }
+
+    /// With widescreen cards off, or no video in the shelf, the speed dial keeps its
+    /// square columns, videos included.
+    #[test]
+    fn square_columns_unless_widescreen_has_a_video_to_show() {
+        let (song, video) = (item(false), item(true));
+        assert!(!speed_dial_wide(&[&song, &video, &video], false));
+        assert!(!speed_dial_wide(&[&song, &song, &song], true));
+        assert!(speed_dial_wide(&[&song, &video, &song], true));
+    }
+
+    /// Both rows sit in the same columns, so they scroll as one: one scroller, one offset,
+    /// and every page stop is a column's start in the top row and the bottom row alike.
+    #[test]
+    fn widescreen_rows_share_their_columns() {
+        let (song, video) = (item(false), item(true));
+        let cards = [&song, &video, &song, &song, &video, &song, &song];
+        let columns = speed_dial_columns(&cards, true);
+        assert_eq!(columns, [(CARD, vec![0, 2]), (CARD_WIDE, vec![1, 4]), (CARD, vec![3, 5]), (CARD, vec![6])]);
+        // Every card is in exactly one column, and every column holds the same shape.
+        let mut all: Vec<usize> = columns.iter().flat_map(|(_, s)| s.clone()).collect();
+        all.sort_unstable();
+        assert_eq!(all, (0..cards.len()).collect::<Vec<_>>());
+        for (w, stack) in &columns {
+            assert!(stack.iter().all(|&i| super::card_width(cards[i], true) == *w));
+        }
+
+        // An unpaired video goes at the end rather than leaving a half-empty column mid-shelf.
+        let one_video = [&video, &song, &song, &song, &song];
+        assert_eq!(speed_dial_columns(&one_video, true), [(CARD, vec![1, 2]), (CARD, vec![3, 4]), (CARD_WIDE, vec![0])]);
+    }
+
+    /// The widescreen speed dial falls back to one row where two would end short.
+    #[test]
+    fn widescreen_two_rows_only_while_they_reach_the_edge() {
+        let widths = [CARD, CARD_WIDE, CARD, CARD, CARD_WIDE, CARD];
+        let row = widths.iter().sum::<f32>() + 18.0 * 5.0;
+        assert!(speed_dial_two_rows(&widths, shelf_width(6), 18.0));
+        assert!(speed_dial_two_rows(&widths, row, 18.0));
+        assert!(!speed_dial_two_rows(&widths, shelf_width(9), 18.0));
+        assert!(!speed_dial_two_rows(&[CARD_WIDE], shelf_width(6), 18.0));
     }
 }
 

@@ -88,6 +88,8 @@ impl From<Track> for Entry {
 pub struct Picked {
     /// Picking, even with nothing picked yet (the picks can be picked off again).
     pub on: bool,
+    /// Picking from the Pick button: every click picks, Double-click to play's too.
+    pub mode: bool,
     /// The picked rows.
     pub rows: std::collections::BTreeSet<usize>,
     /// The row the last pick by hand was on: with Shift, a run of rows picks from it.
@@ -99,7 +101,20 @@ pub struct Picked {
 impl Picked {
     /// Start picking, with nothing picked yet.
     pub fn start(&mut self) {
-        *self = Self { on: true, ..Self::default() };
+        *self = Self { on: true, mode: true, ..Self::default() };
+    }
+
+    /// Pick row `i` alone, as a click does with Double-click to play on.
+    pub fn only(&mut self, i: usize) {
+        *self = Self { on: true, rows: [i].into(), anchor: Some(i), cursor: Some(i), mode: false };
+    }
+
+    /// Do what a click on row `i` picked (`widgets::row_click`).
+    pub fn click(&mut self, i: usize, pick: super::widgets::RowPick) {
+        match pick {
+            super::widgets::RowPick::Only => self.only(i),
+            p => self.pick(i, p == super::widgets::RowPick::Range),
+        }
     }
 
     pub fn clear(&mut self) {

@@ -99,6 +99,9 @@ pub(super) struct Rows {
     replays: bool,
     /// A match for a transferred song is being chosen: a song row picks its song.
     pub(super) transfer_pick: bool,
+    /// Settings › Appearance › Artist column in song lists: on a wide list, the artists in a
+    /// column of their own.
+    pub(super) artist_column: bool,
 }
 
 impl Rows {
@@ -111,6 +114,7 @@ impl Rows {
             hide_explicit: app.hide_explicit,
             replays: app.click_replays(),
             transfer_pick: app.xfer.picking.is_some(),
+            artist_column: app.artist_column,
         }
     }
 
@@ -159,7 +163,6 @@ impl Rows {
             replays: self.replays && self.current.is(&t.id),
             hidden: false,
             artist_col: false,
-            serial: None,
         }
     }
 }
@@ -394,9 +397,7 @@ fn list(ui: &mut Ui, rows: &Rows, liked: &HashSet<String>, tracks: &[Track], sho
                 remove: own.then_some(widgets::PlaylistRemove::PageRow(i)),
                 plays_col,
                 album_artists: album.is_some_and(|c| by_album_artists(&t.artists, &c.artists)),
-                // Albums already have track numbers in the cover's place, so only the rest get one.
-                artist_col: true,
-                serial: album.is_none().then_some(i + 1),
+                artist_col: rows.artist_column,
                 ..rows.opts(liked, t, number(i, t), show_album)
             };
             let credit_video = album.map(|album| album.artist_credit_video(i, &t.id));
@@ -3773,6 +3774,10 @@ fn settings_appearance(app: &mut App, ui: &mut Ui) {
         setting_row(ui, tr!("settings-centered-search-bar"), Some(tr!("settings-centered-search-bar-desc")), |ui| {
             toggle(ui, &mut app.centered_search_bar, tr!("settings-centered-search-bar"));
         });
+        divider(ui);
+        setting_row(ui, tr!("settings-artist-column"), Some(tr!("settings-artist-column-desc")), |ui| {
+            toggle(ui, &mut app.artist_column, tr!("settings-artist-column"));
+        });
         if crate::backdrop::supported() {
             divider(ui);
             settings_backdrop(app, ui);
@@ -5957,7 +5962,7 @@ mod transfer_pick_tests {
     use super::*;
 
     fn rows(transfer_pick: bool) -> Rows {
-        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, replays: false, transfer_pick }
+        Rows { current: Default::default(), playing: false, accent: Color32::RED, now: 0.0, hide_explicit: false, replays: false, transfer_pick, artist_column: false }
     }
 
     /// While a transfer match is chosen, a song row picks its song; the header's Play,
@@ -6044,6 +6049,7 @@ mod song_grid_tests {
             hide_explicit,
             replays: false,
             transfer_pick: false,
+            artist_column: false,
         }
     }
 

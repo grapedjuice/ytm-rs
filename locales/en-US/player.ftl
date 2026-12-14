@@ -84,3 +84,5 @@ player-sleep-timer = Sleep timer
 player-sleep-off = Off
 player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
+player-search-lyrics = Search lyrics…
+player-reset-lyrics = Reset to automatic lyrics

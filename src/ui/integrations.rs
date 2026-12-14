@@ -161,8 +161,9 @@ impl App {
         });
     }
 
-    /// Mirror playback to a Stream Deck plugin, and keep the socket open only while the
-    /// setting is on. Cheap every frame: clients are told only when the snapshot changes.
+    /// Mirror playback to remote clients (a Stream Deck plugin or similar), and keep the
+    /// socket open only while the setting is on. Runs every frame; clients are told only
+    /// when the snapshot changes.
     pub(super) fn sync_remote(&mut self, ctx: &egui::Context) {
         if !self.remote_enabled {
             if self.remote.is_running() {
@@ -174,8 +175,11 @@ impl App {
             let wake = ctx.clone();
             self.remote.start(move || wake.request_repaint());
         }
+        let up_next = self.remote.up_next(self.queue.entries.iter().map(|e| &e.track), self.queue.index);
         let track = self.playing_track();
         self.remote.publish(crate::remote::Snapshot {
+            id: track.map(|t| t.id.clone()),
+            index: self.queue.index,
             title: track.map(|t| t.title.clone()).unwrap_or_default(),
             artist: track.map(|t| t.artist_line()).unwrap_or_default(),
             album: track.and_then(|t| t.album.as_ref().map(|a| a.name.clone())),
@@ -192,9 +196,11 @@ impl App {
             volume: (self.audio.volume() * 100.0).round() / 100.0,
             position: self.audio.status.position().as_secs(),
             duration: self.audio.status.duration().map(|d| d.as_secs()).unwrap_or(0),
+            up_next,
         });
-        // The window may be hidden, and nothing else would move the position along.
-        if self.playing() {
+        // The window may be hidden, and nothing else would move the position along. Only
+        // for a client: with none connected, nobody sees it.
+        if self.playing() && self.remote.has_clients() {
             ctx.request_repaint_after(Duration::from_secs(1));
         }
     }
@@ -286,6 +292,25 @@ impl App {
                 self.backend.spawn(crate::listenbrainz::listen(&http, listen));
             }
         }
+    }
+
+    /// How long until the playing song has played enough to scrobble, while it hasn't yet:
+    /// the hidden window wakes for it then (`sync_scrobbles`).
+    pub(super) fn scrobble_wait(&self) -> Option<Duration> {
+        if (self.lastfm_user.is_none() && self.listenbrainz_user.is_none()) || !self.playing() || self.buffering {
+            return None;
+        }
+        let (generation, done) = self.scrobble?;
+        if generation != self.generation || done {
+            return None;
+        }
+        let dur = Duration::from_millis(self.audio.status.duration_ms.load(Ordering::Relaxed));
+        if dur < Duration::from_secs(30) {
+            return None;
+        }
+        let left = (dur / 2).min(Duration::from_secs(240)).saturating_sub(self.audio.status.position());
+        // The song's position moves at its speed; a little after, so it's past the mark.
+        Some(left.div_f64(f64::from(self.audio.status.speed()).max(0.1)) + Duration::from_millis(50))
     }
 
     pub(super) fn lastfm_sign_in(&mut self) {
@@ -605,9 +630,55 @@ impl App {
         }
     }
 
+    /// Hidden (minimized or in the tray) for a while: give back the memory that only
+    /// drawing needs. The pictures' textures and their downloaded copies go, the blur's
+    /// textures shrink, then Windows is asked to page out what's left unused. Shown again,
+    /// the covers come back from the disk cache. `YTM_TRIM_AFTER=<secs>` changes the wait.
+    /// Not while the song-recognition card is up: it's a window of its own, shown with the
+    /// app's hidden, and its cover would go blank.
+    pub(super) fn trim_hidden(&mut self, ctx: &egui::Context) {
+        if !self.window_hidden || self.recognize.phase().is_some() {
+            self.hidden_since = None;
+            self.trim = super::Trim::No;
+            return;
+        }
+        // Not the pass's time: no pass runs for a minimized window, so that one stands still.
+        let since = *self.hidden_since.get_or_insert_with(std::time::Instant::now);
+        match self.trim {
+            super::Trim::No => {
+                let after = dev_var("YTM_TRIM_AFTER").and_then(|v| v.parse().ok()).unwrap_or(crate::trim::AFTER.as_secs_f64());
+                let left = after - since.elapsed().as_secs_f64();
+                if left > 0.0 {
+                    ctx.request_repaint_after(Duration::from_secs_f64(left));
+                    return;
+                }
+                ctx.forget_all_images();
+                super::comments::forget_gifs();
+                // Covered, the frame painted for it is what would show when uncovered, until
+                // that's noticed: the textures go with the next frame drawn instead.
+                if self.occluded {
+                    self.trim = super::Trim::Page;
+                    ctx.request_repaint();
+                    return;
+                }
+                // eframe paints nothing for a minimized window, and the textures would only
+                // go with the next painted frame: when it's back.
+                ctx.send_viewport_cmd(egui::ViewportCommand::RequestPaintWhileHidden);
+                ctx.request_repaint();
+                self.trim = super::Trim::Paint;
+            }
+            super::Trim::Page => {
+                crate::trim::working_set();
+                self.trim = super::Trim::Done;
+            }
+            super::Trim::Paint | super::Trim::Done => {}
+        }
+    }
+
     /// Bring the window back (from the tray, or minimized) and to the front.
     pub(super) fn show_window(&mut self, ctx: &egui::Context) {
         self.in_tray = false;
+        self.occlusion.recheck();
         self.focus_mini_switch_at = None;
         if self.focus_mini_active {
             self.focus_mini_active = false;

@@ -2,7 +2,7 @@
 //! source order (some switched off) with a per-song pick, translation language, and
 //! timing offsets. Also the smoothed clock the lyrics follow.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use crate::lyrics::{Line, LyricsSet, Provider, SyncKind};
 use crate::preset::{LyricStyle, Preset, Weight};
@@ -99,8 +99,11 @@ impl Prefs {
         storage.set_string("lyric_weight", self.weight.map_or("", Weight::key).to_owned());
         storage.set_string("lyric_deco_scale", format!("{:.2}", self.deco_scale));
         storage.set_string("lyric_look", self.look.clone().unwrap_or_default());
-        storage.set_string("lyric_song_offsets", serde_json::to_string(&self.song_offsets).unwrap_or_default());
-        let pins: HashMap<&String, &str> = self.pins.iter().map(|(k, p)| (k, p.key())).collect();
+        // Sorted, so the same settings always save as the same text (a `HashMap`'s order
+        // changes from run to run, which would rewrite the file with nothing changed).
+        let offsets: BTreeMap<&String, &f32> = self.song_offsets.iter().collect();
+        storage.set_string("lyric_song_offsets", serde_json::to_string(&offsets).unwrap_or_default());
+        let pins: BTreeMap<&String, &str> = self.pins.iter().map(|(k, p)| (k, p.key())).collect();
         storage.set_string("lyric_pins", serde_json::to_string(&pins).unwrap_or_default());
     }
 
@@ -216,6 +219,47 @@ fn saved_offset_key(k: String) -> String {
 mod tests {
     use super::*;
 
+    /// Settings as eframe keeps them: strings by key.
+    #[derive(Default)]
+    struct Strings(HashMap<String, String>);
+
+    impl eframe::Storage for Strings {
+        fn get_string(&self, key: &str) -> Option<String> {
+            self.0.get(key).cloned()
+        }
+        fn set_string(&mut self, key: &str, value: String) {
+            self.0.insert(key.to_owned(), value);
+        }
+        fn remove_string(&mut self, key: &str) {
+            self.0.remove(key);
+        }
+        fn flush(&mut self) {}
+    }
+
+    /// The same picks and offsets save as the same text, however they were put in, and
+    /// load back as they were.
+    #[test]
+    fn unchanged_picks_and_offsets_save_the_same() {
+        let saved = |order: &[&str]| {
+            let mut p = Prefs::load(&|_| None);
+            for (i, id) in order.iter().enumerate() {
+                p.pins.insert((*id).to_owned(), Provider::ALL[i % Provider::ALL.len()]);
+                p.song_offsets.insert(format!("{id}|x"), i as f32);
+            }
+            let mut s = Strings::default();
+            p.save(&mut s);
+            s
+        };
+        let ids = ["d", "a", "c", "b", "f", "e", "h", "g"];
+        let a = saved(&ids);
+        let b = saved(&ids);
+        assert_eq!(a.0["lyric_pins"], b.0["lyric_pins"]);
+        assert_eq!(a.0["lyric_song_offsets"], b.0["lyric_song_offsets"]);
+        let back = Prefs::load(&|k| a.0.get(k).cloned());
+        assert_eq!(back.pins.len(), ids.len());
+        assert_eq!(back.song_offsets.len(), ids.len());
+    }
+
     /// The lyrics look follows the theme until another theme's is picked, and one that's
     /// no longer there is the theme's again.
     #[test]
@@ -299,7 +343,7 @@ mod tests {
     fn set(of: &[Provider]) -> LyricsSet {
         use crate::lyrics::{Lyrics, Sync};
         let line = Line { start: 1000, dur: 1000, text: "la".into(), ..Default::default() };
-        LyricsSet { sources: of.iter().map(|p| Lyrics { lines: vec![line.clone()], sync: Sync::Line, provider: *p, language: None, songwriters: vec![], unison: None }).collect() }
+        LyricsSet { sources: of.iter().map(|p| Lyrics { lines: vec![line.clone()], sync: Sync::Line, provider: *p, language: None, songwriters: vec![], unison: None }).collect(), ..Default::default() }
     }
 
     #[test]

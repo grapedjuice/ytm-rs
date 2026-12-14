@@ -3,6 +3,7 @@
 ui-try-again = Try again
 ui-new-playlist = New playlist
 ui-play = Play
+ui-play-all = Play all
 ui-pause = Pause
 ui-resume = Resume
 ui-resume-from = Continue from { $title }
@@ -25,6 +26,19 @@ ui-artist = Artist
 ui-album = Album
 ui-title = Title
 ui-duration = Duration
+ui-duration-seconds = { $seconds } sec
+ui-duration-minutes = { $minutes } min
+ui-duration-minutes-seconds = { $minutes } min, { $seconds } sec
+ui-duration-hours = { $hours } hr
+ui-duration-hours-minutes = { $hours } hr, { $minutes } min
+ui-duration-days = { $days ->
+    [one] 1 day
+   *[other] { $days } days
+}
+ui-duration-days-hours = { $days ->
+    [one] 1 day
+   *[other] { $days } days
+}, { $hours } hr
 ui-now-playing = Now playing
 ui-open-now-playing = Open now playing
 ui-close-now-playing = Close now playing
@@ -44,6 +58,8 @@ ui-remove-library = Remove from library
 ui-like = Like
 ui-like-song = Like song
 ui-dislike-song = Dislike song
+ui-hide-song = Hide song
+ui-unhide-song = Unhide song
 ui-unlike = Remove like
 ui-remove-dislike = Remove dislike
 ui-undo = Undo
@@ -78,6 +94,7 @@ ui-cancel-download = Cancel download
 ui-download-progress = Downloading { $done } of { $total }
 ui-download-count-progress = { $done } of { $total } songs
 ui-all-downloaded = All tracks are on this computer
+ui-export-playlist = Export
 ui-all-episodes-downloaded = All episodes are on this computer
 ui-keep-downloaded = Keep downloaded
 ui-mini-shortcut = Mini player (Ctrl+M)

@@ -136,10 +136,23 @@ impl super::Mini {
             return;
         }
         let pointer = ctx.input(|i| i.pointer.hover_pos());
-        self.swipe.filter(&mut raw.events, raw.time.unwrap_or_default(), pointer, raw.screen_rect.unwrap_or_else(|| ctx.content_rect()));
+        let bounds = self.swipe_bounds(raw.screen_rect.unwrap_or_else(|| ctx.content_rect()));
+        self.swipe.filter(&mut raw.events, raw.time.unwrap_or_default(), pointer, bounds);
+    }
+
+    /// Where a swipe can start: the strip, not its Up next list, which scrolls instead
+    /// (the whole gesture, its momentum too).
+    pub(super) fn swipe_bounds(&self, window: Rect) -> Rect {
+        if self.up_next && !super::pill_now() && !super::video_active() {
+            Rect::from_min_size(window.min, vec2(window.width(), window.height().min(super::SIZE.y)))
+        } else {
+            window
+        }
     }
 
     pub(in crate::ui) fn snap_after_swipe(&mut self, ctx: &egui::Context, frame: &eframe::Frame, now: f64) {
+        // For the strip's Up next list, which keeps above the taskbar.
+        self.work_area = (self.showing() && !super::pill_now() && !super::video_active()).then(|| work_area(ctx, frame)).flatten();
         if !self.showing() || super::moving() {
             self.swipe.slide = None;
             self.swipe.flick = None;
@@ -154,11 +167,13 @@ impl super::Mini {
             && let Some(area) = work_area(ctx, frame)
         {
             let flick = finger_direction(flick);
-            let (to, bottom) = corner(area, outer, flick, super::MARGIN / ctx.zoom_factor());
-            if self.card && self.grown {
-                // When the card closes, the pill stays against the same screen edge.
+            // The pill goes to the corner, not the room around it in its window.
+            let pad = vec2(0.0, super::pad());
+            let (to, bottom) = corner(area, Rect::from_min_max(outer.min + pad, outer.max - pad), flick, super::MARGIN / ctx.zoom_factor());
+            let to = to - pad;
+            if self.card {
+                // The card stays on the screen: away from the edge the pill goes to.
                 self.up = bottom;
-                self.lifted = bottom;
             }
             if let Some(slide) = &mut self.swipe.slide {
                 slide.to = to;
@@ -302,6 +317,32 @@ mod tests {
         let coast = Event::MouseWheel { unit: MouseWheelUnit::Point, source: MouseWheelSource::Momentum, phase: Start, delta: vec2(-60.0, 0.0), modifiers: Modifiers::NONE };
         assert_eq!(feed(1.01, vec![coast]), None);
         assert_eq!(feed(1.03, vec![pad(Start, vec2(0.0, -60.0))]), Some(vec2(0.0, -60.0) / (1.0 / 60.0)));
+    }
+
+    /// A swipe begun over the open Up next list scrolls it, its momentum too; one begun
+    /// over the strip above still moves the window.
+    #[test]
+    fn swipes_over_the_up_next_list_scroll_it() {
+        use TouchPhase::*;
+        let mut mini = super::super::Mini::load(|_: &str| None);
+        let window = Rect::from_min_size(Pos2::ZERO, vec2(400.0, super::super::SIZE.y + super::super::UP_NEXT_H));
+        assert_eq!(mini.swipe_bounds(window), window);
+        mini.up_next = true;
+        let bounds = mini.swipe_bounds(window);
+        assert_eq!(bounds, Rect::from_min_size(Pos2::ZERO, vec2(400.0, super::super::SIZE.y)));
+        let mut swipe = Swipe::default();
+        let over_list = pos2(200.0, 250.0);
+        let coast = Event::MouseWheel { unit: MouseWheelUnit::Point, source: MouseWheelSource::Momentum, phase: Move, delta: vec2(0.0, -30.0), modifiers: Modifiers::NONE };
+        let mut events = vec![pad(Start, vec2(0.0, -20.0)), pad(Move, vec2(0.0, -40.0)), pad(End, Vec2::ZERO), coast.clone()];
+        let original = events.clone();
+        swipe.filter(&mut events, 0.0, Some(over_list), bounds);
+        assert_eq!(events, original);
+        assert!(swipe.flick.is_none());
+        // Over the strip: the gesture is the swipe's, momentum and all.
+        let mut events = vec![pad(Start, vec2(0.0, -20.0)), pad(Move, vec2(0.0, -40.0)), pad(End, Vec2::ZERO), coast];
+        swipe.filter(&mut events, 1.0, Some(pos2(200.0, 50.0)), bounds);
+        assert!(events.is_empty());
+        assert!(swipe.flick.is_some());
     }
 
     #[test]

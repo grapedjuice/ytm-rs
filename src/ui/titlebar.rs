@@ -1142,7 +1142,7 @@ mod frame {
     use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Dwm::DwmExtendFrameIntoClientArea;
     use windows::Win32::Graphics::Gdi::{
-        BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
+        BLACK_BRUSH, ClientToScreen, FillRect, GetMonitorInfoW, GetStockObject, GetWindowDC, GetWindowRgnBox, HBRUSH, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect, MonitorFromWindow, ReleaseDC,
         ScreenToClient,
     };
     use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -1152,8 +1152,8 @@ mod frame {
     use windows::Win32::UI::WindowsAndMessaging::{
         GWL_STYLE, GetClientRect, GetWindowLongW, GetWindowRect, HTMAXBUTTON, IsZoomed, MINMAXINFO, NCCALCSIZE_PARAMS, STYLESTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
         SWP_NOZORDER, SetWindowLongW, SetWindowPos, WM_GETMINMAXINFO, WM_MOUSEMOVE, WM_NCACTIVATE, WM_NCCALCSIZE, WM_NCHITTEST, WM_NCLBUTTONDBLCLK, WM_NCLBUTTONDOWN, WM_NCLBUTTONUP,
-        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
-        WS_CAPTION, WS_SYSMENU,
+        WM_CANCELMODE, WM_CAPTURECHANGED, WM_DPICHANGED, WM_NCMOUSELEAVE, WM_NCMOUSEMOVE, WM_NCPAINT, WM_SETICON, WM_SETTEXT, WM_SIZE, WM_STYLECHANGING, WM_WINDOWPOSCHANGING, WINDOWPOS,
+        WS_CAPTION, WS_SYSMENU, WS_VISIBLE,
     };
     use windows::core::w;
 
@@ -1161,6 +1161,10 @@ mod frame {
 
     /// The style the window goes without (`super::strip`), or 0.
     static STRIPPED: AtomicU32 = AtomicU32::new(0);
+
+    /// Windows' own messages to draw a title bar and a frame the old way (not in its headers).
+    const WM_NCUAHDRAWCAPTION: u32 = 0xAE;
+    const WM_NCUAHDRAWFRAME: u32 = 0xAF;
 
     /// Whether a Windhawk mod is in the process. Windhawk loads its engine into every
     /// program, mods or not, but only a mod brings its C++ library, `libc++.whl`.
@@ -1368,6 +1372,33 @@ mod frame {
                 if msg == WM_NCPAINT {
                     clear_edge(hwnd);
                     return LRESULT(1);
+                }
+            }
+            // Clipped to a shape (the mini player's pill), the window's frame is no longer
+            // the desktop's to draw but Windows' own, which draws an old-style title bar
+            // over the app until its next frame: as the shape changes, on activation, and
+            // for a new title or icon. None of it is drawn, as for the frameless window above.
+            if matches!(msg, WM_NCACTIVATE | WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME | WM_SETTEXT | WM_SETICON) && GetWindowRgnBox(hwnd, &mut RECT::default()).0 != 0 {
+                match msg {
+                    WM_NCACTIVATE => {
+                        DefSubclassProc(hwnd, msg, wparam, LPARAM(-1));
+                        return LRESULT(1);
+                    }
+                    WM_NCPAINT | WM_NCUAHDRAWCAPTION | WM_NCUAHDRAWFRAME => return LRESULT(0),
+                    // The title and the icon are still set: only while the window counts as
+                    // hidden does Windows not draw them.
+                    _ => {
+                        let style = GetWindowLongW(hwnd, GWL_STYLE);
+                        let visible = style & WS_VISIBLE.0 as i32 != 0;
+                        if visible {
+                            SetWindowLongW(hwnd, GWL_STYLE, style & !(WS_VISIBLE.0 as i32));
+                        }
+                        let result = DefSubclassProc(hwnd, msg, wparam, lparam);
+                        if visible {
+                            SetWindowLongW(hwnd, GWL_STYLE, GetWindowLongW(hwnd, GWL_STYLE) | WS_VISIBLE.0 as i32);
+                        }
+                        return result;
+                    }
                 }
             }
             if msg != WM_NCCALCSIZE || wparam.0 == 0 {

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::Arc;
 
 use crate::jam::QueueEntry as JamEntry;
-use crate::model::Track;
+use crate::model::{Link, Track};
 
 /// A song at one place in the playback queue.
 #[derive(Clone, Default)]
@@ -88,6 +88,8 @@ impl From<Track> for Entry {
 pub struct Picked {
     /// Picking, even with nothing picked yet (the picks can be picked off again).
     pub on: bool,
+    /// Picking from the Pick button: every click picks, Double-click to play's too.
+    pub mode: bool,
     /// The picked rows.
     pub rows: std::collections::BTreeSet<usize>,
     /// The row the last pick by hand was on: with Shift, a run of rows picks from it.
@@ -99,7 +101,20 @@ pub struct Picked {
 impl Picked {
     /// Start picking, with nothing picked yet.
     pub fn start(&mut self) {
-        *self = Self { on: true, ..Self::default() };
+        *self = Self { on: true, mode: true, ..Self::default() };
+    }
+
+    /// Pick row `i` alone, as a click does with Double-click to play on.
+    pub fn only(&mut self, i: usize) {
+        *self = Self { on: true, rows: [i].into(), anchor: Some(i), cursor: Some(i), mode: false };
+    }
+
+    /// Do what a click on row `i` picked (`widgets::row_click`).
+    pub fn click(&mut self, i: usize, pick: super::widgets::RowPick) {
+        match pick {
+            super::widgets::RowPick::Only => self.only(i),
+            p => self.pick(i, p == super::widgets::RowPick::Range),
+        }
     }
 
     pub fn clear(&mut self) {
@@ -274,6 +289,17 @@ impl Queue {
         self.index.and_then(|i| self.entries.get(i))
     }
 
+    /// `album` for every copy of song `id` that has none (a song played from a card, whose
+    /// text doesn't name its album). Whether any took it.
+    pub fn name_album(&mut self, id: &str, album: &Link) -> bool {
+        let mut named = false;
+        for e in self.entries.iter_mut().filter(|e| e.track.id == id && e.track.album.is_none()) {
+            e.track.album = Some(album.clone());
+            named = true;
+        }
+        named
+    }
+
     /// The song playing joined after the queue started, rather than being what it was
     /// started with.
     pub fn plays_elsewhere(&self) -> bool {
@@ -434,6 +460,57 @@ impl Queue {
             }
             None => false,
         }
+    }
+
+    /// `advance`, past the songs in `hidden` (a song's Hide song). False when none is left
+    /// to play, and then the queue stays on the song it was on.
+    pub fn advance_past(&mut self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.step_past(hidden, Self::advance)
+    }
+
+    /// `back`, past the songs in `hidden`, as `advance_past`.
+    pub fn back_past(&mut self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.step_past(hidden, Self::back)
+    }
+
+    fn step_past(&mut self, hidden: &std::collections::HashSet<String>, step: fn(&mut Self) -> bool) -> bool {
+        let from = self.index;
+        // An explicit song left to finish goes once the queue steps off it (`drop_explicit`):
+        // kept here, it comes back if no song is found to step to.
+        let leaving = self.current().is_some_and(|t| self.hide_explicit && t.explicit).then(|| (self.entries.clone(), self.sel.clone()));
+        for _ in 0..self.entries.len().max(1) {
+            if !step(self) {
+                break;
+            }
+            if !self.current().is_some_and(|t| hidden.contains(&t.id)) {
+                return true;
+            }
+        }
+        if let Some((entries, sel)) = leaving {
+            (self.entries, self.sel) = (entries, sel);
+        }
+        self.index = from;
+        false
+    }
+
+    /// Repeat One replays the song, unless it's hidden, or an explicit one left to finish when
+    /// those were hidden.
+    pub fn repeats_one(&self, hidden: &std::collections::HashSet<String>) -> bool {
+        self.repeat == Repeat::One && !self.current().is_some_and(|t| (self.hide_explicit && t.explicit) || hidden.contains(&t.id))
+    }
+
+    /// What gapless handoff stages after the current song: none at the end of a playlist still
+    /// loading (`advance` waits for more there instead of wrapping on Repeat All), or when what
+    /// comes is explicit while those are hidden, or hidden itself (the song's end skips it).
+    pub fn gapless_next(&self, repeat_one: bool, hidden: &std::collections::HashSet<String>) -> Option<&Track> {
+        let track = if repeat_one {
+            self.current()
+        } else if self.fill.is_some() && self.at_end() {
+            None
+        } else {
+            self.upcoming()
+        }?;
+        (!(self.hide_explicit && track.explicit) && !hidden.contains(&track.id)).then_some(track)
     }
 
     /// What plays after the current song, to fetch ahead.
@@ -1112,6 +1189,21 @@ mod tests {
         Track { id: id.into(), title: id.into(), artists: vec![], ..Default::default() }
     }
 
+    #[test]
+    fn a_song_without_an_album_takes_the_one_looked_up() {
+        let album = |name: &str| crate::model::Link { name: name.into(), id: Some(format!("MPREb_{name}")) };
+        let mut q = queue(&["a", "b", "a"], 0, Repeat::Off);
+        q.entries[1].track.album = Some(album("Own"));
+        assert!(q.name_album("a", &album("Found")));
+        let albums: Vec<_> = q.entries.iter().map(|e| e.track.album.as_ref().map(|a| a.name.as_str())).collect();
+        assert_eq!(albums, [Some("Found"), Some("Own"), Some("Found")]);
+        // The album a song came with stays, and so does one already found.
+        assert!(!q.name_album("b", &album("Found")));
+        assert!(!q.name_album("a", &album("Other")));
+        assert!(!q.name_album("gone", &album("Found")));
+        assert_eq!(q.current().and_then(|t| t.album.as_ref()).map(|a| a.name.as_str()), Some("Found"));
+    }
+
     fn queue(songs: &[&str], index: usize, repeat: Repeat) -> Queue {
         let mut q = Queue::new(repeat);
         assert!(q.replace(songs.iter().map(|s| track(s)).collect(), index, None));
@@ -1735,5 +1827,73 @@ mod tests {
         back.toggle_shuffle();
         assert!(!back.entries.iter().any(|e| e.track.id.starts_with('r')), "{:?}", ids(&back));
         assert_eq!(back.entries.len(), 8);
+    }
+
+    fn hidden(ids: &[&str]) -> std::collections::HashSet<String> {
+        ids.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn next_and_previous_step_past_hidden_songs() {
+        let mut q = queue(&["a", "b", "c", "d"], 0, Repeat::Off);
+        let h = hidden(&["b", "c"]);
+        assert!(q.advance_past(&h));
+        assert_eq!(q.index, Some(3));
+        assert!(q.back_past(&h));
+        assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn with_only_hidden_songs_left_the_queue_stays_on_the_song_playing() {
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert!(!q.advance_past(&hidden(&["b", "c"])));
+        assert_eq!(q.index, Some(0));
+        q.index = Some(2);
+        assert!(!q.back_past(&hidden(&["a", "b"])));
+        assert_eq!(q.index, Some(2));
+        // Repeat All comes round to the song playing, and with every song hidden it stops.
+        let mut q = queue(&["a", "b", "c"], 0, Repeat::All);
+        assert!(q.advance_past(&hidden(&["b", "c"])));
+        assert_eq!(q.index, Some(0));
+        assert!(!q.advance_past(&hidden(&["a", "b", "c"])));
+        assert_eq!(q.index, Some(0));
+    }
+
+    #[test]
+    fn an_explicit_song_left_to_finish_stays_when_only_hidden_songs_follow() {
+        for repeat in [Repeat::Off, Repeat::All] {
+            let mut q = queue(&["a", "b", "c", "d"], 1, repeat);
+            q.entries[1].track.explicit = true;
+            q.hide_explicit = true;
+            q.sel.rows = [2].into();
+            assert!(!q.advance_past(&hidden(&["a", "c", "d"])));
+            assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d"], Some(1)));
+            assert_eq!(q.current().map(|t| t.id.as_str()), Some("b"));
+            assert_eq!(q.sel.rows, [2].into());
+            assert!(!q.back_past(&hidden(&["a", "c", "d"])));
+            assert_eq!((ids(&q), q.index), (vec!["a", "b", "c", "d"], Some(1)));
+            // With a song to go to, it goes as it always did.
+            assert!(q.advance_past(&hidden(&["c"])));
+            assert_eq!((ids(&q), q.current().map(|t| t.id.as_str())), (vec!["a", "c", "d"], Some("d")));
+        }
+    }
+
+    #[test]
+    fn repeat_one_doesnt_replay_a_hidden_song() {
+        let q = queue(&["a", "b"], 0, Repeat::One);
+        assert!(q.repeats_one(&hidden(&[])));
+        assert!(q.repeats_one(&hidden(&["b"])));
+        assert!(!q.repeats_one(&hidden(&["a"])));
+    }
+
+    #[test]
+    fn gapless_doesnt_stage_a_hidden_song() {
+        let q = queue(&["a", "b", "c"], 0, Repeat::Off);
+        assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("b"));
+        // The song's end skips it instead, onto what plays.
+        assert!(q.gapless_next(false, &hidden(&["b"])).is_none());
+        let q = queue(&["a", "b"], 1, Repeat::All);
+        assert_eq!(q.gapless_next(false, &hidden(&[])).map(|t| t.id.as_str()), Some("a"));
+        assert!(q.gapless_next(false, &hidden(&["a"])).is_none());
     }
 }

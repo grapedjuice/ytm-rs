@@ -25,6 +25,11 @@ const BATCH_SEPARATOR: &str = "\n\n;\n\n";
 pub struct Extras {
     pub roman: Vec<Option<String>>,
     pub trans: Vec<Option<String>>,
+    /// Fingerprint of the lines these were made from. The same song can be shown from a
+    /// different source (a custom pick) with the same number of lines, and that source's
+    /// translation must not be served in its place.
+    #[serde(default)]
+    pub lines_hash: u64,
 }
 
 pub struct Client {
@@ -41,8 +46,10 @@ impl Client {
     /// `cache_key` names the song and source; `lang` is the language the lyrics say they're in.
     pub async fn extras(&self, cache_key: &str, lines: &[String], lang: Option<&str>, target: &str) -> Option<Extras> {
         let file = self.dir.join(format!("{}.json", safe_name(&format!("{cache_key}_{target}"))));
+        let hash = lines_hash(lines);
         if let Some(e) = std::fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Extras>(&b).ok())
             && e.roman.len() == lines.len()
+            && e.lines_hash == hash
         {
             return Some(e);
         }
@@ -111,7 +118,11 @@ impl Client {
         }
 
         let pick = |table: &[Option<String>], l: &str| uniq.iter().position(|u| *u == l.trim()).and_then(|i| table[i].clone());
-        let e = Extras { roman: lines.iter().map(|l| pick(&roman, l)).collect(), trans: lines.iter().map(|l| pick(&trans, l)).collect() };
+        let e = Extras {
+            roman: lines.iter().map(|l| pick(&roman, l)).collect(),
+            trans: lines.iter().map(|l| pick(&trans, l)).collect(),
+            lines_hash: hash,
+        };
         if complete {
             let _ = std::fs::create_dir_all(&self.dir);
             let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
@@ -196,6 +207,18 @@ fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '-' | '_') { c } else { '_' }).collect()
 }
 
+/// A fingerprint of the exact lines extras were made from, so a cached set is only ever
+/// reused for the same lyrics.
+fn lines_hash(lines: &[String]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    lines.len().hash(&mut h);
+    for l in lines {
+        l.hash(&mut h);
+    }
+    h.finish()
+}
+
 fn same_lang(a: &str, b: &str) -> bool {
     let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
     base(a) == base(b)
@@ -255,4 +278,21 @@ pub fn script_language(s: &str) -> Option<&'static str> {
 /// Whether a line has letters outside the Latin script (kana, hangul, Cyrillic, ...).
 pub fn non_latin(s: &str) -> bool {
     s.chars().any(|c| c.is_alphabetic() && !matches!(c as u32, 0..=0x024F | 0x1E00..=0x1EFF | 0x2C60..=0x2C7F | 0xA720..=0xA7FF | 0xFF21..=0xFF5A))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cache_entry_only_matches_the_lines_it_was_made_from() {
+        let a = vec!["one".to_owned(), "two".to_owned()];
+        let b = vec!["một".to_owned(), "hai".to_owned()];
+        assert_eq!(lines_hash(&a), lines_hash(&a.clone()));
+        // Same line count, different lyrics (another source for the same song): not the same.
+        assert_ne!(lines_hash(&a), lines_hash(&b));
+        // Same lyrics with one line moved: not the same either.
+        let swapped = vec!["two".to_owned(), "one".to_owned()];
+        assert_ne!(lines_hash(&a), lines_hash(&swapped));
+    }
 }

@@ -880,10 +880,11 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
     ui.painter().rect_filled(rect, theme::corner(10.0), theme::glass(0.05 + 0.06 * hover));
     let pad = 12.0;
     let top_y = rect.top() + 18.0;
-    let name_g = widgets::galley(ui, lyrics.provider.name(), theme::semibold(13.5), theme::text(), rect.width() * 0.55);
+    let name = lyrics.display_name();
+    let name_g = widgets::galley(ui, &name, theme::semibold(13.5), theme::text(), rect.width() * 0.55);
     let name_w = name_g.size().x;
     ui.painter().galley(pos2(rect.left() + pad, top_y - name_g.size().y / 2.0), name_g, theme::text());
-    let sync = lyrics.provider.sync();
+    let sync = lyrics.sync_kind();
     let dot_x = rect.left() + pad + name_w + 10.0;
     ui.painter().circle_filled(pos2(dot_x, top_y), 3.0, super::nowplaying::sync_color(sync));
     let meta = format!("{} · {}", super::nowplaying::sync_label(sync), crate::tr!("dialog-lyrics-lines", count = count));

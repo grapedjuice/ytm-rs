@@ -109,7 +109,7 @@ pub enum Req {
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `generation` comes
     /// back with the answer, so one about lines the lyrics no longer are is never shown.
-    LyricsExtras { video_id: String, source: String, lines: Vec<String>, lang: Option<String>, target: String, generation: u64 },
+    LyricsExtras { video_id: String, source: String, lines: Vec<String>, starts: Vec<i32>, lang: Option<String>, target: String, generation: u64 },
     /// Process cover art for the background; `key` is echoed back. `None`: the song has
     /// no cover (answered at once, with none).
     Art { key: String, url: Option<String> },
@@ -284,6 +284,14 @@ fn newest_edit(edits: &mut Option<HashMap<String, u64>>, video_id: &str, edit: u
 /// `video_id`'s newest lyrics edit (save or reset), to tell later whether one came since.
 fn lyrics_edit_now(edits: &Option<HashMap<String, u64>>, video_id: &str) -> Option<u64> {
     edits.as_ref().and_then(|e| e.get(video_id)).copied()
+}
+
+fn simpmusic_refresh_edit_current(started: Option<u64>, latest: Option<u64>, edit: u64) -> bool {
+    latest == Some(edit) || (edit == 0 && started.is_none() && latest.is_none())
+}
+
+fn simpmusic_source(source: &str) -> bool {
+    lyrics::Provider::from_pin_key(source).is_some_and(lyrics::Provider::is_simpmusic)
 }
 
 /// What a link is looked up for.
@@ -646,6 +654,8 @@ pub enum Resp {
     /// Every source's lyrics for a song (empty when nobody has them). `custom`: saved by the
     /// user. `edit`: the request's, older than the song's newest edit when it's out of date.
     Lyrics { video_id: String, lyrics: LyricsSet, custom: bool, edit: u64 },
+    /// A background refresh of saved lyrics; it does not complete another lyrics request.
+    LyricsRefresh { video_id: String, lyrics: LyricsSet, edit: u64 },
     /// Results of a manual lyrics search (`generation` matches the request).
     ManualLyricsSearch { video_id: String, generation: u64, results: Result<LyricsSet, String> },
     /// User-chosen or imported lyrics saved for `video_id` (`edit`: the request's).
@@ -1798,7 +1808,7 @@ impl Backend {
                 Req::Upload(files) => self.upload(&files).await?,
                 Req::Lyrics { track, edit } => {
                     let video_id = track.id.clone();
-                    let (lyrics, custom) = self.lyrics_for(&track).await;
+                    let (lyrics, custom) = self.lyrics_for(&track, Some(edit)).await;
                     Resp::Lyrics { lyrics, video_id, custom, edit }
                 }
                 Req::ManualLyricsSearch { video_id, title, artist, album, duration, generation } => {
@@ -1844,7 +1854,7 @@ impl Backend {
                         Err(e) => {
                             log::warn!("couldn't clear the custom lyrics of {}: {e}", track.id);
                             let _ = self.tx.send(Resp::Error(crate::tr!("toast-lyrics-reset-failed").to_owned()));
-                            let (lyrics, custom) = self.lyrics_for(&track).await;
+                            let (lyrics, custom) = self.lyrics_for(&track, Some(edit)).await;
                             Resp::Lyrics { video_id: track.id, lyrics, custom, edit }
                         }
                         Ok(true) => {
@@ -1919,9 +1929,25 @@ impl Backend {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
                 }
-                Req::LyricsExtras { video_id, source, lines, lang, target, generation } => {
+                Req::LyricsExtras { video_id, source, lines, starts, lang, target, generation } => {
                     let key = format!("{video_id}_{source}");
-                    let Some(extras) = self.translate.extras(&key, &lines, lang.as_deref(), &target).await else { return Ok(None) };
+                    let fallback = self.translate.extras(&key, &lines, lang.as_deref(), &target).await;
+                    let simpmusic = if simpmusic_source(&source) {
+                        self.translate.simpmusic(&video_id, &target, &lines, &starts).await
+                    } else {
+                        None
+                    };
+                    let Some(mut extras) = fallback.or_else(|| simpmusic.clone()) else { return Ok(None) };
+                    if let Some(simpmusic) = simpmusic {
+                        for (index, translation) in simpmusic.trans.into_iter().enumerate() {
+                            if let Some(translation) = translation.filter(|text| !text.trim().is_empty())
+                                && extras.trans.len() == lines.len()
+                                && index < lines.len()
+                            {
+                                extras.trans[index] = Some(translation);
+                            }
+                        }
+                    }
                     Resp::LyricsExtras { video_id, source, target, extras, generation }
                 }
                 Req::Art { key, url } => {
@@ -2021,7 +2047,7 @@ impl Backend {
                     // Its lyrics too, for offline; the download is done without waiting for them.
                     let (this, song) = (self.clone(), t.clone());
                     tokio::spawn(async move {
-                        let found = this.lyrics_for(&song).await.0.sources.len();
+                        let found = this.lyrics_for(&song, None).await.0.sources.len();
                         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
                     });
                     Resp::Downloaded { title: t.title, path }
@@ -2541,7 +2567,7 @@ impl Backend {
     /// A song's lyrics and whether they are user-saved custom lyrics. A downloaded song's
     /// are kept: shown at once from what was saved (offline too), and saved again from a
     /// fresh look in the background unless custom lyrics exist.
-    async fn lyrics_for(&self, t: &Track) -> (LyricsSet, bool) {
+    async fn lyrics_for(&self, t: &Track, edit: Option<u64>) -> (LyricsSet, bool) {
         let custom = tokio::task::spawn_blocking({
             let store = self.lyrics.clone();
             let id = t.id.clone();
@@ -2587,7 +2613,12 @@ impl Backend {
             });
         }
         let saved = match saved {
-            Some(saved) if saved_lyrics_current(&saved, age, lyrics::netease_enabled()) => {
+            Some(saved) if saved_lyrics_current(
+                &saved,
+                age,
+                lyrics::netease_enabled(),
+                lyrics::simpmusic_enabled(),
+            ) => {
                 // The file's lyrics tag follows a source order changed since (no lookup).
                 let id = t.id.clone();
                 tokio::task::spawn_blocking(move || crate::downloads::follow_lyric_choice(&id));
@@ -2619,11 +2650,27 @@ impl Backend {
             // until it names who submitted the same lyrics.
             Some(mut saved) => {
                 let uncredited: Vec<_> = saved.sources.iter().filter(|l| l.provider.is_unison() && l.unison.is_none()).cloned().collect();
-                if !uncredited.is_empty() {
+                let simpmusic_missing = lyrics::simpmusic_enabled() && !saved.sources.iter().any(|l| l.provider.is_simpmusic());
+                if !uncredited.is_empty() || simpmusic_missing {
                     saved.credit_unison(&video_id);
                     let this = self.clone();
+                    let update_id = video_id.clone();
                     tokio::spawn(async move {
                         let Ok(fresh) = fresh.await else { return };
+                        if simpmusic_missing
+                            && let Some(edit) = edit
+                            && fresh.sources.iter().any(|l| l.provider.is_simpmusic())
+                        {
+                            let latest = lyrics_edit_now(&lyrics_edits(), &update_id);
+                            if simpmusic_refresh_edit_current(started, latest, edit) {
+                                let _ = this.tx.send(Resp::LyricsRefresh {
+                                    video_id: update_id.clone(),
+                                    lyrics: fresh.clone(),
+                                    edit,
+                                });
+                                this.wake();
+                            }
+                        }
                         let credits: Vec<_> = uncredited
                             .iter()
                             .filter_map(|old| {
@@ -3436,7 +3483,7 @@ impl Backend {
             return Ok(None);
         }
         // Its lyrics too, for offline: before the next song, so a long run doesn't pile them up.
-        let found = self.lyrics_for(&song).await.0.sources.len();
+        let found = self.lyrics_for(&song, None).await.0.sources.len();
         log::info!("download {}: lyrics from {found} source(s) kept", song.id);
         Ok(Some(Saved { id: song.id, path, new }))
     }
@@ -4089,13 +4136,20 @@ pub fn art_url(t: &Track) -> Option<String> {
 
 /// A downloaded song's saved lyrics are as good as a fresh look's: saved within the time
 /// the lyrics cache believes an answer, every Unison source with its credit, and NetEase's
-/// in while that source is on (it may just have been switched on). Lyrics saved while a
-/// source failed to answer are looked up again, to fill in what it missed.
-fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, netease_on: bool) -> bool {
+/// in while that source is on (it may just have been switched on). SimpMusic is likewise
+/// looked up when enabled but absent. Lyrics saved while a source failed to answer are
+/// looked up again, to fill in what it missed.
+fn saved_lyrics_current(
+    saved: &LyricsSet,
+    age: Option<std::time::Duration>,
+    netease_on: bool,
+    simpmusic_on: bool,
+) -> bool {
     age.is_some_and(|a| a < std::time::Duration::from_secs(lyrics::CACHE_TTL))
         && !saved.incomplete
         && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
         && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
+        && (!simpmusic_on || saved.sources.iter().any(|l| l.provider.is_simpmusic()))
 }
 
 #[cfg(test)]
@@ -4114,28 +4168,31 @@ mod saved_lyrics_tests {
     #[test]
     fn fresh_saved_lyrics_skip_the_fresh_look() {
         let saved = set(Provider::LrclibSynced, None);
-        assert!(saved_lyrics_current(&saved, Some(DAY), false));
-        assert!(saved_lyrics_current(&saved, Some(27 * DAY), false));
+        assert!(saved_lyrics_current(&saved, Some(DAY), false, false));
+        assert!(saved_lyrics_current(&saved, Some(27 * DAY), false, false));
     }
 
     #[test]
     fn old_missing_or_uncredited_lyrics_are_looked_up_again() {
         let saved = set(Provider::LrclibSynced, None);
         // Older than the cache's 28 days, or of no known age.
-        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), false));
-        assert!(!saved_lyrics_current(&saved, None, false));
+        assert!(!saved_lyrics_current(&saved, Some(29 * DAY), false, false));
+        assert!(!saved_lyrics_current(&saved, None, false, false));
         // NetEase on, and nothing of it saved: it may have just been switched on.
-        assert!(!saved_lyrics_current(&saved, Some(DAY), true));
+        assert!(!saved_lyrics_current(&saved, Some(DAY), true, false));
+        // SimpMusic switched on since the saved lyrics were fetched.
+        assert!(!saved_lyrics_current(&saved, Some(DAY), false, true));
+        assert!(saved_lyrics_current(&set(Provider::SimpMusicSynced, None), Some(DAY), false, true));
         // Unison's lyrics without its credit wait for the fresh look to name the submitter.
         let unison = Provider::UnisonSynced;
-        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false));
+        assert!(!saved_lyrics_current(&set(unison, None), Some(DAY), false, false));
     }
 
     #[test]
     fn lyrics_saved_while_a_source_failed_are_looked_up_again() {
         // Still saved (and shown offline), but a fresh look fills in what the source missed.
         let partial = LyricsSet { incomplete: true, ..set(Provider::LrclibSynced, None) };
-        assert!(!saved_lyrics_current(&partial, Some(DAY), false));
+        assert!(!saved_lyrics_current(&partial, Some(DAY), false, false));
     }
 }
 
@@ -4161,6 +4218,23 @@ mod lyrics_edit_tests {
         // An older edit arriving late changes nothing.
         assert!(!newest_edit(&mut edits, "v", 1));
         assert_eq!(lyrics_edit_now(&edits, "v"), started);
+    }
+
+    #[test]
+    fn simpmusic_refresh_accepts_the_default_edit_but_rejects_a_stale_edit() {
+        assert!(simpmusic_refresh_edit_current(None, None, 0));
+        assert!(!simpmusic_refresh_edit_current(None, None, 1));
+        assert!(simpmusic_refresh_edit_current(Some(1), Some(1), 1));
+        assert!(!simpmusic_refresh_edit_current(None, Some(1), 0));
+        assert!(!simpmusic_refresh_edit_current(None, Some(2), 1));
+    }
+
+    #[test]
+    fn lyrics_extras_recognizes_every_simpmusic_provider_key() {
+        for source in ["simpmusic-richsynced", "simpmusic-synced", "simpmusic-plain", "simpmusic"] {
+            assert!(simpmusic_source(source));
+        }
+        assert!(!simpmusic_source("lrclib-synced"));
     }
 }
 

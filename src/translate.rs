@@ -5,12 +5,13 @@
 //! Results are cached on disk per song, source and target language.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 const UNISON_TRANSLATE: &str = "https://unison.betterlyrics.org/translate";
+const SIMPMUSIC_API: &str = "https://api-lyrics.simpmusic.org";
 /// Same API under two client IDs. Google sometimes answers the first with a 429
 /// "automated queries" page for a while; the Chrome dictionary extension's client
 /// keeps working when it does.
@@ -35,11 +36,12 @@ pub struct Extras {
 pub struct Client {
     http: reqwest::Client,
     dir: PathBuf,
+    simpmusic_unavailable: std::sync::Mutex<Option<Instant>>,
 }
 
 impl Client {
     pub fn new(http: reqwest::Client, data_dir: &Path) -> Self {
-        Self { http, dir: data_dir.join("translations") }
+        Self { http, dir: data_dir.join("translations"), simpmusic_unavailable: Default::default() }
     }
 
     /// Romanization (non-Latin lines only) and translation into `target` for `lines`.
@@ -128,6 +130,103 @@ impl Client {
             let _ = std::fs::write(&file, serde_json::to_vec(&e).unwrap_or_default());
         }
         Some(e)
+    }
+
+    /// Submitted translations from SimpMusic, aligned to the source by start time.
+    pub async fn simpmusic(&self, video_id: &str, target: &str, lines: &[String], starts: &[i32]) -> Option<Extras> {
+        if video_id.is_empty() || lines.is_empty() {
+            return None;
+        }
+        let target = target.split(['-', '_']).next().unwrap_or(target).to_lowercase();
+        let base = std::env::var("YTM_SIMPMUSIC_API").unwrap_or_else(|_| SIMPMUSIC_API.to_owned());
+        let now = Instant::now();
+        if self.simpmusic_unavailable.lock().unwrap().is_some_and(|until| until > now) {
+            return None;
+        }
+        let key = format!("simpmusic_{video_id}_{target}");
+        let file = self.dir.join(format!("{}.json", safe_name(&key)));
+        let hash = lines_hash(lines);
+        if let Some(extras) = std::fs::read(&file).ok().and_then(|bytes| serde_json::from_slice::<Extras>(&bytes).ok())
+            && extras.trans.len() == lines.len()
+            && extras.lines_hash == hash
+        {
+            return Some(extras);
+        }
+
+        let user_agent = concat!("ytm-rs/", env!("CARGO_PKG_VERSION"), " (https://github.com/grapedjuice/ytm-rs)");
+        let languages: Value = match self.http
+            .get(format!("{}/v1/translated/{}", base.trim_end_matches('/'), video_id))
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+        {
+            Ok(response) => {
+                if matches!(response.status(), reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS) {
+                    *self.simpmusic_unavailable.lock().unwrap() = Some(now + Duration::from_secs(2 * 60));
+                    return None;
+                }
+                match response.error_for_status() {
+                    Ok(response) => match response.json::<Value>().await {
+                        Ok(value) => value,
+                        Err(_) => return None,
+                    },
+                    Err(_) => return None,
+                }
+            }
+            Err(_) => return None,
+        };
+        let available = envelope_items(&languages)
+            .iter()
+            .filter_map(|item| item.get("language").and_then(Value::as_str))
+            .any(|language| same_lang(language, &target));
+        if !available {
+            return None;
+        }
+
+        let translated: Value = match self.http
+            .get(format!("{}/v1/translated/{}/{}", base.trim_end_matches('/'), video_id, target))
+            .header(reqwest::header::USER_AGENT, user_agent)
+            .header(reqwest::header::ACCEPT, "application/json")
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+        {
+            Ok(response) => {
+                if matches!(response.status(), reqwest::StatusCode::FORBIDDEN | reqwest::StatusCode::TOO_MANY_REQUESTS) {
+                    *self.simpmusic_unavailable.lock().unwrap() = Some(now + Duration::from_secs(2 * 60));
+                    return None;
+                }
+                match response.error_for_status() {
+                    Ok(response) => match response.json::<Value>().await {
+                        Ok(value) => value,
+                        Err(_) => return None,
+                    },
+                    Err(_) => return None,
+                }
+            }
+            Err(_) => return None,
+        };
+        let text = envelope_object(&translated)
+            .and_then(|object| object.get("translatedLyric").and_then(Value::as_str))?;
+        let translated = crate::lyrics::parse_lrc(text, 0);
+        let mut trans = vec![None; lines.len()];
+        for (index, line) in lines.iter().enumerate() {
+            if line.trim().is_empty() {
+                continue;
+            }
+            let start = starts.get(index).copied().unwrap_or(0);
+            let translation = translated.iter().find(|candidate| {
+                candidate.start.abs_diff(start) <= 500
+                    && !candidate.text.trim().is_empty()
+            }).map(|candidate| candidate.text.trim().to_owned());
+            trans[index] = translation;
+        }
+        let extras = Extras { roman: vec![None; lines.len()], trans, lines_hash: hash };
+        let _ = std::fs::create_dir_all(&self.dir);
+        let _ = std::fs::write(&file, serde_json::to_vec(&extras).unwrap_or_default());
+        Some(extras)
     }
 
     /// Unison answers translation and romanization for every line in one request.
@@ -222,6 +321,15 @@ fn lines_hash(lines: &[String]) -> u64 {
 fn same_lang(a: &str, b: &str) -> bool {
     let base = |s: &str| s.split(['-', '_']).next().unwrap_or_default().to_ascii_lowercase();
     base(a) == base(b)
+}
+
+fn envelope_items(value: &Value) -> Vec<&Value> {
+    value.get("data").and_then(Value::as_array).into_iter().flatten().collect()
+}
+
+fn envelope_object(value: &Value) -> Option<&serde_json::Map<String, Value>> {
+    value.get("data").and_then(Value::as_object)
+        .or_else(|| value.as_object())
 }
 
 /// Languages Google romanizes (`ROMANIZATION_LANGUAGES`).

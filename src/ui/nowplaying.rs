@@ -2544,13 +2544,18 @@ fn lyric_options(app: &mut App, ui: &mut Ui) {
         if let Some(shown) = shown {
             let n = available.len();
             let mut pick = None;
+            let shown_lyrics = set.get(shown);
+            let shown_name = shown_lyrics.map_or_else(|| shown.name().to_owned(), crate::lyrics::Lyrics::display_name);
+            let shown_sync = shown_lyrics.map_or_else(|| shown.sync(), crate::lyrics::Lyrics::sync_kind);
             // One row, the source shown on it; the others open beside the menu.
             // With only one, the row says so in its tip, so the label stays short.
             let tip = (n <= 1).then(|| crate::tr!("player-only-lyrics-source"));
-            submenu_row(ui, crate::tr!("player-lyrics-source"), shown.name(), Some(sync_color(shown.sync())), tip, n > 1, |ui| {
+            submenu_row(ui, crate::tr!("player-lyrics-source"), &shown_name, Some(sync_color(shown_sync)), tip, n > 1, |ui| {
                 widgets::menu_body(ui, 300.0);
                 for p in &available {
-                    if source_row(ui, p.name(), p.sync(), *p == shown) {
+                    let Some(lyrics) = set.get(*p) else { continue };
+                    let name = lyrics.display_name();
+                    if source_row(ui, &name, lyrics.sync_kind(), *p == shown) {
                         pick = Some(*p);
                         ui.close();
                     }

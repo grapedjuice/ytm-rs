@@ -689,6 +689,9 @@ pub enum Resp {
     RemoveFailed { id: String, video_ids: Vec<String>, error: String },
     /// A playlist wasn't deleted, though it's left the library here already.
     DeleteFailed { error: String },
+    /// A removal from the library answered: `Ok`, the list it changed; `Err`, why YouTube
+    /// Music didn't take it, though it's gone from here already.
+    RemovedFromLibrary { target: Target, result: Result<String, String> },
     /// `done`, here and below: an answer to an add the Add to playlist dialog's Done sent.
     AddedToPlaylist { id: String, video_ids: Vec<String>, error: Option<String>, done: bool },
     /// None of `tracks` went in: some are in the playlist already ([`ytm::Duplicates::Ask`]).
@@ -759,6 +762,7 @@ impl Resp {
                 | Resp::Subscribed { .. }
                 | Resp::Related { .. }
                 | Resp::SpeedDialChanged { .. }
+                | Resp::RemovedFromLibrary { .. }
         )
     }
 
@@ -2254,22 +2258,35 @@ impl Backend {
                     Resp::Collaboration(ytm::collaboration(api, &info.playlist_id).await?)
                 }
                 Req::SaveToLibrary { target, save } => {
-                    let change = if save { PlaylistChange::SavedToLibrary } else { PlaylistChange::RemovedFromLibrary };
-                    match target {
-                        Target::Song(t) => {
-                            ytm::save_song(api, &t.id, save).await?;
-                            Resp::PlaylistChanged { id: ytm::LIBRARY_SONGS.to_owned(), change }
+                    let changed = async {
+                        match &target {
+                            Target::Song(t) => {
+                                ytm::save_song(api, &t.id, save).await?;
+                                Ok(ytm::LIBRARY_SONGS.to_owned())
+                            }
+                            Target::Album(id) => {
+                                let list = ytm::album_playlist(api, id).await?;
+                                ytm::save_collection(api, &list, save).await?;
+                                Ok(list)
+                            }
+                            Target::Playlist(id) => {
+                                ytm::save_collection(api, id, save).await?;
+                                Ok(id.clone())
+                            }
+                            Target::Artist(_) => anyhow::bail!("an artist isn't saved to the library"),
                         }
-                        Target::Album(id) => {
-                            let list = ytm::album_playlist(api, &id).await?;
-                            ytm::save_collection(api, &list, save).await?;
-                            Resp::PlaylistChanged { id: list, change }
-                        }
-                        Target::Playlist(id) => {
-                            ytm::save_collection(api, &id, save).await?;
-                            Resp::PlaylistChanged { id, change }
-                        }
-                        Target::Artist(_) => anyhow::bail!("an artist isn't saved to the library"),
+                    }
+                    .await;
+                    match (save, changed) {
+                        (true, changed) => Resp::PlaylistChanged { id: changed?, change: PlaylistChange::SavedToLibrary },
+                        // Taken out here already: the app puts back what YouTube Music still has.
+                        (false, result) => Resp::RemovedFromLibrary {
+                            target,
+                            result: result.map_err(|e| {
+                                log::warn!("{what} failed: {e:#}");
+                                crate::tr!("backend-error", operation = what, error = e.to_string())
+                            }),
+                        },
                     }
                 }
                 Req::SpeedDial { target, pin } => {

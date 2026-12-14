@@ -2998,7 +2998,6 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
     // Picking songs out of the queue: checkboxes lead the rows, clicks pick (Shift-click a
     // run of them), and a bar below takes what the picks are for.
     let picking = app.queue.sel.on;
-    let mods = ui.input(|i| i.modifiers);
     let start = app.queue.index.unwrap_or(0);
     // Above the list, so they stay in sight however far up it's scrolled.
     playing_from(app, ui);
@@ -3050,15 +3049,16 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             let remove = own_row(entry).map(widgets::PlaylistRemove::Queued);
             let o = widgets::RowOpts { current, added, remove, queue_remove, selected: picking.then(|| queue_state.sel.rows.contains(&i)), hidden: app.hidden_tracks.contains(&t.id), ..rows.opts(liked, t, None, false) };
             let resp = widgets::track_row(ui, t, &o, acts);
-            if resp.clicked() {
-                if picking || mods.command || mods.shift {
-                    // Ctrl-click picks one, Shift-click a run of them, a plain one while
-                    // picking toggles: the playing row picks like the rest.
-                    *picked_click = Some((i, mods.shift));
-                } else {
-                    // The playing row pauses/resumes instead of doing nothing.
-                    acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
-                }
+            // Ctrl-click picks one, Shift-click a run of them, a plain one while picking
+            // toggles, and with Double-click to play picks it alone: the playing row picks
+            // like the rest.
+            let click = widgets::row_click(ui, &resp, false, picking, queue_state.sel.mode);
+            if let Some(pick) = click.pick {
+                *picked_click = Some((i, pick));
+            }
+            if click.play {
+                // The playing row pauses/resumes instead of doing nothing.
+                acts.push(if current { Action::TogglePlay } else { Action::QueueJump(i) });
             }
         });
         let rows = row_drag::Rows { top, first: 0, lowest: 0, end: queue.len(), accent, spaced: (gap > 0.0).then_some((start, gap)) };
@@ -3073,8 +3073,8 @@ pub fn queue_list(app: &mut App, ui: &mut Ui, salt: &str) {
             ui.add_space(64.0);
         }
     });
-    if let Some((i, range)) = picked_click {
-        app.queue.sel.pick(i, range);
+    if let Some((i, pick)) = picked_click {
+        app.queue.sel.click(i, pick);
     }
     if picking {
         pick_bar(app, ui.ctx(), ui.max_rect(), salt);

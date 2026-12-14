@@ -467,6 +467,21 @@ impl Selection {
             }
         }
     }
+
+    /// Pick row `i` alone, as a click does with Double-click to play on.
+    pub fn only(&mut self, page: &Page, i: usize) {
+        *self = Self { page: Some(page.clone()), rows: [i].into(), anchor: Some(i), active: false };
+    }
+
+    /// Do what a click on row `i` was for (`widgets::row_click`): `true` when it plays.
+    pub fn click(&mut self, page: &Page, i: usize, shown: Option<&[usize]>, click: widgets::RowClick) -> bool {
+        match click.pick {
+            Some(widgets::RowPick::Only) => self.only(page, i),
+            Some(p) => self.pick(page, i, p == widgets::RowPick::Range, shown),
+            None => {}
+        }
+        click.play
+    }
 }
 
 pub struct HomeState {
@@ -737,6 +752,8 @@ pub struct App {
     /// Times the current song was reopened after its download failed.
     recoveries: u32,
     autoplay: bool,
+    /// Settings › Playback › Double-click to play songs: single click selects a song row, double-click plays it.
+    double_click_to_play: bool,
     /// The level volume normalization brings songs to.
     normalize: crate::audio::Normalize,
     log_volume: bool,
@@ -785,6 +802,8 @@ pub struct App {
     hide_search_videos: bool,
     /// Show music videos and video shelves in the Home feed.
     home_videos: bool,
+    /// Render Home music video cards in 16:9 widescreen instead of 1:1 square.
+    home_video_widescreen: bool,
     /// Leave explicit songs out of lists and the queue.
     hide_explicit: bool,
     /// Podcast shows and episodes on Home, in search and in the library.
@@ -1022,6 +1041,8 @@ pub struct App {
     toast_after_unlike: Option<String>,
     /// What the toast up now can undo.
     undo: Option<undo::Undo>,
+    /// Removals from the library sent and not answered yet.
+    library_removals: undo::LibraryRemovals,
     /// The folder a toast's Open folder opens, with the toast it's for (an export's).
     toast_folder: Option<(String, std::path::PathBuf)>,
 
@@ -1395,6 +1416,7 @@ impl App {
             skip_streak: 0,
             recoveries: 0,
             autoplay: get("autoplay").is_none_or(|v| v == "1"),
+            double_click_to_play: get("double_click_to_play").is_some_and(|v| v == "1"),
             normalize: get("normalize").map_or_else(Default::default, |v| crate::audio::Normalize::from_key(&v)),
             log_volume: get("log_volume").is_none_or(|v| v == "1"),
             volume_step: get("volume_step").and_then(|v| v.parse().ok()).filter(|s| volume_wheel::STEPS.contains(s)).unwrap_or(volume_wheel::DEFAULT_STEP),
@@ -1423,6 +1445,7 @@ impl App {
             clip_art: None,
             hide_search_videos: get("hide_search_videos").is_some_and(|v| v == "1"),
             home_videos,
+            home_video_widescreen: get("home_video_widescreen").is_some_and(|v| v == "1"),
             hide_explicit,
             show_podcasts,
             show_comments,
@@ -1626,6 +1649,7 @@ impl App {
             toast: None,
             toast_after_unlike: None,
             undo: None,
+            library_removals: Default::default(),
             toast_folder: None,
             actions: Vec::new(),
             dialog: None,
@@ -2594,6 +2618,7 @@ impl eframe::App for App {
             self.set_fullscreen(&ctx, false);
         }
         self.rating_settings.share_unlike_settings(&ctx, self.backend.api().epoch());
+        widgets::set_double_click_to_play(&ctx, self.double_click_to_play);
         crate::shader::set_glass_on(self.glass_on);
         let now = ctx.input(|i| i.time);
         self.sync_ratings(&ctx, now);
@@ -3098,6 +3123,7 @@ impl App {
         storage.set_string("repeat", repeat.into());
         let b = |v: bool| if v { "1" } else { "0" }.to_owned();
         storage.set_string("autoplay", b(self.autoplay));
+        storage.set_string("double_click_to_play", b(self.double_click_to_play));
         storage.set_string("smart_shuffle", b(self.smart_shuffle));
         storage.set_string("shuffle_unplayed_albums", b(self.shuffle_unplayed_albums));
         storage.set_string("jam_name", self.jam.name.clone());
@@ -3126,6 +3152,7 @@ impl App {
         storage.set_string("animated_covers", b(self.animated_covers));
         storage.set_string("hide_search_videos", b(self.hide_search_videos));
         storage.set_string("home_videos", b(self.home_videos));
+        storage.set_string("home_video_widescreen", b(self.home_video_widescreen));
         storage.set_string("hide_explicit", b(self.hide_explicit));
         self.rating_settings.save(storage);
         storage.set_string("list_sorts", serde_json::to_string(&self.find.sorts).unwrap_or_default());

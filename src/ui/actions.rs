@@ -500,8 +500,18 @@ impl App {
             Action::SaveToLibrary(target, save) => {
                 if !self.logged_in {
                     self.toast(crate::tr!("status-sign-in-save"));
+                } else if !save {
+                    self.remove_from_library_soon(target);
+                } else if self.removing_from_library(&target) {
+                    self.undo();
+                } else if self.save_again_after_removal(&target) {
+                    // Its removal is on its way: shown saved now, and saved once that's answered.
                 } else {
-                    self.backend.request(Req::SaveToLibrary { target, save });
+                    // Not shown as being removed any more (a removal this app no longer keeps).
+                    if let Target::Song(t) = &target {
+                        super::saved::set_removing_song(&t.id, false);
+                    }
+                    self.backend.request(Req::SaveToLibrary { target, save: true });
                 }
             }
             Action::SpeedDial(target, pin) => self.backend.request(Req::SpeedDial { target, pin }),

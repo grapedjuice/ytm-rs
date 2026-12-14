@@ -237,7 +237,8 @@ pub(super) fn draw(app: &mut App, ui: &mut Ui, rows: &Rows) -> bool {
         if !available {
             opts.added = Some(crate::tr!("nav-offline-track-missing").to_owned());
         }
-        if ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner.clicked() {
+        let resp = ui.add_enabled_ui(available, |ui| widgets::track_row(ui, track, &opts, &mut app.actions)).inner;
+        if widgets::row_activated(ui, &resp, false) {
             picked = Some(i);
         }
     });

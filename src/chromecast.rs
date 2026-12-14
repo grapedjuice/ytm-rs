@@ -90,13 +90,18 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub fn set_allowed(on: bool) {
     ALLOWED.store(on, Ordering::Relaxed);
     if !on {
-        if let Some(d) = lock(&DAEMON).take() {
-            let _ = d.shutdown();
-        }
-        lock(&SPEAKERS).clear();
-        lock(&CHECKED).clear();
-        BROWSING.store(false, Ordering::Relaxed);
+        stop();
     }
+}
+
+/// Stops looking and forgets the speakers found, until `discover` again, as for AirPlay.
+pub fn stop() {
+    if let Some(d) = lock(&DAEMON).take() {
+        let _ = d.shutdown();
+    }
+    lock(&SPEAKERS).clear();
+    lock(&CHECKED).clear();
+    BROWSING.store(false, Ordering::Relaxed);
 }
 
 /// Starts looking for speakers, once, if that's allowed.
@@ -117,9 +122,8 @@ pub fn discover() {
             let mut slot = lock(&DAEMON);
             // Turned off while it started: `set_allowed` had no daemon to stop, and the
             // next turn on starts afresh.
-            if !ALLOWED.load(Ordering::Relaxed) {
+            if !ALLOWED.load(Ordering::Relaxed) || !BROWSING.load(Ordering::Relaxed) {
                 let _ = daemon.shutdown();
-                BROWSING.store(false, Ordering::Relaxed);
                 return;
             }
             // Turned off and on while it started: the later one already looks.

@@ -931,6 +931,16 @@ impl App {
     }
 }
 
+/// The song a song row's click would play, for choosing a transfer match with it instead
+/// (`Rows::play`). Only rows ask: a page's Play, Resume and Radio pills, a menu's Start
+/// radio and the like still play while a match is being chosen.
+pub(super) fn picked_track(a: &Action) -> Option<Track> {
+    match a {
+        Action::Play(tracks, i) | Action::PlayFound(tracks, i) => tracks.get(*i).cloned(),
+        _ => None,
+    }
+}
+
 /// Whether a link to it opens for others: an uploaded album's or artist's page opens
 /// only for the account that uploaded it.
 pub(super) fn shareable(target: &Target) -> bool {
@@ -1148,5 +1158,25 @@ mod unlike_tests {
         let versions = unlike_versions(&tracks, |id| id == "disliked");
         assert_eq!(versions.stand_ins, HashMap::from([("audio".to_owned(), "video".to_owned())]));
         assert_eq!(versions.keep, ["disliked".to_owned()].into());
+    }
+}
+
+#[cfg(test)]
+mod transfer_pick_tests {
+    use super::*;
+
+    #[test]
+    fn a_click_that_plays_a_song_names_it_for_the_match() {
+        let track = |id: &str| Track { id: id.into(), ..Track::default() };
+        let t = track("abc123");
+        assert_eq!(picked_track(&Action::Play(vec![track("x"), t.clone()], 1)).unwrap().id, "abc123");
+        assert_eq!(picked_track(&Action::PlayFound(vec![t.clone()], 0)).unwrap().id, "abc123");
+        // No one song: a radio, Shuffle, a whole album, a card opened, a page, no song.
+        assert_eq!(picked_track(&Action::Radio(t.clone())), None);
+        assert_eq!(picked_track(&Action::Play(vec![], 0)), None);
+        assert_eq!(picked_track(&Action::Shuffle(vec![t.clone()])), None);
+        assert_eq!(picked_track(&Action::PlayCollection(Target::Album("MPRE123".into()), false)), None);
+        assert_eq!(picked_track(&Action::Open(Target::Song(t))), None);
+        assert_eq!(picked_track(&Action::Go(Page::Transfer)), None);
     }
 }

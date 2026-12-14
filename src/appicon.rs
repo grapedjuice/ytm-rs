@@ -195,6 +195,14 @@ mod window {
     }
 }
 
+/// Whether the last look at the shortcuts found one on the all-users desktop that
+/// launches this exe and can't take the chosen icon, for Settings to say so.
+pub fn desktop_shortcut_stuck() -> bool {
+    DESKTOP_STUCK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+static DESKTOP_STUCK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Point every shortcut to this exe at the chosen icon, in the background. The
 /// installer rewrites its shortcuts on each update, so this also runs at launch.
 pub fn sync_shortcuts(id: &'static str, data_dir: &Path) {
@@ -240,15 +248,21 @@ mod shortcuts {
         let icon = if v.id == super::CLASSIC { exe.clone() } else { super::icon_file(v, data_dir)? };
         // SAFETY: COM on this thread only, for the shell link objects below.
         unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok()? };
-        let mut changed = Vec::new();
+        let public_desktop = known_folder(&FOLDERID_PublicDesktop);
+        let (mut changed, mut desktop_stuck) = (Vec::new(), false);
         for lnk in shortcut_files() {
             match update(&lnk, &exe, &icon) {
-                Ok(true) => changed.push(lnk),
-                Ok(false) => {}
+                Ok(Update::Changed) => changed.push(lnk),
+                Ok(Update::None) => {}
                 // All-users shortcuts need admin rights; the rest still change.
+                Ok(Update::Stuck(e)) => {
+                    log::info!("app icon {}: couldn't change {} (an all-users shortcut needs admin rights): {e}", v.id, lnk.display());
+                    desktop_stuck |= public_desktop.as_deref().is_some_and(|d| lnk.starts_with(d));
+                }
                 Err(e) => log::debug!("{}: {e}", lnk.display()),
             }
         }
+        super::DESKTOP_STUCK.store(desktop_stuck, std::sync::atomic::Ordering::Relaxed);
         if let (Some(user), Some(common)) = (known_folder(&FOLDERID_Programs), known_folder(&FOLDERID_CommonPrograms)) {
             per_user_copies(&user, &common, &exe, &icon, &mut changed);
         }
@@ -265,18 +279,23 @@ mod shortcuts {
         Ok(changed.len())
     }
 
+    enum Update {
+        /// Not a shortcut to this exe, or one that shows the icon already.
+        None,
+        Changed,
+        /// A shortcut to this exe that couldn't be written.
+        Stuck(windows::core::Error),
+    }
+
     /// Set `lnk`'s icon if it launches `exe` and doesn't show `icon` yet.
-    fn update(lnk: &Path, exe: &Path, icon: &Path) -> anyhow::Result<bool> {
+    fn update(lnk: &Path, exe: &Path, icon: &Path) -> anyhow::Result<Update> {
         let (link, file) = open(lnk)?;
         if !launches(&link, exe)? || shows(&link, exe, icon)? {
-            return Ok(false);
+            return Ok(Update::None);
         }
         // SAFETY: COM calls on objects this function owns.
-        unsafe {
-            link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
-            file.Save(PCWSTR::null(), true)?;
-        }
-        Ok(true)
+        let saved = unsafe { link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0).and_then(|()| file.Save(PCWSTR::null(), true)) };
+        Ok(saved.map_or_else(Update::Stuck, |()| Update::Changed))
     }
 
     /// Without admin rights an all-users Start menu shortcut can't change, and Windows

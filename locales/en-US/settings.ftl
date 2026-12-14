@@ -212,6 +212,8 @@ settings-animated-covers = Animated covers
 settings-animated-covers-desc = Some albums' covers move in Now playing, where Apple Music has a clip for them. Finding them sends each song's title and artist to Apple Music.
 settings-hide-videos-in-search = Hide videos in search
 settings-hide-videos-in-search-desc = Only songs, albums, artists and playlists in search results.
+settings-home-music-videos = Show music videos on Home
+settings-home-music-videos-desc = Include music video shelves and videos in your Home feed instead of hiding them.
 settings-skip-non-music-parts = Skip non-music parts
 settings-skip-non-music-parts-desc = Jump over talking, skits and sponsor breaks in music videos, as marked by the SponsorBlock community. Album songs don't have any.
 
@@ -360,6 +362,7 @@ settings-keep-on-top-wayland-restart-desc = The window changes from the next sta
 
 settings-app-icon-note-linux = Changes the icon in the app menu, on the window and in the tray
 settings-app-icon-note = Changes the icon on the window, taskbar, tray and Start menu
+settings-app-icon-note-desktop = The desktop shortcut was installed for all users, so it keeps the Classic icon
 settings-app-icon = App icon
 settings-preview = Preview
 settings-preview-desc = How it looks on the taskbar and in the tray.
@@ -490,6 +493,8 @@ settings-kept-cleanup = Delete songs that leave kept playlists
 settings-kept-cleanup-desc = Deletes a song's file when it leaves a playlist kept downloaded, or is unliked with Download liked songs on. Songs you downloaded yourself or another kept playlist has stay, as do songs downloaded before this was on.
 settings-folder-per-list = Put albums and playlists in their own folder
 settings-folder-per-list-desc = Downloading an album or playlist from its page or menu saves its songs in a folder named after it. Songs downloaded already stay where they are.
+settings-folder-per-artist = Put albums in a folder for their artist
+settings-folder-per-artist-desc = With the setting above on, an album's folder goes inside one named after its artist. Albums with no one artist on every song, and playlists, stay in the downloads folder. Albums downloaded already stay where they are.
 settings-file-lyrics = Lyrics in the file
 settings-file-lyrics-desc = Downloaded songs carry the lyrics you see for them, for other music players. Timed lyrics are saved as LRC.
 settings-file-lyrics-synced = Timed

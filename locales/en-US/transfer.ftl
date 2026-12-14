@@ -90,6 +90,7 @@ transfer-use-selected = Use selected
 transfer-keep-current = Keep current pick
 transfer-leave-out = Leave it out
 transfer-pick-or-play = Click a song to use it. Click a cover to play it.
+transfer-pick-song = Click a song to use it.
 transfer-back = Back to transfer
 transfer-another = Transfer another
 transfer-open-liked = Open Liked Music

@@ -558,6 +558,15 @@ struct Word {
     rtl: bool,
     /// `letter-spacing`, points.
     spacing: f32,
+    /// Its text laid out, kept from frame to frame (see `View::forget_galleys`).
+    galley: std::sync::OnceLock<Arc<Galley>>,
+}
+
+impl Word {
+    /// Its text laid out, kept from frame to frame.
+    fn galley(&self, ctx: &egui::Context) -> Arc<Galley> {
+        self.galley.get_or_init(|| ctx.fonts_mut(|fv| fv.layout_no_wrap(self.text.clone(), self.font.clone(), Color32::WHITE))).clone()
+    }
 }
 
 /// A word group (`.blyrics-word-group`): what wobbles, driven by its first word.
@@ -798,6 +807,7 @@ fn flow(fonts: &mut FontsView<'_>, toks: Vec<Tok>, font: &FontId, max_w: f32, li
                         letters,
                         rtl: crate::bidi::has_rtl(&t.text),
                         spacing,
+                        galley: std::sync::OnceLock::new(),
                     });
                     x += size.x;
                     rows[row].1 = x;
@@ -1209,6 +1219,9 @@ pub struct View {
     /// The font atlas's fill last frame: egui empties the atlas when it fills up or the
     /// fonts change, and nothing laid out or copied from it before that is valid.
     atlas_fill: f32,
+    /// A text laid out each frame: egui laying it out afresh means it emptied its laid-out
+    /// texts (new fonts, scale or atlas), and the words' kept ones go too.
+    galley_probe: Option<Arc<Galley>>,
     user_until: f64,
     /// A finger's flick coasting on after it let go, points per second (down positive).
     coast: f32,
@@ -1378,6 +1391,19 @@ impl View {
         self.glow.blurred_line(ctx, key, blur / 2.0, &[], &[(g, at, 1.0)], &[], 1.0, atlas, ppp)
     }
 
+    /// Drops the words' laid-out texts: they're laid out again when next drawn.
+    fn forget_galleys(&mut self) {
+        for b in self.layout.iter_mut().flat_map(|l| &mut l.blocks) {
+            let decos = b.decos.iter_mut().filter_map(|d| match &mut d.body {
+                DecoBody::Timed { words, .. } => Some(words),
+                DecoBody::Text(..) => None,
+            });
+            for w in b.words.iter_mut().chain(decos.flatten()) {
+                w.galley.take();
+            }
+        }
+    }
+
     pub fn show(&mut self, ui: &mut egui::Ui, f: Frame) -> Out {
         let rect = f.rect;
         let ctx = ui.ctx().clone();
@@ -1389,6 +1415,11 @@ impl View {
             self.glow.lines.clear();
         }
         self.atlas_fill = fill;
+        let probe = ctx.fonts_mut(|fv| fv.layout_no_wrap("Aa".into(), FontId::proportional(12.0), Color32::WHITE));
+        if !self.galley_probe.as_ref().is_some_and(|p| Arc::ptr_eq(p, &probe)) {
+            self.forget_galleys();
+        }
+        self.galley_probe = Some(probe);
         let (viewport, viewport_h) = (ctx.content_rect().width(), ctx.content_rect().height());
         let cfg_key = CfgKey {
             style: std::ptr::from_ref(f.style) as usize,
@@ -2394,7 +2425,7 @@ fn paint_galley(painter: &egui::Painter, g: &Galley, at: Pos2, xf: &Xf, color: C
                 pos2(uv.min[0] as f32 / atlas[0] as f32, uv.min[1] as f32 / atlas[1] as f32),
                 pos2(uv.max[0] as f32 / atlas[0] as f32, uv.max[1] as f32 / atlas[1] as f32),
             );
-            push_quad(&mut mesh, xf.rect(r), uvr, color, &|_| 1.0, &none);
+            push_quad(&mut mesh, xf.rect(r), uvr, color, |_| 1.0, &none);
         }
     }
     painter.add(Shape::mesh(mesh));
@@ -2649,7 +2680,7 @@ struct GlyphQuad {
 /// and scaled with the line: a second size would put a second copy of every glyph in
 /// the shared font atlas, which only ever grows.
 fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Option<(f32, f32, f32)>, atlas: [usize; 2]) -> Vec<GlyphQuad> {
-    let g = ctx.fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), w.font.clone(), Color32::WHITE));
+    let g = w.galley(ctx);
     let n: usize = g.rows.iter().map(|r| r.row.glyphs.len()).sum();
     // From the line's start: until then its letters aren't at their resting scale yet.
     let waves = if w.letters && lit.live && lit.exit.is_none() && lit.t >= lit.line_start { Some(letter_waves(n, w.dur.max(0.0), cfg.wave.secs as f64)) } else { None };
@@ -2703,10 +2734,21 @@ fn word_glyphs(ctx: &egui::Context, w: &Word, lit: &LitState, cfg: &Cfg, wob: Op
 
 /// Draw a glyph quad, alpha following the lit gradient: 1 left of `a`, 0 right of `b`
 /// (screen x), linear between, so the soft edge is exact and never a box.
-fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(f32) -> f32, cuts: &[f32]) {
-    let mut xs = vec![r.left()];
-    xs.extend(cuts.iter().copied().filter(|&c| c > r.left() && c < r.right()));
-    xs.push(r.right());
+/// At most three `cuts` (the band's); the stops are kept on the stack, as this runs for
+/// every glyph of every line each frame.
+fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: impl Fn(f32) -> f32, cuts: &[f32]) {
+    debug_assert!(cuts.len() <= MAX_CUTS);
+    let mut stops = [0.0f32; MAX_CUTS + 2];
+    stops[0] = r.left();
+    let mut n = 1;
+    for &c in cuts.iter().take(MAX_CUTS) {
+        if c > r.left() && c < r.right() {
+            stops[n] = c;
+            n += 1;
+        }
+    }
+    stops[n] = r.right();
+    let xs = &stops[..=n];
     for s in xs.windows(2) {
         let (x0, x1) = (s[0], s[1]);
         if x1 - x0 <= 0.0 {
@@ -2727,16 +2769,48 @@ fn push_quad(mesh: &mut Mesh, r: Rect, uv: Rect, color: Color32, alpha: &dyn Fn(
     }
 }
 
-/// The lit gradient over one glyph, in screen x: (alpha function, cut points).
+/// A glyph quad's most cut points ([`push_quad`]): the colour band's three.
+const MAX_CUTS: usize = 3;
+
+/// The lit gradient over a glyph, in screen x: 1 on the lit side of `lo`..`hi`, 0 on the
+/// other, linear between. A plain value, so working it out for every glyph allocates nothing.
+#[derive(Clone, Copy, Debug)]
+struct Ramp {
+    lo: f32,
+    hi: f32,
+    /// Lit from the right (a right-to-left word): 1 past `hi`, 0 before `lo`.
+    from_right: bool,
+}
+
+impl Ramp {
+    fn at(&self, x: f32) -> f32 {
+        let (lo, hi) = (self.lo, self.hi);
+        if self.from_right {
+            if x >= hi { 1.0 } else if x <= lo { 0.0 } else { 1.0 - (hi - x) / (hi - lo) }
+        } else if x <= lo {
+            1.0
+        } else if x >= hi {
+            0.0
+        } else {
+            1.0 - (x - lo) / (hi - lo)
+        }
+    }
+
+    /// Where its slope starts and ends: a quad is split there so the edge is exact.
+    fn cuts(&self) -> [f32; 2] {
+        [self.lo, self.hi]
+    }
+}
+
+/// The lit gradient over one glyph, in screen x.
 /// Letter mode follows the per-letter masks (index space); otherwise the word box.
 /// `rtl`: the word reads right to left, so it's lit from the right.
-fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &WordLook, by_letter: bool, rtl: bool) -> (Box<dyn Fn(f32) -> f32>, Vec<f32>) {
+fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &WordLook, by_letter: bool, rtl: bool) -> Ramp {
     let (s, e) = (look.start, look.end);
     if rtl && !by_letter {
         let xs = word.right() - word.width() * s;
         let xe = word.right() - word.width() * e - 1.0;
-        let f = move |x: f32| if x >= xs { 1.0 } else if x <= xe { 0.0 } else { 1.0 - (xs - x) / (xs - xe) };
-        return (Box::new(f), vec![xe, xs]);
+        return Ramp { lo: xe, hi: xs, from_right: true };
     }
     if by_letter {
         let n = letters.max(1) as f32;
@@ -2744,14 +2818,9 @@ fn lit_gradient(q: &Rect, letter: usize, letters: usize, word: Rect, look: &Word
         let (l, w) = (q.left(), q.width().max(1e-6));
         let i = letter as f32;
         let x_at = |v: f32| l + (v * n - i) * w; // where X/n == v
-        let (xs, xe) = (x_at(s), x_at(e) + 1.0);
-        let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
-        (Box::new(f), vec![xs, xe])
+        Ramp { lo: x_at(s), hi: x_at(e) + 1.0, from_right: false }
     } else {
-        let xs = word.left() + word.width() * s;
-        let xe = word.left() + word.width() * e + 1.0;
-        let f = move |x: f32| if x <= xs { 1.0 } else if x >= xe { 0.0 } else { 1.0 - (x - xs) / (xe - xs) };
-        (Box::new(f), vec![xs, xe])
+        Ramp { lo: word.left() + word.width() * s, hi: word.left() + word.width() * e + 1.0, from_right: false }
     }
 }
 
@@ -2796,12 +2865,12 @@ fn paint_words(
             let k = cfg.rem() / 10.0;
             for (d, part) in [(down * (1.0 - 0.4 * cfg.shadow_blur), 0.6), (down * (1.0 + 0.2 * cfg.shadow_blur), 0.4)] {
                 for q in &quads {
-                    push_quad(&mut base, xf.rect(q.rect.translate(vec2(0.0, d * k))), q.uv, theme::shade(a * part * opacity), &|_| 1.0, &no_cut);
+                    push_quad(&mut base, xf.rect(q.rect.translate(vec2(0.0, d * k))), q.uv, theme::shade(a * part * opacity), |_| 1.0, &no_cut);
                 }
             }
         }
         for q in &quads {
-            push_quad(&mut base, xf.rect(q.rect), q.uv, theme::with_alpha(tints.1, dim_c), &|_| 1.0, &no_cut);
+            push_quad(&mut base, xf.rect(q.rect), q.uv, theme::with_alpha(tints.1, dim_c), |_| 1.0, &no_cut);
         }
         per_word.push((quads, wob));
     }
@@ -2859,15 +2928,16 @@ fn paint_words(
         let mut screen_quads = Vec::with_capacity(quads.len());
         for q in &quads {
             let r = xf.rect(q.rect);
-            let (alpha, cuts) = lit_gradient(&r, q.letter, q.letters, word_box, &look, w.letters, w.rtl);
+            let ramp = lit_gradient(&r, q.letter, q.letters, word_box, &look, w.letters, w.rtl);
+            let (alpha, cuts) = (|x: f32| ramp.at(x), ramp.cuts());
             if let Some((width, stroke)) = cfg.stroke {
                 // A text stroke: the lit glyph in the stroke's colour around itself.
                 let c = theme::with_alpha(stroke, look.opacity * opacity);
                 for d in [vec2(-1.0, 0.0), vec2(1.0, 0.0), vec2(0.0, -1.0), vec2(0.0, 1.0)] {
-                    push_quad(&mut m, r.translate(d * width), q.uv, c, alpha.as_ref(), &cuts);
+                    push_quad(&mut m, r.translate(d * width), q.uv, c, alpha, &cuts);
                 }
             }
-            push_quad(&mut m, r, q.uv, color, alpha.as_ref(), &cuts);
+            push_quad(&mut m, r, q.uv, color, alpha, &cuts);
             // A coloured band behind the sweep's edge, one stop after another.
             let stops = cfg.band.len();
             if stops > 0 && look.start < cfg.sweep_end.0 - 1e-3 && lit.exit.is_none() && !w.line_synced {
@@ -2877,7 +2947,7 @@ fn paint_words(
                     let hi = lead - step * si as f32;
                     let lo = hi - step;
                     let band = move |x: f32| if x > hi || x < lo { 0.0 } else { 1.0 - (x - (lo + hi) / 2.0).abs() / (step / 2.0).max(1e-3) };
-                    push_quad(&mut m, r, q.uv, theme::with_alpha(*stop, look.opacity * opacity), &band, &[lo, (lo + hi) / 2.0, hi]);
+                    push_quad(&mut m, r, q.uv, theme::with_alpha(*stop, look.opacity * opacity), band, &[lo, (lo + hi) / 2.0, hi]);
                 }
             }
             screen_quads.push((r, q.uv, q.letter, q.letters, 1.0));
@@ -3034,7 +3104,8 @@ struct Glow {
     /// drawn at, where it goes.
     lines: HashMap<(u64, usize), (Slot, LineStep, Rect, f64)>,
     spare: Vec<Slot>,
-    scratch: Vec<f32>,
+    /// The buffers a blur works in, kept from one to the next.
+    scratch: Scratch,
     note: Option<(usize, Arc<Vec<f32>>)>,
     note_tex: Option<(usize, TextureHandle)>,
     /// What the note's fill and glow textures show: size, progress and wave, in steps.
@@ -3204,8 +3275,7 @@ impl Glow {
             }
         };
         for (w, weight) in words {
-            let g = ctx.fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), w.font.clone(), Color32::WHITE));
-            push_galley(&g, w.pos, w.spacing, *weight, &mut quads);
+            push_galley(&w.galley(ctx), w.pos, w.spacing, *weight, &mut quads);
         }
         for (g, at, weight) in texts {
             push_galley(g, *at, 0.0, *weight, &mut quads);
@@ -3289,7 +3359,7 @@ fn glyph_blank(a: &Coverage, uv: Rect) -> bool {
 /// The lit glyph pixels (coverage × gradient) blurred: CSS `drop-shadow(0 0 r color)`
 /// is a Gaussian with σ = r / 2 of the element's alpha, drawn under it. `ppp`: bitmap
 /// pixels per unit of the quads' coordinates.
-fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32>) -> Option<(ColorImage, Rect)> {
+fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, work: &mut Scratch) -> Option<(ColorImage, Rect)> {
     let sigma = (j.radius * 0.5 * ppp).max(0.3);
     let pad = (sigma * 3.0).ceil() + 2.0;
     let bounds = j.quads.iter().map(|q| q.0).chain(j.pills.iter().map(|p| p.0)).fold(Rect::NOTHING, |a, r| a.union(r));
@@ -3302,6 +3372,7 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
     if w == 0 || h == 0 || w * h > 4_000_000 {
         return None;
     }
+    let Scratch { img: scratch, blur } = work;
     scratch.clear();
     scratch.resize(w * h, 0.0);
     for &(r, radius) in &j.pills {
@@ -3309,7 +3380,7 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
     }
     let (aw, ah) = (atlas.size[0] as f32, atlas.size[1] as f32);
     for &(r, uv, letter, letters, weight) in &j.quads {
-        let (alpha, _) = lit_gradient(&r, letter, letters, j.word, &j.look, j.by_letter, j.rtl);
+        let ramp = lit_gradient(&r, letter, letters, j.word, &j.look, j.by_letter, j.rtl);
         let tx0 = (uv.left() * aw).round() as isize;
         let ty0 = (uv.top() * ah).round() as isize;
         let tw = ((uv.right() - uv.left()) * aw).round() as isize;
@@ -3345,13 +3416,13 @@ fn rasterize_glow(atlas: &Coverage, j: &GlowJob, ppp: f32, scratch: &mut Vec<f32
                     continue;
                 }
                 let screen_x = origin.x + (x as f32 + 0.5) / ppp;
-                let a = cov * alpha(screen_x) * weight;
+                let a = cov * ramp.at(screen_x) * weight;
                 let d = &mut scratch[y * w + x];
                 *d = (*d + a - *d * a).min(1.0);
             }
         }
     }
-    gaussian(scratch, w, h, sigma);
+    gaussian(scratch, w, h, sigma, blur);
     let pixels = scratch
         .iter()
         .map(|v| {
@@ -3381,18 +3452,95 @@ fn glow_source(j: &GlowJob, bounds: Rect, ppp: f32) -> u64 {
     h.finish().max(1)
 }
 
-/// Gaussian blur: a true kernel for small σ (Skia's cut-off is 2), else three box passes
-/// per axis (what browsers use for large blurs). Boxes for a σ under 1 come out as one
-/// 3-tap box, which looks blocky instead of soft.
-fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
+/// The buffers [`rasterize_glow`] and [`gaussian`] work in: kept in [`Glow`], so a line
+/// blurred again reuses them instead of asking for a new screenful of floats each time.
+#[derive(Default)]
+struct Scratch {
+    /// The coverage being blurred.
+    img: Vec<f32>,
+    blur: Blur,
+}
+
+/// [`gaussian`]'s own buffers: the other half of each pass, the smaller copy a wide blur is
+/// worked out on, and a row of running sums.
+#[derive(Default)]
+struct Blur {
+    tmp: Vec<f32>,
+    small: Vec<f32>,
+    acc: Vec<f32>,
+}
+
+/// How much smaller a blur of `sigma` pixels is worked out: a wide one has no detail a
+/// half- or quarter-size copy loses, and that's a quarter or a sixteenth of the pixels.
+/// From where the result stays within about 2/255 of the full-size one: narrower, the
+/// box sizes at half size round too differently (up to 6/255 at σ 5.5).
+fn blur_shrink(sigma: f32) -> usize {
+    if sigma >= 16.0 {
+        4
+    } else if sigma >= 8.0 {
+        2
+    } else {
+        1
+    }
+}
+
+/// Gaussian blur, zero past the edges. A wide one (σ of 8 pixels and up) is worked out on a
+/// copy 2 or 4 times smaller ([`blur_shrink`]), each of its pixels the average of the ones
+/// it covers, then read back with bilinear filtering; the σ there is taken in by what the
+/// averaging and filtering add (about f/2), so the whole comes out as wide as asked.
+fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32, s: &mut Blur) {
+    let f = blur_shrink(sigma);
+    if f == 1 || w < 2 * f || h < 2 * f {
+        return gaussian_at(buf, w, h, sigma, &mut s.tmp, &mut s.acc);
+    }
+    let (sw, sh) = (w.div_ceil(f), h.div_ceil(f));
+    let mut small = std::mem::take(&mut s.small);
+    small.clear();
+    small.resize(sw * sh, 0.0);
+    for (y, row) in buf.chunks_exact(w).enumerate() {
+        let out = &mut small[(y / f) * sw..(y / f + 1) * sw];
+        for (x, v) in row.iter().enumerate() {
+            out[x / f] += v;
+        }
+    }
+    let norm = 1.0 / (f * f) as f32;
+    small.iter_mut().for_each(|v| *v *= norm);
+    let fs = f as f32;
+    gaussian_at(&mut small, sw, sh, (sigma * sigma - fs * fs / 4.0).max(0.0).sqrt() / fs, &mut s.tmp, &mut s.acc);
+    // Back up: each pixel between the four small ones nearest its centre, the edge ones held.
+    let at = |i: usize, n: usize| {
+        let v = ((i as f32 + 0.5) / fs - 0.5).clamp(0.0, (n - 1) as f32);
+        let a = v.floor() as usize;
+        (a, (a + 1).min(n - 1), v - a as f32)
+    };
+    for (y, row) in buf.chunks_exact_mut(w).enumerate() {
+        let (y0, y1, ky) = at(y, sh);
+        let (r0, r1) = (&small[y0 * sw..(y0 + 1) * sw], &small[y1 * sw..(y1 + 1) * sw]);
+        for (x, v) in row.iter_mut().enumerate() {
+            let (x0, x1, kx) = at(x, sw);
+            let top = r0[x0] + (r0[x1] - r0[x0]) * kx;
+            let bottom = r1[x0] + (r1[x1] - r1[x0]) * kx;
+            *v = top + (bottom - top) * ky;
+        }
+    }
+    s.small = small;
+}
+
+/// Gaussian blur at full size: a true kernel for small σ (Skia's cut-off is 2), else three
+/// box passes per axis (what browsers use for large blurs). Boxes for a σ under 1 come out
+/// as one 3-tap box, which looks blocky instead of soft.
+fn gaussian_at(buf: &mut [f32], w: usize, h: usize, sigma: f32, tmp: &mut Vec<f32>, acc: &mut Vec<f32>) {
+    if tmp.len() < buf.len() {
+        tmp.resize(buf.len(), 0.0);
+    }
+    let tmp = &mut tmp[..buf.len()];
     if sigma < 2.0 {
         let r = (sigma * 3.0).ceil() as usize;
         let mut k: Vec<f32> = (0..=2 * r).map(|i| (-(i as f32 - r as f32).powi(2) / (2.0 * sigma * sigma)).exp()).collect();
         let sum: f32 = k.iter().sum();
         k.iter_mut().for_each(|v| *v /= sum);
-        let mut tmp = vec![0.0f32; buf.len()];
-        convolve(buf, &mut tmp, w, h, &k, true);
-        convolve(&tmp, buf, w, h, &k, false);
+        convolve(buf, tmp, w, h, &k, true);
+        convolve(tmp, buf, w, h, &k, false);
         return;
     }
     // Box sizes for n = 3 (W3C filter effects / "boxes for gauss").
@@ -3405,33 +3553,47 @@ fn gaussian(buf: &mut [f32], w: usize, h: usize, sigma: f32) {
     let wu = wl + 2;
     let m_ideal = (12.0 * sigma * sigma - n * (wl * wl) as f32 - 4.0 * n * wl as f32 - 3.0 * n) / (-4.0 * wl as f32 - 4.0);
     let m = m_ideal.round() as i32;
-    let mut tmp = vec![0.0f32; buf.len()];
     for i in 0..3 {
         let size = if i < m { wl } else { wu };
         let r = ((size - 1) / 2).max(0) as usize;
         if r == 0 {
             continue;
         }
-        box_pass(buf, &mut tmp, w, h, r, true);
-        box_pass(&tmp, buf, w, h, r, false);
+        box_pass(buf, tmp, w, h, r, true, acc);
+        box_pass(tmp, buf, w, h, r, false, acc);
     }
 }
 
-/// One axis of a separable kernel (odd length, centred), zero past the edges.
+/// One axis of a separable kernel (odd length, centred), zero past the edges. Down the
+/// columns it goes a row at a time, each output row summed from whole input rows, so the
+/// memory is read in order; every pixel adds the same terms in the same order either way.
 fn convolve(src: &[f32], dst: &mut [f32], w: usize, h: usize, k: &[f32], horizontal: bool) {
     let r = (k.len() / 2) as isize;
-    let (n, lines) = if horizontal { (w, h) } else { (h, w) };
-    let at = |line: usize, i: usize| if horizontal { line * w + i } else { i * w + line };
-    for line in 0..lines {
-        for i in 0..n {
-            let mut acc = 0.0;
-            for (j, kv) in k.iter().enumerate() {
-                let s = i as isize + j as isize - r;
-                if s >= 0 && (s as usize) < n {
-                    acc += src[at(line, s as usize)] * kv;
+    if horizontal {
+        for (line, out) in src.chunks_exact(w).zip(dst.chunks_exact_mut(w)) {
+            for (i, d) in out.iter_mut().enumerate() {
+                let mut acc = 0.0;
+                for (j, kv) in k.iter().enumerate() {
+                    let s = i as isize + j as isize - r;
+                    if s >= 0 && (s as usize) < w {
+                        acc += line[s as usize] * kv;
+                    }
+                }
+                *d = acc;
+            }
+        }
+        return;
+    }
+    for (i, out) in dst.chunks_exact_mut(w).enumerate() {
+        out.fill(0.0);
+        for (j, kv) in k.iter().enumerate() {
+            let s = i as isize + j as isize - r;
+            if s >= 0 && (s as usize) < h {
+                let line = &src[s as usize * w..(s as usize + 1) * w];
+                for (d, v) in out.iter_mut().zip(line) {
+                    *d += v * kv;
                 }
             }
-            dst[at(line, i)] = acc;
         }
     }
 }
@@ -3460,22 +3622,49 @@ fn paint_pill(buf: &mut [f32], w: usize, h: usize, min: Vec2, size: Vec2, radius
     }
 }
 
-fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizontal: bool) {
-    let (n, lines) = if horizontal { (w, h) } else { (h, w) };
-    let idx = |line: usize, i: usize| if horizontal { line * w + i } else { i * w + line };
+/// One axis of a box blur of radius `r` (a running sum), zero past the edges. Down the
+/// columns it keeps a running sum per column and goes a row at a time, so the memory is
+/// read in order; each column's sum takes the same steps either way.
+fn box_pass(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize, horizontal: bool, acc: &mut Vec<f32>) {
     let norm = 1.0 / (2 * r + 1) as f32;
-    for line in 0..lines {
-        let mut acc = 0.0;
-        for i in 0..=r.min(n - 1) {
-            acc += src[idx(line, i)];
-        }
-        for i in 0..n {
-            dst[idx(line, i)] = acc * norm;
-            if i + r + 1 < n {
-                acc += src[idx(line, i + r + 1)];
+    if horizontal {
+        for (line, out) in src.chunks_exact(w).zip(dst.chunks_exact_mut(w)) {
+            let mut acc = 0.0;
+            for v in &line[..=r.min(w - 1)] {
+                acc += v;
             }
-            if i >= r {
-                acc -= src[idx(line, i - r)];
+            for (i, o) in out.iter_mut().enumerate() {
+                *o = acc * norm;
+                if i + r + 1 < w {
+                    acc += line[i + r + 1];
+                }
+                if i >= r {
+                    acc -= line[i - r];
+                }
+            }
+        }
+        return;
+    }
+    acc.clear();
+    acc.resize(w, 0.0);
+    let row = |i: usize| &src[i * w..(i + 1) * w];
+    for i in 0..=r.min(h - 1) {
+        for (a, v) in acc.iter_mut().zip(row(i)) {
+            *a += v;
+        }
+    }
+    for i in 0..h {
+        for (d, a) in dst[i * w..(i + 1) * w].iter_mut().zip(acc.iter()) {
+            *d = a * norm;
+        }
+        if i + r + 1 < h {
+            for (a, v) in acc.iter_mut().zip(row(i + r + 1)) {
+                *a += v;
+            }
+        }
+        if i >= r {
+            for (a, v) in acc.iter_mut().zip(row(i - r)) {
+                *a -= v;
             }
         }
     }
@@ -3694,7 +3883,7 @@ fn paint_instrumental(painter: &egui::Painter, glow: &mut Glow, ctx: &egui::Cont
                         g[(y + pad) * gw + x + pad] = fill[y * sz + x];
                     }
                 }
-                gaussian(&mut g, gw, gw, sigma);
+                gaussian(&mut g, gw, gw, sigma, &mut glow.scratch.blur);
                 let under = glow.set_tex(ctx, 1, mask_image(&g, gw, 0.6));
                 let over = glow.set_tex(ctx, 2, mask_image(&fill, sz, 1.0));
                 glow.note_fill = Some(key);
@@ -4300,11 +4489,172 @@ mod tests {
     fn gradient_is_soft_and_never_a_box() {
         let look = WordLook { opacity: 1.0, start: 0.5, end: 0.6, glow: 0.0, glow_alpha: 0.5 };
         let word = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 40.0));
-        let (f, cuts) = lit_gradient(&word, 0, 1, word, &look, false, false);
+        let ramp = lit_gradient(&word, 0, 1, word, &look, false, false);
+        let f = |x: f32| ramp.at(x);
         assert_eq!(f(10.0), 1.0);
         assert!(f(55.0) > 0.0 && f(55.0) < 1.0);
         assert_eq!(f(70.0), 0.0);
-        assert_eq!(cuts.len(), 2);
+        let [lo, hi] = ramp.cuts();
+        assert!((lo - 50.0).abs() < 1e-3 && (hi - 61.0).abs() < 1e-3);
+        // Right to left, it's lit from the right.
+        let rtl = lit_gradient(&word, 0, 1, word, &look, false, true);
+        assert_eq!(rtl.at(90.0), 1.0);
+        assert!(rtl.at(45.0) > 0.0 && rtl.at(45.0) < 1.0);
+        assert_eq!(rtl.at(30.0), 0.0);
+    }
+
+    /// A line's coverage as `rasterize_glow` lays it out: a few glyph-like strokes, a dot,
+    /// and the padding a blur of `sigma` gets around them.
+    fn test_line(sigma: f32) -> (Vec<f32>, usize, usize) {
+        let pad = (sigma * 3.0).ceil() as usize + 2;
+        let (cw, ch) = (180, 40);
+        let (w, h) = (cw + pad * 2, ch + pad * 2);
+        let mut buf = vec![0.0f32; w * h];
+        for (x0, y0, x1, y1, a) in [(0, 0, 6, 40, 1.0), (14, 10, 40, 16, 0.8), (50, 5, 53, 38, 1.0), (60, 20, 120, 22, 0.5), (150, 30, 151, 31, 1.0), (160, 0, 180, 40, 0.3)] {
+            for y in y0..y1 {
+                for x in x0..x1 {
+                    buf[(y + pad) * w + x + pad] = a;
+                }
+            }
+        }
+        (buf, w, h)
+    }
+
+    #[test]
+    fn a_wide_blur_on_a_smaller_copy_matches_the_full_size_one() {
+        let mut s = Blur::default();
+        // The worst cases of a sweep in 1/4 steps, and both sizes' first.
+        for sigma in [8.0, 8.25, 9.5, 12.0, 15.75, 16.0, 16.25, 24.0, 40.0] {
+            assert!(blur_shrink(sigma) > 1);
+            let (src, w, h) = test_line(sigma);
+            let mut full = src.clone();
+            gaussian_at(&mut full, w, h, sigma, &mut Vec::new(), &mut Vec::new());
+            let mut small = src.clone();
+            gaussian(&mut small, w, h, sigma, &mut s);
+            let peak = full.iter().copied().fold(0.0, f32::max);
+            let err = full.iter().zip(&small).map(|(a, b)| (a - b).abs()).fold(0.0, f32::max);
+            // About two steps of the 8-bit image it becomes: less than a quarter pixel more
+            // blur already changes it by (2.2-3/255 here; `line_step` keeps a line's image
+            // for that), and the box sizes' own rounding moves it twice as much.
+            assert!(err < 2.5 / 255.0, "σ {sigma}: off by {err} (peak {peak})");
+            // Nothing lost or added: the line is as bright, overall, as it was.
+            let (a, b): (f32, f32) = (full.iter().sum(), small.iter().sum());
+            assert!((a - b).abs() < a * 0.01, "σ {sigma}: {a} vs {b}");
+        }
+        // A narrow one is blurred at full size, as before.
+        assert_eq!(blur_shrink(7.9), 1);
+        let (src, w, h) = test_line(7.0);
+        let (mut a, mut b) = (src.clone(), src);
+        gaussian_at(&mut a, w, h, 7.0, &mut Vec::new(), &mut Vec::new());
+        gaussian(&mut b, w, h, 7.0, &mut s);
+        assert_eq!(a, b);
+    }
+
+    #[test]
+    fn passes_down_the_columns_add_up_as_before() {
+        // The passes as they were, a column at a time.
+        fn convolve_by_column(src: &[f32], dst: &mut [f32], w: usize, h: usize, k: &[f32]) {
+            let r = (k.len() / 2) as isize;
+            for line in 0..w {
+                for i in 0..h {
+                    let mut acc = 0.0;
+                    for (j, kv) in k.iter().enumerate() {
+                        let s = i as isize + j as isize - r;
+                        if s >= 0 && (s as usize) < h {
+                            acc += src[s as usize * w + line] * kv;
+                        }
+                    }
+                    dst[i * w + line] = acc;
+                }
+            }
+        }
+        fn box_by_column(src: &[f32], dst: &mut [f32], w: usize, h: usize, r: usize) {
+            let norm = 1.0 / (2 * r + 1) as f32;
+            for line in 0..w {
+                let mut acc = 0.0;
+                for i in 0..=r.min(h - 1) {
+                    acc += src[i * w + line];
+                }
+                for i in 0..h {
+                    dst[i * w + line] = acc * norm;
+                    if i + r + 1 < h {
+                        acc += src[(i + r + 1) * w + line];
+                    }
+                    if i >= r {
+                        acc -= src[(i - r) * w + line];
+                    }
+                }
+            }
+        }
+        let (src, w, h) = test_line(6.0);
+        // Not just ones and zeros: sums of these round differently in another order.
+        let src: Vec<f32> = src.iter().enumerate().map(|(i, v)| v * (0.3 + (i % 17) as f32 * 0.037)).collect();
+        let k = [0.05, 0.2, 0.5, 0.2, 0.05];
+        let (mut a, mut b) = (vec![0.0; w * h], vec![1.0; w * h]);
+        convolve_by_column(&src, &mut a, w, h, &k);
+        convolve(&src, &mut b, w, h, &k, false);
+        assert_eq!(a, b);
+        let mut acc = Vec::new();
+        for r in [1, 4, 30, h + 5] {
+            box_by_column(&src, &mut a, w, h, r);
+            box_pass(&src, &mut b, w, h, r, false, &mut acc);
+            assert_eq!(a, b, "radius {r}");
+        }
+    }
+
+    #[test]
+    fn a_words_layout_is_kept_until_egui_drops_its_own() {
+        let ctx = egui::Context::default();
+        let font = FontId::proportional(20.0);
+        let w = Word {
+            text: "hello".into(),
+            font: font.clone(),
+            start: 0.0,
+            dur: 1.0,
+            line_synced: false,
+            bg: false,
+            long: false,
+            pos: Pos2::ZERO,
+            w: 0.0,
+            h: 0.0,
+            group: 0,
+            letters: true,
+            rtl: false,
+            spacing: 0.0,
+            galley: std::sync::OnceLock::new(),
+        };
+        let probe = |ctx: &egui::Context| ctx.fonts_mut(|fv| fv.layout_no_wrap("Aa".into(), FontId::proportional(12.0), Color32::WHITE));
+        let mut seen = None;
+        ctx.run_ui(Default::default(), |ui| {
+            let g = w.galley(ui.ctx());
+            assert!(Arc::ptr_eq(&g, &w.galley(ui.ctx())), "laid out once");
+            let fresh = ui.ctx().fonts_mut(|fv| fv.layout_no_wrap(w.text.clone(), font.clone(), Color32::WHITE));
+            assert_eq!(g.rect, fresh.rect, "the same as laying it out now");
+            seen = Some(probe(ui.ctx()));
+        })
+        .textures_delta
+        .clear();
+        let seen = seen.unwrap();
+        ctx.run_ui(Default::default(), |ui| assert!(Arc::ptr_eq(&seen, &probe(ui.ctx())), "egui keeps a text laid out every frame")).textures_delta.clear();
+        // A screen of another scale: egui lays its texts out afresh, and the view sees it.
+        ctx.set_pixels_per_point(2.0);
+        ctx.run_ui(Default::default(), |ui| assert!(!Arc::ptr_eq(&seen, &probe(ui.ctx())), "a new scale shows in the probe")).textures_delta.clear();
+    }
+
+    #[test]
+    fn blur_buffers_are_kept_from_one_blur_to_the_next() {
+        let mut s = Blur::default();
+        let (src, w, h) = test_line(10.0);
+        let mut buf = src.clone();
+        gaussian(&mut buf, w, h, 10.0, &mut s);
+        let kept = (s.tmp.as_ptr(), s.small.as_ptr(), s.acc.as_ptr());
+        assert!(!s.tmp.is_empty() && !s.small.is_empty() && !s.acc.is_empty());
+        let first = buf;
+        let mut buf = src;
+        gaussian(&mut buf, w, h, 10.0, &mut s);
+        // Same buffers, not new ones; and what they held before doesn't leak into the next.
+        assert_eq!(kept, (s.tmp.as_ptr(), s.small.as_ptr(), s.acc.as_ptr()));
+        assert_eq!(first, buf);
     }
 
     #[test]

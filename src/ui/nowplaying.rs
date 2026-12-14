@@ -1085,8 +1085,11 @@ fn cover_player(app: &mut App, ui: &mut Ui, track: &crate::model::Track, art: Re
     // Eased in and out, the dimming and the controls together.
     let shown = theme::anim_bool_soft(&ctx, "np-cover-player", (over || dragging) && !quiet, 0.4);
     if over && !quiet {
-        // To see the pointer has been still long enough.
-        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        // To see the pointer has been still long enough. Busy (paused, say), it never counts
+        // as still: nothing to wait for, and a paused song would wake the window 4 times a second.
+        if !busy {
+            ctx.request_repaint_after(std::time::Duration::from_millis(250));
+        }
     } else if over {
         ctx.set_cursor_icon(egui::CursorIcon::None);
     }
@@ -1760,8 +1763,9 @@ fn video_fullscreen(app: &mut App, ui: &mut Ui, rect: Rect, track: &crate::model
     let busy = on_controls || app.seek_drag.is_some() || egui::Popup::is_any_open(&ctx) || !app.playing();
     let quiet = !busy && now - since > super::pointer_hide::STILL_SECS;
     let shown = theme::anim_bool(&ctx, "video-full-controls", !quiet, 0.25);
-    if !quiet {
-        // To see the pointer has been still long enough.
+    if !quiet && !busy {
+        // To see the pointer has been still long enough. Busy (paused, say), it never counts
+        // as still, so there's nothing to wait for.
         ctx.request_repaint_after(std::time::Duration::from_millis(250));
     }
     // Full screen hides the pointer once it's still, but not on the controls kept up for it.

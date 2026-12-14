@@ -54,6 +54,9 @@ pub(super) struct State {
     lists: HashMap<String, Entry>,
     /// The request each playlist awaits: an answer to an earlier one is dropped.
     asked: HashMap<String, u64>,
+    /// The token each playlist's suggestions were asked by: once its page names another
+    /// (or none), they're that old page's.
+    sources: HashMap<String, String>,
     generation: u64,
     /// The account (`Api::epoch`) these are for.
     epoch: u64,
@@ -64,6 +67,16 @@ impl State {
     pub(super) fn sync_account(&mut self, epoch: u64) {
         if self.epoch != epoch {
             *self = Self { generation: self.generation, epoch, ..Default::default() };
+        }
+    }
+
+    /// Playlist `id`'s page now names `token`: suggestions asked by another are dropped,
+    /// with their pending answer.
+    fn sync_token(&mut self, id: &str, token: Option<&str>) {
+        if self.sources.get(id).map(String::as_str) != token {
+            self.lists.remove(id);
+            self.asked.remove(id);
+            self.sources.remove(id);
         }
     }
 
@@ -87,18 +100,23 @@ impl State {
             self.lists.retain(|k, e| k == id || matches!(e, Entry::Loading(_)));
             let lists = &self.lists;
             self.asked.retain(|k, _| lists.contains_key(k));
+            self.sources.retain(|k, _| lists.contains_key(k));
         }
         self.lists.insert(id.to_owned(), Entry::Loading(now));
+        self.sources.insert(id.to_owned(), token.to_owned());
         Some(self.ask(id, token.to_owned(), false))
     }
 
-    /// Gives up on a refresh that never answered, so Refresh can be pressed again.
+    /// Gives up on a refresh that never answered, so Refresh can be pressed again; its
+    /// late answer no longer counts. (A first batch that never answered is asked again by
+    /// `want`, which replaces the ask; until then a late answer is still that token's.)
     fn expire(&mut self, id: &str, now: f64) {
         if let Some(Entry::Ready(r)) = self.lists.get_mut(id)
             && r.refreshing
             && now - r.refresh_at > RETRY_AFTER
         {
             r.refreshing = false;
+            self.asked.remove(id);
         }
     }
 
@@ -159,11 +177,13 @@ fn heading(ui: &mut Ui, refresh: Option<bool>) -> bool {
 /// play it asks for nothing more.
 pub(super) fn section(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     app.suggested.sync_account(app.backend.api().epoch());
-    if ui.is_visible() && near_view(ui.cursor().top(), ui.clip_rect().bottom()) {
-        let token = app.lists.get(id).and_then(|o| o.c.suggestions_token.as_deref());
-        if let Some(req) = app.suggested.want(id, token, now) {
-            app.backend.request(req);
-        }
+    let token = app.lists.get(id).and_then(|o| o.c.suggestions_token.as_deref());
+    app.suggested.sync_token(id, token);
+    if ui.is_visible()
+        && near_view(ui.cursor().top(), ui.clip_rect().bottom())
+        && let Some(req) = app.suggested.want(id, token, now)
+    {
+        app.backend.request(req);
     }
     app.suggested.expire(id, now);
     let rows = Rows::new(app, now);
@@ -309,6 +329,49 @@ mod tests {
         assert!(ready(&s, "PL1").refreshing, "the given-up refresh's answer doesn't count");
         s.on_resp("PL1", second, 0, 0, Some(batch(&["b"], Some("T3"))), 102.0);
         assert_eq!(open(&s, "PL1"), ["b"]);
+    }
+
+    #[test]
+    fn a_given_up_refresh_answering_late_leaves_the_batch_alone() {
+        let mut s = State::default();
+        let (_, _, g) = asked(s.want("PL1", Some("S"), 0.0));
+        s.on_resp("PL1", g, 0, 0, Some(batch(&["a"], Some("T1"))), 1.0);
+        let (_, _, late) = asked(s.refresh("PL1", 2.0));
+        s.expire("PL1", 2.0 + RETRY_AFTER + 1.0);
+        assert!(!s.asked.contains_key("PL1"));
+        s.on_resp("PL1", late, 0, 0, Some(batch(&["late"], Some("T2"))), 100.0);
+        assert_eq!(open(&s, "PL1"), ["a"], "shown batch unchanged");
+        assert_eq!(ready(&s, "PL1").next.as_deref(), Some("T1"));
+    }
+
+    #[test]
+    fn another_token_on_the_playlist_page_drops_the_old_suggestions() {
+        let mut s = State::default();
+        let (_, _, g) = asked(s.want("PL1", Some("S1"), 0.0));
+        s.on_resp("PL1", g, 0, 0, Some(batch(&["a"], Some("T1"))), 1.0);
+        s.sync_token("PL1", Some("S1"));
+        assert_eq!(open(&s, "PL1"), ["a"], "same token: kept");
+        // Reloaded, the page names another token: asked again by it.
+        s.sync_token("PL1", Some("S2"));
+        assert!(s.lists.is_empty() && s.asked.is_empty());
+        let (token, _, pending) = asked(s.want("PL1", Some("S2"), 2.0));
+        assert_eq!(token, "S2");
+        // Reloaded again, naming none: the pending ask's answer is dropped, nothing shown.
+        s.sync_token("PL1", None);
+        s.on_resp("PL1", pending, 0, 0, Some(batch(&["old"], None)), 3.0);
+        assert!(s.lists.is_empty() && s.asked.is_empty());
+        assert!(s.want("PL1", None, 4.0).is_none());
+    }
+
+    #[test]
+    fn a_pending_refresh_is_dropped_with_its_playlists_old_token() {
+        let mut s = State::default();
+        let (_, _, g) = asked(s.want("PL1", Some("S1"), 0.0));
+        s.on_resp("PL1", g, 0, 0, Some(batch(&["a"], Some("T1"))), 1.0);
+        let (_, _, refresh) = asked(s.refresh("PL1", 2.0));
+        s.sync_token("PL1", None);
+        s.on_resp("PL1", refresh, 0, 0, Some(batch(&["late"], None)), 3.0);
+        assert!(!s.lists.contains_key("PL1"), "the old token's late refresh doesn't bring it back");
     }
 
     #[test]

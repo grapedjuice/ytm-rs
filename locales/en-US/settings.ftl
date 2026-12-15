@@ -589,6 +589,11 @@ settings-clearing = Clearing…
 settings-measuring = Measuring…
 settings-cache = Cache
 settings-clear-cache = Clear cache
+settings-audio-cache = Keep played songs on disk
+settings-audio-cache-desc = Songs you play are kept in the cache, so playing one again doesn't download it again. Downloads still come first. Turned off, the songs kept stay until you clear the cache.
+settings-audio-cache-limit = Space for played songs
+# How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
+settings-audio-cache-used = { $used } of { $limit } used
 
 ## Keyboard shortcuts
 
@@ -598,6 +603,8 @@ settings-next-previous-song = Next / previous song
 settings-ctrl = Ctrl
 settings-volume-up-down = Volume up / down
 settings-shortcut-seek = Back / forward 5 seconds in the song
+settings-shortcut-jump = Jump to 0%, 10% … 90% of the song
+settings-shortcut-now-playing = Open / close now playing
 settings-shortcut-device = Switch between the two pinned output devices
 settings-shortcut-like = Like the song playing, or remove its like
 settings-shortcut-command-palette = Command palette: pages, settings, playlists and actions

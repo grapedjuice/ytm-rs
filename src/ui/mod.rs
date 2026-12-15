@@ -14,6 +14,7 @@ mod colorpick;
 mod comments;
 mod related;
 mod suggested;
+mod theme_store;
 mod dev;
 mod dialogs;
 mod find;
@@ -698,6 +699,8 @@ pub struct App {
     picked_cover: Arc<std::sync::Mutex<Option<PickedCover>>>,
     /// Settings › Advanced › Export or Import: the file picked, handed over from its thread.
     settings_file: Arc<std::sync::Mutex<Option<settings_file::Picked>>>,
+    /// Themes installed from where they're shared, or from a file.
+    themes: theme_store::Themes,
     /// Preferences just imported, saved again over the ones in use as the app restarts.
     imported: Option<std::collections::BTreeMap<String, String>>,
     liked: HashSet<String>,
@@ -773,6 +776,9 @@ pub struct App {
     keep_screen_on: bool,
     high_quality: bool,
     backup_stream: bool,
+    /// Settings › Storage › Keep played songs on disk, and the size it's kept to (GB).
+    audio_cache: bool,
+    audio_cache_gb: u32,
     /// Settings › Playback › Find speakers on your network, which network speakers need.
     local_network: bool,
     backup_prompt: BackupPrompt,
@@ -1292,6 +1298,9 @@ impl App {
         backend.set_high_quality(get("high_quality").is_none_or(|v| v == "1"));
         let backup_stream = get("backup_stream").is_some_and(|v| v == "1");
         backend.set_backup_stream(backup_stream);
+        let audio_cache = get("audio_cache").is_some_and(|v| v == "1");
+        let audio_cache_gb = get("audio_cache_gb").and_then(|v| v.parse().ok()).filter(|g| crate::audio_cache::CAPS_GB.contains(g)).unwrap_or(crate::audio_cache::DEFAULT_GB);
+        backend.set_audio_cache(if audio_cache { crate::audio_cache::cap_bytes(audio_cache_gb) } else { 0 });
         let hide_explicit = get("hide_explicit").is_some_and(|v| v == "1");
         crate::listenbrainz::init(backend.data_dir());
         let restricted_mode = get("restricted_mode").is_some_and(|v| v == "1");
@@ -1421,6 +1430,7 @@ impl App {
             picked_uploads: Default::default(),
             picked_cover: Default::default(),
             settings_file: Default::default(),
+            themes: Default::default(),
             imported: None,
             liked: HashSet::new(),
             download_liked: get("download_liked").is_some_and(|v| v == "1"),
@@ -1466,6 +1476,8 @@ impl App {
             keep_screen_on: get("keep_screen_on").is_some_and(|v| v == "1"),
             high_quality: get("high_quality").is_none_or(|v| v == "1"),
             backup_stream,
+            audio_cache,
+            audio_cache_gb,
             local_network: get("local_network").is_some_and(|v| v == "1"),
             backup_prompt: BackupPrompt::default(),
             reveal_backup_setting: false,
@@ -2250,6 +2262,12 @@ impl App {
 
     /// Settings › Storage's Clear cache, once asked. An update that's downloading or
     /// waiting to install keeps its files.
+    /// Settings › Storage › Keep played songs on disk, as set now, to the backend; a smaller
+    /// size is trimmed to at once.
+    pub(super) fn apply_audio_cache(&mut self) {
+        self.backend.set_audio_cache(if self.audio_cache { crate::audio_cache::cap_bytes(self.audio_cache_gb) } else { 0 });
+    }
+
     fn clear_cache(&mut self, ctx: &egui::Context) {
         use crate::update::State;
         let keep_updates = self.updater.as_ref().is_some_and(|u| matches!(u.state(), State::Downloading { .. } | State::Ready { .. }));
@@ -2471,6 +2489,7 @@ impl eframe::App for App {
             self.upload_files(files);
         }
         self.settings_file_picked(ctx, frame);
+        self.themes_poll();
         transfer::poll(self, ctx, now);
         let wayland = integrations::is_wayland(frame);
         // Opened again, or a link, before a launch at sign-in has hidden itself: it stays out.
@@ -2711,8 +2730,10 @@ impl eframe::App for App {
         if self.chrome_applied.is_some() && theme::fonts_became_ready() {
             self.chrome_applied = Some(String::new());
         }
-        // With the lyrics look picked from another theme, whose font may be another too.
-        let chrome = format!("{}|{}", look.id, self.lyric_prefs.look.as_deref().unwrap_or_default());
+        // With the lyrics look picked from another theme, whose font may be another too. By
+        // where each is kept, not by id: an installed theme replaced by a newer version of
+        // itself keeps its id, and is another theme to apply.
+        let chrome = format!("{:p}|{:p}", look, self.lyric_prefs.style(look));
         if self.chrome_applied.as_deref() != Some(chrome.as_str()) {
             if self.chrome_applied.is_none() {
                 ctx.add_texture_loader(Arc::new(crate::images::Textures::default()));
@@ -3192,6 +3213,8 @@ impl App {
         storage.set_string("keep_screen_on", b(self.keep_screen_on));
         storage.set_string("high_quality", b(self.high_quality));
         storage.set_string("backup_stream", b(self.backup_stream));
+        storage.set_string("audio_cache", b(self.audio_cache));
+        storage.set_string("audio_cache_gb", self.audio_cache_gb.to_string());
         storage.set_string("local_network", b(self.local_network));
         storage.set_string("play_songs", b(self.play_songs));
         storage.set_string("show_video", b(self.show_video));

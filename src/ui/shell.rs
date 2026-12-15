@@ -59,11 +59,61 @@ pub fn smooth_hgradient(painter: &egui::Painter, rect: Rect, left: Color32, righ
 }
 
 /// `color` over `rect`, held down to the last `fade` points and fading out along a smoothstep
-/// over those, as the frosted top row's own fade does.
-fn fade_out_down(painter: &egui::Painter, rect: Rect, fade: f32, color: Color32) {
+/// over those — and over `feather` points at its left and right ends — matching the frosted top
+/// row's own fade.
+fn fade_out_down(painter: &egui::Painter, rect: Rect, fade: f32, feather: f32, color: Color32) {
+    const ROWS: usize = 12;
+    const ENDS: usize = 8;
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+
+    let mut xs = Vec::with_capacity(if feather > 0.0 { 2 * ENDS + 2 } else { 2 });
+    if feather > 0.0 {
+        let half = rect.width() * 0.5;
+        let f = feather.min(half);
+        for i in 0..=ENDS {
+            let t = i as f32 / ENDS as f32;
+            xs.push((rect.left() + f * t, smooth(t)));
+        }
+        let right_start = rect.right() - f;
+        for i in 0..=ENDS {
+            let t = i as f32 / ENDS as f32;
+            if i == 0 && (right_start - (rect.left() + f)).abs() < 0.01 {
+                continue;
+            }
+            xs.push((right_start + f * t, 1.0 - smooth(t)));
+        }
+    } else {
+        xs.push((rect.left(), 1.0));
+        xs.push((rect.right(), 1.0));
+    }
+
     let from = (rect.bottom() - fade).max(rect.top());
-    painter.rect_filled(rect.with_max_y(from), 0.0, color);
-    smooth_vgradient(painter, rect.with_min_y(from), color, Color32::TRANSPARENT);
+    let mut ys = Vec::with_capacity(ROWS + 2);
+    if from > rect.top() {
+        ys.push((rect.top(), 1.0));
+    }
+    for i in 0..=ROWS {
+        let t = i as f32 / ROWS as f32;
+        ys.push((lerp(from..=rect.bottom(), t), 1.0 - smooth(t)));
+    }
+
+    let cols = xs.len() as u32;
+    let mut mesh = egui::Mesh::default();
+    for (iy, &(y, vy)) in ys.iter().enumerate() {
+        for &(x, vx) in &xs {
+            let c = Color32::TRANSPARENT.lerp_to_gamma(color, vx * vy);
+            mesh.colored_vertex(pos2(x, y), c);
+        }
+        if iy > 0 {
+            let row = iy as u32 * cols;
+            let prev = row - cols;
+            for ix in 0..(cols - 1) {
+                mesh.add_triangle(prev + ix, prev + ix + 1, row + ix);
+                mesh.add_triangle(prev + ix + 1, row + ix + 1, row + ix);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A darkening over a picture drawn by `widgets::paint_remote`: black at alpha `top` down to
@@ -224,7 +274,7 @@ pub fn bar_fill(flat: Option<Color32>, look: &crate::preset::Preset, alpha: f32)
     if let Some(c) = flat {
         return c;
     }
-    match crate::preset::hex(&look.chrome.bar_color).filter(|_| !theme::light()) {
+    match crate::preset::colour(&look.chrome.bar_color).filter(|_| !theme::light()) {
         Some(c) => theme::with_alpha(c, alpha),
         None => theme::panel(alpha),
     }
@@ -393,7 +443,7 @@ struct NavLook {
 impl NavLook {
     fn of(app: &App) -> Self {
         let i = &app.look().app.nav_item;
-        Self { style: app.look().app.nav, radius: i.radius.unwrap_or((app.look().chrome.radius * 0.6).clamp(4.0, 16.0)), accent: app.accent_color(), hover: i.hover, selected: if theme::light() && !i.selected_fill.is_empty() { 0.12 } else { i.selected }, outline: app.look().app.controls.ghost_outline, selected_fill: crate::preset::hex(&i.selected_fill).filter(|_| !theme::light()), bar_px: i.bar_px }
+        Self { style: app.look().app.nav, radius: i.radius.unwrap_or((app.look().chrome.radius * 0.6).clamp(4.0, 16.0)), accent: app.accent_color(), hover: i.hover, selected: if theme::light() && !i.selected_fill.is_empty() { 0.12 } else { i.selected }, outline: app.look().app.controls.ghost_outline, selected_fill: crate::preset::colour(&i.selected_fill).filter(|_| !theme::light()), bar_px: i.bar_px }
     }
 }
 
@@ -1172,14 +1222,14 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             // only the one fade to see.
             let s = MIN_BAND_SHADE * scrolled - a * on;
             if s > 0.0 {
-                fade_out_down(ui.painter(), frosted, fade, shade(s));
+                fade_out_down(ui.painter(), frosted, fade, 28.0, shade(s));
             }
             if a > 0.0 {
-                let top = crate::preset::hex(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
-                fade_out_down(ui.painter(), frosted, fade, top);
+                let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
+                fade_out_down(ui.painter(), frosted, fade, 28.0, top);
             }
         } else if a > 0.0 {
-            let top = crate::preset::hex(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
+            let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
             smooth_vgradient(ui.painter(), band, top, Color32::TRANSPARENT);
         }
     }
@@ -1270,13 +1320,13 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         let rest = egui::lerp(box_look.controls.idle_alpha.clamp(0.5, 1.0)..=1.0, focus);
         let suggesting = app.search_focused && suggesting_any(app) && !app.np_open;
         let open = theme::anim_bool(ui.ctx(), "search-open", suggesting, 0.15);
-        let fill = match crate::preset::hex(&sl.color).filter(|_| !theme::light()) {
+        let fill = match crate::preset::colour(&sl.color).filter(|_| !theme::light()) {
             Some(c) => theme::with_alpha(c, box_look.search_alpha * rest + 0.05 * focus),
             // A theme's own box colour is for dark pages: on light ones, the usual faint fill.
             None if !sl.color.is_empty() => theme::glass(0.09 * rest + 0.05 * focus),
             None => theme::glass(box_look.search_alpha * rest + 0.05 * focus),
         };
-        let fill = match crate::preset::hex(&sl.open_color).filter(|_| !theme::light() && open > 0.0) {
+        let fill = match crate::preset::colour(&sl.open_color).filter(|_| !theme::light() && open > 0.0) {
             Some(c) => theme::lerp_color(fill, c, open),
             None => fill,
         };
@@ -1291,7 +1341,7 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
         if edge > 0.0 {
             ui.painter().rect_stroke(rect, corners, egui::Stroke::new(1.0, theme::glass(edge)), egui::StrokeKind::Inside);
         }
-        let focus_color = if sl.focus_color == "accent" { Some(app.accent_color()) } else { crate::preset::hex(&sl.focus_color) };
+        let focus_color = crate::preset::colour_or(&sl.focus_color, app.accent_color());
         if let Some(c) = focus_color.filter(|_| focus > 0.0) {
             if sl.underline {
                 ui.painter().hline(rect.shrink2(vec2(box_r, 0.0)).x_range(), rect.bottom() - 1.0, egui::Stroke::new(2.0, theme::with_alpha(c, focus)));
@@ -1475,17 +1525,18 @@ pub fn suggestions(app: &mut App, ctx: &egui::Context) {
         .show(ctx, |ui| {
             ui.set_opacity(t);
             let drop_r = app.look().app.search_look.drop_radius.unwrap_or(14.0).clamp(0.0, 40.0);
+            let frosted = app.look().app.glass.search_drop.is_some() && crate::shader::glass_ready() && !theme::light();
             if let (Some(g), Some(last)) = (app.look().app.glass.search_drop, ctx.memory(|m| m.area_rect(egui::Id::unique("suggestions"))))
                 && !theme::light()
             {
                 crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius: drop_r, opacity: t, fade: 0.0 });
             }
             egui::Frame::new()
-                .fill(if app.look().app.glass.search_drop.is_some() && crate::shader::glass_ready() && !theme::light() { theme::with_alpha(crate::preset::hex(&app.look().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42)), sl.drop_alpha.unwrap_or(app.look().app.menu_look.alpha)) } else { theme::menu_fill() })
+                .fill(if frosted { theme::with_alpha(crate::preset::colour(&app.look().app.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42)), sl.drop_alpha.unwrap_or(app.look().app.menu_look.alpha)) } else { theme::menu_fill() })
                 .corner_radius(if sl.attached { egui::CornerRadius { nw: 0, ne: 0, sw: drop_r as u8, se: drop_r as u8 } } else { egui::CornerRadius::same(drop_r as u8) })
-                .stroke(egui::Stroke::new(if sl.drop_ring > 0.0 { 1.0 } else { 0.0 }, theme::glass(sl.drop_ring)))
+                .stroke(if sl.drop_ring > 0.0 { egui::Stroke::new(1.0, theme::glass(sl.drop_ring)) } else if frosted { ui.style().visuals.window_stroke } else { egui::Stroke::NONE })
                 .inner_margin(6)
-                .shadow(egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: theme::shade(0.5) })
+                .shadow(if frosted { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 10], blur: 30, spread: 0, color: theme::shade(0.5) } })
                 .show(ui, |ui| {
                     ui.set_width(rect.width() - 12.0);
                     if !ui.input(|i| i.pointer.any_down() || i.pointer.any_released()) {
@@ -1631,6 +1682,7 @@ fn link_row(ui: &mut Ui, app: &mut App, link: Link) {
                 Link::Page(Target::Artist(_)) | Link::SongArtist { .. } => (icon::USER, crate::tr!("link-open-artist")),
                 Link::Resolve(_) => (icon::LINK, crate::tr!("link-open")),
                 Link::Jam(_) => (icon::USERS, crate::tr!("nav-listen-together")),
+                Link::Theme(_) => (icon::DOWNLOAD, crate::tr!("themes-link-install")),
             };
             let line = matches!(link, Link::Song { .. }).then(|| preview.and_then(Result::err).map_or(hint, String::as_str));
             // With a line under it, as tall as with its song.
@@ -1780,7 +1832,7 @@ pub fn floating_bar(app: &mut App, ui: &mut Ui, slot: Rect, now: f64) {
     ui.painter().rect_filled(r, radius, fill);
     let edge = look.chrome.bar_border_alpha.unwrap_or(if look.app.bar_border { 0.14 } else { 0.08 });
     if !(look.chrome.bar_np_no_edge && app.np_open) {
-        let c = crate::preset::hex(&look.chrome.bar_edge_color).map_or(theme::glass(edge), |c| theme::with_alpha(c, edge));
+        let c = crate::preset::colour(&look.chrome.bar_edge_color).map_or(theme::glass(edge), |c| theme::with_alpha(c, edge));
         ui.painter().rect_stroke(r, radius, egui::Stroke::new(1.0, c), egui::StrokeKind::Inside);
     }
     let mut bar = ui.new_child(egui::UiBuilder::new().max_rect(r));
@@ -1933,7 +1985,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     if chrome.player_bar != crate::preset::PlayerBar::Floating {
         if chrome.bar_edge_top && chrome.bar_border_alpha.is_some() && (chrome.bar_np_border || !app.np_open) {
             let a = chrome.bar_border_alpha.unwrap_or(0.1);
-            let c = crate::preset::hex(&chrome.bar_edge_color).map_or(theme::glass(a), |c| theme::with_alpha(c, a));
+            let c = crate::preset::colour(&chrome.bar_edge_color).map_or(theme::glass(a), |c| theme::with_alpha(c, a));
             ui.painter().hline(full.x_range(), full.top() + 0.5, egui::Stroke::new(1.0, c));
         }
         if let Some([px, a]) = chrome.bar_docked_shadow.filter(|_| !app.np_open) {
@@ -2066,7 +2118,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let knob = pos2(filled.right(), line.center().y);
             // A knob colour of the theme's own is for a dark bar: on a light one the knob is
             // white with a hairline round it, as Windows' light sliders.
-            let edge = (theme::light() && crate::preset::hex(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
+            let edge = (theme::light() && crate::preset::colour(&chrome.progress_thumb_color).is_some()).then(|| egui::Stroke::new(1.0, theme::shade(0.15)));
             let knob_c = match edge {
                 Some(_) => Color32::WHITE,
                 None if chrome.progress_thumb_color.is_empty() => progress_color,
@@ -2097,10 +2149,10 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
             let over = ui.ctx().layer_painter(egui::LayerId::new(egui::Order::Foreground, ui.scope_id().with("seek-over")));
             let t = ((p.x - line.left()) / line.width()).clamp(0.0, 1.0) * total;
             let tip = pos2(p.x, line.top() - 16.0);
-            let tip_text = crate::preset::hex(&chrome.tip_text).unwrap_or(Color32::WHITE);
+            let tip_text = crate::preset::colour(&chrome.tip_text).unwrap_or(Color32::WHITE);
             let g = widgets::time_galley(ui, &fmt_time(t as u32), theme::semibold(12.0), tip_text);
             let bg = widgets::keep_in_window(ui, Rect::from_center_size(tip, g.size() + vec2(12.0, 6.0)));
-            over.rect_filled(bg, theme::menu_radius() as f32, crate::preset::hex(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
+            over.rect_filled(bg, theme::menu_radius() as f32, crate::preset::colour(&chrome.tip_fill).unwrap_or(theme::shade(0.75)));
             over.galley(bg.min + vec2(6.0, 3.0), g, tip_text);
         }
     }
@@ -3204,20 +3256,20 @@ pub fn toast(app: &mut App, ctx: &egui::Context) {
                 crate::shader::frost(ui.painter(), last, crate::shader::Frost { look: g, radius, opacity: t, fade: 0.0 });
             }
             egui::Frame::new()
-                .fill(match crate::preset::hex(&tl.color).filter(|_| !theme::light()) {
+                .fill(match crate::preset::colour(&tl.color).filter(|_| !theme::light()) {
                     // A pale see-through toast under light text only works frosted.
                     Some(c) if glass.is_none() && tl.alpha < 0.6 && tl.text_color.is_empty() && c.r() as u32 + c.g() as u32 + c.b() as u32 > 380 => theme::menu_fill_solid(),
                     Some(c) => theme::with_alpha(c, if glass.is_some() { tl.alpha } else { tl.alpha.max(0.85) }),
                     None if glass.is_some() => theme::menu_fill(),
                     None => theme::menu_fill_solid(),
                 })
-                .stroke(egui::Stroke::new(tl.border[1], theme::glass(tl.border[0])))
+                .stroke(if tl.border[1] > 0.0 { egui::Stroke::new(tl.border[1], theme::glass(tl.border[0])) } else if glass.is_some() { ui.style().visuals.window_stroke } else { egui::Stroke::NONE })
                 .corner_radius(radius as u8)
                 .inner_margin(egui::Margin::symmetric(18, 12))
-                .shadow(egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) })
+                .shadow(if glass.is_some() { ui.style().visuals.popup_shadow } else { egui::epaint::Shadow { offset: [0, 8], blur: 24, spread: 0, color: theme::shade(0.45) } })
                 .show(ui, |ui| {
                     ui.set_max_width(520.0);
-                    let color = crate::preset::hex(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
+                    let color = crate::preset::colour(&tl.text_color).filter(|_| !theme::light()).unwrap_or_else(theme::text);
                     ui.horizontal(|ui| {
                         ui.label(egui::RichText::new(msg.as_str()).font(theme::regular(14.0)).color(color));
                         // A link-like button after the message: Undo, or an export's Open folder.

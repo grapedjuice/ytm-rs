@@ -1300,7 +1300,11 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
     let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
     let data = std::fs::read(&file.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
+    let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let info = crate::quality::StreamInfo::downloaded(ext, &data, file.duration_ms);
+    let shared = Shared::from_bytes(data, file.duration_ms, file.loudness_db);
+    shared.set_info(info);
+    Some(shared)
 }
 
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.
@@ -2062,6 +2066,10 @@ mod tests {
         assert_eq!(read_tags(&m).unwrap(), tags);
         assert_eq!(mp3_tags(&m).unwrap().get_text(&id3_id(ID3_ALBUM_ARTIST)), Some("A"));
         assert_eq!(cover("m").as_deref(), Some(&png[..]));
+        // Song info calls it what it is: an MP3, downloaded.
+        let info = open("m").unwrap().info().cloned().unwrap();
+        assert_eq!((info.codec, info.origin_label().as_str()), (crate::quality::Codec::Mp3, "Downloaded (.mp3)"));
+        assert!(info.kbps.is_some());
         // It plays, as long as the Opus did: the Info tag's trim leaves no gap either end.
         {
             use rodio::Source;

@@ -23,3 +23,26 @@ extra-shortcut-clear = Clear
 extra-shortcuts-on = Use system-wide shortcuts
 extra-shortcuts-focused = Only while this window is in front
 extra-shortcuts-focused-desc = When another app is in front, it gets these keys instead. Show or hide the window still works.
+themes-installed = Installed
+themes-remove = Remove
+themes-import = Import theme file
+themes-top = Top themes from the community
+themes-browse = Browse all themes
+themes-downloads =
+    { $count ->
+        [one] 1 download
+       *[other] { $count } downloads
+    }
+themes-by-and-downloads = by { $name } · { $downloads }
+themes-link-install = Install this theme
+themes-applied = Theme { $name } applied
+themes-installed-toast = Installed { $name }
+themes-removed = Removed { $name }
+themes-remove-failed = Couldn't remove { $name }
+themes-already-included = { $name } is already included
+themes-failed-unreachable = Couldn't reach the theme site. Check your connection and try again.
+themes-failed-no-site = Installing themes from the site isn't available yet.
+themes-failed-not-found = That theme wasn't found. It may have been removed.
+themes-failed-newer = This theme needs a newer version of ytm-rs.
+themes-failed-invalid = That isn't a valid theme file.
+themes-failed-save = Couldn't save the theme.

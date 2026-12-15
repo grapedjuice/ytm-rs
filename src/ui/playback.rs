@@ -66,6 +66,12 @@ fn segments_for(sponsorblock: bool, song_lookup: bool, playing: Option<&Track>) 
     playing.filter(|t| sponsorblock && !song_lookup && t.has_video()).map(|t| t.id.as_str())
 }
 
+/// The audio's details where they're this app's: not while a speaker of its own plays it
+/// (Cast, AirPlay), nor for a Jam guest, who hears the host's song.
+fn shown_stream_info(info: Option<crate::quality::StreamInfo>, destination: &crate::destination::Destination, jam_guest: bool) -> Option<crate::quality::StreamInfo> {
+    info.filter(|_| !destination.is_remote() && !jam_guest)
+}
+
 fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
     lyrics.lines.iter().any(|x| {
         !x.instrumental
@@ -182,6 +188,13 @@ impl App {
 
     pub(super) fn playing_id(&self) -> Option<&str> {
         self.playing_track().map(|t| t.id.as_str())
+    }
+
+    /// What the audio playing here is (codec, bitrate, where it came from), once the song
+    /// has started; for `id` only when that's the song playing (as listed, or standing in).
+    pub(super) fn stream_info_for(&self, id: &str) -> Option<crate::quality::StreamInfo> {
+        let playing = [self.current_id(), self.playing_id()].contains(&Some(id));
+        playing.then(|| shown_stream_info(self.audio.status.stream_info(self.generation), &self.destination, self.jam.guest())).flatten()
     }
 
     /// The ids a song's row or card lights up for, and a click on it pauses rather than
@@ -1388,8 +1401,23 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_song_version, has_stand_in, segments_for, shows_video_switch, video_on};
+    use super::{as_song_version, has_song_version, has_stand_in, segments_for, shown_stream_info, shows_video_switch, video_on};
     use crate::model::Track;
+
+    #[test]
+    fn stream_details_hide_on_cast_airplay_and_for_a_jam_guest() {
+        use crate::destination::{Destination, Kind};
+        use crate::quality::{Codec, Origin, StreamInfo};
+        let info = || Some(StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream));
+        let here = Destination::Local(None);
+        assert_eq!(shown_stream_info(info(), &here, false), info());
+        assert_eq!(shown_stream_info(info(), &Destination::Local(Some("usb".into())), false), info());
+        for kind in [Kind::Chromecast, Kind::AirPlay] {
+            assert_eq!(shown_stream_info(info(), &Destination::Remote { kind, members: vec!["tv".into()] }, false), None);
+        }
+        assert_eq!(shown_stream_info(info(), &here, true), None);
+        assert_eq!(shown_stream_info(None, &here, false), None);
+    }
 
     fn track(id: &str, music_video: bool, video: bool) -> Track {
         Track { id: id.to_owned(), music_video, video, ..Track::default() }

@@ -769,8 +769,9 @@ impl App {
         let (space, back, fwd, next, prev, lyr, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
-        // palette is in front of the player.
-        let covered = self.palette.is_open() || modal_open;
+        // palette is in front of the player. The backup-stream prompt counts from the frame
+        // it opens, before egui has its modal layer.
+        let covered = player_covered(self.palette.is_open(), modal_open, backup_prompt_open);
         if !typing && !covered {
             let seeks: Vec<(bool, bool)> = ctx.input(|i| {
                 i.events
@@ -786,6 +787,10 @@ impl App {
             for (back, repeat) in seeks {
                 self.seek_by_key(ctx, back, repeat);
             }
+        }
+        let bare = ctx.input(|i| bare_keys(&i.events, typing, covered));
+        if let Some(tenth) = bare.tenth {
+            self.seek_to_tenth(ctx, tenth);
         }
         if undo && self.undo.is_some() {
             self.actions.push(Action::Undo);
@@ -820,6 +825,9 @@ impl App {
         }
         if lyr {
             self.toggle_lyrics();
+        }
+        if bare.now_playing && !self.mini.busy() {
+            self.toggle_now_playing();
         }
         if queue {
             self.toggle_queue();
@@ -900,6 +908,11 @@ impl App {
         } else {
             (self.np_open, self.np_tab) = (true, NpTab::Lyrics);
         }
+    }
+
+    /// Now playing open or shut (N), on the panel it was on. Full screen goes with it.
+    pub(super) fn toggle_now_playing(&mut self) {
+        (self.np_open, self.np_tab) = now_playing_toggled(self.np_open, self.np_tab, self.current().is_some());
     }
 
     /// Full screen in now playing, or out of it (F).
@@ -1074,6 +1087,197 @@ fn unlike_versions(tracks: &[Track], disliked: impl Fn(&str) -> bool) -> UnlikeV
         }
     }
     versions
+}
+
+/// N, and 0 to 9, pressed on their own: now playing open or shut, and a jump to that
+/// tenth of the song.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct BareKeys {
+    pub now_playing: bool,
+    pub tenth: Option<u8>,
+}
+
+/// Whether something is in front of the player: the palette, a menu or dialog, or the
+/// backup-stream prompt (counted from its first frame, before egui has its modal layer).
+pub(super) fn player_covered(palette_open: bool, modal_open: bool, backup_prompt_open: bool) -> bool {
+    palette_open || modal_open || backup_prompt_open
+}
+
+/// The bare N and digit presses in `events`: none with Ctrl, Alt, Shift or Cmd (Shift+N is
+/// the next song, Ctrl+0 the zoom), none repeating from a key held down. None while
+/// `typing` (a text box, or any widget with the keyboard focus, as for Space, L and Q) or
+/// while something `covered` the player (a menu, a dialog or the palette, as for ← and →).
+/// The top row and the number pad both come as `Num0` to `Num9`.
+pub(super) fn bare_keys(events: &[egui::Event], typing: bool, covered: bool) -> BareKeys {
+    use egui::Key;
+    let mut keys = BareKeys::default();
+    if typing || covered {
+        return keys;
+    }
+    for e in events {
+        let egui::Event::Key { key, pressed: true, repeat: false, modifiers, .. } = e else { continue };
+        if !modifiers.is_none() {
+            continue;
+        }
+        let tenth = match key {
+            Key::N => {
+                keys.now_playing = true;
+                continue;
+            }
+            Key::Num0 => 0,
+            Key::Num1 => 1,
+            Key::Num2 => 2,
+            Key::Num3 => 3,
+            Key::Num4 => 4,
+            Key::Num5 => 5,
+            Key::Num6 => 6,
+            Key::Num7 => 7,
+            Key::Num8 => 8,
+            Key::Num9 => 9,
+            _ => continue,
+        };
+        // The last one pressed this frame.
+        keys.tenth = Some(tenth);
+    }
+    keys
+}
+
+/// Where a jump to `tenth` (0 to 9) of a `total` seconds long song lands: none for a song
+/// whose length isn't known.
+pub(super) fn tenth_of(tenth: u8, total: f32) -> Option<f32> {
+    (tenth <= 9 && total.is_finite() && total > 0.0).then(|| total * f32::from(tenth) / 10.0)
+}
+
+/// Now playing after N: shut if open, open if a song is on, on the same panel either way.
+fn now_playing_toggled(open: bool, tab: NpTab, song: bool) -> (bool, NpTab) {
+    (!open && song, tab)
+}
+
+#[cfg(test)]
+mod bare_key_tests {
+    use super::*;
+    use egui::{Event, Key, Modifiers};
+
+    fn press(key: Key, modifiers: Modifiers) -> Event {
+        Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers }
+    }
+
+    fn bare(key: Key) -> Event {
+        press(key, Modifiers::NONE)
+    }
+
+    #[test]
+    fn n_on_its_own_toggles_now_playing() {
+        assert_eq!(bare_keys(&[bare(Key::N)], false, false), BareKeys { now_playing: true, tenth: None });
+        // Released, or held down: nothing more.
+        let release = Event::Key { key: Key::N, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+        let held = Event::Key { key: Key::N, physical_key: None, pressed: true, repeat: true, modifiers: Modifiers::NONE };
+        assert_eq!(bare_keys(&[release, held], false, false), BareKeys::default());
+    }
+
+    #[test]
+    fn shift_n_stays_the_next_song() {
+        for m in [Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT, Modifiers::COMMAND, Modifiers::MAC_CMD] {
+            assert_eq!(bare_keys(&[press(Key::N, m)], false, false), BareKeys::default(), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn now_playing_keeps_its_panel() {
+        for tab in [NpTab::Lyrics, NpTab::UpNext, NpTab::Related, NpTab::Comments, NpTab::Art] {
+            let (open, kept) = now_playing_toggled(false, tab, true);
+            assert!(open);
+            assert!(kept == tab);
+            let (open, kept) = now_playing_toggled(true, tab, true);
+            assert!(!open);
+            assert!(kept == tab);
+        }
+        // Nothing to show: it doesn't open, and shuts if it was left open.
+        assert!(!now_playing_toggled(false, NpTab::Art, false).0);
+        assert!(!now_playing_toggled(true, NpTab::Art, false).0);
+    }
+
+    #[test]
+    fn digits_jump_to_their_tenth() {
+        let keys = [Key::Num0, Key::Num1, Key::Num2, Key::Num3, Key::Num4, Key::Num5, Key::Num6, Key::Num7, Key::Num8, Key::Num9];
+        for (n, key) in keys.into_iter().enumerate() {
+            let tenth = bare_keys(&[bare(key)], false, false).tenth;
+            assert_eq!(tenth, Some(n as u8));
+            assert_eq!(tenth_of(n as u8, 200.0), Some(20.0 * n as f32));
+        }
+        assert_eq!(tenth_of(0, 200.0), Some(0.0));
+        assert_eq!(tenth_of(5, 245.0), Some(122.5));
+        assert_eq!(tenth_of(9, 245.0), Some(220.5));
+        // The last pressed this frame wins.
+        assert_eq!(bare_keys(&[bare(Key::Num3), bare(Key::Num7)], false, false).tenth, Some(7));
+    }
+
+    #[test]
+    fn digits_with_a_modifier_do_nothing() {
+        // Ctrl+0 is the zoom's; Shift+1 is "!" on many layouts.
+        for m in [Modifiers::SHIFT, Modifiers::CTRL, Modifiers::ALT, Modifiers::COMMAND] {
+            assert_eq!(bare_keys(&[press(Key::Num0, m), press(Key::Num5, m)], false, false), BareKeys::default(), "{m:?}");
+        }
+    }
+
+    #[test]
+    fn no_jump_without_a_length() {
+        assert_eq!(tenth_of(5, 0.0), None);
+        assert_eq!(tenth_of(5, -1.0), None);
+        assert_eq!(tenth_of(5, f32::NAN), None);
+        assert_eq!(tenth_of(5, f32::INFINITY), None);
+        assert_eq!(tenth_of(10, 200.0), None);
+    }
+
+    #[test]
+    fn nothing_while_typing_or_covered() {
+        let events = [bare(Key::N), bare(Key::Num5)];
+        assert_eq!(bare_keys(&events, true, false), BareKeys::default());
+        assert_eq!(bare_keys(&events, false, true), BareKeys::default());
+        assert_eq!(bare_keys(&events, true, true), BareKeys::default());
+    }
+
+    /// The backup-stream prompt covers the player on its own, before egui has a modal layer.
+    #[test]
+    fn backup_prompt_covers_the_player() {
+        let events = [bare(Key::N), bare(Key::Num0), bare(Key::Num9)];
+        assert!(!player_covered(false, false, false));
+        assert_ne!(bare_keys(&events, false, player_covered(false, false, false)), BareKeys::default());
+        assert!(player_covered(false, false, true));
+        assert_eq!(bare_keys(&events, false, player_covered(false, false, true)), BareKeys::default());
+        assert!(player_covered(true, false, false));
+        assert!(player_covered(false, true, false));
+    }
+
+    /// The guards as `shortcuts` takes them from egui: a focused text box is typing, and
+    /// an open modal covers the player.
+    #[test]
+    fn egui_reports_the_guards() {
+        let ctx = egui::Context::default();
+        let typing = |ctx: &egui::Context| ctx.egui_wants_keyboard_input();
+        let covered = |ctx: &egui::Context| egui::Popup::is_any_open(ctx) || ctx.memory(|m| m.top_modal_layer()).is_some();
+        let mut text = String::new();
+        let mut frame = |modal: bool| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let r = ui.text_edit_singleline(&mut text);
+                if !modal {
+                    r.request_focus();
+                } else {
+                    r.surrender_focus();
+                    egui::Modal::new(egui::Id::unique("test-modal")).show(ui.ctx(), |ui| ui.label("modal"));
+                }
+            });
+            out.textures_delta.clear();
+        };
+        frame(false);
+        frame(false);
+        assert!(typing(&ctx), "a focused text box");
+        assert_eq!(bare_keys(&[bare(Key::N), bare(Key::Num1)], typing(&ctx), covered(&ctx)), BareKeys::default());
+        frame(true);
+        frame(true);
+        assert!(covered(&ctx), "an open modal");
+        assert_eq!(bare_keys(&[bare(Key::N), bare(Key::Num1)], typing(&ctx), covered(&ctx)), BareKeys::default());
+    }
 }
 
 #[cfg(test)]

@@ -1958,9 +1958,10 @@ const ALT_WAIT: f64 = 0.25;
 /// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
 /// doesn't, so the graph it shows can be clicked to seek.
 fn alt_alone(ui: &Ui) -> bool {
+    // A key counts even when it went down and up within one frame (a quick Alt+Left).
     let (down, other, now) = ui.input(|i| {
         let m = i.modifiers;
-        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || !i.keys_down.is_empty(), i.time)
+        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || !i.keys_down.is_empty() || i.events.iter().any(|e| matches!(e, egui::Event::Key { pressed: true, .. })), i.time)
     });
     let id = egui::Id::unique("alt-alone-since");
     // When it went down, or never (infinity) once it was used with something else.
@@ -1987,6 +1988,10 @@ fn paint_heat(p: &egui::Painter, heat: &crate::heatmap::Heatmap, line: Rect, pla
     let base = line.top();
     let t_at = |x: f32| (x - line.left()) / line.width();
     let y_at = |t: f32| base - (3.0 + (HEAT_H - 3.0) * heat.at(t)) * shown;
+    // A theme's inset can leave no line at all (or one turned inside out).
+    if line.width() < 1.0 {
+        return;
+    }
     let rest_c = theme::text();
     let played = played.clamp(line.left(), line.right());
     if shown > 0.0 {

@@ -657,8 +657,8 @@ pub enum Resp {
     /// Unison alone: each source's credit.
     UnisonCredit { video_id: String, credits: Vec<(lyrics::Provider, lyrics::UnisonCredit)> },
     Segments { video_id: String, segments: Vec<crate::sponsorblock::Segment> },
-    /// `None`: YouTube has no graph for it.
-    Heatmap { video_id: String, heatmap: Option<crate::heatmap::Heatmap> },
+    /// `Ok(None)`: YouTube has no graph for it. `Err`: the lookup failed (offline, say).
+    Heatmap { video_id: String, heatmap: Result<Option<crate::heatmap::Heatmap>, String> },
     /// `None`: none was found.
     ArtistPicture { id: String, pic: Option<crate::discord::Badge> },
     /// Romanization/translation for one source's lines, arriving after them.
@@ -1925,7 +1925,7 @@ impl Backend {
                     Resp::Segments { video_id, segments }
                 }
                 Req::Heatmap { video_id } => {
-                    let heatmap = crate::heatmap::fetch(&self.http(), &video_id).await?;
+                    let heatmap = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Heatmap { video_id, heatmap }
                 }
                 Req::ArtistPicture { id, name } => {

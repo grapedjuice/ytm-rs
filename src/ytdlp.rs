@@ -112,21 +112,57 @@ fn after_probe(status: Option<u16>, left: Duration) -> Option<Duration> {
     }
 }
 
-/// Waits until googlevideo lets the File stream be fetched: at most `wait`, which is
-/// yt-dlp's `available_at`, asking for its first byte every `PROBE_EVERY` meanwhile.
-async fn wait_until_open(http: &reqwest::Client, s: &Stream, wait: Duration) {
-    let until = tokio::time::Instant::now() + wait;
+/// Asked during a wait for a stream: whether what it's for is moot now (the song was
+/// skipped), so the wait ends without another request.
+pub type Cancel<'a> = &'a (dyn Fn() -> bool + Send + Sync);
+
+/// A wait for a stream ended early: what it was for is moot.
+#[derive(Debug)]
+pub struct Cancelled;
+
+impl std::fmt::Display for Cancelled {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("no longer wanted")
+    }
+}
+
+impl std::error::Error for Cancelled {}
+
+/// Sleeps `d`, looking at `cancel` every `PROBE_EVERY`.
+async fn pause(d: Duration, cancel: Cancel<'_>) -> Result<(), Cancelled> {
+    let until = tokio::time::Instant::now() + d;
     loop {
+        if cancel() {
+            return Err(Cancelled);
+        }
         let left = until.saturating_duration_since(tokio::time::Instant::now());
         if left.is_zero() {
-            return;
+            return Ok(());
         }
-        let probe = http.get(&s.url).header("User-Agent", &s.user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left).send().await;
-        match after_probe(probe.ok().map(|r| r.status().as_u16()), left) {
-            Some(pause) => tokio::time::sleep(pause).await,
+        tokio::time::sleep(left.min(PROBE_EVERY)).await;
+    }
+}
+
+/// Waits until googlevideo lets the File stream be fetched: at most until `until`, which
+/// is yt-dlp's `available_at`, asking for its first byte every `PROBE_EVERY` meanwhile.
+/// `probe` gets what's left of the wait as its timeout, and answers with the status.
+async fn wait_until_open<F: Future<Output = Option<u16>>>(until: tokio::time::Instant, cancel: Cancel<'_>, mut probe: impl FnMut(Duration) -> F) -> Result<(), Cancelled> {
+    loop {
+        if cancel() {
+            return Err(Cancelled);
+        }
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        if left.is_zero() {
+            return Ok(());
+        }
+        let status = probe(left).await;
+        // What's left after the probe, which may have taken most of it.
+        let left = until.saturating_duration_since(tokio::time::Instant::now());
+        match after_probe(status, left) {
+            Some(d) => pause(d, cancel).await?,
             None => {
                 log::info!("the stream opened {:.1} s early", left.as_secs_f64());
-                return;
+                return Ok(());
             }
         }
     }
@@ -232,7 +268,8 @@ fn has_runtime() -> bool {
     std::env::split_paths(&path).any(|dir| ["node", "deno"].iter().any(|n| dir.join(exe(n)).is_file()))
 }
 
-pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format) -> anyhow::Result<Stream> {
+/// `cancel`: the stream isn't wanted any more, so a wait for it ends (`Cancelled`).
+pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, video_id: &str, format: Format, cancel: Cancel<'_>) -> anyhow::Result<Stream> {
     let bin = ensure(http, data_dir, BIN, REPO, ASSET, MAX_AGE).await?;
     // Signed in, yt-dlp can't get at the audio without solving YouTube's challenges: with
     // Node or Deno installed, or the Node fetched for it. Until that's here, QuickJS, at
@@ -270,8 +307,14 @@ pub async fn resolve(http: &reqwest::Client, data_dir: &Path, cookie: &str, vide
     if !wait.is_zero() {
         log::info!("waiting up to {:.1} s for the stream, as YouTube asks", wait.as_secs_f64());
         match format {
-            Format::SafariHls => tokio::time::sleep(wait).await,
-            Format::File | Format::Opus => wait_until_open(http, &s, wait).await,
+            Format::SafariHls => pause(wait, cancel).await?,
+            Format::File | Format::Opus => {
+                let probe = |left| {
+                    let get = http.get(&s.url).header("User-Agent", &s.user_agent).header(reqwest::header::RANGE, "bytes=0-0").timeout(left);
+                    async move { get.send().await.ok().map(|r| r.status().as_u16()) }
+                };
+                wait_until_open(tokio::time::Instant::now() + wait, cancel, probe).await?;
+            }
         }
     }
     // The range downloader needs the exact size; yt-dlp sometimes only estimates it.
@@ -613,6 +656,66 @@ WARNING: [youtube] n challenge solving failed
         // Some other answer, or none: the rest of the wait, as before probing.
         assert_eq!(after_probe(Some(500), left), Some(left));
         assert_eq!(after_probe(None, left), Some(left));
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_slow_probe_does_not_make_the_wait_longer() {
+        let start = tokio::time::Instant::now();
+        let until = start + Duration::from_secs(5);
+        let probes = std::sync::atomic::AtomicUsize::new(0);
+        // A probe that times out (all it's given: what's left), with no answer.
+        let probe = |left| {
+            probes.fetch_add(1, Ordering::Relaxed);
+            async move {
+                tokio::time::sleep(left).await;
+                None
+            }
+        };
+        wait_until_open(until, &|| false, probe).await.unwrap();
+        // Done at `available_at`, not after another 5 s.
+        assert_eq!(tokio::time::Instant::now(), until);
+        assert_eq!(probes.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_skipped_song_stops_the_wait_without_another_probe() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicUsize};
+        let start = tokio::time::Instant::now();
+        let skipped = Arc::new(AtomicBool::new(false));
+        let probes = AtomicUsize::new(0);
+        // Held back (403), and skipped as the first answer comes.
+        let probe = |_| {
+            probes.fetch_add(1, Ordering::Relaxed);
+            skipped.store(true, Ordering::Relaxed);
+            async { Some(403) }
+        };
+        let cancel = || skipped.load(Ordering::Relaxed);
+        assert!(wait_until_open(start + Duration::from_secs(30), &cancel, probe).await.is_err());
+        assert_eq!(probes.load(Ordering::Relaxed), 1);
+        assert_eq!(tokio::time::Instant::now(), start);
+
+        // Skipped during the rest of a wait (a probe that failed): it ends within a step.
+        let start = tokio::time::Instant::now();
+        let skipped = Arc::new(AtomicBool::new(false));
+        let later = skipped.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            later.store(true, Ordering::Relaxed);
+        });
+        let probes = AtomicUsize::new(0);
+        let probe = |_| {
+            probes.fetch_add(1, Ordering::Relaxed);
+            async { None }
+        };
+        let cancel = || skipped.load(Ordering::Relaxed);
+        assert!(wait_until_open(start + Duration::from_secs(30), &cancel, probe).await.is_err());
+        assert_eq!(probes.load(Ordering::Relaxed), 1);
+        assert!(tokio::time::Instant::now() - start <= Duration::from_secs(1) + PROBE_EVERY);
+        // The Safari HLS wait, which doesn't probe, ends too.
+        let start = tokio::time::Instant::now();
+        assert!(pause(Duration::from_secs(30), &|| true).await.is_err());
+        assert_eq!(tokio::time::Instant::now(), start);
     }
 
     #[test]

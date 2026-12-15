@@ -375,7 +375,7 @@ mod tests {
         let session = webmusic::Session::load(&dir).expect("a saved YouTube session");
         let http = proxy::http();
         for video_id in ["at-CzwFMJ7Y", "piSqk_okurY"] {
-            let meta = ytdlp::resolve(&http, &dir, &session.cookie, video_id, ytdlp::Format::SafariHls).await.unwrap();
+            let meta = ytdlp::resolve(&http, &dir, &session.cookie, video_id, ytdlp::Format::SafariHls, &|| false).await.unwrap();
             let (segments, duration_ms) = safari_playlist(&http, &meta.url, &meta.user_agent).await.unwrap();
             let (starts, urls) = segments.into_iter().unzip();
             let shared = stream::Shared::segmented(starts, duration_ms, None, false);

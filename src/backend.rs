@@ -2518,7 +2518,7 @@ impl Backend {
         // first: it gets the whole bandwidth.
         let backup_stream = self.backup_stream.load(Ordering::Relaxed);
         let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
-        let (found, ()) = tokio::join!(self.find_stream(&video_id), async {
+        let (found, ()) = tokio::join!(self.find_stream(&video_id, &moot), async {
             if let Some(s) = playing {
                 s.finished().await;
             }
@@ -2707,6 +2707,8 @@ impl Backend {
 
     async fn start_playback(&self, listed: &str, song_of: Option<&Track>, carried: Option<Track>, generation: u64, at: std::time::Duration, report: bool) -> anyhow::Result<()> {
         let t0 = std::time::Instant::now();
+        // Skipped past: a wait for its stream ends there.
+        let skipped = || self.audio.status.wanted_gen.load(Ordering::Relaxed) != generation;
         // A music video plays as its song when one is found in time (or goes on as the
         // one it was). From here on, everything (prefetch, replay, history) goes by what
         // actually plays.
@@ -2722,7 +2724,7 @@ impl Backend {
                     Err(_) => {
                         // Just its start, until it turns out to be the one that plays.
                         let (this, id) = (self.clone(), listed.to_owned());
-                        early.0 = Some(tokio::spawn(async move { this.open_stream(&id, true).await }));
+                        early.0 = Some(tokio::spawn(async move { this.open_stream(&id, true, &|| this.audio.status.wanted_gen.load(Ordering::Relaxed) != generation).await }));
                         lookup.await
                     }
                 }
@@ -2778,10 +2780,11 @@ impl Backend {
                         log::debug!("play {video_id} (gen {generation}): stream opened during the song lookup");
                         open.await.map_err(anyhow::Error::from).flatten()
                     }
-                    None => self.open_stream(&video_id, false).await,
+                    None => self.open_stream(&video_id, false, &skipped).await,
                 };
                 match opened {
                     Ok(s) => s,
+                    Err(_) if skipped() => return Ok(()),
                     // The song won't play: the music video still does.
                     Err(e) if song.is_some() => {
                         log::warn!("{listed}'s song {video_id} won't play ({e:#}); playing the music video");
@@ -2796,7 +2799,7 @@ impl Backend {
                         };
                         match opened {
                             Some(s) => s,
-                            None => self.open_stream(listed, false).await?,
+                            None => self.open_stream(listed, false, &skipped).await?,
                         }
                     }
                     Err(e) => return Err(e),
@@ -2909,12 +2912,13 @@ impl Backend {
         .or_else(|| self.staged.lock().unwrap().as_ref().filter(|(_, id, s)| *id == video_id && self.stream_usable(s)).map(|(_, _, s)| s.clone()));
         let shared = match buffered {
             Some(s) => s,
-            None => match self.open_stream(&video_id, false).await {
+            None => match self.open_stream(&video_id, false, &|| !still_staged()).await {
                 Ok(s) => s,
+                Err(_) if !still_staged() => return Ok(()),
                 Err(e) if song.is_some() => {
                     log::warn!("stage: {listed}'s song {video_id} failed ({e:#}); falling back to music video");
                     (song, video_id) = (None, listed.to_owned());
-                    self.open_stream(listed, false).await?
+                    self.open_stream(listed, false, &|| !still_staged()).await?
                 }
                 Err(e) => return Err(e),
             },
@@ -3166,18 +3170,19 @@ impl Backend {
         Ok(found.map(|video| ytm::MusicVideo { video, offset_ms: 0 }))
     }
 
-    async fn open_stream(&self, video_id: &str, prefetch: bool) -> anyhow::Result<Arc<Shared>> {
-        let found = self.find_stream(video_id).await?;
+    /// `cancel`: the play or prefetch it's for is moot, so a wait for the stream ends.
+    async fn open_stream(&self, video_id: &str, prefetch: bool, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Arc<Shared>> {
+        let found = self.find_stream(video_id, cancel).await?;
         Ok(self.start_stream(video_id, found, prefetch))
     }
 
     /// The saved download, or a stream URL to download from.
-    async fn find_stream(&self, video_id: &str) -> anyhow::Result<Found> {
+    async fn find_stream(&self, video_id: &str, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Found> {
         let id = video_id.to_owned();
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));
         }
-        let (source, s) = self.resolve(video_id, Want::Play).await?;
+        let (source, s) = self.resolve(video_id, Want::Play, cancel).await?;
         Ok(Found::Url(source, s))
     }
 
@@ -3241,7 +3246,7 @@ impl Backend {
             let (this, id, starts) = (this.clone(), id.clone(), starts.clone());
             Box::pin(async move {
                 let want = if opus { Want::Opus } else { Want::Aac };
-                let s = this.resolve_from(source, &id, want).await?;
+                let s = this.resolve_from(source, &id, want, &|| false).await?;
                 // The buffer is laid out for the format it started with.
                 anyhow::ensure!(s.opus == opus, "the stream changed format");
                 // A podcast host may put other ads in, which makes another file.
@@ -3276,7 +3281,7 @@ impl Backend {
         let mut tries = 0;
         let shared = loop {
             tries += 1;
-            let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }).await?;
+            let (source, s) = self.resolve(&t.id, if opus { Want::Opus } else { Want::Aac }, &|| false).await?;
             log::info!("download {}: {} bytes from {source:?}", t.id, s.size);
             anyhow::ensure!(!opus || s.opus || !crate::downloads::opus_only(), "this song has no Opus stream, and downloads are set to skip it");
             anyhow::ensure!(s.starts.is_none(), "downloads need the file stream");
@@ -3481,7 +3486,7 @@ impl Backend {
     /// (`want` other than `Play`) takes the high quality stream whatever the setting, and
     /// waits for the solver it needs. Playback takes Opus where there is one (Premium's
     /// 774 at ~256 kbps, else 251); a download takes the format it's saved in.
-    async fn resolve(&self, video_id: &str, want: Want) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn resolve(&self, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         let best = want != Want::Play;
         let hq = best || self.hq.load(Ordering::Relaxed);
         if best
@@ -3509,10 +3514,10 @@ impl Backend {
             && self.is_premium(&session).await
             && !self.refused(video_id, Source::WebMusic)
         {
-            match self.resolve_from(Source::WebMusic, video_id, want).await {
+            match self.resolve_from(Source::WebMusic, video_id, want, cancel).await {
                 // No Opus for an .opus download: visionOS's 251, else this 256 kbps AAC.
                 Ok(aac) if want == Want::Opus && !aac.opus && !visionos_out() => {
-                    return Ok(match self.resolve_from(Source::VisionOs, video_id, want).await {
+                    return Ok(match self.resolve_from(Source::VisionOs, video_id, want, cancel).await {
                         Ok(s) if s.opus => (Source::VisionOs, s),
                         _ => (Source::WebMusic, aac),
                     });
@@ -3527,7 +3532,7 @@ impl Backend {
         }
         // Downloads stay on the file stream: they're saved as the file it is.
         if !best && self.visionos_hls.load(Ordering::Relaxed) && !self.refused(video_id, Source::VisionOsHls) {
-            match self.resolve_from(Source::VisionOsHls, video_id, Want::Aac).await {
+            match self.resolve_from(Source::VisionOsHls, video_id, Want::Aac, cancel).await {
                 Ok(s) => return Ok((Source::VisionOsHls, s)),
                 // The signed-in paths below take it.
                 Err(e) if needs_account(&e) => {}
@@ -3538,21 +3543,22 @@ impl Backend {
         // players after it take it.
         if visionos_out() {
             if let Some(session) = self.api.account() {
-                match self.signed_in(&session, video_id, want, false).await {
+                match self.signed_in(&session, video_id, want, false, cancel).await {
                     Ok(found) => return Ok(found),
+                    Err(e) if e.is::<ytdlp::Cancelled>() => return Err(e),
                     Err(e) => log::warn!("{video_id}: no signed-in player took it ({e:#}); trying iOS Producer"),
                 }
             }
             anyhow::ensure!(!self.refused(video_id, Source::IosProducer), "{}", crate::tr!("backend-stream-refused"));
-            return Ok((Source::IosProducer, self.resolve_from(Source::IosProducer, video_id, Want::Aac).await?));
+            return Ok((Source::IosProducer, self.resolve_from(Source::IosProducer, video_id, Want::Aac, cancel).await?));
         }
-        match self.resolve_from(Source::VisionOs, video_id, want).await {
+        match self.resolve_from(Source::VisionOs, video_id, want, cancel).await {
             Ok(s) => Ok((Source::VisionOs, s)),
             // Age-restricted or Premium-only: only signed-in web players get it.
             Err(e) if needs_account(&e) => {
                 log::info!("{video_id} needs a signed-in player ({e:#})");
                 let session = self.api.account().ok_or_else(|| anyhow::anyhow!("sign in to play this song"))?;
-                self.signed_in(&session, video_id, want, bot_check(&e)).await
+                self.signed_in(&session, video_id, want, bot_check(&e), cancel).await
             }
             // visionOS answers the same for a video that's gone, one blocked where the
             // user is (#373), a Made for Kids song (#497), and an episode of a podcast added
@@ -3561,11 +3567,12 @@ impl Backend {
             // so the others don't wait for it.
             Err(e) if not_available(&e) => {
                 if let Some(session) = self.api.account().filter(|_| !web_refused) {
-                    match self.signed_in_retry(&session, video_id, want).await {
+                    match self.signed_in_retry(&session, video_id, want, cancel).await {
                         Ok(found) => {
                             log::info!("{video_id}: visionOS said {e}; {:?} plays it", found.0);
                             return Ok(found);
                         }
+                        Err(web) if web.is::<ytdlp::Cancelled>() => return Err(web),
                         Err(web) if web.downcast_ref::<innertube::Refused>().is_some() => {
                             log::info!("{video_id}: the signed-in web player says {web} too");
                         }
@@ -3575,7 +3582,7 @@ impl Backend {
                 if self.refused(video_id, Source::IosProducer) {
                     return Err(anyhow::anyhow!("{}", crate::tr!("backend-stream-refused")));
                 }
-                match self.resolve_from(Source::IosProducer, video_id, Want::Aac).await {
+                match self.resolve_from(Source::IosProducer, video_id, Want::Aac, cancel).await {
                     Ok(s) => {
                         log::info!("{video_id}: visionOS said {e}; iOS Producer plays it");
                         Ok((Source::IosProducer, s))
@@ -3593,7 +3600,7 @@ impl Backend {
     /// For a song visionOS says isn't available, ask the signed-in web player: an RSS
     /// episode plays from its feed, and a song it plays comes from it with Premium, else
     /// from yt-dlp. A video that's gone costs that one request, as it did before.
-    async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, want: Want) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn signed_in_retry(&self, session: &webmusic::Session, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         if !self.refused(video_id, Source::Feed)
             && let Some(feed) = session.feed(&self.http(), &self.jsc, video_id).await?
         {
@@ -3602,12 +3609,12 @@ impl Backend {
         let source = if self.is_premium(session).await { Source::WebMusic } else { Source::YtDlp };
         // iOS Producer, after this, may still have it.
         anyhow::ensure!(!self.refused(video_id, source), "{source:?} refused this song lately");
-        Ok((source, self.resolve_from(source, video_id, want).await?))
+        Ok((source, self.resolve_from(source, video_id, want, cancel).await?))
     }
 
     /// A song visionOS can't play, from the signed-in players in turn (`signed_in_order`).
     /// `blocked`: visionOS ran into YouTube's bot check.
-    async fn signed_in(&self, session: &webmusic::Session, video_id: &str, want: Want, blocked: bool) -> anyhow::Result<(Source, ResolvedStream)> {
+    async fn signed_in(&self, session: &webmusic::Session, video_id: &str, want: Want, blocked: bool, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<(Source, ResolvedStream)> {
         let premium = self.is_premium(session).await;
         // Downloads stay on the file stream: they're saved as the file it is.
         let safari = want == Want::Play && self.backup_stream.load(Ordering::Relaxed);
@@ -3622,8 +3629,10 @@ impl Backend {
             {
                 return Ok((Source::Feed, s));
             }
-            match self.resolve_from(source, video_id, want).await {
+            match self.resolve_from(source, video_id, want, cancel).await {
                 Ok(s) => return Ok((source, s)),
+                // Skipped while it waited: no next source.
+                Err(e) if e.is::<ytdlp::Cancelled>() => return Err(e),
                 Err(e) => {
                     log::warn!("{source:?} failed for {video_id} ({e:#})");
                     last = Some(e);
@@ -3655,7 +3664,7 @@ impl Backend {
 
     /// The stream `want` takes from `source`: Opus can come from visionOS (251), the web
     /// player (Premium's 774 too) or, for a download, yt-dlp (251); HLS is AAC.
-    async fn resolve_from(&self, source: Source, video_id: &str, want: Want) -> anyhow::Result<ResolvedStream> {
+    async fn resolve_from(&self, source: Source, video_id: &str, want: Want, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<ResolvedStream> {
         let plain = |s: innertube::Stream, ua: &str| ResolvedStream {
             media: stream::Media::File(s.url),
             starts: None,
@@ -3695,7 +3704,7 @@ impl Backend {
                     (_, Want::Opus) => ytdlp::Format::Opus,
                     _ => ytdlp::Format::File,
                 };
-                let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id, format).await?;
+                let s = ytdlp::resolve(&self.http(), &self.data_dir, &session.cookie, video_id, format, cancel).await?;
                 // Cookies Google replaced while yt-dlp used the session.
                 self.api.keep(&session, s.replaced.iter().map(String::as_str));
                 if format == ytdlp::Format::SafariHls {

@@ -3463,6 +3463,35 @@ fn settings_storage(app: &mut App, ui: &mut Ui) {
                 app.dialog = Some(super::Dialog::ConfirmClearCache);
             }
         });
+        divider(ui);
+        let label = tr!("settings-audio-cache");
+        setting_row(ui, label, Some(tr!("settings-audio-cache-desc")), |ui| {
+            if toggle(ui, &mut app.audio_cache, label).changed() {
+                app.apply_audio_cache();
+            }
+        });
+        divider(ui);
+        let gb = |g: u32| tr!("settings-size-gb", size = g.to_string());
+        let used = match app.storage.audio_size() {
+            _ if clearing => tr!("settings-clearing").to_owned(),
+            Some(n) => tr!("settings-audio-cache-used", used = crate::cache::size_text(n), limit = gb(app.audio_cache_gb)),
+            None => tr!("settings-measuring").to_owned(),
+        };
+        ui.add_enabled_ui(app.audio_cache, |ui| {
+            setting_row(ui, tr!("settings-audio-cache-limit"), Some(&used), |ui| {
+                let btn = dropdown_button(ui, &gb(app.audio_cache_gb), 120.0, tr!("settings-audio-cache-limit"));
+                widgets::menu_popup(&btn).show(|ui| {
+                    widgets::menu_body(ui, 120.0);
+                    for g in crate::audio_cache::CAPS_GB {
+                        if option_row(ui, &gb(g), g == app.audio_cache_gb).clicked() {
+                            app.audio_cache_gb = g;
+                            app.apply_audio_cache();
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        });
     });
 }
 

@@ -30,6 +30,8 @@ pub const KEYS: &[&str] = &[
     "ratings_unlike_notices", "ratings_dislike_notices", "ratings_unlike_hold_ms",
     // Downloads
     "download_liked", "keep_downloaded_playlists", "kept_cleanup", "download_folder_per_list", "download_folder_per_artist", "download_lyrics", "download_format", "download_opus_only",
+    // Storage
+    "audio_cache", "audio_cache_gb",
     // Look
     "language", "appearance", "custom_accent", "theme", "font", "accent_controls", "anim_bg", "bg_speed", "bg_brightness",
     "anim_speed", "flat_bg", "flat_color", "glass_on", "classic_titlebar", "reactive_bg", "visualizer", "dim_bright",
@@ -50,7 +52,7 @@ pub const KEYS: &[&str] = &[
 const NUMBERS: &[&str] = &[
     "volume_step", "video_quality", "crossfade_secs", "balance", "bg_speed", "bg_brightness", "lyric_offset", "lyric_trim_word",
     "lyric_trim_line", "lyric_scale", "lyric_deco_scale", "mini_cover_blur", "mini_cover_opacity", "mini_pill_opacity",
-    "ratings_unlike_hold_ms",
+    "ratings_unlike_hold_ms", "audio_cache_gb",
 ];
 /// The preferences saved as a word or a short line of text.
 const TEXT: &[&str] = &[
@@ -324,6 +326,16 @@ mod tests {
             let flag = [format!("\"{k}\", b("), format!("\"{k}\", if self."), format!("(\"{k}\", self.")];
             assert!(flag.iter().any(|f| sources.contains(f.as_str())), "{k} isn't saved as 1 or 0");
         }
+    }
+
+    #[test]
+    fn keeping_played_songs_goes_with_the_settings() {
+        assert!(KEYS.contains(&"audio_cache") && KEYS.contains(&"audio_cache_gb"));
+        assert!(fits("audio_cache", "1") && !fits("audio_cache", "yes"));
+        assert!(fits("audio_cache_gb", "5") && !fits("audio_cache_gb", "lots"));
+        let app = include_str!("mod.rs");
+        assert!(app.contains("storage.set_string(\"audio_cache\", b(self.audio_cache))"));
+        assert!(app.contains("storage.set_string(\"audio_cache_gb\", self.audio_cache_gb.to_string())"));
     }
 
     #[test]

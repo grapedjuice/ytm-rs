@@ -587,6 +587,11 @@ settings-clearing = Clearing…
 settings-measuring = Measuring…
 settings-cache = Cache
 settings-clear-cache = Clear cache
+settings-audio-cache = Keep played songs on disk
+settings-audio-cache-desc = Songs you play are kept in the cache, so playing one again doesn't download it again. Downloads still come first. Turned off, the songs kept stay until you clear the cache.
+settings-audio-cache-limit = Space for played songs
+# How much the songs kept on disk take up, of the most they may. { $used } and { $limit } are sizes, such as 312 MB and 2 GB.
+settings-audio-cache-used = { $used } of { $limit } used
 
 ## Keyboard shortcuts
 

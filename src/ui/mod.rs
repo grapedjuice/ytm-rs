@@ -1013,10 +1013,10 @@ pub struct App {
     lyric_edits: lyrics_ask::LyricEdits,
     /// Romanization/translation for one source's lines: (video ID, source key, language, extras).
     lyrics_extras: Option<(String, String, String, crate::translate::Extras)>,
-    /// The extras last asked for, so each is requested once.
-    extras_asked: Option<(String, String, String)>,
-    /// Bumped when the shown lyrics change under an ask still on its way (a custom pick, a
-    /// reset), so an answer about the lyrics that were shown before is dropped.
+    /// Which extras are in hand or not needed for the shown lyrics, so each is requested once.
+    extras_asked: Option<playback::ExtrasAsked>,
+    /// Bumped by every extras request, and when the shown lyrics change under one still on
+    /// its way (a custom pick, a reset), so only the latest request's answer is shown.
     lyrics_extras_gen: u64,
     /// When the playing song's lyrics are asked for (`ask_lyrics`).
     lyrics_ask: lyrics_ask::LyricsAsk,

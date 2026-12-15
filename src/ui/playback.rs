@@ -57,6 +57,44 @@ pub(super) fn shows_video_switch(songs_only: bool, choice: Option<bool>, has_vid
     has_video || choice.is_some() || playing_as || (!songs_only && song_video_found)
 }
 
+fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
+    lyrics.lines.iter().any(|x| {
+        !x.instrumental
+            && !x.text.trim().is_empty()
+            && ((romanize && x.romanization.is_none() && crate::translate::non_latin(&x.text))
+                || (translate && lyric_prefs::shipped_translation(x, target).is_none()))
+    })
+}
+
+/// What's in hand, or not needed, for the shown lyrics' romanization and translation, so
+/// each is asked for once.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct ExtrasAsked {
+    /// Video ID, source key and target language.
+    lyrics: (String, String, String),
+    roman: bool,
+    translate: bool,
+}
+
+/// One check of the extras for `lyrics`, with romanization and translation shown or not.
+/// `None`: what's settled already covers them. Otherwise what's settled after this check,
+/// and whether to send a request; `needs` says whether any line is missing one. A request
+/// always brings romanization, and its answer replaces the extras in hand.
+fn plan_extras(asked: Option<&ExtrasAsked>, lyrics: (String, String, String), roman: bool, translate: bool, needs: impl FnOnce() -> bool) -> Option<(ExtrasAsked, bool)> {
+    let kept = asked.filter(|a| a.lyrics == lyrics);
+    // Translations in hand while they're off are just not shown.
+    if kept.is_some_and(|a| (a.roman || !roman) && (a.translate || !translate)) {
+        return None;
+    }
+    let send = needs();
+    let settled = ExtrasAsked {
+        roman: send || roman || kept.is_some_and(|a| a.roman),
+        translate: translate || (!send && kept.is_some_and(|a| a.translate)),
+        lyrics,
+    };
+    Some((settled, send))
+}
+
 impl App {
     pub fn current(&self) -> Option<&Track> {
         self.queue.current()
@@ -85,26 +123,25 @@ impl App {
         let Some(l) = self.lyric_choice() else { return };
         let Some((id, _)) = &self.lyrics else { return };
         let target = self.lyric_prefs.target.clone();
-        let want = (id.clone(), l.provider.key().to_owned(), target.clone());
-        if self.extras_asked.as_ref() == Some(&want) {
+        let translate = self.show_trans && !self.lyric_prefs.skips_translation(l.language.as_deref());
+        let lyrics = (id.clone(), l.provider.key().to_owned(), target.clone());
+        let Some((asked, send)) = plan_extras(self.extras_asked.as_ref(), lyrics, self.show_roman, translate, || needs_extras(l, &target, self.show_roman, translate)) else {
             return;
-        }
-        let needs = l.lines.iter().any(|x| {
-            !x.instrumental
-                && !x.text.trim().is_empty()
-                && ((self.show_roman && x.romanization.is_none() && crate::translate::non_latin(&x.text))
-                    || (self.show_trans && lyric_prefs::shipped_translation(x, &target).is_none()))
-        });
-        let req = needs.then(|| Req::LyricsExtras {
+        };
+        let generation = self.lyrics_extras_gen + 1;
+        let req = send.then(|| Req::LyricsExtras {
             video_id: id.clone(),
             source: l.provider.key().to_owned(),
             lines: l.lines.iter().map(|x| if x.instrumental { String::new() } else { x.text.clone() }).collect(),
             lang: l.language.clone(),
             target,
-            generation: self.lyrics_extras_gen,
+            translate,
+            generation,
         });
-        self.extras_asked = Some(want);
+        self.extras_asked = Some(asked);
         if let Some(r) = req {
+            // An answer still on its way was asked for with other choices; this one replaces it.
+            self.lyrics_extras_gen = generation;
             self.backend.request(r);
         }
     }
@@ -1338,6 +1375,79 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 #[cfg(test)]
 mod tests {
     use super::{as_song_version, has_song_version, has_stand_in, shows_video_switch, video_on};
+
+    /// Frame by frame, which checks ask for extras: `None` is no check at all, `Some(sent)`
+    /// a check that sent a request or found nothing missing.
+    #[test]
+    fn extras_are_asked_for_once_per_choice_that_needs_them() {
+        use super::{ExtrasAsked, needs_extras, plan_extras};
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+        // Japanese, so romanizable, with no translation shipped.
+        let lyrics = Lyrics {
+            lines: vec![Line { text: "朝".into(), ..Default::default() }],
+            sync: Sync::Line, provider: Provider::BLyricsSynced, language: Some("ja".into()), songwriters: vec![], unison: None,
+        };
+        let key = |id: &str| (id.to_owned(), "blyrics".to_owned(), "en".to_owned());
+        let frame = |asked: &mut Option<ExtrasAsked>, id: &str, roman: bool, translate: bool| {
+            let (settled, sent) = plan_extras(asked.as_ref(), key(id), roman, translate, || needs_extras(&lyrics, "en", roman, translate))?;
+            *asked = Some(settled);
+            Some(sent)
+        };
+
+        // Translation skipped for this language, romanization off: nothing to ask for.
+        let mut asked = None;
+        assert_eq!(frame(&mut asked, "a", false, false), Some(false));
+        assert_eq!(frame(&mut asked, "a", false, false), None);
+        // Romanization switched on later still gets asked for, once.
+        assert_eq!(frame(&mut asked, "a", true, false), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, false), None);
+        // Off and on again: it's in hand, nothing more is asked.
+        assert_eq!(frame(&mut asked, "a", false, false), None);
+        assert_eq!(frame(&mut asked, "a", true, false), None);
+        // Translation on: that's new, so asked for, and the answer has both.
+        assert_eq!(frame(&mut asked, "a", true, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", false, true), None);
+        assert_eq!(frame(&mut asked, "a", true, true), None);
+        // Translation off keeps what's in hand rather than asking again.
+        assert_eq!(frame(&mut asked, "a", true, false), None);
+
+        // A translation request brings romanization along, so turning it on asks nothing.
+        let mut asked = None;
+        assert_eq!(frame(&mut asked, "a", false, true), Some(true));
+        assert_eq!(frame(&mut asked, "a", true, true), None);
+
+        // Other lyrics are checked afresh.
+        assert_eq!(frame(&mut asked, "b", true, true), Some(true));
+
+        // With nothing missing (romanization shipped), romanization on asks nothing either.
+        let mut shipped = lyrics.clone();
+        shipped.lines[0].romanization = Some("asa".into());
+        let mut asked = None;
+        let check = |asked: &mut Option<ExtrasAsked>, roman: bool| {
+            let (settled, sent) = plan_extras(asked.as_ref(), key("a"), roman, false, || needs_extras(&shipped, "en", roman, false))?;
+            *asked = Some(settled);
+            Some(sent)
+        };
+        assert_eq!(check(&mut asked, true), Some(false));
+        assert_eq!(check(&mut asked, false), None);
+        assert_eq!(check(&mut asked, true), None);
+    }
+
+    #[test]
+    fn skipping_translation_only_requests_missing_romanization() {
+        use crate::lyrics::{Line, Lyrics, Provider, Sync};
+        let mut lyrics = Lyrics {
+            lines: vec![Line { text: "Bună dimineața".into(), ..Default::default() }],
+            sync: Sync::Line, provider: Provider::BLyricsSynced, language: Some("ro".into()), songwriters: vec![], unison: None,
+        };
+        assert!(super::needs_extras(&lyrics, "en", true, true));
+        assert!(!super::needs_extras(&lyrics, "en", true, false));
+        lyrics.language = Some("ja".into());
+        lyrics.lines[0].text = "朝".into();
+        assert!(super::needs_extras(&lyrics, "en", true, false));
+        lyrics.lines[0].romanization = Some("asa".into());
+        assert!(!super::needs_extras(&lyrics, "en", true, false));
+    }
 
     /// "Songs only", as Now playing works it out: songs, not videos, with no liked video
     /// behind.

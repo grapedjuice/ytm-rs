@@ -3484,6 +3484,11 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             }
         });
         divider(ui);
+        let label = tr!("settings-skip-translation");
+        setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
+            translation_exceptions(ui, label, &mut app.lyric_prefs);
+        });
+        divider(ui);
         // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
         setting_row(ui, tr!("settings-lyrics-look"), Some(tr!("settings-lyrics-look-desc")), |ui| {
             let theme_default = tr!("settings-theme-default");
@@ -3918,6 +3923,62 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
                 app.language = pick.map(str::to_owned);
             }
         });
+    });
+}
+
+/// Keep the menu open for several picks. The interface language changes only on restart.
+fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_prefs::Prefs) {
+    static LANGUAGES: std::sync::OnceLock<Vec<(&str, String)>> = std::sync::OnceLock::new();
+    let languages = LANGUAGES.get_or_init(|| {
+        let mut names: Vec<_> = super::lyric_prefs::source_languages().map(|(code, key)| {
+            // The song info picker distinguishes regions, but these choices cover all of them.
+            let name = crate::i18n::content_language_name(key);
+            (code, name.split(['(', '（']).next().unwrap_or(&name).trim().to_owned())
+        }).collect();
+        names.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        names
+    });
+    let selected = &mut prefs.skip_translation;
+    let names = languages.iter().filter(|(code, _)| selected.contains(code)).map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
+    let button = dropdown_button(ui, if names.is_empty() { crate::tr!("ui-none") } else { &names }, 210.0, label);
+    widgets::menu_popup(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        let id = button.id.with("language-filter");
+        let mut query = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+        if button.clicked() {
+            query.clear();
+        }
+        let hint = crate::tr!("settings-search");
+        let search = ui.add(egui::TextEdit::singleline(&mut query)
+            .hint_text(hint)
+            .margin(egui::Margin::symmetric(10, 7))
+            .desired_width(ui.available_width())).accessible_name(hint);
+        if button.clicked() {
+            search.request_focus();
+        }
+        let filter = query.trim().to_lowercase();
+        dropdown_list(ui, 280.0, |ui| {
+            // Otherwise a short result list can flip the popup below the button as you type.
+            ui.set_min_height(280.0);
+            let mut found = false;
+            for (code, name) in languages {
+                if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !code.starts_with(&filter) {
+                    continue;
+                }
+                found = true;
+                if option_row(ui, name, selected.contains(code)).clicked() {
+                    if !selected.remove(code) {
+                        selected.insert(code);
+                    }
+                    query.clear();
+                    search.request_focus();
+                }
+            }
+            if !found {
+                ui.label(crate::tr!("nav-no-results"));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, query));
     });
 }
 

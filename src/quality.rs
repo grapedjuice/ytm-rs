@@ -50,6 +50,9 @@ pub enum Origin {
     Downloaded { ext: String },
     /// A podcast episode's own file, from its RSS feed.
     Podcast,
+    /// A stream kept on disk when it last played (Settings › Storage), and whether it was
+    /// Premium's.
+    Cached { premium: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,6 +114,8 @@ impl StreamInfo {
             Origin::Premium => crate::tr!("ui-audio-origin-premium").to_owned(),
             Origin::Downloaded { ext } => crate::tr!("ui-audio-origin-downloaded", ext = ext.as_str()),
             Origin::Podcast => crate::tr!("ui-audio-origin-podcast").to_owned(),
+            Origin::Cached { premium: false } => crate::tr!("ui-audio-origin-cached").to_owned(),
+            Origin::Cached { premium: true } => crate::tr!("ui-audio-origin-cached-premium").to_owned(),
         }
     }
 }

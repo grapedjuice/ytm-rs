@@ -1340,6 +1340,10 @@ pub struct Backend {
     /// High quality: with Premium, every song goes through the signed-in web player
     /// for its 256 kbps stream instead of the anonymous 128 kbps one.
     hq: Arc<std::sync::atomic::AtomicBool>,
+    /// Settings › Storage › Keep played songs on disk: the size kept to, in bytes; 0 when off.
+    audio_cache: Arc<std::sync::atomic::AtomicU64>,
+    /// Songs written to it this session, to trim it every so often.
+    audio_cache_writes: Arc<std::sync::atomic::AtomicUsize>,
     backup_stream: Arc<std::sync::atomic::AtomicBool>,
     /// Explicit songs are hidden: a music video's song version has to be clean.
     clean: Arc<std::sync::atomic::AtomicBool>,
@@ -1382,7 +1386,7 @@ impl Backend {
         {
             log::warn!("proxy relay: {e:#}");
         }
-        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
+        let backend = Self { rt: Arc::new(rt), api, tx, audio, wake, prefetched: Default::default(), staged: Default::default(), current: Default::default(), data_dir, lyrics, translate, jsc, premium: Arc::new(tokio::sync::Mutex::new(Err(None))), hq: Default::default(), audio_cache: Default::default(), audio_cache_writes: Default::default(), backup_stream: Default::default(), clean: Default::default(), visionos_hls: Default::default(), refusals: Default::default(), songs: Default::default(), batch: Default::default(), new_playlists: Default::default() };
         backend.keep_signed_in();
         Ok(backend)
     }
@@ -3181,11 +3185,19 @@ impl Backend {
         Ok(self.start_stream(video_id, found, prefetch))
     }
 
-    /// The saved download, or a stream URL to download from.
+    /// The saved download, the copy kept on disk, or a stream URL to download from.
     async fn find_stream(&self, video_id: &str, cancel: ytdlp::Cancel<'_>) -> anyhow::Result<Found> {
         let id = video_id.to_owned();
         if let Some(shared) = tokio::task::spawn_blocking(move || crate::downloads::open(&id)).await? {
             return Ok(Found::Saved(shared));
+        }
+        if self.audio_cache.load(Ordering::Relaxed) > 0 {
+            // High quality with Premium plays Premium's stream: a standard copy isn't it.
+            let want_premium = self.hq.load(Ordering::Relaxed) && !self.known_not_premium() && matches!(self.api.account(), Some(session) if self.is_premium(&session).await);
+            let (dir, id) = (self.data_dir.clone(), video_id.to_owned());
+            if let Some(shared) = tokio::task::spawn_blocking(move || crate::audio_cache::open(&dir, &id, want_premium)).await? {
+                return Ok(Found::Saved(shared));
+            }
         }
         let (source, s) = self.resolve(video_id, Want::Play, cancel).await?;
         Ok(Found::Url(source, s))
@@ -3206,9 +3218,12 @@ impl Backend {
         }
         self.note_refusal(&shared, source, video_id);
         let refresh = Some(self.refresher(source, video_id, &s));
-        let (this, buffer) = (self.clone(), shared.clone());
+        let (this, buffer, id) = (self.clone(), shared.clone(), video_id.to_owned());
+        // A Clear cache from here on means this stream isn't kept.
+        let epoch = crate::audio_cache::epoch(&self.data_dir);
         self.rt.spawn(async move {
             stream::download(this.http(), s.media, s.user_agent, buffer.clone(), refresh).await;
+            this.keep_on_disk(id, buffer.clone(), epoch);
             // Fresh visionOS file URLs refused too: YouTube wants a PO token for them
             // here, past the first MiB. Its HLS segments play without one; the song
             // reopens where it stopped, and the rest of the session goes that way.
@@ -3217,6 +3232,27 @@ impl Backend {
             }
         });
         shared
+    }
+
+    /// Settings › Storage › Keep played songs on disk: keep `buffer`, `video_id`'s stream
+    /// that's done downloading, if it's on and the stream came whole (`audio_cache::store`).
+    fn keep_on_disk(&self, video_id: String, buffer: Arc<Shared>, epoch: u64) {
+        let cap = self.audio_cache.load(Ordering::Relaxed);
+        if cap == 0 {
+            return;
+        }
+        let (dir, writes) = (self.data_dir.clone(), self.audio_cache_writes.clone());
+        self.rt.spawn_blocking(move || {
+            match crate::audio_cache::store(&dir, &video_id, &buffer, epoch, crate::downloads::indexed(&video_id)) {
+                Ok(()) => {
+                    if (writes.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(crate::audio_cache::TRIM_EVERY) {
+                        let (evicted, left) = crate::audio_cache::trim(&dir, cap);
+                        log::info!("songs kept on disk: {evicted} trimmed, {left} bytes kept");
+                    }
+                }
+                Err(why) => log::debug!("{video_id}: not kept on disk ({why:?})"),
+            }
+        });
     }
 
     /// Should `source`'s stream be refused for good (HTTP 403s past its URL refreshes), the
@@ -3276,6 +3312,7 @@ impl Backend {
             tokio::time::sleep(std::time::Duration::from_millis(250)).await;
         };
         if let Some(path) = reuse_download(&t.id, for_video.clone()).await {
+            crate::audio_cache::remove(&self.data_dir, &t.id);
             return Ok((path, false));
         }
         let opus = crate::downloads::format() == crate::downloads::FileFormat::Opus;
@@ -3313,7 +3350,10 @@ impl Backend {
                 Err(e) => log::debug!("download {}: no play count: {e:#}", t.id),
             }
         }
+        let id = t.id.clone();
         let path = tokio::task::spawn_blocking(move || crate::downloads::save(&t, &audio, duration_ms, loudness, cover, for_video, folder.as_ref())).await??;
+        // Downloaded now: that's what plays, and a copy kept on disk would only take room.
+        crate::audio_cache::remove(&self.data_dir, &id);
         Ok((path, true))
     }
 
@@ -3836,21 +3876,46 @@ impl Backend {
         &self.data_dir
     }
 
+    /// The next song, fetched ahead in the old quality, is fetched again in the new one.
     pub fn set_high_quality(&self, on: bool) {
-        self.hq.store(on, Ordering::Relaxed);
+        let mut prefetched = self.prefetched.lock().unwrap();
+        if self.hq.swap(on, Ordering::Relaxed) != on {
+            let next = prefetched.take();
+            drop(prefetched);
+            self.drop_next(next);
+        }
     }
 
     pub fn set_backup_stream(&self, on: bool) {
         let mut prefetched = self.prefetched.lock().unwrap();
         if self.backup_stream.swap(on, Ordering::Relaxed) != on {
-            if let Some((_, stream)) = prefetched.take() {
-                stream.cancel();
-            }
+            let next = prefetched.take();
             drop(prefetched);
-            self.audio.status.staged_gen.store(0, Ordering::Release);
-            self.audio.send(AudioCmd::ClearNext);
-            self.clear_staged();
+            self.drop_next(next);
         }
+    }
+
+    /// The next song's stream, fetched ahead and staged, goes: it's opened again when due.
+    fn drop_next(&self, prefetched: Option<(String, Arc<Shared>)>) {
+        if let Some((_, stream)) = prefetched {
+            stream.cancel();
+        }
+        self.audio.status.staged_gen.store(0, Ordering::Release);
+        self.audio.send(AudioCmd::ClearNext);
+        self.clear_staged();
+    }
+
+    /// Settings › Storage › Keep played songs on disk: `cap` bytes, 0 when off. Turned on or
+    /// resized (and at startup), it's trimmed to fit, off the UI thread.
+    pub fn set_audio_cache(&self, cap: u64) {
+        if self.audio_cache.swap(cap, Ordering::Relaxed) == cap || cap == 0 {
+            return;
+        }
+        let dir = self.data_dir.clone();
+        std::thread::spawn(move || {
+            let (evicted, left) = crate::audio_cache::trim(&dir, cap);
+            log::info!("songs kept on disk: {evicted} trimmed to fit {cap} bytes, {left} bytes kept");
+        });
     }
 
     /// Explicit songs hidden, and whether YouTube's Restricted Mode is asked for as well.

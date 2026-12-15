@@ -21,6 +21,8 @@ const DIRS: &[&str] = &[
     "updates",
     // Error reports from versions up to 0.2.11.
     "rustypipe_reports",
+    // Songs kept on disk as they played (Settings › Storage › Keep played songs on disk).
+    crate::audio_cache::DIR,
 ];
 
 /// The folder of downloaded updates, left alone while one downloads or waits to install.
@@ -34,10 +36,12 @@ pub fn size(data_dir: &Path) -> u64 {
 /// Delete the cache, keeping downloaded updates when `keep_updates`. Files in use (the
 /// lyrics check's window, if it's open) are skipped. Returns the bytes freed.
 pub fn clear(data_dir: &Path, keep_updates: bool) -> u64 {
+    // Songs finishing now aren't written back after it.
+    crate::audio_cache::bump_epoch(data_dir);
     DIRS.iter().filter(|d| !(keep_updates && **d == UPDATES)).map(|d| clear_dir(&data_dir.join(d))).sum()
 }
 
-fn dir_size(dir: &Path) -> u64 {
+pub fn dir_size(dir: &Path) -> u64 {
     let Ok(rd) = std::fs::read_dir(dir) else { return 0 };
     rd.flatten()
         .map(|e| match e.file_type() {
@@ -152,6 +156,8 @@ pub struct Storage {
 #[derive(Default)]
 struct Inner {
     size: Option<u64>,
+    /// Of which the songs kept on disk.
+    audio: Option<u64>,
     clearing: bool,
     /// What the last clear freed, until it's said.
     freed: Option<u64>,
@@ -168,8 +174,10 @@ impl Storage {
             self.measured = Some(now);
             let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
             std::thread::spawn(move || {
-                let n = size(&dir);
-                inner.lock().unwrap().size = Some(n);
+                let (n, audio) = (size(&dir), dir_size(&crate::audio_cache::dir(&dir)));
+                let mut g = inner.lock().unwrap();
+                (g.size, g.audio) = (Some(n), Some(audio));
+                drop(g);
                 ctx.request_repaint();
             });
         }
@@ -179,6 +187,11 @@ impl Storage {
     /// The size last measured, without measuring again.
     pub fn known(&self) -> Option<u64> {
         self.inner.lock().unwrap().size
+    }
+
+    /// What the songs kept on disk take, of the size; measured with it.
+    pub fn audio_size(&self) -> Option<u64> {
+        self.inner.lock().unwrap().audio
     }
 
     pub fn clearing(&self) -> bool {
@@ -195,10 +208,10 @@ impl Storage {
         let (inner, dir, ctx) = (self.inner.clone(), data_dir.to_owned(), ctx.clone());
         std::thread::spawn(move || {
             let freed = clear(&dir, keep_updates);
-            let left = size(&dir);
+            let (left, audio) = (size(&dir), dir_size(&crate::audio_cache::dir(&dir)));
             log::info!("storage: cleared the cache, {freed} bytes freed, {left} left");
             let mut g = inner.lock().unwrap();
-            (g.size, g.freed, g.clearing) = (Some(left), Some(freed), false);
+            (g.size, g.audio, g.freed, g.clearing) = (Some(left), Some(audio), Some(freed), false);
             drop(g);
             ctx.request_repaint();
         });
@@ -233,6 +246,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         for (path, len) in [
             ("thumbs/a", 100),
+            ("audio_cache/song.cache", 40),
             ("webview-lyrics/EBWebView/Default/Cookies", 50),
             ("updates/ytm-rs-setup.exe", 1000),
             ("lyrics/song.lrc", 7),
@@ -244,8 +258,8 @@ mod tests {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
             std::fs::write(&p, vec![0u8; len]).unwrap();
         }
-        assert_eq!(size(&dir), 1150);
-        assert_eq!(clear(&dir, true), 150);
+        assert_eq!(size(&dir), 1190);
+        assert_eq!(clear(&dir, true), 190);
         assert!(dir.join("updates/ytm-rs-setup.exe").exists());
         assert!(dir.join("thumbs").is_dir() && !dir.join("thumbs/a").exists());
         assert!(!dir.join("webview-lyrics/EBWebView").exists());

@@ -8,6 +8,7 @@ mod autostart;
 mod fullscreen;
 mod hls;
 mod proxy;
+mod quality;
 mod renderer;
 mod rtss;
 mod airplay;

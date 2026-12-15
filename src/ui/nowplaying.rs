@@ -360,6 +360,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     if switch {
         song_video_switch(app, ui, header);
     }
+    // Where the switch is, for the quality pill to keep clear of.
+    let switch_at = switch.then(|| song_video_switch_at(app, ui, header).0);
     // Its actions (like, download, share…) are for what's heard: a song version
     // standing in for the music video.
     let heard = app.playing_track().cloned().unwrap_or_else(|| track.clone());
@@ -369,7 +371,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
     // meanwhile.
     if super::titlebar::notch_shown(ui.ctx()) {
         if app.np_open {
-            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode);
+            notch_header(app, ui, &heard, lyrics_menu, no_lyrics, video_mode, switch_at);
         }
         return;
     }
@@ -404,7 +406,7 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
             return;
         }
         ui.add_space(8.0);
-        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode);
+        let (w, focused) = header_extras(app, ui, full_w, t, t, false, no_lyrics, video_mode, switch_at);
         ui.ctx().data_mut(|d| d.insert_temp(id, (w, focused)));
     });
 }
@@ -412,7 +414,8 @@ fn body(app: &mut App, ui: &mut Ui, now: f64) {
 /// Now playing's buttons in the notches: the close arrow in its own at the top left, the
 /// ⋯ menu in the window buttons', and Lyrics, Up next and full screen sliding out beside
 /// it when the pointer comes near.
-fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool) {
+#[allow(clippy::too_many_arguments)]
+fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_menu: bool, no_lyrics: bool, video_mode: bool, switch_at: Option<Rect>) {
     use super::titlebar::{NOTCH_BUTTON, Side, notch_button, notch_ui};
     // Now playing's first pass only measures it and draws nothing: the notch would show
     // room for buttons that aren't there.
@@ -446,7 +449,7 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
     let near = Rect::from_min_max(pos2(slot.right() - NOTCH_BUTTON.x - GAP - full_w - 16.0, slot.top() - 3.0), pos2(slot.right() + 4.0, slot.bottom() + 24.0));
     let (full_w, focused) = if t > 0.0 {
         n.add_space(GAP);
-        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode)
+        header_extras(app, &mut n, full_w, t, shown, true, no_lyrics, video_mode, switch_at)
     } else {
         (full_w, false)
     };
@@ -455,9 +458,10 @@ fn notch_header(app: &mut App, ui: &mut Ui, heard: &crate::model::Track, lyrics_
 
 /// Lyrics, Up next (and Comments) and full screen, sliding out `t` of their `full_w`
 /// to the left of the ⋯ menu, `alpha` seen: `compact` in the window buttons' notch.
+/// The quality pill is left out where it would touch the Song/Video switch at `switch_at`.
 /// Their full width now, and whether one has keyboard focus.
 #[allow(clippy::too_many_arguments)]
-fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool) -> (f32, bool) {
+fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, compact: bool, no_lyrics: bool, video_mode: bool, switch_at: Option<Rect>) -> (f32, bool) {
     let h = if compact { super::titlebar::NOTCH_BUTTON.y } else { ui.max_rect().height() };
     let (slot, _) = ui.allocate_exact_size(vec2(full_w * t, h), Sense::hover());
     let mut eui = ui.new_child(
@@ -512,7 +516,64 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
+    // Left out where the window is too narrow for it beside the Song/Video switch (Song
+    // info's Audio row still says it). The layout is where everything ends up slid out,
+    // so this doesn't change as they slide.
+    let heard = app.playing_track().cloned();
+    let space = if compact { 2.0 } else { 6.0 };
+    if let Some(t) = heard
+        && let Some(info) = app.stream_info_for(&t.id)
+        && let Some(label) = info.short()
+        && pill_fits(Rect::from_x_y_ranges((ui.cursor().right() - space - quality_pill_size(ui, &label, compact).x)..=ui.cursor().right() - space, ui.max_rect().y_range()), switch_at)
+    {
+        ui.add_space(space);
+        let details = [info.full(), Some(info.origin_label())].into_iter().flatten().collect::<Vec<_>>().join("\n");
+        let pill = quality_pill(ui, &label, compact).on_hover_text(format!("{details}\n{}", crate::tr!("ui-audio-more")));
+        if pill.clicked() {
+            app.actions.push(Action::SongInfo(t));
+        }
+        focused |= pill.has_focus();
+    }
     (ui.min_rect().width(), focused)
+}
+
+/// Whether the quality pill at `pill` keeps a little clear of the Song/Video switch at `switch_at`.
+fn pill_fits(pill: Rect, switch_at: Option<Rect>) -> bool {
+    switch_at.is_none_or(|s| !pill.intersects(s.expand(8.0)))
+}
+
+fn quality_pill_font(compact: bool) -> (egui::FontId, f32) {
+    if compact { (theme::regular(11.5), super::titlebar::NOTCH_BUTTON.y) } else { (theme::regular(12.5), 34.0) }
+}
+
+/// How big the quality pill with `label` is.
+fn quality_pill_size(ui: &Ui, label: &str, compact: bool) -> Vec2 {
+    let (font, h) = quality_pill_font(compact);
+    let w = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER).size().x;
+    vec2(w + if compact { 18.0 } else { 22.0 }, h)
+}
+
+/// The playing audio's codec and bitrate, as a quiet pill beside Now playing's tabs: dim
+/// text, a faint outline, the tabs' height.
+fn quality_pill(ui: &mut Ui, label: &str, compact: bool) -> egui::Response {
+    let (font, _) = quality_pill_font(compact);
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(quality_pill_size(ui, label, compact), Sense::click());
+    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hov = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let radius = rect.height() / 2.0;
+    // Like the tabs: drawn for Now playing's dark backdrop, the notch's own in the notch.
+    let (fill, line, fg) = if compact {
+        (theme::glass(0.04 + 0.08 * hov), theme::glass(0.16), theme::lerp_color(theme::text_dim(), theme::text(), hov))
+    } else {
+        (Color32::from_white_alpha(((0.02 + 0.07 * hov) * 255.0) as u8), Color32::from_white_alpha(40), theme::lerp_color(theme::TEXT.gamma_multiply(0.62), theme::TEXT, hov))
+    };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    widgets::focus_ring(ui, &resp, rect, radius);
+    ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
+    resp
 }
 
 /// Where now playing's side panel is in sliding in or out.
@@ -1504,14 +1565,20 @@ fn cover_column(app: &mut App, ui: &mut Ui, col: Rect, track: &crate::model::Tra
     }
 }
 
-/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
-fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
+/// Where the Song/Video switch goes: its own row, the header it's centered in.
+fn song_video_switch_at(app: &App, ui: &Ui, header: Rect) -> (Rect, Rect) {
     let look = app.look().now_playing.switch;
     // In the bottom corner, in some themes, rather than in the middle of the header.
     let corner_x = if look.at_right { ui.max_rect().right() - 170.0 } else { ui.max_rect().left() };
     let header = if look.at_corner { Rect::from_min_size(pos2(corner_x, ui.max_rect().bottom() - header.height()), vec2(170.0, header.height())) } else { header };
     let header = header.translate(vec2(0.0, look.y_offset_full.filter(|_| app.fullscreen).unwrap_or(0.0)));
-    let rect = Rect::from_center_size(header.center(), vec2(170.0, header.height()));
+    (Rect::from_center_size(header.center(), vec2(170.0, header.height())), header)
+}
+
+/// Song or Video, in the middle of the header, as YouTube Music's own apps have it.
+fn song_video_switch(app: &mut App, ui: &mut Ui, header: Rect) {
+    let look = app.look().now_playing.switch;
+    let (rect, header) = song_video_switch_at(app, ui, header);
     let mut row = ui.new_child(egui::UiBuilder::new().max_rect(rect).layout(egui::Layout::left_to_right(egui::Align::Center)));
     row.spacing_mut().item_spacing.x = 6.0;
     if look.back.is_some() || look.stroke > 0.0 {
@@ -2728,6 +2795,26 @@ fn mini_text(ui: &mut Ui, text: &str, on: bool, tip: &str) -> egui::Response {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn quality_pill_keeps_clear_of_the_song_video_switch() {
+        use egui::{Rect, pos2, vec2};
+        // A 64 px header `w` wide: the switch (170 px) in its middle, the tabs taking the
+        // right 300 px, and a 110 px pill left of them.
+        let at = |w: f32| {
+            let header = Rect::from_min_size(pos2(0.0, 0.0), vec2(w, 64.0));
+            let switch = Rect::from_center_size(header.center(), vec2(170.0, 64.0));
+            let right = w - 300.0;
+            (Rect::from_min_max(pos2(right - 110.0, 15.0), pos2(right, 49.0)), switch)
+        };
+        let (pill, switch) = at(700.0);
+        assert!(!super::pill_fits(pill, Some(switch)), "narrow: hidden");
+        let (pill, switch) = at(1400.0);
+        assert!(super::pill_fits(pill, Some(switch)), "room: shown");
+        // No switch: always room.
+        let (pill, _) = at(700.0);
+        assert!(super::pill_fits(pill, None));
+    }
+
     use super::{is_portrait, lyrics_panel_wanted, overwrite};
     use egui::{Vec2, vec2};
 

@@ -117,6 +117,9 @@ pub struct AudioStatus {
     started_gen: AtomicU64,
     /// The length its stream gave, 0 when it gave none (`duration_ms` then keeps the UI's).
     stream_ms: AtomicU64,
+    /// What the started song's audio is, with its generation: set only as a song starts
+    /// playing, so a prefetch never shows.
+    stream_info: std::sync::Mutex<Option<(u64, crate::quality::StreamInfo)>>,
     /// f32 bits
     volume: AtomicU32,
     /// The app's own volume, kept aside while an AirPlay speaker's is on the slider: its
@@ -230,6 +233,19 @@ impl AudioStatus {
         }
         let d = self.stream_ms.load(Ordering::Relaxed);
         (d > 0).then(|| Duration::from_millis(d))
+    }
+
+    /// What the audio of the song asked for as `generation` is, once it has started
+    /// (paused too). `None` for one still loading, or one that never said.
+    pub fn stream_info(&self, generation: u64) -> Option<crate::quality::StreamInfo> {
+        let info = self.stream_info.lock().unwrap();
+        info.as_ref().filter(|(g, _)| *g == generation).map(|(_, i)| i.clone())
+    }
+
+    /// `generation` starts playing from `shared`, decoded at `rate` Hz.
+    fn publish_info(&self, generation: u64, shared: &Shared, rate: u32) {
+        let info = shared.info().map(|i| crate::quality::StreamInfo { sample_rate: Some(rate).filter(|&r| r > 0), ..i.clone() });
+        *self.stream_info.lock().unwrap() = info.map(|i| (generation, i));
     }
 
     /// How far the speakers run behind the position (the output buffer), on the song's
@@ -847,6 +863,8 @@ struct Queued {
     norm: Arc<AtomicU32>,
     cancelled: Arc<AtomicBool>,
     started: Arc<AtomicBool>,
+    /// Its decoder's sample rate.
+    rate: u32,
 }
 
 /// How far before a song ends to open and queue the next song's decoder for gapless playback.
@@ -2032,6 +2050,8 @@ fn run(
                 norm = Arc::new(AtomicU32::new(gain.to_bits()));
                 song_ms = Arc::new(AtomicU64::new(0));
                 position_start = at + lead;
+                // The decoder's own rate, before the device's resampling.
+                let rate = rodio::Source::sample_rate(&decoder).get();
                 player.append(Meter::new(tempo(decoder, position_start, &song_ms), status.clone(), 0, fade_out.clone()).with_fade_in(fade_in, style).with_norm(norm.clone()));
                 player.play();
                 if let Some(destination::Stream::Chromecast(cast)) = &output.remote {
@@ -2055,6 +2075,7 @@ fn run(
                 prepared_seek = start_prepared_seek(&s, seekable);
                 ending_sent = false;
                 status.stream_ms.store(s.duration_ms, Ordering::Relaxed);
+                status.publish_info(generation, &s, rate);
                 status.started_gen.store(generation, Ordering::Release);
                 status.playing.store(true, Ordering::Relaxed);
                 let _ = events.send(AudioEvent::Started { generation });
@@ -2080,9 +2101,10 @@ fn run(
                 let (next_fade_out, next_norm) = (Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(gain.to_bits())));
                 let (cancelled, started) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
                 let gate = GaplessGate { generation, cancelled: cancelled.clone(), prev_failed, started: started.clone(), tx: tx.clone() };
+                let rate = rodio::Source::sample_rate(&*next_tempo).get();
                 player.append(Meter::new(*next_tempo, status.clone(), 0, next_fade_out.clone()).with_norm(next_norm.clone()).with_gate(gate));
                 log::debug!("audio: queued gapless generation {generation} behind {after} (norm {gain:.3})");
-                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started });
+                queued = Some(Queued { generation, shared: s, fallback_duration_ms, fade_out: next_fade_out, song_ms: next_song_ms, norm: next_norm, cancelled, started, rate });
             }
             Ok(AudioCmd::ClearNext) => {
                 if clear_queued(&mut queued, &mut prepare_sent, false) {
@@ -2127,6 +2149,7 @@ fn run(
                 length = status.duration();
                 show_norm(&status, Some(&q.shared));
                 status.stream_ms.store(q.shared.duration_ms, Ordering::Relaxed);
+                status.publish_info(q.generation, &q.shared, q.rate);
                 status.started_gen.store(q.generation, Ordering::Release);
                 status.set_position(status.playback_position(song_pos(&song_ms), position_start).as_millis() as u64);
                 status.playing.store(true, Ordering::Relaxed);
@@ -3008,6 +3031,37 @@ mod tests {
         status.stream_ms.store(0, Ordering::Relaxed);
         status.started_gen.store(3, Ordering::Release);
         assert_eq!(status.stream_duration(3), None);
+    }
+
+    #[test]
+    fn audio_details_are_the_started_songs_not_a_prefetchs() {
+        use crate::quality::{Codec, Origin, StreamInfo};
+        let status = AudioStatus::default();
+        let playing = Shared::new(1, 0, None, true, false);
+        playing.set_info(StreamInfo::new(Codec::Opus, Some(251), Some(130), Origin::Stream));
+        assert_eq!(status.stream_info(2), None);
+        status.publish_info(2, &playing, 48_000);
+        let shown = status.stream_info(2).unwrap();
+        assert_eq!((shown.codec, shown.kbps, shown.sample_rate), (Codec::Opus, Some(130), Some(48_000)));
+        // The next song, prefetched (and staged for gapless) under generation 3: its buffer
+        // has its own details, which show only once it starts.
+        let next = Shared::new(1, 0, None, false, true);
+        next.set_info(StreamInfo::new(Codec::Aac, Some(140), Some(128), Origin::Premium));
+        status.staged_gen.store(3, Ordering::Release);
+        assert_eq!(status.stream_info(3), None);
+        assert_eq!(status.stream_info(2), Some(shown));
+        // Paused, it stays.
+        status.playing.store(false, Ordering::Relaxed);
+        assert!(status.stream_info(2).is_some());
+        // The gapless handoff reaches it: now it's the one shown, at its own rate.
+        status.publish_info(3, &next, 44_100);
+        assert_eq!(status.stream_info(2), None);
+        let shown = status.stream_info(3).unwrap();
+        assert_eq!((shown.codec, shown.sample_rate, shown.origin), (Codec::Aac, Some(44_100), Origin::Premium));
+        // A stream that never said what it is shows nothing, not the song before's.
+        status.publish_info(4, &Shared::new(1, 0, None, false, false), 48_000);
+        assert_eq!(status.stream_info(3), None);
+        assert_eq!(status.stream_info(4), None);
     }
 
     #[test]

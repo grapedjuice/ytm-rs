@@ -153,6 +153,8 @@ pub struct Shared {
     on_refused: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// `on_refused` was told.
     refusal_told: std::sync::atomic::AtomicBool,
+    /// What the audio is and where it came from, for Song info.
+    info: std::sync::OnceLock<crate::quality::StreamInfo>,
 }
 
 impl Shared {
@@ -206,7 +208,17 @@ impl Shared {
             failed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             on_refused: Mutex::new(None),
             refusal_told: std::sync::atomic::AtomicBool::new(false),
+            info: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Says what the audio is, once.
+    pub fn set_info(&self, info: crate::quality::StreamInfo) {
+        let _ = self.info.set(info);
+    }
+
+    pub fn info(&self) -> Option<&crate::quality::StreamInfo> {
+        self.info.get()
     }
 
     /// A buffer that already holds the whole file (a downloaded song).

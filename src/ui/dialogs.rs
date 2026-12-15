@@ -424,7 +424,10 @@ impl App {
                         done = add || skip || cancel;
                     }
                     Dialog::Collaborate { info, busy, confirm_off, .. } => done = self.collaborate_dialog(ui, info, busy, confirm_off, accent),
-                    Dialog::SongInfo { track, credits } => done = song_info_dialog(ui, track, credits),
+                    Dialog::SongInfo { track, credits } => {
+                        let audio = self.stream_info_for(&track.id);
+                        done = song_info_dialog(ui, track, credits, audio.as_ref());
+                    }
                     Dialog::Description { text, .. } => done = description_dialog(ui, text),
                     Dialog::ManualLyrics(_) | Dialog::ConfirmDelete { .. } | Dialog::ConfirmDeleteUpload { .. } | Dialog::ConfirmClearCache | Dialog::AlbumCover(_) => unreachable!("drawn on their own, above"),
                 }
@@ -899,8 +902,9 @@ fn lyrics_result_row(ui: &mut Ui, idx: usize, lyrics: &crate::lyrics::Lyrics) ->
     resp.clicked()
 }
 
-/// Song info: the song, its length, then each credited role with its names, one per line.
-fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
+/// Song info: the song, its length, the audio playing (when it's this song), then each
+/// credited role with its names, one per line.
+fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits, audio: Option<&crate::quality::StreamInfo>) -> bool {
     // All of it is read-only, so it can be selected and copied: names are hard to type.
     ui.style_mut().interaction.selectable_labels = true;
     let line = |ui: &mut Ui, text: &str, font: egui::FontId, color: Color32| {
@@ -913,6 +917,15 @@ fn song_info_dialog(ui: &mut Ui, track: &Track, credits: &SongCredits) -> bool {
     if let Some(d) = track.duration {
         field_label(ui, crate::tr!("ui-duration"));
         line(ui, &super::fmt_time(d), theme::regular(14.0), theme::text());
+        ui.add_space(14.0);
+    }
+    if let Some(audio) = audio {
+        field_label(ui, crate::tr!("ui-audio-quality"));
+        if let Some(details) = audio.full() {
+            line(ui, &details, theme::regular(14.0), theme::text());
+            ui.add_space(2.0);
+        }
+        line(ui, &audio.origin_label(), theme::regular(12.5), theme::text_dim());
         ui.add_space(14.0);
     }
     match credits {

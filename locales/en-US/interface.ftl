@@ -25,6 +25,15 @@ ui-video = Video
 ui-artist = Artist
 ui-album = Album
 ui-title = Title
+# Song info and Now playing: the playing song's audio. Codec names (Opus, AAC, MP3) stay as they are.
+ui-audio-quality = Audio
+ui-audio-kbps = { $kbps } kbps
+ui-audio-khz = { $khz } kHz
+ui-audio-origin-stream = YouTube Music stream
+ui-audio-origin-premium = Premium stream
+ui-audio-origin-downloaded = Downloaded (.{ $ext })
+ui-audio-origin-podcast = Podcast
+ui-audio-more = Click for song info
 ui-duration = Duration
 ui-duration-seconds = { $seconds } sec
 ui-duration-minutes = { $minutes } min

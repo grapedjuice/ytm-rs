@@ -512,7 +512,43 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
+    // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
+    let heard = app.playing_track().cloned();
+    if let Some(t) = heard
+        && let Some(info) = app.stream_info_for(&t.id)
+        && let Some(label) = info.short()
+    {
+        ui.add_space(if compact { 2.0 } else { 6.0 });
+        let details = [info.full(), Some(info.origin_label())].into_iter().flatten().collect::<Vec<_>>().join("\n");
+        let pill = quality_pill(ui, &label, compact).on_hover_text(format!("{details}\n{}", crate::tr!("ui-audio-more")));
+        if pill.clicked() {
+            app.actions.push(Action::SongInfo(t));
+        }
+        focused |= pill.has_focus();
+    }
     (ui.min_rect().width(), focused)
+}
+
+/// The playing audio's codec and bitrate, as a quiet pill beside Now playing's tabs: dim
+/// text, a faint outline, the tabs' height.
+fn quality_pill(ui: &mut Ui, label: &str, compact: bool) -> egui::Response {
+    let (font, h) = if compact { (theme::regular(11.5), super::titlebar::NOTCH_BUTTON.y) } else { (theme::regular(12.5), 34.0) };
+    let text = ui.painter().layout_no_wrap(label.to_owned(), font, Color32::PLACEHOLDER);
+    let (rect, resp) = ui.allocate_exact_size(vec2(text.size().x + if compact { 18.0 } else { 22.0 }, h), Sense::click());
+    let resp = named(resp, label).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let hov = theme::anim_bool(ui.ctx(), resp.id.with("h"), resp.hovered(), 0.15);
+    let radius = h / 2.0;
+    // Like the tabs: drawn for Now playing's dark backdrop, the notch's own in the notch.
+    let (fill, line, fg) = if compact {
+        (theme::glass(0.04 + 0.08 * hov), theme::glass(0.16), theme::lerp_color(theme::text_dim(), theme::text(), hov))
+    } else {
+        (Color32::from_white_alpha(((0.02 + 0.07 * hov) * 255.0) as u8), Color32::from_white_alpha(40), theme::lerp_color(theme::TEXT.gamma_multiply(0.62), theme::TEXT, hov))
+    };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(rect, radius, egui::Stroke::new(1.0, line), egui::StrokeKind::Inside);
+    widgets::focus_ring(ui, &resp, rect, radius);
+    ui.painter().galley(rect.center() - text.size() / 2.0, text, fg);
+    resp
 }
 
 /// Where now playing's side panel is in sliding in or out.

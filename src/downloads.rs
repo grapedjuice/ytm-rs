@@ -1196,7 +1196,11 @@ pub fn open(video_id: &str) -> Option<Arc<Shared>> {
     let file = resolve_playback(video_id, false, false, |_, _, _| true)?;
     let data = std::fs::read(&file.path).ok()?;
     log::info!("{video_id}: playing the downloaded file");
-    Some(Shared::from_bytes(data, file.duration_ms, file.loudness_db))
+    let ext = file.path.extension().and_then(|e| e.to_str()).unwrap_or_default();
+    let info = crate::quality::StreamInfo::downloaded(ext, &data, file.duration_ms);
+    let shared = Shared::from_bytes(data, file.duration_ms, file.loudness_db);
+    shared.set_info(info);
+    Some(shared)
 }
 
 /// Write a downloaded song into the folder (`list`'s own, given one) and remember it.

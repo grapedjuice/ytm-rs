@@ -79,6 +79,10 @@ pub struct Stream {
     pub available_at: Option<f64>,
     /// Opus in WebM, not AAC in MP4.
     pub opus: bool,
+    /// YouTube's format number (its `format_id`, "140-1" for a dub's).
+    pub itag: Option<u32>,
+    /// The bitrate yt-dlp gives (bps).
+    pub bitrate: Option<u64>,
 }
 
 /// The longest wait for a stream's `available_at` (a 30 s ad, and some): one asking
@@ -482,6 +486,8 @@ fn run(bin: &Path, version: Option<&str>, runtime: Option<&str>, data_dir: &Path
         user_agent: v["http_headers"]["User-Agent"].as_str().unwrap_or_default().to_owned(),
         available_at: v["available_at"].as_f64(),
         opus: is_opus(&v),
+        itag: v["format_id"].as_str().and_then(|f| f.split('-').next()?.parse().ok()),
+        bitrate: v["abr"].as_f64().or(v["tbr"].as_f64()).filter(|&k| k > 0.0).map(|k| (k * 1000.0) as u64),
     })
 }
 

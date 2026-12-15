@@ -15,6 +15,10 @@ player-with-shortcut = { $action } ({ $key })
 player-fit-video = Fit to screen
 player-fill-video = Fill the screen
 player-comments = Comments
+# YouTube's graph of the parts of a song people play again, shown over the progress line.
+player-most-replayed = Most replayed
+# The time tip over the progress line, at that graph's highest part. { $time } is like 0:58.
+player-most-replayed-at = Most replayed · { $time }
 player-related = Related
 player-loading-related = Loading related…
 player-no-related = Nothing related for this song

@@ -565,6 +565,9 @@ impl App {
                     self.segments = Some((video_id, segments));
                 }
             }
+            Resp::Heatmap { video_id, heatmap } => {
+                self.heatmaps.insert(video_id, heatmap);
+            }
             Resp::LyricsExtras { video_id, source, target, extras, generation } => {
                 // The lyrics may have been picked anew (or reset) while this was on its
                 // way, so an answer about the ones shown before is dropped.

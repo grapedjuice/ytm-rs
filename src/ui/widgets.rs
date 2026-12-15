@@ -1145,7 +1145,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         let ph = theme::anim_bool(ui.ctx(), p.id.with("h"), p.hovered(), 0.12);
         let accent = ui.ctx().data(|d| d.get_temp::<Color32>(egui::Id::unique("accent"))).unwrap_or(theme::RED);
         let rest_a = egui::lerp(cl.play_alpha..=cl.play_hover_alpha.unwrap_or(cl.play_alpha), ph) * h;
-        let back = crate::preset::hex(&cl.play_color).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
+        let back = crate::preset::colour_or(&cl.play_color, accent).map_or(theme::shade(rest_a), |c| theme::with_alpha(c, rest_a));
         let back = if cl.play_hover_accent { theme::lerp_color(back, accent, ph) } else { back };
         if let Some(g) = look.glass.card_play {
             crate::shader::frost(ui.painter(), Rect::from_center_size(center, prect.size() + Vec2::splat(4.0 * ph)), crate::shader::Frost { look: g, radius: 999.0, opacity: h, fade: 0.0 });
@@ -1157,7 +1157,7 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
         if cl.play_ring > 0.0 {
             ui.painter().circle_stroke(center, play_r - 0.5, egui::Stroke::new(1.0, theme::with_alpha(Color32::WHITE, cl.play_ring * h)));
         }
-        let glyph_c = crate::preset::hex(&cl.play_glyph_color).unwrap_or(Color32::WHITE);
+        let glyph_c = crate::preset::colour_or(&cl.play_glyph_color, accent).unwrap_or(Color32::WHITE);
         play_pause_glyph(ui, center, cl.play_glyph_px * (1.0 + (cl.play_hover_scale - 1.0) * ph), theme::with_alpha(glyph_c, h), playing);
         play_hit = p.clicked();
     }

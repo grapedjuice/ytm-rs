@@ -624,6 +624,7 @@ impl App {
         match (&link, known) {
             (Link::Page(target), _) => return self.apply(Action::Open(target.clone())),
             (Link::Jam(code), _) => return jam::open_link(self, code.clone()),
+            (Link::Theme(id), _) => return self.install_theme(id.clone(), true),
             (Link::Song { .. }, Some(t)) if queue => return self.apply(Action::Enqueue(t)),
             (Link::Song { list: None, .. }, Some(t)) => return self.play_from_link(&link, |app| app.play_linked(t)),
             (Link::Song { .. }, _) if queue => return self.backend.request(Req::Link { link, to: LinkUse::Queue }),

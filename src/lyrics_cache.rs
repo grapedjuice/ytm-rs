@@ -5,7 +5,6 @@
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
@@ -107,13 +106,7 @@ impl DiskCache {
         let path = self.custom_file(video_id).ok_or_else(|| anyhow::anyhow!("invalid video id"))?;
         let entry = CustomEntry { version: CUSTOM_VERSION, video_id: video_id.to_owned(), set: set.clone() };
         let bytes = encode(&entry).ok_or_else(|| anyhow::anyhow!("failed to encode custom lyrics"))?;
-        std::fs::create_dir_all(&self.custom_dir)?;
-        static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-        let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
-        std::fs::write(&tmp, &bytes)?;
-        std::fs::rename(&tmp, &path).inspect_err(|_| {
-            let _ = std::fs::remove_file(&tmp);
-        })?;
+        crate::cache::write_atomic(&path, &bytes)?;
         log::info!("lyrics custom: saved {video_id} ({} sources, {} bytes)", set.sources.len(), bytes.len());
         Ok(())
     }
@@ -148,9 +141,7 @@ impl DiskCache {
             return None;
         }
         // Its modified time is when it was last used, which is what the sweep trims by.
-        if let Ok(f) = std::fs::File::options().write(true).open(&path) {
-            let _ = f.set_modified(SystemTime::now());
-        }
+        crate::cache::touch(&path);
         Some(entry.set)
     }
 
@@ -159,17 +150,8 @@ impl DiskCache {
         let Some(path) = self.file(video_id, netease) else { return };
         let entry = Entry { version: VERSION, saved: now, video_id: video_id.to_owned(), netease, set: set.clone() };
         let Some(bytes) = encode(&entry) else { return };
-        let result = std::fs::create_dir_all(&self.dir).and_then(|_| {
-            // Written whole beside it and moved in, so a crash leaves no half an entry.
-            // Named for this write alone: a download and a play can store one song at once.
-            static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let tmp = path.with_extension(format!("{}.{}.tmp", std::process::id(), WRITES.fetch_add(1, Ordering::Relaxed)));
-            std::fs::write(&tmp, &bytes)?;
-            std::fs::rename(&tmp, &path).inspect_err(|_| {
-                let _ = std::fs::remove_file(&tmp);
-            })
-        });
-        match result {
+        // A download and a play can store one song at once.
+        match crate::cache::write_atomic(&path, &bytes) {
             Ok(()) => log::info!("lyrics cache: wrote {video_id} ({} sources, {} bytes)", set.sources.len(), bytes.len()),
             Err(e) => log::warn!("lyrics cache: couldn't write {video_id}: {e}"),
         }
@@ -185,49 +167,15 @@ impl DiskCache {
     }
 
     fn sweep_to(&self, now: u64, cap: u64) {
-        let Ok(rd) = std::fs::read_dir(&self.dir) else { return };
-        let mut kept = Vec::new();
-        for e in rd.flatten() {
-            let path = e.path();
-            let Ok(meta) = e.metadata() else { continue };
-            if !meta.is_file() {
-                continue;
-            }
-            let name = e.file_name();
-            let name = name.to_string_lossy();
-            if !name.ends_with(".json.gz") {
-                // A leftover of a write that never finished.
-                if name.ends_with(".tmp") {
-                    let _ = std::fs::remove_file(&path);
-                }
-                continue;
-            }
-            let expired = std::fs::read(&path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
+        let (evicted, total) = crate::cache::trim(&self.dir, ".json.gz", cap, |path, _| {
+            std::fs::read(path).ok().and_then(|b| decode::<Entry>(&b)).is_none_or(|en| {
                 let ttl = if en.set.sources.is_empty() { self.ttl_none } else { self.ttl_found };
                 en.version != VERSION || now.saturating_sub(en.saved) >= ttl
-            });
-            if expired {
-                let _ = std::fs::remove_file(&path);
-                continue;
-            }
-            kept.push((meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), meta.len(), path));
+            })
+        });
+        if evicted > 0 {
+            log::info!("lyrics cache: evicted {evicted} least recently used entries, {total} bytes left");
         }
-        let mut total: u64 = kept.iter().map(|k| k.1).sum();
-        if total <= cap {
-            return;
-        }
-        kept.sort_by_key(|k| k.0);
-        let mut evicted = 0;
-        for (_, len, path) in kept {
-            if total <= cap {
-                break;
-            }
-            if std::fs::remove_file(&path).is_ok() {
-                total -= len;
-                evicted += 1;
-            }
-        }
-        log::info!("lyrics cache: evicted {evicted} least recently used entries, {total} bytes left");
     }
 }
 
@@ -248,6 +196,7 @@ fn decode<T: for<'de> Deserialize<'de>>(bytes: &[u8]) -> Option<T> {
 mod tests {
     use super::*;
     use crate::lyrics::{Line, Lyrics, Provider, Sync};
+    use std::time::SystemTime;
 
     const FOUND: u64 = 1000;
     const NONE: u64 = 100;

@@ -913,6 +913,8 @@ impl App {
                     && self.current_id() == Some(listed.as_str())
                     && let Some(track) = self.current().cloned()
                 {
+                    // What plays is known now: SponsorBlock may be asked about it.
+                    self.song_lookup = None;
                     let shown = match song {
                         // The song keeps the listed track's album and art when it has none.
                         Some(song) => {

@@ -3967,20 +3967,36 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
     });
 }
 
+struct LyricsLanguage {
+    code: &'static str,
+    name: String,
+    folded: String,
+}
+
+impl LyricsLanguage {
+    fn new(code: &'static str, name: String) -> Self {
+        Self { code, folded: super::find::fold(&name), name }
+    }
+
+    fn matches(&self, filter: &str) -> bool {
+        self.code.starts_with(filter) || self.folded.contains(filter)
+    }
+}
+
 /// Keep the menu open for several picks. The interface language changes only on restart.
 fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_prefs::Prefs) {
-    static LANGUAGES: std::sync::OnceLock<Vec<(&str, String)>> = std::sync::OnceLock::new();
+    static LANGUAGES: std::sync::OnceLock<Vec<LyricsLanguage>> = std::sync::OnceLock::new();
     let languages = LANGUAGES.get_or_init(|| {
         let mut names: Vec<_> = super::lyric_prefs::source_languages().map(|(code, key)| {
             // The song info picker distinguishes regions, but these choices cover all of them.
             let name = crate::i18n::content_language_name(key);
-            (code, name.split(['(', '（']).next().unwrap_or(&name).trim().to_owned())
+            LyricsLanguage::new(code, name.split(['(', '（']).next().unwrap_or(&name).trim().to_owned())
         }).collect();
-        names.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        names.sort_by_cached_key(|lang| lang.name.to_lowercase());
         names
     });
     let selected = &mut prefs.skip_translation;
-    let names = languages.iter().filter(|(code, _)| selected.contains(code)).map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
+    let names = languages.iter().filter(|lang| selected.contains(lang.code)).map(|lang| lang.name.as_str()).collect::<Vec<_>>().join(", ");
     let button = dropdown_button(ui, if names.is_empty() { crate::tr!("ui-none") } else { &names }, 210.0, label);
     widgets::menu_popup(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
         widgets::menu_body(ui, 260.0);
@@ -3997,19 +4013,19 @@ fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_pre
         if button.clicked() {
             search.request_focus();
         }
-        let filter = query.trim().to_lowercase();
+        let filter = super::find::fold(query.trim());
         dropdown_list(ui, 280.0, |ui| {
             // Otherwise a short result list can flip the popup below the button as you type.
             ui.set_min_height(280.0);
             let mut found = false;
-            for (code, name) in languages {
-                if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !code.starts_with(&filter) {
+            for lang in languages {
+                if !lang.matches(&filter) {
                     continue;
                 }
                 found = true;
-                if option_row(ui, name, selected.contains(code)).clicked() {
-                    if !selected.remove(code) {
-                        selected.insert(code);
+                if option_row(ui, &lang.name, selected.contains(lang.code)).clicked() {
+                    if !selected.remove(lang.code) {
+                        selected.insert(lang.code);
                     }
                     query.clear();
                     search.request_focus();
@@ -6115,6 +6131,18 @@ fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: C
 #[cfg(test)]
 mod settings_search_tests {
     use super::*;
+
+    #[test]
+    fn lyrics_language_search_ignores_accents_and_accepts_codes() {
+        let ro = LyricsLanguage::new("ro", "Română".into());
+        let de = LyricsLanguage::new("de", "Germană".into());
+        assert!(ro.matches("romana"));
+        assert!(ro.matches(&super::super::find::fold("MÂNĂ")));
+        assert!(de.matches("germana"));
+        assert!(de.matches("de"));
+        assert!(de.matches(""));
+        assert!(!de.matches("romana"));
+    }
 
     fn words(q: &str) -> Vec<String> {
         q.to_lowercase().split_whitespace().map(str::to_owned).collect()

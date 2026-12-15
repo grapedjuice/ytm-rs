@@ -1702,7 +1702,7 @@ pub fn song_action_icons(ui: &mut Ui, t: &Track, liked: bool, acts: &mut Vec<Act
 
 /// The album Go to album opens for `t`: its own, or the one `card` (a song card's) names.
 /// Neither, and the menu has no Go to album.
-fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
+pub(super) fn go_to_album(t: &Track, card: Option<&str>) -> Option<String> {
     t.album.as_ref().and_then(|a| a.id.clone()).or_else(|| card.map(str::to_owned))
 }
 

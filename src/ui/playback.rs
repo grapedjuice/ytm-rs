@@ -877,8 +877,8 @@ impl App {
     pub(super) fn show_in_media(&mut self, shown: &Track) {
         let Some(track) = self.current().cloned() else { return };
         let Some(m) = &mut self.media else { return };
-        // Windows fetches a cover URL on its own, through its own proxy setting only.
-        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System);
+        // Windows fetches a cover URL on its own, using its own proxy and DNS settings only.
+        let by_url = matches!(crate::proxy::active(), crate::proxy::Setting::System) && !crate::proxy::dns_active();
         let art = backend::art_url(&track);
         m.set_track(&shown.title, &shown.artist_line(), shown.album.as_ref().map(|a| a.name.as_str()), art.as_deref().filter(|_| by_url), shown.duration);
         if !by_url && let Some(url) = art {

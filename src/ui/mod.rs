@@ -1123,6 +1123,12 @@ pub struct App {
     source_url: String,
     source_check: Arc<std::sync::Mutex<SourceCheck>>,
     source_note: Option<(bool, String)>,
+    /// Settings › Network › DNS: the saved DNS-over-HTTPS setting (`dns::active()` is this
+    /// run's), the mode picked on the page, the custom DoH URL being typed, and its error.
+    dns_saved: crate::dns::Setting,
+    dns_mode: crate::dns::Setting,
+    dns_url: String,
+    dns_error: Option<String>,
     /// Close and start again (the proxy changed).
     restart_app: bool,
     /// The media controls' cover as a local file (video id, `file://` path), fetched
@@ -1604,6 +1610,13 @@ impl App {
             source_url: String::new(),
             source_check: Default::default(),
             source_note: None,
+            dns_saved: crate::dns::active().clone(),
+            dns_mode: crate::dns::active().clone(),
+            dns_url: match crate::dns::active() {
+                crate::dns::Setting::Custom(u) => u.clone(),
+                _ => String::new(),
+            },
+            dns_error: None,
             restart_app: false,
             media_cover: Default::default(),
             radio_pending: None,
@@ -3748,6 +3761,8 @@ const ONLINE_WAIT_MOST: f64 = 60.0;
 fn offline_text(on_downloads: bool) -> &'static str {
     if crate::proxy::in_use() {
         crate::tr!("backend-offline-proxy")
+    } else if crate::proxy::dns_active() {
+        crate::tr!("backend-offline-dns")
     } else if on_downloads {
         crate::tr!("backend-offline-in-downloads")
     } else {

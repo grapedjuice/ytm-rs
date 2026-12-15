@@ -181,7 +181,7 @@ fn backdrop(app: &mut App, ui: &mut Ui, rect: Rect, clip: Rect, now: f64, behind
             },
         );
     } else if themed && b.mode == BgMode::Solid {
-        painter.rect_filled(rect, 0.0, crate::preset::hex(&look.app.np_solid).unwrap_or(look.solid()));
+        painter.rect_filled(rect, 0.0, crate::preset::colour(&look.app.np_solid).unwrap_or(look.solid()));
     } else if themed {
         painter.rect_filled(rect, 0.0, theme::lerp_color(theme::bg(), app.accent_color(), 0.25));
     }
@@ -2353,6 +2353,8 @@ fn synced(app: &mut App, ui: &mut Ui, rect: Rect, id: &str, lyrics: &Lyrics, now
         lyrics.unison.hash(&mut h);
         app.theme_id.hash(&mut h);
         app.lyric_prefs.look.hash(&mut h);
+        // An installed theme replaced by a newer version keeps its id, not its place.
+        std::ptr::from_ref(app.lyric_prefs.style(app.look())).hash(&mut h);
         app.roman_only.hash(&mut h);
         hash_roman(&roman, &mut h);
         trans.hash(&mut h);

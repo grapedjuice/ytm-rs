@@ -61,6 +61,7 @@ mod shader;
 mod sponsorblock;
 mod stream;
 mod theme;
+mod themes_site;
 mod transfer;
 mod translate;
 mod tray;
@@ -147,6 +148,8 @@ fn main() -> eframe::Result {
     stream::init_dev_hooks();
     proxy::init(&data_dir());
     rtss::init(&data_dir());
+    // Installed themes, before the saved one is looked up by its id.
+    preset::load_installed(&preset::themes_dir(&data_dir()));
 
     // Dev hook: YTM_BACKGROUND opens the window off-screen, unfocused and off the
     // taskbar, so automated test runs don't pop up over whatever the user is doing.

@@ -1702,7 +1702,7 @@ impl Backend {
                 let id = ytm::song_artist(api, video_id, name, me).await?;
                 Ok(id.map(|id| LinkTo::Page(Target::Artist(id))))
             }
-            Link::Page(_) | Link::Jam(_) => Ok(None),
+            Link::Page(_) | Link::Jam(_) | Link::Theme(_) => Ok(None),
         }
     }
 

@@ -105,7 +105,7 @@ pub fn menu_fill() -> Color32 {
     let look = &crate::preset::active().app;
     // See-through only when what's behind is really frosted: menus have to stay readable.
     let alpha = if look.glass.menu.is_some() && crate::shader::glass_ready() { look.menu_look.alpha } else { look.menu_look.alpha.max(0.85) };
-    let color = crate::preset::hex(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let color = crate::preset::colour(&look.menu_color).filter(|c| alpha >= look.menu_look.alpha.max(0.6) || c.r() as u32 + c.g() as u32 + c.b() as u32 <= 380).unwrap_or(Color32::from_rgb(38, 34, 42));
     with_alpha(color, alpha)
 }
 
@@ -119,7 +119,7 @@ pub fn menu_fill_solid() -> Color32 {
         return Color32::WHITE;
     }
     let look = &crate::preset::active().app;
-    let color = crate::preset::hex(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
+    let color = crate::preset::colour(&look.menu_color).unwrap_or(Color32::from_rgb(38, 34, 42));
     with_alpha(color, look.menu_look.alpha.max(0.85))
 }
 
@@ -1805,9 +1805,9 @@ fn map(path: impl AsRef<std::path::Path>) -> Option<&'static [u8]> {
 /// `lyrics`: the lyrics look in use, another theme's when the listener picked one.
 pub fn apply_chrome(ctx: &egui::Context, p: &crate::preset::Preset, lyrics: &crate::preset::LyricStyle) {
     GLASS.store(p.chrome.glass.clamp(0.0, 2.5).to_bits(), std::sync::atomic::Ordering::Relaxed);
-    let dim = crate::preset::hex(&p.app.text_dim).unwrap_or(TEXT_DIM);
+    let dim = crate::preset::colour(&p.app.text_dim).unwrap_or(TEXT_DIM);
     DIM.store(u32::from_le_bytes(dim.to_array()), std::sync::atomic::Ordering::Relaxed);
-    TEXT_OVER.store(crate::preset::hex(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
+    TEXT_OVER.store(crate::preset::colour(&p.app.text_color).map_or(0, |c| u32::from_le_bytes(c.to_array())), std::sync::atomic::Ordering::Relaxed);
     FADE.store(p.app.ui_fade_secs.map_or(1.0, |s| (s / 0.18).clamp(0.3, 3.0)).to_bits(), std::sync::atomic::Ordering::Relaxed);
     install_style(ctx);
     install_fonts(ctx, &p.app.font, &[&p.lyrics.font, &lyrics.font]);
@@ -1898,7 +1898,7 @@ fn visuals() -> egui::Visuals {
         w.fg_stroke.color = text();
     }
     v.widgets.noninteractive.bg_stroke = egui::Stroke::new(1.0, glass(0.08));
-    if let Some(c) = crate::preset::hex(&p.app.scrollbar_color).filter(|_| !light()) {
+    if let Some(c) = crate::preset::colour(&p.app.scrollbar_color).filter(|_| !light()) {
         // Scrollbar handles take these.
         v.widgets.inactive.fg_stroke.color = c;
         v.widgets.hovered.fg_stroke.color = c;

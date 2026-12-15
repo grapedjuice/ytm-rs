@@ -566,6 +566,10 @@ impl App {
                 }
             }
             Resp::Heatmap { video_id, heatmap } => {
+                match &heatmap {
+                    Some(h) => log::info!("most replayed {video_id}: {:.0} s, peak {:?}", h.secs, h.peak.map(|p| (p * h.secs).round())),
+                    None => log::info!("most replayed {video_id}: none"),
+                }
                 self.heatmaps.insert(video_id, heatmap);
             }
             Resp::LyricsExtras { video_id, source, target, extras, generation } => {

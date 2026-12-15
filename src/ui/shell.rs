@@ -2134,8 +2134,9 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // page: aimed at, a thin line is easy to miss on that side. Its own target, as the knob's.
     // Neither is kept on screen: egui would move the area up to fit its first guess at a size,
     // and it would go on covering the page that far above (see `widgets::pointer_on`).
-    // YouTube's "Most replayed" graph, risen over a line along the top edge while Alt is held.
-    // Shown, it's part of the strip above the line, so a click on it seeks there.
+    // YouTube's "Most replayed" graph, risen over a line along the top edge pointed at with
+    // Alt held. Shown, it's part of the strip above the line: pointed at, it stays up, and a
+    // click on it seeks there.
     let heat = (!above && !at_bottom && total > 0.0).then(|| app.heatmap(total).cloned()).flatten();
     let heat_id = ui.scope_id().with("heat-shown");
     let heat_was = if heat.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
@@ -2174,10 +2175,15 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
         super::ab_loop::loop_menu(app, ui, l, track_rect, total, pos);
     }
     let h = theme::anim_bool(ui.ctx(), "progress-h", pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged), 0.15);
-    let heat_shown = match &heat {
-        Some(_) => theme::anim_bool(ui.ctx(), "heat-shown", alt_alone(ui), 0.2),
-        None => 0.0,
-    };
+    // Alt over the line brings it up; then pointing anywhere in it keeps it, Alt let go or not.
+    let open_id = ui.scope_id().with("heat-open");
+    let on_line = pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged);
+    let was_open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
+    // Asked every frame: it keeps track of when Alt went down.
+    let alt = alt_alone(ui);
+    let open = heat.is_some() && on_line && (was_open || alt);
+    ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
+    let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };
     ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown));
     let thick = progress_px + if progress_thumb { 2.0 * h } else { 0.0 };
     // Along the bottom edge it thickens upward, staying inside the bar.

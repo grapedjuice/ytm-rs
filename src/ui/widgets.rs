@@ -199,7 +199,8 @@ fn wrap_rows(text: &str, width: f32, rows: usize, measure: impl Fn(&str) -> f32)
 /// language. (egui's label would lay its words out left to right.)
 pub fn note(ui: &mut Ui, text: &str, font: egui::FontId, color: Color32) -> Response {
     if !crate::bidi::has_rtl(text) {
-        return ui.label(egui::RichText::new(text).font(font).color(color));
+        // Wrapped in a horizontal row too, where egui would let it run past the edge.
+        return ui.add(egui::Label::new(egui::RichText::new(text).font(font).color(color)).wrap());
     }
     let w = ui.available_width();
     let g = galley_wrapped_based(ui, text, font, color, w, usize::MAX, ui_base());

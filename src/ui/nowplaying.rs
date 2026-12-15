@@ -2576,7 +2576,7 @@ pub(super) fn heard_action_icons(app: &mut App, ui: &mut Ui, track: &crate::mode
 }
 
 /// The sleep timer on one row, with what's left on it; the choices open beside the menu.
-fn sleep_row(app: &mut App, ui: &mut Ui) {
+pub(super) fn sleep_row(app: &mut App, ui: &mut Ui) {
     let minutes = |m: u64| crate::tr!("player-sleep-minutes", minutes = m);
     let left = match app.sleep {
         None => crate::tr!("player-sleep-off").to_owned(),

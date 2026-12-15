@@ -196,6 +196,7 @@ fn check(total: u64, bytes: &[u8]) -> Result<(), Skip> {
 
 /// Clear caches so far, by data folder. Held while a file is written, so a clear waits
 /// for a write under way (and then deletes its file) or the write sees it and doesn't happen.
+/// `remove` holds it too: a download's removal and a write's last check go one at a time.
 static EPOCHS: Mutex<Option<HashMap<PathBuf, u64>>> = Mutex::new(None);
 
 fn epochs() -> std::sync::MutexGuard<'static, Option<HashMap<PathBuf, u64>>> {
@@ -234,9 +235,11 @@ impl Drop for Writing {
 }
 
 /// Keep `shared`, `video_id`'s finished stream, if it's worth it. `epoch`: as the stream
-/// began. Blocking: run it off the async threads.
-pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downloaded: bool) -> Result<(), Skip> {
-    if downloaded {
+/// began. `downloaded`: whether the song is downloaded now, asked again under the same lock
+/// as `remove`, so a download landing meanwhile never leaves a kept copy beside its file.
+/// Blocking: run it off the async threads.
+pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downloaded: impl Fn() -> bool) -> Result<(), Skip> {
+    if downloaded() {
         return Err(Skip::Downloaded);
     }
     let path = path(data_dir, video_id).ok_or(Skip::NotAudio)?;
@@ -260,6 +263,9 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
     if now.as_ref().and_then(|m| m.get(data_dir).copied()).unwrap_or(0) != epoch {
         return Err(Skip::Cleared);
     }
+    if downloaded() {
+        return Err(Skip::Downloaded);
+    }
     if let Err(e) = crate::cache::write_atomic(&path, &file) {
         log::warn!("{video_id}: couldn't keep the stream on disk: {e}");
         return Err(Skip::NotAudio);
@@ -271,6 +277,8 @@ pub fn store(data_dir: &Path, video_id: &str, shared: &Shared, epoch: u64, downl
 
 /// The kept copy of `video_id` goes (it's been downloaded).
 pub fn remove(data_dir: &Path, video_id: &str) {
+    // A write under way finishes first, or sees the download and doesn't happen.
+    let _writes = epochs();
     if let Some(p) = path(data_dir, video_id)
         && std::fs::remove_file(&p).is_ok()
     {
@@ -361,7 +369,7 @@ mod tests {
     fn kept_and_played_back_with_what_it_is() {
         let d = data_dir("roundtrip");
         let s = finished(mp4(5000), Origin::Stream);
-        assert_eq!(store(&d, "song1", &s, epoch(&d), false), Ok(()));
+        assert_eq!(store(&d, "song1", &s, epoch(&d), || false), Ok(()));
         let back = open(&d, "song1", false).unwrap();
         assert_eq!(back.bytes().unwrap(), mp4(5000));
         assert_eq!(back.duration_ms, 180_000);
@@ -372,7 +380,7 @@ mod tests {
         assert_eq!(info.origin, Origin::Cached { premium: false });
         assert!(open(&d, "other", false).is_none());
         // No name that reaches out of the folder.
-        assert_eq!(store(&d, "../escape", &s, epoch(&d), false), Err(Skip::NotAudio));
+        assert_eq!(store(&d, "../escape", &s, epoch(&d), || false), Err(Skip::NotAudio));
         assert!(open(&d, "../song1", false).is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -380,8 +388,8 @@ mod tests {
     #[test]
     fn premium_skips_a_standard_copy() {
         let d = data_dir("premium");
-        store(&d, "std", &finished(mp4(1000), Origin::Stream), epoch(&d), false).unwrap();
-        store(&d, "prem", &finished(mp4(1000), Origin::Premium), epoch(&d), false).unwrap();
+        store(&d, "std", &finished(mp4(1000), Origin::Stream), epoch(&d), || false).unwrap();
+        store(&d, "prem", &finished(mp4(1000), Origin::Premium), epoch(&d), || false).unwrap();
         assert!(open(&d, "std", true).is_none(), "Premium's stream is due: the 128k copy isn't taken");
         assert!(dir(&d).join("std.cache").exists(), "but it stays, should Premium go");
         assert!(open(&d, "std", false).is_some());
@@ -395,11 +403,40 @@ mod tests {
     fn a_downloaded_song_isnt_kept_and_its_copy_goes() {
         let d = data_dir("downloads");
         let s = finished(mp4(1000), Origin::Stream);
-        assert_eq!(store(&d, "dl", &s, epoch(&d), true), Err(Skip::Downloaded));
+        assert_eq!(store(&d, "dl", &s, epoch(&d), || true), Err(Skip::Downloaded));
         assert!(!dir(&d).join("dl.cache").exists());
-        store(&d, "dl", &s, epoch(&d), false).unwrap();
+        store(&d, "dl", &s, epoch(&d), || false).unwrap();
         remove(&d, "dl");
         assert!(open(&d, "dl", false).is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A download that lands while the stream is written: either the write sees it and
+    /// stops, or its removal waits for the write and then takes the file. Never both kept.
+    #[test]
+    fn a_download_landing_mid_write_leaves_no_copy() {
+        let d = data_dir("dl-race");
+        let s = finished(mp4(1000), Origin::Stream);
+        // Downloaded between the first look and the last: not written.
+        let looks = std::sync::atomic::AtomicUsize::new(0);
+        let late = || looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) > 0;
+        assert_eq!(store(&d, "late-dl", &s, epoch(&d), late), Err(Skip::Downloaded));
+        assert!(!dir(&d).join("late-dl.cache").exists());
+        // The download's removal starts while the write is at its last check (the second
+        // look, under the lock): it waits for the file, then takes it.
+        let (looks, remover) = (std::sync::atomic::AtomicUsize::new(0), Mutex::new(None));
+        let downloaded = || {
+            if looks.fetch_add(1, std::sync::atomic::Ordering::Relaxed) == 1 {
+                let d = d.clone();
+                *remover.lock().unwrap() = Some(std::thread::spawn(move || remove(&d, "race")));
+                // Room for an unsynchronized removal to run before the file is there.
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            false
+        };
+        assert_eq!(store(&d, "race", &s, epoch(&d), downloaded), Ok(()));
+        remover.lock().unwrap().take().unwrap().join().unwrap();
+        assert!(!dir(&d).join("race.cache").exists(), "the removal ran after the write");
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -411,10 +448,10 @@ mod tests {
         let began = epoch(&d);
         let freed = crate::cache::clear(&d, false);
         assert_eq!(freed, 0);
-        assert_eq!(store(&d, "late", &s, began, false), Err(Skip::Cleared));
+        assert_eq!(store(&d, "late", &s, began, || false), Err(Skip::Cleared));
         assert!(!dir(&d).join("late.cache").exists());
         // A stream begun after it is kept.
-        assert_eq!(store(&d, "late", &s, epoch(&d), false), Ok(()));
+        assert_eq!(store(&d, "late", &s, epoch(&d), || false), Ok(()));
         // And Clear cache takes it, counted in the cache's size.
         assert!(crate::cache::size(&d) > 1000);
         assert!(crate::cache::clear(&d, false) > 1000);
@@ -426,9 +463,9 @@ mod tests {
     fn one_write_of_a_song_at_a_time() {
         let d = data_dir("busy");
         let held = Writing::take("dup").unwrap();
-        assert_eq!(store(&d, "dup", &finished(mp4(1000), Origin::Stream), epoch(&d), false), Err(Skip::Busy));
+        assert_eq!(store(&d, "dup", &finished(mp4(1000), Origin::Stream), epoch(&d), || false), Err(Skip::Busy));
         drop(held);
-        assert_eq!(store(&d, "dup", &finished(mp4(1000), Origin::Stream), epoch(&d), false), Ok(()));
+        assert_eq!(store(&d, "dup", &finished(mp4(1000), Origin::Stream), epoch(&d), || false), Ok(()));
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -437,7 +474,7 @@ mod tests {
         let d = data_dir("trim");
         let old = std::time::SystemTime::now() - std::time::Duration::from_secs(3600);
         for (i, id) in ["a", "b", "c"].iter().enumerate() {
-            store(&d, id, &finished(mp4(10_000), Origin::Stream), epoch(&d), false).unwrap();
+            store(&d, id, &finished(mp4(10_000), Origin::Stream), epoch(&d), || false).unwrap();
             let f = std::fs::File::options().write(true).open(dir(&d).join(format!("{id}.cache"))).unwrap();
             f.set_modified(old + std::time::Duration::from_secs(i as u64 * 60)).unwrap();
         }

@@ -2520,7 +2520,7 @@ impl Backend {
         }
         // The URL is looked up meanwhile, but the playing song finishes downloading
         // first: it gets the whole bandwidth.
-        let backup_stream = self.backup_stream.load(Ordering::Relaxed);
+        let settings = self.stream_settings();
         let playing = self.current.lock().unwrap().as_ref().map(|(_, s)| s.clone());
         let (found, ()) = tokio::join!(self.find_stream(&video_id, &moot), async {
             if let Some(s) = playing {
@@ -2531,7 +2531,8 @@ impl Backend {
             return Ok(());
         }
         let mut prefetched = self.prefetched.lock().unwrap();
-        if self.backup_stream.load(Ordering::Relaxed) != backup_stream {
+        // High quality or the backup stream changed meanwhile: it was opened for the old one.
+        if self.stream_settings() != settings {
             return Ok(());
         }
         log::debug!("prefetch {video_id}");
@@ -3243,7 +3244,7 @@ impl Backend {
         }
         let (dir, writes) = (self.data_dir.clone(), self.audio_cache_writes.clone());
         self.rt.spawn_blocking(move || {
-            match crate::audio_cache::store(&dir, &video_id, &buffer, epoch, crate::downloads::indexed(&video_id)) {
+            match crate::audio_cache::store(&dir, &video_id, &buffer, epoch, || crate::downloads::indexed(&video_id)) {
                 Ok(()) => {
                     if (writes.fetch_add(1, Ordering::Relaxed) + 1).is_multiple_of(crate::audio_cache::TRIM_EVERY) {
                         let (evicted, left) = crate::audio_cache::trim(&dir, cap);
@@ -3876,6 +3877,12 @@ impl Backend {
         &self.data_dir
     }
 
+    /// What a prefetch is opened for: High quality, then the backup stream. Changed while
+    /// one is under way, it's dropped (`set_high_quality`, `set_backup_stream`).
+    fn stream_settings(&self) -> StreamSettings {
+        StreamSettings::read(&self.hq, &self.backup_stream)
+    }
+
     /// The next song, fetched ahead in the old quality, is fetched again in the new one.
     pub fn set_high_quality(&self, on: bool) {
         let mut prefetched = self.prefetched.lock().unwrap();
@@ -4033,6 +4040,19 @@ fn download_ended(video_id: &str, shared: Arc<Shared>, tries: usize) -> anyhow::
 /// How long a source that refused a song's stream is passed over for it.
 const REFUSAL_KEPT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
+/// The settings a stream is opened for: a prefetch opened for others is dropped.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct StreamSettings {
+    high_quality: bool,
+    backup_stream: bool,
+}
+
+impl StreamSettings {
+    fn read(hq: &std::sync::atomic::AtomicBool, backup_stream: &std::sync::atomic::AtomicBool) -> Self {
+        Self { high_quality: hq.load(Ordering::Relaxed), backup_stream: backup_stream.load(Ordering::Relaxed) }
+    }
+}
+
 /// Songs whose stream a source refused for good (HTTP 403s past fresh URLs), lately.
 #[derive(Default)]
 struct Refusals(std::sync::Mutex<Vec<(String, Source, std::time::Instant)>>);
@@ -4189,6 +4209,26 @@ fn saved_lyrics_current(saved: &LyricsSet, age: Option<std::time::Duration>, net
         && !saved.incomplete
         && !saved.sources.iter().any(|l| l.provider.is_unison() && l.unison.is_none())
         && (!netease_on || saved.sources.iter().any(|l| l.provider.is_netease()))
+}
+
+#[cfg(test)]
+mod stream_settings_tests {
+    use super::*;
+    use std::sync::atomic::AtomicBool;
+
+    /// A prefetch under way when High quality (or the backup stream) changes is for the
+    /// old setting: what it was opened for no longer matches, so it isn't installed.
+    #[test]
+    fn a_prefetch_from_before_a_quality_change_is_stale() {
+        let (hq, backup) = (AtomicBool::new(false), AtomicBool::new(false));
+        let opened_for = StreamSettings::read(&hq, &backup);
+        assert_eq!(StreamSettings::read(&hq, &backup), opened_for);
+        hq.store(true, Ordering::Relaxed);
+        assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "High quality turned on");
+        hq.store(false, Ordering::Relaxed);
+        backup.store(true, Ordering::Relaxed);
+        assert_ne!(StreamSettings::read(&hq, &backup), opened_for, "the backup stream turned on");
+    }
 }
 
 #[cfg(test)]

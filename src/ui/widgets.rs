@@ -1967,6 +1967,11 @@ fn row_columns(x: f32, avail: f32, show_album: bool, plays_col: bool, artist_col
     RowColumns { title_w, artist_x: None, album_x, plays_x }
 }
 
+/// The plays column's text, cut short before the heart and the length at `text_right`: a
+/// long count ("986 млн прослушиваний") ran under the heart (#1034).
+fn plays_galley(ui: &Ui, plays: &str, px: f32, text_right: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
+    galley(ui, plays, theme::regular(13.5), color, (text_right - px - 8.0).max(0.0))
+}
 
 /// A song row's height with the space to the next.
 pub fn row_height(ui: &Ui) -> f32 {
@@ -2267,7 +2272,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         artist_text(ui, pos2(ax, cy - 8.0), &t.artist_line(), &t.artists, video_id, theme::regular(13.0), dim, room, acts);
     }
     if let (Some(px), Some(p)) = (plays_x, &plays) {
-        ui.painter().text(pos2(px, cy), Align2::LEFT_CENTER, p, theme::regular(13.5), dim);
+        let g = plays_galley(ui, p, px, text_right, dim);
+        let pr = Rect::from_min_size(pos2(px, cy - g.size().y / 2.0), g.size());
+        ui.painter().galley(pr.min, g.clone(), dim);
+        tip_if_elided(ui, pr, &g, p);
     }
     if let (Some(ax), Some(album)) = (album_x, &t.album) {
         let w = plays_x.unwrap_or(text_right) - ax - 10.0;
@@ -4155,7 +4163,7 @@ mod double_click_tests {
 mod artist_column_tests {
     use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect, pos2, vec2};
 
-    use super::{RowColumns, RowOpts, row_columns, track_row};
+    use super::{RowColumns, RowOpts, plays_galley, row_columns, track_row};
     use crate::model::{Link, Target, Track};
     use crate::ui::Action;
 
@@ -4195,6 +4203,34 @@ mod artist_column_tests {
             }
             // The plays column lines up with rows without the artist column.
             assert_eq!(c.plays_x, row_columns(x, avail, show_album, plays_col, false).plays_x);
+        }
+    }
+
+    #[test]
+    fn a_long_play_count_stops_before_the_heart() {
+        let ctx = egui::Context::default();
+        // A row's text starts after its cover; the heart's slot starts at `text_right`.
+        let x = 100.0;
+        for plays in ["986M прослушиваний", "986 млн прослушиваний", "7,1 млрд прослушиваний", "986 مليون استماعاً"] {
+            for avail in [530.0, 600.0, 700.0, 900.0] {
+                for artist_col in [false, true] {
+                    let text_right = x + avail;
+                    let px = row_columns(x, avail, true, true, artist_col).plays_x.expect("a plays column");
+                    let mut output = ctx.run_ui(RawInput::default(), |ui| {
+                        // Before, the whole count was drawn, past the heart on rows this narrow.
+                        let whole = ui.painter().layout_no_wrap(plays.to_owned(), crate::theme::regular(13.5), egui::Color32::WHITE);
+                        if avail <= 600.0 && plays.starts_with("986 млн") {
+                            assert!(px + whole.size().x > text_right, "{plays:?} at {avail}: the count would have fit anyway");
+                        }
+                        let g = plays_galley(ui, plays, px, text_right, egui::Color32::WHITE);
+                        assert!(px + g.size().x <= text_right - 8.0 + 0.5, "{plays:?} at {avail}, artist column {artist_col}: ends at {} past {}", px + g.size().x, text_right - 8.0);
+                        // A short one is shown whole.
+                        let short = plays_galley(ui, "1M", px, text_right, egui::Color32::WHITE);
+                        assert!(!super::is_elided(&short, "1M"));
+                    });
+                    output.textures_delta.clear();
+                }
+            }
         }
     }
 

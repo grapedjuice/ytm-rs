@@ -3253,6 +3253,12 @@ fn settings_sound(app: &mut App, ui: &mut Ui) {
             play_on_picker(app, ui);
         });
         divider(ui);
+        setting_row(ui, tr!("settings-pinned-devices"), Some(tr!("settings-pinned-devices-desc")), |ui| {
+            pinned_device_picker(app, ui, Slot::A);
+            ui.add_space(8.0);
+            pinned_device_picker(app, ui, Slot::B);
+        });
+        divider(ui);
         let label = tr!("settings-local-network");
         setting_row(ui, label, Some(tr!("settings-local-network-desc")), |ui| {
             if toggle(ui, &mut app.local_network, label).changed() {
@@ -3482,6 +3488,11 @@ fn settings_lyrics(app: &mut App, ui: &mut Ui) {
             if let Some(Some(code)) = language_picker(ui, &current, tr!("settings-translate-into"), Some(&app.lyric_prefs.target), None, |lang| lang.lyrics) {
                 app.lyric_prefs.target = code.to_owned();
             }
+        });
+        divider(ui);
+        let label = tr!("settings-skip-translation");
+        setting_row(ui, label, Some(tr!("settings-skip-translation-desc")), |ui| {
+            translation_exceptions(ui, label, &mut app.lyric_prefs);
         });
         divider(ui);
         // Another theme's lyrics (Spicy's, Apple Music's, …) under this theme's pages.
@@ -3918,6 +3929,62 @@ fn settings_language(app: &mut App, ui: &mut Ui) {
                 app.language = pick.map(str::to_owned);
             }
         });
+    });
+}
+
+/// Keep the menu open for several picks. The interface language changes only on restart.
+fn translation_exceptions(ui: &mut Ui, label: &str, prefs: &mut super::lyric_prefs::Prefs) {
+    static LANGUAGES: std::sync::OnceLock<Vec<(&str, String)>> = std::sync::OnceLock::new();
+    let languages = LANGUAGES.get_or_init(|| {
+        let mut names: Vec<_> = super::lyric_prefs::source_languages().map(|(code, key)| {
+            // The song info picker distinguishes regions, but these choices cover all of them.
+            let name = crate::i18n::content_language_name(key);
+            (code, name.split(['(', '（']).next().unwrap_or(&name).trim().to_owned())
+        }).collect();
+        names.sort_by_cached_key(|(_, name)| name.to_lowercase());
+        names
+    });
+    let selected = &mut prefs.skip_translation;
+    let names = languages.iter().filter(|(code, _)| selected.contains(code)).map(|(_, name)| name.as_str()).collect::<Vec<_>>().join(", ");
+    let button = dropdown_button(ui, if names.is_empty() { crate::tr!("ui-none") } else { &names }, 210.0, label);
+    widgets::menu_popup(&button).close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside).show(|ui| {
+        widgets::menu_body(ui, 260.0);
+        let id = button.id.with("language-filter");
+        let mut query = ui.data_mut(|d| d.get_temp::<String>(id)).unwrap_or_default();
+        if button.clicked() {
+            query.clear();
+        }
+        let hint = crate::tr!("settings-search");
+        let search = ui.add(egui::TextEdit::singleline(&mut query)
+            .hint_text(hint)
+            .margin(egui::Margin::symmetric(10, 7))
+            .desired_width(ui.available_width())).accessible_name(hint);
+        if button.clicked() {
+            search.request_focus();
+        }
+        let filter = query.trim().to_lowercase();
+        dropdown_list(ui, 280.0, |ui| {
+            // Otherwise a short result list can flip the popup below the button as you type.
+            ui.set_min_height(280.0);
+            let mut found = false;
+            for (code, name) in languages {
+                if !filter.is_empty() && !name.to_lowercase().contains(&filter) && !code.starts_with(&filter) {
+                    continue;
+                }
+                found = true;
+                if option_row(ui, name, selected.contains(code)).clicked() {
+                    if !selected.remove(code) {
+                        selected.insert(code);
+                    }
+                    query.clear();
+                    search.request_focus();
+                }
+            }
+            if !found {
+                ui.label(crate::tr!("nav-no-results"));
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, query));
     });
 }
 
@@ -4914,19 +4981,29 @@ fn system_default() -> &'static str {
 /// they're not there. Speakers are found in the background, so this is read afresh.
 pub(super) fn destination_label(app: &App) -> String {
     use crate::destination::{self, Destination};
-    let missing = || if app.destination_name.is_empty() { tr!("settings-not-connected", name = "?") } else { tr!("settings-not-connected", name = app.destination_name.as_str()) };
     match &app.destination {
         Destination::Local(None) => system_default().to_owned(),
-        Destination::Local(Some(id)) => match app.output_devices.iter().find(|d| &d.id == id) {
-            Some(d) => d.name.clone(),
-            None if app.output_devices.is_empty() => app.destination_name.clone(),
-            None => missing(),
-        },
+        Destination::Local(Some(id)) => card_label(id, &app.destination_name, &app.output_devices).unwrap_or_else(|missing| missing),
         Destination::Remote { members, .. } => match destination::find_all(members) {
             Some(found) => found.iter().map(|r| r.name.as_str()).collect::<Vec<_>>().join(", "),
-            None => missing(),
+            None => not_connected(&app.destination_name),
         },
     }
+}
+
+/// A sound card by name: as `devices` lists it, or as `saved` while nothing could be
+/// listed. `Err` is the name saying it isn't connected, as Play on shows it.
+pub(super) fn card_label(id: &str, saved: &str, devices: &[crate::audio::OutputDevice]) -> Result<String, String> {
+    match devices.iter().find(|d| d.id == id) {
+        Some(d) => Ok(d.name.clone()),
+        None if devices.is_empty() => Ok(saved.to_owned()),
+        None => Err(not_connected(saved)),
+    }
+}
+
+/// `name`, saying it isn't connected.
+fn not_connected(name: &str) -> String {
+    tr!("settings-not-connected", name = if name.is_empty() { "?" } else { name })
 }
 
 fn play_on_picker(app: &mut App, ui: &mut Ui) {
@@ -5020,9 +5097,73 @@ pub(super) fn play_on_menu(app: &mut App, opened: bool, popup: egui::Popup, widt
         });
     });
     if let Some((to, name)) = pick {
-        app.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
-        app.destination = to;
-        app.destination_name = name;
+        app.set_destination(to, name);
+    }
+}
+
+/// The sound cards a pin's picker offers: all but the one the other pin has, as two pins
+/// on one card would switch nowhere.
+fn pin_choices<'a>(devices: &'a [crate::audio::OutputDevice], other: Option<&super::Pin>) -> impl Iterator<Item = &'a crate::audio::OutputDevice> {
+    let other = other.map(|(to, _)| to.clone());
+    devices.iter().filter(move |d| other.as_ref().is_none_or(|o| *o != crate::destination::Destination::Local(Some(d.id.clone()))))
+}
+
+/// Which of the two pins a picker edits.
+#[derive(Clone, Copy, PartialEq)]
+enum Slot {
+    A,
+    B,
+}
+
+/// The picker for a pinned device (Settings > Playback): the sound cards alone, and
+/// nothing pinned to unpin. The switch shortcut (Settings > Keyboard shortcuts) jumps
+/// between the two pins.
+fn pinned_device_picker(app: &mut App, ui: &mut Ui, slot: Slot) {
+    use crate::destination::Destination;
+    let (picked, other) = match slot {
+        Slot::A => (&app.pinned_a, &app.pinned_b),
+        Slot::B => (&app.pinned_b, &app.pinned_a),
+    };
+    let label = match slot {
+        Slot::A => tr!("settings-pin-a"),
+        Slot::B => tr!("settings-pin-b"),
+    };
+    let current = match picked {
+        None => tr!("settings-pin-none").to_owned(),
+        Some((Destination::Local(Some(id)), name)) => card_label(id, name, &app.pin_devices).unwrap_or_else(|missing| missing),
+        Some((_, name)) => name.clone(),
+    };
+    let btn = dropdown_button(ui, &current, 160.0, label);
+    if btn.clicked() {
+        // Listed around this pin, so on Linux the way ALSA plays it is the one offered.
+        let card = match picked {
+            Some((Destination::Local(id), _)) => id.as_deref(),
+            _ => None,
+        };
+        app.pin_devices = crate::audio::output_devices(card);
+    }
+    let mut pick: Option<Option<(Destination, String)>> = None;
+    widgets::menu_popup(&btn).show(|ui| {
+        widgets::menu_body(ui, 300.0);
+        dropdown_list(ui, 300.0, |ui| {
+            if option_row(ui, tr!("settings-pin-none"), picked.is_none()).clicked() {
+                pick = Some(None);
+                ui.close();
+            }
+            for d in pin_choices(&app.pin_devices, other.as_ref()) {
+                let checked = picked.as_ref().is_some_and(|(cur, _)| *cur == Destination::Local(Some(d.id.clone())));
+                if option_row(ui, &d.name, checked).clicked() {
+                    pick = Some(Some((Destination::Local(Some(d.id.clone())), d.name.clone())));
+                    ui.close();
+                }
+            }
+        });
+    });
+    if let Some(pick) = pick {
+        match slot {
+            Slot::A => app.pinned_a = pick,
+            Slot::B => app.pinned_b = pick,
+        }
     }
 }
 
@@ -6141,5 +6282,39 @@ mod song_grid_tests {
         // Podcast episode shelves and shelves with every track hidden don't show Play all.
         assert!(play_all_center(&ctx, &rows_ctx, &tracks, false).is_none());
         assert!(play_all_center(&ctx, &rows_ctx, &[track("b", true)], true).is_none());
+    }
+}
+
+#[cfg(test)]
+mod pinned_device_tests {
+    use super::{card_label, pin_choices};
+    use crate::audio::OutputDevice;
+    use crate::destination::Destination;
+
+    fn card(id: &str, name: &str) -> OutputDevice {
+        OutputDevice { id: id.to_owned(), name: name.to_owned() }
+    }
+
+    /// A pinned card that's unplugged says so, as Play on does, rather than its name alone:
+    /// the system's default plays in its place.
+    #[test]
+    fn a_card_not_listed_is_not_connected() {
+        let listed = [card("a", "Desk Speakers"), card("b", "USB Headset")];
+        assert_eq!(card_label("b", "Old name", &listed), Ok("USB Headset".to_owned()));
+        let missing = card_label("c", "Studio Monitors", &listed).unwrap_err();
+        assert!(missing.contains("Studio Monitors") && missing.contains("not connected"), "{missing}");
+        assert!(card_label("c", "", &listed).unwrap_err().contains('?'));
+        // Nothing listed (not looked yet, or the system wouldn't say): the saved name.
+        assert_eq!(card_label("c", "Studio Monitors", &[]), Ok("Studio Monitors".to_owned()));
+    }
+
+    #[test]
+    fn a_pin_picker_leaves_out_the_other_pins_card() {
+        let listed = [card("a", "Desk Speakers"), card("b", "USB Headset"), card("c", "HDMI")];
+        let ids = |other: Option<&super::super::Pin>| pin_choices(&listed, other).map(|d| d.id.as_str()).collect::<Vec<_>>();
+        assert_eq!(ids(None), ["a", "b", "c"]);
+        assert_eq!(ids(Some(&(Destination::Local(Some("b".into())), "USB Headset".into()))), ["a", "c"]);
+        // A pin on something that isn't a listed card hides nothing.
+        assert_eq!(ids(Some(&(Destination::Local(None), String::new()))), ["a", "b", "c"]);
     }
 }

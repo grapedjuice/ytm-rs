@@ -499,9 +499,15 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
     if rel.clicked() {
         app.np_tab = if app.np_tab == NpTab::Related { NpTab::Art } else { NpTab::Related };
     }
-    let up = chip(ui, crate::tr!("ui-up-next"), app.np_tab == NpTab::UpNext);
+    // With Settings › Appearance › Up next beside lyrics, Lyrics and Up next switch on and off
+    // one at a time (like the player bar's buttons) and both can be on.
+    let up = chip(ui, crate::tr!("ui-up-next"), if app.np_queue_beside { app.queue_shown() } else { app.np_tab == NpTab::UpNext });
     if up.clicked() {
-        app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
+        if app.np_queue_beside {
+            app.toggle_queue();
+        } else {
+            app.np_tab = if app.np_tab == NpTab::UpNext { NpTab::Art } else { NpTab::UpNext };
+        }
     }
     // A song without lyrics: the chip is off and does nothing, but the choice stays
     // Lyrics so the next song that has them shows them.
@@ -513,7 +519,11 @@ fn header_extras(app: &mut App, ui: &mut Ui, full_w: f32, t: f32, alpha: f32, co
         chip(ui, crate::tr!("settings-lyrics"), app.np_tab == NpTab::Lyrics && !no_lyrics).on_disabled_hover_text(if video_mode { crate::tr!("player-video-lyrics") } else { crate::tr!("player-no-lyrics") })
     });
     if lyr.inner.clicked() {
-        app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+        if app.np_queue_beside {
+            app.toggle_lyrics();
+        } else {
+            app.np_tab = if app.np_tab == NpTab::Lyrics { NpTab::Art } else { NpTab::Lyrics };
+        }
     }
     focused |= up.has_focus() || rel.has_focus() || lyr.inner.has_focus() || com.is_some_and(|c| c.has_focus());
     // Leftmost, and quieter than the tabs: what the audio playing is. A click opens Song info.
@@ -730,6 +740,14 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         None => col_art,
     };
     let slide = 72.0;
+    // Up next beside the lyrics: eased in and out, so the cover shrinks and grows with it.
+    let beside = (look.now_playing.queue_with_lyrics || (app.np_queue_beside && app.np_both)) && panel_tab == NpTab::Lyrics && !no_lyrics && !stacked_portrait;
+    let beside_k = ui.ctx().animate_bool_with_time(egui::Id::unique("np-beside"), beside, 0.4 * theme::speed());
+    if beside_k > 0.0 && beside_k < 1.0 {
+        ui.ctx().request_repaint();
+    }
+    // The queue column's width: what it was at the cover's usual size (2/5 of the panel).
+    let mut queue_w: Option<f32> = None;
     let corner_h = (content.height() * 0.24).clamp(96.0, 190.0);
     // Where the card goes: the cover's column when there is one, else the corner of everything.
     let mut card_at = content;
@@ -789,6 +807,10 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
             None if layout == Layout::CoverHero => 0.5,
             None => 0.42,
         };
+        // The queue's column keeps the width it has at the cover's usual size; the cover gives
+        // up 12% of the view to the lyrics.
+        queue_w = Some(0.4 * (content.width() * (1.0 - frac) - 28.0 - 20.0));
+        let frac = (frac - 0.12 * beside_k).max(0.25);
         // Tabs in a strip sit over the panel, so it starts below them.
         let col_w = content.width() * frac;
         let col_panel = if cover_side == Side::Right {
@@ -853,6 +875,20 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         rui.set_clip_rect(clip);
         rui.multiply_opacity(panel_vis * vis);
         match tab {
+            NpTab::Lyrics if beside && r.width() >= 440.0 => {
+                // Lyrics on the left, Up next in a column on the right.
+                let gap = 20.0;
+                let qw = queue_w.unwrap_or((r.width() - gap) * 0.4).min((r.width() - gap) * 0.5);
+                let split = r.right() - gap - qw;
+                let lr = Rect::from_min_max(r.min, pos2(split, r.bottom()));
+                let qr = Rect::from_min_max(pos2(split + gap, r.top()), r.max);
+                let mut lui = rui.new_child(egui::UiBuilder::new().max_rect(lr));
+                lui.set_clip_rect(lr.intersect(rui.clip_rect()));
+                lyrics_panel(app, &mut lui, lr, now, centered);
+                let mut qui = rui.new_child(egui::UiBuilder::new().max_rect(qr));
+                qui.set_clip_rect(qr.intersect(rui.clip_rect()));
+                super::shell::queue_list(app, &mut qui, "np-beside");
+            }
             NpTab::Lyrics => lyrics_panel(app, &mut rui, r, now, centered),
             NpTab::Related => super::related::panel(app, &mut rui, now),
             NpTab::Comments => super::comments::panel(app, &mut rui),

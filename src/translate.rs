@@ -353,8 +353,10 @@ mod tests {
         let lines = vec!["la".to_owned()];
         let file = c.dir.join("song.json");
         c.store(&file, &extras(&lines), SystemTime::now());
-        // A leftover of a write that never finished goes at the next sweep.
-        std::fs::write(c.dir.join("old.json.123.4.tmp"), b"half").unwrap();
+        // A leftover of a write that never finished goes at the next sweep, once it's old.
+        let spare = c.dir.join("old.json.123.4.tmp");
+        std::fs::write(&spare, b"half").unwrap();
+        used_at(&spare, 10 * 60);
         sweep(&c.dir, SystemTime::now(), CAP);
         let names: Vec<String> = std::fs::read_dir(&c.dir).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
         assert_eq!(names, ["song.json"]);

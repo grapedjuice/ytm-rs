@@ -589,7 +589,7 @@ pub struct Mini {
     pill_lyric_view: super::karaoke::View,
     /// The frame key that pill view was laid out for.
     pill_lyric_key: u64,
-    /// The line being sung's block height, for the pill's one-line window.
+    /// How much of the line being sung the pill shows: all of it when it fits, else a row.
     pill_lyric_h: f32,
     /// The pill has the line being sung to show right now.
     pill_lyric_live: bool,
@@ -2110,7 +2110,7 @@ fn pill_lyrics(app: &mut App, ui: &mut Ui, area: Rect, clip: Rect, now: f64) {
         app.mini.pill_lyric_live = false;
         return;
     }
-    // The pill has room for one row: with romanization on, it is sung in place of the
+    // The pill has no room for an extra row: with romanization on, it is sung in place of the
     // line (#769).
     let (roman, _) = super::nowplaying::decorations(app.show_roman, false, &app.lyric_prefs.target, app.lyrics_extras.as_ref(), id, lyrics);
     let key = {

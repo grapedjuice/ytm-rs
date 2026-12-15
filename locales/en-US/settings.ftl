@@ -137,7 +137,6 @@ settings-pinned-devices-desc = Pins two sound cards; the keyboard shortcut switc
 settings-pin-a = Pin A
 settings-pin-b = Pin B
 settings-pin-none = Nothing pinned
-settings-pinned-switched = Playing on { $name }
 settings-this-computer = This computer
 settings-on-your-network = On your network
 settings-playing-on = Playing on { $name }

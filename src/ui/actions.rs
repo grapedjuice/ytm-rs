@@ -856,16 +856,36 @@ impl App {
         }
     }
 
+    /// Plays on `to` from now on, `name` saying which it is while it isn't found.
+    pub(super) fn set_destination(&mut self, to: crate::destination::Destination, name: String) {
+        self.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
+        self.destination = to;
+        self.destination_name = name;
+    }
+
     /// The keyboard shortcut for it (Settings > Keyboard shortcuts): jump between the two
-    /// pinned devices. The pin the app isn't playing through wins.
+    /// pinned devices. The pin the app isn't playing through wins. A pinned card that isn't
+    /// connected is still picked, as in Play on, and the system's default plays until it's
+    /// back: the toast says so rather than that it's playing there.
     pub(super) fn toggle_pinned_device(&mut self) {
+        use crate::destination::Destination;
         let Some((to, name)) = next_pin(&self.destination, self.pinned_a.clone(), self.pinned_b.clone()) else {
             return;
         };
-        self.audio.send(crate::audio::AudioCmd::SetDestination(to.clone()));
-        self.destination = to;
-        self.destination_name = name.clone();
-        self.toast(crate::tr!("settings-pinned-switched", name = name.as_str()));
+        let said = match &to {
+            Destination::Local(Some(id)) => {
+                // Listed as Play on lists them, around the device playing, so its label
+                // finds this one too.
+                self.output_devices = crate::audio::output_devices(Some(id));
+                super::pages::card_label(id, &name, &self.output_devices)
+            }
+            _ => Ok(name.clone()),
+        };
+        self.set_destination(to, name);
+        self.toast(match said {
+            Ok(name) => crate::tr!("settings-playing-on", name = name.as_str()),
+            Err(missing) => missing,
+        });
     }
 
     /// Now playing on its lyrics, or, on them already, on its art (L and the lyrics button).
@@ -964,9 +984,12 @@ pub(super) fn picked_track(a: &Action) -> Option<Track> {
 }
 
 /// The pinned device a switch goes to: the one the app isn't playing through. With one
-/// pin or none there is nowhere to go.
-fn next_pin(current: &crate::destination::Destination, a: Option<(crate::destination::Destination, String)>, b: Option<(crate::destination::Destination, String)>) -> Option<(crate::destination::Destination, String)> {
+/// pin or none, or the same device pinned twice, there is nowhere to go.
+fn next_pin(current: &crate::destination::Destination, a: Option<super::Pin>, b: Option<super::Pin>) -> Option<super::Pin> {
     let (Some(a), Some(b)) = (a, b) else { return None };
+    if a.0 == b.0 {
+        return None;
+    }
     if *current == a.0 { Some(b) } else { Some(a) }
 }
 
@@ -1224,7 +1247,10 @@ mod pinned_device_tests {
         assert_eq!(next_pin(&Destination::Local(Some("b".into())), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
         assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some(b.clone())).map(|(d, _)| d), Some(Destination::Local(Some("a".into()))));
         // One pin or none: nowhere to go.
-        assert_eq!(next_pin(&Destination::Local(None), Some(a), None), None);
+        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), None), None);
         assert_eq!(next_pin(&Destination::Local(None), None, None), None);
+        // The same card pinned twice, as saved by hand: nowhere to go either.
+        assert_eq!(next_pin(&Destination::Local(Some("a".into())), Some(a.clone()), Some(a.clone())), None);
+        assert_eq!(next_pin(&Destination::Local(None), Some(a.clone()), Some((a.0.clone(), "other name".into()))), None);
     }
 }

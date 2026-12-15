@@ -769,8 +769,9 @@ impl App {
         let (space, back, fwd, next, prev, lyr, queue, like, full, esc, vol_up, vol_down, mini, refresh, quit, undo) = i;
         // ← and → seek, unless something on screen has them: a focused widget moves the
         // focus with them (or its cursor, in a text box), and a menu, a dialog or the
-        // palette is in front of the player.
-        let covered = self.palette.is_open() || modal_open;
+        // palette is in front of the player. The backup-stream prompt counts from the frame
+        // it opens, before egui has its modal layer.
+        let covered = player_covered(self.palette.is_open(), modal_open, backup_prompt_open);
         if !typing && !covered {
             let seeks: Vec<(bool, bool)> = ctx.input(|i| {
                 i.events
@@ -1096,6 +1097,12 @@ pub(super) struct BareKeys {
     pub tenth: Option<u8>,
 }
 
+/// Whether something is in front of the player: the palette, a menu or dialog, or the
+/// backup-stream prompt (counted from its first frame, before egui has its modal layer).
+pub(super) fn player_covered(palette_open: bool, modal_open: bool, backup_prompt_open: bool) -> bool {
+    palette_open || modal_open || backup_prompt_open
+}
+
 /// The bare N and digit presses in `events`: none with Ctrl, Alt, Shift or Cmd (Shift+N is
 /// the next song, Ctrl+0 the zoom), none repeating from a key held down. None while
 /// `typing` (a text box, or any widget with the keyboard focus, as for Space, L and Q) or
@@ -1228,6 +1235,18 @@ mod bare_key_tests {
         assert_eq!(bare_keys(&events, true, false), BareKeys::default());
         assert_eq!(bare_keys(&events, false, true), BareKeys::default());
         assert_eq!(bare_keys(&events, true, true), BareKeys::default());
+    }
+
+    /// The backup-stream prompt covers the player on its own, before egui has a modal layer.
+    #[test]
+    fn backup_prompt_covers_the_player() {
+        let events = [bare(Key::N), bare(Key::Num0), bare(Key::Num9)];
+        assert!(!player_covered(false, false, false));
+        assert_ne!(bare_keys(&events, false, player_covered(false, false, false)), BareKeys::default());
+        assert!(player_covered(false, false, true));
+        assert_eq!(bare_keys(&events, false, player_covered(false, false, true)), BareKeys::default());
+        assert!(player_covered(true, false, false));
+        assert!(player_covered(false, true, false));
     }
 
     /// The guards as `shortcuts` takes them from egui: a focused text box is typing, and

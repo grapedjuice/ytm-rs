@@ -2815,6 +2815,11 @@ impl Backend {
                 let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: Some(song) });
                 (self.wake)();
             }
+        } else if song_of.is_some() && !was_carried {
+            // Looked up and not found (or it wouldn't open): the music video plays, and the
+            // UI, which waited to know, may ask SponsorBlock about it now.
+            let _ = self.tx.send(Resp::PlayingAs { generation, listed: listed.to_owned(), song: None });
+            (self.wake)();
         }
         let video_id = video_id.as_str();
         *self.current.lock().unwrap() = Some((video_id.to_owned(), shared.clone()));

@@ -57,6 +57,15 @@ pub(super) fn shows_video_switch(songs_only: bool, choice: Option<bool>, has_vid
     has_video || choice.is_some() || playing_as || (!songs_only && song_video_found)
 }
 
+/// The id to ask SponsorBlock about and skip in: what plays (a song version's segments
+/// are its own), only while that's a video. Album audio has nothing to skip, and a
+/// segment marked on its id cuts into the song (#1016): a music video played as its song
+/// version is album audio too. While a music video's song version is still being looked
+/// up (`song_lookup`), what plays isn't known yet: nothing until it is.
+fn segments_for(sponsorblock: bool, song_lookup: bool, playing: Option<&Track>) -> Option<&str> {
+    playing.filter(|t| sponsorblock && !song_lookup && t.has_video()).map(|t| t.id.as_str())
+}
+
 fn needs_extras(lyrics: &Lyrics, target: &str, romanize: bool, translate: bool) -> bool {
     lyrics.lines.iter().any(|x| {
         !x.instrumental
@@ -758,6 +767,7 @@ impl App {
         // A kept row uses the current preference even when its play starts partway in.
         let song_of = if carried.is_none() && (at.is_zero() || swap || kept) { self.song_of_current(&track) } else { None };
         self.playing_as = carried.clone().map(|song| PlayingAs { generation: self.generation, listed: track.id.clone(), song });
+        self.song_lookup = song_of.is_some().then_some(self.generation);
         self.backend.request(Req::Play { video_id: track.id.clone(), generation: self.generation, at: from, report, song_of, song: carried.map(Box::new) });
         self.show_in_media(&shown);
         if let Some(m) = &mut self.media {
@@ -1190,13 +1200,17 @@ impl App {
         self.backend.set_hide_explicit(self.hide_explicit, self.restricted_mode);
     }
 
-    /// Ask SponsorBlock about the playing song, when that's switched on.
+    /// This play's music video is still being looked up as a song.
+    fn song_lookup(&self) -> bool {
+        self.song_lookup == Some(self.generation)
+    }
+
+    /// Ask SponsorBlock about the playing video, when that's switched on.
     pub(super) fn request_segments(&mut self) {
         if !self.sponsorblock || self.segments.is_some() {
             return;
         }
-        // What plays: a song version's segments are its own.
-        let Some(video_id) = self.playing_id().map(str::to_owned) else { return };
+        let Some(video_id) = segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()).map(str::to_owned) else { return };
         self.backend.request(Req::Segments { video_id });
     }
 
@@ -1207,7 +1221,7 @@ impl App {
             return;
         }
         let Some((id, segs)) = &self.segments else { return };
-        if self.playing_id() != Some(id.as_str()) {
+        if segments_for(self.sponsorblock, self.song_lookup(), self.playing_track()) != Some(id.as_str()) {
             return;
         }
         // A seek takes a moment to show in the position: don't send it twice, but look again
@@ -1374,7 +1388,51 @@ fn shifted(at: Duration, ms: i64) -> Duration {
 
 #[cfg(test)]
 mod tests {
-    use super::{as_song_version, has_song_version, has_stand_in, shows_video_switch, video_on};
+    use super::{as_song_version, has_song_version, has_stand_in, segments_for, shows_video_switch, video_on};
+    use crate::model::Track;
+
+    fn track(id: &str, music_video: bool, video: bool) -> Track {
+        Track { id: id.to_owned(), music_video, video, ..Track::default() }
+    }
+
+    #[test]
+    fn sponsorblock_skips_only_in_a_video() {
+        // An album song: its audio, nothing to skip (#1016's "RPG", a song from "Tree").
+        let album_song = track("album-song", false, false);
+        assert_eq!(segments_for(true, false, Some(&album_song)), None);
+        // A song listed for a liked video plays the song's audio too.
+        let liked = Track { stands_for: Some("liked-video".into()), ..album_song.clone() };
+        assert_eq!(segments_for(true, false, Some(&liked)), None);
+        // A music video with "Play songs, not music videos": its song version plays, which
+        // is album audio.
+        let video = track("music-video", true, true);
+        let song_version = track("song-version", false, false);
+        assert_eq!(segments_for(true, false, Some(&song_version)), None);
+        // The music video itself, as a video.
+        assert_eq!(segments_for(true, false, Some(&video)), Some("music-video"));
+        // Saved before `video` was, a music video only says `music_video`.
+        assert_eq!(segments_for(true, false, Some(&track("old-music-video", true, false))), Some("old-music-video"));
+        // A song switched to Video: its music video plays in its place.
+        let switched = track("song-music-video", true, true);
+        assert_eq!(segments_for(true, false, Some(&switched)), Some("song-music-video"));
+        // Any other video (a live performance, a channel's own upload).
+        assert_eq!(segments_for(true, false, Some(&track("live", false, true))), Some("live"));
+        // Switched off, or nothing playing: none.
+        assert_eq!(segments_for(false, false, Some(&video)), None);
+        assert_eq!(segments_for(true, false, None), None);
+    }
+
+    #[test]
+    fn sponsorblock_waits_for_the_song_lookup() {
+        // "Play songs, not music videos": while the music video's song version is looked
+        // up, it isn't known what plays, so SponsorBlock isn't asked yet (#1016).
+        let video = track("music-video", true, true);
+        assert_eq!(segments_for(true, true, Some(&video)), None);
+        // No song version found: the video plays, and is asked about.
+        assert_eq!(segments_for(true, false, Some(&video)), Some("music-video"));
+        // Found: album audio plays, with nothing to ask about.
+        assert_eq!(segments_for(true, false, Some(&track("song-version", false, false))), None);
+    }
 
     /// Frame by frame, which checks ask for extras: `None` is no check at all, `Some(sent)`
     /// a check that sent a request or found nothing missing.

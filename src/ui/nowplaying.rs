@@ -740,8 +740,21 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         None => col_art,
     };
     let slide = 72.0;
-    // Up next beside the lyrics: eased in and out, so the cover shrinks and grows with it.
-    let beside = (look.now_playing.queue_with_lyrics || (app.np_queue_beside && app.np_both)) && panel_tab == NpTab::Lyrics && !no_lyrics && !stacked_portrait;
+    // The usual cover-and-panel layout is the only one with room for a second column.
+    let panel_frac = match look.now_playing.panel_frac {
+        Some([win, full]) => if app.fullscreen { full } else { win },
+        None if layout == Layout::CoverHero => 0.5,
+        None => 0.42,
+    };
+    // Check the final panel width before animating the cover. Otherwise a narrow window
+    // could shrink the cover even though the queue column cannot be drawn.
+    let beside_fits = !lyrics_only
+        && !stacked_portrait
+        && content.width() * (1.0 - (panel_frac - 0.12).max(0.25)) - 28.0 >= 440.0;
+    let beside = (look.now_playing.queue_with_lyrics || (app.np_queue_beside && app.np_both))
+        && panel_tab == NpTab::Lyrics
+        && !no_lyrics
+        && beside_fits;
     let beside_k = ui.ctx().animate_bool_with_time(egui::Id::unique("np-beside"), beside, 0.4 * theme::speed());
     if beside_k > 0.0 && beside_k < 1.0 {
         ui.ctx().request_repaint();
@@ -802,11 +815,7 @@ fn np_content(app: &mut App, ui: &mut Ui, content: Rect, track: &crate::model::T
         Rect::from_min_max(pos2(content.left(), (col_panel.bottom() + 12.0).min(content.bottom())), content.max)
     } else {
         // Cover column, on the preset's side; it glides to the center as the panel leaves.
-        let frac = match look.now_playing.panel_frac {
-            Some([win, full]) => if app.fullscreen { full } else { win },
-            None if layout == Layout::CoverHero => 0.5,
-            None => 0.42,
-        };
+        let frac = panel_frac;
         // The queue's column keeps the width it has at the cover's usual size; the cover gives
         // up 12% of the view to the lyrics.
         queue_w = Some(0.4 * (content.width() * (1.0 - frac) - 28.0 - 20.0));

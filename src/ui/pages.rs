@@ -3410,9 +3410,12 @@ fn settings_downloads(app: &mut App, ui: &mut Ui) {
         let label = |f: FileFormat| match f {
             FileFormat::Aac => tr!("settings-file-format-aac"),
             FileFormat::Opus => tr!("settings-file-format-opus"),
+            FileFormat::Mp3 => tr!("settings-file-format-mp3"),
         };
         let now = crate::downloads::format();
-        setting_row(ui, tr!("settings-file-format"), Some(tr!("settings-file-format-desc")), |ui| {
+        // MP3 isn't YouTube's own: what that costs is said once it's picked.
+        let desc = if now == FileFormat::Mp3 { tr!("settings-file-format-mp3-desc") } else { tr!("settings-file-format-desc") };
+        setting_row(ui, tr!("settings-file-format"), Some(desc), |ui| {
             let btn = dropdown_button(ui, label(now), 160.0, tr!("settings-file-format"));
             widgets::menu_popup(&btn).show(|ui| {
                 widgets::menu_body(ui, 160.0);

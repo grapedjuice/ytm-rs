@@ -3488,6 +3488,39 @@ mod shelf_touch_tests {
         }
         assert_eq!(p.arrows, (false, true));
     }
+
+    #[test]
+    fn vertical_macos_trackpad_scroll_over_a_shelf_leaves_the_shelf_still() {
+        let mut p = Page::new(false);
+        let mut glide = super::super::wheel::Glide::macos();
+        let over = p.on(0, 300.0);
+        p.frame(vec![Event::PointerMoved(over)]);
+        let wheel = |x, y, phase, source| Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(x, y),
+            phase,
+            modifiers: Modifiers::NONE,
+            source,
+        };
+        let seq = [
+            wheel(-1.5, -18.0, TouchPhase::Start, egui::MouseWheelSource::Trackpad),
+            wheel(-3.0, -28.0, TouchPhase::Move, egui::MouseWheelSource::Trackpad),
+            wheel(-3.0, -28.0, TouchPhase::Move, egui::MouseWheelSource::Trackpad),
+            wheel(0.0, 0.0, TouchPhase::End, egui::MouseWheelSource::Trackpad),
+            wheel(-6.0, -5.0, TouchPhase::Start, egui::MouseWheelSource::Momentum),
+            wheel(-4.0, -3.0, TouchPhase::Move, egui::MouseWheelSource::Momentum),
+            wheel(0.0, 0.0, TouchPhase::End, egui::MouseWheelSource::Momentum),
+        ];
+        for ev in seq {
+            let mut events = vec![ev];
+            glide.filter(&mut events, p.time, 1.0 / 60.0, 600.0);
+            p.frame(events);
+        }
+        p.idle(2);
+        let seen = p.seen();
+        assert!(seen.page > 40.0, "the page didn't scroll vertically: {seen:?}");
+        assert_eq!(seen.shelf, [0.0, 0.0], "the shelf captured horizontal scroll: {seen:?}");
+    }
 }
 
 #[cfg(test)]

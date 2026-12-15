@@ -59,11 +59,61 @@ pub fn smooth_hgradient(painter: &egui::Painter, rect: Rect, left: Color32, righ
 }
 
 /// `color` over `rect`, held down to the last `fade` points and fading out along a smoothstep
-/// over those, as the frosted top row's own fade does.
-fn fade_out_down(painter: &egui::Painter, rect: Rect, fade: f32, color: Color32) {
+/// over those — and over `feather` points at its left and right ends — matching the frosted top
+/// row's own fade.
+fn fade_out_down(painter: &egui::Painter, rect: Rect, fade: f32, feather: f32, color: Color32) {
+    const ROWS: usize = 12;
+    const ENDS: usize = 8;
+    let smooth = |t: f32| t * t * (3.0 - 2.0 * t);
+
+    let mut xs = Vec::with_capacity(if feather > 0.0 { 2 * ENDS + 2 } else { 2 });
+    if feather > 0.0 {
+        let half = rect.width() * 0.5;
+        let f = feather.min(half);
+        for i in 0..=ENDS {
+            let t = i as f32 / ENDS as f32;
+            xs.push((rect.left() + f * t, smooth(t)));
+        }
+        let right_start = rect.right() - f;
+        for i in 0..=ENDS {
+            let t = i as f32 / ENDS as f32;
+            if i == 0 && (right_start - (rect.left() + f)).abs() < 0.01 {
+                continue;
+            }
+            xs.push((right_start + f * t, 1.0 - smooth(t)));
+        }
+    } else {
+        xs.push((rect.left(), 1.0));
+        xs.push((rect.right(), 1.0));
+    }
+
     let from = (rect.bottom() - fade).max(rect.top());
-    painter.rect_filled(rect.with_max_y(from), 0.0, color);
-    smooth_vgradient(painter, rect.with_min_y(from), color, Color32::TRANSPARENT);
+    let mut ys = Vec::with_capacity(ROWS + 2);
+    if from > rect.top() {
+        ys.push((rect.top(), 1.0));
+    }
+    for i in 0..=ROWS {
+        let t = i as f32 / ROWS as f32;
+        ys.push((lerp(from..=rect.bottom(), t), 1.0 - smooth(t)));
+    }
+
+    let cols = xs.len() as u32;
+    let mut mesh = egui::Mesh::default();
+    for (iy, &(y, vy)) in ys.iter().enumerate() {
+        for &(x, vx) in &xs {
+            let c = Color32::TRANSPARENT.lerp_to_gamma(color, vx * vy);
+            mesh.colored_vertex(pos2(x, y), c);
+        }
+        if iy > 0 {
+            let row = iy as u32 * cols;
+            let prev = row - cols;
+            for ix in 0..(cols - 1) {
+                mesh.add_triangle(prev + ix, prev + ix + 1, row + ix);
+                mesh.add_triangle(prev + ix + 1, row + ix + 1, row + ix);
+            }
+        }
+    }
+    painter.add(egui::Shape::mesh(mesh));
 }
 
 /// A darkening over a picture drawn by `widgets::paint_remote`: black at alpha `top` down to
@@ -1172,11 +1222,11 @@ pub fn top_bar(app: &mut App, ui: &mut Ui) -> Rect {
             // only the one fade to see.
             let s = MIN_BAND_SHADE * scrolled - a * on;
             if s > 0.0 {
-                fade_out_down(ui.painter(), frosted, fade, shade(s));
+                fade_out_down(ui.painter(), frosted, fade, 28.0, shade(s));
             }
             if a > 0.0 {
                 let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));
-                fade_out_down(ui.painter(), frosted, fade, top);
+                fade_out_down(ui.painter(), frosted, fade, 28.0, top);
             }
         } else if a > 0.0 {
             let top = crate::preset::colour(&tb.band_color).filter(|_| flat.is_none()).map_or(shade(a * on), |c| theme::with_alpha(c, a * on));

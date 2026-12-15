@@ -1954,12 +1954,13 @@ const HEAT_H: f32 = 36.0;
 /// How long Alt is held on its own before the graph shows: not for a quick Alt+Tab.
 const ALT_WAIT: f64 = 0.25;
 
-/// Whether Alt has been held on its own a moment, in the focused window. A key or a click
-/// with it makes it a shortcut (Alt+Left goes back): nothing shows until it's let go.
+/// Whether Alt has been held on its own a moment, in the focused window. A key with it
+/// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
+/// doesn't, so the graph it shows can be clicked to seek.
 fn alt_alone(ui: &Ui) -> bool {
     let (down, other, now) = ui.input(|i| {
         let m = i.modifiers;
-        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || !i.keys_down.is_empty() || i.pointer.any_down(), i.time)
+        (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || !i.keys_down.is_empty(), i.time)
     });
     let id = egui::Id::unique("alt-alone-since");
     // When it went down, or never (infinity) once it was used with something else.
@@ -2133,9 +2134,8 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     // page: aimed at, a thin line is easy to miss on that side. Its own target, as the knob's.
     // Neither is kept on screen: egui would move the area up to fit its first guess at a size,
     // and it would go on covering the page that far above (see `widgets::pointer_on`).
-    // YouTube's "Most replayed" graph, risen over a line along the top edge when that's pointed
-    // at or Alt is held. Shown, it's part of the strip above the line: pointed at, it stays
-    // up, and a click on it seeks there.
+    // YouTube's "Most replayed" graph, risen over a line along the top edge while Alt is held.
+    // Shown, it's part of the strip above the line, so a click on it seeks there.
     let heat = (!above && !at_bottom && total > 0.0).then(|| app.heatmap(total).cloned()).flatten();
     let heat_id = ui.scope_id().with("heat-shown");
     let heat_was = if heat.is_some() { ui.ctx().data(|d| d.get_temp::<f32>(heat_id)).unwrap_or(0.0) } else { 0.0 };
@@ -2175,7 +2175,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     }
     let h = theme::anim_bool(ui.ctx(), "progress-h", pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged), 0.15);
     let heat_shown = match &heat {
-        Some(_) => theme::anim_bool(ui.ctx(), "heat-shown", pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged) || alt_alone(ui), 0.2),
+        Some(_) => theme::anim_bool(ui.ctx(), "heat-shown", alt_alone(ui), 0.2),
         None => 0.0,
     };
     ui.ctx().data_mut(|d| d.insert_temp(heat_id, heat_shown));

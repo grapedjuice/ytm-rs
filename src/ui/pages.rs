@@ -3806,6 +3806,8 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         });
     });
 
+    // The installed ones first: they're the ones that were asked for.
+    installed_themes(app, ui);
     let current = crate::preset::get(&app.theme_id).name.clone();
     // Not a card of rows, so it's narrowed here: to the themes that match.
     let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
@@ -3821,6 +3823,7 @@ fn settings_themes(app: &mut App, ui: &mut Ui) {
         }
         themes(app, ui, &shown);
     }
+    community_themes(app, ui);
     if was_theme != app.theme_id {
         // The blur is baked into the art when it arrives: the same song needs it again.
         app.art_key = None;
@@ -5882,31 +5885,172 @@ pub(super) fn keycap(ui: &Ui, right: egui::Pos2, key: &str) -> f32 {
 
 /// Theme preset gallery: one card per preset with its cover, name and creators.
 fn themes(app: &mut App, ui: &mut Ui, shown: &[&crate::preset::Preset]) {
-    let avail = ui.available_width();
-    let gap = 16.0;
-    let cols = ((avail + gap) / (200.0 + gap)).floor().max(1.0);
-    let w = ((avail + gap) / cols - gap).floor();
     let mut picked = None;
-    ui.scope(|ui| {
-        ui.spacing_mut().item_spacing = vec2(gap, gap + 4.0);
-        ui.horizontal_wrapped(|ui| {
-            for p in shown {
-                let selected = app.theme_id == p.id;
-                if theme_card(ui, p, w, selected, app.accent_color()).clicked() {
-                    picked = Some(p.id.clone());
-                }
+    theme_grid(ui, |ui, w| {
+        for p in shown {
+            let selected = app.theme_id == p.id;
+            if theme_card(ui, p, w, selected, app.accent_color()).clicked() {
+                picked = Some(p.id.clone());
             }
-        });
+        }
     });
     if let Some(id) = picked {
         app.theme_id = id;
     }
 }
 
+/// A grid of theme cards: `cards` adds them, each as wide as it's told.
+fn theme_grid(ui: &mut Ui, cards: impl FnOnce(&mut Ui, f32)) {
+    let avail = ui.available_width();
+    let gap = 16.0;
+    let cols = ((avail + gap) / (200.0 + gap)).floor().max(1.0);
+    let w = ((avail + gap) / cols - gap).floor();
+    ui.scope(|ui| {
+        ui.spacing_mut().item_spacing = vec2(gap, gap + 4.0);
+        ui.horizontal_wrapped(|ui| cards(ui, w));
+    });
+}
+
+/// Settings › Themes: the themes installed on top of the app's own. A right-click on one
+/// has Remove.
+fn installed_themes(app: &mut App, ui: &mut Ui) {
+    let shown: Vec<&crate::preset::Preset> = FILTER.with_borrow_mut(|f| {
+        f.section = tr!("themes-installed").to_owned();
+        crate::preset::installed().into_iter().filter(|p| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {} {}", p.name, p.creators.join(" "), p.blurb))).collect()
+    });
+    if shown.is_empty() {
+        return;
+    }
+    FILTER.with_borrow_mut(|f| f.total += shown.len());
+    section_label(ui, tr!("themes-installed"), settings_value(None).as_deref());
+    ui.add_space(12.0);
+    let (mut picked, mut removed) = (None, None);
+    theme_grid(ui, |ui, w| {
+        for p in &shown {
+            let image = app.theme_image(&p.id);
+            let by = if p.creators.is_empty() { String::new() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
+            let tip = if p.source.is_empty() { String::new() } else { tr!("extra-theme-source", source = p.source.as_str()) };
+            let card = ThemeCard { name: &p.name, by: &by, tip: &tip, art: ThemeArt::Remote(image.as_deref()) };
+            let resp = theme_card_of(ui, card, w, app.theme_id == p.id, app.accent_color());
+            if resp.clicked() {
+                picked = Some(p.id.clone());
+            }
+            widgets::right_click_menu(&resp).show(|ui| {
+                widgets::menu_body(ui, 170.0);
+                if widgets::menu_action(ui, Some(icon::TRASH_2), tr!("themes-remove")) {
+                    removed = Some(p.id.clone());
+                }
+            });
+        }
+    });
+    if let Some(id) = picked {
+        app.theme_id = id;
+    }
+    if let Some(id) = removed {
+        app.remove_theme(&id);
+    }
+}
+
+/// Settings › Themes: the most downloaded themes where they're shared, installed and
+/// changed to with a click, then the way to the rest and to a theme in a file. Without
+/// the list (not there yet, or not to be had) it's only those two. While the site has no
+/// address, it's only the theme in a file, under the themes.
+fn community_themes(app: &mut App, ui: &mut Ui) {
+    let Some(gallery) = crate::themes_site::gallery_url() else {
+        let import = FILTER.with_borrow_mut(|f| {
+            f.section = tr!("settings-themes").to_owned();
+            let import = f.words.is_empty() || words_match(&f.words, &f.section, tr!("themes-import"));
+            f.total += usize::from(import);
+            import
+        });
+        if import {
+            ui.add_space(20.0);
+            if pill(ui, tr!("themes-import"), Some(icon::FOLDER_OPEN), false).clicked() {
+                app.pick_theme_file(ui.ctx());
+            }
+        }
+        return;
+    };
+    let title = tr!("themes-top");
+    // A search shows what's here already: it's the page itself that asks for the list.
+    let cards = if filtering() { app.top_themes_known() } else { app.top_themes(ui.ctx()) };
+    let (cards, browse, import) = FILTER.with_borrow_mut(|f| {
+        f.section = title.to_owned();
+        let cards: Vec<_> = cards.into_iter().filter(|c| f.words.is_empty() || theme_match(&f.words, &f.section, &format!("{} {}", c.name, c.owner))).collect();
+        let button = |label: &str| f.words.is_empty() || words_match(&f.words, &f.section, label);
+        (cards, button(tr!("themes-browse")), button(tr!("themes-import")))
+    });
+    if cards.is_empty() && !browse && !import {
+        return;
+    }
+    FILTER.with_borrow_mut(|f| f.total += cards.len() + usize::from(browse) + usize::from(import));
+    section_label(ui, title, settings_value(None).as_deref());
+    ui.add_space(12.0);
+    if !cards.is_empty() {
+        let (mut picked, mut wanted) = (None, None);
+        theme_grid(ui, |ui, w| {
+            for c in &cards {
+                let image = c.image.as_deref().and_then(crate::themes_site::image_url);
+                let downloads = tr!("themes-downloads", count = c.downloads);
+                let by = if c.owner.is_empty() { downloads } else { tr!("themes-by-and-downloads", name = c.owner.as_str(), downloads = downloads) };
+                let card = ThemeCard { name: &c.name, by: &by, tip: "", art: ThemeArt::Remote(image.as_deref()) };
+                if theme_card_of(ui, card, w, app.theme_id == c.slug, app.accent_color()).clicked() {
+                    // One that's here already is only picked.
+                    if crate::preset::is_installed(&c.slug) {
+                        picked = Some(c.slug.clone());
+                    } else {
+                        wanted = Some(c.slug.clone());
+                    }
+                }
+            }
+        });
+        if let Some(id) = picked {
+            app.theme_id = id;
+        }
+        if let Some(slug) = wanted {
+            app.install_theme(slug, false);
+        }
+        ui.add_space(16.0);
+    }
+    ui.horizontal(|ui| {
+        if browse && pill(ui, tr!("themes-browse"), Some(icon::LINK), false).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(gallery.clone()));
+        }
+        if import && pill(ui, tr!("themes-import"), Some(icon::FOLDER_OPEN), false).clicked() {
+            app.pick_theme_file(ui.ctx());
+        }
+    });
+}
+
+/// What a theme's card says and shows.
+struct ThemeCard<'a> {
+    name: &'a str,
+    /// The line under the name.
+    by: &'a str,
+    /// Said when pointed at, if anything.
+    tip: &'a str,
+    art: ThemeArt<'a>,
+}
+
+/// Where a card's picture is from.
+enum ThemeArt<'a> {
+    /// A built-in theme's own screenshot, by its id.
+    Cover(&'a str),
+    /// A picture where themes are shared, if the theme has one there.
+    Remote(Option<&'a str>),
+}
+
 fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, accent: Color32) -> egui::Response {
+    let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
+    // Just where it comes from, on one small line: the card already has its name and maker.
+    let tip = tr!("extra-theme-source", source = p.source.as_str());
+    theme_card_of(ui, ThemeCard { name: &p.name, by: &by, tip: &tip, art: ThemeArt::Cover(&p.id) }, w, selected, accent)
+}
+
+fn theme_card_of(ui: &mut Ui, card: ThemeCard, w: f32, selected: bool, accent: Color32) -> egui::Response {
     let img_h = (w * 0.625).round();
     let (rect, resp) = ui.allocate_exact_size(vec2(w, img_h + 52.0), Sense::click());
-    let resp = named(resp, &tr!("extra-theme-accessible-name", name = p.name.as_str())).on_hover_cursor(egui::CursorIcon::PointingHand);
+    let resp = named(resp, &tr!("extra-theme-accessible-name", name = card.name)).on_hover_cursor(egui::CursorIcon::PointingHand);
     if !ui.is_rect_visible(rect) {
         return resp;
     }
@@ -5915,9 +6059,10 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
     let img = Rect::from_min_size(rect.min, vec2(w, img_h));
     let painter = ui.painter();
     painter.rect_filled(rect.expand(6.0), theme::corner(16.0), theme::glass(0.04 * h + 0.06 * s));
-    match crate::preset::cover(&p.id) {
-        Some(bytes) => {
-            egui::Image::from_bytes(format!("bytes://theme-cover/{}.jpg", p.id), bytes)
+    let cover = if let ThemeArt::Cover(id) = card.art { crate::preset::cover(id).map(|bytes| (id, bytes)) } else { None };
+    match cover {
+        Some((id, bytes)) => {
+            egui::Image::from_bytes(format!("bytes://theme-cover/{id}.jpg"), bytes)
                 .corner_radius(theme::corner(10.0))
                 .paint_at(ui, img);
         }
@@ -5933,6 +6078,15 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
                 let a = if i == 1 { 0.9 } else { 0.35 };
                 painter.rect_filled(Rect::from_min_size(pos2(c.x - w * 0.02, y), vec2(w * len, img_h * 0.07)), 4.0, theme::with_alpha(Color32::WHITE, a));
             }
+            // Over it once it's loaded, cropped to the card: until then, or without one, the abstract.
+            if let ThemeArt::Remote(Some(url)) = card.art
+                && let Ok(egui::load::TexturePoll::Ready { texture }) = egui::Image::new(url).load_for_size(ui.ctx(), img.size())
+            {
+                let (have, want) = (texture.size.x / texture.size.y.max(1.0), img.width() / img.height());
+                let part = if have > want { vec2(want / have, 1.0) } else { vec2(1.0, have / want.max(f32::EPSILON)) };
+                let uv = Rect::from_center_size(pos2(0.5, 0.5), part);
+                egui::Image::from_texture(texture).uv(uv).corner_radius(theme::corner(10.0)).paint_at(ui, img);
+            }
         }
     }
     if h > 0.0 {
@@ -5945,12 +6099,13 @@ fn theme_card(ui: &mut Ui, p: &crate::preset::Preset, w: f32, selected: bool, ac
         widgets::icon_at(ui, badge, icon::CHECK, 14.0 * s, Color32::from_gray(15));
     }
     let name_y = img.bottom() + 10.0;
-    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y), &p.name, theme::semibold(14.5), theme::text(), w - 4.0);
-    let by = if p.creators.is_empty() { tr!("extra-built-in").to_owned() } else { tr!("extra-theme-author", name = p.creators.join(", ")) };
-    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y + 20.0), &by, theme::regular(12.0), theme::text_faint(), w - 4.0);
-    // Just where it comes from, on one small line: the card already has its name and maker.
+    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y), card.name, theme::semibold(14.5), theme::text(), w - 4.0);
+    widgets::text_at(ui, pos2(rect.left() + 2.0, name_y + 20.0), card.by, theme::regular(12.0), theme::text_faint(), w - 4.0);
+    if card.tip.is_empty() {
+        return resp;
+    }
     resp.on_hover_ui(|ui| {
-        ui.add(egui::Label::new(egui::RichText::new(tr!("extra-theme-source", source = p.source.as_str())).font(theme::regular(12.0)).color(theme::text_dim())).extend());
+        ui.add(egui::Label::new(egui::RichText::new(card.tip).font(theme::regular(12.0)).color(theme::text_dim())).extend());
     })
 }
 

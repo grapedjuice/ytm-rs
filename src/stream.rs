@@ -135,7 +135,8 @@ pub struct Shared {
     pub duration_ms: u64,
     /// YouTube's loudness for this stream, in dB above its -14 LUFS target.
     pub loudness_db: Option<f32>,
-    /// Opus in WebM (or Ogg, a saved .opus); otherwise AAC in MP4, or ADTS in HLS segments.
+    /// Opus in WebM (or Ogg, a saved .opus); otherwise AAC in MP4, ADTS in HLS segments, or
+    /// a saved .mp3.
     pub opus: bool,
     /// A podcast feed's file (`Media::Feed`): MP3 mostly, which seeks by estimate,
     /// since an exact seek in MP3 reads every frame before the spot.
@@ -225,7 +226,8 @@ impl Shared {
     pub fn from_bytes(data: Vec<u8>, duration_ms: u64, loudness_db: Option<f32>) -> Arc<Self> {
         let total = data.len() as u64;
         let data = Bytes::from(data);
-        // A saved song is AAC in an .m4a, or Opus: an .opus (Ogg), or WebM as YouTube sent it.
+        // A saved song is AAC in an .m4a, MP3, or Opus: an .opus (Ogg), or WebM as YouTube
+        // sent it. The decoder tells MP3 from AAC by the file's start.
         let opus = data.starts_with(b"OggS") || data.starts_with(&[0x1a, 0x45, 0xdf, 0xa3]);
         let shared = Self::new(total, duration_ms, loudness_db, opus, false);
         let n = shared.inner.lock().unwrap().blocks.len();
@@ -898,9 +900,17 @@ pub fn decoder(shared: Arc<Shared>, seekable: bool) -> anyhow::Result<TrackDecod
     // AAC priming silence and ~5-20 ms of trailing padding on YouTube's fragmented MP4s
     // (itag 140/141, including uploads and downloads). Read `elst` from `moov` so `Mp4Trim`
     // trims both ends to exact sample boundaries.
-    let elst = if feed { None } else { reader.block_at(0).ok().and_then(|b| parse_mp4_elst(&b)) };
+    let head = if feed { None } else { reader.block_at(0).ok() };
+    // A song downloaded as .mp3: its Info tag gives the length and the gapless trim, so it
+    // seeks exactly and keeps gapless on, unlike a feed's.
+    let mp3 = head.as_deref().is_some_and(crate::mp3::is_mp3);
+    let elst = head.filter(|_| !mp3).and_then(|b| parse_mp4_elst(&b));
     let builder = rodio::Decoder::builder().with_data(reader).with_byte_len(size).with_seekable(seekable || feed);
-    let builder = if feed { builder.with_coarse_seek(true).with_gapless(false) } else { builder.with_mime_type("audio/mp4").with_hint("m4a") };
+    let builder = match (feed, mp3) {
+        (true, _) => builder.with_coarse_seek(true).with_gapless(false),
+        (false, true) => builder.with_mime_type("audio/mpeg").with_hint("mp3"),
+        (false, false) => builder.with_mime_type("audio/mp4").with_hint("m4a"),
+    };
     let dec = builder.build()?;
     Ok(TrackDecoder::Aac(Mp4Trim::new(dec, elst)))
 }
@@ -1069,7 +1079,7 @@ fn parse_mp4_elst(mut head: &[u8]) -> Option<Mp4Elst> {
     })
 }
 
-/// A song's decoder: rodio's own (AAC, or a podcast feed's MP3) or Opus.
+/// A song's decoder: rodio's own (AAC, a downloaded .mp3, or a podcast feed's MP3) or Opus.
 pub enum TrackDecoder {
     Aac(Mp4Trim<rodio::Decoder<StreamReader>>),
     /// Boxed: its decoder state is about 11 KB.

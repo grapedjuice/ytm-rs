@@ -5472,6 +5472,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "46604e6809c06441da1cfdde1f0cc25a4f2bf42c7d005aa387c2875c02d78762"
 
 [[package]]
+name = "rusty_mp3"
+version = "1.2.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "30b016f50ad44a82a1f7a5abe8b26f8ba592b4c4c9f433aa4f767aeef445194a"
+
+[[package]]
 name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8212,6 +8218,7 @@ dependencies = [
  "rquickjs",
  "rubato",
  "rusty-opus",
+ "rusty_mp3",
  "serde",
  "serde_json",
  "sha1 0.10.7",

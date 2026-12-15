@@ -45,7 +45,7 @@
 "area: library":
   - changed-files:
       - any-glob-to-any-file:
-          - "src/{audio_cache,cache,downloads,playlist_export}.rs"
+          - "src/{audio_cache,cache,downloads,mp3,playlist_export}.rs"
           - src/transfer/**
           - "src/ui/{collections,find,lists,offline_playlists,ratings,related,saved,suggested,transfer,undo}.rs"
 

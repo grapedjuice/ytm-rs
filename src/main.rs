@@ -46,6 +46,7 @@ mod lyrics_cache;
 #[cfg(target_os = "macos")]
 mod macos;
 mod m4a;
+mod mp3;
 mod media;
 mod model;
 mod node;

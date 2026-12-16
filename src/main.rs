@@ -34,6 +34,7 @@ mod jam;
 mod innertube;
 mod jsc;
 mod heatmap;
+mod hook;
 mod lastfm;
 mod scrobble_store;
 #[cfg(test)]

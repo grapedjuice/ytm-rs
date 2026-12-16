@@ -52,6 +52,7 @@ pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as ti
 pub use titlebar::set_view as set_titlebar_view;
 mod transfer;
 mod recognize;
+mod hook_preview;
 mod undo;
 mod vector;
 mod wheel;
@@ -1064,6 +1065,8 @@ pub struct App {
     recognize: Arc<crate::recognize::Recognizer>,
     /// It paused our playback to listen; play again once it has.
     recognizing: recognize::Recognizing,
+    /// Alt over a song row: the preview of its hook it's playing.
+    hook_preview: hook_preview::HookPreview,
     /// Listen together: the room we're in, if any.
     jam: jam::Session,
     signing_in: Arc<AtomicBool>,
@@ -1710,6 +1713,7 @@ impl App {
             xfer: Default::default(),
             recognize: crate::recognize::Recognizer::new(),
             recognizing: Default::default(),
+            hook_preview: Default::default(),
             jam: Default::default(),
             toast: None,
             toast_after_unlike: None,
@@ -2640,6 +2644,7 @@ impl eframe::App for App {
             ctx.request_repaint_after(Duration::from_secs_f64((t + hold - wall).max(0.0) + 0.01));
         }
         recognize::tick(self, ctx);
+        hook_preview::tick(self, ctx);
         // Frame pacing: idle costs nothing. While a song plays, the now-playing view and a
         // page with something moving (the playing row's bars, a drifting background) run at
         // ~30 fps so the seekbar glides; a still page at 10. The synced lyrics ask for 60 while they

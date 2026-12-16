@@ -1485,6 +1485,13 @@ fn top_result(ui: &mut Ui, c: &Card, liked: bool, pick: bool, acts: &mut Vec<Act
         let pc = rect.right_bottom() + vec2(-44.0, -44.0 + 6.0 * (1.0 - h));
         let pr = Rect::from_center_size(pc, Vec2::splat(52.0));
         let active = widgets::active_state(ui, &c.target);
+        // A song's: Alt held over it plays a bit of its hook (hook_preview), bars on its cover.
+        if let Target::Song(t) = &c.target
+            && super::hook_preview::row(ui, t, widgets::pointer_on(&resp) && active.is_none())
+        {
+            ui.painter().rect_filled(img, theme::card_radius(), theme::shade(0.45));
+            widgets::equalizer(ui, img.shrink(32.0), ui.input(|i| i.time), true, Color32::WHITE);
+        }
         let playing = active == Some(true);
         let label = if playing { tr!("player-pause-item", title = c.title.as_str()) } else { tr!("player-play-item", title = c.title.as_str()) };
         let p = named(ui.interact(pr, resp.id.with("play"), Sense::click()), &label).on_hover_cursor(egui::CursorIcon::PointingHand);

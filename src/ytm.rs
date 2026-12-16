@@ -2904,10 +2904,19 @@ fn shelf_with(s: &Value, include_videos: bool, show_podcasts: bool) -> Option<Sh
     let strap_thumb = thumbs(&h["thumbnail"]["musicThumbnailRenderer"]).into_iter().next().map(|t| t.url);
     let own = page_type(&h["thumbnail"]["musicThumbnailRenderer"]["onTap"]) == Some("MUSIC_PAGE_TYPE_USER_CHANNEL");
     // The speed dial opens Listen again from its More button, and sometimes from its title.
-    // The title is translated, so the id is what tells it apart.
+    // The title is translated, so the id is what tells it apart. It carries the account's
+    // own channel as its thumbnail (`own`) too, which is how it is told when neither link
+    // is sent.
     let listen_again = |ep: &Value| ep["browseEndpoint"]["browseId"].as_str() == Some("FEmusic_listen_again");
-    let speed_dial = listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
-    let items: Vec<&Value> = arr(&r["contents"]).iter().filter(|i| include_videos || !is_video(i)).collect();
+    let speed_dial = own || listen_again(&h["moreContentButton"]["buttonRenderer"]["navigationEndpoint"]) || listen_again(&h["title"]["runs"][0]["navigationEndpoint"]);
+    // Music videos stay out of the feed while "Show music videos on Home" is off, which
+    // empties a shelf of nothing but videos. Listen again still hides its videos when songs
+    // remain, and keeps them only when filtering would leave it empty (#1048).
+    let raw = arr(&r["contents"]);
+    let mut items: Vec<&Value> = raw.iter().filter(|i| include_videos || !is_video(i)).collect();
+    if items.is_empty() && speed_dial {
+        items = raw.iter().collect();
+    }
     let kind = if show_podcasts && items.iter().any(|i| !i["musicMultiRowListItemRenderer"].is_null()) {
         let tracks: Vec<Track> = items.iter().filter_map(|i| episode(&i["musicMultiRowListItemRenderer"])).collect();
         let rows = r["numItemsPerColumn"].as_str().and_then(|n| n.parse().ok()).unwrap_or(3);
@@ -5056,7 +5065,8 @@ mod tests {
         let shelf_with = |on_tap: Value| json!({"musicCarouselShelfRenderer": {"header": {"musicCarouselShelfBasicHeaderRenderer": {
             "title": {"runs": [{"text": "もう一度聴く"}]}, "thumbnail": {"musicThumbnailRenderer": {"onTap": on_tap}}}}, "contents": [card.clone()]}});
         let channel = json!({"browseEndpoint": {"browseId": "UCme", "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}});
-        assert!(shelf(&shelf_with(channel), false).unwrap().own);
+        let channeled = shelf(&shelf_with(channel), false).unwrap();
+        assert!(channeled.own && channeled.speed_dial);
         assert!(!shelf(&shelf_with(Value::Null), false).unwrap().own);
     }
 
@@ -5874,5 +5884,99 @@ mod podcast_tests {
         let shown = super::parse_home_more(&more, true);
         assert!(shown.videos);
         assert_eq!(shown.shelves.len(), 2);
+    }
+
+    #[test]
+    fn listen_again_keeps_its_videos_when_home_videos_are_off() {
+        let card = |id: &str, title: &str, vtype: &str| json!({
+            "musicTwoRowItemRenderer": {
+                "title": {"runs": [{"text": title}]},
+                "subtitle": {"runs": [{"text": "Artist"}]},
+                "navigationEndpoint": {
+                    "watchEndpoint": {
+                        "videoId": id,
+                        "watchEndpointMusicSupportedConfigs": {
+                            "watchEndpointMusicConfig": {"musicVideoType": vtype}
+                        }
+                    }
+                }
+            }
+        });
+        // Listen again as it arrives now: no More button, its thumbnail the account's channel.
+        let own_thumb = json!({"musicThumbnailRenderer": {"onTap": {"browseEndpoint": {"browseId": "UCme",
+            "browseEndpointContextSupportedConfigs": {"browseEndpointContextMusicConfig": {"pageType": "MUSIC_PAGE_TYPE_USER_CHANNEL"}}}}}});
+        let home = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Listen again"}]}, "thumbnail": own_thumb.clone()}},
+                                                "contents": [
+                                                    card("vid1", "Cover Video", "MUSIC_VIDEO_TYPE_UGC"),
+                                                    card("vid2", "Official MV", "MUSIC_VIDEO_TYPE_OMV")
+                                                ]
+                                            }
+                                        },
+                                        {
+                                            "musicCarouselShelfRenderer": {
+                                                "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Music videos for you"}]}}},
+                                                "contents": [card("vid3", "Official MV", "MUSIC_VIDEO_TYPE_OMV")]
+                                            }
+                                        }
+                                    ]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+
+        // Videos off: a history of only videos still leaves Listen again, drawn as the speed
+        // dial, while the shelf of nothing but videos goes as it did.
+        let hidden = super::parse_home_with(&home, false);
+        assert_eq!(hidden.shelves.len(), 1);
+        assert_eq!(hidden.shelves[0].title, "Listen again");
+        assert!(hidden.shelves[0].speed_dial);
+        assert!(matches!(&hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
+
+        let shown = super::parse_home_with(&home, true);
+        assert_eq!(shown.shelves.len(), 2);
+
+        // Mixed Listen again: videos still stay out while "Show music videos on Home" is off.
+        let mixed = json!({
+            "contents": {
+                "singleColumnBrowseResultsRenderer": {
+                    "tabs": [{
+                        "tabRenderer": {
+                            "content": {
+                                "sectionListRenderer": {
+                                    "contents": [{
+                                        "musicCarouselShelfRenderer": {
+                                            "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Listen again"}]}, "thumbnail": own_thumb}},
+                                            "contents": [
+                                                card("song1", "Album Song", "MUSIC_VIDEO_TYPE_ATV"),
+                                                card("vid1", "Official MV", "MUSIC_VIDEO_TYPE_OMV")
+                                            ]
+                                        }
+                                    }]
+                                }
+                            }
+                        }
+                    }]
+                }
+            }
+        });
+        let mixed_hidden = super::parse_home_with(&mixed, false);
+        assert_eq!(mixed_hidden.shelves.len(), 1);
+        assert!(mixed_hidden.shelves[0].speed_dial);
+        assert!(matches!(&mixed_hidden.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 1 && c[0].title == "Album Song"));
+        let mixed_shown = super::parse_home_with(&mixed, true);
+        assert!(matches!(&mixed_shown.shelves[0].kind, ShelfKind::Cards(c) if c.len() == 2));
     }
 }

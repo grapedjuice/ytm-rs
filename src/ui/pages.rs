@@ -1557,7 +1557,7 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let downloaded = all_downloaded(app, id);
     let run = app.download_runs.iter().find(|r| r.key == id).map(|r| (r.done, r.total, r.cancelled));
     // A playlist can be kept downloaded, signed in; an album doesn't change, so its Download is enough.
-    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album).map(|_| app.wants_downloaded(id));
+    let kept = app.lists.get(id).filter(|o| app.logged_in && !o.c.is_album && !crate::ytm::library_artist(id)).map(|_| app.wants_downloaded(id));
     let Some(o) = app.lists.get(id) else { return };
     // Sorted once all of it is here: until then it plays as it arrives.
     app.find.hold(&app.page, !o.complete);
@@ -1695,9 +1695,9 @@ fn collection(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
                     if !tracks.is_empty() {
                         select_pill(ui, selection, page);
                     }
-                    // Liked Music and Episodes for later are the account's own lists: they can't be
-                    // saved, removed, edited or deleted.
-                    let auto = matches!(id, "LM" | "SE");
+                    // Liked Music, Episodes for later and an artist's songs in the library are the
+                    // account's own lists: they can't be saved, removed, edited or deleted.
+                    let auto = matches!(id, "LM" | "SE") || crate::ytm::library_artist(id);
                     if app.logged_in && !auto {
                         let saved = app.library.as_ref().is_some_and(|l| {
                             let cards = if is_album { &l.albums } else { &l.playlists };
@@ -2046,16 +2046,23 @@ fn artist(app: &mut App, ui: &mut Ui, id: &str, now: f64) {
     let library: Vec<&Card> = a.library.iter().filter(|c| !matches!(&c.target, Target::Song(t) if !rows.shows(t))).collect();
     if !library.is_empty() {
         cards_shelf(ui, &app.liked, acts, &format!("a-lib-{id}"), crate::tr!("nav-from-library"), None, None, &library, false, None);
-        // The shelf's songs as one queue: the cards only play one each.
+        // All of them as one queue: the cards only play one each, and the shelf only has
+        // some of them. Without the list they're on, the shelf's.
         let songs: Vec<Track> = library.iter().filter_map(|c| if let Target::Song(t) = &c.target { Some(t.clone()) } else { None }).collect();
         if !songs.is_empty() {
             ui.push_id(("a-lib-play", id), |ui| ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 10.0;
+                let list = a.library_list.clone().map(Target::Playlist);
                 if pill(ui, crate::tr!("ui-play"), Some(icon::PLAY), false).clicked() {
-                    acts.push(Action::Play(songs.clone(), 0));
+                    acts.push(list.clone().map_or_else(|| Action::Play(songs.clone(), 0), |l| Action::PlayCollection(l, false)));
                 }
                 if pill(ui, crate::tr!("ui-shuffle"), Some(icon::SHUFFLE), false).clicked() {
-                    acts.push(Action::Shuffle(songs));
+                    acts.push(list.clone().map_or_else(|| Action::Shuffle(songs), |l| Action::PlayCollection(l, true)));
+                }
+                if let Some(list) = list
+                    && pill(ui, crate::tr!("nav-show-all"), None, false).clicked()
+                {
+                    acts.push(Action::Open(list));
                 }
             }));
         }

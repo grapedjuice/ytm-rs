@@ -2563,9 +2563,6 @@ impl Backend {
         Ok(())
     }
 
-    /// A song's lyrics and whether they are user-saved custom lyrics. A downloaded song's
-    /// are kept: shown at once from what was saved (offline too), and saved again from a
-    /// fresh look in the background unless custom lyrics exist.
     /// Opens `track`'s stream at its hook (`hook::start`) and hands it to the audio to play.
     /// Its lyrics and replay graph are waited for only so long: the preview should start
     /// about when the stream can, and they're for next time (kept) when they're late.
@@ -2606,8 +2603,19 @@ impl Backend {
             }
             at
         });
+        // Readying it can wait for much of the download (an AAC stream's index): called off
+        // meanwhile, the download stops.
+        let watch = tokio::spawn({
+            let (shared, moot) = (shared.clone(), moot.clone());
+            async move {
+                while !moot() {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                shared.cancel();
+            }
+        });
         let audio = self.audio.clone();
-        tokio::task::spawn_blocking(move || {
+        let _ = tokio::task::spawn_blocking(move || {
             let open = || -> anyhow::Result<crate::audio::TrackDecoder> {
                 let mut d = stream::decoder(shared.clone(), true)?;
                 rodio::Source::try_seek(&mut d, std::time::Duration::from_millis(at.into())).map_err(|e| anyhow::anyhow!("seek: {e}"))?;
@@ -2621,9 +2629,15 @@ impl Backend {
                     shared.cancel();
                 }
             }
-        });
+        })
+        .await;
+        // Handed over, it's the audio's to stop.
+        watch.abort();
     }
 
+    /// A song's lyrics and whether they are user-saved custom lyrics. A downloaded song's
+    /// are kept: shown at once from what was saved (offline too), and saved again from a
+    /// fresh look in the background unless custom lyrics exist.
     async fn lyrics_for(&self, t: &Track) -> (LyricsSet, bool) {
         let custom = tokio::task::spawn_blocking({
             let store = self.lyrics.clone();

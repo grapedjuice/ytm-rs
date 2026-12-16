@@ -1461,9 +1461,23 @@ impl Output {
             return false;
         };
         let id = device_id(&device);
-        let on_error = move |e: rodio::cpal::StreamError| {
-            log::warn!("audio: output device error: {e}");
-            report();
+        // One that plays on is only logged, and not each time: a buffer can come late many
+        // times a second.
+        let mut glitch: Option<(Instant, u32)> = None;
+        let on_error = move |e: rodio::cpal::Error| {
+            if stream_ended(e.kind()) {
+                log::warn!("audio: output device error: {e}");
+                report();
+                return;
+            }
+            match &mut glitch {
+                Some((logged, more)) if logged.elapsed() < GLITCH_LOG_EVERY => *more += 1,
+                _ => {
+                    let more = glitch.map_or(0, |(_, more)| more);
+                    log::warn!("audio: output device glitch, playing on: {e} ({more} more since the last one logged)");
+                    glitch = Some((Instant::now(), 0));
+                }
+            }
         };
         // A device that defaults to more than two channels (a headset's virtual surround
         // output, say) is opened as stereo: the system mixer spreads it across the speakers
@@ -1604,19 +1618,58 @@ fn card(destination: &Destination) -> Option<&str> {
     }
 }
 
+/// How often at most an error the stream plays through is logged.
+const GLITCH_LOG_EVERY: Duration = Duration::from_secs(10);
+
+/// Whether a stream that reports an error of this kind is over, so that its device is to
+/// be opened again (`DeviceLost`), as against one it plays through. Opening the device
+/// again for those can bring the same error straight back, over and over, with nothing
+/// heard (#1066).
+fn stream_ended(kind: rodio::cpal::ErrorKind) -> bool {
+    use rodio::cpal::ErrorKind as K;
+    match kind {
+        // A buffer came late: the stream is set going again where that's needed (ALSA) and
+        // plays on.
+        K::Xrun => false,
+        // The audio thread got no real-time priority: it plays all the same.
+        K::RealtimeDenied => false,
+        // The default output changed and the stream moved to the new one by itself (macOS):
+        // `default_changed` sees the new default and opens it.
+        K::DeviceChanged => false,
+        // The device is gone, or the stream has to be built again (the default output or
+        // the sample rate changed): nothing more plays on this one.
+        K::DeviceNotAvailable | K::StreamInvalidated => true,
+        // What the system's audio answered with while playing. Windows ends the stream on
+        // any of these, and where it's left going (ALSA) nothing says it still plays.
+        K::BackendError | K::DeviceBusy | K::HostUnavailable | K::PermissionDenied | K::ResourceExhausted => true,
+        K::InvalidInput | K::UnsupportedConfig | K::UnsupportedOperation | K::Other => true,
+        // A kind added since: opened again, as every error was.
+        _ => true,
+    }
+}
+
 /// The picked device if it's connected, else the system default.
 fn target(preferred: Option<&str>) -> Option<rodio::cpal::Device> {
     let host = rodio::cpal::default_host();
-    if let Some(want) = preferred
-        && let Some(d) = host.output_devices().ok().and_then(|mut all| all.find(|d| device_id(d).is_some_and(|i| i == want)))
-    {
+    let find = |want: &str| host.output_devices().ok().and_then(|mut all| all.find(|d| device_id(d).is_some_and(|i| i == want)));
+    if let Some(d) = preferred.and_then(find) {
         return Some(d);
     }
     // Only ALSA's default can point at an output that can't open (`hw:0` where the sound
     // server's ALSA plugin isn't set as the default). Other systems' default is what they
-    // play on, so it's kept even while it fails, as before. (By the host's id: see `device_id`.)
-    if host.id().name() != "Alsa" {
-        return host.default_output_device();
+    // play on, so it's kept even while it fails, as before. (By the host's name, as the
+    // id for ALSA is only there on Linux.)
+    if !host.id().name().eq_ignore_ascii_case("alsa") {
+        let default = host.default_output_device()?;
+        // On Windows cpal's default isn't an output but stands for whichever is the default
+        // now, and a stream on it is over (as when its device goes, which pauses) as soon as
+        // another becomes the default: headphones connecting would pause the music. The
+        // output itself is opened, and `default_changed` follows the default.
+        #[cfg(windows)]
+        if let Some(d) = device_id(&default).and_then(|id| find(&id)) {
+            return Some(d);
+        }
+        return Some(default);
     }
     let default = Pcm::new(host.default_output_device()?)?;
     let stand_ins = || {
@@ -1635,32 +1688,26 @@ fn target(preferred: Option<&str>) -> Option<rodio::cpal::Device> {
     resolve(&mut state, Instant::now(), default, plays, stand_ins).map(|p| p.device)
 }
 
-/// cpal's id of `d`, as settings keep the device picked. On Windows cpal 0.17 leaks the
-/// string the system gives it for each one it's asked (cpal#1389, fixed after 0.17), and
-/// `default_changed` asks every second while music plays: there each device's id is asked
-/// once and kept, and found again by comparing devices, which frees theirs.
+/// cpal's id of `d`, as settings keep the device picked. On Windows cpal leaks the string
+/// the system gives it for each one it's asked (cpal#1389, still so in 0.18.2), and
+/// `default_changed` asks every second while music plays: there the system is asked
+/// itself, and its string freed. (Keeping each device's id instead no longer does: cpal's
+/// default there is one device whichever output it stands for.)
 fn device_id(d: &rodio::cpal::Device) -> Option<String> {
+    // ASIO or JACK, where cpal has them turned on, are asked as they are.
     #[cfg(windows)]
-    {
-        use rodio::cpal::platform::DeviceInner;
-        static KNOWN: std::sync::Mutex<Vec<(rodio::cpal::Device, String)>> = std::sync::Mutex::new(Vec::new());
-        let same = |a: &rodio::cpal::Device, b: &rodio::cpal::Device| match (a.as_inner(), b.as_inner()) {
-            (DeviceInner::Wasapi(a), DeviceInner::Wasapi(b)) => a == b,
-            // ASIO or JACK, where cpal has them turned on: asked as they are.
-            #[allow(unreachable_patterns)]
-            _ => false,
+    #[allow(irrefutable_let_patterns)]
+    if let rodio::cpal::platform::DeviceInner::Wasapi(wasapi) = d.as_inner() {
+        let endpoint = wasapi.immdevice()?;
+        // SAFETY: the returned string is copied, then freed with CoTaskMemFree.
+        let id = unsafe {
+            let raw = endpoint.GetId().ok()?;
+            let id = raw.to_string();
+            windows::Win32::System::Com::CoTaskMemFree(Some(raw.0 as *const _));
+            id.ok()?
         };
-        let mut known = KNOWN.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some((_, id)) = known.iter().find(|(k, _)| same(k, d)) {
-            return Some(id.clone());
-        }
-        let id = d.id().ok()?.to_string();
-        if matches!(d.as_inner(), DeviceInner::Wasapi(_)) {
-            known.push((d.clone(), id.clone()));
-        }
-        Some(id)
+        return Some(rodio::cpal::DeviceId::new(rodio::cpal::HostId::Wasapi, id).to_string());
     }
-    #[cfg(not(windows))]
     d.id().ok().map(|i| i.to_string())
 }
 
@@ -1791,7 +1838,7 @@ pub fn output_devices(picked: Option<&str>) -> Vec<OutputDevice> {
             let id = device_id(&d)?;
             let desc = d.description().ok()?;
             // "Speakers (Realtek(R) Audio)" rather than just "Speakers".
-            let name = desc.extended().first().cloned().unwrap_or_else(|| desc.name().to_owned());
+            let name = desc.extended().next().unwrap_or(desc.name()).to_owned();
             Some(OutputDevice { id, name })
         })
         .collect();
@@ -3071,6 +3118,36 @@ mod tests {
         let later = now + STAND_IN_FOR;
         assert_eq!(resolve(&mut state, later, "alsa:default", |d| *d != "alsa:default" && plays(d), || vec![first, kept]), Some(kept));
         assert!(tried.borrow().is_empty());
+    }
+
+    #[test]
+    fn a_stream_that_plays_on_isnt_opened_again() {
+        use rodio::cpal::ErrorKind as K;
+        // A late buffer, no real-time priority, the default changed under a stream that
+        // followed it: opening the device again for these looped without a sound (#1066).
+        for kind in [K::Xrun, K::RealtimeDenied, K::DeviceChanged] {
+            assert!(!stream_ended(kind), "{kind:?}");
+        }
+        // Headphones unplugged (which pauses), the stream to build again, the system's
+        // audio failing: these still open it again.
+        for kind in [K::DeviceNotAvailable, K::StreamInvalidated, K::BackendError, K::DeviceBusy, K::HostUnavailable, K::PermissionDenied, K::ResourceExhausted, K::InvalidInput, K::UnsupportedConfig, K::UnsupportedOperation, K::Other] {
+            assert!(stream_ended(kind), "{kind:?}");
+        }
+    }
+
+    /// The id asked of Windows itself is the one cpal gives, which settings keep. (Nothing
+    /// to compare where there's no output, as on a build machine.)
+    #[cfg(windows)]
+    #[test]
+    fn a_devices_id_is_cpals() {
+        use rodio::cpal::traits::{DeviceTrait, HostTrait};
+        let host = rodio::cpal::default_host();
+        let all = host.output_devices().into_iter().flatten().chain(host.default_output_device());
+        for d in all {
+            let Ok(id) = d.id() else { continue };
+            assert_eq!(device_id(&d), Some(id.to_string()));
+            assert!(id.to_string().starts_with("wasapi:"));
+        }
     }
 
     #[test]

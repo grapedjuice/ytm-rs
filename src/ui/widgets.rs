@@ -1134,6 +1134,13 @@ pub fn card_sized(ui: &mut Ui, c: &Card, size: Vec2, wide: bool, liked: bool, pi
     // Play button rises into the corner on hover; on the playing item it stays up
     // and shows pause.
     let active = active_state(ui, &c.target);
+    // A song's: Alt held over it plays a bit of its hook (hook_preview), bars on its cover.
+    if let Target::Song(t) = &c.target
+        && super::hook_preview::row(ui, t, pointer_on(&resp) && active.is_none())
+    {
+        ui.painter().rect_filled(img, radius, theme::shade(0.45));
+        equalizer(ui, Rect::from_center_size(img.center(), Vec2::splat((img.width() * 0.3).min(56.0))), ui.input(|i| i.time), true, Color32::WHITE);
+    }
     let h = if active.is_some() { 1.0 } else { h };
     let mut play_hit = false;
     if h > 0.01 {
@@ -2174,7 +2181,10 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     }
     // While selecting, the cover only shows the song (clicks pick) and picked rows are tinted.
     let h = if o.selected.is_some() { 0.0 } else { h };
-    let bars = o.current && !(o.replays && h > 0.0);
+    // Alt held over it plays a bit of its hook (hook_preview): its bars show meanwhile.
+    let previewing = super::hook_preview::row(ui, t, hovered && !o.current);
+    let bars = (o.current && !(o.replays && h > 0.0)) || previewing;
+    let bars_on = o.playing || previewing;
     if o.selected == Some(true) {
         ui.painter().rect_filled(rect, rl.radius, theme::with_alpha(o.accent, 0.14));
     }
@@ -2193,7 +2203,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
     if let Some(n) = o.number {
         let slot = Rect::from_center_size(pos2(x + 12.0, cy), vec2(24.0, 24.0));
         if bars {
-            equalizer(ui, slot.shrink(4.0), o.time, o.playing, theme::with_alpha(o.accent, opacity));
+            equalizer(ui, slot.shrink(4.0), o.time, bars_on, theme::with_alpha(o.accent, opacity));
         } else if h > 0.5 {
             play_triangle(ui, slot.center(), 6.0, theme::text());
         } else {
@@ -2218,7 +2228,7 @@ pub fn track_row_with_artist_links(ui: &mut Ui, t: &Track, o: &RowOpts, video_id
         }
         if bars {
             ui.painter().rect_filled(img, tr, theme::shade(0.45));
-            equalizer(ui, img.shrink(10.0), o.time, o.playing, Color32::WHITE);
+            equalizer(ui, img.shrink(10.0), o.time, bars_on, Color32::WHITE);
         } else if h > 0.0 {
             ui.painter().rect_filled(img, tr, theme::shade(rl.image_dim * h));
             play_triangle(ui, img.center(), 7.0, theme::with_alpha(Color32::WHITE, h));

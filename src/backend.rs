@@ -107,6 +107,9 @@ pub enum Req {
     Segments { video_id: String },
     /// YouTube's "Most replayed" graph of a video.
     Heatmap { video_id: String },
+    /// Alt over a song row: play its hook over the song playing, paused meanwhile (see
+    /// `AudioCmd::Preview`). Moot once `seq` isn't the audio's `preview_seq`.
+    HookPreview { track: Track, seq: u64 },
     /// An artist's picture, for the badge on Discord's card: `id`'s, looked up by `name`.
     ArtistPicture { id: String, name: String },
     /// Romanization and translation for the lyric lines of one source. `generation` comes
@@ -221,6 +224,7 @@ impl Req {
             Req::Lyrics { .. } | Req::ManualLyricsSearch { .. } | Req::SaveCustomLyrics { .. } | Req::ClearCustomLyrics { .. } => crate::tr!("settings-lyrics"),
             Req::Segments { .. } => "SponsorBlock",
             Req::Heatmap { .. } => crate::tr!("player-most-replayed"),
+            Req::HookPreview { .. } => crate::tr!("settings-playback"),
             Req::ArtistPicture { .. } => crate::tr!("discord-artist-photo"),
             Req::LyricsExtras { .. } => crate::tr!("settings-translation"),
             Req::Art { .. } => crate::tr!("discord-album-art"),
@@ -261,7 +265,7 @@ impl Req {
 
     /// Background requests fail quietly (logged, no toast).
     fn quiet(&self) -> bool {
-        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
+        matches!(self, Req::Suggest { .. } | Req::Suggestions { .. } | Req::Account | Req::Channels | Req::ServerQueue | Req::SongRating { .. } | Req::Art { .. } | Req::Radio { smart: true, .. } | Req::Prefetch { .. } | Req::StageNext { .. } | Req::GaplessStarted { .. } | Req::HomeMore(..) | Req::Lyrics { .. } | Req::Segments { .. } | Req::Heatmap { .. } | Req::HookPreview { .. } | Req::ArtistPicture { .. } | Req::MusicVideo(_) | Req::LyricsExtras { .. } | Req::Comments { .. } | Req::CommentsPage { .. } | Req::CommentAction { .. } | Req::Related { .. } | Req::Reachable | Req::KeptListed { .. } | Req::SongAlbum(_))
     }
 }
 
@@ -269,6 +273,9 @@ impl Req {
 /// finishes after a newer one doesn't undo it. Held while an edit writes; taken before
 /// `downloads`' own lock.
 static LYRICS_EDITS: std::sync::Mutex<Option<HashMap<String, u64>>> = std::sync::Mutex::new(None);
+
+/// Where each song previewed this run has its hook (ms), so it's found once.
+static HOOKS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, u32>>> = std::sync::LazyLock::new(Default::default);
 
 fn lyrics_edits() -> std::sync::MutexGuard<'static, Option<HashMap<String, u64>>> {
     LYRICS_EDITS.lock().unwrap_or_else(|e| e.into_inner())
@@ -1928,6 +1935,10 @@ impl Backend {
                     let heatmap = crate::heatmap::fetch(&self.http(), &video_id).await.map_err(|e| format!("{e:#}"));
                     Resp::Heatmap { video_id, heatmap }
                 }
+                Req::HookPreview { track, seq } => {
+                    self.hook_preview(track, seq).await;
+                    return Ok(None);
+                }
                 Req::ArtistPicture { id, name } => {
                     let found = ytm::search_cards(api, &name, ytm::Filter::Artists, false).await?;
                     Resp::ArtistPicture { pic: artist_pic(&found, &id, &name), id }
@@ -2550,6 +2561,78 @@ impl Backend {
             old.cancel();
         }
         Ok(())
+    }
+
+    /// Opens `track`'s stream at its hook (`hook::start`) and hands it to the audio to play.
+    /// Its lyrics and replay graph are waited for only so long: the preview should start
+    /// about when the stream can, and they're for next time (kept) when they're late.
+    async fn hook_preview(&self, track: Track, seq: u64) {
+        const LOOKUP_WAIT: std::time::Duration = std::time::Duration::from_millis(1500);
+        let status = self.audio.status.clone();
+        let moot = move || status.preview_seq.load(Ordering::Relaxed) != seq;
+        let known = HOOKS.lock().unwrap().get(&track.id).copied();
+        let lookups = async {
+            if known.is_some() {
+                return (None, None, true);
+            }
+            let lyrics = tokio::spawn({
+                let (this, t) = (self.clone(), track.clone());
+                async move { this.lyrics_for(&t).await.0 }
+            });
+            let heat = tokio::spawn({
+                let (http, id) = (self.http(), track.id.clone());
+                async move { crate::heatmap::fetch(&http, &id).await.ok().flatten() }
+            });
+            let (lyrics, heat) = tokio::join!(tokio::time::timeout(LOOKUP_WAIT, lyrics), tokio::time::timeout(LOOKUP_WAIT, heat));
+            let in_time = lyrics.is_ok() && heat.is_ok();
+            (lyrics.ok().and_then(Result::ok), heat.ok().and_then(Result::ok).flatten(), in_time)
+        };
+        let (opened, (lyrics, heat, in_time)) = tokio::join!(self.open_stream(&track.id, false, &moot), lookups);
+        let shared = match opened {
+            Ok(s) if !moot() => s,
+            Ok(s) => return s.cancel(),
+            Err(e) => return log::info!("hook preview of {}: {e:#}", track.id),
+        };
+        let at = known.unwrap_or_else(|| {
+            let secs = track.duration.filter(|&d| d > 0).unwrap_or((shared.duration_ms / 1000) as u32);
+            let (at, found) = crate::hook::start(lyrics.as_ref(), heat.as_ref(), &track.title, secs);
+            log::info!("hook preview of {}: {found:?} at {:.1} s", track.id, at as f32 / 1000.0);
+            // A guess for want of lyrics that came late is made again next time.
+            if in_time || found != crate::hook::Found::Guess {
+                HOOKS.lock().unwrap().insert(track.id.clone(), at);
+            }
+            at
+        });
+        // Readying it can wait for much of the download (an AAC stream's index): called off
+        // meanwhile, the download stops.
+        let watch = tokio::spawn({
+            let (shared, moot) = (shared.clone(), moot.clone());
+            async move {
+                while !moot() {
+                    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                }
+                shared.cancel();
+            }
+        });
+        let audio = self.audio.clone();
+        let _ = tokio::task::spawn_blocking(move || {
+            let open = || -> anyhow::Result<crate::audio::TrackDecoder> {
+                let mut d = stream::decoder(shared.clone(), true)?;
+                rodio::Source::try_seek(&mut d, std::time::Duration::from_millis(at.into())).map_err(|e| anyhow::anyhow!("seek: {e}"))?;
+                Ok(d)
+            };
+            match open() {
+                Ok(decoder) if !moot() => audio.send(AudioCmd::Preview { seq, decoder, shared }),
+                Ok(_) => shared.cancel(),
+                Err(e) => {
+                    log::info!("hook preview of {}: {e:#}", track.id);
+                    shared.cancel();
+                }
+            }
+        })
+        .await;
+        // Handed over, it's the audio's to stop.
+        watch.abort();
     }
 
     /// A song's lyrics and whether they are user-saved custom lyrics. A downloaded song's

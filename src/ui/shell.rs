@@ -1957,18 +1957,18 @@ const ALT_WAIT: f64 = 0.25;
 /// Whether Alt has been held on its own a moment, in the focused window. A key with it
 /// makes it a shortcut (Alt+Left goes back): nothing shows until it's let go. A click
 /// doesn't, so the graph it shows can be clicked to seek.
-fn alt_alone(ui: &Ui) -> bool {
+pub(super) fn alt_alone(ctx: &egui::Context) -> bool {
     // Alt itself comes as a key too (`AltLeft`), held down: not another one. A key counts
     // even when it went down and up within one frame (a quick Alt+Left).
     let not_alt = |k: &egui::Key| !matches!(k, egui::Key::AltLeft | egui::Key::AltRight);
-    let (down, other, now) = ui.input(|i| {
+    let (down, other, now) = ctx.input(|i| {
         let m = i.modifiers;
         let key = i.keys_down.iter().any(not_alt) || i.events.iter().any(|e| matches!(e, egui::Event::Key { key, pressed: true, .. } if not_alt(key)));
         (i.focused && m.alt, m.ctrl || m.shift || m.command || m.mac_cmd || key, i.time)
     });
     let id = egui::Id::unique("alt-alone-since");
     // When it went down, or never (infinity) once it was used with something else.
-    let since = ui.ctx().data_mut(|d| {
+    let since = ctx.data_mut(|d| {
         let since = d.get_temp_mut_or_default::<Option<f64>>(id);
         *since = match (down, other) {
             (false, _) => None,
@@ -1980,7 +1980,7 @@ fn alt_alone(ui: &Ui) -> bool {
     let Some(since) = since else { return false };
     let left = ALT_WAIT - (now - since);
     if left > 0.0 && since.is_finite() {
-        ui.ctx().request_repaint_after_secs(left as f32);
+        ctx.request_repaint_after_secs(left as f32);
     }
     left <= 0.0
 }
@@ -2189,7 +2189,7 @@ pub fn player_bar(app: &mut App, ui: &mut Ui, now: f64) {
     let on_bar = pointed.iter().flatten().any(|r| r.hovered()) || any(egui::Response::dragged) || ui.rect_contains_pointer(full);
     let was_open = ui.ctx().data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
     // Asked every frame: it keeps track of when Alt went down.
-    let alt = alt_alone(ui);
+    let alt = alt_alone(ui.ctx());
     let open = heat.is_some() && on_bar && (was_open || alt);
     ui.ctx().data_mut(|d| d.insert_temp(open_id, open));
     let heat_shown = if heat.is_some() { theme::anim_bool(ui.ctx(), "heat-shown", open, 0.2) } else { 0.0 };

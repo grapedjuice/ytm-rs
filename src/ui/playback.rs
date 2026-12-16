@@ -444,6 +444,7 @@ impl App {
         self.request_art();
         self.show_in_media(&shown);
         self.want_lyrics(shown);
+        self.request_heatmap();
     }
 
     /// Settings › Resume playback when the app opens: last session's song plays on, once,
@@ -508,6 +509,7 @@ impl App {
         self.request_art();
         self.show_in_media(track);
         self.want_lyrics(track.clone());
+        self.request_heatmap();
     }
 
     /// Set the sleep timer, or call it off with `None`.

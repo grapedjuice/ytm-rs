@@ -45,6 +45,7 @@ mod settings_file;
 mod seek_wheel;
 mod shell;
 mod shuffle;
+mod sing;
 mod titlebar;
 mod volume_wheel;
 pub use titlebar::{custom as custom_titlebar, init as init_titlebar, inset as titlebar_inset, set_hwnd as set_titlebar_hwnd};
@@ -963,6 +964,8 @@ pub struct App {
     /// for every song. Its room is saved, as a taste.
     reverb: u8,
     reverb_room: crate::audio::reverb::RoomSize,
+    /// Sing's vocal level, in percent: how much of the singer is kept while Sing is on.
+    sing_level: u8,
     /// The next song starts because this one is ending: crossfade into it.
     handoff: bool,
     /// The sleep timer, when it's set (not saved).
@@ -1281,6 +1284,7 @@ impl App {
         theme::set_lyric_font_choice(&get("lyric_font").unwrap_or_default());
         let discord_enabled = get("discord_enabled").is_none_or(|v| v == "1");
         let remote_enabled = get("remote_enabled").is_some_and(|v| v == "1");
+        let sing_on = get("sing_on").is_some_and(|v| v == "1");
         let app_icon = crate::appicon::load(backend.data_dir());
         let offline_playlist_scope = backend.playlist_cache_scope();
         let offline_playlists = offline_playlists::Snapshots::load(backend.data_dir(), offline_playlist_scope.as_ref());
@@ -1651,6 +1655,7 @@ impl App {
             transpose: 0,
             reverb: 0,
             reverb_room: get("reverb_room").map(|v| crate::audio::reverb::RoomSize::from_key(&v)).unwrap_or_default(),
+            sing_level: get("sing_level").and_then(|v| v.parse::<u8>().ok()).unwrap_or(sing::DEFAULT_LEVEL).min(100),
             segments: None,
             heatmaps: HashMap::new(),
             segment_skipped: None,
@@ -1840,6 +1845,11 @@ impl App {
             app.queue_open = true;
         }
         jam::dev_hooks(&mut app);
+        // Sing as it was left; its worker only starts with the first song that needs it.
+        crate::sing::set_level(app.sing_level as f32 / 100.0);
+        if sing_on && crate::sing::install::installed() {
+            crate::sing::set_on(true);
+        }
         app.audio.set_normalize(app.normalize);
         app.set_gapless();
         app.audio.set_spectrum(false);
@@ -3376,6 +3386,8 @@ impl App {
         storage.set_string("tempo", b(self.tempo_on));
         storage.set_string("keep_pitch", b(self.keep_pitch));
         storage.set_string("reverb_room", self.reverb_room.key().to_owned());
+        storage.set_string("sing_level", self.sing_level.to_string());
+        storage.set_string("sing_on", b(crate::sing::on()));
         storage.set_string("show_roman", b(self.show_roman));
         storage.set_string("roman_only", b(self.roman_only));
         storage.set_string("show_trans", b(self.show_trans));

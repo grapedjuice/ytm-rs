@@ -90,3 +90,24 @@ player-sleep-minutes = { $minutes } min
 player-sleep-song-end = End of song
 player-search-lyrics = Search lyrics…
 player-reset-lyrics = Reset to automatic lyrics
+
+# Sing: turns the singer down so you can sing along
+sing = Sing
+sing-tip = Sing along: turn the singer down
+sing-unavailable = Sing isn't available for podcasts and live streams
+sing-intro = Sing turns the singer down so you can sing along, to any song.
+sing-download = It needs a one-time download of { $size }.
+sing-local = It runs on this computer: nothing is sent anywhere.
+sing-off-idle = Nothing runs while it's off.
+sing-install = Download
+sing-downloading = Downloading { $done } of { $total }
+sing-cancel = Cancel
+sing-install-failed = The download didn't finish: { $error }
+sing-turn-on = Turn on
+sing-turn-off = Turn off
+sing-reset = Reset
+sing-vocals = Vocals
+sing-preparing = Getting the vocals ready…
+sing-full = Full vocals: nothing is running.
+sing-failed = Sing stopped: { $error }
+sing-jam = Only you hear this, not the others in the jam.
